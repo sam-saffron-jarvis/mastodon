@@ -99,22 +99,27 @@ module NativeTimeline
       mentions.each_value { |group| group.each { |mention| account_ids << mention.account_id } }
       account_ids.concat(@attachments.account_ids)
       @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html, content_cache: @content_cache, pipelined: @pipelined)
-      @by_id = {}
-      rows.each_value do |row|
-        @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)
-      end
+      @by_id = build_statuses(rows, @accounts, mentions, @attachments)
       true
     end
 
-    def emoji_texts
+    def build_statuses(rows, accounts, mentions, attachments)
+      {}.tap do |statuses|
+        rows.each_value do |row|
+          statuses[row.id] = Status.new(row, statuses, accounts, mentions.fetch(row.id, EMPTY), attachments)
+        end
+      end
+    end
+
+    def emoji_texts(statuses = @by_id, attachments = @attachments)
       texts = Hash.new { |hash, domain| hash[domain] = [] }
-      @by_id.each_value do |status|
+      statuses.each_value do |status|
         domain = status.account.domain
         texts[domain] << status.emoji_text
         # The status scans the poll options in its own domain, but the poll
         # scans them in its author's domain. These can differ on stored rows.
-        poll = @attachments.poll_row(status)
-        texts[poll.domain] << @attachments.poll_emoji_text(poll) if poll && poll.domain != domain
+        poll = attachments.poll_row(status)
+        texts[poll.domain] << attachments.poll_emoji_text(poll) if poll && poll.domain != domain
       end
       texts
     end

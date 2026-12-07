@@ -98,6 +98,37 @@ module NativeTimeline
     end
 
     def initialize(db, ids, viewer_id, html: Html.new, content_cache: nil, pipelined: true)
+      reset_render_state(viewer_id, html, content_cache)
+      return if ids.empty?
+
+      accounts, settings = QueryBatch.run(db, pipelined:) do |batch|
+        self.class.enqueue_rows(batch, ids.uniq, viewer_id)
+      end
+      load_rows(accounts.value, settings.value)
+
+      moved_ids = @accounts.values.filter_map { |account| account.moved_to_account_id unless account.unavailable? }.uniq - @accounts.keys
+      if moved_ids.any?
+        @accounts.merge!(wrap_accounts(NativeTimelineAccountQueries::ById.call(db, ids: moved_ids, viewer_id:)))
+      end
+    end
+
+    def self.from_rows(rows, viewer_id, html:, content_cache:)
+      new(nil, [], viewer_id, html:, content_cache:).tap { |accounts| accounts.load_rows(rows, nil) }
+    end
+
+    def self.enqueue_rows(batch, ids, viewer_id)
+      keys = ['noindex']
+      keys << 'email_subscriptions' if Rails.application.config.x.email_subscriptions
+      [batch.call(NativeTimelineAccountQueries::ById, ids:, viewer_id:),
+       batch.call(NativeTimelineAccountQueries::Settings, keys:)]
+    end
+
+    def load_rows(rows, settings)
+      @accounts = wrap_accounts(rows)
+      @settings = settings
+    end
+
+    private def reset_render_state(viewer_id, html, content_cache)
       @viewer_id = viewer_id
       @html = html
       @content_cache = content_cache
@@ -110,21 +141,6 @@ module NativeTimeline
       @profile_fields = {}
       @accounts = {}
       @mentions = {}
-      return if ids.empty?
-
-      settings_keys = ['noindex']
-      settings_keys << 'email_subscriptions' if Rails.application.config.x.email_subscriptions
-      accounts, settings = QueryBatch.run(db, pipelined:) do |pipeline|
-        [pipeline.call(NativeTimelineAccountQueries::ById, ids: ids.uniq, viewer_id:),
-         pipeline.call(NativeTimelineAccountQueries::Settings, keys: settings_keys)]
-      end
-      @accounts = wrap_accounts(accounts.value)
-      @settings = settings.value
-
-      moved_ids = @accounts.values.filter_map { |account| account.moved_to_account_id unless account.unavailable? }.uniq - @accounts.keys
-      if moved_ids.any?
-        @accounts.merge!(wrap_accounts(NativeTimelineAccountQueries::ById.call(db, ids: moved_ids, viewer_id:)))
-      end
     end
 
     def [](id) = @accounts[id]

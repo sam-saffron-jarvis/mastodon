@@ -3,7 +3,7 @@
 module NativeTimelineQueries
   extend Qsql::Queries
 
-  fragment :status_with_details, <<~SQL
+  fragment :status_details, <<~SQL
     SELECT s.id, s.account_id, s.conversation_id, s.reblog_of_id, s.poll_id,
            s.ordered_media_attachment_ids, s.in_reply_to_id, s.in_reply_to_account_id,
            s.reply, s.local, s.uri, s.url, s.created_at, s.updated_at, s.edited_at,
@@ -19,6 +19,10 @@ module NativeTimelineQueries
     LEFT JOIN status_stats stats ON stats.status_id = s.id
     LEFT JOIN oauth_applications app ON app.id = s.application_id
     LEFT JOIN quotes q ON q.status_id = s.id
+  SQL
+
+  fragment :status_with_details, <<~SQL
+    {status_details}
     WHERE s.deleted_at IS NULL AND s.id = ANY(:ids)
   SQL
 
@@ -28,6 +32,89 @@ module NativeTimelineQueries
   SQL
 
   Related = many('{status_with_details}').skip_if_empty(:ids)
+
+  # Match Home's bounded preload: one reblog hop from the page, then two quote hops.
+  PageGraph = many(<<~SQL).skip_if_empty(:ids)
+    WITH page_ids AS MATERIALIZED (
+      SELECT s.id, s.reblog_of_id
+      FROM statuses s
+      WHERE s.deleted_at IS NULL AND s.id = ANY(:ids)
+      ORDER BY s.id DESC LIMIT :limit
+    ), reblog_ids AS (
+      SELECT DISTINCT original.id
+      FROM page_ids p
+      JOIN statuses original ON original.id = p.reblog_of_id AND original.deleted_at IS NULL
+    ), primary_ids AS (
+      SELECT id FROM page_ids
+      UNION
+      SELECT id FROM reblog_ids
+    ), quoted_ids AS (
+      SELECT DISTINCT quoted.id
+      FROM primary_ids p
+      JOIN quotes q ON q.status_id = p.id
+      JOIN statuses quoted ON quoted.id = q.quoted_status_id AND quoted.deleted_at IS NULL
+    ), graph_ids AS (
+      SELECT id, min(hop) AS hop
+      FROM (
+        SELECT id, 0 AS hop FROM page_ids
+        UNION ALL
+        SELECT id, 1 FROM reblog_ids
+        UNION ALL
+        SELECT id, 2 FROM quoted_ids
+        UNION ALL
+        SELECT q.quoted_status_id, 3
+        FROM quoted_ids t JOIN quotes q ON q.status_id = t.id
+        WHERE q.quoted_status_id IS NOT NULL
+      ) candidates
+      GROUP BY id
+    ), graph_rows AS MATERIALIZED (
+      {status_details}
+      JOIN graph_ids g ON g.id = s.id
+      WHERE s.deleted_at IS NULL
+    ), chosen_cards AS (
+      -- Keep the card selection in sync with NativeTimelineAttachmentQueries::Cards.
+      SELECT DISTINCT ON (pcs.status_id) c.author_account_id
+      FROM graph_rows r
+      JOIN preview_cards_statuses pcs ON pcs.status_id = r.id
+      JOIN preview_cards c ON c.id = pcs.preview_card_id
+      ORDER BY pcs.status_id, pcs.preview_card_id
+    ), base_account_ids AS (
+      SELECT account_id AS id FROM graph_rows
+      UNION
+      SELECT quoted_account_id FROM graph_rows WHERE quoted_account_id IS NOT NULL
+      UNION
+      SELECT m.account_id FROM graph_rows r JOIN mentions m ON m.status_id = r.id WHERE NOT m.silent
+      UNION
+      SELECT author_account_id FROM chosen_cards WHERE author_account_id IS NOT NULL
+    ), profile_ids AS (
+      SELECT id FROM base_account_ids
+      UNION
+      SELECT a.moved_to_account_id
+      FROM base_account_ids b JOIN accounts a ON a.id = b.id
+      WHERE a.moved_to_account_id IS NOT NULL
+        AND (a.id = -99 OR (a.requested_deletion_at IS NULL AND a.suspended_at IS NULL))
+    ), profiles AS (
+      SELECT a.id, a.username, a.domain, a.display_name, a.note, a.fields,
+             a.moved_to_account_id, a.requested_deletion_at, a.suspended_at
+      FROM profile_ids i JOIN accounts a ON a.id = i.id
+    ), poll_options AS (
+      SELECT p.id, a.domain, p.options
+      FROM polls p
+      LEFT JOIN accounts a ON a.id = p.account_id
+      WHERE p.id IN (SELECT poll_id FROM graph_rows WHERE poll_id IS NOT NULL)
+    )
+    SELECT r.*, g.hop = 0 AS page_origin,
+           CASE WHEN r.id = first_page.id THEN (
+             SELECT COALESCE(jsonb_agg(profiles), '[]'::jsonb) FROM profiles
+           ) END AS profile_inputs,
+           CASE WHEN r.id = first_page.id THEN (
+             SELECT COALESCE(jsonb_agg(poll_options), '[]'::jsonb) FROM poll_options
+           ) END AS poll_inputs
+    FROM graph_rows r
+    JOIN graph_ids g ON g.id = r.id
+    CROSS JOIN (SELECT max(id) AS id FROM page_ids) first_page
+    ORDER BY g.hop, CASE WHEN g.hop = 0 THEN r.id END DESC, r.id
+  SQL
 
   Mentions = many(<<~SQL).group_by(:status_id).skip_if_empty(:ids)
     SELECT id, status_id, account_id FROM mentions

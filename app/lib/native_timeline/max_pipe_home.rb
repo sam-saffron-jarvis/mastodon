@@ -1,0 +1,109 @@
+# frozen_string_literal: true
+
+module NativeTimeline
+  # Two data flights: discover the page's dependency graph and formatter input,
+  # then run the same typed reads as Home in one pipeline. Authentication stays
+  # on the controller's stock before_actions. Intended for the RTT experiment.
+  class MaxPipeHome < Home
+    ProfileInput = Struct.new(:id, :username, :domain, :display_name, :note, :fields, :moved_to_account_id, :requested_deletion_at, :suspended_at, keyword_init: true)
+    PollInput = Struct.new(:id, :domain, :options, keyword_init: true)
+
+    class PollInputs
+      def initialize(rows)
+        @rows = rows
+      end
+
+      def poll_row(status) = @rows[status.poll_id]
+      def poll_emoji_text(poll) = poll.options.join(' ')
+    end
+    private_constant :ProfileInput, :PollInput, :PollInputs
+
+    private
+
+    def load_page(db, ids)
+      graph = NativeTimelineQueries::PageGraph.call(db, ids:, limit: @limit)
+      return true if graph.empty?
+
+      page = graph.select(&:page_origin)
+      rows = graph.index_by(&:id)
+      return false if page.empty? || page.any? { |row| row.reblog_of_id && (!rows[row.reblog_of_id] || rows[row.reblog_of_id].reblog_of_id) }
+      return false if rows.values.any?(&:featured_collection)
+
+      profiles = graph.first.profile_inputs.to_h do |input|
+        profile = ProfileInput.new(**input.symbolize_keys)
+        [profile.id, profile]
+      end
+      return false unless rows.values.all? { |row| profiles.key?(row.account_id) }
+
+      polls = graph.first.poll_inputs.to_h do |input|
+        poll = PollInput.new(**input.symbolize_keys)
+        [poll.id, poll]
+      end
+      accounts = Accounts.from_rows(profiles, @viewer_id, html: @html, content_cache: @content_cache)
+      input_polls = PollInputs.new(polls)
+      draft_statuses = build_statuses(rows, accounts, {}, input_polls)
+      draft_page = page.map { |row| draft_statuses.fetch(row.id) }
+      reads = db.pipeline do |batch|
+        enqueue_details(batch, rows, profiles, accounts, emoji_texts(draft_statuses, input_polls), draft_page)
+      end
+      resolve(rows, page, profiles, polls, accounts, reads)
+    end
+
+    def enqueue_details(batch, rows, profiles, accounts, texts, page)
+      status_ids = rows.keys
+      poll_ids = rows.values.filter_map(&:poll_id).uniq
+      [batch.call(NativeTimelineQueries::Mentions, ids: status_ids),
+       batch.call(NativeTimelineQueries::Tags, ids: status_ids),
+       Attachments.enqueue(batch, status_ids, poll_ids, @viewer_id),
+       Accounts.enqueue_rows(batch, profiles.keys, @viewer_id),
+       accounts.enqueue_emojis(batch, texts), accounts.enqueue_profile_mentions(batch),
+       Relationships.enqueue_filters(batch, @viewer_id), Relationships.enqueue_page(batch, @viewer_id, page)]
+    end
+
+    def resolve(rows, page, profiles, polls, accounts, reads)
+      mentions_result, tags_result, attachment_results, account_results, emojis, handles, filters, page_results = reads
+      mentions = mentions_result.value
+      @attachments = Attachments.new(attachment_results, @viewer_id, html: @html)
+      return false if @attachments.unordered_poll_votes?
+
+      account_rows, settings = account_results.map(&:value)
+      return false unless stable_inputs?(rows, mentions, profiles, polls, account_rows)
+
+      @tags = tags_result.value
+      @accounts = accounts
+      @accounts.load_rows(account_rows, settings)
+      @accounts.resolve_extras(emojis, handles)
+      @by_id = build_statuses(rows, @accounts, mentions, @attachments)
+      @statuses = page.map { |row| @by_id.fetch(row.id) }
+      @relationships = Relationships.new(@viewer_id, @statuses, @accounts, filters, page_results)
+      true
+    end
+
+    # A concurrent edit between the two flights can invalidate formatter or
+    # account inputs. Leave these requests to stock, rather than guessing.
+    def stable_inputs?(rows, mentions, profiles, polls, accounts)
+      expected_ids = rows.values.flat_map { |row| [row.account_id, row.quoted_account_id] }
+      expected_ids.concat(mentions.values.flatten.map(&:account_id), @attachments.account_ids)
+      return false unless expected_ids.compact.uniq.all? { |id| accounts.key?(id) }
+      return false unless profiles.size == accounts.size && profiles.all? { |id, profile| stable_profile?(profile, accounts[id]) }
+
+      rows.each_value.all? do |row|
+        first = polls[row.poll_id]
+        second = @attachments.poll_row(row)
+        if first && second
+          first.domain == second.domain && first.options == second.options
+        else
+          !first && !second
+        end
+      end
+    end
+
+    def stable_profile?(first, second)
+      return false unless second
+
+      %i(username domain display_name note fields moved_to_account_id).all? { |key| first.public_send(key) == second.public_send(key) } &&
+        first.requested_deletion_at.nil? == second.requested_deletion_at.nil? &&
+        first.suspended_at.nil? == second.suspended_at.nil?
+    end
+  end
+end
