@@ -18,7 +18,15 @@ module NativeTimeline
       end
     end
 
-    def self.attachment_url(collection:, attachment:, id:, filename:, local:, storage_schema_version:, style: :original, format: nil)
+    def self.compile!
+      @filesystem = FilesystemAssetUrls.build(reference: method(:paperclip_attachment_url))
+    end
+
+    def self.attachment_url(**options)
+      @filesystem&.url(**options) || paperclip_attachment_url(**options)
+    end
+
+    def self.paperclip_attachment_url(collection:, attachment:, id:, filename:, local:, storage_schema_version:, style: :original, format: nil)
       record = Record.new(id, local, filename, storage_schema_version)
       options = Paperclip::Attachment.default_options.slice(:url, :path).transform_values do |pattern|
         pattern.gsub(':class', collection.to_s)
