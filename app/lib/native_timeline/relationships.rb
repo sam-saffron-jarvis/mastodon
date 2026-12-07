@@ -8,7 +8,14 @@ module NativeTimeline
     EMPTY_HASH = {}.freeze
     EMPTY_ARRAY = [].freeze
 
-    def initialize(db, viewer_id, statuses, accounts)
+    def self.enqueue_filters(batch, viewer_id)
+      now = Time.now.utc
+      [batch.call(Queries::Filters, viewer_id: viewer_id, now: now),
+       batch.call(Queries::FilterKeywords, viewer_id: viewer_id, now: now),
+       batch.call(Queries::FilterStatuses, viewer_id: viewer_id, now: now)]
+    end
+
+    def initialize(db, viewer_id, statuses, accounts, filter_results)
       @viewer_id = viewer_id
       @accounts = accounts
       @flags = @quote_visibility = @filtered = EMPTY_HASH
@@ -28,21 +35,17 @@ module NativeTimeline
       conversation_ids = (proper_statuses + quoted_statuses).filter_map(&:conversation_id).uniq
       pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status) }.uniq
       author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
-      filter_binds = { viewer_id: @viewer_id, now: Time.now.utc }
 
-      flags, filters, keywords, filter_statuses, quote_visibility = db.pipeline do |p|
+      flags, quote_visibility = db.pipeline do |p|
         [
           p.call(Queries::StatusFlags, viewer_id: @viewer_id, status_ids: status_ids, conversation_ids: conversation_ids, pinnable_status_ids: pinnable_ids),
-          p.call(Queries::Filters, **filter_binds),
-          p.call(Queries::FilterKeywords, **filter_binds),
-          p.call(Queries::FilterStatuses, **filter_binds),
           p.call(Queries::QuoteVisibility, viewer_id: @viewer_id, author_ids: author_ids, status_ids: quote_targets),
         ]
       end
 
       @flags = flags.value.group_by(&:first).transform_values { |rows| rows.to_h { |_, id| [id, true] } }
       @quote_visibility = quote_visibility.value
-      @filtered = build_filters_map(statuses, filters.value, keywords.value, filter_statuses.value)
+      @filtered = build_filters_map(statuses, *filter_results.map(&:value))
     end
 
     def favourited?(status)

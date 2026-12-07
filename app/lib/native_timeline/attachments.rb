@@ -9,16 +9,16 @@ module NativeTimeline
     MEDIA_TYPES = %w(image gifv video unknown audio).freeze
     CARD_TYPES = %w(link photo video rich).freeze
 
-    def initialize(db, status_ids, poll_ids, viewer_id)
+    def self.enqueue(batch, status_ids, poll_ids, viewer_id)
+      [batch.call(NativeTimelineAttachmentQueries::Media, status_ids: status_ids),
+       batch.call(NativeTimelineAttachmentQueries::Cards, status_ids: status_ids),
+       batch.call(NativeTimelineAttachmentQueries::Polls, poll_ids: poll_ids),
+       (batch.call(NativeTimelineAttachmentQueries::PollVotes, poll_ids: poll_ids, viewer_id: viewer_id) if viewer_id)]
+    end
+
+    def initialize(results, viewer_id)
       @viewer_id = viewer_id
-      media, cards, polls, votes = db.pipeline do |batch|
-        [
-          batch.call(NativeTimelineAttachmentQueries::Media, status_ids: status_ids),
-          batch.call(NativeTimelineAttachmentQueries::Cards, status_ids: status_ids),
-          batch.call(NativeTimelineAttachmentQueries::Polls, poll_ids: poll_ids),
-          (batch.call(NativeTimelineAttachmentQueries::PollVotes, poll_ids: poll_ids, viewer_id: viewer_id) if viewer_id),
-        ]
-      end
+      media, cards, polls, votes = results
       @media = media.value
       @cards = cards.value
       @polls = polls.value

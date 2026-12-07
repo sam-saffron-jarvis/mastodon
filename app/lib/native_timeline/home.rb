@@ -41,7 +41,10 @@ module NativeTimeline
     end
 
     def load_page(db, ids)
-      page = NativeTimelineQueries::Page.call(db, ids: ids, limit: @limit)
+      page_result, filter_results = db.pipeline do |batch|
+        [batch.call(NativeTimelineQueries::Page, ids: ids, limit: @limit), Relationships.enqueue_filters(batch, @viewer_id)]
+      end
+      page = page_result.value
       return true if page.empty?
 
       rows = page.index_by(&:id)
@@ -56,7 +59,7 @@ module NativeTimeline
 
       load_details(db, rows)
       @statuses = page.map { |row| @by_id.fetch(row.id) }
-      @relationships = Relationships.new(db, @viewer_id, @statuses, @accounts)
+      @relationships = Relationships.new(db, @viewer_id, @statuses, @accounts, filter_results)
       true
     end
 
@@ -66,14 +69,25 @@ module NativeTimeline
     end
 
     def load_details(db, rows)
-      mentions, tags = db.pipeline do |batch|
-        [batch.call(NativeTimelineQueries::Mentions, ids: rows.keys), batch.call(NativeTimelineQueries::Tags, ids: rows.keys)]
-      end.map(&:value)
-      @tags = tags
-      @attachments = Attachments.new(db, rows.keys, rows.values.filter_map(&:poll_id).uniq, @viewer_id)
-      account_ids = rows.values.flat_map { |row| [row.account_id, row.quoted_account_id] }
-      account_ids.concat(mentions.values.flatten.map(&:account_id), @attachments.account_ids)
-      @accounts = Accounts.new(db, account_ids.compact.uniq, @viewer_id)
+      status_ids = rows.keys
+      account_ids = []
+      poll_ids = []
+      rows.each_value do |row|
+        account_ids << row.account_id
+        account_ids << row.quoted_account_id if row.quoted_account_id
+        poll_ids << row.poll_id if row.poll_id
+      end
+      mentions_result, tags_result, attachment_results = db.pipeline do |batch|
+        [batch.call(NativeTimelineQueries::Mentions, ids: status_ids),
+         batch.call(NativeTimelineQueries::Tags, ids: status_ids),
+         Attachments.enqueue(batch, status_ids, poll_ids.uniq, @viewer_id)]
+      end
+      mentions = mentions_result.value
+      @tags = tags_result.value
+      @attachments = Attachments.new(attachment_results, @viewer_id)
+      mentions.each_value { |group| group.each { |mention| account_ids << mention.account_id } }
+      account_ids.concat(@attachments.account_ids)
+      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id)
       @by_id = {}
       rows.each_value do |row|
         @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)
