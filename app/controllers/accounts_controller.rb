@@ -5,6 +5,7 @@ class AccountsController < ApplicationController
   PAGE_SIZE_MAX = 200
 
   include AccountControllerConcern
+  include NativeFederationAccount
   include SignatureAuthentication
   include Redisable
 
@@ -42,6 +43,10 @@ class AccountsController < ApplicationController
   end
 
   private
+
+  def set_account
+    @account = federation_account(:actor, username_param, account_id_param) || super
+  end
 
   def record_reach!
     AccountReachFilter.record_reach_for(@account.id, signed_request_account&.preferred_inbox_url)

@@ -5,8 +5,9 @@ class WebfingerResource
 
   class InvalidRequest < StandardError; end
 
-  def initialize(resource)
+  def initialize(resource, &find_local)
     @resource = resource
+    @find_local = find_local
   end
 
   def account
@@ -33,7 +34,7 @@ class WebfingerResource
 
   def account_from_url
     if account_show_page?
-      path_params.key?(:username) ? Account.find_local!(path_params[:username]) : Account.local.find(path_params[:id])
+      path_params.key?(:username) ? find_local(path_params[:username], username: true) : find_local(path_params[:id], username: false)
     elsif instance_actor_page?
       Account.representative
     else
@@ -59,7 +60,11 @@ class WebfingerResource
     username = local_username
     return Account.representative if username == Rails.configuration.x.local_domain || username == Rails.configuration.x.web_domain
 
-    Account.find_local!(username)
+    find_local(username, username: true)
+  end
+
+  def find_local(value, username:)
+    @find_local&.call(value, username:) || (username ? Account.find_local!(value) : Account.local.find(value))
   end
 
   def split_acct
