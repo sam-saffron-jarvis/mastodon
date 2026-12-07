@@ -117,7 +117,6 @@ module NativeTimeline
       if moved_ids.any?
         @accounts.merge!(wrap_accounts(NativeTimelineAccountQueries::ById.call(db, ids: moved_ids, viewer_id:)))
       end
-      load_profile_mentions(db)
     end
 
     def [](id) = @accounts[id]
@@ -143,7 +142,7 @@ module NativeTimeline
       @rendered[id] ||= render_account(account)
     end
 
-    def load_emojis(db, texts_by_domain)
+    def enqueue_emojis(batch, texts_by_domain)
       pairs = Set.new
       texts_by_domain.each do |domain, texts|
         Array(texts).each { |text| shortcodes(text).each { |code| pairs.add([code, domain]) } }
@@ -156,10 +155,35 @@ module NativeTimeline
       return if pairs.empty?
 
       codes, domains = pairs.to_a.transpose
-      NativeTimelineAccountQueries::Emojis.call(db, shortcodes: codes, domains:).each do |emoji|
+      batch.call(NativeTimelineAccountQueries::Emojis, shortcodes: codes, domains:)
+    end
+
+    def resolve_extras(emoji_result, mention_result)
+      emoji_result&.value&.each do |emoji|
         @emojis[[emoji.shortcode, emoji.domain]] = render_emoji(emoji)
       end
-      @rendered.clear
+      mention_result&.value&.each do |row|
+        @mentions[[row.lookup_username, row.lookup_domain]] = Actor.new(row)
+      end
+    end
+
+    def enqueue_profile_mentions(batch)
+      pairs = Set.new
+      @accounts.each_value do |account|
+        next unless account.local? && !account.unavailable?
+
+        [account.note, *account.fields.map(&:value)].each do |text|
+          Extractor.extract_mentions_or_lists_with_indices(text) do |screen_name, _start, _end|
+            username, domain = screen_name.split('@')
+            domain = nil if TagManager.instance.local_domain?(domain)
+            pairs.add([username.downcase, domain&.downcase]) unless domain == 'handle.invalid'
+          end
+        end
+      end
+      return if pairs.empty?
+
+      usernames, domains = pairs.to_a.transpose
+      batch.call(NativeTimelineAccountQueries::ByHandle, usernames:, domains:)
     end
 
     def emojis(text, domain)
@@ -178,27 +202,6 @@ module NativeTimeline
 
     def wrap_accounts(rows)
       rows.transform_values { |row| Account.new(row) }
-    end
-
-    def load_profile_mentions(db)
-      pairs = Set.new
-      @accounts.each_value do |account|
-        next unless account.local? && !account.unavailable?
-
-        [account.note, *account.fields.map(&:value)].each do |text|
-          Extractor.extract_mentions_or_lists_with_indices(text) do |screen_name, _start, _end|
-            username, domain = screen_name.split('@')
-            domain = nil if TagManager.instance.local_domain?(domain)
-            pairs.add([username.downcase, domain&.downcase]) unless domain == 'handle.invalid'
-          end
-        end
-      end
-      return if pairs.empty?
-
-      usernames, domains = pairs.to_a.transpose
-      NativeTimelineAccountQueries::ByHandle.call(db, usernames:, domains:).each do |row|
-        @mentions[[row.lookup_username, row.lookup_domain]] = Actor.new(row)
-      end
     end
 
     def shortcodes(text)

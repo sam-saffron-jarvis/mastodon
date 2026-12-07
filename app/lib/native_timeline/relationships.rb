@@ -15,12 +15,7 @@ module NativeTimeline
        batch.call(Queries::FilterStatuses, viewer_id: viewer_id, now: now)]
     end
 
-    def initialize(db, viewer_id, statuses, accounts, filter_results)
-      @viewer_id = viewer_id
-      @accounts = accounts
-      @flags = @quote_visibility = @filtered = EMPTY_HASH
-      return if statuses.empty?
-
+    def self.enqueue_page(batch, viewer_id, statuses)
       proper_statuses = statuses.map(&:proper)
       quotes = proper_statuses.filter_map(&:quote)
       quoted_statuses = quotes.filter_map(&:quoted_status)
@@ -33,16 +28,22 @@ module NativeTimeline
 
       status_ids = (statuses.flat_map { |status| [status.id, status.reblog_of_id] } + quotes.map(&:quoted_status_id)).compact.uniq
       conversation_ids = (proper_statuses + quoted_statuses).filter_map(&:conversation_id).uniq
-      pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status) }.uniq
-      @author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
+      pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status, viewer_id) }.uniq
+      author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
 
-      flags, quote_visibility = db.pipeline do |p|
-        [
-          p.call(Queries::StatusFlags, viewer_id: @viewer_id, status_ids: status_ids, conversation_ids: conversation_ids, pinnable_status_ids: pinnable_ids),
-          p.call(Queries::QuoteVisibility, viewer_id: @viewer_id, author_ids: @author_ids, status_ids: quote_targets),
-        ]
-      end
+      flags = batch.call(Queries::StatusFlags, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids: pinnable_ids)
+      quote_visibility = batch.call(Queries::QuoteVisibility, viewer_id:, author_ids:, status_ids: quote_targets)
+      [author_ids, flags, quote_visibility]
+    end
 
+    def self.pinnable?(status, viewer_id)
+      !viewer_id.nil? && viewer_id == status.account_id && !status.reblog? && PINNABLE_VISIBILITIES.include?(status.visibility)
+    end
+
+    def initialize(viewer_id, statuses, accounts, filter_results, page_results)
+      @viewer_id = viewer_id
+      @accounts = accounts
+      @author_ids, flags, quote_visibility = page_results
       @flags = flags.value.group_by(&:first).transform_values { |rows| rows.to_h { |_, id| [id, true] } }
       @quote_visibility = quote_visibility.value
       @filtered = build_filters_map(statuses, *filter_results.map(&:value))
@@ -69,7 +70,7 @@ module NativeTimeline
     end
 
     def pinnable?(status)
-      !@viewer_id.nil? && @viewer_id == status.account_id && !status.reblog? && PINNABLE_VISIBILITIES.include?(status.visibility)
+      self.class.pinnable?(status, @viewer_id)
     end
 
     def filtered(status)

@@ -60,7 +60,13 @@ module NativeTimeline
 
       return false unless load_details(db, rows)
       @statuses = page.map { |row| @by_id.fetch(row.id) }
-      @relationships = Relationships.new(db, @viewer_id, @statuses, @accounts, filter_results)
+      emoji_result, mention_result, page_results = db.pipeline do |batch|
+        [@accounts.enqueue_emojis(batch, emoji_texts),
+         @accounts.enqueue_profile_mentions(batch),
+         Relationships.enqueue_page(batch, @viewer_id, @statuses)]
+      end
+      @accounts.resolve_extras(emoji_result, mention_result)
+      @relationships = Relationships.new(@viewer_id, @statuses, @accounts, filter_results, page_results)
       true
     end
 
@@ -95,6 +101,10 @@ module NativeTimeline
       rows.each_value do |row|
         @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)
       end
+      true
+    end
+
+    def emoji_texts
       texts = Hash.new { |hash, domain| hash[domain] = [] }
       @by_id.each_value do |status|
         domain = status.account.domain
@@ -104,8 +114,7 @@ module NativeTimeline
         poll = @attachments.poll_row(status)
         texts[poll.domain] << poll.options.join(' ') if poll && poll.domain != domain
       end
-      @accounts.load_emojis(db, texts)
-      true
+      texts
     end
   end
 end
