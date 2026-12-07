@@ -14,6 +14,18 @@ RSpec.describe NativeTimeline::Html do
     expect(fragments.map { |text| formatter.strict(text) }).to eq(fragments.map { |text| HtmlAwareFormatter.new(text, false).to_s })
   end
 
+  it 'matches stock on plain ASCII, balanced paragraphs and near misses' do
+    choices = (32..126).map(&:chr) - %w(& < >)
+    random = Random.new(81_432)
+    texts = Array.new(300) { Array.new(random.rand(0..150)) { choices.sample(random: random) }.join }
+    fragments = texts + texts.map { |text| "<p>#{text}</p><p></p>" }
+    fragments.concat([" ", "\u00a0", "\u0000", "a\rb", '<P>text</P>', '<p class="visible">hello</p>',
+                      '<p><p>nested</p></p>', '<p>hello &amp; goodbye</p>', '<p>one > two</p>', '<p><!--x-->text</p>',
+                      '<p>not closed', '<p>👋</p>', '<script>not content</script>'])
+
+    expect(fragments.map { |text| formatter.strict(text) }).to eq(fragments.map { |text| HtmlAwareFormatter.new(text, false).to_s })
+  end
+
   it 'keeps the oEmbed and remote text configurations separate' do
     fragment = '<iframe src="https://example.com/video" onload="alert(1)"></iframe><p>text</p>'
     expect(formatter.strict(fragment)).to eq(HtmlAwareFormatter.new(fragment, false).to_s)
