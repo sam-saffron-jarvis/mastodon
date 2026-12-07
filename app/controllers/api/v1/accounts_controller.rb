@@ -38,7 +38,7 @@ class Api::V1::AccountsController < Api::BaseController
         NativePolledRead.account(value.to_i, viewer_id: current_account&.id, require_functional_target: true)
       end
     end
-    return not_found if payload == :missing
+    raise ActiveRecord::RecordNotFound if payload == :missing
     unless payload
       set_account
       check_account_approval

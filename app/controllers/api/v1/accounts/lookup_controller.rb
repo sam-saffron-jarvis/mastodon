@@ -9,7 +9,7 @@ class Api::V1::Accounts::LookupController < Api::BaseController
     payload = native_polled_read(:account_lookup, %w(acct)) do
       NativePolledRead.lookup(params[:acct], viewer_id: current_account&.id, configuration: self)
     end
-    return not_found if payload == :missing
+    raise ActiveRecord::RecordNotFound if payload == :missing
 
     set_account unless payload
     cache_if_unauthenticated!
