@@ -13,8 +13,8 @@ module NativeTimeline
       @pipelined = pipelined
     end
 
-    def load(db, page, account_ids: EMPTY)
-      load_statuses(db, page, account_ids:)
+    def load(db, page, account_ids: EMPTY, follow_scope: nil)
+      load_statuses(db, page, account_ids:, follow_scope:)
     end
 
     def render(status)
@@ -24,7 +24,7 @@ module NativeTimeline
 
     private
 
-    def load_statuses(db, page, account_ids: EMPTY, filter_results: nil)
+    def load_statuses(db, page, account_ids: EMPTY, filter_results: nil, follow_scope: nil)
       rows = page.index_by(&:id)
       load_related(db, page.map(&:reblog_of_id), rows)
       return false if page.any? { |row| row.reblog_of_id && (!rows[row.reblog_of_id] || rows[row.reblog_of_id].reblog_of_id) }
@@ -35,7 +35,7 @@ module NativeTimeline
       load_related(db, primary.filter_map { |row| rows[row.quoted_status_id]&.quoted_status_id }, rows)
       return false if rows.values.any?(&:featured_collection)
 
-      return false unless load_details(db, rows, account_ids)
+      return false unless load_details(db, rows, account_ids, follow_scope)
       @statuses = page.map { |row| @by_id.fetch(row.id) }
       emoji_result, mention_result, filter_results, page_results = QueryBatch.run(db, pipelined: @pipelined) do |batch|
         [@accounts.enqueue_emojis(batch, emoji_texts),
@@ -53,7 +53,7 @@ module NativeTimeline
       related.each { |row| rows[row.id] = row }
     end
 
-    def load_details(db, rows, account_ids)
+    def load_details(db, rows, account_ids, follow_scope)
       status_ids = rows.keys
       account_ids = account_ids.dup
       poll_ids = []
@@ -74,7 +74,7 @@ module NativeTimeline
 
       mentions.each_value { |group| group.each { |mention| account_ids << mention.account_id } }
       account_ids.concat(@attachments.account_ids)
-      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html, content_cache: @content_cache, pipelined: @pipelined)
+      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html, content_cache: @content_cache, pipelined: @pipelined, follow_scope:)
       @by_id = build_statuses(rows, @accounts, mentions, @attachments)
       true
     end

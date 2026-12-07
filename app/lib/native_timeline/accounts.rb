@@ -97,8 +97,9 @@ module NativeTimeline
       attr_reader :entity_cache
     end
 
-    def initialize(db, ids, viewer_id, html: Html.new, content_cache: nil, pipelined: true)
+    def initialize(db, ids, viewer_id, html: Html.new, content_cache: nil, pipelined: true, follow_scope: nil)
       reset_render_state(viewer_id, html, content_cache)
+      @follow_author_ids = follow_scope&.to_set
       return if ids.empty?
 
       accounts, settings = QueryBatch.run(db, pipelined:) do |batch|
@@ -146,13 +147,21 @@ module NativeTimeline
     def [](id) = @accounts[id]
 
     def restrict_viewer_follows(author_ids)
-      return if @follow_author_ids
+      return if @quote_follow_scope_set
+
+      @quote_follow_scope_set = true
+      had_follow_scope = !@follow_author_ids.nil?
 
       # Once a quote is serialized, stock replaces the viewer's lazy follow
       # lookup with a map containing only the page's authoring accounts.
       @follow_author_ids = author_ids.to_set
-      @rendered.delete_if do |id, _payload|
-        follows_outside_author_map?(id) || follows_outside_author_map?(self[id].moved_to_account_id)
+      if had_follow_scope
+        # A context's initial scope can both add and remove follows on replacement.
+        @rendered.clear
+      else
+        @rendered.delete_if do |id, _payload|
+          follows_outside_author_map?(id) || follows_outside_author_map?(self[id].moved_to_account_id)
+        end
       end
     end
 

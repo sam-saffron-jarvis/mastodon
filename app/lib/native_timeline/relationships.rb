@@ -9,6 +9,8 @@ module NativeTimeline
     EMPTY_ARRAY = [].freeze
 
     def self.enqueue_filters(batch, viewer_id)
+      return unless viewer_id
+
       now = Time.now.utc
       [batch.call(Queries::Filters, viewer_id: viewer_id, now: now),
        batch.call(Queries::FilterKeywords, viewer_id: viewer_id, now: now),
@@ -26,13 +28,15 @@ module NativeTimeline
         quote.quoted_status&.id if quote&.accepted?
       end.uniq
 
+      author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
+      quote_visibility = batch.call(Queries::QuoteVisibility, viewer_id:, author_ids:, status_ids: quote_targets)
+      return [author_ids, nil, quote_visibility] unless viewer_id
+
       status_ids = (statuses.flat_map { |status| [status.id, status.reblog_of_id] } + quotes.map(&:quoted_status_id)).compact.uniq
       conversation_ids = (proper_statuses + quoted_statuses).filter_map(&:conversation_id).uniq
       pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status, viewer_id) }.uniq
-      author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
 
       flags = batch.call(Queries::StatusFlags, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids: pinnable_ids)
-      quote_visibility = batch.call(Queries::QuoteVisibility, viewer_id:, author_ids:, status_ids: quote_targets)
       [author_ids, flags, quote_visibility]
     end
 
@@ -44,9 +48,9 @@ module NativeTimeline
       @viewer_id = viewer_id
       @accounts = accounts
       @author_ids, flags, quote_visibility = page_results
-      @flags = flags.value.group_by(&:first).transform_values { |rows| rows.to_h { |_, id| [id, true] } }
       @quote_visibility = quote_visibility.value
-      @filtered = build_filters_map(statuses, *filter_results.map(&:value))
+      @flags = flags ? flags.value.group_by(&:first).transform_values { |rows| rows.to_h { |_, id| [id, true] } } : EMPTY_HASH
+      @filtered = filter_results ? build_filters_map(statuses, *filter_results.map(&:value)) : EMPTY_HASH
     end
 
     def favourited?(status)
@@ -81,7 +85,7 @@ module NativeTimeline
       return quote.state unless quote.accepted?
       return 'deleted' unless quoted_status
 
-      @accounts.restrict_viewer_follows(@author_ids)
+      @accounts.restrict_viewer_follows(@author_ids) if @viewer_id
       quote_filter_state(quoted_status) || quote.state
     end
 
