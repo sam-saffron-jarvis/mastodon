@@ -19,6 +19,7 @@ module NativeTimeline
     def initialize(results, viewer_id, html: Html.new)
       @viewer_id = viewer_id
       @html = html
+      @urls = Urls.instance
       media, cards, polls, votes = results
       @media = media.value
       @cards = cards.value
@@ -132,7 +133,7 @@ module NativeTimeline
         preview_url: media_preview_url(row, proxied, remote_url),
         remote_url: remote_url,
         preview_remote_url: row.thumbnail_remote_url.presence,
-        text_url: (medium_url(row.shortcode) if remote_url.nil? && row.shortcode.present?),
+        text_url: (@urls.medium_url(row.shortcode) if remote_url.nil? && row.shortcode.present?),
         meta: row.file_meta,
         description: row.description,
         blurhash: row.blurhash,
@@ -141,13 +142,13 @@ module NativeTimeline
 
     def media_original_url(row, proxied, remote_url)
       return if row.processing && row.processing != 2 # Only legacy nil or complete is processed.
-      return media_proxy_url(row.id, :original) if proxied
+      return @urls.media_proxy_url(row.id, :original) if proxied
 
       media_file_url(row, :original, remote_url)
     end
 
     def media_preview_url(row, proxied, remote_url)
-      return media_proxy_url(row.id, :small) if proxied
+      return @urls.media_proxy_url(row.id, :small) if proxied
 
       if row.thumbnail_file_name.present?
         return Assets.attachment_url(

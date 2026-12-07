@@ -98,6 +98,7 @@ module NativeTimeline
     def initialize(db, ids, viewer_id, html: Html.new)
       @viewer_id = viewer_id
       @html = html
+      @urls = Urls.instance
       @rendered = {}
       @emojis = {}
       @accounts = {}
@@ -223,8 +224,7 @@ module NativeTimeline
 
     def render_account(account, include_moved: true)
       unavailable = account.unavailable?
-      tag_manager = ActivityPub::TagManager.instance
-      uri = tag_manager.uri_for(account)
+      uri = @urls.account_uri(account)
       avatar, avatar_static = profile_image_urls(account, :avatar)
       header, header_static = profile_image_urls(account, :header)
 
@@ -240,7 +240,7 @@ module NativeTimeline
         group: account.group?,
         created_at: account.created_at.in_time_zone.midnight.as_json,
         note: unavailable ? '' : format_profile_text(account.note, account.local?),
-        url: tag_manager.url_for(account) || uri,
+        url: @urls.account_url(account) || uri,
         uri: uri,
         avatar: avatar,
         avatar_static: avatar_static,

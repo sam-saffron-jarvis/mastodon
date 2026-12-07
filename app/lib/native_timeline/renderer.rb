@@ -16,7 +16,7 @@ module NativeTimeline
       @relationships = relationships
       @tags = tags
       @html = html
-      @tag_manager = ActivityPub::TagManager.instance
+      @urls = Urls.instance
     end
 
     def status_json(status, shallow: false)
@@ -32,8 +32,8 @@ module NativeTimeline
         spoiler_text: row.spoiler_text,
         visibility: status.visibility == 'limited' ? 'private' : status.visibility,
         language: row.language,
-        uri: @tag_manager.uri_for(status),
-        url: @tag_manager.url_for(status),
+        uri: @urls.status_uri(status),
+        url: @urls.status_url(status),
         replies_count: row.replies_count || 0,
         reblogs_count: (!status.local? && row.untrusted_reblogs_count) || row.reblogs_count || 0,
         favourites_count: (!status.local? && row.untrusted_favourites_count) || row.favourites_count || 0,
@@ -54,7 +54,7 @@ module NativeTimeline
       result[:account] = @accounts.render(status.account_id)
       result[:media_attachments] = @attachments.media(status)
       result[:mentions] = status.active_mentions.map { |mention| mention_json(mention) }
-      result[:tags] = @tags.fetch(status.id, []).map { |tag| { name: tag.name, url: tag_url(tag.name) } }
+      result[:tags] = @tags.fetch(status.id, []).map { |tag| { name: tag.name, url: @urls.tag_url(tag.name) } }
       result[:emojis] = @accounts.emojis(self.class.emoji_text(status, @attachments), account.domain)
       result[:tagged_collections] = []
       result[:quote] = quote_json(status.quote, shallow: shallow)
@@ -81,7 +81,7 @@ module NativeTimeline
 
     def mention_json(mention)
       account = mention.account
-      { id: mention.account_id.to_s, username: account.pretty_username, url: @tag_manager.url_for(account), acct: account.pretty_acct }
+      { id: mention.account_id.to_s, username: account.pretty_username, url: @urls.account_url(account), acct: account.pretty_acct }
     end
   end
 end
