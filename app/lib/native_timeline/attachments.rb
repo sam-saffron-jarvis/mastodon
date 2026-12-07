@@ -26,6 +26,12 @@ module NativeTimeline
       @votes = votes&.value
     end
 
+    # Stock plucks choices without ORDER BY. A batch may choose a different
+    # plan and reorder multiple votes, so defer those pages to stock.
+    def unordered_poll_votes?
+      @votes&.each_value&.any? { |votes| votes.length > 1 }
+    end
+
     def account_ids
       @cards.values.filter_map(&:author_account_id).uniq
     end

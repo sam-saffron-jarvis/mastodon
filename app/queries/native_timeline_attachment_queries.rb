@@ -41,6 +41,5 @@ module NativeTimelineAttachmentQueries
     SELECT poll_id, choice
     FROM poll_votes
     WHERE account_id = :viewer_id AND poll_id = ANY(:poll_ids)
-    ORDER BY id
   SQL
 end

@@ -58,7 +58,7 @@ module NativeTimeline
       load_related(db, primary.filter_map { |row| rows[row.quoted_status_id]&.quoted_status_id }, rows)
       return false if rows.values.any?(&:featured_collection)
 
-      load_details(db, rows)
+      return false unless load_details(db, rows)
       @statuses = page.map { |row| @by_id.fetch(row.id) }
       @relationships = Relationships.new(db, @viewer_id, @statuses, @accounts, filter_results)
       true
@@ -86,6 +86,8 @@ module NativeTimeline
       mentions = mentions_result.value
       @tags = tags_result.value
       @attachments = Attachments.new(attachment_results, @viewer_id, html: @html)
+      return false if @attachments.unordered_poll_votes?
+
       mentions.each_value { |group| group.each { |mention| account_ids << mention.account_id } }
       account_ids.concat(@attachments.account_ids)
       @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html)
@@ -93,10 +95,17 @@ module NativeTimeline
       rows.each_value do |row|
         @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)
       end
-      texts = @by_id.values.group_by { |status| status.account.domain }.transform_values do |statuses|
-        statuses.map { |status| Renderer.emoji_text(status, @attachments) }
+      texts = Hash.new { |hash, domain| hash[domain] = [] }
+      @by_id.each_value do |status|
+        domain = status.account.domain
+        texts[domain] << Renderer.emoji_text(status, @attachments)
+        # The status scans the poll options in its own domain, but the poll
+        # scans them in its author's domain. These can differ on stored rows.
+        poll = @attachments.poll_row(status)
+        texts[poll.domain] << poll.options.join(' ') if poll && poll.domain != domain
       end
       @accounts.load_emojis(db, texts)
+      true
     end
   end
 end
