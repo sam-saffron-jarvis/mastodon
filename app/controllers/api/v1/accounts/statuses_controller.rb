@@ -41,7 +41,19 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
     return false unless %i(limit max_id since_id min_id).all? { |key| native_integer?(params[key]) }
     return false if limit_param(DEFAULT_STATUSES_LIMIT).zero?
 
-    AccountStatusesFilter::KEYS.all? { |key| params[key].nil? || params[key].is_a?(String) }
+    return false unless AccountStatusesFilter::KEYS.all? { |key| params[key].nil? || params[key].is_a?(String) }
+
+    !pinned_with_status_filter?
+  end
+
+  def pinned_with_status_filter?
+    # Merging a Status scope after pinned_scope replaces its pin-time order.
+    return false unless params[:pinned]
+
+    boolean = ActiveModel::Type::Boolean.new
+    return false unless boolean.cast(params[:pinned])
+
+    params[:tagged].present? || %i(only_media exclude_replies exclude_reblogs).any? { |key| boolean.cast(params[key]) }
   end
 
   def native_integer?(value)
