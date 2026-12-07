@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V1::Timelines::PublicController < Api::V1::Timelines::BaseController
+  include Api::NativeStatusRead
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }
   before_action :require_user!, if: :require_auth?
 
@@ -8,6 +9,12 @@ class Api::V1::Timelines::PublicController < Api::V1::Timelines::BaseController
 
   def show
     cache_if_unauthenticated!
+    page = native_status_read(:public, %w(local remote only_media)) { |feed| feed if feed.public_feed }
+    if page
+      @statuses = page.statuses
+      return render json: page.json
+    end
+
     @statuses = load_statuses
     render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
   end

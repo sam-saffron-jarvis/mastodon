@@ -3,12 +3,12 @@
 class Api::V1::StatusesController < Api::BaseController
   include Authorization
   include Api::InteractionPoliciesConcern
+  include Api::NativeStatusRead
 
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }, except: [:create, :update, :destroy]
   before_action -> { doorkeeper_authorize! :write, :'write:statuses' }, only:   [:create, :update, :destroy]
   before_action :require_user!, except:      [:index, :show]
   before_action :set_statuses, only:         [:index]
-  before_action :set_status, only:           [:show]
   before_action :set_thread, only:           [:create]
   before_action :set_quoted_status, only:    [:create]
   before_action :check_statuses_limit, only: [:index]
@@ -22,6 +22,24 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def show
+    native_result = native_status_read(:status, %w(id)) do |feed|
+      status_id = native_status_read_id
+      if status_id
+        case feed.show(status_id)
+        when :loaded then feed
+        when :missing then :missing
+        end
+      end
+    end
+    return not_found if native_result == :missing
+    if native_result
+      cache_if_unauthenticated!
+      return render json: native_result.json(single: true)
+    end
+
+    set_status
+    return if performed?
+
     cache_if_unauthenticated!
     @status = preload_collection([@status], Status).first
     render json: @status, serializer: REST::StatusSerializer

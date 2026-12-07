@@ -1,12 +1,23 @@
 # frozen_string_literal: true
 
 class Api::V1::Timelines::TagController < Api::V1::Timelines::TopicController
+  include Api::NativeStatusRead
+
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }
-  before_action :load_tag
 
   PERMITTED_PARAMS = %i(local limit only_media).freeze
 
   def show
+    page = native_status_read(:tag, %w(id local remote only_media any all none)) do |feed|
+      feed if params[:id].is_a?(String) && feed.public_feed(topic: true)
+    end
+    if page
+      cache_if_unauthenticated!
+      @statuses = page.statuses
+      return render json: page.json
+    end
+
+    load_tag
     cache_if_unauthenticated!
     @statuses = load_statuses
     render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
