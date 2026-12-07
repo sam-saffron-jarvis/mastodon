@@ -34,12 +34,12 @@ module NativeTimeline
       status_ids = (statuses.flat_map { |status| [status.id, status.reblog_of_id] } + quotes.map(&:quoted_status_id)).compact.uniq
       conversation_ids = (proper_statuses + quoted_statuses).filter_map(&:conversation_id).uniq
       pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status) }.uniq
-      author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
+      @author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
 
       flags, quote_visibility = db.pipeline do |p|
         [
           p.call(Queries::StatusFlags, viewer_id: @viewer_id, status_ids: status_ids, conversation_ids: conversation_ids, pinnable_status_ids: pinnable_ids),
-          p.call(Queries::QuoteVisibility, viewer_id: @viewer_id, author_ids: author_ids, status_ids: quote_targets),
+          p.call(Queries::QuoteVisibility, viewer_id: @viewer_id, author_ids: @author_ids, status_ids: quote_targets),
         ]
       end
 
@@ -80,6 +80,7 @@ module NativeTimeline
       return quote.state unless quote.accepted?
       return 'deleted' unless quoted_status
 
+      @accounts.restrict_viewer_follows(@author_ids)
       quote_filter_state(quoted_status) || quote.state
     end
 

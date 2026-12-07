@@ -121,7 +121,19 @@ module NativeTimeline
     end
 
     def [](id) = @accounts[id]
-    def following?(id) = !!self[id]&.followed_by_viewer
+
+    def restrict_viewer_follows(author_ids)
+      return if @follow_author_ids
+
+      # Once a quote is serialized, stock replaces the viewer's lazy follow
+      # lookup with a map containing only the page's authoring accounts.
+      @follow_author_ids = author_ids
+      @rendered.clear
+    end
+
+    def following?(id)
+      (!@follow_author_ids || @follow_author_ids.include?(id)) && !!self[id]&.followed_by_viewer
+    end
 
     def render(id)
       return unless (account = self[id])
