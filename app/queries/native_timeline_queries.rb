@@ -6,7 +6,7 @@ module NativeTimelineQueries
   fragment :status_with_details, <<~SQL
     SELECT s.id, s.account_id, s.conversation_id, s.reblog_of_id, s.poll_id,
            s.ordered_media_attachment_ids, s.in_reply_to_id, s.in_reply_to_account_id,
-           s.reply, s.local, s.uri, s.url, s.created_at, s.edited_at,
+           s.reply, s.local, s.uri, s.url, s.created_at, s.updated_at, s.edited_at,
            s.sensitive, s.spoiler_text, s.text, s.visibility, s.language, s.quote_approval_policy,
            GREATEST(stats.replies_count, 0) AS replies_count, GREATEST(stats.reblogs_count, 0) AS reblogs_count,
            GREATEST(stats.favourites_count, 0) AS favourites_count, GREATEST(stats.quotes_count, 0) AS quotes_count,

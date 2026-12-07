@@ -8,11 +8,12 @@ module NativeTimeline
 
     attr_reader :statuses
 
-    def initialize(viewer_id, limit, max_id)
+    def initialize(viewer_id, limit, max_id, content_cache: nil)
       @viewer_id = viewer_id
       @limit = limit
       @max_id = max_id
       @html = Html.new
+      @content_cache = content_cache
     end
 
     # Returns false only for a shape we intentionally leave to the stock renderer.
@@ -27,7 +28,7 @@ module NativeTimeline
     def json
       return '[]' if statuses.empty?
 
-      renderer = Renderer.new(@viewer_id, @accounts, @attachments, @relationships, @tags, html: @html)
+      renderer = Renderer.new(@viewer_id, @accounts, @attachments, @relationships, @tags, html: @html, content_cache: @content_cache)
       # Rails passes escape: false to the stock serializer for an application/json response.
       payload = statuses.map { |status| renderer.status_json(status) }
       ActiveSupport::JSON.encode(payload, escape: false)
@@ -96,7 +97,7 @@ module NativeTimeline
 
       mentions.each_value { |group| group.each { |mention| account_ids << mention.account_id } }
       account_ids.concat(@attachments.account_ids)
-      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html)
+      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html, content_cache: @content_cache)
       @by_id = {}
       rows.each_value do |row|
         @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)

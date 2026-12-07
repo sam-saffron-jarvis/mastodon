@@ -5,7 +5,7 @@ module NativeTimelineAccountQueries
 
   ById = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
     SELECT a.id, a.username, a.domain, a.display_name, a.note, a.fields,
-           a.uri, a.url, a.id_scheme, a.actor_type, a.created_at,
+           a.uri, a.url, a.id_scheme, a.actor_type, a.created_at, a.updated_at,
            a.locked, a.discoverable, a.indexable, a.hide_collections,
            a.show_media, a.show_media_replies, a.show_featured, a.memorial,
            a.requested_deletion_at, a.suspended_at, a.silenced_at, a.sensitized_at,

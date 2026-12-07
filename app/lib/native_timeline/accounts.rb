@@ -97,9 +97,10 @@ module NativeTimeline
       attr_reader :entity_cache
     end
 
-    def initialize(db, ids, viewer_id, html: Html.new)
+    def initialize(db, ids, viewer_id, html: Html.new, content_cache: nil)
       @viewer_id = viewer_id
       @html = html
+      @content_cache = content_cache
       @urls = Urls.instance
       @rendered = {}
       @emojis = {}
@@ -248,7 +249,7 @@ module NativeTimeline
         indexable: unavailable ? false : account.indexable,
         group: account.group?,
         created_at: account.created_at.in_time_zone.midnight.as_json,
-        note: unavailable ? '' : (@profile_notes[account.id] ||= format_profile_text(account.note, account.local?)),
+        note: unavailable ? '' : (@profile_notes[account.id] ||= render_note(account)),
         url: @urls.account_url(account) || uri,
         uri: uri,
         avatar: avatar,
@@ -299,15 +300,27 @@ module NativeTimeline
       [original, static]
     end
 
+    def render_note(account)
+      profile_fragment(account, account.note, :note) { format_profile_text(account.note, account.local?) }
+    end
+
     def render_fields(account)
       account.fields.map do |field|
         value = if field.verified_at && !account.local?
-                  TextFormatter.shortened_link(field.verified_url)
+                  profile_fragment(account, field.value, :verified_field) { TextFormatter.shortened_link(field.verified_url) }
                 else
-                  format_profile_text(field.value, account.local?, with_rel_me: true, with_domains: true, multiline: false)
+                  profile_fragment(account, field.value, :field, with_rel_me: true, with_domains: true, multiline: false) do
+                    format_profile_text(field.value, account.local?, with_rel_me: true, with_domains: true, multiline: false)
+                  end
                 end
         { name: field.name, value: value, verified_at: field.verified_at }
       end
+    end
+
+    def profile_fragment(account, text, kind, **options, &)
+      return yield unless @content_cache
+
+      @content_cache.fetch_profile(id: account.id, updated_at: account.updated_at, text: text, local: account.local?, kind: kind, **options, &)
     end
 
     def format_profile_text(text, local, **options)

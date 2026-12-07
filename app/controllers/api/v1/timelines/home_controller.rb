@@ -42,7 +42,8 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   end
 
   def show_native_home_timeline
-    timeline = NativeTimeline::Home.new(current_account.id, limit_param(DEFAULT_STATUSES_LIMIT), params[:max_id])
+    content_cache = NativeTimeline::ContentCache::DEFAULT if request.headers['X-Qsql-Content-Cache'] == '1'
+    timeline = NativeTimeline::Home.new(current_account.id, limit_param(DEFAULT_STATUSES_LIMIT), params[:max_id], content_cache:)
     return false unless with_read_replica { timeline.load }
 
     @statuses = timeline.statuses

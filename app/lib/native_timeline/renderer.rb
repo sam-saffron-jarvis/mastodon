@@ -5,13 +5,14 @@ module NativeTimeline
     include FormattingHelper
     include RoutingHelper
 
-    def initialize(viewer_id, accounts, attachments, relationships, tags, html: Html.new)
+    def initialize(viewer_id, accounts, attachments, relationships, tags, html: Html.new, content_cache: nil)
       @viewer_id = viewer_id
       @accounts = accounts
       @attachments = attachments
       @relationships = relationships
       @tags = tags
       @html = html
+      @content_cache = content_cache
       @formatted_content = {}
       @urls = Urls.instance
     end
@@ -64,6 +65,16 @@ module NativeTimeline
     private
 
     def format_status_content(status)
+      return render_status_content(status) unless @content_cache
+
+      row = status.row
+      @content_cache.fetch_status(id: row.id, updated_at: row.updated_at, edited_at: row.edited_at,
+                                  text: row.text, local: status.local?, quoted: !row.quote_state.nil?) do
+        render_status_content(status)
+      end
+    end
+
+    def render_status_content(status)
       status.local? ? status_content_format(status) : @html.strict(status.text)
     end
 
