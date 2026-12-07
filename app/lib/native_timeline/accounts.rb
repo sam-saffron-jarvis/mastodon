@@ -95,8 +95,9 @@ module NativeTimeline
       attr_reader :entity_cache
     end
 
-    def initialize(db, ids, viewer_id)
+    def initialize(db, ids, viewer_id, html: Html.new)
       @viewer_id = viewer_id
+      @html = html
       @rendered = {}
       @emojis = {}
       @accounts = {}
@@ -283,7 +284,7 @@ module NativeTimeline
       if local
         ProfileFormatter.new(text, self, options).to_s
       else
-        HtmlAwareFormatter.new(text, false, options).to_s
+        @html.strict(text)
       end
     rescue ArgumentError
       ''.html_safe # rubocop:disable Rails/OutputSafety

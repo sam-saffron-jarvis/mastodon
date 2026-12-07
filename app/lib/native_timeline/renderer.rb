@@ -9,12 +9,13 @@ module NativeTimeline
       [status.spoiler_text, status.text, *attachments.poll_text(status)].join(' ')
     end
 
-    def initialize(viewer_id, accounts, attachments, relationships, tags)
+    def initialize(viewer_id, accounts, attachments, relationships, tags, html: Html.new)
       @viewer_id = viewer_id
       @accounts = accounts
       @attachments = attachments
       @relationships = relationships
       @tags = tags
+      @html = html
       @tag_manager = ActivityPub::TagManager.instance
     end
 
@@ -44,7 +45,7 @@ module NativeTimeline
         bookmarked: @relationships.bookmarked?(status),
       }
       result[:pinned] = @relationships.pinned?(status) if @relationships.pinnable?(status)
-      result[:content] = status_content_format(status)
+      result[:content] = status.local? ? status_content_format(status) : @html.strict(status.text)
       result[:filtered] = @relationships.filtered(status)
       result[:reblog] = status.reblog && status_json(status.reblog)
       if own_post || account.user_shows_application?

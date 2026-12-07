@@ -16,8 +16,9 @@ module NativeTimeline
        (batch.call(NativeTimelineAttachmentQueries::PollVotes, poll_ids: poll_ids, viewer_id: viewer_id) if viewer_id)]
     end
 
-    def initialize(results, viewer_id)
+    def initialize(results, viewer_id, html: Html.new)
       @viewer_id = viewer_id
+      @html = html
       media, cards, polls, votes = results
       @media = media.value
       @cards = cards.value
@@ -73,7 +74,7 @@ module NativeTimeline
         author_url: row.author_url,
         provider_name: row.provider_name,
         provider_url: row.provider_url,
-        html: Sanitize.fragment(row.html, Sanitize::Config::MASTODON_OEMBED),
+        html: @html.oembed(row.html),
         width: row.width,
         height: row.height,
         image: card_image_url(row),

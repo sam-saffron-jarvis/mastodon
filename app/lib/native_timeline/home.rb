@@ -12,6 +12,7 @@ module NativeTimeline
       @viewer_id = viewer_id
       @limit = limit
       @max_id = max_id
+      @html = Html.new
     end
 
     # Returns false only for a shape we intentionally leave to the stock renderer.
@@ -26,7 +27,7 @@ module NativeTimeline
     def json
       return '[]' if statuses.empty?
 
-      renderer = Renderer.new(@viewer_id, @accounts, @attachments, @relationships, @tags)
+      renderer = Renderer.new(@viewer_id, @accounts, @attachments, @relationships, @tags, html: @html)
       # Rails passes escape: false to the stock serializer for an application/json response.
       payload = statuses.map { |status| renderer.status_json(status) }
       ActiveSupport::JSON.encode(payload, escape: false)
@@ -84,10 +85,10 @@ module NativeTimeline
       end
       mentions = mentions_result.value
       @tags = tags_result.value
-      @attachments = Attachments.new(attachment_results, @viewer_id)
+      @attachments = Attachments.new(attachment_results, @viewer_id, html: @html)
       mentions.each_value { |group| group.each { |mention| account_ids << mention.account_id } }
       account_ids.concat(@attachments.account_ids)
-      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id)
+      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html)
       @by_id = {}
       rows.each_value do |row|
         @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)
