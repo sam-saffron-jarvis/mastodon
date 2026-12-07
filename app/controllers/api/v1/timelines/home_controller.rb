@@ -9,6 +9,8 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   PERMITTED_PARAMS = %i(local limit exclude_direct exclude_reblogs exclude_quotes exclude_replies).freeze
 
   def show
+    return if native_home_timeline? && show_native_home_timeline
+
     with_read_replica do
       @statuses = load_statuses
       @relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
@@ -23,6 +25,22 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   end
 
   private
+
+  def native_home_timeline?
+    request.headers['X-Qsql-Native'] == '1' &&
+      (params.keys - %w(controller action format limit max_id)).empty? &&
+      %i(limit max_id).all? { |key| params[key].nil? || (params[key].is_a?(String) && params[key].match?(/\A-?\d+\z/)) }
+  end
+
+  def show_native_home_timeline
+    timeline = NativeTimeline::Home.new(current_account.id, limit_param(DEFAULT_STATUSES_LIMIT), params[:max_id])
+    return false unless with_read_replica { timeline.load }
+
+    @statuses = timeline.statuses
+    add_async_refresh_header(account_home_feed.async_refresh, retry_seconds: 5)
+    render json: timeline.json, status: account_home_feed.regenerating? ? 206 : 200
+    true
+  end
 
   def load_statuses
     preloaded_home_statuses

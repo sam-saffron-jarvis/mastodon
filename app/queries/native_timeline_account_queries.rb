@@ -1,0 +1,56 @@
+# frozen_string_literal: true
+
+module NativeTimelineAccountQueries
+  extend Qsql::Queries
+
+  ById = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT a.id, a.username, a.domain, a.display_name, a.note, a.fields,
+           a.uri, a.url, a.id_scheme, a.actor_type, a.created_at,
+           a.locked, a.discoverable, a.indexable, a.hide_collections,
+           a.show_media, a.show_media_replies, a.show_featured, a.memorial,
+           a.requested_deletion_at, a.suspended_at, a.silenced_at, a.sensitized_at,
+           a.feature_approval_policy, a.moved_to_account_id,
+           a.avatar_file_name, a.avatar_content_type, a.avatar_description, a.avatar_storage_schema_version,
+           a.header_file_name, a.header_content_type, a.header_description, a.header_storage_schema_version,
+           COALESCE(stats.followers_count, 0) AS followers_count,
+           COALESCE(stats.following_count, 0) AS following_count,
+           COALESCE(stats.statuses_count, 0) AS statuses_count,
+           stats.last_status_at, u.id AS user_id, u.settings AS user_settings,
+           role.id AS role_id, role.name AS role_name, role.color AS role_color,
+           role.highlighted AS role_highlighted, role.permissions AS role_permissions,
+           COALESCE(everyone.permissions, 0) AS everyone_permissions,
+           outgoing.account_id IS NOT NULL AS followed_by_viewer,
+           incoming.account_id IS NOT NULL AS follows_viewer
+    FROM accounts a
+    LEFT JOIN account_stats stats ON stats.account_id = a.id
+    LEFT JOIN LATERAL (
+      SELECT id, role_id, settings FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
+    ) u ON a.domain IS NULL
+    LEFT JOIN user_roles everyone ON everyone.id = -99 AND u.id IS NOT NULL
+    LEFT JOIN user_roles role ON role.id = COALESCE(u.role_id, everyone.id)
+    LEFT JOIN follows outgoing ON outgoing.account_id = :viewer_id AND outgoing.target_account_id = a.id
+    LEFT JOIN follows incoming ON incoming.account_id = a.id AND incoming.target_account_id = :viewer_id
+    WHERE a.id = ANY(:ids)
+  SQL
+
+  ByHandle = many(<<~SQL).skip_if_empty(:usernames)
+    SELECT a.id, a.username, a.domain, a.url, a.uri, a.id_scheme,
+           request.username AS lookup_username, request.domain AS lookup_domain
+    FROM unnest(:usernames::text[], :domains::text[]) AS request(username, domain)
+    JOIN accounts a ON lower(a.username) = request.username
+      AND COALESCE(lower(a.domain), '') = COALESCE(request.domain, '')
+  SQL
+
+  Emojis = many(<<~SQL).skip_if_empty(:shortcodes)
+    SELECT DISTINCT ON (e.shortcode, e.domain)
+           e.id, e.shortcode, e.domain, e.image_file_name, e.image_storage_schema_version, e.visible_in_picker
+    FROM unnest(:shortcodes::text[], :domains::text[]) AS request(shortcode, domain)
+    JOIN custom_emojis e ON e.shortcode = request.shortcode AND e.domain IS NOT DISTINCT FROM request.domain
+    WHERE NOT e.disabled
+    ORDER BY e.shortcode, e.domain, e.id DESC
+  SQL
+
+  Settings = many(<<~SQL).index_by(:var).skip_if_empty(:keys)
+    SELECT var, value FROM settings WHERE var = ANY(:keys)
+  SQL
+end

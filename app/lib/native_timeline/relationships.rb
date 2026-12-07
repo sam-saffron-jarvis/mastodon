@@ -1,0 +1,196 @@
+# frozen_string_literal: true
+
+module NativeTimeline
+  class Relationships
+    Queries = NativeTimelineRelationshipQueries
+    PINNABLE_VISIBILITIES = %w(public unlisted private).freeze
+    FILTER_ACTIONS = { 0 => 'warn', 1 => 'hide', 2 => 'blur' }.freeze
+    EMPTY_HASH = {}.freeze
+    EMPTY_ARRAY = [].freeze
+
+    def initialize(db, viewer_id, statuses, accounts)
+      @viewer_id = viewer_id
+      @accounts = accounts
+      @flags = @quote_visibility = @filtered = EMPTY_HASH
+      return if statuses.empty?
+
+      proper_statuses = statuses.map(&:proper)
+      quotes = proper_statuses.filter_map(&:quote)
+      quoted_statuses = quotes.filter_map(&:quoted_status)
+      # The quote on a shallow quoted status still needs a visibility decision
+      # for its quoted_status_id, even though it does not render another status.
+      quote_targets = (statuses + proper_statuses + quoted_statuses).filter_map do |status|
+        quote = status.quote
+        quote.quoted_status&.id if quote&.accepted?
+      end.uniq
+
+      status_ids = (statuses.flat_map { |status| [status.id, status.reblog_of_id] } + quotes.map(&:quoted_status_id)).compact.uniq
+      conversation_ids = (proper_statuses + quoted_statuses).filter_map(&:conversation_id).uniq
+      pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status) }.uniq
+      author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
+      filter_binds = { viewer_id: @viewer_id, now: Time.now.utc }
+
+      flags, filters, keywords, filter_statuses, quote_visibility = db.pipeline do |p|
+        [
+          p.call(Queries::StatusFlags, viewer_id: @viewer_id, status_ids: status_ids, conversation_ids: conversation_ids, pinnable_status_ids: pinnable_ids),
+          p.call(Queries::Filters, **filter_binds),
+          p.call(Queries::FilterKeywords, **filter_binds),
+          p.call(Queries::FilterStatuses, **filter_binds),
+          p.call(Queries::QuoteVisibility, viewer_id: @viewer_id, author_ids: author_ids, status_ids: quote_targets),
+        ]
+      end
+
+      @flags = flags.value.group_by(&:first).transform_values { |rows| rows.to_h { |_, id| [id, true] } }
+      @quote_visibility = quote_visibility.value
+      @filtered = build_filters_map(statuses, filters.value, keywords.value, filter_statuses.value)
+    end
+
+    def favourited?(status)
+      flag?('favourite', status.id)
+    end
+
+    def reblogged?(status)
+      flag?('reblog', status.id)
+    end
+
+    def muted?(status)
+      flag?('mute', status.conversation_id)
+    end
+
+    def bookmarked?(status)
+      flag?('bookmark', status.id)
+    end
+
+    def pinned?(status)
+      flag?('pin', status.id)
+    end
+
+    def pinnable?(status)
+      !@viewer_id.nil? && @viewer_id == status.account_id && !status.reblog? && PINNABLE_VISIBILITIES.include?(status.visibility)
+    end
+
+    def filtered(status)
+      @filtered.fetch(status.id, EMPTY_ARRAY)
+    end
+
+    def quote_state(quote, quoted_status)
+      return quote.state unless quote.accepted?
+      return 'deleted' unless quoted_status
+
+      quote_filter_state(quoted_status) || quote.state
+    end
+
+    def quoted_status_visible?(quote, quoted_status)
+      quote.accepted? && !quoted_status.nil? && !quoted_status.reblog? && quote_filter_state(quoted_status) != 'unauthorized'
+    end
+
+    def quote_approval(status)
+      status = status.proper
+      policy = InteractionPolicy.new(status.quote_approval_policy)
+      {
+        automatic: policy.automatic.as_keys,
+        manual: policy.manual.as_keys,
+        current_user: quote_policy_for_viewer(status, policy),
+      }
+    end
+
+    private
+
+    def flag?(kind, id)
+      @flags.fetch(kind, EMPTY_HASH).key?(id)
+    end
+
+    def build_filters_map(statuses, filters, keywords, filter_statuses)
+      now = Time.now.utc
+      rules = (keywords.keys | filter_statuses.keys).filter_map do |id|
+        filter = filters[id]
+        next if filter.nil? || (filter.expires_at && filter.expires_at < now)
+
+        regexp = Regexp.union(keywords[id].map { |keyword| keyword_regex(keyword) }) if keywords.key?(id)
+        status_ids = filter_statuses[id]&.map(&:status_id)
+        rendered = { id: id.to_s, title: filter.phrase, context: filter.context, expires_at: filter.expires_at, filter_action: FILTER_ACTIONS[filter.action] }
+        [rendered, regexp, status_ids]
+      end
+      return EMPTY_HASH if rules.empty?
+
+      searchable_texts = {}
+      targets = statuses.flat_map { |status| [status, status.proper.quote&.quoted_status] }.compact.uniq(&:id)
+      targets.each_with_object({}) do |status, result|
+        proper = status.proper
+        status_ids = [status.id, status.reblog_of_id].compact
+        matches = rules.filter_map do |filter, regexp, filter_status_ids|
+          keyword = regexp&.match((searchable_texts[proper.id] ||= searchable_text(proper)))
+          matched_statuses = status_ids & filter_status_ids if filter_status_ids
+          next if keyword.nil? && (matched_statuses.nil? || matched_statuses.empty?)
+
+          { filter: filter, keyword_matches: keyword && [keyword.to_s], status_matches: matched_statuses&.map(&:to_s) }
+        end
+        next if matches.empty?
+
+        result[status.id] = matches
+        result[status.reblog_of_id] = matches if status.reblog?
+      end
+    end
+
+    def keyword_regex(rule)
+      escaped = Regexp.escape(rule.keyword)
+      return /#{escaped}/i unless rule.whole_word
+
+      start_boundary = '\b' if /\A[[:word:]]/.match?(rule.keyword)
+      end_boundary = '\b' if /[[:word:]]\z/.match?(rule.keyword)
+      /(?mix:#{start_boundary}#{escaped}#{end_boundary})/
+    end
+
+    def searchable_text(status)
+      [
+        status.spoiler_text,
+        PlainTextFormatter.new(status.text, status.local?).to_s,
+        status.preloadable_poll&.options&.join("\n\n"),
+        status.ordered_media_attachments.map(&:description).join("\n\n"),
+      ].compact.join("\n\n")
+    end
+
+    def quote_filter_state(status)
+      return if @viewer_id == status.account_id
+
+      visibility = @quote_visibility[status.id]
+      if visibility.nil? || !policy_allows_show?(status, visibility)
+        'unauthorized'
+      elsif visibility.blocked_domain
+        'blocked_domain'
+      elsif visibility.blocked_account
+        'blocked_account'
+      elsif visibility.muted_account
+        'muted_account'
+      end
+    end
+
+    def policy_allows_show?(status, visibility)
+      return false unless visibility.author_available
+
+      case status.visibility
+      when 'direct', 'limited'
+        visibility.mentioned
+      when 'private'
+        visibility.mentioned || (visibility.author_preloaded && @accounts.following?(status.account_id))
+      else
+        !visibility.blocked_by_author && !visibility.blocked_by_author_domain
+      end
+    end
+
+    def quote_policy_for_viewer(status, policy)
+      return 'denied' if @viewer_id.nil? || status.visibility == 'direct' || status.reblog?
+      return 'automatic' if @viewer_id == status.account_id || sub_policy_allows_viewer?(status, policy.automatic)
+      return 'manual' if sub_policy_allows_viewer?(status, policy.manual)
+      return 'unknown' if policy.automatic.unsupported_policy? || policy.manual.unsupported_policy?
+
+      'denied'
+    end
+
+    def sub_policy_allows_viewer?(status, policy)
+      policy.public? ||
+        (policy.followers? && @accounts.following?(status.account_id)) ||
+        (policy.following? && @accounts[status.account_id]&.follows_viewer)
+    end
+  end
+end
