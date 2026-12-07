@@ -8,11 +8,45 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
 
   def index
     cache_if_unauthenticated!
+    if @native_account_statuses
+      @statuses = @native_account_statuses.statuses
+      return render json: @native_account_statuses.json
+    end
+
     @statuses = load_statuses
     render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
   end
 
   private
+
+  def set_account
+    if native_account_statuses?
+      native = NativeAccountStatuses.new(params[:account_id].to_i, current_account, limit: limit_param(DEFAULT_STATUSES_LIMIT), params: params)
+      case native.load
+      when :missing then raise ActiveRecord::RecordNotFound
+      when :loaded then return @native_account_statuses = native
+      end
+    end
+
+    super
+  end
+
+  def native_account_statuses?
+    return false unless request.headers['X-Qsql-Native'] == '1'
+    return false if replica_enabled? || request.query_parameters.key?('account_id')
+    return false unless (params.keys - %w(controller action account_id limit max_id since_id min_id) - AccountStatusesFilter::KEYS.map(&:to_s)).empty?
+
+    id = params[:account_id]
+    return false unless id.is_a?(String) && id.match?(/\A(?:0|[1-9]\d{0,18})\z/) && id.to_i < (2**63)
+    return false unless %i(limit max_id since_id min_id).all? { |key| native_integer?(params[key]) }
+    return false if limit_param(DEFAULT_STATUSES_LIMIT).zero?
+
+    AccountStatusesFilter::KEYS.all? { |key| params[key].nil? || params[key].is_a?(String) }
+  end
+
+  def native_integer?(value)
+    value.nil? || (value.is_a?(String) && value.match?(/\A-?\d{1,19}\z/) && value.to_i.between?(-(2**63), (2**63) - 1))
+  end
 
   def load_statuses
     @account.unavailable? ? [] : preloaded_account_statuses
