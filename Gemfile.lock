@@ -7,6 +7,12 @@ GIT
       hkdf (~> 0.2)
       jwt (~> 2.0)
 
+PATH
+  remote: /var/www/qsql
+  specs:
+    qsql (0.1.0)
+      pg (>= 1.5)
+
 GEM
   remote: https://rubygems.org/
   specs:
@@ -1054,6 +1060,7 @@ DEPENDENCIES
   public_suffix (~> 7.0)
   puma
   pundit (~> 2.3)
+  qsql!
   rack-attack (~> 6.6)
   rack-cors
   rack-proxy
