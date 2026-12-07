@@ -86,7 +86,7 @@ module NativeTimeline
 
     # TextFormatter ordinarily resolves bio and field mentions via EntityCache,
     # which can instantiate an Account and query on cache misses.
-    class ProfileFormatter < TextFormatter
+    class ProfileFormatter < LocalTextFormatter
       def initialize(text, entity_cache, options)
         super(text, options)
         @entity_cache = entity_cache

@@ -2,9 +2,6 @@
 
 module NativeTimeline
   class Renderer
-    include FormattingHelper
-    include RoutingHelper
-
     def initialize(viewer_id, accounts, attachments, relationships, tags, html: Html.new, content_cache: nil)
       @viewer_id = viewer_id
       @accounts = accounts
@@ -75,7 +72,12 @@ module NativeTimeline
     end
 
     def render_status_content(status)
-      status.local? ? status_content_format(status) : @html.strict(status.text)
+      return @html.strict(status.text) unless status.local?
+
+      LocalTextFormatter.new(status.text, preloaded_accounts: [status.account] + status.active_mentions.map(&:account),
+                                          quoted_status: status.quote&.quoted_status).to_s
+    rescue ArgumentError
+      ''
     end
 
     def quote_json(quote, shallow:)
