@@ -11,7 +11,7 @@ gem 'thor', '~> 1.2'
 gem 'dotenv'
 gem 'haml-rails', '~>3.0'
 gem 'pg', '~> 1.5'
-gem 'qsql', path: '/var/www/qsql', require: 'qsql/rails'
+gem 'qsql', git: 'https://github.com/SamSaffron/qsql', ref: '531fbdaf1d3264b00693b69d70422cc7621c8af5', require: 'qsql/rails'
 gem 'pghero'
 
 gem 'aws-sdk-core', require: false

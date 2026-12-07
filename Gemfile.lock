@@ -1,4 +1,12 @@
 GIT
+  remote: https://github.com/SamSaffron/qsql
+  revision: 531fbdaf1d3264b00693b69d70422cc7621c8af5
+  ref: 531fbdaf1d3264b00693b69d70422cc7621c8af5
+  specs:
+    qsql (0.1.0)
+      pg (>= 1.5)
+
+GIT
   remote: https://github.com/mastodon/webpush.git
   revision: 9631ac63045cfabddacc69fc06e919b4c13eb913
   ref: 9631ac63045cfabddacc69fc06e919b4c13eb913
@@ -6,12 +14,6 @@ GIT
     webpush (1.1.0)
       hkdf (~> 0.2)
       jwt (~> 2.0)
-
-PATH
-  remote: /var/www/qsql
-  specs:
-    qsql (0.1.0)
-      pg (>= 1.5)
 
 GEM
   remote: https://rubygems.org/
