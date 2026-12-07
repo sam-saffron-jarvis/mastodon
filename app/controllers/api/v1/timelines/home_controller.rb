@@ -34,7 +34,9 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   private
 
   def native_home_timeline?
-    request.headers['X-Qsql-Native'] == '1' &&
+    # qsql currently uses the base connection rather than the selected
+    # ApplicationRecord pool. Until those roles can match, keep stock routing.
+    request.headers['X-Qsql-Native'] == '1' && !replica_enabled? &&
       (params.keys - %w(controller action format limit max_id)).empty? &&
       %i(limit max_id).all? { |key| params[key].nil? || (params[key].is_a?(String) && params[key].match?(/\A-?\d+\z/)) }
   end
