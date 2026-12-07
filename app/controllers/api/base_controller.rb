@@ -41,7 +41,10 @@ class Api::BaseController < ApplicationController
   end
 
   def current_resource_owner
-    @current_user ||= User.find(doorkeeper_token.resource_owner_id) if doorkeeper_token
+    token = doorkeeper_token
+    return unless token
+
+    @current_user ||= @native_api_auth_lookup ? @native_api_auth_lookup.owner : User.find(token.resource_owner_id)
   end
 
   def current_user
@@ -97,6 +100,28 @@ class Api::BaseController < ApplicationController
   end
 
   private
+
+  def doorkeeper_token
+    return super unless request.headers['X-Qsql-Native-Auth'] == '1'
+    return @doorkeeper_token if defined?(@doorkeeper_token)
+
+    # Keep session, mutation and alternate connection/Doorkeeper paths on
+    # stock. Rack::Attack still does its own lookup before the controller.
+    if !request.get? || request.get_header('HTTP_COOKIE').present? || replica_enabled? ||
+       ApplicationRecord.current_role != ActiveRecord::Base.current_role || !NativeApiAuth.supported_configuration?
+      return ActiveSupport::Notifications.instrument('native.api_auth', path: :fallback, reason: :unsupported_request) { super }
+    end
+
+    credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
+    unless NativeApiAuth.supported_token?(credential)
+      return ActiveSupport::Notifications.instrument('native.api_auth', path: :fallback, reason: :unsupported_credential) { super }
+    end
+
+    ActiveSupport::Notifications.instrument('native.api_auth', path: :native) do
+      @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application: controller_path == 'api/v1/apps/credentials')
+      @doorkeeper_token = @native_api_auth_lookup.token
+    end
+  end
 
   def respond_with_error(code)
     render json: { error: Rack::Utils::HTTP_STATUS_CODES[code] }, status: code
