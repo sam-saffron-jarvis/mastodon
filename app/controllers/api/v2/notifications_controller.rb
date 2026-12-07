@@ -11,6 +11,8 @@ class Api::V2::NotificationsController < Api::BaseController
   MAX_NOTIFICATIONS_COUNT_LIMIT = 1_000
 
   def index
+    return if native_notifications? && show_native_notifications
+
     with_read_replica do
       @notifications = load_notifications
       @grouped_notifications = load_grouped_notifications
@@ -62,6 +64,33 @@ class Api::V2::NotificationsController < Api::BaseController
   end
 
   private
+
+  def native_notifications?
+    return false unless request.headers['X-Qsql-Native'] == '1'
+    return false unless (params.keys - %w(controller action format limit max_id min_id since_id expand_accounts)).empty?
+    return false unless [nil, 'full', 'partial_avatars'].include?(params[:expand_accounts])
+
+    %i(limit max_id min_id since_id).all? do |key|
+      value = params[key]
+      value.nil? || (value.is_a?(String) && value.match?(/\A-?\d{1,19}\z/) && value.to_i.between?(-(2**63), (2**63) - 1))
+    end
+  end
+
+  def show_native_notifications
+    page = NativeNotifications.new(
+      current_account.id,
+      limit: limit_param(DEFAULT_NOTIFICATIONS_LIMIT),
+      max_id: params[:max_id]&.to_i,
+      min_id: params[:min_id]&.to_i,
+      since_id: params[:since_id]&.to_i,
+      partial_avatars: expand_accounts_param == 'partial_avatars'
+    )
+    return false unless with_read_replica { page.load }
+
+    @notifications = page.notifications
+    render json: page.json
+    true
+  end
 
   def load_notifications
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#load_notifications') do
