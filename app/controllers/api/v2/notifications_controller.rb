@@ -67,6 +67,8 @@ class Api::V2::NotificationsController < Api::BaseController
 
   def native_notifications?
     return false unless request.headers['X-Qsql-Native'] == '1'
+    # qsql's Rails source uses the base connection, not the selected replica.
+    return false if replica_enabled?
     return false unless (params.keys - %w(controller action format limit max_id min_id since_id expand_accounts)).empty?
     return false unless [nil, 'full', 'partial_avatars'].include?(params[:expand_accounts])
 
