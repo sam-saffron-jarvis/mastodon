@@ -21,6 +21,7 @@ module NativeFederationRead
   def local_actor(identifier, username: false)
     if username
       return unless identifier.is_a?(String) && identifier.match?(/\A[A-Za-z0-9_]{1,64}\z/)
+      return if [Account::INSTANCE_ACTOR_USERNAME, Rails.configuration.x.local_domain].any? { |name| identifier.casecmp?(name) }
     else
       identifier = integer(identifier)
       return unless identifier&.positive?
