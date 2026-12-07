@@ -11,10 +11,17 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   def show
     return if native_home_timeline? && show_native_home_timeline
 
+    ar_fixed = nil
     with_read_replica do
       @statuses = load_statuses
+      if request.headers['X-Ar-Fixed'] == '1'
+        ar_fixed = ArFixedHomeTimeline.new(@statuses, current_account)
+        ar_fixed.preload_quotes
+      end
       @relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
     end
+
+    ar_fixed&.preload_serialization
 
     add_async_refresh_header(account_home_feed.async_refresh, retry_seconds: 5)
 
