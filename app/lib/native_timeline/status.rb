@@ -32,6 +32,10 @@ module NativeTimeline
       @attachments = attachments
     end
 
+    def emoji_text
+      @emoji_text ||= [spoiler_text, text, *(@attachments.poll_row(self)&.options)].join(' ')
+    end
+
     def local?
       row.local || uri.nil?
     end

@@ -2,6 +2,8 @@
 
 module NativeTimeline
   class Accounts
+    EMPTY = [].freeze
+
     class Actor < SimpleDelegator
       def local? = domain.nil?
       def remote? = !local?
@@ -14,13 +16,13 @@ module NativeTimeline
       def pretty_username = invalidated_username? ? id.to_s : username
 
       def pretty_acct
-        if invalidated_username?
-          "#{id}@handle.invalid"
-        elsif local?
-          username
-        else
-          "#{username}@#{Addressable::IDNA.to_unicode(domain)}"
-        end
+        @pretty_acct ||= if invalidated_username?
+                           "#{id}@handle.invalid"
+                         elsif local?
+                           username
+                         else
+                           "#{username}@#{Addressable::IDNA.to_unicode(domain)}"
+                         end
       end
     end
 
@@ -101,6 +103,10 @@ module NativeTimeline
       @urls = Urls.instance
       @rendered = {}
       @emojis = {}
+      @shortcode_lists = {}
+      @emoji_lists = {}
+      @profile_notes = {}
+      @profile_fields = {}
       @accounts = {}
       @mentions = {}
       return if ids.empty?
@@ -188,7 +194,10 @@ module NativeTimeline
     end
 
     def emojis(text, domain)
-      shortcodes(text).filter_map { |shortcode| @emojis[[shortcode, domain]] }
+      codes = shortcodes(text)
+      return EMPTY if codes.empty?
+
+      @emoji_lists[[domain, codes]] ||= codes.filter_map { |shortcode| @emojis[[shortcode, domain]] }
     end
 
     def mention(username, domain)
@@ -206,9 +215,9 @@ module NativeTimeline
     end
 
     def shortcodes(text)
-      return [] if text.blank?
+      return EMPTY if text.nil? || !text.include?(':')
 
-      text.scan(CustomEmoji::SCAN_RE).map!(&:first).uniq
+      @shortcode_lists[text] ||= text.scan(CustomEmoji::SCAN_RE).map!(&:first).uniq
     end
 
     def render_emoji(emoji)
@@ -239,7 +248,7 @@ module NativeTimeline
         indexable: unavailable ? false : account.indexable,
         group: account.group?,
         created_at: account.created_at.in_time_zone.midnight.as_json,
-        note: unavailable ? '' : format_profile_text(account.note, account.local?),
+        note: unavailable ? '' : (@profile_notes[account.id] ||= format_profile_text(account.note, account.local?)),
         url: @urls.account_url(account) || uri,
         uri: uri,
         avatar: avatar,
@@ -273,7 +282,7 @@ module NativeTimeline
       end
       payload[:emojis] = unavailable ? [] : emojis(account.emojifiable_text, account.domain)
       payload[:roles] = render_roles(account) if account.local?
-      payload[:fields] = unavailable ? [] : render_fields(account)
+      payload[:fields] = unavailable ? EMPTY : (@profile_fields[account.id] ||= render_fields(account))
       payload
     end
 

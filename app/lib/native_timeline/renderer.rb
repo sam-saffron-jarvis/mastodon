@@ -5,10 +5,6 @@ module NativeTimeline
     include FormattingHelper
     include RoutingHelper
 
-    def self.emoji_text(status, attachments)
-      [status.spoiler_text, status.text, *attachments.poll_text(status)].join(' ')
-    end
-
     def initialize(viewer_id, accounts, attachments, relationships, tags, html: Html.new)
       @viewer_id = viewer_id
       @accounts = accounts
@@ -16,6 +12,7 @@ module NativeTimeline
       @relationships = relationships
       @tags = tags
       @html = html
+      @formatted_content = {}
       @urls = Urls.instance
     end
 
@@ -45,7 +42,7 @@ module NativeTimeline
         bookmarked: @relationships.bookmarked?(status),
       }
       result[:pinned] = @relationships.pinned?(status) if @relationships.pinnable?(status)
-      result[:content] = status.local? ? status_content_format(status) : @html.strict(status.text)
+      result[:content] = (@formatted_content[status.id] ||= format_status_content(status))
       result[:filtered] = @relationships.filtered(status)
       result[:reblog] = status.reblog && status_json(status.reblog)
       if own_post || account.user_shows_application?
@@ -55,7 +52,7 @@ module NativeTimeline
       result[:media_attachments] = @attachments.media(status)
       result[:mentions] = status.active_mentions.map { |mention| mention_json(mention) }
       result[:tags] = @tags.fetch(status.id, []).map { |tag| { name: tag.name, url: @urls.tag_url(tag.name) } }
-      result[:emojis] = @accounts.emojis(self.class.emoji_text(status, @attachments), account.domain)
+      result[:emojis] = @accounts.emojis(status.emoji_text, account.domain)
       result[:tagged_collections] = []
       result[:quote] = quote_json(status.quote, shallow: shallow)
       result[:card] = @attachments.card(status, @accounts)
@@ -65,6 +62,10 @@ module NativeTimeline
     end
 
     private
+
+    def format_status_content(status)
+      status.local? ? status_content_format(status) : @html.strict(status.text)
+    end
 
     def quote_json(quote, shallow:)
       return unless quote&.acceptable?

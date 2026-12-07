@@ -108,11 +108,11 @@ module NativeTimeline
       texts = Hash.new { |hash, domain| hash[domain] = [] }
       @by_id.each_value do |status|
         domain = status.account.domain
-        texts[domain] << Renderer.emoji_text(status, @attachments)
+        texts[domain] << status.emoji_text
         # The status scans the poll options in its own domain, but the poll
         # scans them in its author's domain. These can differ on stored rows.
         poll = @attachments.poll_row(status)
-        texts[poll.domain] << poll.options.join(' ') if poll && poll.domain != domain
+        texts[poll.domain] << @attachments.poll_emoji_text(poll) if poll && poll.domain != domain
       end
       texts
     end

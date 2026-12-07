@@ -18,6 +18,7 @@ module NativeTimeline
 
     def initialize(results, viewer_id, html: Html.new)
       @viewer_id = viewer_id
+      @poll_emoji_texts = {}
       @html = html
       @urls = Urls.instance
       media, cards, polls, votes = results
@@ -45,8 +46,8 @@ module NativeTimeline
       @polls[status.poll_id]
     end
 
-    def poll_text(status)
-      poll_row(status)&.options || EMPTY
+    def poll_emoji_text(row)
+      @poll_emoji_texts[row.id] ||= row.options.join(' ')
     end
 
     def ordered_media_rows(status)
@@ -117,7 +118,7 @@ module NativeTimeline
       result[:options] = row.options.map.with_index do |title, index|
         { title: title, votes_count: show_totals ? (row.cached_tallies[index] || 0) : nil }
       end
-      result[:emojis] = accounts.emojis(row.options.join(' '), row.domain)
+      result[:emojis] = accounts.emojis(poll_emoji_text(row), row.domain)
       result
     end
 
