@@ -4,7 +4,8 @@ module NativeFederationReadQueries
   extend Qsql::Queries
 
   fragment :actor_graph, <<~SQL
-    SELECT to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
+    SELECT a.id AS actor_id,
+           to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
                                                             'attribution_domains', a.attribution_domains::text) AS actor,
            to_jsonb(u) || jsonb_build_object('chosen_languages', u.chosen_languages::text,
                                               'otp_backup_codes', u.otp_backup_codes::text) AS owner,
@@ -17,7 +18,7 @@ module NativeFederationReadQueries
       SELECT * FROM account_deletion_requests WHERE account_id = a.id ORDER BY id LIMIT 1
     ) d ON true
     LEFT JOIN account_stats stats ON stats.account_id = a.id
-    WHERE a.domain IS NULL AND a.id <> -99
+    WHERE a.domain IS NULL
   SQL
 
   ActorById = one(<<~SQL)

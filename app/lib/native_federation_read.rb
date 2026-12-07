@@ -35,6 +35,8 @@ module NativeFederationRead
       end
     end
     return :missing unless row
+    # Older installations can retain a previous domain as the instance actor's username.
+    return if row.actor_id == Account::INSTANCE_ACTOR_ID
 
     actor = instantiate(Account, row.actor)
     preload(actor, :user, instantiate(User, row.owner))
