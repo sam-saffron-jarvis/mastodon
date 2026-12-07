@@ -3,6 +3,7 @@
 class Api::V1::AccountsController < Api::BaseController
   include DeprecationConcern
   include RegistrationHelper
+  include Api::NativePolledRead
 
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }, except: [:create, :follow, :unfollow, :remove_from_followers, :block, :unblock, :mute, :unmute]
   before_action -> { doorkeeper_authorize! :follow, :write, :'write:follows' }, only: [:follow, :unfollow, :remove_from_followers]
@@ -12,10 +13,10 @@ class Api::V1::AccountsController < Api::BaseController
 
   before_action :require_user!, except: [:index, :show, :create]
   before_action :require_client_credentials!, only: [:create]
-  before_action :set_account, except: [:index, :create]
+  before_action :set_account, except: [:index, :create, :show]
   before_action :set_accounts, only: [:index]
-  before_action :check_account_approval, except: [:index, :create]
-  before_action :check_account_confirmation, except: [:index, :create]
+  before_action :check_account_approval, except: [:index, :create, :show]
+  before_action :check_account_confirmation, except: [:index, :create, :show]
   before_action :check_enabled_registrations, only: [:create]
   before_action :check_accounts_limit, only: [:index]
   before_action :check_following_self, only: [:follow]
@@ -31,7 +32,21 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def show
+    payload = native_polled_read(:account_show, %w(id)) do
+      value = params[:id]
+      if value.is_a?(String) && value.match?(/\A[1-9]\d{0,18}\z/) && value.to_i < 2**63
+        NativePolledRead.account(value.to_i, viewer_id: current_account&.id, require_functional_target: true)
+      end
+    end
+    return not_found if payload == :missing
+    unless payload
+      set_account
+      check_account_approval
+      check_account_confirmation
+    end
     cache_if_unauthenticated!
+    return render json: payload if payload
+
     render json: @account, serializer: REST::AccountSerializer
   end
 

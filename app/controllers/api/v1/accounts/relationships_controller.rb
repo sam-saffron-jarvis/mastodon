@@ -1,13 +1,18 @@
 # frozen_string_literal: true
 
 class Api::V1::Accounts::RelationshipsController < Api::BaseController
+  include Api::NativePolledRead
+
   before_action -> { doorkeeper_authorize! :read, :'read:follows' }
   before_action :require_user!
 
   def index
     @accounts = Account.without_requested_deletion.where(id: account_ids).select(:id, :domain)
     @accounts.merge!(Account.without_suspended) unless truthy_param?(:with_suspended)
-    render json: @accounts, each_serializer: REST::RelationshipSerializer, relationships: relationships
+    presenter = native_polled_read(:relationships, %w(id with_suspended)) do
+      NativeAccountRelationshipsPresenter.new(@accounts, current_user.account_id)
+    end
+    render json: @accounts, each_serializer: REST::RelationshipSerializer, relationships: presenter || relationships
   end
 
   private

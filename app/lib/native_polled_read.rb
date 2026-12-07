@@ -1,0 +1,100 @@
+# frozen_string_literal: true
+
+module NativePolledRead
+  Queries = NativePolledReadQueries
+
+  module_function
+
+  def unread(user, params:, limit:, grouped:, include_filtered:)
+    grouped_types = params[:grouped_types] if grouped
+    return if grouped_types.present? && !(grouped_types.is_a?(Array) && grouped_types.all?(String))
+
+    sender = params[:account_id].presence unless grouped
+    if sender && !(sender.is_a?(String) && sender.match?(/\A[1-9]\d{0,18}\z/) && sender.to_i < 2**63)
+      return
+    end
+
+    types = Array(params[:types])
+    types = types.empty? ? Notification::TYPES.dup : types.map(&:to_sym) & Notification::TYPES
+    types -= Array(params[:exclude_types]).map(&:to_sym)
+    return { count: 0 } if limit.zero? || types.empty?
+
+    binds = { account_id: user.account_id, user_id: user.id, from_account_id: sender&.to_i,
+              include_filtered: include_filtered || !sender.nil?, types: (types.map(&:to_s) unless types.size == Notification::TYPES.size), limit: }
+    if grouped
+      binds[:grouped_types] = (grouped_types.map(&:to_sym) & Notification::Groups::GROUPABLE_NOTIFICATION_TYPES).map(&:to_s) if grouped_types.present?
+      binds[:grouped_types] ||= nil
+    end
+    statement = grouped ? Queries::GroupedUnread : Queries::Unread
+    { count: Qsql.with { |db| statement.call(db, **binds) } }
+  end
+
+  def markers(user, timelines)
+    return unless timelines.nil? || timelines.is_a?(String) || (timelines.is_a?(Array) && timelines.all?(String))
+
+    rows = Qsql.with { |db| Queries::Markers.call(db, user_id: user.id, timelines: Array(timelines)) }
+    rows.to_h { |row| [row.timeline, { last_read_id: row.last_read_id.to_s, version: row.lock_version, updated_at: row.updated_at.in_time_zone }] }
+  end
+
+  def account(id, viewer_id:, require_functional_target:)
+    Qsql.with do |db|
+      row = Queries::AccountById.call(db, id:)
+      next :missing if !row || row.requested_deletion_at || (require_functional_target && row.domain.nil? && (row.approved == false || row.confirmed_at.nil?))
+
+      render_account(db, id, viewer_id)
+    end
+  end
+
+  def lookup(handle, viewer_id:, configuration:)
+    return unless handle.is_a?(String) && handle.bytesize <= 512 && !handle.blank?
+
+    username, domain = handle.strip.sub(/\A@/, '').split('@')
+    domain = TagManager.instance.local_domain?(domain) ? nil : TagManager.instance.normalize_domain(domain)
+    return if !username || domain == 'handle.invalid' || configuration.send(:domain_not_allowed?, domain)
+
+    Qsql.with do |db|
+      row = Queries::AccountByHandle.call(db, username: username.downcase, domain: domain&.downcase)
+      next :missing if !row || row.requested_deletion_at
+
+      render_account(db, row.id, viewer_id)
+    end
+  rescue Addressable::URI::InvalidURIError
+    nil
+  end
+
+  def credentials(user)
+    account = user.account
+    Qsql.with do |db|
+      payload = render_account(db, account.id, account.id)
+      next unless payload
+
+      association_keys = %i(moved emojis roles fields)
+      associations = payload.extract!(*association_keys)
+      payload[:source] = {
+        privacy: user.setting_default_privacy, sensitive: user.setting_default_sensitive,
+        language: user.setting_default_language, note: account.note, fields: account.fields.map(&:to_h),
+        follow_requests_count: Queries::FollowRequests.call(db, account_id: account.id),
+        hide_collections: account.hide_collections, discoverable: account.discoverable,
+        indexable: account.indexable, attribution_domains: account.attribution_domains,
+        quote_policy: user.setting_default_quote_policy,
+      }
+      error = user.nonfunctional_reason
+      payload[:state] = { functional: user.functional?, confirmed: user.confirmed?, approved: user.approved?,
+                          error_code: error, error: (I18n.t(error, scope: 'accounts.api_errors') unless error.nil?) }
+      payload.merge!(associations)
+      role = account.user_role
+      payload[:role] = role && { id: role.id.to_s, name: role.name, permissions: role.computed_permissions.to_s,
+                                color: role.color, highlighted: role.highlighted, collection_limit: role.collection_limit }
+      payload
+    end
+  end
+
+  def render_account(db, id, viewer_id)
+    accounts = NativeTimeline::Accounts.new(db, [id], viewer_id)
+    return if accounts[id]&.invalidated_username?
+
+    extras = db.pipeline { |batch| [accounts.enqueue_emojis(batch, {}), accounts.enqueue_profile_mentions(batch)] }
+    accounts.resolve_extras(*extras)
+    accounts.render(id)&.dup
+  end
+end

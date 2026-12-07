@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V2::NotificationsController < Api::BaseController
+  include Api::NativePolledRead
+
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, except: [:clear, :dismiss]
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: [:clear, :dismiss]
   before_action :require_user!
@@ -41,6 +43,12 @@ class Api::V2::NotificationsController < Api::BaseController
 
   def unread_count
     limit = limit_param(DEFAULT_NOTIFICATIONS_COUNT_LIMIT, MAX_NOTIFICATIONS_COUNT_LIMIT)
+    payload = native_polled_read(:v2_unread, %w(include_filtered types exclude_types limit grouped_types)) do
+      options = browserable_params.to_h.symbolize_keys
+      options[:grouped_types] = params[:grouped_types]
+      NativePolledRead.unread(current_user, params: options, limit:, grouped: true, include_filtered: !!truthy_param?(:include_filtered))
+    end
+    return render json: payload if payload
 
     with_read_replica do
       render json: { count: browserable_account_notifications.paginate_groups_by_min_id(limit, min_id: notification_marker&.last_read_id, grouped_types: params[:grouped_types]).count }

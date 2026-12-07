@@ -1,12 +1,17 @@
 # frozen_string_literal: true
 
 class Api::V1::MarkersController < Api::BaseController
+  include Api::NativePolledRead
+
   before_action -> { doorkeeper_authorize! :read, :'read:statuses' }, only: [:index]
   before_action -> { doorkeeper_authorize! :write, :'write:statuses' }, except: [:index]
 
   before_action :require_user!
 
   def index
+    payload = native_polled_read(:markers, %w(timeline)) { NativePolledRead.markers(current_user, params[:timeline]) }
+    return render json: payload if payload
+
     with_read_replica do
       @markers = current_user.markers.where(timeline: Array(params[:timeline])).index_by(&:timeline)
     end
