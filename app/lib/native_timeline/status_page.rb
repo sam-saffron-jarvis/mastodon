@@ -10,7 +10,7 @@ module NativeTimeline
       @viewer_id = viewer_id
     end
 
-    def load(db, page, account_ids: EMPTY)
+    def load(db, page, account_ids: EMPTY, follow_scope: nil)
       rows = page.index_by(&:id)
       load_related(db, page.map(&:reblog_of_id), rows)
       return false if page.any? { |row| row.reblog_of_id && (!rows[row.reblog_of_id] || rows[row.reblog_of_id].reblog_of_id) }
@@ -21,7 +21,7 @@ module NativeTimeline
       load_related(db, primary.filter_map { |row| rows[row.quoted_status_id]&.quoted_status_id }, rows)
       return false if rows.values.any?(&:featured_collection)
 
-      return false unless load_details(db, rows, account_ids)
+      return false unless load_details(db, rows, account_ids, follow_scope)
 
       @statuses = page.map { |row| @by_id.fetch(row.id) }
       @relationships = Relationships.new(db, @viewer_id, @statuses, @accounts)
@@ -40,7 +40,7 @@ module NativeTimeline
       related.each { |row| rows[row.id] = row }
     end
 
-    def load_details(db, rows, account_ids)
+    def load_details(db, rows, account_ids, follow_scope)
       mentions, tags = db.pipeline do |batch|
         [batch.call(NativeTimelineQueries::Mentions, ids: rows.keys), batch.call(NativeTimelineQueries::Tags, ids: rows.keys)]
       end.map(&:value)
@@ -50,7 +50,7 @@ module NativeTimeline
 
       account_ids = account_ids + rows.values.flat_map { |row| [row.account_id, row.quoted_account_id] }
       account_ids.concat(mentions.values.flatten.map(&:account_id), @attachments.account_ids)
-      @accounts = Accounts.new(db, account_ids.compact.uniq, @viewer_id)
+      @accounts = Accounts.new(db, account_ids.compact.uniq, @viewer_id, follow_scope: follow_scope)
       @by_id = {}
       rows.each_value do |row|
         @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)

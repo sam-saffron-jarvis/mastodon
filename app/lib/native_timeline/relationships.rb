@@ -28,6 +28,11 @@ module NativeTimeline
       conversation_ids = (proper_statuses + quoted_statuses).filter_map(&:conversation_id).uniq
       pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status) }.uniq
       @author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
+      unless @viewer_id
+        @quote_visibility = Queries::QuoteVisibility.call(db, viewer_id: nil, author_ids: @author_ids, status_ids: quote_targets)
+        return
+      end
+
       filter_binds = { viewer_id: @viewer_id, now: Time.now.utc }
 
       flags, filters, keywords, filter_statuses, quote_visibility = db.pipeline do |p|
@@ -76,7 +81,8 @@ module NativeTimeline
     def quote_state(quote, quoted_status)
       return quote.state unless quote.accepted?
       return 'deleted' unless quoted_status
-      @accounts.restrict_viewer_follows(@author_ids)
+
+      @accounts.restrict_viewer_follows(@author_ids) if @viewer_id
 
       quote_filter_state(quoted_status) || quote.state
     end

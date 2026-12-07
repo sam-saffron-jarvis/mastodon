@@ -95,8 +95,9 @@ module NativeTimeline
       attr_reader :entity_cache
     end
 
-    def initialize(db, ids, viewer_id)
+    def initialize(db, ids, viewer_id, follow_scope: nil)
       @viewer_id = viewer_id
+      @follow_author_ids = follow_scope
       @rendered = {}
       @emojis = {}
       @accounts = {}
@@ -122,8 +123,9 @@ module NativeTimeline
     def [](id) = @accounts[id]
 
     def restrict_viewer_follows(author_ids)
-      return if @follow_author_ids
+      return if @quote_follow_scope_set
 
+      @quote_follow_scope_set = true
       # Once a quote is serialized, stock replaces the viewer's lazy follow
       # lookup with a map containing only the page's authoring accounts.
       @follow_author_ids = author_ids

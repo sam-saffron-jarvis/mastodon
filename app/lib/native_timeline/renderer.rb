@@ -38,14 +38,16 @@ module NativeTimeline
         favourites_count: (!status.local? && row.untrusted_favourites_count) || row.favourites_count || 0,
         quotes_count: row.quotes_count || 0,
         edited_at: row.edited_at,
-        favourited: @relationships.favourited?(status),
-        reblogged: @relationships.reblogged?(status),
-        muted: @relationships.muted?(status),
-        bookmarked: @relationships.bookmarked?(status),
       }
-      result[:pinned] = @relationships.pinned?(status) if @relationships.pinnable?(status)
+      if @viewer_id
+        result[:favourited] = @relationships.favourited?(status)
+        result[:reblogged] = @relationships.reblogged?(status)
+        result[:muted] = @relationships.muted?(status)
+        result[:bookmarked] = @relationships.bookmarked?(status)
+        result[:pinned] = @relationships.pinned?(status) if @relationships.pinnable?(status)
+      end
       result[:content] = status_content_format(status)
-      result[:filtered] = @relationships.filtered(status)
+      result[:filtered] = @relationships.filtered(status) if @viewer_id
       result[:reblog] = status.reblog && status_json(status.reblog)
       if own_post || account.user_shows_application?
         result[:application] = row.application_name && { name: row.application_name, website: row.application_website.presence }
