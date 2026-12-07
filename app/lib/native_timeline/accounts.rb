@@ -127,8 +127,10 @@ module NativeTimeline
 
       # Once a quote is serialized, stock replaces the viewer's lazy follow
       # lookup with a map containing only the page's authoring accounts.
-      @follow_author_ids = author_ids
-      @rendered.clear
+      @follow_author_ids = author_ids.to_set
+      @rendered.delete_if do |id, _payload|
+        follows_outside_author_map?(id) || follows_outside_author_map?(self[id].moved_to_account_id)
+      end
     end
 
     def following?(id)
@@ -169,6 +171,10 @@ module NativeTimeline
     end
 
     private
+
+    def follows_outside_author_map?(id)
+      !@follow_author_ids.include?(id) && self[id]&.followed_by_viewer
+    end
 
     def wrap_accounts(rows)
       rows.transform_values { |row| Account.new(row) }
