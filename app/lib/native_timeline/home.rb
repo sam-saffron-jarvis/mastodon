@@ -8,12 +8,13 @@ module NativeTimeline
 
     attr_reader :statuses
 
-    def initialize(viewer_id, limit, max_id, content_cache: nil)
+    def initialize(viewer_id, limit, max_id, content_cache: nil, pipelined: true)
       @viewer_id = viewer_id
       @limit = limit
       @max_id = max_id
       @html = Html.new
       @content_cache = content_cache
+      @pipelined = pipelined
     end
 
     # Returns false only for a shape we intentionally leave to the stock renderer.
@@ -43,7 +44,7 @@ module NativeTimeline
     end
 
     def load_page(db, ids)
-      page_result, filter_results = db.pipeline do |batch|
+      page_result, filter_results = QueryBatch.run(db, pipelined: @pipelined) do |batch|
         [batch.call(NativeTimelineQueries::Page, ids: ids, limit: @limit), Relationships.enqueue_filters(batch, @viewer_id)]
       end
       page = page_result.value
@@ -61,7 +62,7 @@ module NativeTimeline
 
       return false unless load_details(db, rows)
       @statuses = page.map { |row| @by_id.fetch(row.id) }
-      emoji_result, mention_result, page_results = db.pipeline do |batch|
+      emoji_result, mention_result, page_results = QueryBatch.run(db, pipelined: @pipelined) do |batch|
         [@accounts.enqueue_emojis(batch, emoji_texts),
          @accounts.enqueue_profile_mentions(batch),
          Relationships.enqueue_page(batch, @viewer_id, @statuses)]
@@ -85,7 +86,7 @@ module NativeTimeline
         account_ids << row.quoted_account_id if row.quoted_account_id
         poll_ids << row.poll_id if row.poll_id
       end
-      mentions_result, tags_result, attachment_results = db.pipeline do |batch|
+      mentions_result, tags_result, attachment_results = QueryBatch.run(db, pipelined: @pipelined) do |batch|
         [batch.call(NativeTimelineQueries::Mentions, ids: status_ids),
          batch.call(NativeTimelineQueries::Tags, ids: status_ids),
          Attachments.enqueue(batch, status_ids, poll_ids.uniq, @viewer_id)]
@@ -97,7 +98,7 @@ module NativeTimeline
 
       mentions.each_value { |group| group.each { |mention| account_ids << mention.account_id } }
       account_ids.concat(@attachments.account_ids)
-      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html, content_cache: @content_cache)
+      @accounts = Accounts.new(db, account_ids.uniq, @viewer_id, html: @html, content_cache: @content_cache, pipelined: @pipelined)
       @by_id = {}
       rows.each_value do |row|
         @by_id[row.id] = Status.new(row, @by_id, @accounts, mentions.fetch(row.id, EMPTY), @attachments)

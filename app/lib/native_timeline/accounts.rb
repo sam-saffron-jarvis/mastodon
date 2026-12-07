@@ -97,7 +97,7 @@ module NativeTimeline
       attr_reader :entity_cache
     end
 
-    def initialize(db, ids, viewer_id, html: Html.new, content_cache: nil)
+    def initialize(db, ids, viewer_id, html: Html.new, content_cache: nil, pipelined: true)
       @viewer_id = viewer_id
       @html = html
       @content_cache = content_cache
@@ -114,7 +114,7 @@ module NativeTimeline
 
       settings_keys = ['noindex']
       settings_keys << 'email_subscriptions' if Rails.application.config.x.email_subscriptions
-      accounts, settings = db.pipeline do |pipeline|
+      accounts, settings = QueryBatch.run(db, pipelined:) do |pipeline|
         [pipeline.call(NativeTimelineAccountQueries::ById, ids: ids.uniq, viewer_id:),
          pipeline.call(NativeTimelineAccountQueries::Settings, keys: settings_keys)]
       end
