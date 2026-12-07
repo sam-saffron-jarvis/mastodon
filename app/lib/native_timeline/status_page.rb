@@ -6,11 +6,12 @@ module NativeTimeline
 
     attr_reader :statuses, :accounts
 
-    def initialize(viewer_id, content_cache: nil, pipelined: true)
+    def initialize(viewer_id, content_cache: nil, pipelined: true, standalone: false)
       @viewer_id = viewer_id
       @html = Html.new
       @content_cache = content_cache
       @pipelined = pipelined
+      @standalone = standalone
     end
 
     def load(db, page, account_ids: EMPTY, follow_scope: nil)
@@ -41,10 +42,10 @@ module NativeTimeline
         [@accounts.enqueue_emojis(batch, emoji_texts),
          @accounts.enqueue_profile_mentions(batch),
          filter_results || Relationships.enqueue_filters(batch, @viewer_id),
-         Relationships.enqueue_page(batch, @viewer_id, @statuses)]
+         Relationships.enqueue_page(batch, @viewer_id, @statuses, standalone: @standalone)]
       end
       @accounts.resolve_extras(emoji_result, mention_result)
-      @relationships = Relationships.new(@viewer_id, @statuses, @accounts, filter_results, page_results)
+      @relationships = Relationships.new(@viewer_id, @statuses, @accounts, filter_results, page_results, standalone: @standalone)
       true
     end
 

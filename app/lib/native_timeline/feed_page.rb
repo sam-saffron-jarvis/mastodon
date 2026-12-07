@@ -63,7 +63,7 @@ module NativeTimeline
         root = NativeStatusContextQueries::Root.call(db, id: status_id, viewer_id: @viewer&.id, viewer_domain: @viewer&.domain)
         next :missing unless root&.allowed
 
-        load(db, [status_id]) ? :loaded : :unsupported
+        load(db, [status_id], standalone: true) ? :loaded : :unsupported
       end
     end
 
@@ -79,14 +79,14 @@ module NativeTimeline
       true
     end
 
-    def load(db, ids, allow_stale_ids: false)
+    def load(db, ids, allow_stale_ids: false, standalone: false)
       return empty if ids.empty?
 
       rows = NativeTimelineQueries::Related.call(db, ids: ids).index_by(&:id)
       return false unless allow_stale_ids || rows.size == ids.uniq.size
       return empty if rows.empty?
 
-      @page = StatusPage.new(@viewer&.id)
+      @page = StatusPage.new(@viewer&.id, standalone:)
       return false unless @page.load(db, ids.uniq.filter_map { |id| rows[id] })
 
       @statuses = @page.statuses
@@ -112,7 +112,9 @@ module NativeTimeline
     def topic_tags(db)
       normalizer = HashtagNormalizer.new
       root = normalizer.normalize(@params.fetch(:id))
-      any = Array(@params[:any]).take(TagFeed::LIMIT_PER_MODE)
+      # TagFeed deduplicates the raw request names with the base tag before
+      # capping the list. Retain up to one extra in case one is the base tag.
+      any = Array(@params[:any]).uniq.take(TagFeed::LIMIT_PER_MODE + 1)
       all = Array(@params[:all]).take(TagFeed::LIMIT_PER_MODE)
       none = Array(@params[:none]).take(TagFeed::LIMIT_PER_MODE)
       names = [root] | (any + all + none).map { |name| normalizer.normalize(name) }

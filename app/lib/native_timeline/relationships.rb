@@ -17,26 +17,33 @@ module NativeTimeline
        batch.call(Queries::FilterStatuses, viewer_id: viewer_id, now: now)]
     end
 
-    def self.enqueue_page(batch, viewer_id, statuses)
+    def self.enqueue_page(batch, viewer_id, statuses, standalone: false)
       proper_statuses = statuses.map(&:proper)
       quotes = proper_statuses.filter_map(&:quote)
       quoted_statuses = quotes.filter_map(&:quoted_status)
       # The quote on a shallow quoted status still needs a visibility decision
       # for its quoted_status_id, even though it does not render another status.
+      author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
       quote_targets = (statuses + proper_statuses + quoted_statuses).filter_map do |status|
         quote = status.quote
-        quote.quoted_status&.id if quote&.accepted?
-      end.uniq
+        next unless quote&.accepted? && quote.quoted_status
 
-      author_ids = ((statuses + proper_statuses).map(&:account_id) + quotes.map(&:quoted_account_id)).compact.uniq
+        # The direct serializer has no RelationshipsPresenter to restrict lazy
+        # checks. Include the actual authors of nested and denormalized quotes.
+        author_ids << quote.quoted_status.account_id if standalone
+        quote.quoted_status.id
+      end.uniq
+      author_ids.uniq! if standalone
       quote_visibility = batch.call(Queries::QuoteVisibility, viewer_id:, author_ids:, status_ids: quote_targets)
       return [author_ids, nil, quote_visibility] unless viewer_id
 
       status_ids = (statuses.flat_map { |status| [status.id, status.reblog_of_id] } + quotes.map(&:quoted_status_id)).compact.uniq
-      conversation_ids = (proper_statuses + quoted_statuses).filter_map(&:conversation_id).uniq
+      conversation_statuses = proper_statuses + quoted_statuses
+      conversation_statuses.concat(statuses) if standalone
+      conversation_ids = conversation_statuses.filter_map(&:conversation_id).uniq
       pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status, viewer_id) }.uniq
 
-      flags = batch.call(Queries::StatusFlags, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids: pinnable_ids)
+      flags = batch.call(Queries::StatusFlags, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids: pinnable_ids, standalone:)
       [author_ids, flags, quote_visibility]
     end
 
@@ -44,9 +51,10 @@ module NativeTimeline
       !viewer_id.nil? && viewer_id == status.account_id && !status.reblog? && PINNABLE_VISIBILITIES.include?(status.visibility)
     end
 
-    def initialize(viewer_id, statuses, accounts, filter_results, page_results)
+    def initialize(viewer_id, statuses, accounts, filter_results, page_results, standalone: false)
       @viewer_id = viewer_id
       @accounts = accounts
+      @standalone = standalone
       @author_ids, flags, quote_visibility = page_results
       @quote_visibility = quote_visibility.value
       @flags = flags ? flags.value.group_by(&:first).transform_values { |rows| rows.to_h { |_, id| [id, true] } } : EMPTY_HASH
@@ -54,11 +62,11 @@ module NativeTimeline
     end
 
     def favourited?(status)
-      flag?('favourite', status.id)
+      flag?('favourite', relationship_id(status))
     end
 
     def reblogged?(status)
-      flag?('reblog', status.id)
+      flag?('reblog', relationship_id(status))
     end
 
     def muted?(status)
@@ -66,7 +74,7 @@ module NativeTimeline
     end
 
     def bookmarked?(status)
-      flag?('bookmark', status.id)
+      flag?('bookmark', relationship_id(status))
     end
 
     def pinned?(status)
@@ -85,7 +93,7 @@ module NativeTimeline
       return quote.state unless quote.accepted?
       return 'deleted' unless quoted_status
 
-      @accounts.restrict_viewer_follows(@author_ids) if @viewer_id
+      @accounts.restrict_viewer_follows(@author_ids) if @viewer_id && !@standalone
       quote_filter_state(quoted_status) || quote.state
     end
 
@@ -105,6 +113,10 @@ module NativeTimeline
 
     private
 
+    def relationship_id(status)
+      @standalone ? status.proper.id : status.id
+    end
+
     def flag?(kind, id)
       @flags.fetch(kind, EMPTY_HASH).key?(id)
     end
@@ -123,7 +135,11 @@ module NativeTimeline
       return EMPTY_HASH if rules.empty?
 
       searchable_texts = {}
-      targets = statuses.flat_map { |status| [status, status.proper.quote&.quoted_status] }.compact.uniq(&:id)
+      targets = statuses.flat_map do |status|
+        rows = [status, status.proper.quote&.quoted_status]
+        rows << status.proper if @standalone
+        rows
+      end.compact.uniq(&:id)
       targets.each_with_object({}) do |status, result|
         proper = status.proper
         status_ids = [status.id, status.reblog_of_id].compact
@@ -137,7 +153,7 @@ module NativeTimeline
         next if matches.empty?
 
         result[status.id] = matches
-        result[status.reblog_of_id] = matches if status.reblog?
+        result[status.reblog_of_id] = matches if status.reblog? && !@standalone
       end
     end
 
