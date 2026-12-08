@@ -173,20 +173,25 @@ module FeaturedTags
   # equal (in-memory) comparison into "deleted status is older" and skipping the
   # recount; a genuinely older status differs by seconds.
   def decrement(record, deleted_status)
+    return record if record.statuses_count.zero? && record.last_status_at.nil?
+
+    binds = { id: record.id, account_id: record.account_id }
     row =
       if record.statuses_count <= 1
-        Qsql.with { |db| Queries::DecrementCountAndClearLastStatus.call(db, id: record.id, now: Time.now.utc) }
+        Qsql.with { |db| Queries::DecrementCountAndClearLastStatus.call(db, **binds, now: Time.now.utc) }
       elsif record.last_status_at.present? && (record.last_status_at - deleted_status.created_at) > 0.000001
-        Qsql.with { |db| Queries::DecrementCount.call(db, id: record.id, now: Time.now.utc) }
+        Qsql.with { |db| Queries::DecrementCount.call(db, **binds, statuses_count: record.statuses_count - 1, now: Time.now.utc) }
       else
         latest = Qsql.with do |db|
           Queries::VisibleLatestCreatedAtBefore.call(
             db, account_id: record.account_id, tag_id: record.tag_id, before_status_id: deleted_status.id
           )
         end
-        Qsql.with { |db| Queries::DecrementCountAndSetLastStatus.call(db, id: record.id, last_status_at: latest, now: Time.now.utc) }
+        Qsql.with do |db|
+          Queries::DecrementCountAndSetLastStatus.call(db, **binds, statuses_count: record.statuses_count - 1, last_status_at: latest, now: Time.now.utc)
+        end
       end
-    build(row, account: record.account, tag: record.tag)
+    build(row, account: record.account, tag: record.tag) if row
   end
 
   # FetchFeaturedCollectionService: remove named tags only.

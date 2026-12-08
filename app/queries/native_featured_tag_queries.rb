@@ -109,21 +109,21 @@ module NativeFeaturedTagQueries
   SQL
 
   DecrementCount = one(<<~SQL)
-    UPDATE featured_tags SET statuses_count = statuses_count - 1, updated_at = :now
-    WHERE id = :id
+    UPDATE featured_tags SET statuses_count = :statuses_count, updated_at = :now
+    WHERE id = :id AND account_id = :account_id
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
 
   DecrementCountAndClearLastStatus = one(<<~SQL)
     UPDATE featured_tags SET statuses_count = 0, last_status_at = NULL, updated_at = :now
-    WHERE id = :id
+    WHERE id = :id AND account_id = :account_id
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
 
   DecrementCountAndSetLastStatus = one(<<~SQL)
     UPDATE featured_tags
-    SET statuses_count = statuses_count - 1, last_status_at = :last_status_at, updated_at = :now
-    WHERE id = :id
+    SET statuses_count = :statuses_count, last_status_at = :last_status_at, updated_at = :now
+    WHERE id = :id AND account_id = :account_id
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
 
