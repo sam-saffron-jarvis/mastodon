@@ -56,7 +56,9 @@ RSpec.describe 'Filter API persistence' do
       include(id: keyword.id.to_s, keyword: 'updated', whole_word: true),
       include(keyword: '#Café', whole_word: false)
     ))
-    expect(queries.map { |event| event.payload[:label] }).to include('FilterQueries::DeleteKeyword', 'FilterQueries::UpdateKeyword', 'FilterQueries::InsertKeyword')
+    expect(queries.map { |event| event.payload[:label] }.grep(/(?:Delete|Update|Insert)Keyword\z/)).to eq(
+      %w(FilterQueries::DeleteKeyword FilterQueries::UpdateKeyword FilterQueries::InsertKeyword)
+    )
   end
 
   it 'preserves the stock order of simultaneous parent and child validation errors' do

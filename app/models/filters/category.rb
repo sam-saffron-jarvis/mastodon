@@ -20,6 +20,7 @@ module Filters
     attribute :created_at, :datetime
     attribute :updated_at, :datetime
 
+    attr_reader :assigned_keywords
     attr_writer :keywords, :statuses
 
     validates :action, inclusion: { in: ACTIONS.keys }
@@ -109,7 +110,10 @@ module Filters
                    else
                      attributes
                    end
-      collection.each { |attrs| assign_keyword(attrs.with_indifferent_access) }
+      # A stock nested assignment on an unloaded association adds existing
+      # targets and new records in request order. Keep that order for autosave
+      # without changing the order of the full collection in the response.
+      @assigned_keywords = collection.filter_map { |attrs| assign_keyword(attrs.with_indifferent_access) }.uniq
     end
 
     private
@@ -123,8 +127,11 @@ module Filters
         keyword = keywords.find { |item| item.id.to_s == id.to_s } || raise(ActiveRecord::RecordNotFound)
         keyword.assign_attributes(values)
         keyword.mark_for_destruction if destroy
+        keyword
       elsif !destroy && values.values.any?(&:present?)
-        keywords << Keyword.new(values)
+        keyword = Keyword.new(values)
+        keywords << keyword
+        keyword
       end
     end
 
@@ -133,7 +140,7 @@ module Filters
     end
 
     def validate_keywords
-      keywords.each do |keyword|
+      (assigned_keywords || keywords).each do |keyword|
         next if keyword.marked_for_destruction? || @original_keywords&.fetch(keyword.id, nil) == keyword.attributes || keyword.valid?
 
         keyword.errors.each { |error| errors.import(error, attribute: :"keywords.#{error.attribute}") }

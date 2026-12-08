@@ -458,10 +458,13 @@ class FilterRepository
   end
 
   def save_nested_keywords(db, category, before)
-    category.keywords.each do |keyword|
-      if keyword.marked_for_destruction?
-        Queries::DeleteKeyword.call(db, id: keyword.id, category_id: category.id) if keyword.persisted?
-      elsif !keyword.persisted?
+    # Rails autosave destroys marked children before saving the survivors.
+    removed, retained = (category.assigned_keywords || category.keywords).partition(&:marked_for_destruction?)
+    removed.each do |keyword|
+      Queries::DeleteKeyword.call(db, id: keyword.id, category_id: category.id) if keyword.persisted?
+    end
+    retained.each do |keyword|
+      if !keyword.persisted?
         store_keyword(db, category, keyword, Queries::InsertKeyword)
       elsif keyword.attributes != before[keyword.id]
         store_keyword(db, category, keyword, Queries::UpdateKeyword)
