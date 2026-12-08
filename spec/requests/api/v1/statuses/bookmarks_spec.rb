@@ -32,6 +32,27 @@ RSpec.describe 'Bookmarks' do
       end
     end
 
+    it 'is idempotent for an already bookmarked status' do
+      bookmark = Fabricate(:bookmark, account: user.account, status: status)
+
+      expect { subject }.to not_change { bookmark.reload.updated_at }
+        .and not_change(Bookmark, :count)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(bookmarked: true)
+    end
+
+    it 'bookmarks the original status when the target is a boost' do
+      original = Fabricate(:status)
+      boost = Fabricate(:status, reblog: original)
+
+      post "/api/v1/statuses/#{boost.id}/bookmark", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: boost.id.to_s, bookmarked: true)
+      expect(user.account.bookmarks.pluck(:status_id)).to eq([original.id])
+    end
+
     context 'with private status of not-followed account' do
       let(:status) { Fabricate(:status, visibility: :private) }
 
@@ -80,6 +101,30 @@ RSpec.describe 'Bookmarks' do
         expect(response).to have_http_status(401)
         expect(response.content_type)
           .to start_with('application/json')
+      end
+    end
+  end
+
+  describe 'native bookmark candidate', use_transactional_tests: false do
+    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
+
+    it 'creates through the model and takes the native no-op path only for a pre-existing bookmark', :aggregate_failures do
+      status = Fabricate(:status)
+      path = "/api/v1/statuses/#{status.id}/bookmark"
+      experiments = headers.merge('X-Qsql-Write' => '1')
+
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+        events = capture_notifications('native.write_spike') { post path, headers: experiments }
+        expect(events.map(&:payload)).to eq([{ endpoint: :status_bookmark, path: :stock, reason: :unsupported_shape }])
+        expect(response).to have_http_status(:ok)
+        stock_body = response.body
+        bookmark = Bookmark.find_by!(account: user.account, status: status)
+
+        events = capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: experiments }
+        expect(events.map(&:payload)).to include(a_hash_including(label: 'NativeBookmarkWriteQueries::Exists'), { endpoint: :status_bookmark, path: :native, reason: :supported })
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to eq(stock_body)
+        expect(user.account.bookmarks.pluck(:id)).to eq([bookmark.id])
       end
     end
   end
