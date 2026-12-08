@@ -47,9 +47,6 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def create
-    # Measure the stock lifecycle; a raw INSERT would skip Status callbacks.
-    native_write(:status_create) { nil }
-
     @status = PostStatusService.new.call(
       current_user.account,
       text: status_params[:status],
@@ -69,7 +66,7 @@ class Api::V1::StatusesController < Api::BaseController
       with_rate_limit: true
     )
 
-    render json: @status, serializer: serializer_for_status
+    render json: @status, serializer: serializer_for_status, relationships: create_response_relationships
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
   end
@@ -115,6 +112,25 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   private
+
+  def create_response_relationships
+    native_write(:status_create) do
+      NativeWriteStatusRelationships.for(@status, current_account) if plain_status_write_response?
+    end
+  rescue NativeWriteStatusRelationships::ReadError
+    # The post and its jobs already committed; only fall back to stock rendering.
+    ActiveSupport::Notifications.instrument('native.write_spike', endpoint: :status_create, path: :stock, reason: :read_error)
+    nil
+  end
+
+  def plain_status_write_response?
+    return false if request.headers['Idempotency-Key'].present?
+    return false if (status_params.keys - %w(status language visibility)).any?
+
+    text = status_params[:status]
+    visibility = status_params[:visibility]
+    text.is_a?(String) && !text.match?(%r{[#@:/]}) && (visibility.nil? || visibility == 'public')
+  end
 
   def set_statuses
     @statuses = Status.permitted_statuses_from_ids(status_ids, current_account)

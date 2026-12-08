@@ -23,9 +23,15 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
     end
   end
 
-  def expect_stock_write(events, endpoint)
-    expected = { endpoint: endpoint, path: :stock, reason: :unsupported_shape }
+  def expect_stock_write(events, endpoint, reason: :unsupported_shape)
+    expected = { endpoint: endpoint, path: :stock, reason: }
     expect(events.map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
+  end
+
+  def expect_native_response(events, endpoint)
+    expect(events.map(&:name)).to eq(%w(sql.qsql native.write_spike))
+    expect(events.first.payload[:label]).to eq('NativeTimelineRelationshipQueries::StatusFlags')
+    expect(events.last.payload).to eq(endpoint: endpoint, path: :native, reason: :supported)
   end
 
   it 'posts through the stock callbacks and distribution path with both opt-ins' do
@@ -38,6 +44,49 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
     expect(user.account.reload.statuses_count).to eq(1)
     expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', status.id)
     expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status.id)
+    expect_native_response(events, :status_create)
+  end
+
+  it 'returns a successful stock response when the post-commit native flag read fails' do
+    allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call) do |db, status_ids:, **|
+      expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
+      expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status_ids.sole)
+      db.pg.exec('EXECUTE qsql_spec_missing_status_flags')
+    end
+
+    events = probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
+
+    status = user.account.statuses.sole
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(id: status.id.to_s, content: '<p>New status</p>', favourited: false, reblogged: false, bookmarked: false, muted: false, pinned: false)
+    expect(user.account.reload.statuses_count).to eq(1)
+    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
+    expect(NativeTimelineRelationshipQueries::StatusFlags).to have_received(:call).once
+    expect_stock_write(events, :status_create, reason: :read_error)
+  end
+
+  it 'does not suppress programmer errors in the native flag read' do
+    allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call).and_raise(NoMethodError, 'unexpected bug')
+
+    expect do
+      probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
+    end.to raise_error(NoMethodError, 'unexpected bug')
+  end
+
+  it 'does not suppress native connection errors' do
+    allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call).and_raise(PG::ConnectionBad, 'connection lost')
+
+    expect do
+      probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
+    end.to raise_error(PG::ConnectionBad, 'connection lost')
+  end
+
+  it 'does not run a native relationship query for a tagged status' do
+    events = probe_status_write do
+      post '/api/v1/statuses', headers: write_headers, params: { status: 'New #tagged status' }
+    end
+
+    expect(response).to have_http_status(200)
     expect_stock_write(events, :status_create)
   end
 
