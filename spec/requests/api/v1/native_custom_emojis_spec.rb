@@ -72,6 +72,13 @@ RSpec.describe 'Native custom emojis' do
     expect(read_emojis('/api/v1/custom_emojis', {}).first).to eq(stock)
   end
 
+  it 'takes the native path with the web loader’s empty JSON GET and cookie session' do
+    sign_in user
+    browser_headers = { 'Accept' => '*/*', 'Content-Type' => 'application/json', 'Sec-Fetch-Site' => 'same-origin' }
+    expect_parity(request_headers: browser_headers)
+    expect_parity(request_headers: browser_headers, warm_cache: true, route: :fallback, reason: :cache_hit)
+  end
+
   it 'leaves query variants on stock' do
     %w(limit=0 category=Cats category=one&category=two category[]=many category[nested]=cats format=json unknown=).each do |query|
       expect_parity(path: "/api/v1/custom_emojis?#{query}", route: :fallback, reason: :unsupported_params)

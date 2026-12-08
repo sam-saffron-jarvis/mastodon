@@ -3,6 +3,10 @@
 class Api::V1::CustomEmojisController < Api::BaseController
   include Api::NativeWebClientMetadataRead
 
+  # The web emoji loader sends Content-Type: application/json on a bodyless
+  # GET. This read-only controller has no model parameters to wrap.
+  wrap_parameters false
+
   vary_by '', unless: :disallow_unauthenticated_api_access?
 
   def index
