@@ -38,6 +38,9 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
       return render json: json if json
     end
 
+    # This API predicts the result and queues removal; the worker owns the
+    # notification destroy, counters, cleanup cursor and federation lifecycle.
+    native_write(:status_unfavourite) { nil }
     fav = current_account.favourites.find_by(status_id: params[:status_id])
 
     if fav

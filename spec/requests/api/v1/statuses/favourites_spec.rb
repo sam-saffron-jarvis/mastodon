@@ -161,6 +161,17 @@ RSpec.describe 'Favourites', :inline_jobs do
       end
     end
 
+    it 'enqueues removal before returning the predicted count without deleting the row', inline_jobs: false do
+      Fabricate(:favourite, account: user.account, status: status)
+      status.account.block!(user.account)
+
+      expect { subject }.to not_change(Favourite, :count)
+        .and enqueue_sidekiq_job(UnfavouriteWorker).with(user.account.id, status.id)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(favourited: false, favourites_count: 0)
+    end
+
     context 'when status is not favourited' do
       it 'returns http success' do
         subject
@@ -181,6 +192,28 @@ RSpec.describe 'Favourites', :inline_jobs do
         expect(response.content_type)
           .to start_with('application/json')
       end
+    end
+  end
+
+  describe 'native unfavourite candidate', inline_jobs: false, use_transactional_tests: false do
+    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
+
+    it 'leaves predicted serialization and asynchronous removal on stock', :aggregate_failures do
+      status = Fabricate(:status)
+      favourite = Fabricate(:favourite, account: user.account, status: status)
+      status.account.block!(user.account)
+
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+        events = capture_notifications('native.write_spike') do
+          post "/api/v1/statuses/#{status.id}/unfavourite", headers: headers.merge('X-Qsql-Write' => '1')
+        end
+        expect(events.map(&:payload)).to eq([{ endpoint: :status_unfavourite, path: :stock, reason: :unsupported_shape }])
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(favourited: false, favourites_count: 0)
+      expect(UnfavouriteWorker).to have_enqueued_sidekiq_job(user.account.id, status.id).once
+      expect(Favourite.exists?(favourite.id)).to be true
     end
   end
 end
