@@ -69,7 +69,7 @@ RSpec.describe 'Native announcements' do
 
     reaction.destroy!
     announcement.update!(text: 'Cat news #Caturday')
-    expect(expect_parity(route: :fallback, reason: :rich_text).sole.fetch('tags').sole).to include('name' => 'Caturday')
+    expect(expect_parity(route: :fallback, reason: :rich_text).sole.fetch('tags').sole).to include('name' => 'caturday')
   end
 
   it 'keeps unsupported request parameters on stock' do

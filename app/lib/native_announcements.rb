@@ -3,9 +3,6 @@
 module NativeAnnouncements
   Queries = NativeAnnouncementQueries
   Result = Data.define(:announcements, :muted_ids, :reactions)
-  Reaction = Data.define(:name, :count, :me) do
-    def custom_emoji = nil
-  end
 
   module_function
 
@@ -30,7 +27,11 @@ module NativeAnnouncements
                                reaction_rows.each_cons(2).any? { |a, b| a.announcement_id == b.announcement_id && a.chronology == b.chronology }
 
     grouped = reaction_rows.group_by(&:announcement_id).transform_values do |group|
-      group.map { |row| Reaction.new(row.name, row.count, row.me) }
+      group.map do |row|
+        reaction = AnnouncementReaction.instantiate('name' => row.name, 'custom_emoji_id' => nil, 'count' => row.count, 'me' => row.me)
+        reaction.association(:custom_emoji).target = nil
+        reaction
+      end
     end
     Result.new(rows.map { |row| Announcement.instantiate(row.attributes) }, muted.value.to_set, grouped)
   end
