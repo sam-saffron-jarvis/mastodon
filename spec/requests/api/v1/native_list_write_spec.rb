@@ -51,6 +51,31 @@ RSpec.describe 'Native list writes', use_transactional_tests: false do
     expect_list_write(events, :list_update, 'UpdateList')
   end
 
+  it 'deletes an empty owned list and runs the stock feed cleanup', :aggregate_failures do
+    list = Fabricate(:list, account: user.account)
+    allow(FeedManager.instance).to receive(:clean_feeds!).and_call_original
+
+    events = probe_list_write { delete "/api/v1/lists/#{list.id}", headers: write_headers }
+
+    expect(response).to have_http_status(:ok)
+    expect(List.exists?(list.id)).to be(false)
+    expect(FeedManager.instance).to have_received(:clean_feeds!).with(:list, [list.id]).once
+    expect_list_write(events, :list_delete, 'DeleteList')
+  end
+
+  it 'keeps populated list deletion on Rails so dependent memberships are destroyed', :aggregate_failures do
+    list = Fabricate(:list, account: user.account)
+    membership = ListAccount.create!(list: list, account: user.account)
+
+    events = probe_list_write { delete "/api/v1/lists/#{list.id}", headers: write_headers }
+
+    expect(response).to have_http_status(:ok)
+    expect(List.exists?(list.id)).to be(false)
+    expect(ListAccount.exists?(membership.id)).to be(false)
+    expect(events.map(&:payload)).to include(a_hash_including(endpoint: :list_delete, path: :stock))
+    expect(events.map { |event| event.payload[:label] }).to_not include('NativeListWriteQueries::DeleteList')
+  end
+
   it 'leaves the timestamp alone for unchanged list attributes', :aggregate_failures do
     list = Fabricate(:list, account: user.account, updated_at: 1.day.ago)
 

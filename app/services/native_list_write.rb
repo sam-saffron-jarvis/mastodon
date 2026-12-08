@@ -33,6 +33,23 @@ class NativeListWrite
     list if updated_id
   end
 
+  def delete(list)
+    scope = target(list)
+    ApplicationRecord.transaction do
+      Qsql.with do |db|
+        next unless Queries::LockList.call(db, **scope)
+        # The lock excludes concurrent membership FK checks. Check separately
+        # so we see memberships committed while we waited for the lock.
+        next if Queries::HasMembers.call(db, list_id: list.id)
+
+        FeedManager.instance.clean_feeds!(:list, [list.id])
+        raise 'Locked list disappeared' unless Queries::DeleteList.call(db, **scope) == 1
+
+        true
+      end
+    end
+  end
+
   private
 
   def valid_candidate?(list)

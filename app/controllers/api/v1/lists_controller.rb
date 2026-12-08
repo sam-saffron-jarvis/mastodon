@@ -40,7 +40,7 @@ class Api::V1::ListsController < Api::BaseController
   end
 
   def destroy
-    @list.destroy!
+    @list.destroy! unless native_write(:list_delete) { NativeListWrite.new(current_account).delete(@list) }
     render_empty
   end
 

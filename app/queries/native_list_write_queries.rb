@@ -20,4 +20,16 @@ module NativeListWriteQueries
   UpdateList.optional(:title, ', title = :title')
             .optional(:replies_policy, ', replies_policy = :replies_policy')
             .optional(:exclusive, ', exclusive = :exclusive')
+
+  LockList = value <<~SQL
+    SELECT id FROM lists WHERE {owned_list} FOR UPDATE
+  SQL
+
+  HasMembers = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM list_accounts WHERE list_id = :list_id)
+  SQL
+
+  DeleteList = exec <<~SQL
+    DELETE FROM lists WHERE {owned_list}
+  SQL
 end
