@@ -101,7 +101,7 @@ RSpec.describe 'Native suggestions' do
   it 'keeps Elasticsearch cold source behavior on stock' do
     user # Create the fixture before enabling Chewy behavior.
     allow(Chewy).to receive(:enabled?).and_return(true)
-    expect_parity(route: :fallback, reason: :elasticsearch)
+    expect_parity(cold: true, route: :fallback, reason: :elasticsearch)
   end
 
   it 'keeps FASP refresh scheduling and follow-up headers on stock', feature: :fasp do
