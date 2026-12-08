@@ -13,6 +13,7 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, c
   def probe_status_write(opt_in: '1', &block)
     ClimateControl.modify(QSQL_WRITE_EXPERIMENT: opt_in) do
       capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/, &block)
+        .reject { |event| event.name == 'sql.qsql' && event.payload[:label] == 'FilterCacheQueries::Rules' }
     end
   end
 

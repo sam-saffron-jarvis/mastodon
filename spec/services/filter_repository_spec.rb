@@ -16,9 +16,22 @@ RSpec.describe FilterRepository do
     expect(defined?(CustomFilterStatus)).to be_nil
   end
 
-  it 'validates status existence, visibility, and one rule per category', :aggregate_failures do
+  it 'accepts a status the filter owner can access' do
+    expect(repository.create_status_rule!(category.id, status_id: status.id)).to have_attributes(status_id: status.id)
+  end
+
+  it 'rejects a status from a suspended account' do
+    status.account.touch(:suspended_at)
+
+    expect { repository.create_status_rule!(category.id, status_id: status.id) }
+      .to raise_error(ActiveRecord::RecordInvalid, 'Validation failed: Status is invalid')
+  end
+
+  it 'validates status existence, visibility, and uniqueness within each category', :aggregate_failures do
     private_status = Fabricate(:status, visibility: :private)
+    other_category = Fabricate(:custom_filter, account:)
     rule = repository.create_status_rule!(category.id, status_id: status.id)
+    expect(repository.create_status_rule!(other_category.id, status_id: status.id)).to have_attributes(status_id: status.id)
 
     expect(repository.status_rule(rule.id).status_id).to eq(status.id)
     expect { repository.create_status_rule!(category.id, status_id: status.id) }

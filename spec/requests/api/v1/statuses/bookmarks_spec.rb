@@ -134,6 +134,7 @@ RSpec.describe 'Bookmarks' do
 
     def bookmark_statements(&block)
       events = capture_notifications(/\A(?:sql\.active_record|sql\.qsql|native\.write_spike)\z/, &block)
+               .reject { |event| event.name == 'sql.qsql' && event.payload[:label] == 'FilterCacheQueries::Rules' }
       expect(events.map(&:name).uniq).to eq(['sql.active_record'])
 
       events.filter_map do |event|

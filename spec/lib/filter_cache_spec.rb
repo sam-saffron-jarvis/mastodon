@@ -10,10 +10,19 @@ RSpec.describe FilterCache do
   before { allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new) }
 
   describe '.keyword_regex' do
-    it 'places boundaries on word characters only and escapes metacharacters' do
+    it 'bounds both word-character ends of a whole-word rule' do
       expect(described_class.keyword_regex('test', true)).to eq(/(?mix:\btest\b)/)
+    end
+
+    it 'bounds only the start when a whole-word rule ends in punctuation' do
       expect(described_class.keyword_regex('test#', true)).to eq(/(?mix:\btest\#)/)
+    end
+
+    it 'bounds only the end when a whole-word rule starts with punctuation' do
       expect(described_class.keyword_regex('#test', true)).to eq(/(?mix:\#test\b)/)
+    end
+
+    it 'uses an unbounded case-insensitive literal for a substring rule' do
       expect(described_class.keyword_regex('t.st', false)).to eq(/t\.st/i)
     end
   end
@@ -44,6 +53,14 @@ RSpec.describe FilterCache do
       hit = capture_notifications('sql.qsql') { expect(described_class.for_account(account.id)).to be_empty }
       expect(hit).to be_empty
     end
+  end
+
+  it 'excludes already expired filters on a cold load' do
+    expired_filter = Fabricate(:custom_filter, account:, expires_at: 1.minute.ago)
+    repository.create_keyword!(expired_filter.id, keyword: 'expired')
+    repository.create_keyword!(filter.id, keyword: 'active')
+
+    expect(described_class.for_account(account.id).map { |row, _| row.id }).to eq([filter.id])
   end
 
   it 'does not expose mutable cached filter data on a cold or local cache hit', :aggregate_failures do

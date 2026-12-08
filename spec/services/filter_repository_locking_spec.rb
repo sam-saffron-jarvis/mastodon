@@ -2,17 +2,10 @@
 
 require 'rails_helper'
 
-RSpec.describe FilterRepository, use_transactional_tests: false do
+RSpec.describe FilterRepository, use_transactional_tests: false, clean_committed_records: true do
   let(:account) { Fabricate(:account) }
   let(:repository) { described_class.new(account) }
   let(:category) { Fabricate(:custom_filter, account:, title: 'category') }
-
-  around do |example|
-    DatabaseCleaner.cleaning { example.run }
-  ensure
-    Rails.application.load_seed
-    Setting.registrations_mode = 'open'
-  end
 
   it 'sees a second keyword committed while the v1 update is waiting for the category lock', :aggregate_failures do
     keyword = repository.create_keyword!(category.id, keyword: 'original')
