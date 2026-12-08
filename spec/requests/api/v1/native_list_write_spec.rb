@@ -35,7 +35,7 @@ RSpec.describe 'Native list writes', use_transactional_tests: false do
 
     list = user.account.owned_lists.sole
     expect(response).to have_http_status(:ok)
-    expect(response.parsed_body).to eq(id: list.id.to_s, title: 'Café', replies_policy: 'none', exclusive: true)
+    expect(response.parsed_body).to eq('id' => list.id.to_s, 'title' => 'Café', 'replies_policy' => 'none', 'exclusive' => true)
     expect_list_write(events, :list_create, 'InsertList')
   end
 
@@ -47,7 +47,7 @@ RSpec.describe 'Native list writes', use_transactional_tests: false do
 
     expect(response).to have_http_status(:ok)
     expect(list.reload.attributes.symbolize_keys).to include(title: 'Changed', replies_policy: 'followed', exclusive: true)
-    expect(response.parsed_body).to eq(id: list.id.to_s, title: 'Changed', replies_policy: 'followed', exclusive: true)
+    expect(response.parsed_body).to eq('id' => list.id.to_s, 'title' => 'Changed', 'replies_policy' => 'followed', 'exclusive' => true)
     expect_list_write(events, :list_update, 'UpdateList')
   end
 
