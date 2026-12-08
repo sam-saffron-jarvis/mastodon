@@ -718,7 +718,10 @@ RSpec.describe FeedManager do
     it 'correctly cleans the home timeline' do
       subject.clear_from_home(account, target_account)
 
-      expect(redis.zrange("feed:home:#{account.id}", 0, -1)).to eq [status_from_followed_account_first.id.to_s, status_from_followed_account_next.id.to_s]
+      # Snowflake IDs within the same millisecond need not be monotonic.
+      # Check the original feed order rather than fixture creation order.
+      survivor_ids = [status_from_followed_account_first.id.to_s, status_from_followed_account_next.id.to_s]
+      expect(redis.zrange("feed:home:#{account.id}", 0, -1)).to eq survivor_ids.sort_by(&:to_i)
     end
   end
 end
