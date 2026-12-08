@@ -23,6 +23,7 @@ module NativeFeaturedTagQueries
     /*order*/
   SQL
   ForAccount.optional(:tag_ids, 'AND f.tag_id = ANY(:tag_ids::bigint[])')
+  ForAccount.optional(:order_id, order: 'ORDER BY f.id ASC')
   ForAccount.optional(:order_statuses_count, order: 'ORDER BY f.statuses_count DESC')
 
   # ActivityPub::FetchFeaturedTagsCollectionService: same account, tag names in a set.
@@ -30,8 +31,9 @@ module NativeFeaturedTagQueries
     SELECT to_jsonb(f) AS attributes, to_jsonb(t) AS tag_attributes
     FROM featured_tags f
     JOIN tags t ON t.id = f.tag_id
-    WHERE f.account_id = :account_id AND t.name = ANY(:tag_names::text[])
+    WHERE f.account_id = :account_id AND t.name = ANY(:tag_names::text[]) /*order*/
   SQL
+  ForAccountAndTagNames.optional(:order_id, order: 'ORDER BY f.id ASC')
 
   ById = one(<<~SQL)
     SELECT to_jsonb(f) AS attributes, to_jsonb(t) AS tag_attributes
@@ -94,11 +96,16 @@ module NativeFeaturedTagQueries
     DELETE FROM featured_tags WHERE id = :id
   SQL
 
-  # stock increment: update(statuses_count: statuses_count + 1, last_status_at: timestamp)
-  IncrementFor = exec(<<~SQL)
-    UPDATE featured_tags
-    SET statuses_count = statuses_count + 1, last_status_at = :last_status_at, updated_at = :now
+  IncrementTargets = many <<~SQL
+    SELECT id, statuses_count FROM featured_tags
     WHERE account_id = :account_id AND tag_id = ANY(:tag_ids::bigint[])
+    ORDER BY id ASC
+  SQL
+
+  IncrementFor = exec <<~SQL
+    UPDATE featured_tags
+    SET statuses_count = :statuses_count, last_status_at = :last_status_at, updated_at = :now
+    WHERE id = :id AND account_id = :account_id
   SQL
 
   DecrementCount = one(<<~SQL)
@@ -174,8 +181,14 @@ module NativeFeaturedTagQueries
       AND f.tag_id IN (SELECT t.id FROM tags t WHERE t.name <> ALL(:tag_names::text[]))
   SQL
 
-  DestroyForAccount = exec(<<~SQL)
-    DELETE FROM featured_tags WHERE account_id = :account_id
+  # Rails uses selected IDs for scoped in_batches, not a table-wide range.
+  PurgeBatchIds = column <<~SQL
+    SELECT id FROM featured_tags WHERE account_id = :account_id /*after*/ ORDER BY id ASC LIMIT 1000
+  SQL
+  PurgeBatchIds.optional(:after, 'AND id > :after_id')
+
+  DestroyForAccount = exec <<~SQL
+    DELETE FROM featured_tags WHERE account_id = :account_id AND id = ANY(:ids)
   SQL
 end
 # rubocop:enable Rails/SquishedSQLHeredocs

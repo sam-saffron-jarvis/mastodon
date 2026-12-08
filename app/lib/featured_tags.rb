@@ -28,15 +28,16 @@ module FeaturedTags
     return [] if tag_ids.empty?
 
     rows = Qsql.with do |db|
-      Queries::ForAccount.variant(:tag_ids).call(db, account_id: account.id, tag_ids: tag_ids)
+      Queries::ForAccount.variant(:tag_ids, :order_id).call(db, account_id: account.id, tag_ids: tag_ids)
     end
     hydrate(rows, account:)
   end
 
-  def for_tag_names(account, tag_names)
+  def for_tag_names(account, tag_names, order: nil)
     return [] if tag_names.empty?
 
-    rows = Qsql.with { |db| Queries::ForAccountAndTagNames.call(db, account_id: account.id, tag_names: normalized_tag_names(tag_names)) }
+    query = order == :id ? Queries::ForAccountAndTagNames.variant(:order_id) : Queries::ForAccountAndTagNames
+    rows = Qsql.with { |db| query.call(db, account_id: account.id, tag_names: normalized_tag_names(tag_names)) }
     hydrate(rows, account:)
   end
 
@@ -152,14 +153,18 @@ module FeaturedTags
     nil
   end
 
-  # One statement for all matching tags; each row still goes +1 with the same
-  # last_status_at, like the stock per-row update.
+  # Apply one write per featured row in stock primary-key order. Use the
+  # counts observed in the selection, matching stock for a concurrent read.
   def increment_for(account, tag_ids, timestamp)
     tag_ids = Array(tag_ids).map(&:to_i)
     return 0 if tag_ids.empty?
 
     Qsql.with do |db|
-      Queries::IncrementFor.call(db, account_id: account.id, tag_ids:, last_status_at: timestamp, now: Time.now.utc)
+      targets = Queries::IncrementTargets.call(db, account_id: account.id, tag_ids:)
+      targets.sum do |target|
+        Queries::IncrementFor.call(db, account_id: account.id, id: target.id, statuses_count: target.statuses_count + 1,
+                                    last_status_at: timestamp, now: Time.now.utc)
+      end
     end
   end
 
@@ -202,7 +207,21 @@ module FeaturedTags
   end
 
   def destroy_for_account(account)
-    Qsql.with { |db| Queries::DestroyForAccount.call(db, account_id: account.id) }
+    Qsql.with do |db|
+      binds = { account_id: account.id }
+      part = []
+      total = 0
+      loop do
+        ids = Queries::PurgeBatchIds.variant(*part).call(db, **binds)
+        break total if ids.empty?
+
+        total += Queries::DestroyForAccount.call(db, ids:, account_id: account.id)
+        break total if ids.size < 1000
+
+        part = [:after]
+        binds[:after_id] = ids.last
+      end
+    end
   end
 
   def insert_all!(account_id:, tag_ids:)

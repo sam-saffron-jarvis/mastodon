@@ -26,7 +26,7 @@ class ActivityPub::FetchFeaturedTagsCollectionService < BaseService
 
     FeaturedTags.destroy_excluding_tag_names(@account, normalized_names)
 
-    FeaturedTags.for_tag_names(@account, normalized_names).each do |featured_tag|
+    FeaturedTags.for_tag_names(@account, normalized_names, order: :id).each do |featured_tag|
       FeaturedTags.update_name!(featured_tag, tags.delete(featured_tag.tag.name))
     end
 
