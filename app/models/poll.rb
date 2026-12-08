@@ -28,13 +28,6 @@ class Poll < ApplicationRecord
   belongs_to :account
   belongs_to :status
 
-  has_many :votes, class_name: 'PollVote', inverse_of: :poll, dependent: :delete_all
-
-  with_options class_name: 'Account', source: :account, through: :votes do
-    has_many :voters, -> { group(accounts: [:id]) }
-    has_many :local_voters, -> { group(accounts: [:id]).merge(Account.local) }
-  end
-
   has_many :notifications, as: :activity, dependent: :destroy
 
   validates :options, presence: true
@@ -45,6 +38,10 @@ class Poll < ApplicationRecord
   before_validation :prepare_options, if: :local?
   before_validation :prepare_votes_count
   before_validation :prepare_cached_tallies
+
+  # Keep the explicit delete before dependent notifications; the FK still
+  # cascades for callback-free poll deletion.
+  before_destroy :delete_votes, prepend: true
 
   after_commit :reset_parent_cache, on: :update
 
@@ -57,11 +54,19 @@ class Poll < ApplicationRecord
   end
 
   def voted?(account)
-    account.id == account_id || votes.exists?(account: account)
+    account.id == account_id || vote_exists?(account)
   end
 
   def own_votes(account)
-    votes.where(account: account).pluck(:choice)
+    PollVoteRepository.choices(id, account.id)
+  end
+
+  def vote_exists?(account)
+    PollVoteRepository.voted?(id, account.id)
+  end
+
+  def votes_exist?
+    id.present? && PollVoteRepository.run(PollVoteQueries::Exists, poll_id: id).present?
   end
 
   delegate :local?, :remote?, to: :account
@@ -87,10 +92,14 @@ class Poll < ApplicationRecord
     self.cached_tallies = options.map { 0 }
     self.votes_count = 0
     self.voters_count = 0
-    votes.delete_all unless new_record?
+    delete_votes unless new_record?
   end
 
   private
+
+  def delete_votes
+    PollVoteRepository.run(PollVoteQueries::DeleteForPoll, poll_id: id)
+  end
 
   def prepare_cached_tallies
     self.cached_tallies = options.map { 0 } if cached_tallies.empty?

@@ -14,8 +14,7 @@ RSpec.describe Poll do
         .to change(poll, :cached_tallies).to([0, 0])
         .and change(poll, :votes_count).to(0)
         .and(change(poll, :voters_count).to(0))
-      expect { vote.reload }
-        .to raise_error(ActiveRecord::RecordNotFound)
+      expect(poll.own_votes(vote.account)).to be_empty
     end
   end
 

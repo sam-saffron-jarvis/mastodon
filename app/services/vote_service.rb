@@ -19,11 +19,18 @@ class VoteService < BaseService
     already_voted = true
 
     with_redis_lock("vote:#{@poll.id}:#{@account.id}") do
-      already_voted = @poll.votes.exists?(account: @account)
+      already_voted = @poll.vote_exists?(@account)
 
-      ApplicationRecord.transaction do
-        @choices.each do |choice|
-          @votes << @poll.votes.create!(account: @account, choice: Integer(choice))
+      ApplicationRecord.with_connection do |connection|
+        # The first duplicate check on a single-choice poll used the same
+        # Rails query-cache entry as the first-voter read. An insert clears it.
+        duplicate = already_voted if !@poll.multiple? && connection.query_cache_enabled
+
+        ApplicationRecord.transaction do
+          @choices.each do |choice|
+            @votes << Polls::Vote.create!(poll: @poll, account: @account, choice: Integer(choice), duplicate_snapshot: duplicate)
+            duplicate = nil
+          end
         end
       end
     end

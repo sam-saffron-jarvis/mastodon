@@ -456,7 +456,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     # If the poll had no expiration date set but now has, or now has a sooner
     # expiration date, and people have voted, schedule a notification
 
-    return unless poll.present? && poll.expires_at.present? && poll.votes.exists?
+    return unless poll.present? && poll.expires_at.present? && poll.votes_exist?
 
     # If the poll had previously expired, notifications should have already been sent out (or scheduled),
     # and re-scheduling them would cause duplicate notifications for people who had already dismissed them

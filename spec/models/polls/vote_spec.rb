@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe PollVote do
+RSpec.describe Polls::Vote do
   describe '#object_type' do
     let(:poll_vote) { Fabricate.build(:poll_vote) }
 

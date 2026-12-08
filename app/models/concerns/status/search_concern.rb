@@ -17,7 +17,11 @@ module Status::SearchConcern
       ids += has_attribute?(:local_favouriter_ids) ? self[:local_favouriter_ids] : FavouriteRepository.local_account_ids(id)
       ids += local_reblogged.pluck(:id)
       ids += has_attribute?(:local_bookmarker_ids) ? self[:local_bookmarker_ids] : BookmarkRepository.local_account_ids(id)
-      ids += preloadable_poll.local_voters.pluck(:id) if preloadable_poll.present?
+      if has_attribute?(:local_poll_voter_ids)
+        ids += self[:local_poll_voter_ids]
+      elsif preloadable_poll.present?
+        ids += PollVoteRepository.run(PollVoteQueries::LocalVoterIds, poll_id: preloadable_poll.id)
+      end
 
       ids.uniq
     end

@@ -9,7 +9,7 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     import_scope(local_statuses_scope)
     import_scope(local_mentions_scope)
     FavouriteRepository.each_local_batch(limit: @batch_size) { |rows| index_batch(rows) }
-    import_scope(local_votes_scope)
+    PollVoteRepository.each_local_voted_status_batch(limit: @batch_size) { |rows| index_batch(rows) }
 
     BookmarkRepository.each_local_batch(limit: @batch_size) do |rows|
       index_batch(rows)
@@ -57,10 +57,6 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
 
   def local_mentions_scope
     Mention.where(account: Account.local, silent: false).select(:id, :status_id)
-  end
-
-  def local_votes_scope
-    Poll.joins(:votes).where(votes: { account: Account.local }).select(polls: [:id, :status_id])
   end
 
   def local_statuses_scope

@@ -111,7 +111,7 @@ class StatusCacheHydrator
         payload[:poll][:voted] = true
         payload[:poll][:own_votes] = []
       else
-        own_votes = PollVote.where(poll_id: status.poll_id, account_id: account.id).pluck(:choice)
+        own_votes = PollVoteRepository.choices(status.poll_id, account.id)
         payload[:poll][:voted] = !own_votes.empty?
         payload[:poll][:own_votes] = own_votes
       end

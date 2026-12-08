@@ -54,7 +54,7 @@ RSpec.describe DeleteAccountService do
       expect { active_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { passive_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { poll.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { poll_vote.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(PollVoteRepository.choices(poll_vote.poll_id, poll_vote.account_id)).to be_empty
       expect { account_note.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { collection.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { generated_annual_report.reload }.to raise_error(ActiveRecord::RecordNotFound)

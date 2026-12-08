@@ -369,8 +369,11 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     already_voted = true
 
     with_redis_lock("vote:#{replied_to_status.poll_id}:#{@account.id}") do
-      already_voted = poll.votes.exists?(account: @account)
-      poll.votes.create!(account: @account, choice: poll.options.index(@object['name']), uri: object_uri)
+      already_voted = poll.vote_exists?(@account)
+      ApplicationRecord.with_connection do |connection|
+        duplicate = already_voted if !poll.multiple? && connection.query_cache_enabled
+        Polls::Vote.create!(poll: poll, account: @account, choice: poll.options.index(@object['name']), uri: object_uri, duplicate_snapshot: duplicate)
+      end
     end
 
     increment_voters_count! unless already_voted

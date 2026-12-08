@@ -21,8 +21,7 @@ RSpec.describe 'API V1 Polls Votes' do
       expect(response.content_type)
         .to start_with('application/json')
 
-      expect(vote).to_not be_nil
-      expect(vote.choice).to eq 1
+      expect(poll.own_votes(user.account)).to eq [1]
 
       expect(poll.reload.cached_tallies).to eq [0, 1]
     end
@@ -32,7 +31,7 @@ RSpec.describe 'API V1 Polls Votes' do
 
       it 'rolls back the earlier choice without updating tallies or distributing an update' do
         expect(response).to have_http_status(422)
-        expect(vote).to be_nil
+        expect(poll.own_votes(user.account)).to be_empty
         expect(poll.reload.cached_tallies).to eq([0, 0])
         expect(ActivityPub::DistributePollUpdateWorker).to_not have_enqueued_sidekiq_job
       end
@@ -59,24 +58,16 @@ RSpec.describe 'API V1 Polls Votes' do
           .to start_with('application/json')
       end
     end
-
-    private
-
-    def vote
-      poll.votes.where(account: user.account).first
-    end
   end
 
-  describe 'native vote candidate', use_transactional_tests: false, clean_committed_records: true do
+  describe 'typed vote persistence', :clean_committed_records, use_transactional_tests: false do
     it 'keeps hidden totals, voter counts and distribution decisions on the service', :aggregate_failures do
       poll = Fabricate(:poll, hide_totals: true, voters_count: 0)
 
-      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
-        events = capture_notifications('native.write_spike') do
-          post "/api/v1/polls/#{poll.id}/votes", params: { choices: %w(1) }, headers: headers.merge('X-Qsql-Write' => '1')
-        end
-        expect(events.map(&:payload)).to eq([{ endpoint: :poll_vote, path: :stock, reason: :unsupported_shape }])
+      events = capture_notifications('sql.qsql') do
+        post "/api/v1/polls/#{poll.id}/votes", params: { choices: %w(1) }, headers: headers
       end
+      expect(events.map { |event| event.payload[:sql] }).to include(a_string_matching(/INSERT INTO poll_votes/))
 
       expect(response).to have_http_status(200)
       expect(response.parsed_body).to include(voted: true, own_votes: [1], voters_count: 1)

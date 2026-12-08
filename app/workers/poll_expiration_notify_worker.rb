@@ -43,9 +43,9 @@ class PollExpirationNotifyWorker
   end
 
   def notify_local_voters!
-    @poll.voters.merge(Account.local).select(:id).find_in_batches do |accounts|
-      LocalNotificationWorker.push_bulk(accounts) do |account|
-        [account.id, @poll.id, 'Poll', 'poll']
+    PollVoteRepository.each_local_voter_batch(@poll.id) do |account_ids|
+      LocalNotificationWorker.push_bulk(account_ids) do |id|
+        [id, @poll.id, 'Poll', 'poll']
       end
     end
   end

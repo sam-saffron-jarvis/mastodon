@@ -2,7 +2,6 @@
 
 class Api::V1::Polls::VotesController < Api::BaseController
   include Authorization
-  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :write, :'write:statuses' }
   before_action :require_user!
@@ -10,9 +9,6 @@ class Api::V1::Polls::VotesController < Api::BaseController
 
   def create
     choices = vote_params
-    # VoteService's Redis lock, per-choice validations and post-commit tally
-    # updates are coupled to its local/remote distribution decisions.
-    native_write(:poll_vote) { nil }
     VoteService.new.call(current_account, @poll, choices)
     render json: @poll, serializer: REST::PollSerializer
   end

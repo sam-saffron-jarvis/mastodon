@@ -9,7 +9,7 @@ module Account::Merging
       Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, FavouriteRepository,
       Follow, FollowRequest, Block, NativeMute,
       AccountModerationNote, AccountPin, AccountStat, :list_accounts,
-      PollVote, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
+      :poll_votes, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
       Appeal, TagFollow, Quote, Collection, CollectionItem
     ],
     from_account_id: [
@@ -55,6 +55,8 @@ module Account::Merging
           FavouriteRepository.reattribute(other_account.id, id)
         elsif klass == NativeMute
           NativeMute.reattribute(attribute, other_account.id, id)
+        elsif klass == :poll_votes
+          PollVoteRepository.reassign_account(other_account.id, id)
         else
           klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
             record.update_attribute(attribute, id)
