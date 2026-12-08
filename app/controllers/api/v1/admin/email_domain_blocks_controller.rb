@@ -4,6 +4,7 @@ class Api::V1::Admin::EmailDomainBlocksController < Api::BaseController
   include Authorization
   include AccountableConcern
   include Admin::PermissionsConcern
+  include Api::NativeAdminDomainRead
 
   LIMIT = 100
 
@@ -17,7 +18,11 @@ class Api::V1::Admin::EmailDomainBlocksController < Api::BaseController
 
   def index
     authorize :email_domain_block, :index?
-    render json: @email_domain_blocks, each_serializer: REST::Admin::EmailDomainBlockSerializer
+    if @native_domain_page
+      render json: NativeAdminRestrictionPayloads.email_domains(@email_domain_blocks)
+    else
+      render json: @email_domain_blocks, each_serializer: REST::Admin::EmailDomainBlockSerializer
+    end
   end
 
   def show
@@ -44,7 +49,9 @@ class Api::V1::Admin::EmailDomainBlocksController < Api::BaseController
   private
 
   def set_email_domain_blocks
-    @email_domain_blocks = EmailDomainBlock.order(id: :desc).to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    limit = limit_param(LIMIT)
+    @native_domain_page = native_admin_domain_page(:admin_email_domain_blocks, NativeAdminDomainQueries::EmailDomainBlocks, limit)
+    @email_domain_blocks = @native_domain_page || EmailDomainBlock.order(id: :desc).to_a_paginated_by_id(limit, params_slice(:max_id, :since_id, :min_id))
   end
 
   def set_email_domain_block
