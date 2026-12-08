@@ -8,13 +8,7 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
   skip_before_action :set_status, only: [:destroy]
 
   def create
-    existing = native_write(:status_bookmark) do
-      if native_bookmark_shape? && !@status.reblog?
-        Qsql.with { |db| NativeBookmarkWriteQueries::Exists.call(db, account_id: current_account.id, status_id: @status.id) }
-      end
-    end
-    # A missing row still needs Bookmark's validations and Chewy callbacks.
-    current_account.bookmarks.find_or_create_by!(account: current_account, status: @status) unless existing
+    current_account.bookmarks.find_or_create_by!(account: current_account, status: @status)
     render json: @status, serializer: REST::StatusSerializer
   end
 

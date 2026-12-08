@@ -105,26 +105,42 @@ RSpec.describe 'Bookmarks' do
     end
   end
 
-  describe 'native bookmark candidate', use_transactional_tests: false do
+  describe 'bookmark creation with the native write experiment', use_transactional_tests: false do
     after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
 
-    it 'creates through the model and takes the native no-op path only for a pre-existing bookmark', :aggregate_failures do
+    it 'uses the stock statements for both fresh and duplicate bookmarks', :aggregate_failures do
       status = Fabricate(:status)
       path = "/api/v1/statuses/#{status.id}/bookmark"
-      experiments = headers.merge('X-Qsql-Write' => '1')
+      write_headers = headers.merge('X-Qsql-Write' => '1')
 
       ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
-        events = capture_notifications('native.write_spike') { post path, headers: experiments }
-        expect(events.map(&:payload)).to eq([{ endpoint: :status_bookmark, path: :stock, reason: :unsupported_shape }])
-        expect(response).to have_http_status(:ok)
+        stock_fresh = bookmark_statements { post path, headers: headers }
+        expect(response).to have_http_status(200)
         stock_body = response.body
+        stock_repeat = bookmark_statements { post path, headers: headers }
+        expect(stock_fresh.grep(/\AINSERT INTO "bookmarks"/).size).to eq(1)
+        expect(stock_repeat).to include(start_with('SELECT')).and all(start_with('SELECT'))
+        Bookmark.find_by!(account: user.account, status: status).destroy!
+
+        expect(bookmark_statements { post path, headers: write_headers }).to eq(stock_fresh)
+        expect(response).to have_http_status(200)
+        expect(response.body).to eq(stock_body)
         bookmark = Bookmark.find_by!(account: user.account, status: status)
 
-        events = capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: experiments }
-        expect(events.map(&:payload)).to include(a_hash_including(label: 'NativeBookmarkWriteQueries::Exists'), { endpoint: :status_bookmark, path: :native, reason: :supported })
-        expect(response).to have_http_status(:ok)
+        expect(bookmark_statements { post path, headers: write_headers }).to eq(stock_repeat)
+        expect(response).to have_http_status(200)
         expect(response.body).to eq(stock_body)
         expect(user.account.bookmarks.pluck(:id)).to eq([bookmark.id])
+      end
+    end
+
+    def bookmark_statements(&block)
+      events = capture_notifications(/\A(?:sql\.active_record|sql\.qsql|native\.write_spike)\z/, &block)
+      expect(events.map(&:name).uniq).to eq(['sql.active_record'])
+
+      events.filter_map do |event|
+        sql = event.payload[:sql]
+        sql if !event.payload[:cached] && sql&.include?('"bookmarks"')
       end
     end
   end
