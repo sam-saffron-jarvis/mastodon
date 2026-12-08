@@ -11,9 +11,12 @@ class Api::V2::NotificationsController < Api::BaseController
   DEFAULT_NOTIFICATIONS_LIMIT = 40
   DEFAULT_NOTIFICATIONS_COUNT_LIMIT = 100
   MAX_NOTIFICATIONS_COUNT_LIMIT = 1_000
+  NATIVE_ARRAY_PARAMS = %w(types exclude_types grouped_types supported_types).freeze
+  NATIVE_CURSOR_PARAMS = %w(limit max_id min_id since_id).freeze
+  NATIVE_INDEX_PARAMS = (%w(controller action format expand_accounts include_filtered) + NATIVE_CURSOR_PARAMS + NATIVE_ARRAY_PARAMS).freeze
 
   def index
-    return if native_notifications? && show_native_notifications
+    return if show_native_notifications
 
     with_read_replica do
       @notifications = load_notifications
@@ -73,33 +76,55 @@ class Api::V2::NotificationsController < Api::BaseController
 
   private
 
-  def native_notifications?
-    return false unless request.headers['X-Qsql-Native'] == '1'
-    # qsql's Rails source uses the base connection, not the selected replica.
-    return false if replica_enabled?
-    return false unless (params.keys - %w(controller action format limit max_id min_id since_id expand_accounts)).empty?
-    return false unless [nil, 'full', 'partial_avatars'].include?(params[:expand_accounts])
+  def native_notifications_params?
+    return false unless (params.keys - NATIVE_INDEX_PARAMS).empty?
+    return false unless [nil, 'json'].include?(params[:format]) && [nil, 'full', 'partial_avatars'].include?(params[:expand_accounts])
+    return false unless params[:include_filtered].nil? || params[:include_filtered].is_a?(String)
+    return false unless NATIVE_ARRAY_PARAMS.all? { |key| params[key].nil? || (params[key].is_a?(Array) && params[key].all?(String)) }
 
-    %i(limit max_id min_id since_id).all? do |key|
+    NATIVE_CURSOR_PARAMS.all? do |key|
       value = params[key]
       value.nil? || (value.is_a?(String) && value.match?(/\A-?\d{1,19}\z/) && value.to_i.between?(-(2**63), (2**63) - 1))
     end
   end
 
   def show_native_notifications
+    return unless request.headers['X-Qsql-Native'] == '1'
+
+    ActiveSupport::Notifications.instrument('native.web_client_read', endpoint: :notifications) do |event|
+      # qsql's Rails source uses the base connection, not the selected replica.
+      reason = if replica_enabled?
+                 :read_replica
+               elsif !native_notifications_params?
+                 :unsupported_params
+               else
+                 load_native_notifications
+               end
+      event[:path] = reason ? :fallback : :native
+      event[:reason] = reason || :supported
+      reason.nil?
+    end
+  end
+
+  def load_native_notifications
     page = NativeNotifications.new(
       current_account.id,
       limit: limit_param(DEFAULT_NOTIFICATIONS_LIMIT),
       max_id: params[:max_id]&.to_i,
       min_id: params[:min_id]&.to_i,
       since_id: params[:since_id]&.to_i,
-      partial_avatars: expand_accounts_param == 'partial_avatars'
+      partial_avatars: expand_accounts_param == 'partial_avatars',
+      include_filtered: truthy_param?(:include_filtered),
+      types: params[:types],
+      exclude_types: params[:exclude_types],
+      grouped_types: params[:grouped_types],
+      supported_types: params[:supported_types]
     )
-    return false unless with_read_replica { page.load }
+    return page.fallback_reason unless with_read_replica { page.load }
 
     @notifications = page.notifications
     render json: page.json
-    true
+    nil
   end
 
   def load_notifications

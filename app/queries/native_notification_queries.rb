@@ -5,15 +5,15 @@ module NativeNotificationQueries
 
   # Like Notification::Groups, seek to the next unseen group using the account/id
   # index. Deduplication is within this request's cursor bounds, not global.
+  # Filtering and optional grouping use the stored type, before decoding legacy rows.
   Page = many(<<~SQL)
     WITH RECURSIVE eligible AS NOT MATERIALIZED (
       SELECT n.id, n.created_at, n.from_account_id, n.activity_id, n.activity_type, n.type, n.group_key,
-             COALESCE(n.group_key, 'ungrouped-' || n.id) AS page_group_key
+             COALESCE(/*group_type_start*/ n.group_key /*group_type_end*/, 'ungrouped-' || n.id) AS page_group_key
       FROM notifications n
       JOIN accounts a ON a.id = n.from_account_id
-      WHERE n.account_id = :viewer_id AND NOT n.filtered
-        AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
-        /*before*/ /*after*/
+      WHERE n.account_id = :viewer_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
+        /*unfiltered*/ /*filter_types*/ /*before*/ /*after*/
     ), page AS (
       (SELECT n.*, ARRAY[n.page_group_key] AS visited FROM eligible n ORDER BY n.id /*direction*/ LIMIT 1)
       UNION ALL
@@ -59,6 +59,9 @@ module NativeNotificationQueries
   SQL
   Page.optional(:descending, direction: 'DESC', seek: 'AND n.id < p.id')
   Page.optional(:ascending, direction: 'ASC', seek: 'AND n.id > p.id')
+  Page.optional(:unfiltered, 'AND NOT n.filtered')
+  Page.optional(:filter_types, 'AND n.type = ANY(:types::varchar[])')
+  Page.optional(:group_types, group_type_start: 'CASE WHEN n.type = ANY(:grouped_types::varchar[]) THEN', group_type_end: 'END')
   Page.optional(:before, 'AND n.id < :before_id')
   Page.optional(:after, 'AND n.id > :after_id')
 
