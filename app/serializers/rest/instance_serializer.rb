@@ -26,7 +26,7 @@ class REST::InstanceSerializer < ActiveModel::Serializer
           '@1x': full_asset_url(object.thumbnail.file.url(:'@1x')),
           '@2x': full_asset_url(object.thumbnail.file.url(:'@2x')),
         },
-        description: Setting.thumbnail_description,
+        description: object.setting('thumbnail_description'),
       }
     else
       {
@@ -63,7 +63,7 @@ class REST::InstanceSerializer < ActiveModel::Serializer
         status: object.status_page_url,
         about: about_url,
         privacy_policy: privacy_policy_url,
-        terms_of_service: TermsOfService.current.present? ? terms_of_service_url : nil,
+        terms_of_service: object.terms_of_service? ? terms_of_service_url : nil,
       },
 
       vapid: {
@@ -111,16 +111,16 @@ class REST::InstanceSerializer < ActiveModel::Serializer
 
       timelines_access: {
         live_feeds: {
-          local: Setting.local_live_feed_access,
-          remote: Setting.remote_live_feed_access,
+          local: object.setting('local_live_feed_access'),
+          remote: object.setting('remote_live_feed_access'),
         },
         hashtag_feeds: {
-          local: Setting.local_topic_feed_access,
-          remote: Setting.remote_topic_feed_access,
+          local: object.setting('local_topic_feed_access'),
+          remote: object.setting('remote_topic_feed_access'),
         },
         trending_link_feeds: {
-          local: Setting.local_topic_feed_access,
-          remote: Setting.remote_topic_feed_access,
+          local: object.setting('local_topic_feed_access'),
+          remote: object.setting('remote_topic_feed_access'),
         },
       },
 
@@ -137,10 +137,10 @@ class REST::InstanceSerializer < ActiveModel::Serializer
   def registrations
     {
       enabled: registrations_enabled?,
-      approval_required: Setting.registrations_mode == 'approved',
-      reason_required: Setting.registrations_mode == 'approved' && Setting.require_invite_text,
+      approval_required: object.setting('registrations_mode') == 'approved',
+      reason_required: object.setting('registrations_mode') == 'approved' && object.setting('require_invite_text'),
       message: registrations_enabled? ? nil : registrations_message,
-      min_age: Setting.min_age.presence,
+      min_age: object.setting('min_age').presence,
       url: ENV.fetch('SSO_ACCOUNT_SIGN_UP', nil),
       oauth: true,
     }
@@ -156,12 +156,17 @@ class REST::InstanceSerializer < ActiveModel::Serializer
 
   private
 
+  # Reuse the same presenter for thumbnail and icon asset lookups.
+  def instance_presenter
+    object
+  end
+
   def registrations_enabled?
-    Setting.registrations_mode != 'none' && !Rails.configuration.x.single_user_mode
+    object.setting('registrations_mode') != 'none' && !Rails.configuration.x.single_user_mode
   end
 
   def registrations_message
-    markdown.render(Setting.closed_registrations_message) if Setting.closed_registrations_message.present?
+    markdown.render(object.setting('closed_registrations_message')) if object.setting('closed_registrations_message').present?
   end
 
   def limited_federation?
