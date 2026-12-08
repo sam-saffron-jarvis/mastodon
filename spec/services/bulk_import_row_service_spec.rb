@@ -90,6 +90,50 @@ RSpec.describe BulkImportRowService do
           expect(account.bookmarked?(target_status)).to be false
         end
       end
+
+      context 'when the local target is missing' do
+        let(:target_status) { Fabricate(:status) }
+        let(:data) do
+          uri = Addressable::URI.parse(ActivityPub::TagManager.instance.uri_for(target_status))
+          uri.host = uri.host.upcase
+          uri.fragment = 'import-fragment'
+          { 'uri' => uri.to_s.sub(/#{target_status.id}(?=#)/, '987654321') }
+        end
+
+        it 'does not resolve the URI remotely', :aggregate_failures do
+          manager = ActivityPub::TagManager.instance
+          allow(manager).to receive(:uri_to_resource).and_call_original
+          allow(ActivityPub::FetchRemoteStatusService).to receive(:new)
+
+          expect(subject.call(import_row)).to be false
+          expect(manager).to have_received(:uri_to_resource).with(data['uri'], Status).once
+          expect(ActivityPub::FetchRemoteStatusService).to_not have_received(:new)
+        end
+      end
+
+      context 'when the remote target is missing locally' do
+        let(:data) { { 'uri' => 'https://remote.invalid:8443/objects/1#detail' } }
+        let(:fetcher) { instance_spy(ActivityPub::FetchRemoteStatusService, call: nil) }
+
+        it 'fetches the exact original URI', :aggregate_failures do
+          allow(ActivityPub::FetchRemoteStatusService).to receive(:new).and_return(fetcher)
+
+          expect(subject.call(import_row)).to be false
+          expect(fetcher).to have_received(:call).with(data['uri']).once
+        end
+      end
+
+      context 'when the stored URI is nil' do
+        let(:data) { { 'uri' => nil } }
+
+        it 'still raises before attempting the resource lookup', :aggregate_failures do
+          manager = ActivityPub::TagManager.instance
+          allow(manager).to receive(:uri_to_resource).and_call_original
+
+          expect { subject.call(import_row) }.to raise_error(NoMethodError) { |error| expect(error.name).to eq(:normalized_host) }
+          expect(manager).to_not have_received(:uri_to_resource)
+        end
+      end
     end
 
     context 'when importing a list row' do

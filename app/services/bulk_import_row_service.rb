@@ -16,10 +16,11 @@ class BulkImportRowService
       @target_account = stoplight_wrapper(target_domain).run(stoplight_fallback) { ResolveAccountService.new.call(target_acct, { check_delivery_availability: true }) }
       return false if @target_account.nil?
     when :bookmarks
-      target_uri      = @data['uri']
-      target_domain   = Addressable::URI.parse(target_uri).normalized_host
+      target_uri     = @data['uri']
+      parsed_uri     = Addressable::URI.parse(target_uri)
+      target_domain  = parsed_uri.normalized_host
       @target_status = ActivityPub::TagManager.instance.uri_to_resource(target_uri, Status)
-      return false if @target_status.nil? && ActivityPub::TagManager.instance.local_uri?(target_uri)
+      return false if @target_status.nil? && ActivityPub::TagManager.instance.local_uri?(parsed_uri)
 
       @target_status ||= stoplight_wrapper(target_domain).run(stoplight_fallback) { ActivityPub::FetchRemoteStatusService.new.call(target_uri) }
       return false if @target_status.nil?
