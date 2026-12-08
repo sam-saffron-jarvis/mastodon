@@ -2,6 +2,7 @@
 
 class Api::V1::NotificationsController < Api::BaseController
   include Api::NativePolledRead
+  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, except: [:clear, :dismiss]
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: [:clear, :dismiss]
@@ -45,7 +46,8 @@ class Api::V1::NotificationsController < Api::BaseController
   end
 
   def dismiss
-    current_account.notifications.find(params[:id]).destroy!
+    dismissed = native_write(:notification_dismiss) { NativeNotificationDismiss.call(current_account.id, params[:id]) }
+    current_account.notifications.find(params[:id]).destroy! unless dismissed
     render_empty
   end
 
