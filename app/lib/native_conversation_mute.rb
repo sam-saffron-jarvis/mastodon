@@ -8,6 +8,10 @@
 module NativeConversationMute
   Queries = NativeConversationMuteQueries
 
+  # The retired association used ActiveRecord's default in_batches size. The
+  # purge must keep the same primary-key batches and one autocommit per batch.
+  BATCH_SIZE = 1000
+
   # The readers callers and specs used on the retired record.
   Record = Data.define(:id, :account_id, :conversation_id, :destroyed) do
     def destroyed? = destroyed
@@ -60,9 +64,27 @@ module NativeConversationMute
       rows.index_with(true)
     end
 
-    # DeleteAccountService's callback-free association purge.
+    # DeleteAccountService's callback-free association purge. Stock's
+    # `association.in_batches.delete_all` reads the owner's primary keys in
+    # ascending batches of 1000 and issues one DELETE per batch, each
+    # autocommitting when the caller has no transaction. The cursor is the
+    # primary key, so a foreign account's interleaved row never moves it.
     def purge(account_id)
-      with_db { |db| Queries::Purge.call(db, account_id:) }
+      after_id = nil
+
+      loop do
+        ids = if after_id.nil?
+                with_db { |db| Queries::PurgeFirstBatchIds.call(db, account_id:, limit: BATCH_SIZE) }
+              else
+                with_db { |db| Queries::PurgeNextBatchIds.call(db, account_id:, after_id:, limit: BATCH_SIZE) }
+              end
+        break if ids.empty?
+
+        with_db { |db| Queries::PurgeBatch.call(db, account_id:, ids:) }
+        break if ids.size < BATCH_SIZE
+
+        after_id = ids.last
+      end
     end
 
     private

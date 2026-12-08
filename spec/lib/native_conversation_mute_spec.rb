@@ -145,13 +145,58 @@ RSpec.describe NativeConversationMute do
     let(:account) { Fabricate(:account) }
     let(:conversation) { Fabricate(:conversation) }
 
-    it 'deletes only the owner rows', :aggregate_failures do
+    it 'deletes only the owner rows' do
       create_conversation_mute(account, conversation)
       other_mute = create_conversation_mute(Fabricate(:account), conversation)
 
       expect { described_class.purge(account.id) }
         .to change { conversation_mute_count }.by(-1)
       expect(conversation_mute_ids).to eq([other_mute])
+    end
+
+    it 'keeps the stock 1000-row primary-key batch boundary' do
+      seed_conversation_mutes(account, 1000, 8_200_000)
+
+      labels = qsql_labels { described_class.purge(account.id) }
+
+      expect(labels).to eq(%w(NativeConversationMuteQueries::PurgeFirstBatchIds
+                              NativeConversationMuteQueries::PurgeBatch
+                              NativeConversationMuteQueries::PurgeNextBatchIds))
+      expect(conversation_mute_ids(account)).to be_empty
+    end
+
+    it 'uses a second batch for the remainder and leaves a foreign row' do
+      foreign = Fabricate(:account)
+      foreign_mute = create_conversation_mute(foreign, Fabricate(:conversation))
+      seed_conversation_mutes(account, 1002, 8_300_000)
+
+      labels = qsql_labels { described_class.purge(account.id) }
+
+      expect(labels).to eq(%w(NativeConversationMuteQueries::PurgeFirstBatchIds
+                              NativeConversationMuteQueries::PurgeBatch
+                              NativeConversationMuteQueries::PurgeNextBatchIds
+                              NativeConversationMuteQueries::PurgeBatch))
+      expect(conversation_mute_ids(account)).to be_empty
+      expect(conversation_mute_ids(foreign)).to eq([foreign_mute])
+    end
+
+    it 'keeps the typed primary-key cursor over an interleaved foreign row' do
+      base = 8_400_000
+      foreign = Fabricate(:account)
+      seed_conversation_mutes(account, 500, base)
+      foreign_mute = create_conversation_mute(foreign, Fabricate(:conversation, id: base + 500))
+      seed_conversation_mutes(account, 502, base + 501)
+
+      events = qsql_events { described_class.purge(account.id) }
+
+      expect(events).to eq([
+                             ['NativeConversationMuteQueries::PurgeFirstBatchIds', 1000],
+                             ['NativeConversationMuteQueries::PurgeBatch', 1000],
+                             ['NativeConversationMuteQueries::PurgeNextBatchIds', 2],
+                             ['NativeConversationMuteQueries::PurgeBatch', 2],
+                           ])
+      expect(conversation_mute_ids(account)).to be_empty
+      expect(conversation_mute_ids(foreign)).to eq([foreign_mute])
     end
   end
 

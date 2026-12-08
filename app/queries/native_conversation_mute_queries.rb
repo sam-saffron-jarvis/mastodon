@@ -57,8 +57,29 @@ module NativeConversationMuteQueries
     WHERE account_id = :account_id AND conversation_id = ANY(:conversation_ids::bigint[])
   SQL
 
-  # DeleteAccountService's callback-free association purge, owner-scoped.
-  Purge = exec <<~SQL.squish
-    DELETE FROM conversation_mutes WHERE account_id = :account_id
+  # DeleteAccountService's callback-free association purge. Stock's
+  # `in_batches.delete_all` first reads the owner's primary keys in ascending
+  # order, then deletes the yielded batch by primary key. Keep both statements
+  # and the 1000-row boundary; the first batch has no cursor, later ones use
+  # the last deleted primary key.
+  PurgeFirstBatchIds = column <<~SQL.squish
+    SELECT id
+    FROM conversation_mutes
+    WHERE account_id = :account_id
+    ORDER BY id ASC
+    LIMIT :limit
+  SQL
+
+  PurgeNextBatchIds = column <<~SQL.squish
+    SELECT id
+    FROM conversation_mutes
+    WHERE account_id = :account_id AND id > :after_id
+    ORDER BY id ASC
+    LIMIT :limit
+  SQL
+
+  PurgeBatch = exec <<~SQL.squish
+    DELETE FROM conversation_mutes
+    WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
   SQL
 end

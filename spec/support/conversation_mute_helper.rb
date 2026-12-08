@@ -38,6 +38,21 @@ module ConversationMuteHelper
     conversation_mute_rows(account, conversation).size
   end
 
+  # Seeds many distinct conversations and owner mutes in one statement pair.
+  # Used by the purge batch-boundary examples; the base id keeps ranges apart.
+  def seed_conversation_mutes(account, count, base)
+    connection = ApplicationRecord.connection
+    connection.execute(<<~SQL.squish)
+      INSERT INTO conversations (id, created_at, updated_at)
+      SELECT g, '2026-01-02 03:04:05', '2026-01-02 03:04:05'
+      FROM generate_series(#{base}, #{base + count - 1}) g
+    SQL
+    connection.execute(<<~SQL.squish)
+      INSERT INTO conversation_mutes (account_id, conversation_id)
+      SELECT #{account.id}, g FROM generate_series(#{base}, #{base + count - 1}) g
+    SQL
+  end
+
   # conversation_mutes_id_seq is not transactional: a rolled-back INSERT still
   # burns a value, and a never-used sequence reports last_value 1 with
   # is_called false.
@@ -80,6 +95,15 @@ module ConversationMuteHelper
     subscriber = ->(_name, _start, _finish, _id, payload) { labels << payload[:label] }
     ActiveSupport::Notifications.subscribed(subscriber, 'sql.qsql', &block)
     labels
+  end
+
+  # Captures [label, rows] so a batch test can assert the first/second delete
+  # sizes, not just that the rows disappeared.
+  def qsql_events(&block)
+    events = []
+    subscriber = ->(_name, _start, _finish, _id, payload) { events << [payload[:label], payload[:rows]] }
+    ActiveSupport::Notifications.subscribed(subscriber, 'sql.qsql', &block)
+    events
   end
 end
 
