@@ -37,10 +37,13 @@ class NativeListWrite
     scope = target(list)
     ApplicationRecord.transaction do
       Qsql.with do |db|
-        next unless Queries::LockList.call(db, **scope)
-        # The lock excludes concurrent membership FK checks. Check separately
-        # so we see memberships committed while we waited for the lock.
-        next if Queries::HasMembers.call(db, list_id: list.id)
+        # Send two statements in one flight, not one SQL statement. At READ COMMITTED
+        # the membership probe needs a fresh snapshot after FOR UPDATE has waited for
+        # any concurrent insert's foreign-key lock.
+        locked, has_members = db.pipeline do |batch|
+          [batch.call(Queries::LockList, **scope), batch.call(Queries::HasMembers, list_id: list.id)]
+        end
+        next if !locked.value || has_members.value
 
         FeedManager.instance.clean_feeds!(:list, [list.id])
         raise 'Locked list disappeared' unless Queries::DeleteList.call(db, **scope) == 1
