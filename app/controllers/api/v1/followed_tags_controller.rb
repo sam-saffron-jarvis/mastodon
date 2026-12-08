@@ -1,19 +1,31 @@
 # frozen_string_literal: true
 
 class Api::V1::FollowedTagsController < Api::BaseController
+  include Api::NativeWebClientMetadataRead
+
   TAGS_LIMIT = 100
 
   before_action -> { doorkeeper_authorize! :follow, :read, :'read:follows' }
   before_action :require_user!
-  before_action :set_results
 
   after_action :insert_pagination_headers
 
   def index
-    render json: @results.map(&:tag), each_serializer: REST::TagSerializer, relationships: TagRelationshipsPresenter.new(@results.map(&:tag), current_user&.account_id)
+    return if native_web_client_metadata_read(:followed_tags) { render_native_followed_tags }
+
+    set_results
+    tags = @results.map(&:tag)
+    render json: tags, each_serializer: REST::TagSerializer, relationships: TagRelationshipsPresenter.new(tags, current_user.account_id)
   end
 
   private
+
+  def render_native_followed_tags
+    result = NativeFollowedTags.load(current_user.account_id, TAGS_LIMIT)
+    @results = result.follows
+    render json: @results.map(&:tag), each_serializer: REST::TagSerializer, relationships: result.relationships
+    nil
+  end
 
   def set_results
     @results = TagFollow.where(account: current_account).joins(:tag).eager_load(:tag).to_a_paginated_by_id(
