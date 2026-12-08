@@ -2,6 +2,7 @@
 
 class Api::V1::MarkersController < Api::BaseController
   include Api::NativePolledRead
+  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :read, :'read:statuses' }, only: [:index]
   before_action -> { doorkeeper_authorize! :write, :'write:statuses' }, except: [:index]
@@ -20,12 +21,19 @@ class Api::V1::MarkersController < Api::BaseController
   end
 
   def create
-    Marker.transaction do
-      @markers = {}
+    write_params = nil
+    @markers = native_write(:marker_update) do
+      write_params = resource_params
+      NativeMarkerWrite.call(current_user, write_params)
+    end
+    unless @markers
+      Marker.transaction do
+        @markers = {}
 
-      resource_params.each_pair do |timeline, timeline_params|
-        @markers[timeline] = current_user.markers.find_or_create_by(timeline: timeline)
-        @markers[timeline].update!(timeline_params)
+        (write_params || resource_params).each_pair do |timeline, timeline_params|
+          @markers[timeline] = current_user.markers.find_or_create_by(timeline: timeline)
+          @markers[timeline].update!(timeline_params)
+        end
       end
     end
 
