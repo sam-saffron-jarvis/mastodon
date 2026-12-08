@@ -31,7 +31,7 @@ class Api::V1::NotificationsController < Api::BaseController
     return render json: payload if payload
 
     with_read_replica do
-      render json: { count: browserable_account_notifications.paginate_by_min_id(limit, notification_marker&.last_read_id).count }
+      render json: { count: browserable_account_notifications.paginate_by_min_id(limit, NativeMarker.notification_last_read_id(current_user)).count }
     end
   end
 
@@ -75,10 +75,6 @@ class Api::V1::NotificationsController < Api::BaseController
       from_account_id: browserable_params[:account_id],
       include_filtered: truthy_param?(:include_filtered)
     )
-  end
-
-  def notification_marker
-    current_user.markers.find_by(timeline: 'notifications')
   end
 
   def target_statuses_from_notifications

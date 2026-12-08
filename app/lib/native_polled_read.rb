@@ -29,13 +29,6 @@ module NativePolledRead
     { count: Qsql.with { |db| statement.call(db, **binds) } }
   end
 
-  def markers(user, timelines)
-    return unless timelines.nil? || timelines.is_a?(String) || (timelines.is_a?(Array) && timelines.all?(String))
-
-    rows = Qsql.with { |db| Queries::Markers.call(db, user_id: user.id, timelines: Array(timelines)) }
-    rows.to_h { |row| [row.timeline, { last_read_id: row.last_read_id.to_s, version: row.lock_version, updated_at: row.updated_at.in_time_zone }] }
-  end
-
   def account(id, viewer_id:, require_functional_target:)
     Qsql.with do |db|
       accounts = NativeTimeline::Accounts.new(db, [id], viewer_id)

@@ -35,11 +35,6 @@ module NativePolledReadQueries
     SELECT count(*) FROM page
   SQL
 
-  Markers = many(<<~SQL)
-    SELECT timeline, last_read_id, lock_version, updated_at
-    FROM markers WHERE user_id = :user_id AND timeline = ANY(:timelines::varchar[])
-  SQL
-
   # Match the unordered stock target scan, rather than sorting or joining the
   # input IDs. Plan using their actual values as for a literal IN expression.
   # rubocop:disable-next Rails/SquishedSQLHeredocs

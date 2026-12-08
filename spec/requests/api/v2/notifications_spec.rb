@@ -52,7 +52,7 @@ RSpec.describe 'Notifications' do
     context 'with a read marker' do
       before do
         id = user.account.notifications.browserable.order(id: :desc).offset(2).first.id
-        user.markers.create!(timeline: 'notifications', last_read_id: id)
+        create_marker(user, timeline: 'notifications', last_read_id: id)
       end
 
       it 'returns expected notifications count' do
