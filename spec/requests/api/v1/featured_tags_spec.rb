@@ -174,6 +174,12 @@ RSpec.describe 'FeaturedTags' do
       end
     end
 
+    it 'returns not found for an ID beyond the database bigint range' do
+      delete '/api/v1/featured_tags/9223372036854775808', headers: headers
+
+      expect(response).to have_http_status(404)
+    end
+
     context 'when deleting a featured tag of another user' do
       let!(:other_user_featured_tag) { create_featured_tag }
       let(:id) { other_user_featured_tag.id }

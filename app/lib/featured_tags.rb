@@ -9,6 +9,7 @@
 # create, and the increment/decrement federation stats rules.
 module FeaturedTags
   Queries = NativeFeaturedTagQueries
+  ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
   module_function
 
@@ -40,16 +41,23 @@ module FeaturedTags
   end
 
   def find!(account, id)
-    row = Qsql.with { |db| Queries::ById.call(db, id: id.to_i) }
-    row = nil if row && row.attributes['account_id'].to_i != account.id
-    raise ActiveRecord::RecordNotFound, "Couldn't find FeaturedTag with 'id'=#{id}" if row.nil?
-
-    build(row, account:)
+    find(id, account:) || raise(ActiveRecord::RecordNotFound, "Couldn't find FeaturedTag with 'id'=#{id}")
   end
 
-  def find(id)
-    row = Qsql.with { |db| Queries::ById.call(db, id: id.to_i) }
-    build(row) if row
+  def find(id, account: nil)
+    value = ID_TYPE.serialize(id)
+    return if value.nil?
+
+    row = Qsql.with do |db|
+      if account
+        Queries::ById.variant(:owned).call(db, id: value, account_id: account.id)
+      else
+        Queries::ById.call(db, id: value)
+      end
+    end
+    build(row, account:) if row
+  rescue ActiveModel::RangeError
+    nil
   end
 
   def find_by_name(account, name)
@@ -113,7 +121,7 @@ module FeaturedTags
     last_status_at = Qsql.with { |db| Queries::VisibleLatestCreatedAt.call(db, account_id: account.id, tag_id: tag.id) }
 
     row = Qsql.with do |db|
-      Queries::Insert.call(db, account_id: account.id, tag_id: tag.id, name:, statuses_count:, last_status_at:)
+      Queries::Insert.call(db, account_id: account.id, tag_id: tag.id, name:, statuses_count:, last_status_at:, now: Time.now.utc)
     end
     build(row, account:, tag:)
   rescue PG::UniqueViolation => e
@@ -135,7 +143,7 @@ module FeaturedTags
   end
 
   def update_name!(record, name)
-    row = Qsql.with { |db| Queries::UpdateName.call(db, id: record.id, name: normalize_name(name)) }
+    row = Qsql.with { |db| Queries::UpdateName.call(db, id: record.id, name: normalize_name(name), now: Time.now.utc) }
     build(row, account: record.account, tag: record.tag)
   end
 
@@ -153,7 +161,7 @@ module FeaturedTags
     return 0 if tag_ids.empty?
 
     Qsql.with do |db|
-      Queries::IncrementFor.call(db, account_id: account.id, tag_ids:, last_status_at: timestamp)
+      Queries::IncrementFor.call(db, account_id: account.id, tag_ids:, last_status_at: timestamp, now: Time.now.utc)
     end
   end
 
@@ -164,16 +172,16 @@ module FeaturedTags
   def decrement(record, deleted_status)
     row =
       if record.statuses_count <= 1
-        Qsql.with { |db| Queries::DecrementCountAndClearLastStatus.call(db, id: record.id) }
+        Qsql.with { |db| Queries::DecrementCountAndClearLastStatus.call(db, id: record.id, now: Time.now.utc) }
       elsif record.last_status_at.present? && (record.last_status_at - deleted_status.created_at) > 0.000001
-        Qsql.with { |db| Queries::DecrementCount.call(db, id: record.id) }
+        Qsql.with { |db| Queries::DecrementCount.call(db, id: record.id, now: Time.now.utc) }
       else
         latest = Qsql.with do |db|
           Queries::VisibleLatestCreatedAtBefore.call(
             db, account_id: record.account_id, tag_id: record.tag_id, before_status_id: deleted_status.id
           )
         end
-        Qsql.with { |db| Queries::DecrementCountAndSetLastStatus.call(db, id: record.id, last_status_at: latest) }
+        Qsql.with { |db| Queries::DecrementCountAndSetLastStatus.call(db, id: record.id, last_status_at: latest, now: Time.now.utc) }
       end
     build(row, account: record.account, tag: record.tag)
   end
@@ -204,7 +212,7 @@ module FeaturedTags
     return 0 if tag_ids.empty?
 
     Qsql.with do |db|
-      Queries::InsertAll.call(db, account_ids: Array.new(tag_ids.size, account_id.to_i), tag_ids:)
+      Queries::InsertAll.call(db, account_ids: Array.new(tag_ids.size, account_id.to_i), tag_ids:, now: Time.now.utc)
     end
   end
 

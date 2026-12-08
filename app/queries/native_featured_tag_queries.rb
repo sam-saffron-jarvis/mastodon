@@ -37,8 +37,9 @@ module NativeFeaturedTagQueries
     SELECT to_jsonb(f) AS attributes, to_jsonb(t) AS tag_attributes
     FROM featured_tags f
     LEFT JOIN tags t ON t.id = f.tag_id
-    WHERE f.id = :id
+    WHERE f.id = :id /*owned*/
   SQL
+  ById.optional(:owned, 'AND f.account_id = :account_id')
 
   ByAccountAndName = one(<<~SQL)
     SELECT to_jsonb(f) AS attributes, to_jsonb(t) AS tag_attributes
@@ -72,19 +73,19 @@ module NativeFeaturedTagQueries
 
   Insert = one(<<~SQL)
     INSERT INTO featured_tags (account_id, tag_id, name, statuses_count, last_status_at, created_at, updated_at)
-    VALUES (:account_id, :tag_id, :name, :statuses_count, :last_status_at, now(), now())
+    VALUES (:account_id, :tag_id, :name, :statuses_count, :last_status_at, :now, :now)
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
 
   InsertAll = exec(<<~SQL)
     INSERT INTO featured_tags (account_id, tag_id, statuses_count, created_at, updated_at)
-    SELECT pairs.account_id, pairs.tag_id, 0, now(), now()
+    SELECT pairs.account_id, pairs.tag_id, 0, :now, :now
     FROM unnest(:account_ids::bigint[], :tag_ids::bigint[]) AS pairs(account_id, tag_id)
     ON CONFLICT (account_id, tag_id) DO NOTHING
   SQL
 
   UpdateName = one(<<~SQL)
-    UPDATE featured_tags SET name = :name, updated_at = now()
+    UPDATE featured_tags SET name = :name, updated_at = :now
     WHERE id = :id
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
@@ -96,25 +97,25 @@ module NativeFeaturedTagQueries
   # stock increment: update(statuses_count: statuses_count + 1, last_status_at: timestamp)
   IncrementFor = exec(<<~SQL)
     UPDATE featured_tags
-    SET statuses_count = statuses_count + 1, last_status_at = :last_status_at, updated_at = now()
+    SET statuses_count = statuses_count + 1, last_status_at = :last_status_at, updated_at = :now
     WHERE account_id = :account_id AND tag_id = ANY(:tag_ids::bigint[])
   SQL
 
   DecrementCount = one(<<~SQL)
-    UPDATE featured_tags SET statuses_count = statuses_count - 1, updated_at = now()
+    UPDATE featured_tags SET statuses_count = statuses_count - 1, updated_at = :now
     WHERE id = :id
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
 
   DecrementCountAndClearLastStatus = one(<<~SQL)
-    UPDATE featured_tags SET statuses_count = 0, last_status_at = NULL, updated_at = now()
+    UPDATE featured_tags SET statuses_count = 0, last_status_at = NULL, updated_at = :now
     WHERE id = :id
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
 
   DecrementCountAndSetLastStatus = one(<<~SQL)
     UPDATE featured_tags
-    SET statuses_count = statuses_count - 1, last_status_at = :last_status_at, updated_at = now()
+    SET statuses_count = statuses_count - 1, last_status_at = :last_status_at, updated_at = :now
     WHERE id = :id
     RETURNING to_jsonb(featured_tags) AS attributes
   SQL
