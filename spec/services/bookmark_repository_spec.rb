@@ -125,6 +125,17 @@ RSpec.describe BookmarkRepository do
       expect(described_class.page(account.id, 10, {})).to all(have_attributes(status: be_present))
     end
 
+    it 'hydrates the joined status without issuing a separate Status load' do
+      bookmark = described_class.create_or_find!(account: account, status: status)
+      expected_status = status.reload.attributes
+      events = capture_notifications(/\Asql\.(active_record|qsql)\z/) do
+        entry = described_class.page(account.id, 1, {}).first
+        expect(entry).to have_attributes(id: bookmark.id, account_id: account.id, status_id: status.id, status: status)
+        expect(entry.status.attributes).to eq(expected_status)
+      end
+      expect(events.map { |event| event.payload[:name] }).to_not include('Status Load')
+    end
+
     it 'does not cross into another account' do
       described_class.create_or_find!(account: account, status: status)
       other = described_class.create_or_find!(account: Fabricate(:account), status: Fabricate(:status))
@@ -190,6 +201,22 @@ RSpec.describe BookmarkRepository do
       expect(described_class.find_entry(own_bookmark.id)).to be_nil
       expect(described_class.find_entry(other_bookmark.id)).to be_nil
       expect(policy.last_inspected).to eq(own_status.id)
+    end
+  end
+
+  describe 'the dependent status cleanup policy guard' do
+    it 'does not rewind a remote account cursor even if historical data has a policy' do
+      remote = Fabricate(:remote_account)
+      remote_status = Fabricate(:status, account: remote)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: account)
+      policy.update_columns(account_id: remote.id)
+      policy.record_last_inspected(remote_status.id + 1)
+      bookmark = described_class.create_or_find!(account: remote, status: remote_status)
+
+      described_class.destroy_for_status(remote_status)
+
+      expect(described_class.find_entry(bookmark.id)).to be_nil
+      expect(policy.last_inspected).to eq(remote_status.id + 1)
     end
   end
 

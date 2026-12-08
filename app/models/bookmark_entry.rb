@@ -19,12 +19,13 @@ class BookmarkEntry
   attr_accessor :id, :created_at, :updated_at
   attr_writer :account, :status
 
-  def initialize(row = nil, account: nil, status: nil)
-    @id = row&.id
-    @account_id = row&.account_id
+  def initialize(row = nil, account: nil, status: nil, id: row&.id, account_id: row&.account_id,
+                 created_at: row&.created_at, updated_at: row&.updated_at)
+    @id = id
+    @account_id = account_id
     @status_id = row&.status_id
-    @created_at = row&.created_at
-    @updated_at = row&.updated_at
+    @created_at = created_at
+    @updated_at = updated_at
     @account = account
     @status = status if status
   end

@@ -131,6 +131,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   def bookmarked
     if relationships
       relationships.bookmarks_map[object.id] || false
+    elsif (flags = instance_options[:bookmark_flags])
+      flags.fetch(object.proper.id) { |id| flags[id] = current_user.account.bookmarked?(object) }
     else
       current_user.account.bookmarked?(object)
     end

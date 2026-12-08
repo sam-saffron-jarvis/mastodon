@@ -37,9 +37,7 @@ class BookmarkRepository
 
       outer_transaction = ApplicationRecord.current_transaction.open?
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
-        if Queries::Exists.call(db, account_id: account.id, status_id: original.id)
-          raise_record_invalid(account, original, :status_id, :taken)
-        end
+        raise_record_invalid(account, original, :status_id, :taken) if Queries::Exists.call(db, account_id: account.id, status_id: original.id)
 
         row = Queries::Insert.call(db, account_id: account.id, status_id: original.id, now: Time.current.floor(6))
         update_index(original)
@@ -67,7 +65,13 @@ class BookmarkRepository
     end
 
     def destroy_for_status(status)
-      run(Queries::ForStatus, status_id: status.id).each { |row| destroy(entry(row), status:) }
+      run(Queries::ForStatus, status_id: status.id).each do |row|
+        if row.account_id == status.account_id
+          destroy_self_bookmark_for_status(row.id, status)
+        else
+          destroy(entry(row), status:)
+        end
+      end
     end
 
     def destroy_for_account(account)
@@ -95,14 +99,16 @@ class BookmarkRepository
       ascending = options[:min_id].present?
       lower = ascending ? options[:min_id] : options[:since_id]
       max = options[:max_id]
+      account_id = bigint(account_id)
       rows = run(ascending ? Queries::PageUp : Queries::PageDown,
-                 account_id: bigint(account_id), limit:,
+                 account_id:, limit:,
                  max_id: cursor(max), has_max: max.present?,
                  lower_id: cursor(lower), has_lower: lower.present?)
       rows.reverse! if ascending
-      entries = rows.map { |row| entry(row) }
-      attach_statuses(entries)
-      entries
+      rows.map do |row|
+        BookmarkEntry.new(id: row.bookmark_id, account_id: account_id, status: Qsql::Rails.instantiate(Status, row),
+                          created_at: row.bookmark_created_at, updated_at: row.bookmark_updated_at)
+      end
     end
 
     def each_account_batch(account_id, limit: DEFAULT_BATCH_SIZE, descending: false, with_statuses: false)
@@ -150,6 +156,14 @@ class BookmarkRepository
     end
 
     private
+
+    def destroy_self_bookmark_for_status(id, status)
+      ApplicationRecord.transaction do
+        policy = run(Queries::DeleteWithLocalCleanupPolicy, id:, account_id: status.account_id)
+        update_index(status)
+        Qsql::Rails.instantiate(AccountStatusesCleanupPolicy, policy).invalidate_last_inspected(status, :unbookmark) if policy
+      end
+    end
 
     def entry(row, account: nil, status: nil)
       BookmarkEntry.new(row, account:, status:)

@@ -44,16 +44,32 @@ RSpec.describe 'Bookmarks' do
       expect(response.parsed_body).to include(bookmarked: true)
     end
 
-    it 'bookmarks the original status when the target is a boost' do
+    it 'bookmarks the original status and shares the render lookup for both objects', :aggregate_failures do
       original = Fabricate(:status)
       boost = Fabricate(:status, reblog: original)
+
+      events = capture_notifications('sql.qsql') { post "/api/v1/statuses/#{boost.id}/bookmark", headers: headers }
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body).to include(id: boost.id.to_s, bookmarked: true, reblog: a_hash_including(id: original.id.to_s, bookmarked: true))
+      expect(events.map { |event| event.payload[:label] }.grep('BookmarkQueries::Exists').size).to eq(2) # validation and render
+      expect(BookmarkRepository.find(account_id: user.account.id, status_id: original.id)).to be_present
+      expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
+    end
+
+    it 'renders a legacy raw boost bookmark against the original flag, not the stored boost row', :aggregate_failures do
+      original = Fabricate(:status)
+      boost = Fabricate(:status, reblog: original)
+      # Older/restored data may contain the raw key; a stored hit must not be
+      # treated as proof that the original is bookmarked.
+      account_id = user.account.id
+      Qsql.source.with { |db| BookmarkQueries::Insert.call(db, account_id:, status_id: boost.id, now: Time.current.floor(6)) }
 
       post "/api/v1/statuses/#{boost.id}/bookmark", headers: headers
 
       expect(response).to have_http_status(200)
-      expect(response.parsed_body).to include(id: boost.id.to_s, bookmarked: true)
-      expect(BookmarkRepository.find(account_id: user.account.id, status_id: original.id)).to be_present
-      expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
+      expect(response.parsed_body).to include(bookmarked: false, reblog: a_hash_including(bookmarked: false))
+      expect(BookmarkRepository.find(account_id: user.account.id, status_id: original.id)).to be_nil
     end
 
     it 'returns the stock validation error when a boost normalises to an existing bookmark' do

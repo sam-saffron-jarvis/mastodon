@@ -7,7 +7,9 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
 
   def create
     BookmarkRepository.create_or_find!(account: current_account, status: @status)
-    render json: @status, serializer: REST::StatusSerializer
+    # Both the boost and its nested original ask for the same relationship.
+    # Memoize only while rendering, after the write and any callbacks finished.
+    render json: @status, serializer: REST::StatusSerializer, bookmark_flags: (@status.reblog? ? {} : nil)
   end
 
   def destroy

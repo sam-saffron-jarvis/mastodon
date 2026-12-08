@@ -40,7 +40,7 @@ RSpec.describe 'Typed bookmarks index' do
 
     [false, true].each do |native|
       events = capture_notifications(/\A(?:sql\.qsql|native\.web_client_read)\z/) { read_bookmarks(native:) }
-      expect(events.map(&:name)).not_to include('native.web_client_read')
+      expect(events.map(&:name)).to_not include('native.web_client_read')
       expect(events.map { |event| event.payload[:label] }).to include('BookmarkQueries::PageDown')
     end
   end

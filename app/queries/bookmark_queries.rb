@@ -30,6 +30,18 @@ module BookmarkQueries
 
   Delete = exec 'DELETE FROM bookmarks WHERE id = :id'
 
+  # Return the policy that the self-bookmark after-destroy callback needs
+  # without reloading the Account and policy after the qsql write clears AR's
+  # query cache. The policy lookup is independent of whether the DELETE found
+  # the row: stock destroy still ran the callbacks for a concurrently removed row.
+  DeleteWithLocalCleanupPolicy = one <<~SQL.squish
+    WITH removed AS (DELETE FROM bookmarks WHERE id = :id)
+    SELECT p.* FROM account_statuses_cleanup_policies p
+    JOIN accounts a ON a.id = p.account_id AND a.domain IS NULL
+    WHERE p.account_id = :account_id
+    LIMIT 1
+  SQL
+
   StatusIds = many <<~SQL.squish
     SELECT status_id FROM bookmarks
     WHERE account_id = :account_id AND status_id = ANY(:status_ids::bigint[])
@@ -78,13 +90,17 @@ module BookmarkQueries
       AND (NOT :has_lower::boolean OR b.id > :lower_id)
   SQL
 
+  fragment :page_projection, <<~SQL.squish
+    s.*, b.id AS bookmark_id, b.created_at AS bookmark_created_at, b.updated_at AS bookmark_updated_at
+  SQL
+
   PageDown = many <<~SQL.squish
-    SELECT b.id, b.account_id, b.status_id, b.created_at, b.updated_at {page_join}
+    SELECT {page_projection} {page_join}
     ORDER BY b.id DESC LIMIT :limit
   SQL
 
   PageUp = many <<~SQL.squish
-    SELECT b.id, b.account_id, b.status_id, b.created_at, b.updated_at {page_join}
+    SELECT {page_projection} {page_join}
     ORDER BY b.id ASC LIMIT :limit
   SQL
 
