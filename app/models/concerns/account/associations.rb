@@ -8,6 +8,9 @@ module Account::Associations
     destroy_aliases = -> { before_destroy { AccountAliases.destroy_for_account(self) } }
     destroy_bookmarks = -> { before_destroy { BookmarkRepository.destroy_for_account(self) } }
     destroy_favourites = -> { before_destroy { FavouriteRepository.destroy_for_account(self) } }
+    # The InstanceModerationNote model is retired; keep its dependent destroy in
+    # the same callback slot the association occupied.
+    destroy_instance_moderation_notes = -> { before_destroy { InstanceModerationNote.delete_for_account(id) } }
 
     # Core associations
     with_options dependent: :destroy do
@@ -26,7 +29,7 @@ module Account::Associations
         has_many :featured_in_collections, through: :collection_items, class_name: 'Collection', source: :collection
         has_many :conversations, class_name: 'AccountConversation'
         destroy_favourites.call
-        has_many :instance_moderation_notes
+        destroy_instance_moderation_notes.call
         has_many :media_attachments
         has_many :mentions
         has_many :migrations, class_name: 'AccountMigration'

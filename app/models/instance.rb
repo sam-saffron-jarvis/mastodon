@@ -20,7 +20,13 @@ class Instance < ApplicationRecord
     belongs_to :unavailable_domain
 
     has_many :accounts, dependent: nil
-    has_many :moderation_notes, class_name: 'InstanceModerationNote', dependent: :destroy
+    # InstanceModerationNote is retired. The materialised view is read-only, so
+    # its retired `dependent: :destroy` could never run; this reader keeps the
+    # association's call sites (ordered read and blank form) intact.
+  end
+
+  def moderation_notes
+    InstanceModerationNote.for_domain(domain)
   end
 
   # The materialised view has no domain_allows association any more; the

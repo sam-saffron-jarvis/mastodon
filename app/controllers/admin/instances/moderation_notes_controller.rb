@@ -7,7 +7,7 @@ class Admin::Instances::ModerationNotesController < Admin::BaseController
   def create
     authorize :instance_moderation_note, :create?
 
-    @instance_moderation_note = current_account.instance_moderation_notes.new(content: resource_params[:content], domain: @instance.domain)
+    @instance_moderation_note = InstanceModerationNote.new(account: current_account, content: resource_params[:content], domain: @instance.domain)
 
     if @instance_moderation_note.save
       redirect_to admin_instance_path(@instance.domain, anchor: helpers.dom_id(@instance_moderation_note)), notice: I18n.t('admin.instances.moderation_notes.created_msg')
