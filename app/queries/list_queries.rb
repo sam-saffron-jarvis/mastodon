@@ -186,8 +186,28 @@ module ListQueries
     WHERE list_id = :list_id AND account_id = ANY(:account_ids::bigint[])
   SQL
 
-  DeleteMembershipsForAccount = exec(<<~SQL.squish)
-    DELETE FROM list_accounts WHERE account_id = :account_id
+  PURGE_BATCH_SIZE = 1_000
+
+  PurgeMembershipIds = column(<<~SQL.squish)
+    SELECT id FROM list_accounts WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT #{PURGE_BATCH_SIZE}
+  SQL
+  PurgeMembershipIds.optional(:after, 'AND id > :after_id')
+
+  PurgeMembershipBatch = exec(<<~SQL.squish)
+    DELETE FROM list_accounts WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
+  SQL
+
+  PurgeOwnedIds = column(<<~SQL.squish)
+    SELECT id FROM lists WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT #{PURGE_BATCH_SIZE}
+  SQL
+  PurgeOwnedIds.optional(:after, 'AND id > :after_id')
+
+  PurgeOwnedBatch = exec(<<~SQL.squish)
+    DELETE FROM lists WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
+  SQL
+
+  PurgeFeedIds = column(<<~SQL.squish)
+    SELECT id FROM lists WHERE account_id = :account_id
   SQL
 
   DeleteMembershipsForOwnedLists = exec(<<~SQL.squish)

@@ -229,12 +229,36 @@ class DeleteAccountService < BaseService
   end
 
   def purge_list_accounts!
-    ListQueries.db { |db| ListQueries::DeleteMembershipsForAccount.call(db, account_id: @account.id) }
+    purge_list_batches!(ListQueries::PurgeMembershipIds, ListQueries::PurgeMembershipBatch)
   end
 
   def purge_owned_lists!
-    Lists::List.owned_ids(@account.id).each do |list_id|
-      Lists::List.destroy_owned!(@account.id, list_id)
+    # Unlike ordinary list destroy, account purge skips callbacks. Delete the
+    # parents as a batch and let the FK delete their remaining memberships.
+    purge_list_batches!(ListQueries::PurgeOwnedIds, ListQueries::PurgeOwnedBatch)
+  end
+
+  def purge_list_batches!(select_ids, delete_batch)
+    ListQueries.db do |db|
+      # These infrequent teardown queries do not need named prepares. Use
+      # fresh primary-key pages, then delete exactly the selected IDs as stock
+      # in_batches.delete_all does, without a transaction spanning batches.
+      db = db.unprepared
+      account_id = @account.id
+      after_id = nil
+      loop do
+        ids = if after_id
+                select_ids.variant(:after).call(db, account_id:, after_id:)
+              else
+                select_ids.call(db, account_id:)
+              end
+        break if ids.empty?
+
+        delete_batch.call(db, account_id:, ids:)
+        break if ids.size < ListQueries::PURGE_BATCH_SIZE
+
+        after_id = ids.last
+      end
     end
   end
 
@@ -242,7 +266,10 @@ class DeleteAccountService < BaseService
     return unless @account.local?
 
     FeedManager.instance.clean_feeds!(:home, [@account.id])
-    FeedManager.instance.clean_feeds!(:list, Lists::List.owned_ids(@account.id))
+    # Match the stock unordered association pluck, not the sorted traversal
+    # used by other Lists callers. This is the sole owned-feed cleanup here.
+    ids = ListQueries.db { |db| ListQueries::PurgeFeedIds.call(db.unprepared, account_id: @account.id) }
+    FeedManager.instance.clean_feeds!(:list, ids)
   end
 
   def purge_profile!

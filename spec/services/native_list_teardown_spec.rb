@@ -4,7 +4,7 @@ require 'rails_helper'
 
 # This covers three collaborating classes and their shared table effects, so a
 # single described_class would be misleading.
-RSpec.describe 'Native list teardown', clean_committed_records: true, use_transactional_tests: false do # rubocop:disable RSpec/DescribeClass
+RSpec.describe 'Native list teardown', :clean_committed_records, use_transactional_tests: false do # rubocop:disable RSpec/DescribeClass
   include Redisable
 
   # The merge unique-conflict path needs the same implicit per-statement
@@ -54,13 +54,31 @@ RSpec.describe 'Native list teardown', clean_committed_records: true, use_transa
       owned_feed = FeedManager.instance.key(:list, owned.id)
       redis.zadd(owned_feed, 1, '1')
 
+      allow(FeedManager.instance).to receive(:clean_feeds!).and_call_original
+
       DeleteAccountService.new.call(account, reserve_username: true, reserve_email: true, skip_side_effects: true)
 
+      expect(FeedManager.instance).to have_received(:clean_feeds!).with(:home, [account.id]).once
+      expect(FeedManager.instance).to have_received(:clean_feeds!).with(:list, [owned.id]).once
       expect(Lists::List.exists?(id: owned.id)).to be(false)
       expect(Lists::Membership.for_list(owned.id)).to be_empty
       expect(Lists::Membership.for_list(other_list.id)).to be_empty
       expect(Lists::List.find!(other_list.id)).to be_present
       expect(redis.exists(owned_feed)).to eq(0)
+    end
+
+    it 'does not clean list feeds for a remote account purge' do
+      account = Fabricate(:remote_account)
+      owned = Lists::List.create!(account, title: 'owned')
+      owned.accounts << account
+      feed = FeedManager.instance.key(:list, owned.id)
+      redis.zadd(feed, 1, '1')
+
+      DeleteAccountService.new.call(account, skip_side_effects: true)
+
+      expect(Lists::List.exists?(id: owned.id)).to be(false)
+      expect(Lists::Membership.for_list(owned.id)).to be_empty
+      expect(redis.zrange(feed, 0, -1)).to eq(['1'])
     end
   end
 
