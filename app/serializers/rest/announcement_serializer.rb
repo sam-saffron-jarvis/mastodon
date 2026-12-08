@@ -37,7 +37,9 @@ class REST::AnnouncementSerializer < ActiveModel::Serializer
     batched_reactions = instance_options[:announcement_reactions]
     return batched_reactions.fetch(object.id, []) if batched_reactions
 
-    object.reactions(current_user&.account)
+    # AMS visits the association twice while rendering. Stock reused the
+    # request's AR query cache; qsql does not use that cache.
+    @reactions ||= object.reactions(current_user&.account)
   end
 
   class AccountSerializer < ActiveModel::Serializer

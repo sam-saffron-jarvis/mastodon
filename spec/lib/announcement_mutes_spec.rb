@@ -98,22 +98,26 @@ RSpec.describe AnnouncementMutes do
     # announcement mutes, then announcement reactions, then the announcement row.
     it 'keeps the mute delete ahead of the reactions and the announcement row' do
       Fabricate(:announcement_mute, account: account, announcement: announcement)
-      Fabricate(:announcement_reaction, account: account, announcement: announcement)
+      Fabricate(:announcement_reaction, account: account, announcement: announcement, name: '😀')
+      Fabricate(:announcement_reaction, account: account, announcement: announcement, name: '❤️')
       statements = []
 
       listener = Qsql.subscribe do |event|
-        statements << :mutes if event.label.to_s.end_with?('DeleteForAnnouncement')
+        case event.label.to_s
+        when 'AnnouncementMuteQueries::DeleteForAnnouncement' then statements << :mutes
+        when 'AnnouncementReactionQueries::IdsForAnnouncement' then statements << :reaction_scan
+        when 'AnnouncementReactionQueries::Delete' then statements << :reaction_delete
+        end
       end
       counter = lambda do |_name, _start, _finish, _id, payload|
-        sql = payload[:sql].to_s
-        statements << :reactions if sql.start_with?('DELETE FROM "announcement_reactions"')
-        statements << :announcements if sql.start_with?('DELETE FROM "announcements"')
+        statements << :announcements if payload[:sql].to_s.start_with?('DELETE FROM "announcements"')
       end
 
       ActiveSupport::Notifications.subscribed(counter, 'sql.active_record') { announcement.destroy! }
-      Qsql.unsubscribe(listener)
 
-      expect(statements).to eq(%i(mutes reactions announcements))
+      expect(statements).to eq(%i(mutes reaction_scan reaction_delete reaction_delete announcements))
+    ensure
+      Qsql.unsubscribe(listener) if listener
     end
   end
 

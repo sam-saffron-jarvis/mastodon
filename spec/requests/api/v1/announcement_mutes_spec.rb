@@ -12,6 +12,16 @@ RSpec.describe 'API V1 announcement mutes' do
     ).to_a
   end
 
+  # The retired AnnouncementReaction class was deleted; count its table instead.
+  def reaction_row_count(reaction)
+    ActiveRecord::Base.connection.select_value(
+      ActiveRecord::Base.sanitize_sql_array(
+        ['SELECT COUNT(*) FROM announcement_reactions WHERE account_id = ? AND announcement_id = ? AND name = ?',
+         reaction.account_id, reaction.announcement_id, reaction.name]
+      )
+    )
+  end
+
   describe 'POST /api/v1/announcements/:id/dismiss' do
     let!(:announcement) { Fabricate(:announcement) }
 
@@ -145,7 +155,7 @@ RSpec.describe 'API V1 announcement mutes' do
       announcement.destroy!
 
       expect(mute_rows).to be_empty
-      expect(AnnouncementReaction.exists?(reaction.id)).to be(false)
+      expect(reaction_row_count(reaction)).to eq(0)
     end
 
     it 'keeps the mute rows when the announcement destroy rolls back', :aggregate_failures do

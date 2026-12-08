@@ -26,10 +26,10 @@ class Announcement < ApplicationRecord
 
   before_validation :set_published, on: :create
 
-  # The retired AnnouncementMute dependent destroy keeps its slot: mute rows are
-  # deleted before the reactions, as the association order did.
+  # The retired dependent destroys keep their slots: mute rows are deleted
+  # before the reactions, as the association order did.
   before_destroy :delete_announcement_mutes
-  has_many :announcement_reactions, dependent: :destroy
+  before_destroy :delete_announcement_reactions
 
   validates :text, presence: true
   validates :starts_at, presence: true, if: :ends_at?
@@ -90,13 +90,7 @@ class Announcement < ApplicationRecord
   def reactions(account = nil)
     return [] unless reactions_allowed
 
-    grouped_ordered_announcement_reactions.select(
-      [:name, :custom_emoji_id, 'COUNT(*) as count'].tap do |values|
-        values << value_for_reaction_me_column(account)
-      end
-    ).to_a.tap do |records|
-      ActiveRecord::Associations::Preloader.new(records: records, associations: :custom_emoji).call
-    end
+    AnnouncementReactions.counts(announcement_id: id, account_id: account&.id)
   end
 
   def scope_for_notification
@@ -109,28 +103,8 @@ class Announcement < ApplicationRecord
     AnnouncementMutes.delete_for_announcement(id)
   end
 
-  def grouped_ordered_announcement_reactions
-    announcement_reactions
-      .group(:announcement_id, :name, :custom_emoji_id)
-      .order(
-        Arel.sql('MIN(created_at)').asc
-      )
-  end
-
-  def value_for_reaction_me_column(account)
-    if account.nil?
-      'FALSE AS me'
-    else
-      <<~SQL.squish
-        EXISTS(
-          SELECT 1
-          FROM announcement_reactions inner_reactions
-          WHERE inner_reactions.account_id = #{account.id}
-            AND inner_reactions.announcement_id = announcement_reactions.announcement_id
-            AND inner_reactions.name = announcement_reactions.name
-        ) AS me
-      SQL
-    end
+  def delete_announcement_reactions
+    AnnouncementReactions.delete_for_announcement(id)
   end
 
   def set_published

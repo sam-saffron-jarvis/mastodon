@@ -238,7 +238,9 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_announcement_reactions
-          AnnouncementReaction.where(account: account, announcement: announcement, name: name)
+          # The app model is retired; the CLI declares its own class for this
+          # table, so count through it with explicit foreign keys.
+          Mastodon::CLI::Maintenance::AnnouncementReaction.where(account_id: account.id, announcement_id: announcement.id, name: name)
         end
 
         def prepare_duplicate_data

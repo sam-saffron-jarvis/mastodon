@@ -23,14 +23,15 @@ module NativeAnnouncements
     return :custom_reactions if reaction_rows.any?(&:custom_emoji_id)
 
     # The stock ORDER BY has no tie breaker; do not invent one for either array.
-    return :ambiguous_order if rows.each_cons(2).any? { |a, b| a.chronology == b.chronology } ||
-                               reaction_rows.each_cons(2).any? { |a, b| a.announcement_id == b.announcement_id && a.chronology == b.chronology }
+    announcement_tie = rows.each_cons(2).any? { |a, b| a.chronology == b.chronology }
+    reaction_tie = reaction_rows.each_cons(2).any? do |a, b|
+      a.announcement_id == b.announcement_id && a.chronology == b.chronology
+    end
+    return :ambiguous_order if announcement_tie || reaction_tie
 
     grouped = reaction_rows.group_by(&:announcement_id).transform_values do |group|
       group.map do |row|
-        reaction = AnnouncementReaction.instantiate('name' => row.name, 'custom_emoji_id' => nil, 'count' => row.count, 'me' => row.me)
-        reaction.association(:custom_emoji).target = nil
-        reaction
+        AnnouncementReactions::Reaction.new('name' => row.name, 'custom_emoji_id' => nil, 'count' => row.count, 'me' => row.me)
       end
     end
     Result.new(rows.map { |row| Announcement.instantiate(row.attributes) }, muted.value.to_set, grouped)

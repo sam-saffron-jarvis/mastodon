@@ -9,12 +9,12 @@ class Api::V1::Announcements::ReactionsController < Api::BaseController
   before_action :set_reaction, except: :update
 
   def update
-    @announcement.announcement_reactions.create!(account: current_account, name: params[:id])
+    AnnouncementReactions.create!(account_id: current_account.id, announcement_id: @announcement.id, name: params[:id])
     render_empty
   end
 
   def destroy
-    @reaction.destroy!
+    AnnouncementReactions.destroy!(id: @reaction_id, announcement_id: @announcement.id, name: params[:id])
     render_empty
   end
 
@@ -25,7 +25,7 @@ class Api::V1::Announcements::ReactionsController < Api::BaseController
   end
 
   def set_reaction
-    @reaction = @announcement.announcement_reactions.where(account: current_account).find_by!(name: params[:id])
+    @reaction_id = AnnouncementReactions.find_id!(account_id: current_account.id, announcement_id: @announcement.id, name: params[:id])
   end
 
   def set_announcement
