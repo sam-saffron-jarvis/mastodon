@@ -12,7 +12,8 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   NATIVE_HOME_PARAMS = (%w(controller action format) + (PERMITTED_PARAMS + HOME_CURSORS).map(&:to_s)).freeze
 
   def show
-    return if request.headers['X-Qsql-Native'] == '1' && try_native_home_timeline
+    try_native_home_timeline if request.headers['X-Qsql-Native'] == '1'
+    return if performed?
 
     ar_fixed = nil
     with_read_replica do
