@@ -8,7 +8,7 @@ class Api::V1::ListsController < Api::BaseController
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:index, :show]
 
   before_action :require_user!
-  before_action :set_list, except: [:index, :create]
+  before_action :set_list, only: [:show, :update]
 
   def index
     return if native_web_client_metadata_read(:lists) { render_native_lists }
@@ -40,7 +40,10 @@ class Api::V1::ListsController < Api::BaseController
   end
 
   def destroy
-    @list.destroy! unless native_write(:list_delete) { NativeListWrite.new(current_account).delete(@list) }
+    unless native_write(:list_delete) { NativeListWrite.new(current_account).delete(params[:id]) }
+      set_list
+      @list.destroy!
+    end
     render_empty
   end
 

@@ -51,7 +51,33 @@ RSpec.describe 'Native list writes', use_transactional_tests: false do
     expect_list_write(events, :list_update, 'UpdateList')
   end
 
-  it 'deletes an empty owned list in one preflight and runs the stock feed cleanup', :aggregate_failures do
+  def probe_list_delete(list_id, request_headers: write_headers)
+    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+      capture_notifications(/\A(?:native\.write_spike|sql\.(?:qsql|active_record))\z/) do
+        delete "/api/v1/lists/#{list_id}", headers: request_headers
+      end
+    end
+  end
+
+  def list_delete_statements(events)
+    connection = ApplicationRecord.lease_connection
+    statements = events.filter_map do |event|
+      next event.payload[:label] if event.name == 'sql.qsql'
+      next unless event.name == 'sql.active_record' && event.payload[:connection].equal?(connection)
+
+      sql, name = event.payload.values_at(:sql, :name)
+      next if name == 'SCHEMA'
+      next sql.sub(/\ABEGIN.*\z/, 'BEGIN') if name == 'TRANSACTION'
+      next unless sql.match?(/"(?:list_accounts|lists)"/)
+
+      sql.end_with?('FOR UPDATE') ? "#{name} FOR UPDATE" : name
+    end
+    # Ignore authentication transactions, but keep the boundary before the first list lookup.
+    first_lookup = statements.index { |statement| statement.start_with?('List Load') }
+    first_lookup ? statements.drop([first_lookup - 1, 0].max) : statements
+  end
+
+  it 'deletes an empty locked list natively and runs the stock feed cleanup', :aggregate_failures do
     list = Fabricate(:list, account: user.account)
     feed = FeedManager.instance
     feed_key, reblog_key, extra_reblogs_key = [nil, 'reblogs', 'reblogs:1'].map { |subtype| feed.key(:list, list.id, subtype) }
@@ -59,49 +85,86 @@ RSpec.describe 'Native list writes', use_transactional_tests: false do
     redis.zadd(reblog_key, 2, '1')
     redis.sadd(extra_reblogs_key, '3')
     allow(feed).to receive(:clean_feeds!).and_call_original
-    connection = ApplicationRecord.lease_connection.raw_connection
-    allow(connection).to receive(:pipeline_sync).and_call_original
-
-    events = probe_list_write { delete "/api/v1/lists/#{list.id}", headers: write_headers }
+    events = probe_list_delete(list.id)
 
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to eq({})
     expect(List.exists?(list.id)).to be(false)
     expect(redis.exists(feed_key, reblog_key, extra_reblogs_key)).to eq(0)
     expect(feed).to have_received(:clean_feeds!).with(:list, [list.id]).once
-    expect(connection).to have_received(:pipeline_sync).once
     expect_list_write(events, :list_delete, 'DeleteList')
-    queries = %w(NativeListWriteQueries::LockList NativeListWriteQueries::HasMembers NativeListWriteQueries::DeleteList)
-    expect(events.filter_map { |event| event.payload[:label] }).to eq(queries)
+    expect(list_delete_statements(events)).to eq(['BEGIN', 'List Load FOR UPDATE', 'ListAccount Load', 'NativeListWriteQueries::DeleteList', 'COMMIT'])
   end
 
-  it 'keeps populated list deletion on Rails so dependent memberships are destroyed', :aggregate_failures do
+  it 'locks and loads a populated list once, then uses Rails dependent destroys in the same transaction', :aggregate_failures do
     list = Fabricate(:list, account: user.account)
-    membership = ListAccount.create!(list: list, account: user.account)
+    member = Fabricate(:account)
+    user.account.follow!(member)
+    membership = ListAccount.create!(list:, account: member)
 
-    events = probe_list_write { delete "/api/v1/lists/#{list.id}", headers: write_headers }
+    events = probe_list_delete(list.id)
 
-    expect(response).to have_http_status(:ok)
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to eq({})
     expect(List.exists?(list.id)).to be(false)
     expect(ListAccount.exists?(membership.id)).to be(false)
-    expect(events.map(&:payload)).to include(a_hash_including(endpoint: :list_delete, path: :stock))
-    expect(events.map { |event| event.payload[:label] }).to_not include('NativeListWriteQueries::DeleteList')
+    expect(MergeWorker).to_not have_enqueued_sidekiq_job(member.id, list.id, 'list')
+    expect(UnmergeWorker).to_not have_enqueued_sidekiq_job(member.id, list.id, 'list')
+    expect(events.map(&:payload)).to include(endpoint: :list_delete, path: :native, reason: :supported)
+    expect(list_delete_statements(events)).to eq(['BEGIN', 'List Load FOR UPDATE', 'ListAccount Load', 'ListAccount Destroy', 'List Destroy', 'COMMIT'])
   end
 
-  it 'uses Rails when a membership commits while the native lock waits', :aggregate_failures do
+  it 'returns the stock 404 for missing and foreign lists', :aggregate_failures do
+    foreign = Fabricate(:list)
+
+    [foreign.id, -1].each do |id|
+      events = probe_list_delete(id)
+
+      expect(response).to have_http_status(404)
+      expect(response.parsed_body).to eq('error' => 'Record not found')
+      expect(list_delete_statements(events)).to eq(['BEGIN', 'List Load FOR UPDATE', 'ROLLBACK'])
+    end
+
+    expect(List.exists?(foreign.id)).to be(true)
+  end
+
+  it 'rolls back dependent destroys without retrying when feed cleanup fails', :aggregate_failures do
+    list = Fabricate(:list, account: user.account)
+    membership = ListAccount.create!(list:, account: user.account)
+    feed = FeedManager.instance
+    allow(feed).to receive(:clean_feeds!).with(:list, [list.id]).and_raise(ActiveRecord::RecordInvalid.new(list))
+
+    events = probe_list_delete(list.id)
+
+    expect(response).to have_http_status(422)
+    expect(List.exists?(list.id)).to be(true)
+    expect(ListAccount.exists?(membership.id)).to be(true)
+    expect(feed).to have_received(:clean_feeds!).with(:list, [list.id]).once
+    expect(list_delete_statements(events)).to eq(['BEGIN', 'List Load FOR UPDATE', 'ListAccount Load', 'ListAccount Destroy', 'ROLLBACK'])
+  end
+
+  it 'does not replay an empty list delete after an explicit transaction rollback', :aggregate_failures do
+    list = Fabricate(:list, account: user.account)
+    feed = FeedManager.instance
+    allow(feed).to receive(:clean_feeds!).with(:list, [list.id]).and_raise(ActiveRecord::Rollback)
+
+    expect { probe_list_delete(list.id) }.to raise_error(ActiveRecord::RecordNotDestroyed, 'List deletion did not complete')
+    expect(List.exists?(list.id)).to be(true)
+    expect(feed).to have_received(:clean_feeds!).with(:list, [list.id]).once
+  end
+
+  it 'destroys a membership through Rails when its insert commits while the list lock waits', :aggregate_failures do
     list = Fabricate(:list, account: user.account)
     request_headers = write_headers
 
     events, membership = insert_list_member_during_lock(list) do
-      probe_list_write { delete "/api/v1/lists/#{list.id}", headers: request_headers }
+      probe_list_delete(list.id, request_headers:)
     end
 
     expect(response).to have_http_status(200)
     expect(List.exists?(list.id)).to be(false)
     expect(ListAccount.exists?(membership.id)).to be(false)
-    expect(events.map(&:payload)).to include(endpoint: :list_delete, path: :stock, reason: :unsupported_shape)
-    queries = %w(NativeListWriteQueries::LockList NativeListWriteQueries::HasMembers)
-    expect(events.filter_map { |event| event.payload[:label] }).to eq(queries)
+    expect(list_delete_statements(events)).to eq(['BEGIN', 'List Load FOR UPDATE', 'ListAccount Load', 'ListAccount Destroy', 'List Destroy', 'COMMIT'])
   end
 
   def insert_list_member_during_lock(list)

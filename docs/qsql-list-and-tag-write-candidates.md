@@ -10,10 +10,14 @@ Run write comparisons only against a disposable local test database and Redis.
 |---|---|---|---|
 | `POST /api/v1/lists` (`create`) | `list_create` | Insert one list for the current account after model validation | Strong params/types, title and enum validation, account list cap, serializer |
 | `PUT/PATCH /api/v1/lists/:id` (`update`) | `list_update` | Update changed fields only on the owned list | Omitted fields, unchanged timestamps on no-op, invalid values, hidden foreign lists |
-| `DELETE /api/v1/lists/:id` (`destroy`) | `list_delete` | Delete an owned empty list after locking it and checking for members | List feed and reblog-key cleanup; lists with members use Rails dependent destroys |
+| `DELETE /api/v1/lists/:id` (`destroy`) | `list_delete` | Lock and load the owned list, then load memberships once in the same `READ COMMITTED` transaction. Only an empty list uses qsql `DeleteList`. | List feed and reblog-key cleanup; populated lists reuse the loaded memberships for Rails dependent destroys |
 | `POST /api/v1/lists/:list_id/accounts` (`create`) | `list_account_add` | Insert one membership for an active follow from the list owner | Model validation (including uniqueness/relationship), one stock `MergeWorker` job after insertion |
 | `DELETE /api/v1/lists/:list_id/accounts` (`destroy`) | `list_account_remove` | Delete one active membership from the owned list | Stock `UnmergeWorker` job before deletion, leave unrelated memberships untouched |
 | `POST /api/v1/tags/:id/unfollow` (`unfollow`) | `tag_follow_delete` | Delete at most one `(account_id, tag_id)` follow of an existing normalized tag | Stock `TagUnmergeWorker` even when already unfollowed, leave other accounts untouched |
+
+For `list_delete`, `path: :native` means the opt-in transaction ran. A populated
+list still uses Rails for every delete; only `sql.qsql` with `DeleteList`
+identifies the empty-list DML.
 
 The normal Rails path handles invalid/ambiguous inputs, no-op list updates, list
 membership batches, self or pending memberships, missing memberships, and all

@@ -33,27 +33,31 @@ class NativeListWrite
     list if updated_id
   end
 
-  def delete(list)
-    scope = target(list)
-    ApplicationRecord.transaction do
-      Qsql.with do |db|
-        # Send two statements in one flight, not one SQL statement. At READ COMMITTED
-        # the membership probe needs a fresh snapshot after FOR UPDATE has waited for
-        # any concurrent insert's foreign-key lock.
-        locked, has_members = db.pipeline do |batch|
-          [batch.call(Queries::LockList, **scope), batch.call(Queries::HasMembers, list_id: list.id)]
-        end
-        next if !locked.value || has_members.value
-
-        FeedManager.instance.clean_feeds!(:list, [list.id])
-        raise 'Locked list disappeared' unless Queries::DeleteList.call(db, **scope) == 1
-
-        true
+  def delete(list_id)
+    deleted = ApplicationRecord.transaction(isolation: :read_committed) do
+      list = List.where(account: @account).lock.find(list_id)
+      # The separate statement sees inserts that committed while FOR UPDATE was
+      # waiting. Rails reuses the loaded target for dependent destroys while the
+      # lock still excludes new FK inserts.
+      if list.list_accounts.load.empty?
+        delete_empty_list(list)
+      else
+        list.destroy!
       end
+      true
     end
+    # Rails can swallow ActiveRecord::Rollback; never let nil trigger a second delete.
+    deleted || raise(ActiveRecord::RecordNotDestroyed, 'List deletion did not complete')
   end
 
   private
+
+  def delete_empty_list(list)
+    Qsql.with do |db|
+      FeedManager.instance.clean_feeds!(:list, [list.id])
+      raise 'Locked list disappeared' unless Queries::DeleteList.call(db, **target(list)) == 1
+    end
+  end
 
   def valid_candidate?(list)
     list.valid? && !list.exclusive.nil?
