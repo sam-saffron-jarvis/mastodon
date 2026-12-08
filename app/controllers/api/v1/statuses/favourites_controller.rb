@@ -13,16 +13,9 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
       return render json: json if json
     end
 
-    existing = native_write(:status_favourite) do
-      next unless @status.local? && !@status.reblog? && params[:status_id] == @status.id.to_s &&
-                  [nil, 'json'].include?(params[:format]) && request.query_parameters.empty? && request.request_parameters.empty?
-
-      authorize_with current_account, @status, :favourite?
-      Qsql.with { |db| NativeFavouriteQueries::Exists.call(db, account_id: current_account.id, status_id: @status.id) }
-    end
-    # Fresh favourites still run the full validation, counter, indexing,
-    # notification, activity and FASP lifecycle in the stock service/model.
-    FavouriteService.new.call(current_account, @status) unless existing
+    # The service's idempotency lookup covers both fresh and duplicate favourites.
+    native_write(:status_favourite) { nil }
+    FavouriteService.new.call(current_account, @status)
     render json: @status, serializer: REST::StatusSerializer
   end
 

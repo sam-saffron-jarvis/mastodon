@@ -11,10 +11,6 @@ module NativeFavouriteQueries
       AND s.reblog_of_id IS NULL AND s.visibility IN (0, 1)
   SQL
 
-  Exists = value <<~SQL
-    SELECT EXISTS (SELECT 1 FROM favourites WHERE account_id = :account_id AND status_id = :status_id)
-  SQL
-
   UnfavouriteResponse = one <<~SQL
     SELECT (SELECT id FROM favourites WHERE account_id = :account_id AND status_id = s.id) AS favourite_id,
            (SELECT favourites_count FROM status_stats WHERE status_id = s.id) AS favourites_count

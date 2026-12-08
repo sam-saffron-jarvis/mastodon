@@ -86,28 +86,63 @@ RSpec.describe 'Favourites', :inline_jobs do
     end
   end
 
-  describe 'native favourite candidate', inline_jobs: false, use_transactional_tests: false do
+  describe 'favourite write experiment', inline_jobs: false, use_transactional_tests: false do
+    let(:status) { Fabricate(:status) }
+    let(:path) { "/api/v1/statuses/#{status.id}/favourite" }
+    let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
+
+    around do |example|
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') { example.run }
+    end
+
     after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
 
-    it 'keeps the first favourite in the service and reuses stock serialization for the native no-op', :aggregate_failures do
-      status = Fabricate(:status)
-      path = "/api/v1/statuses/#{status.id}/favourite"
-      experiments = headers.merge('X-Qsql-Write' => '1')
+    it 'does not probe qsql for fresh or duplicate favourites', :aggregate_failures do
+      allow(ActivityTracker).to receive(:increment).and_call_original
+      stock_event = ['native.write_spike', { endpoint: :status_favourite, path: :stock, reason: :unsupported_shape }]
 
-      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
-        events = capture_notifications('native.write_spike') { post path, headers: experiments }
-        expect(events.map(&:payload)).to eq([{ endpoint: :status_favourite, path: :stock, reason: :unsupported_shape }])
-        expect(response).to have_http_status(:ok)
+      expect(favourite_write_events).to eq([stock_event])
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body).to include(favourited: true, favourites_count: 1)
+      stock_body = response.body
+      favourite = Favourite.find_by!(account: user.account, status: status)
+
+      expect(favourite_write_events).to eq([stock_event])
+      expect(response).to have_http_status(200)
+      expect(response.body).to eq(stock_body)
+      expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(status.account_id, favourite.id, 'Favourite', 'favourite').once
+      expect(ActivityTracker).to have_received(:increment).with('activity:interactions').once
+    end
+
+    it 'still rejects an existing favourite when the viewer blocks the author', :aggregate_failures do
+      favourite = Fabricate(:favourite, account: user.account, status: status)
+      user.account.block!(status.account)
+
+      expect { post path, headers: write_headers }.to not_change(Favourite, :count)
+      expect(response).to have_http_status(403)
+      expect(Favourite.exists?(favourite.id)).to be true
+    end
+
+    context 'when a reblog points to an already favourited status' do
+      let(:original) { Fabricate(:status) }
+      let(:status) { Fabricate(:status, reblog: original) }
+
+      it 'keeps the stock validation error', :aggregate_failures do
+        Fabricate(:favourite, account: user.account, status: original)
+
+        expect { post path, headers: headers }.to not_change(Favourite, :count)
+        expect(response).to have_http_status(422)
         stock_body = response.body
-        favourite = Favourite.find_by!(account: user.account, status: status)
-        expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(status.account_id, favourite.id, 'Favourite', 'favourite').once
 
-        events = capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: experiments }
-        expect(events.map(&:payload)).to include(a_hash_including(label: 'NativeFavouriteQueries::Exists'), { endpoint: :status_favourite, path: :native, reason: :supported })
-        expect(response).to have_http_status(:ok)
+        expect { post path, headers: write_headers }.to not_change(Favourite, :count)
+        expect(response).to have_http_status(422)
         expect(response.body).to eq(stock_body)
-        expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(status.account_id, favourite.id, 'Favourite', 'favourite').once
       end
+    end
+
+    def favourite_write_events
+      capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: write_headers }
+        .map { |event| [event.name, event.payload] }
     end
   end
 
