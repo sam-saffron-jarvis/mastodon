@@ -26,15 +26,15 @@ RSpec.describe 'Native suggestions' do
     srand(previous_seed) if previous_seed
   end
 
-  def expect_parity(url: path, route: :native, reason: :supported, cold: false, **options)
+  def expect_parity(url: path, route: :native, reason: :supported, status: 200, cold: false, **options)
     stock, stock_events = read_suggestions(url, cold:, **options)
     native, native_events = read_suggestions(url, native: true, cold:, **options)
 
-    expect(stock.first).to eq(200)
+    expect(stock.first).to eq(status)
     expect(stock_events).to be_empty
     expect(native).to eq(stock)
-    expect(native_events).to eq([[:suggestions, route, reason]])
-    JSON.parse(stock[1]) unless stock[1].empty?
+    expect(native_events).to eq(route ? [[:suggestions, route, reason]] : [])
+    JSON.parse(stock[1]) if status == 200 && !stock[1].empty?
   end
 
   def add_global(account, reason: %w(most_followed most_interactions), language: 'en', rank: 1)
@@ -79,10 +79,11 @@ RSpec.describe 'Native suggestions' do
       expect(expect_parity.pluck('account').pluck('id')).to eq(Rails.cache.read(recommendations_key).map(&:first).reject(&:negative?).map(&:to_s))
     end
 
-    %w(?limit=01 ?limit=-20 ?limit=80 ?limit=20&offset=0 ?offset=-1 ?limit=%32%30 ?limit=20&max_id=1 ?limit=20&limit=20 .json?limit=20 /?limit=20).each do |suffix|
+    %w(?limit=01 ?limit=-20 ?limit=80 ?limit=20&offset=0 ?offset=-1 ?limit=%32%30 ?limit=20&max_id=1 ?limit=20&limit=20 .json?limit=20).each do |suffix|
       expect_parity(url: "/api/v2/suggestions#{suffix}", route: :fallback, reason: :unsupported_params)
     end
     expect_parity(url: '/api/v2/suggestions', route: :fallback, reason: :unsupported_params)
+    expect_parity(url: '/api/v2/suggestions/?limit=20', route: nil, status: 404)
     expect_parity(method: :head, route: :fallback, reason: :unsupported_method)
   end
 
