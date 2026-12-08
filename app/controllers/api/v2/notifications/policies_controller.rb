@@ -1,13 +1,18 @@
 # frozen_string_literal: true
 
 class Api::V2::Notifications::PoliciesController < Api::BaseController
+  include Api::NativeWebClientMetadataRead
+
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, only: :show
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: :update
 
   before_action :require_user!
-  before_action :set_policy
+  before_action :set_policy, only: :update
 
   def show
+    return if native_web_client_metadata_read(:notification_policy) { render_native_policy }
+
+    set_policy
     render json: @policy, serializer: REST::NotificationPolicySerializer
   end
 
@@ -17,6 +22,13 @@ class Api::V2::Notifications::PoliciesController < Api::BaseController
   end
 
   private
+
+  def render_native_policy
+    return :unsupported_params unless request.fullpath == '/api/v2/notifications/policy'
+
+    render json: NativeNotificationPolicy.load(current_user.account_id), serializer: REST::NotificationPolicySerializer
+    nil
+  end
 
   def set_policy
     @policy = NotificationPolicy.find_or_initialize_by(account: current_account)
