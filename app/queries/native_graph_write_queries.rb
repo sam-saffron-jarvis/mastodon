@@ -22,4 +22,11 @@ module NativeGraphWriteQueries
     WHERE account_id = :account_id AND target_account_id = :target_account_id
     RETURNING id
   SQL
+
+  InsertDomainBlock = value <<~SQL
+    INSERT INTO account_domain_blocks (account_id, domain, created_at, updated_at)
+    VALUES (:account_id, :domain, :now, :now)
+    ON CONFLICT (account_id, domain) DO NOTHING
+    RETURNING id
+  SQL
 end

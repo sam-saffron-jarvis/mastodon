@@ -10,7 +10,7 @@ class NativeGraphWrite
   end
 
   def note(target, comment)
-    return unless comment.nil? || (comment.is_a?(String) && comment.valid_encoding? && !comment.include?("\0"))
+    return unless comment.nil? || sql_text?(comment)
 
     pair = relationship(target)
     if comment.blank?
@@ -36,7 +36,33 @@ class NativeGraphWrite
     true
   end
 
+  def block_domain(domain)
+    return unless sql_text?(domain) && domain.present?
+
+    # Stock first looks up the raw key, then normalizes on validation. Do not
+    # conflate a normalized duplicate with an exact match on the raw key.
+    return true if @account.domain_blocks.exists?(domain:)
+
+    block = @account.domain_blocks.build(domain:)
+    return unless block.valid? && block.domain == domain
+    return unless query(Queries::InsertDomainBlock, account_id: @account.id, domain:, now: Time.current)
+
+    invalidate_domain_block(domain)
+    true
+  end
+
   private
+
+  def sql_text?(value)
+    value.is_a?(String) && value.valid_encoding? && !value.include?("\0")
+  end
+
+  # Mirrors AccountDomainBlock's after_commit cache invalidation.
+  def invalidate_domain_block(domain)
+    Rails.cache.delete("exclude_domains_for:#{@account.id}")
+    Rails.cache.delete(['exclude_domains', @account.id, domain])
+    Rails.cache.delete("follow_recommendations/#{@account.id}")
+  end
 
   def query(statement, **binds)
     Qsql.source.with(connection_owner: ApplicationRecord) { |db| statement.call(db, **binds) }

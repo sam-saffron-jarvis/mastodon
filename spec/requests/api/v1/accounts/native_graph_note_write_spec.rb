@@ -41,18 +41,18 @@ RSpec.describe 'Native graph account note write', use_transactional_tests: false
 
     expect(write_note('  ')).to include(path: :native)
     expect(response.parsed_body).to include(note: '')
-    expect(notes).not_to exist
+    expect(notes).to_not exist
     expect(Rails.cache.read(forward_key)).to include(account_note: { target.id => nil })
   end
 
   it 'leaves validation errors and one-opt-in requests on stock', :aggregate_failures do
     oversized = 'a' * (AccountNote::COMMENT_SIZE_LIMIT + 1)
     expect(write_note(oversized, opt_in: false)).to be_nil
-    expect(response).to have_http_status(:unprocessable_content)
+    expect(response).to have_http_status(422)
     stock = response.parsed_body
     expect(write_note(oversized)).to include(path: :stock)
     expect(response.parsed_body).to eq(stock)
-    expect(notes).not_to exist
+    expect(notes).to_not exist
 
     ClimateControl.modify(QSQL_WRITE_EXPERIMENT: nil) do
       expect(write_note('Stock')).to be_nil
