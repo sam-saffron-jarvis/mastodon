@@ -1,12 +1,16 @@
 # frozen_string_literal: true
 
 class Api::V1::FollowRequestsController < Api::BaseController
+  include Api::NativeCursorRead
+
   before_action -> { doorkeeper_authorize! :follow, :read, :'read:follows' }, only: :index
   before_action -> { doorkeeper_authorize! :follow, :write, :'write:follows' }, except: :index
   before_action :require_user!
   after_action :insert_pagination_headers, only: :index
 
   def index
+    return if native_cursor_read(:follow_requests, default_limit: DEFAULT_ACCOUNTS_LIMIT, cursors: %w(max_id since_id)) { |limit| render_native_follow_requests(limit) }
+
     @accounts = load_accounts
     render json: @accounts, each_serializer: REST::AccountSerializer
   end
@@ -23,6 +27,16 @@ class Api::V1::FollowRequestsController < Api::BaseController
   end
 
   private
+
+  def render_native_follow_requests(limit)
+    page = NativeFollowRequests.load(current_account.id, limit:, max_id: params[:max_id]&.to_i, since_id: params[:since_id]&.to_i)
+    return :ambiguous_requester unless page
+
+    @accounts = page.accounts
+    @native_request_ids = page.request_ids
+    render json: @accounts, each_serializer: REST::AccountSerializer
+    nil
+  end
 
   def account
     @account ||= Account.find(params[:id])
@@ -57,11 +71,11 @@ class Api::V1::FollowRequestsController < Api::BaseController
   end
 
   def pagination_max_id
-    @accounts.last.follow_requests.last.id
+    @native_request_ids&.last || @accounts.last.follow_requests.last.id
   end
 
   def pagination_since_id
-    @accounts.first.follow_requests.first.id
+    @native_request_ids&.first || @accounts.first.follow_requests.first.id
   end
 
   def records_continue?
