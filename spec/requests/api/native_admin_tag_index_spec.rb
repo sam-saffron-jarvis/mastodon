@@ -19,7 +19,7 @@ RSpec.describe 'Native admin tag index' do
     first = Fabricate(:tag, name: 'café', display_name: 'Café', reviewed_at: nil, usable: nil, listable: false, trendable: nil)
     second = Fabricate(:tag, trendable: false, usable: false, reviewed_at: 1.day.ago)
     first.history.add('visitor')
-    TagFollow.insert_all!([{ tag_id: first.id, account_id: user.account_id }])
+    create_tag_follow(tag: first, account: user.account)
     FeaturedTags.insert_all!(account_id: user.account_id, tag_ids: [second.id])
 
     [{ limit: 2 }, { min_id: first.id, limit: 1 }, { max_id: first.id }].each do |params|

@@ -28,8 +28,7 @@ class Tag < ApplicationRecord
   has_and_belongs_to_many :accounts
   # rubocop:enable Rails/HasAndBelongsToMany
 
-  has_many :passive_relationships, class_name: 'TagFollow', inverse_of: :tag, dependent: :destroy
-  has_many :followers, through: :passive_relationships, source: :account
+  before_destroy -> { TagFollows.destroy_dependents(tag_id: id) }
   # featured_tags is retired from ActiveRecord; its rows are removed with the
   # tag by the ON DELETE CASCADE foreign key instead of a dependent association.
 

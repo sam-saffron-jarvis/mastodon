@@ -24,7 +24,7 @@ class REST::TagSerializer < ActiveModel::Serializer
     if instance_options && instance_options[:relationships]
       instance_options[:relationships].following_map[object.id] || false
     else
-      TagFollow.exists?(tag_id: object.id, account_id: current_user.account_id)
+      TagFollows.exists?(tag_id: object.id, account_id: current_user.account_id)
     end
   end
 

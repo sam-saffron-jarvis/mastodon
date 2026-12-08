@@ -2,7 +2,6 @@
 
 class Api::V1::TagsController < Api::BaseController
   include Api::NativeWebClientMetadataRead
-  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :follow, :write, :'write:follows' }, only: [:follow, :unfollow]
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, only: [:feature, :unfeature]
@@ -22,14 +21,12 @@ class Api::V1::TagsController < Api::BaseController
   end
 
   def follow
-    TagFollow.create_with(rate_limit: true).find_or_create_by!(tag: @tag, account: current_account)
+    TagFollows.find_or_create!(account: current_account, tag: @tag, rate_limit: true)
     render json: @tag, serializer: REST::TagSerializer
   end
 
   def unfollow
-    unless native_write(:tag_follow_delete) { NativeTagFollowWrite.new(@tag, current_account).delete }
-      TagFollow.find_by(account: current_account, tag: @tag)&.destroy!
-    end
+    TagFollows.delete_for(current_account, @tag)
     TagUnmergeWorker.perform_async(@tag.id, current_account.id)
     render json: @tag, serializer: REST::TagSerializer
   end

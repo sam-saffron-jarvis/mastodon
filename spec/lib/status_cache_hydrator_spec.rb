@@ -336,7 +336,7 @@ RSpec.describe StatusCacheHydrator do
           before do
             reblog.tags << Fabricate(:tag)
             reblog.tags << followed_tag
-            TagFollow.create!(tag: followed_tag, account: account, rate_limit: false)
+            create_tag_follow(account:, tag: followed_tag)
           end
 
           it 'renders the same attributes as a full render' do

@@ -20,8 +20,8 @@ module Account::Interactions
       has_many :remote_severed_relationships, foreign_key: 'remote_account_id', inverse_of: :remote_account
     end
 
-    # Hashtag follows
-    has_many :tag_follows, inverse_of: :account, dependent: :destroy
+    # Keep the retired tag_follows dependency in its original callback slot.
+    before_destroy -> { TagFollows.destroy_dependents(account_id: id) }
 
     # Block relationships
     with_options class_name: 'Block', dependent: :destroy do

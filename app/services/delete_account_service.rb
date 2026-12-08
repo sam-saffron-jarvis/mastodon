@@ -322,6 +322,7 @@ class DeleteAccountService < BaseService
   def purge_association(association_name)
     # featured_tags is a value record with a repository, not an association.
     return FeaturedTags.destroy_for_account(@account) if association_name == 'featured_tags'
+    return TagFollows.destroy_for_account(@account) if association_name == 'tag_follows'
 
     # The ScheduledStatus model and its association are retired, but the purge
     # step keeps its position in ASSOCIATIONS_ON_PURGE. The replacement is the

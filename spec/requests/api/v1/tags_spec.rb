@@ -66,7 +66,7 @@ RSpec.describe 'Tags' do
         expect(response).to have_http_status(:success)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(TagFollow.where(tag: tag, account: user.account)).to exist
+        expect(TagFollows.exists?(tag_id: tag.id, account_id: user.account.id)).to be(true)
       end
     end
 
@@ -80,7 +80,7 @@ RSpec.describe 'Tags' do
         expect(response.content_type)
           .to start_with('application/json')
         expect(Tag.where(name: name)).to exist
-        expect(TagFollow.where(tag: Tag.find_by(name: name), account: user.account)).to exist
+        expect(TagFollows.exists?(tag_id: Tag.find_by(name: name).id, account_id: user.account.id)).to be(true)
       end
     end
 
@@ -119,7 +119,7 @@ RSpec.describe 'Tags' do
     let!(:tag) { Fabricate(:tag, name: 'foo') }
 
     before do
-      Fabricate(:tag_follow, account: user.account, tag: tag)
+      create_tag_follow(account: user.account, tag: tag)
     end
 
     it_behaves_like 'forbidden for wrong scope', 'read read:follows'
@@ -130,7 +130,7 @@ RSpec.describe 'Tags' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(TagFollow.where(tag: tag, account: user.account)).to_not exist
+      expect(TagFollows.exists?(tag_id: tag.id, account_id: user.account.id)).to be(false)
     end
 
     context 'when the tag name is invalid' do

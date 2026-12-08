@@ -30,7 +30,7 @@ RSpec.describe 'Native tag show' do
   it 'returns the demo tag, viewer-only state, and seven-day Redis history even for unlistable tags' do
     travel_to(Time.utc(2026, 10, 14, 12)) do
       other = Fabricate(:account)
-      Fabricate(:tag_follow, tag:, account: user.account)
+      create_tag_follow(tag:, account: user.account)
       create_featured_tag(tag:, account: other)
       tag.history.add(user.account_id, Time.now.utc)
       tag.history.add(other.id, Time.now.utc)

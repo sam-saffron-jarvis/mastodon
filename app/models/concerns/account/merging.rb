@@ -10,7 +10,7 @@ module Account::Merging
       Follow, :follow_requests, Block, NativeMute,
       AccountModerationNote, AccountPin, AccountStat, :list_accounts,
       :poll_votes, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
-      Appeal, TagFollow, Quote, Collection, CollectionItem
+      Appeal, :tag_follows, Quote, Collection, CollectionItem
     ],
     from_account_id: [
       Notification, NotificationPermission, NotificationRequest
@@ -59,6 +59,8 @@ module Account::Merging
           NativeMute.reattribute(attribute, other_account.id, id)
         elsif klass == :poll_votes
           PollVoteRepository.reassign_account(other_account.id, id)
+        elsif klass == :tag_follows
+          TagFollows.merge_to!(from: other_account, into: self)
         else
           klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
             record.update_attribute(attribute, id)
