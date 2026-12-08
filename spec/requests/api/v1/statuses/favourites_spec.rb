@@ -138,11 +138,11 @@ RSpec.describe 'Favourites', :inline_jobs do
       end
     end
 
-    # Bookmark retirement moved the serializer's lazy `bookmarked` check to
-    # BookmarkQueries::Exists; it is not a favourite probe.
+    # Ignore the serializer's independent filter, bookmark and conversation
+    # mute reads; this probe only checks the favourite write dispatch.
     def favourite_write_events
       capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: write_headers }
-        .reject { |event| event.name == 'sql.qsql' && %w(FilterCacheQueries::Rules BookmarkQueries::Exists).include?(event.payload[:label]) }
+        .reject { |event| event.name == 'sql.qsql' && %w(FilterCacheQueries::Rules BookmarkQueries::Exists NativeConversationMuteQueries::Exists).include?(event.payload[:label]) }
         .map { |event| [event.name, event.payload] }
     end
   end
