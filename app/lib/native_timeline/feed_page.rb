@@ -26,7 +26,13 @@ module NativeTimeline
           tags = topic_tags(db)
           next empty unless tags
 
-          load(db, fetch_page(db, Queries::TagPage, **binds, **tags))
+          anchor, *remaining = tags.delete(:all_tags)
+          ids = if anchor
+                  fetch_page(db, Queries::TagPageWithRequired, **binds, **tags, required_tag_id: anchor, remaining_tags: remaining)
+                else
+                  fetch_page(db, Queries::TagPage, **binds, **tags)
+                end
+          load(db, ids)
         else
           load(db, fetch_page(db, Queries::PublicPage, **binds, languages: @viewer&.chosen_languages || []))
         end

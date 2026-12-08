@@ -29,17 +29,40 @@ module NativeStatusReadQueries
     ORDER BY t.id
   SQL
 
+  fragment :tag_membership, <<~SQL
+    EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:any_tags::bigint[]))
+    AND NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:none_tags::bigint[]))
+  SQL
+
   TagPage = column(<<~SQL)
     SELECT s.id FROM statuses s JOIN accounts a ON a.id = s.account_id
-    WHERE {public_filters}
-      AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:any_tags::bigint[]))
-      AND NOT EXISTS (SELECT 1 FROM unnest(:all_tags::bigint[]) required(tag_id)
-                      WHERE NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = required.tag_id))
-      AND NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:none_tags::bigint[]))
+    WHERE {public_filters} AND {tag_membership}
       /*before*/ /*after*/
     ORDER BY s.id /*descending*/ LIMIT :limit
   SQL
   TagPage.optional(:descending, 'DESC').optional(:before, before: 'AND s.id < :before_id').optional(:after, after: 'AND s.id > :after_id')
+
+  # A required tag is a complete, duplicate-free source of candidate IDs. Keep
+  # the LATERAL boundary so PostgreSQL checks one candidate at a time instead
+  # of flattening the membership tests into a scan of the whole join table.
+  TagPageWithRequired = column(<<~SQL)
+    SELECT tagged.status_id
+    FROM statuses_tags tagged
+    CROSS JOIN LATERAL (
+      SELECT 1 FROM statuses s JOIN accounts a ON a.id = s.account_id
+      WHERE s.id = tagged.status_id AND {public_filters} AND {tag_membership}
+        AND (cardinality(:remaining_tags::bigint[]) = 0 OR (
+          SELECT count(*) FROM statuses_tags st
+          WHERE st.status_id = s.id AND st.tag_id = ANY(:remaining_tags::bigint[])
+        ) = cardinality(:remaining_tags::bigint[]))
+      OFFSET 0
+    ) eligible
+    WHERE tagged.tag_id = :required_tag_id /*before*/ /*after*/
+    ORDER BY tagged.status_id /*descending*/ LIMIT :limit
+  SQL
+  TagPageWithRequired.optional(:descending, 'DESC')
+                     .optional(:before, before: 'AND tagged.status_id < :before_id')
+                     .optional(:after, after: 'AND tagged.status_id > :after_id')
 
   OwnedList = value('SELECT id FROM lists WHERE id = :id AND account_id = :viewer_id')
 

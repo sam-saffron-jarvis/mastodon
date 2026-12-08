@@ -45,6 +45,20 @@ RSpec.describe 'Native status reads' do
     expect(body.dig('quote', 'quoted_status', 'quote', 'state')).to eq('muted_account')
   end
 
+  it 'applies all required and excluded tags before the limit in both cursor directions' do
+    root, alternate, required, second_required, excluded = Fabricate.times(5, :tag)
+    first = Fabricate(:status, tags: [alternate, required, second_required])
+    Fabricate(:status, tags: [root, required, second_required, excluded])
+    Fabricate(:status, tags: [root, required])
+    last = Fabricate(:status, tags: [root, alternate, required, second_required])
+    cutoff = Fabricate(:status, tags: [root, required, second_required]).id
+    path = "/api/v1/timelines/tag/#{root.name}"
+    filters = { any: [alternate.name], all: [required.name, second_required.name, required.name.upcase], none: [excluded.name] }
+
+    expect(expect_native_parity(path, params: filters.merge(max_id: cutoff, limit: 2)).pluck('id')).to eq([last.id.to_s, first.id.to_s])
+    expect(expect_native_parity(path, params: filters.merge(min_id: first.id, since_id: cutoff, max_id: cutoff, limit: 1)).pluck('id')).to eq([last.id.to_s])
+  end
+
   it 'deduplicates raw any-tag inputs before applying the stock four-tag cap' do
     root = Fabricate(:tag)
     another = Fabricate(:tag)
