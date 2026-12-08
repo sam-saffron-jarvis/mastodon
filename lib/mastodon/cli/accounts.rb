@@ -578,7 +578,7 @@ module Mastodon::CLI
         .where.not(referencing_account(Follow, :target_account_id))
         .where.not(referencing_account(Block, :account_id))
         .where.not(referencing_account(Block, :target_account_id))
-        .where.not(referencing_account(Mute, :target_account_id))
+        .where.not(mutes_reference_account)
         .where.not(referencing_account(Report, :target_account_id))
         .where.not(referencing_account(FollowRequest, :account_id))
         .where.not(referencing_account(FollowRequest, :target_account_id))
@@ -595,6 +595,12 @@ module Mastodon::CLI
         .select(1)
         .arel
         .exists
+    end
+
+    # The retired Mute model: same NOT EXISTS scope over the mutes table.
+    def mutes_reference_account
+      table = NativeMute::TABLE
+      table.project(1).where(table[:target_account_id].eq(Account.arel_table[:id])).exists
     end
 
     def report_errors(errors)

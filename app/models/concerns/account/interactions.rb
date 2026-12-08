@@ -31,13 +31,9 @@ module Account::Interactions
     has_many :blocking, -> { order(blocks: { id: :desc }) }, through: :block_relationships, source: :target_account
     has_many :blocked_by, -> { order(blocks: { id: :desc }) }, through: :blocked_by_relationships, source: :account
 
-    # Mute relationships
-    with_options class_name: 'Mute', dependent: :destroy do
-      has_many :mute_relationships, foreign_key: 'account_id', inverse_of: :account
-      has_many :muted_by_relationships, foreign_key: :target_account_id, inverse_of: :target_account
-    end
-    has_many :muting, -> { order(mutes: { id: :desc }) }, through: :mute_relationships, source: :target_account
-    has_many :muted_by, -> { order(mutes: { id: :desc }) }, through: :muted_by_relationships, source: :account
+    # Mute relationships (SQL-backed, see NativeMute). The retired model owned
+    # both dependent destroys; keep their teardown slot and cache invalidation.
+    before_destroy -> { NativeMute.destroy_for_account(self) }
     has_many :domain_blocks, class_name: 'AccountDomainBlock', dependent: :destroy
     # The retired AnnouncementMute dependent destroy keeps its slot.
     before_destroy -> { AnnouncementMutes.delete_for_account(id) }
@@ -75,15 +71,7 @@ module Account::Interactions
   end
 
   def mute!(other_account, notifications: nil, duration: 0)
-    notifications = true if notifications.nil?
-    mute = mute_relationships.create_with(hide_notifications: notifications).find_or_initialize_by(target_account: other_account)
-    mute.expires_in = duration.zero? ? nil : duration
-    mute.save!
-
-    # When toggling a mute between hiding and allowing notifications, the mute will already exist, so the find_or_create_by! call will return the existing Mute without updating the hide_notifications attribute. Therefore, we check that hide_notifications? is what we want and set it if it isn't.
-    mute.update!(hide_notifications: notifications) if mute.hide_notifications? != notifications
-
-    mute
+    NativeMute.mute!(self, other_account, notifications: notifications, duration: duration)
   end
 
   def mute_conversation!(conversation)
@@ -105,8 +93,7 @@ module Account::Interactions
   end
 
   def unmute!(other_account)
-    mute = mute_relationships.find_by(target_account: other_account)
-    mute&.destroy
+    NativeMute.unmute!(self, other_account)
   end
 
   def unmute_conversation!(conversation)
@@ -171,8 +158,18 @@ module Account::Interactions
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
 
     preloaded_relation(:muting, other_id) do
-      mute_relationships.exists?(target_account: other_account)
+      NativeMute.muting?(id, other_account)
     end
+  end
+
+  # The retired `has_many :muting, through: :mute_relationships` reader, same
+  # shape: an Account relation for the accounts this account mutes.
+  def muting
+    accounts = Account.arel_table
+    mutes = NativeMute::TABLE
+    Account.joins(accounts.join(mutes).on(mutes[:target_account_id].eq(accounts[:id])).join_sources)
+           .where(mutes[:account_id].eq(id))
+           .order(mutes[:id].desc)
   end
 
   def muting_conversation?(conversation)
@@ -180,7 +177,7 @@ module Account::Interactions
   end
 
   def muting_notifications?(other_account)
-    mute_relationships.exists?(target_account: other_account, hide_notifications: true)
+    NativeMute.muting_notifications?(id, other_account)
   end
 
   def muting_reblogs?(other_account)

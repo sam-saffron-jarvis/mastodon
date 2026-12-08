@@ -21,8 +21,8 @@ class Export
 
   def to_muted_accounts_csv
     CSV.generate(headers: ['Account address', 'Hide notifications'], write_headers: true) do |csv|
-      account.mute_relationships.includes(:target_account).reorder(id: :desc).each do |mute|
-        csv << [acct(mute.target_account), mute.hide_notifications]
+      NativeMute.exported_targets(account.id).each do |target_account, hide_notifications|
+        csv << [acct(target_account), hide_notifications]
       end
     end
   end

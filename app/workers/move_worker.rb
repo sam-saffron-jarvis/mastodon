@@ -130,7 +130,7 @@ class MoveWorker
   end
 
   def carry_mutes_over!
-    @source_account.muted_by_relationships.where(account: Account.local).find_each do |mute|
+    NativeMute.each_muted_by_local(@source_account.id) do |mute|
       unless skip_mute_move?(mute)
         MuteService.new.call(mute.account, @target_account, notifications: mute.hide_notifications)
         add_account_note_if_needed!(mute.account) { I18n.t('move_handler.carry_mutes_over_text', acct: @source_account.acct) }

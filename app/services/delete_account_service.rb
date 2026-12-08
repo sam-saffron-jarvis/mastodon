@@ -65,6 +65,14 @@ class DeleteAccountService < BaseService
     remote_severed_relationships
   ).freeze
 
+  # The retired Mute model's two directions keep their entries in the lists
+  # above (order preserved); purge_association maps them to plain statements,
+  # because they were already deleted without callbacks.
+  MUTE_ASSOCIATIONS = %w(
+    mute_relationships
+    muted_by_relationships
+  ).freeze
+
   # Suspend or remove an account and remove as much of its data
   # as possible. If it's a local account and it has not been confirmed
   # or never been approved, then side effects are skipped and both
@@ -319,19 +327,26 @@ class DeleteAccountService < BaseService
     # same account-scoped batched delete the association issued.
     return NativeScheduledStatus.delete_all_for_account(@account.id) if association_name == 'scheduled_statuses'
 
-    # ConversationMute is retired; keep the list slot and order but delete the
-    # owner's rows without an ActiveRecord association.
+    # Keep both retired model branches in their stock association slots.
     if association_name == 'conversation_mutes'
       NativeConversationMute.purge(@account.id)
-      return
-    end
-
-    association = @account.public_send(association_name)
-
-    if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)
-      association.in_batches.delete_all
+    elsif MUTE_ASSOCIATIONS.include?(association_name)
+      purge_mute_association(association_name)
     else
-      association.in_batches.destroy_all
+      association = @account.public_send(association_name)
+      if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)
+        association.in_batches.delete_all
+      else
+        association.in_batches.destroy_all
+      end
+    end
+  end
+
+  def purge_mute_association(association_name)
+    if association_name == 'mute_relationships'
+      NativeMute.purge_owner(@account.id)
+    else
+      NativeMute.purge_target(@account.id)
     end
   end
 

@@ -36,12 +36,7 @@ module Account::Mappings
     end
 
     def muting_map(target_account_ids, account_id)
-      Mute.where(target_account_id: target_account_ids, account_id: account_id).to_h do |mute|
-        [mute.target_account_id, {
-          notifications: mute.hide_notifications?,
-          expires_at: mute.expires_at,
-        }]
-      end
+      NativeMute.muting_map(account_id, target_account_ids)
     end
 
     def requested_map(target_account_ids, account_id)

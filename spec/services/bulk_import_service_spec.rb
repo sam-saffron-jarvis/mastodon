@@ -188,7 +188,7 @@ RSpec.describe BulkImportService do
 
       it 'updates the existing mute as expected and unblocks user not on list, and enqueues worker, and requests follow after worker run' do
         expect { subject.call(import) }
-          .to change { Mute.where(account: account, target_account: muted).pick(:hide_notifications) }.from(false).to(true)
+          .to change { hide_notifications_for(account, muted) }.from(false).to(true)
 
         expect(account.muting?(to_be_unmuted)).to be false
 

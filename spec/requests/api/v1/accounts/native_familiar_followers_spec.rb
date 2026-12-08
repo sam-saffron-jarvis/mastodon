@@ -38,7 +38,7 @@ RSpec.describe 'Native familiar followers API' do
     outsider = Fabricate(:account)
     [local, remote].each { |follower| user.account.follow!(follower) }
     [remote, outsider, local].each { |follower| follower.follow!(target) }
-    Mute.create!(account: user.account, target_account: local)
+    NativeMute.create!(account: user.account, target_account: local)
     Block.create!(account: remote, target_account: user.account)
 
     body, queries = expect_parity({ id: target.id })
@@ -92,7 +92,7 @@ RSpec.describe 'Native familiar followers API' do
     friends.each do |friend|
       user.account.follow!(friend) if random.rand(5).positive?
       targets.shuffle(random:).each { |account| friend.follow!(account) if random.rand(3).zero? }
-      Mute.create!(account: user.account, target_account: friend) if random.rand(4).zero?
+      NativeMute.create!(account: user.account, target_account: friend) if random.rand(4).zero?
       Block.create!(account: friend, target_account: user.account) if random.rand(4).zero?
     end
     targets.first(2).each { |account| account.update_columns(suspended_at: Time.current) }

@@ -7,7 +7,7 @@ module Account::Merging
   ACCOUNT_MERGING_CLASSES = {
     account_id: [
       Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, FavouriteRepository,
-      Follow, FollowRequest, Block, Mute,
+      Follow, FollowRequest, Block, NativeMute,
       AccountModerationNote, AccountPin, AccountStat, :list_accounts,
       PollVote, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
       Appeal, TagFollow, Quote, Collection, CollectionItem
@@ -16,7 +16,7 @@ module Account::Merging
       Notification, NotificationPermission, NotificationRequest
     ],
     target_account_id: [
-      Follow, FollowRequest, Block, Mute, AccountModerationNote, AccountPin, AccountNote,
+      Follow, FollowRequest, Block, NativeMute, AccountModerationNote, AccountPin, AccountNote,
       AccountWarning
     ],
     reference_account_id: [CanonicalEmailBlock],
@@ -53,6 +53,8 @@ module Account::Merging
           merge_list_accounts!(other_account)
         elsif klass == FavouriteRepository
           FavouriteRepository.reattribute(other_account.id, id)
+        elsif klass == NativeMute
+          NativeMute.reattribute(attribute, other_account.id, id)
         else
           klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
             record.update_attribute(attribute, id)

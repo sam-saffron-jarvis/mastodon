@@ -65,7 +65,7 @@ RSpec.describe 'Native account relationships API' do
     FollowRequest.create!(account: blocked, target_account: viewer)
     Block.create!(account: viewer, target_account: blocked)
     Block.create!(account: blocked, target_account: viewer)
-    Mute.create!(account: viewer, target_account: blocked, hide_notifications: false, expires_at: 3.days.from_now)
+    NativeMute.create!(account: viewer, target_account: blocked, hide_notifications: false, expires_at: 3.days.from_now)
     AccountPin.create!(account: viewer, target_account: blocked)
     AccountNote.create!(account: viewer, target_account: blocked, comment: 'Remember 🐘')
     AccountDomainBlock.create!(account: viewer, domain: blocked.domain)
@@ -78,7 +78,7 @@ RSpec.describe 'Native account relationships API' do
     expect(body.find { |entry| entry.fetch('id') == blocked.id.to_s }).to include(
       'following' => true, 'showing_reblogs' => true, 'notifying' => true, 'languages' => ['en'],
       'followed_by' => true, 'blocking' => true, 'blocked_by' => true, 'muting' => true,
-      'muting_notifications' => false, 'muting_expires_at' => Mute.find_by!(target_account: blocked).expires_at.iso8601,
+      'muting_notifications' => false, 'muting_expires_at' => NativeMute.lookup(viewer.id, blocked.id).expires_at.iso8601,
       'requested' => true, 'requested_by' => true, 'domain_blocking' => true, 'endorsed' => true, 'note' => 'Remember 🐘'
     )
     body, queries = expect_parity({ id: ids })
@@ -131,7 +131,7 @@ RSpec.describe 'Native account relationships API' do
     targets.each do |target|
       viewer.follow!(target, reblogs: random.rand(2).zero?, notify: random.rand(2).zero?) if random.rand(3).zero?
       target.follow!(viewer) if random.rand(3).zero?
-      Mute.create!(account: viewer, target_account: target, hide_notifications: random.rand(2).zero?) if random.rand(5).zero?
+      NativeMute.create!(account: viewer, target_account: target, hide_notifications: random.rand(2).zero?) if random.rand(5).zero?
       Block.create!(account: target, target_account: viewer) if random.rand(5).zero?
     end
     targets.first(4).each { |target| target.update_columns(suspended_at: Time.current) }
