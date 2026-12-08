@@ -100,10 +100,7 @@ class BookmarkRepository
       lower = ascending ? options[:min_id] : options[:since_id]
       max = options[:max_id]
       account_id = bigint(account_id)
-      rows = run(ascending ? Queries::PageUp : Queries::PageDown,
-                 account_id:, limit:,
-                 max_id: cursor(max), has_max: max.present?,
-                 lower_id: cursor(lower), has_lower: lower.present?)
+      rows = page_rows(ascending ? Queries::PageUp : Queries::PageDown, account_id, limit, max, lower)
       rows.reverse! if ascending
       rows.map do |row|
         BookmarkEntry.new(id: row.bookmark_id, account_id: account_id, status: Qsql::Rails.instantiate(Status, row),
@@ -156,6 +153,23 @@ class BookmarkRepository
     end
 
     private
+
+    def page_rows(query, account_id, limit, max, lower)
+      # Preserve the existing bigint serialization order and keep a present
+      # cursor serialized to nil as a NULL comparison, not an absent bound.
+      max_id = cursor(max)
+      lower_id = cursor(lower)
+
+      if max.present? && lower.present?
+        run(query.variant(:after, :before), account_id:, limit:, max_id:, lower_id:)
+      elsif max.present?
+        run(query.variant(:before), account_id:, limit:, max_id:)
+      elsif lower.present?
+        run(query.variant(:after), account_id:, limit:, lower_id:)
+      else
+        run(query, account_id:, limit:)
+      end
+    end
 
     def destroy_self_bookmark_for_status(id, status)
       ApplicationRecord.transaction do

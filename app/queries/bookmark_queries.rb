@@ -86,23 +86,25 @@ module BookmarkQueries
     FROM bookmarks b
     JOIN statuses s ON s.id = b.status_id AND s.deleted_at IS NULL
     WHERE b.account_id = :account_id
-      AND (NOT :has_max::boolean OR b.id < :max_id)
-      AND (NOT :has_lower::boolean OR b.id > :lower_id)
   SQL
 
   fragment :page_projection, <<~SQL.squish
     s.*, b.id AS bookmark_id, b.created_at AS bookmark_created_at, b.updated_at AS bookmark_updated_at
   SQL
 
-  PageDown = many <<~SQL.squish
-    SELECT {page_projection} {page_join}
+  # Separate the predicate shapes so PostgreSQL can use cursor index bounds
+  # even when the prepared statement gets a generic plan.
+  PageDown = many(<<~SQL.squish)
+    SELECT {page_projection} {page_join} /*before*/ /*after*/
     ORDER BY b.id DESC LIMIT :limit
   SQL
+  PageDown.optional(:before, 'AND b.id < :max_id').optional(:after, 'AND b.id > :lower_id')
 
-  PageUp = many <<~SQL.squish
-    SELECT {page_projection} {page_join}
+  PageUp = many(<<~SQL.squish)
+    SELECT {page_projection} {page_join} /*before*/ /*after*/
     ORDER BY b.id ASC LIMIT :limit
   SQL
+  PageUp.optional(:before, 'AND b.id < :max_id').optional(:after, 'AND b.id > :lower_id')
 
   Purge = exec <<~SQL.squish
     DELETE FROM bookmarks WHERE account_id = :account_id AND id = ANY(:ids::bigint[])

@@ -93,6 +93,27 @@ RSpec.describe 'Typed bookmarks index' do
     end
   end
 
+  it 'dispatches combined bounds with the min cursor taking precedence and keeps bookmark Link cursors', :aggregate_failures do
+    first, second, third = Fabricate.times(3, :bookmark, account: viewer)
+    events = capture_notifications('sql.qsql') do
+      read_bookmarks(params: { limit: 1, min_id: first.id, max_id: third.id, since_id: third.id })
+    end
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body.pluck('id')).to eq([second.status_id.to_s])
+    expect(events.map { |event| event.payload[:label] }).to include('BookmarkQueries::PageUp[after,before]')
+    expect(response).to include_pagination_headers(
+      next: api_v1_bookmarks_url(limit: 1, max_id: second.id),
+      prev: api_v1_bookmarks_url(limit: 1, min_id: second.id)
+    )
+  end
+
+  it 'preserves the existing empty-page pagination error for limit zero' do
+    expect { read_bookmarks(params: { limit: 0, min_id: '0' }) }.to raise_error(NoMethodError) do |error|
+      expect(error.name).to eq(:id)
+      expect(error.receiver).to be_nil
+    end
+  end
+
   it 'ignores the old header for extra or malformed params', :aggregate_failures do
     Fabricate(:bookmark, account: viewer)
     [{ source: true }, { min_id: ['1'] }, { max_id: '1abc' }, { since_id: '1abc' }].each do |params|

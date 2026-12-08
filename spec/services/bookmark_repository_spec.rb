@@ -125,6 +125,22 @@ RSpec.describe BookmarkRepository do
       expect(described_class.page(account.id, 10, {})).to all(have_attributes(status: be_present))
     end
 
+    it 'keeps absent and NULL-producing cursor values distinct from zero', :aggregate_failures do
+      bookmark = described_class.create_or_find!(account: account, status: status)
+
+      expect(described_class.page(account.id, 1, { min_id: nil, max_id: '' }).map(&:id)).to eq([bookmark.id])
+      expect(described_class.page(account.id, 1, { min_id: '0', since_id: bookmark.id }).map(&:id)).to eq([bookmark.id])
+      expect(described_class.page(account.id, 1, { max_id: '0' })).to be_empty
+      expect(described_class.page(account.id, 1, { max_id: 'not-an-id' })).to be_empty
+      expect(described_class.page(account.id, 1, { min_id: 'not-an-id' })).to be_empty
+      expect(described_class.page(account.id, 0, { min_id: '0' })).to be_empty
+    end
+
+    it 'preserves the typed cursor range error even if the other bound is NULL' do
+      expect { described_class.page(account.id, 1, { max_id: 'not-an-id', min_id: (2**63).to_s }) }
+        .to raise_error(ActiveModel::RangeError)
+    end
+
     it 'hydrates the joined status without issuing a separate Status load' do
       bookmark = described_class.create_or_find!(account: account, status: status)
       expected_status = status.reload.attributes
