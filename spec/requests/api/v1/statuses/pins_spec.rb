@@ -144,6 +144,28 @@ RSpec.describe 'Pins' do
       end
     end
 
+    it 'rewinds the cleanup cursor before distributing the Remove activity', use_transactional_tests: false do
+      Fabricate(:status_pin, status: status, account: user.account)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: user.account)
+      policy.record_last_inspected(status.id + 1)
+      allow(ActivityPub::RawDistributionWorker).to receive(:perform_async) do |*|
+        expect(policy.last_inspected).to eq(status.id)
+        expect(StatusPin.exists?(account: user.account, status: status)).to be false
+      end
+
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+        events = capture_notifications('native.write_spike') do
+          post "/api/v1/statuses/#{status.id}/unpin", headers: headers.merge('X-Qsql-Write' => '1')
+        end
+        expect(events.map(&:payload)).to eq([{ endpoint: :status_unpin, path: :stock, reason: :unsupported_shape }])
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(ActivityPub::RawDistributionWorker).to have_received(:perform_async).once
+    ensure
+      DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks))
+    end
+
     context 'when the status is not pinned' do
       it 'returns http success' do
         subject
