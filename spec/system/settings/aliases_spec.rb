@@ -29,7 +29,7 @@ RSpec.describe 'Settings aliases page' do
         fill_in 'account_alias_acct',
                 with: 'new@host.example'
         expect { submit_form }
-          .to change(AccountAlias, :count).by(1)
+          .to change { AccountAliases.for_account(account.id).size }.by(1)
         expect(page)
           .to have_text(I18n.t('aliases.created_msg'))
       end
@@ -42,7 +42,7 @@ RSpec.describe 'Settings aliases page' do
         fill_in 'account_alias_acct',
                 with: 'invalid-value'
         expect { submit_form }
-          .to not_change(AccountAlias, :count)
+          .to(not_change { AccountAliases.for_account(account.id).size })
         expect(page)
           .to have_text(I18n.t('settings.aliases'))
       end
@@ -55,21 +55,19 @@ RSpec.describe 'Settings aliases page' do
 
   describe 'Removing an alias' do
     let!(:account_alias) do
-      AccountAlias.new(account: user.account, acct: 'new@example.com').tap do |account_alias|
-        account_alias.save(validate: false)
-      end
+      AccountAliases::Form.new(account: account, acct: Fabricate(:account).acct).tap(&:save!)
     end
 
     it 'removes an alias' do
       visit settings_aliases_path
       expect { click_on I18n.t('aliases.remove') }
-        .to change(AccountAlias, :count).by(-1)
+        .to change { AccountAliases.for_account(account.id).size }.by(-1)
 
       expect(page)
         .to have_text(I18n.t('settings.aliases'))
         .and have_text(I18n.t('aliases.deleted_msg'))
-      expect { account_alias.reload }
-        .to raise_error(ActiveRecord::RecordNotFound)
+      expect(AccountAliases.for_account(account.id).map(&:id))
+        .to_not include(account_alias.id)
     end
   end
 

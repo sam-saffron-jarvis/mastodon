@@ -137,7 +137,7 @@ namespace :tests do
         exit(1)
       end
 
-      unless AccountAlias.where(account_id: 1, uri: 'https://example.com/users/foobar').one?
+      unless AccountAliases.count_for_uri(1, 'https://example.com/users/foobar') == 1
         puts 'Account aliases not deduplicated as expected'
         exit(1)
       end

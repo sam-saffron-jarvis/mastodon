@@ -39,7 +39,6 @@ class DeleteAccountService < BaseService
   ASSOCIATIONS_WITHOUT_SIDE_EFFECTS = %w(
     account_notes
     account_pins
-    aliases
     conversation_mutes
     conversations
     domain_blocks
@@ -320,6 +319,9 @@ class DeleteAccountService < BaseService
   end
 
   def purge_association(association_name)
+    # Alias purge was already callback-free, unlike dependent Account destroy.
+    return AccountAliases.purge(@account.id) if association_name == 'aliases'
+
     # featured_tags is a value record with a repository, not an association.
     return FeaturedTags.destroy_for_account(@account) if association_name == 'featured_tags'
     return TagFollows.destroy_for_account(@account) if association_name == 'tag_follows'

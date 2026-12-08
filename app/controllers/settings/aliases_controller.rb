@@ -5,14 +5,13 @@ class Settings::AliasesController < Settings::BaseController
 
   before_action :require_not_suspended!
   before_action :set_aliases, except: :destroy
-  before_action :set_alias, only: :destroy
 
   def index
-    @alias = current_account.aliases.build
+    @alias = AccountAliases::Form.new(account: current_account)
   end
 
   def create
-    @alias = current_account.aliases.build(resource_params)
+    @alias = AccountAliases::Form.new(resource_params.merge(account: current_account))
 
     if @alias.save
       ActivityPub::UpdateDistributionWorker.perform_async(current_account.id)
@@ -23,7 +22,7 @@ class Settings::AliasesController < Settings::BaseController
   end
 
   def destroy
-    @alias.destroy!
+    AccountAliases.destroy!(current_account, params[:id])
     redirect_to settings_aliases_path, notice: I18n.t('aliases.deleted_msg')
   end
 
@@ -33,11 +32,7 @@ class Settings::AliasesController < Settings::BaseController
     params.expect(account_alias: [:acct])
   end
 
-  def set_alias
-    @alias = current_account.aliases.find(params[:id])
-  end
-
   def set_aliases
-    @aliases = current_account.aliases.order(id: :desc).reject(&:new_record?)
+    @aliases = AccountAliases.for_account(current_account.id)
   end
 end

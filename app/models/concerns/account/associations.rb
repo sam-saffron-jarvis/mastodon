@@ -4,7 +4,8 @@ module Account::Associations
   extend ActiveSupport::Concern
 
   included do
-    # Keep Bookmark teardown in the original dependent-callback slot.
+    # Keep retired dependent callbacks in their original slots.
+    destroy_aliases = -> { before_destroy { AccountAliases.destroy_for_account(self) } }
     destroy_bookmarks = -> { before_destroy { BookmarkRepository.destroy_for_account(self) } }
     destroy_favourites = -> { before_destroy { FavouriteRepository.destroy_for_account(self) } }
 
@@ -17,7 +18,7 @@ module Account::Associations
         has_many :account_pins
         has_many :account_warnings
         has_many :action_logs, class_name: 'Admin::ActionLog'
-        has_many :aliases, class_name: 'AccountAlias'
+        destroy_aliases.call
         destroy_bookmarks.call
         has_many :collections
         has_many :collection_items
