@@ -4,6 +4,7 @@ class Api::V1::AccountsController < Api::BaseController
   include DeprecationConcern
   include RegistrationHelper
   include Api::NativePolledRead
+  include Api::NativeWriteExperiment
 
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }, except: [:create, :follow, :unfollow, :remove_from_followers, :block, :unblock, :mute, :unmute]
   before_action -> { doorkeeper_authorize! :follow, :write, :'write:follows' }, only: [:follow, :unfollow, :remove_from_followers]
@@ -63,6 +64,10 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def follow
+    # Keep FollowService's policy and branch ordering (including existing
+    # relationships). Even an open local follow runs counters, rate limiting,
+    # first-follow feed state, notification and merge effects.
+    native_write(:account_follow) { nil }
     follow  = FollowService.new.call(current_user.account, @account, reblogs: params.key?(:reblogs) ? truthy_param?(:reblogs) : nil, notify: params.key?(:notify) ? truthy_param?(:notify) : nil, languages: params.key?(:languages) ? params[:languages] : nil, with_rate_limit: true, ref: params[:ref])
     options = @account.locked? || current_user.account.silenced? ? {} : { following_map: { @account.id => { reblogs: follow.show_reblogs?, notify: follow.notify?, languages: follow.languages } }, requested_map: { @account.id => false } }
 
