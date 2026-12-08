@@ -9,10 +9,8 @@ class Export
 
   def to_bookmarks_csv
     CSV.generate do |csv|
-      BookmarkRepository.each_account_batch(account.id, descending: true, with_statuses: true) do |bookmarks|
-        bookmarks.each do |bookmark|
-          csv << [ActivityPub::TagManager.instance.uri_for(bookmark.status)] if bookmark.status.present?
-        end
+      BookmarkRepository.each_export_status(account.id) do |status|
+        csv << [ActivityPub::TagManager.instance.uri_for(status)]
       end
     end
   end

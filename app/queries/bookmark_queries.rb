@@ -88,6 +88,12 @@ module BookmarkQueries
     WHERE b.account_id = :account_id
   SQL
 
+  # The export scans its whole descending bookmark list before preloading
+  # statuses, preserving the two read phases of the stock association.
+  ExportStatusIds = column(<<~SQL.squish).custom_plan
+    SELECT status_id FROM bookmarks WHERE account_id = :account_id ORDER BY id DESC
+  SQL
+
   fragment :page_projection, <<~SQL.squish
     s.*, b.id AS bookmark_id, b.created_at AS bookmark_created_at, b.updated_at AS bookmark_updated_at
   SQL

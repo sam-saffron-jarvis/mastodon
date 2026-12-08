@@ -16,6 +16,20 @@ RSpec.describe BookmarkRepository do
       expect(described_class.count_for_account(account.id)).to eq(1)
     end
 
+    it 'rejects a missing account without creating a bookmark' do
+      status_id = status.id
+      expect do
+        expect { described_class.create_or_find!(account: nil, status: status) }
+          .to raise_error(ActiveRecord::RecordInvalid) { |error| expect(error.record.errors.added?(:account, :required)).to be true }
+      end.not_to change { ActiveRecord::Base.connection.select_value("SELECT COUNT(*) FROM bookmarks WHERE status_id = #{status_id}") }
+    end
+
+    it 'rejects a missing status without creating a bookmark' do
+      expect { described_class.create_or_find!(account: account, status: nil) }
+        .to raise_error(ActiveRecord::RecordInvalid) { |error| expect(error.record.errors.added?(:status, :required)).to be true }
+      expect(described_class.count_for_account(account.id)).to eq(0)
+    end
+
     it 'is idempotent for an already bookmarked status' do
       first = described_class.create_or_find!(account: account, status: status)
 

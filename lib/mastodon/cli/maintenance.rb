@@ -772,7 +772,6 @@ module Mastodon::CLI
     end
 
     def merge_statuses!(main_status, duplicate_status)
-      BookmarkRows.move(database_connection, :status_id, duplicate_status.id, main_status.id) if db_table_exists?(:bookmarks)
       owned_classes = [Favourite, Mention, Poll]
       owned_classes.each do |klass|
         klass.where(status_id: duplicate_status.id).find_each do |record|
@@ -781,6 +780,8 @@ module Mastodon::CLI
           next
         end
       end
+
+      BookmarkRows.move(database_connection, :status_id, duplicate_status.id, main_status.id) if db_table_exists?(:bookmarks)
 
       StatusPin.where(account_id: main_status.account_id, status_id: duplicate_status.id).find_each do |record|
         record.update_attribute(:status_id, main_status.id)

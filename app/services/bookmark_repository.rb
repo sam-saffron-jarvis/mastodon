@@ -43,11 +43,10 @@ class BookmarkRepository
         update_index(original)
         entry(row, account:, status: original)
       end
-    rescue PG::UniqueViolation => e
-      raise unless e.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == 'index_bookmarks_on_account_id_and_status_id'
-
-      # Rails retries by the original relation attributes, not the normalized
-      # INSERT key. In an outer transaction the winner is read FOR UPDATE.
+    rescue PG::UniqueViolation
+      # Rails retries any uniqueness failure by the original relation
+      # attributes, not the normalized INSERT key or violated constraint.
+      # In an outer transaction the winner is read FOR UPDATE.
       row = run(outer_transaction ? Queries::LockedFind : Queries::Find, account_id: account.id, status_id: status.id)
       raise ActiveRecord::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
 
@@ -105,6 +104,21 @@ class BookmarkRepository
       rows.map do |row|
         BookmarkEntry.new(id: row.bookmark_id, account_id: account_id, status: Qsql::Rails.instantiate(Status, row),
                           created_at: row.bookmark_created_at, updated_at: row.bookmark_updated_at)
+      end
+    end
+
+    # Match the stock export's whole collection and separate Status preload,
+    # dropping discarded rows and preserving descending bookmark order.
+    def each_export_status(account_id)
+      return enum_for(:each_export_status, account_id) unless block_given?
+
+      ids = run(Queries::ExportStatusIds, account_id: bigint(account_id))
+      return if ids.empty?
+
+      statuses = Status.where(id: ids).index_by(&:id)
+      ids.each do |id|
+        status = statuses[id]
+        yield status if status
       end
     end
 
