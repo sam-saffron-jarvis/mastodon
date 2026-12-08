@@ -40,6 +40,14 @@ module NativePolledReadQueries
     FROM markers WHERE user_id = :user_id AND timeline = ANY(:timelines::varchar[])
   SQL
 
+  # Match the unordered stock target scan, rather than sorting or joining the
+  # input IDs. Plan using their actual values as for a literal IN expression.
+  # rubocop:disable-next Rails/SquishedSQLHeredocs
+  RelationshipTargets = many(<<~SQL).optional(:without_suspended, 'AND suspended_at IS NULL').skip_if_empty(:ids).custom_plan
+    SELECT id, domain FROM accounts
+    WHERE requested_deletion_at IS NULL AND id = ANY(:ids::bigint[]) /*without_suspended*/
+  SQL
+
   Relationships = many(<<~SQL)
     SELECT a.id, f.id IS NOT NULL AS following, f.show_reblogs, f.notify, f.languages,
            rf.id IS NOT NULL AS followed_by, b.id IS NOT NULL AS blocking, rb.id IS NOT NULL AS blocked_by,
