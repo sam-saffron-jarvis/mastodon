@@ -80,7 +80,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
 
     @statuses = timeline.statuses
     add_async_refresh_header(refresh, retry_seconds: 5)
-    render json:, status:
+    render json: json, status: status
     nil
   end
 
