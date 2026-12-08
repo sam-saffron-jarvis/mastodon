@@ -23,6 +23,9 @@ class REST::AnnouncementSerializer < ActiveModel::Serializer
   end
 
   def read
+    muted_ids = instance_options[:announcement_muted_ids]
+    return muted_ids.include?(object.id) if muted_ids
+
     object.announcement_mutes.exists?(account: current_user.account)
   end
 
@@ -31,6 +34,9 @@ class REST::AnnouncementSerializer < ActiveModel::Serializer
   end
 
   def reactions
+    batched_reactions = instance_options[:announcement_reactions]
+    return batched_reactions.fetch(object.id, []) if batched_reactions
+
     object.reactions(current_user&.account)
   end
 
