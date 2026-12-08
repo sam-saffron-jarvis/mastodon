@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::Lists::AccountsController < Api::BaseController
+  include Api::NativeWriteExperiment
+
   before_action -> { doorkeeper_authorize! :read, :'read:lists' }, only: [:show]
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:show]
 
@@ -15,7 +17,10 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   end
 
   def create
-    AddAccountsToListService.new.call(@list, Account.find(account_ids))
+    ids = account_ids
+    unless native_write(:list_account_add) { NativeListMembershipWrite.new(@list, current_account).add(ids) }
+      AddAccountsToListService.new.call(@list, Account.find(ids))
+    end
     render_empty
   end
 
