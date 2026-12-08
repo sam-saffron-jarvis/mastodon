@@ -41,6 +41,19 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
     expect_stock_write(events, :status_create)
   end
 
+  it 'keeps edit snapshots and broadcast on the stock path' do
+    original_text = owned_status.text
+    events = probe_status_write do
+      put "/api/v1/statuses/#{owned_status.id}", headers: write_headers, params: { status: 'Revised status' }
+    end
+
+    expect(response).to have_http_status(200)
+    expect(owned_status.reload.text).to eq('Revised status')
+    expect(owned_status.edits.pluck(:text)).to contain_exactly(original_text, 'Revised status')
+    expect(ActivityPub::StatusUpdateDistributionWorker).to have_enqueued_sidekiq_job(owned_status.id)
+    expect_stock_write(events, :status_update)
+  end
+
   it 'does not probe without the environment flag' do
     events = probe_status_write(opt_in: nil) do
       post '/api/v1/statuses', headers: write_headers, params: { status: 'Stock' }

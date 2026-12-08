@@ -77,6 +77,7 @@ class Api::V1::StatusesController < Api::BaseController
   def update
     @status = Status.where(account: current_account).find(params[:id])
     authorize @status, :update?
+    native_write(:status_update) { nil }
 
     update_options = {
       text: status_params[:status],
