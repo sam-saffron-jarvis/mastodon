@@ -210,12 +210,21 @@ module NativeScheduledStatus
 
     # `DeleteAccountService`'s association purge, batched the same way.
     def delete_all_for_account(account_id)
-      loop do
-        deleted = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-          Queries::DeleteBatch.call(db, account_id: account_id, limit: BATCH_SIZE)
-        end
+      Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        last_id = nil
+        loop do
+          ids = if last_id
+                  Queries::PurgeBatchIds.variant(:after).call(db, account_id:, last_id:, limit: BATCH_SIZE)
+                else
+                  Queries::PurgeBatchIds.call(db, account_id:, limit: BATCH_SIZE)
+                end
+          break if ids.empty?
 
-        break if deleted < BATCH_SIZE
+          Queries::DeleteBatch.call(db, account_id:, ids:)
+          break if ids.size < BATCH_SIZE
+
+          last_id = ids.last
+        end
       end
     end
 
@@ -240,13 +249,13 @@ module NativeScheduledStatus
       end
     end
 
-    # The antispam silent-drop path returned an unsaved, deleted model. The
-    # association replace still wrote a nil owner into bound attachments.
+    # Stock builds and deletes an unpersisted owner for the silent response.
+    # Association assignment clears its inverse only in memory, never in SQL.
     def unsaved(account_id:, scheduled_at:, params:, media_attachments: [])
       scheduled_at = SCHEDULED_AT_TYPE.cast(scheduled_at)
       params = PARAMS_TYPE.cast(params)
       media = Array(media_attachments)
-      media.each { |attachment| attachment.update!(scheduled_status_id: nil) unless attachment.scheduled_status_id.nil? }
+      media.each { |attachment| attachment.scheduled_status_id = nil }
 
       Status.new(id: nil, account_id: account_id, params: params, scheduled_at: scheduled_at,
                  media_attachments: media)

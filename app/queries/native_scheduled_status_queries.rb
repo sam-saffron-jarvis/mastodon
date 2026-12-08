@@ -76,11 +76,15 @@ module NativeScheduledStatusQueries
     WHERE id = :id
   SQL
 
-  # `DeleteAccountService`'s `in_batches.delete_all` over the owned rows.
-  DeleteBatch = exec(<<~SQL)
-    DELETE FROM scheduled_statuses
-    WHERE account_id = :account_id
-      AND id IN (SELECT id FROM scheduled_statuses WHERE account_id = :account_id ORDER BY id LIMIT :limit)
+  # `DeleteAccountService`'s scoped `in_batches.delete_all`: select a concrete
+  # primary-key page, then delete those exact IDs without row callbacks.
+  PurgeBatchIds = column <<~SQL
+    SELECT id FROM scheduled_statuses WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT :limit
+  SQL
+  PurgeBatchIds.optional(:after, 'AND id > :last_id')
+
+  DeleteBatch = exec <<~SQL
+    DELETE FROM scheduled_statuses WHERE account_id = :account_id AND id = ANY(:ids)
   SQL
 
   # `ScheduledStatus.where(scheduled_at: ..time_due_at).find_each`.

@@ -305,13 +305,14 @@ RSpec.describe NativeScheduledStatus do
       expect(scheduled_status_count(account)).to eq(0)
     end
 
-    it 'SS-WR-03 unlinks media bound to another scheduled row, like the association replace' do
+    it 'SS-WR-03 clears only the in-memory association of media bound to another schedule', :aggregate_failures do
       other_row = create_scheduled_status(account: account)
       media = Fabricate(:media_attachment, account: account, scheduled_status_id: other_row.id)
 
       described_class.unsaved(account_id: account.id, scheduled_at: future, params: {}, media_attachments: [media])
 
-      expect(media.reload.scheduled_status_id).to be_nil
+      expect(media.scheduled_status_id).to be_nil
+      expect(media.reload.scheduled_status_id).to eq(other_row.id)
     end
   end
 end
