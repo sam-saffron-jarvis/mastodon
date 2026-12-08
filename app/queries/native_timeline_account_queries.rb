@@ -16,6 +16,7 @@ module NativeTimelineAccountQueries
            GREATEST(stats.following_count, 0) AS following_count,
            GREATEST(stats.statuses_count, 0) AS statuses_count,
            stats.last_status_at, u.id AS user_id, u.settings AS user_settings,
+           u.approved AS user_approved, u.confirmed_at AS user_confirmed_at,
            role.id AS role_id, role.name AS role_name, role.color AS role_color,
            role.highlighted AS role_highlighted, role.permissions AS role_permissions,
            COALESCE(everyone.permissions, 0) AS everyone_permissions,

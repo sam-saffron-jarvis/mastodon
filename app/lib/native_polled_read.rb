@@ -38,10 +38,11 @@ module NativePolledRead
 
   def account(id, viewer_id:, require_functional_target:)
     Qsql.with do |db|
-      row = Queries::AccountById.call(db, id:)
-      next :missing if !row || row.requested_deletion_at || (require_functional_target && row.domain.nil? && (row.approved == false || row.confirmed_at.nil?))
+      accounts = NativeTimeline::Accounts.new(db, [id], viewer_id)
+      row = accounts[id]
+      next :missing if !row || row.requested_deletion_at || (require_functional_target && row.local? && (row.user_approved == false || row.user_confirmed_at.nil?))
 
-      render_account(db, id, viewer_id)
+      render_loaded_account(db, accounts, id)
     end
   end
 
@@ -90,7 +91,10 @@ module NativePolledRead
   end
 
   def render_account(db, id, viewer_id)
-    accounts = NativeTimeline::Accounts.new(db, [id], viewer_id)
+    render_loaded_account(db, NativeTimeline::Accounts.new(db, [id], viewer_id), id)
+  end
+
+  def render_loaded_account(db, accounts, id)
     return if accounts[id]&.invalidated_username?
 
     extras = db.pipeline { |batch| [accounts.enqueue_emojis(batch, {}), accounts.enqueue_profile_mentions(batch)] }
