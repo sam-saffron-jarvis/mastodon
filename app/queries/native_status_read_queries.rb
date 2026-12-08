@@ -57,7 +57,10 @@ module NativeStatusReadQueries
         ) = cardinality(:remaining_tags::bigint[]))
       OFFSET 0
     ) eligible
-    WHERE tagged.tag_id = :required_tag_id /*before*/ /*after*/
+    WHERE tagged.tag_id = :required_tag_id
+      AND :required_tag_id <> ALL(:none_tags::bigint[])
+      AND NOT (:remaining_tags::bigint[] && :none_tags::bigint[])
+      /*before*/ /*after*/
     ORDER BY tagged.status_id /*descending*/ LIMIT :limit
   SQL
   TagPageWithRequired.optional(:descending, 'DESC')

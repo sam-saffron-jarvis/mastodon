@@ -57,6 +57,8 @@ RSpec.describe 'Native status reads' do
 
     expect(expect_native_parity(path, params: filters.merge(max_id: cutoff, limit: 2)).pluck('id')).to eq([last.id.to_s, first.id.to_s])
     expect(expect_native_parity(path, params: filters.merge(min_id: first.id, since_id: cutoff, max_id: cutoff, limit: 1)).pluck('id')).to eq([last.id.to_s])
+    expect(expect_native_parity(path, params: filters.merge(none: [required.name]))).to be_empty
+    expect(expect_native_parity(path, params: filters.merge(none: [second_required.name]))).to be_empty
   end
 
   it 'deduplicates raw any-tag inputs before applying the stock four-tag cap' do
