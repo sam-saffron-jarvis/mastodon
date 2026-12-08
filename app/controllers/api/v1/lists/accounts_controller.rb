@@ -25,7 +25,10 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   end
 
   def destroy
-    RemoveAccountsFromListService.new.call(@list, Account.where(id: account_ids))
+    ids = account_ids
+    unless native_write(:list_account_remove) { NativeListMembershipWrite.new(@list, current_account).remove(ids) }
+      RemoveAccountsFromListService.new.call(@list, Account.where(id: ids))
+    end
     render_empty
   end
 

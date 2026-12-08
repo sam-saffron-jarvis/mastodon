@@ -42,6 +42,21 @@ RSpec.describe 'Native list membership writes', use_transactional_tests: false d
     expect_membership_write(events, :list_account_add, 'InsertMembership')
   end
 
+  it 'removes the one selected membership and enqueues an unmerge', :aggregate_failures do
+    other_list = Fabricate(:list, account: user.account)
+    user.account.follow!(member)
+    list.accounts << member
+    other_list.accounts << member
+
+    events = probe_membership_write { delete path, headers: write_headers, params: membership_params }
+
+    expect(response).to have_http_status(:ok)
+    expect(list.accounts.reload).to be_empty
+    expect(other_list.accounts.reload).to contain_exactly(member)
+    expect(UnmergeWorker).to have_enqueued_sidekiq_job(member.id, list.id, 'list')
+    expect_membership_write(events, :list_account_remove, 'DeleteMembership')
+  end
+
   it 'keeps a pending follow request on Rails without a merge job', :aggregate_failures do
     follow_request = Fabricate(:follow_request, account: user.account, target_account: member)
     events = probe_membership_write { post path, headers: write_headers, params: membership_params }
