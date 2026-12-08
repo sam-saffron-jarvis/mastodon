@@ -18,9 +18,18 @@ module NativeAdminDomainQueries
     ORDER BY id /*direction*/ LIMIT :limit
   SQL
 
+  Tags = many(<<~SQL)
+    SELECT id, name, display_name, trendable, usable, reviewed_at, listable,
+           EXISTS (SELECT 1 FROM tag_follows f WHERE f.tag_id = tags.id AND f.account_id = :account_id::bigint) AS following,
+           EXISTS (SELECT 1 FROM featured_tags f WHERE f.tag_id = tags.id AND f.account_id = :account_id::bigint) AS featuring
+    FROM tags
+    WHERE TRUE /*before*/ /*after*/
+    ORDER BY id /*direction*/ LIMIT :limit
+  SQL
+
   # rubocop:enable Rails/SquishedSQLHeredocs
 
-  [Allows, EmailDomainBlocks].each do |query|
+  [Allows, EmailDomainBlocks, Tags].each do |query|
     query.optional(:before, before: 'AND id < :max_id')
       .optional(:since, after: 'AND id > :since_id')
       .optional(:backward, direction: 'DESC')

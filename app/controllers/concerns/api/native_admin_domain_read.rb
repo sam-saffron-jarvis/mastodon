@@ -7,7 +7,7 @@ module Api::NativeAdminDomainRead
 
   private
 
-  def native_admin_domain_page(endpoint, query, limit)
+  def native_admin_domain_page(endpoint, query, limit, **binds)
     return unless request.headers['X-Qsql-Native'] == '1'
 
     ActiveSupport::Notifications.instrument('native.web_client_read', endpoint:) do |event|
@@ -20,7 +20,7 @@ module Api::NativeAdminDomainRead
       end
 
       parts = []
-      args = { limit: }
+      args = binds.merge(limit:)
       if params[:max_id]
         parts << :before
         args[:max_id] = params[:max_id].to_i

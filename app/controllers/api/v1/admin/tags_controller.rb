@@ -3,6 +3,7 @@
 class Api::V1::Admin::TagsController < Api::BaseController
   include Authorization
   include Admin::PermissionsConcern
+  include Api::NativeAdminDomainRead
 
   before_action -> { authorize_if_got_token! :'admin:read' }, only: [:index, :show]
   before_action -> { authorize_if_got_token! :'admin:write' }, only: :update
@@ -24,7 +25,11 @@ class Api::V1::Admin::TagsController < Api::BaseController
 
   def index
     authorize :tag, :index?
-    render json: @tags, each_serializer: REST::Admin::TagSerializer
+    if @native_domain_page
+      render json: NativeAdminTagPayloads.build(@tags, current_user&.account_id, method(:tag_url))
+    else
+      render json: @tags, each_serializer: REST::Admin::TagSerializer
+    end
   end
 
   def show
@@ -45,7 +50,9 @@ class Api::V1::Admin::TagsController < Api::BaseController
   end
 
   def set_tags
-    @tags = Tag.all.to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    limit = limit_param(LIMIT)
+    @native_domain_page = native_admin_domain_page(:admin_tags, NativeAdminDomainQueries::Tags, limit, account_id: current_user&.account_id)
+    @tags = @native_domain_page || Tag.all.to_a_paginated_by_id(limit, params_slice(:max_id, :since_id, :min_id))
   end
 
   def tag_params
