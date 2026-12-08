@@ -76,6 +76,25 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
     expect_stock_write(events, :status_reblog)
   end
 
+  it 'discards the boost and reports the stock predicted count' do
+    reblog = ReblogService.new.call(user.account, original)
+    events = probe_status_write { post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers }
+
+    expect(response).to have_http_status(200)
+    expect(Status.with_discarded.find(reblog.id)).to be_discarded
+    expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
+    expect(RemovalWorker).to have_enqueued_sidekiq_job(reblog.id)
+    expect_stock_write(events, :status_unreblog)
+  end
+
+  it 'reports stock when the target was never boosted' do
+    events = probe_status_write { post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers }
+
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
+    expect_stock_write(events, :status_unreblog)
+  end
+
   it 'does not enter the reblog action for a hidden target' do
     private_status = Fabricate(:status, account: original.account, visibility: :private)
     events = probe_status_write { post "/api/v1/statuses/#{private_status.id}/reblog", headers: write_headers }

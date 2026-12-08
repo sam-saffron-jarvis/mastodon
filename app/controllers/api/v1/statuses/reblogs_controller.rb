@@ -28,6 +28,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
 
     if @status
       authorize @status, :unreblog?
+      native_write(:status_unreblog) { nil }
       @reblog = @status.reblog
       count = [@reblog.reblogs_count - 1, 0].max
       @status.discard
@@ -36,6 +37,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
       @reblog = Status.find(params[:status_id])
       count = @reblog.reblogs_count
       authorize @reblog, :show?
+      native_write(:status_unreblog) { nil }
     end
 
     relationships = StatusRelationshipsPresenter.new([@status], current_account.id, reblogs_map: { @reblog.id => false }, attributes_map: { @reblog.id => { reblogs_count: count } })
