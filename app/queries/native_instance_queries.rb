@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
+# These declarations are also loaded by qsql without Active Support.
+# rubocop:disable-next Rails/SquishedSQLHeredocs
 module NativeInstanceQueries
   extend Qsql::Queries
 
-  Rules = many(<<~SQL.squish)
+  Rules = many(<<~SQL)
     SELECT to_jsonb(r) AS attributes, COALESCE(t.translations, '[]'::jsonb) AS translations
     FROM rules r
     LEFT JOIN LATERAL (
@@ -17,7 +19,7 @@ module NativeInstanceQueries
 
   # TermsOfService.current uses the first live terms or, failing that, the
   # first upcoming terms. The instance serializer needs only its presence.
-  TermsPresent = value(<<~SQL.squish)
+  TermsPresent = value(<<~SQL)
     SELECT EXISTS (
       SELECT 1 FROM terms_of_services
       WHERE published_at IS NOT NULL
@@ -25,15 +27,15 @@ module NativeInstanceQueries
     )
   SQL
 
-  Settings = many(<<~SQL.squish)
+  Settings = many(<<~SQL)
     SELECT var, value FROM settings WHERE var = ANY(:names::text[])
   SQL
 
-  Uploads = many(<<~SQL.squish)
+  Uploads = many(<<~SQL)
     SELECT u.var, to_jsonb(u) AS attributes FROM site_uploads u WHERE u.var = ANY(:names::text[])
   SQL
 
-  Contact = one(<<~SQL.squish)
+  Contact = one(<<~SQL)
     SELECT to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
                                                            'attribution_domains', a.attribution_domains::text) AS attributes,
            to_jsonb(s) AS stat_attributes
