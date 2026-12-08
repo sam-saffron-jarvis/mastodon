@@ -22,9 +22,7 @@ class Api::V1::TagsController < Api::BaseController
   end
 
   def follow
-    unless native_write(:tag_follow_create) { NativeTagFollowWrite.new(@tag, current_account).create }
-      TagFollow.create_with(rate_limit: true).find_or_create_by!(tag: @tag, account: current_account)
-    end
+    TagFollow.create_with(rate_limit: true).find_or_create_by!(tag: @tag, account: current_account)
     render json: @tag, serializer: REST::TagSerializer
   end
 
