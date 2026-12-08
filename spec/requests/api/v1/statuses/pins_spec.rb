@@ -59,6 +59,25 @@ RSpec.describe 'Pins' do
       end
     end
 
+    context 'when the status is already pinned', use_transactional_tests: false do
+      after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
+
+      before { Fabricate(:status_pin, status: status, account: user.account) }
+
+      it 'rejects the duplicate without distributing a second Add' do
+        ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+          events = capture_notifications('native.write_spike') do
+            expect { post "/api/v1/statuses/#{status.id}/pin", headers: headers.merge('X-Qsql-Write' => '1') }
+              .to_not enqueue_sidekiq_job(ActivityPub::RawDistributionWorker)
+          end
+          expect(events.map(&:payload)).to eq([{ endpoint: :status_pin, path: :stock, reason: :unsupported_shape }])
+        end
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq('error' => 'Duplicate record')
+      end
+    end
+
     context 'when the account is already at MAX status pins' do
       before { StatusPinValidator::PIN_LIMIT.times { Fabricate(:status_pin, account: user.account) } }
 
