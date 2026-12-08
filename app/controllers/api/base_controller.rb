@@ -105,22 +105,24 @@ class Api::BaseController < ApplicationController
     return super unless request.headers['X-Qsql-Native-Auth'] == '1'
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
-    # Keep session, mutation and alternate connection/Doorkeeper paths on
-    # stock. Rack::Attack still does its own lookup before the controller.
-    if !request.get? || request.get_header('HTTP_COOKIE').present? || replica_enabled? ||
-       ApplicationRecord.current_role != ActiveRecord::Base.current_role || !NativeApiAuth.supported_configuration?
-      return ActiveSupport::Notifications.instrument('native.api_auth', path: :fallback, reason: :unsupported_request) { super }
-    end
+    # Keep session and mutation paths on stock. Do not use Rack::Attack's
+    # earlier token snapshot for authorization (e.g. after cache invalidation).
+    return fallback_to_doorkeeper(:unsupported_request) { super } if !request.get? || request.get_header('HTTP_COOKIE').present? || replica_enabled? || !NativeApiAuth.supported_configuration?
 
     credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
-    unless NativeApiAuth.supported_token?(credential)
-      return ActiveSupport::Notifications.instrument('native.api_auth', path: :fallback, reason: :unsupported_credential) { super }
-    end
+    return fallback_to_doorkeeper(:unsupported_credential) { super } unless NativeApiAuth.supported_token?(credential)
+
+    load_application = controller_path == 'api/v1/apps/credentials'
+    return fallback_to_doorkeeper(:unsupported_connection) { super } unless NativeApiAuth.supported_connection?(load_application:)
 
     ActiveSupport::Notifications.instrument('native.api_auth', path: :native) do
-      @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application: controller_path == 'api/v1/apps/credentials')
+      @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:)
       @doorkeeper_token = @native_api_auth_lookup.token
     end
+  end
+
+  def fallback_to_doorkeeper(reason, &block)
+    ActiveSupport::Notifications.instrument('native.api_auth', path: :fallback, reason:, &block)
   end
 
   def respond_with_error(code)

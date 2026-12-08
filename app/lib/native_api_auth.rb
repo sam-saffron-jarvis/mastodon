@@ -64,7 +64,13 @@ module NativeApiAuth
       config.application_model == Doorkeeper::Application &&
       config.access_token_methods == TOKEN_METHODS &&
       config.token_secret_strategy == Doorkeeper::SecretStoring::Plain &&
-      !config.refresh_token_enabled? && !config.polymorphic_resource_owner?
+      !config.token_secret_fallback_strategy && !config.refresh_token_enabled? && !config.polymorphic_resource_owner?
+  end
+
+  def supported_connection?(load_application:)
+    pool = ApplicationRecord.connection_pool
+    Doorkeeper::AccessToken.connection_pool.equal?(pool) &&
+      (!load_application || Doorkeeper::Application.connection_pool.equal?(pool))
   end
 
   def supported_token?(token)

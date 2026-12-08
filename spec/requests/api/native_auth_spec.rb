@@ -9,13 +9,21 @@ RSpec.describe 'Native API authentication' do
   let(:application) { Fabricate(:application) }
   let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, application:, scopes: 'read:statuses') }
 
-  def request_with_auth(path, token, native: false, headers: {})
-    headers = { 'Accept' => 'application/json', 'Authorization' => "Bearer #{token.token}" }.merge(headers)
-    headers['X-Qsql-Native-Auth'] = '1' if native
+  def request_with_auth(path, token = nil, native: false, headers: {})
+    request_headers = { 'Accept' => 'application/json' }
+    request_headers['Authorization'] = "Bearer #{token.token}" if token
+    request_headers.merge!(headers)
+    request_headers['X-Qsql-Native-Auth'] = '1' if native
     events = []
     observer = ->(*args) { events << args.last.fetch(:path) }
-    ActiveSupport::Notifications.subscribed(observer, 'native.api_auth') { get path, headers: }
+    ActiveSupport::Notifications.subscribed(observer, 'native.api_auth') { get path, headers: request_headers }
     [response.status, response.body, response.headers.slice('Link', 'WWW-Authenticate', 'Cache-Control'), events]
+  end
+
+  def token_selects(&block)
+    capture_notifications(/\Asql\.(active_record|qsql)\z/, &block).filter_map do |event|
+      event.name if !event.payload[:cached] && event.payload.fetch(:sql).match?(/\bSELECT\b.*\bFROM "?oauth_access_tokens"?\s/m)
+    end
   end
 
   it 'preloads the bearer owner and its explicit 2FA role without changing authorization' do
@@ -49,6 +57,109 @@ RSpec.describe 'Native API authentication' do
     native = request_with_auth(path, token, native: true)
     expect(stock.first).to eq(401)
     expect(native).to eq(stock.first(3) + [[:fallback]])
+  end
+
+  it 'sends two token SELECTs on the native-auth path, not one' do
+    path = '/api/v1/timelines/home'
+    token.update!(last_used_at: Time.current)
+
+    # Warm statement preparation outside the count. An AR query-cache hit is
+    # not a trip to PostgreSQL; qsql does not use the AR query cache.
+    expect(request_with_auth(path, token, native: true).first).to eq(200)
+
+    Doorkeeper::AccessToken.cache do
+      expect(token_selects { request_with_auth(path, token) }).to eq(['sql.active_record'])
+    end
+    Doorkeeper::AccessToken.cache do
+      expect(token_selects { request_with_auth(path, token, native: true) }).to eq(%w(sql.active_record sql.qsql))
+    end
+  end
+
+  it 'leaves scope checks and unknown or revoked token errors to Doorkeeper' do
+    path = '/api/v1/timelines/home'
+    token.update!(scopes: 'write:statuses')
+    stock = request_with_auth(path, token)
+    expect(stock.first).to eq(403)
+    expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
+
+    token.update!(revoked_at: Time.current)
+    stock = request_with_auth(path, token)
+    expect(stock.first).to eq(401)
+    expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
+
+    headers = { 'Authorization' => 'Bearer a-nonexistent-token' }
+    stock = request_with_auth(path, headers:)
+    expect(stock.first).to eq(401)
+    expect(request_with_auth(path, native: true, headers:)).to eq(stock.first(3) + [[:native]])
+  end
+
+  it 'rejects a suspended account even when its bearer token is still valid' do
+    user.account.update!(suspended_at: Time.current)
+    path = '/api/v1/timelines/home'
+    stock = request_with_auth(path, token)
+    expect(stock.first).to eq(403)
+    expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
+  end
+
+  it 'sees revocation after Rack::Attack classified the token when the controller reads it again' do
+    path = '/api/v1/timelines/home'
+    discriminator = "throttle_per_token_api:#{token.id}"
+    allow(Rack::Attack.cache).to receive(:count).and_wrap_original do |count, key, period|
+      count.call(key, period).tap do
+        token.update_column(:revoked_at, Time.current) if key == discriminator
+      end
+    end
+
+    stock = request_with_auth(path, token)
+    expect(stock.first).to eq(401)
+    token.update_column(:revoked_at, nil)
+    expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
+  end
+
+  it 'uses the same token bucket and 429 response before the controller' do
+    path = '/api/v1/timelines/home'
+    travel_to(Time.zone.at(1_800_000_000)) do
+      Rack::Attack.cache.write("#{Time.now.to_i / 300}:throttle_per_token_api:#{token.id}", 300, 300)
+      rate_limit_headers = %w(X-RateLimit-Limit X-RateLimit-Remaining X-RateLimit-Reset)
+      stock = request_with_auth(path, token)
+      stock_headers = response.headers.values_at(*rate_limit_headers)
+      expect(stock.first).to eq(429)
+      expect(stock_headers).to eq(['300', '0', (Time.now.utc + 300).iso8601(6)])
+
+      expect(request_with_auth(path, token, native: true)).to eq(stock)
+      expect(response.headers.values_at(*rate_limit_headers)).to eq(stock_headers)
+    end
+  end
+
+  it 'does no token lookup for a public emoji request without credentials' do
+    path = '/api/v1/custom_emojis'
+    stock = request_with_auth(path)
+    expect(stock.first).to eq(200)
+    expect(token_selects { expect(request_with_auth(path, native: true)).to eq(stock.first(3) + [[:fallback]]) }).to be_empty
+  end
+
+  it 'keeps guest and cookie-only emoji requests on stock auth on restricted instances' do
+    path = '/api/v1/custom_emojis'
+    ClimateControl.modify DISALLOW_UNAUTHENTICATED_API_ACCESS: 'true' do
+      stock = request_with_auth(path)
+      expect(stock.first).to eq(401)
+      expect(token_selects { expect(request_with_auth(path, native: true)).to eq(stock.first(3) + [[:fallback]]) }).to be_empty
+
+      sign_in user
+      stock = request_with_auth(path)
+      expect(stock.first).to eq(200)
+      expect(token_selects { expect(request_with_auth(path, native: true)).to eq(stock.first(3) + [[:fallback]]) }).to be_empty
+      expect(request.get_header('HTTP_COOKIE')).to include('_session_id=')
+      expect(request.authorization).to be_nil
+    end
+  end
+
+  it 'uses stock Doorkeeper when a fallback secret strategy is configured' do
+    allow(Doorkeeper.configuration).to receive(:token_secret_fallback_strategy).and_return(Doorkeeper::SecretStoring::Plain)
+    path = '/api/v1/timelines/home'
+    stock = request_with_auth(path, token)
+    expect(stock.first).to eq(200)
+    expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:fallback]])
   end
 
   it 'tracks an expired token only after the strict daily cutoff, even though authorization fails' do
