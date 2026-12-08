@@ -75,6 +75,12 @@ class NativeGraphWrite
     true
   end
 
+  def unendorse(target)
+    deleted = query(Queries::DeletePin, **relationship(target))
+    invalidate_relationship(target) if deleted
+    true
+  end
+
   private
 
   def normalized_block_domain(domain)

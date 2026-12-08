@@ -42,4 +42,10 @@ module NativeGraphWriteQueries
     ON CONFLICT (account_id, target_account_id) DO NOTHING
     RETURNING id
   SQL
+
+  DeletePin = value <<~SQL
+    DELETE FROM account_pins
+    WHERE account_id = :account_id AND target_account_id = :target_account_id
+    RETURNING id
+  SQL
 end

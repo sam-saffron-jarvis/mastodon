@@ -23,8 +23,11 @@ class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseControl
   end
 
   def destroy
-    pin = AccountPin.find_by(account: current_account, target_account: @account)
-    pin&.destroy!
+    unendorsed = native_write(:account_unendorse) { NativeGraphWrite.new(current_account).unendorse(@account) }
+    unless unendorsed
+      pin = AccountPin.find_by(account: current_account, target_account: @account)
+      pin&.destroy!
+    end
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 
