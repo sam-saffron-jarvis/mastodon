@@ -41,7 +41,11 @@ class Api::V1::NotificationsController < Api::BaseController
   end
 
   def clear
-    current_account.notifications.delete_all
+    deleted = native_write(:notification_clear) do
+      # Stock uses delete_all here, deliberately without per-row destroy callbacks.
+      Qsql.with { |db| NativeNotificationClearQueries::DeleteAll.call(db, account_id: current_account.id) }
+    end
+    current_account.notifications.delete_all unless deleted
     render_empty
   end
 
