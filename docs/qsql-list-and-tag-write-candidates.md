@@ -23,10 +23,14 @@ tag follows stay stock. Common guard rejections such as read-only connections an
 outer transactions also stay stock. Never repeat an ambiguous or failed native write
 through Rails after a mutation or external effect might have occurred.
 
-qsql provides bounded typed SQL, not Rails model lifecycle or exception semantics.
+The pinned qsql Rails bridge only translates `PG::ReadOnlySqlTransaction`; it
+does not provide Active Record's full constraint-error mapping or model lifecycle.
 The experiments retain Rails model validation and explicitly call the same Rails
 worker, feed and rate-limit APIs at the stock effect boundaries. Rails transactions
 own rollback and commit, including rate-limit rollback compensation; qsql uses the
-same PostgreSQL session. Neither qsql nor Rails can atomically commit PostgreSQL
-and Redis/Sidekiq effects. Compare complete effects, not just response JSON or SQL
-round trips, before considering any wider scope.
+same PostgreSQL session. Expected uniqueness conflicts return no row before any
+application effects and may take the stock path. Unexpected errors (including a
+concurrent foreign key violation or a dropped connection) propagate without replay.
+Neither qsql nor Rails can atomically commit PostgreSQL and Redis/Sidekiq effects.
+Compare complete effects, not just response JSON or SQL round trips, before
+considering any wider scope.
