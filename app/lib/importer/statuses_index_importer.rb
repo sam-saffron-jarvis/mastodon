@@ -6,7 +6,7 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     # and calculating the searchable_by for each of them (majority of which
     # would be empty), we approach the index from the other end
 
-    import_scope(local_statuses_scope)
+    import_local_statuses
     import_scope(local_mentions_scope)
     FavouriteRepository.each_local_batch(limit: @batch_size) { |rows| index_batch(rows) }
     PollVoteRepository.each_local_voted_status_batch(limit: @batch_size) { |rows| index_batch(rows) }
@@ -59,7 +59,25 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     Mention.where(account: Account.local, silent: false).select(:id, :status_id)
   end
 
-  def local_statuses_scope
-    Status.local.select('"statuses"."id", COALESCE("statuses"."reblog_of_id", "statuses"."id") AS status_id')
+  def import_local_statuses
+    query = PrivateStatusSearchQueries::LocalCandidateRows
+    # Active Record coerces LIMIT, but compares the page size to the original value.
+    limit = @batch_size.to_i
+    after_id = nil
+    loop do
+      rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        if after_id.nil?
+          query.call(db, local: true, limit: limit)
+        else
+          query.variant(:after).call(db, local: true, after_id: after_id, limit: limit)
+        end
+      end
+      break if rows.empty?
+
+      # Advance by the source row, not the original status ID of a boost.
+      after_id = rows.last.id
+      index_batch(rows)
+      break unless rows.size == @batch_size
+    end
   end
 end
