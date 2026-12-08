@@ -24,14 +24,14 @@ class ActivityPub::FetchFeaturedTagsCollectionService < BaseService
     tags             = names.index_by { |name| HashtagNormalizer.new.normalize(name) }
     normalized_names = tags.keys
 
-    FeaturedTag.includes(:tag).references(:tag).where(account: @account).where.not(tag: { name: normalized_names }).delete_all
+    FeaturedTags.destroy_excluding_tag_names(@account, normalized_names)
 
-    FeaturedTag.includes(:tag).references(:tag).where(account: @account, tag: { name: normalized_names }).find_each do |featured_tag|
-      featured_tag.update(name: tags.delete(featured_tag.tag.name))
+    FeaturedTags.for_tag_names(@account, normalized_names).each do |featured_tag|
+      FeaturedTags.update_name!(featured_tag, tags.delete(featured_tag.tag.name))
     end
 
     tags.each_value do |name|
-      FeaturedTag.create!(account: @account, name: name)
+      FeaturedTags.create!(@account, name)
     end
   end
 

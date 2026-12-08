@@ -9,7 +9,7 @@ class Api::V1::Accounts::FeaturedTagsController < Api::V1::Accounts::BaseControl
     return if native_web_client_metadata_read(:account_featured_tags, %w(account_id)) { render_native_featured_tags }
 
     set_account
-    render json: (@account.unavailable? ? [] : @account.featured_tags), each_serializer: REST::FeaturedTagSerializer
+    render json: (@account.unavailable? ? [] : FeaturedTags.for_account(@account)), each_serializer: REST::FeaturedTagSerializer
   end
 
   private

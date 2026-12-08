@@ -21,7 +21,6 @@ module Account::Associations
         has_many :featured_in_collections, through: :collection_items, class_name: 'Collection', source: :collection
         has_many :conversations, class_name: 'AccountConversation'
         has_many :favourites
-        has_many :featured_tags, -> { includes(:tag) }
         has_many :instance_moderation_notes
         has_many :media_attachments
         has_many :mentions
@@ -75,5 +74,13 @@ module Account::Associations
 
     # Bloom filter for reach (servers knowing about that actor)
     has_one :reach_filter, class_name: 'AccountReachFilter', inverse_of: :account, dependent: :destroy
+  end
+
+  # Hashtags pinned to the profile, from the FeaturedTags repository. The
+  # association used to `includes(:tag)` and be destroyed with the account;
+  # featured_tags has ON DELETE CASCADE instead, and the repository always
+  # carries the tag.
+  def featured_tags
+    FeaturedTags.for_account(self)
   end
 end

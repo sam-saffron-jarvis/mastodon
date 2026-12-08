@@ -117,8 +117,8 @@ class RemoveStatusService < BaseService
   end
 
   def remove_from_hashtags
-    @account.featured_tags.where(tag_id: @status.tags.map(&:id)).find_each do |featured_tag|
-      featured_tag.decrement(@status)
+    FeaturedTags.for_tag_ids(@account, @status.tags.map(&:id)).each do |featured_tag|
+      FeaturedTags.decrement(featured_tag, @status)
     end
 
     return unless @status.public_visibility?

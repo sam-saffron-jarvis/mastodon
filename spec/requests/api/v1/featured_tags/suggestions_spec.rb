@@ -29,8 +29,8 @@ RSpec.describe 'Featured Tags Suggestions API' do
       status2.tags << used_featured_tag
 
       # Feature the relevant tags
-      Fabricate :featured_tag, account: account, name: unused_featured_tag.name
-      Fabricate :featured_tag, account: account, name: used_featured_tag.name
+      create_featured_tag(account: account, name: unused_featured_tag.name)
+      create_featured_tag(account: account, name: used_featured_tag.name)
     end
 
     it 'returns http success and recently used but not featured tags' do

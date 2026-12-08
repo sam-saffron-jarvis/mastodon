@@ -32,7 +32,7 @@ class REST::TagSerializer < ActiveModel::Serializer
     if instance_options && instance_options[:relationships]
       instance_options[:relationships].featuring_map[object.id] || false
     else
-      FeaturedTag.exists?(tag_id: object.id, account_id: current_user.account_id)
+      FeaturedTags.exists?(tag_id: object.id, account_id: current_user.account_id)
     end
   end
 

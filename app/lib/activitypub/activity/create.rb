@@ -184,9 +184,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     # Update featured tags
     return if @tags.empty? || !status.distributable?
 
-    @account.featured_tags.where(tag_id: @tags.pluck(:id)).find_each do |featured_tag|
-      featured_tag.increment(status.created_at)
-    end
+    FeaturedTags.increment_for(@account, @tags.pluck(:id), status.created_at)
   end
 
   def attach_tagged_objects(status)

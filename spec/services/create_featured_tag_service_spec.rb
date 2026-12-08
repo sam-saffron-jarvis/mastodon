@@ -11,7 +11,7 @@ RSpec.describe CreateFeaturedTagService do
 
       it 'creates a new featured tag and distributes' do
         expect { subject.call(account, tag) }
-          .to change(FeaturedTag, :count).by(1)
+          .to change { FeaturedTags.count(account) }.by(1)
         expect(ActivityPub::AccountRawDistributionWorker)
           .to have_enqueued_sidekiq_job(anything, account.id)
       end

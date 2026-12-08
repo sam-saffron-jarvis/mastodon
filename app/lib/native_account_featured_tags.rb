@@ -21,13 +21,11 @@ module NativeAccountFeaturedTags
 
     tags_by_id = tags.value.index_by(&:id)
     featured.value.map do |record|
-      featured_tag = FeaturedTag.instantiate(record.attributes)
-      tag = tags_by_id[featured_tag.tag_id]
+      attributes = record.attributes
+      tag = tags_by_id[attributes['tag_id'].to_i]
       return :missing_tag unless tag
 
-      featured_tag.association(:account).target = account
-      featured_tag.association(:tag).target = Tag.instantiate(tag.attributes)
-      featured_tag
+      FeaturedTag.new(attributes, account:, tag: Tag.instantiate(tag.attributes))
     end
   end
 end

@@ -819,14 +819,14 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         before do
-          sender.featured_tags.create!(name: 'test')
+          FeaturedTags.create!(sender, 'test')
         end
 
         it 'creates status and updates featured tag' do
           expect { subject.perform }
             .to change(sender.statuses, :count).by(1)
-            .and change { sender.featured_tags.first.reload.statuses_count }.by(1)
-            .and change { sender.featured_tags.first.reload.last_status_at }.from(nil).to(be_present)
+            .and change { FeaturedTags.for_account(sender).first.statuses_count }.by(1)
+            .and change { FeaturedTags.for_account(sender).first.last_status_at }.from(nil).to(be_present)
 
           status = sender.statuses.first
 

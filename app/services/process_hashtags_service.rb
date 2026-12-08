@@ -23,17 +23,13 @@ class ProcessHashtagsService < BaseService
 
     added_tags = @current_tags - @previous_tags
 
-    unless added_tags.empty?
-      @account.featured_tags.where(tag_id: added_tags.map(&:id)).find_each do |featured_tag|
-        featured_tag.increment(@status.created_at)
-      end
-    end
+    FeaturedTags.increment_for(@account, added_tags.map(&:id), @status.created_at) unless added_tags.empty?
 
     removed_tags = @previous_tags - @current_tags
 
     unless removed_tags.empty?
-      @account.featured_tags.where(tag_id: removed_tags.map(&:id)).find_each do |featured_tag|
-        featured_tag.decrement(@status)
+      FeaturedTags.for_tag_ids(@account, removed_tags.map(&:id)).each do |featured_tag|
+        FeaturedTags.decrement(featured_tag, @status)
       end
     end
   end

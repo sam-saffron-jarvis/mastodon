@@ -31,7 +31,7 @@ RSpec.describe 'Native tag show' do
     travel_to(Time.utc(2026, 10, 14, 12)) do
       other = Fabricate(:account)
       Fabricate(:tag_follow, tag:, account: user.account)
-      Fabricate(:featured_tag, tag:, account: other)
+      create_featured_tag(tag:, account: other)
       tag.history.add(user.account_id, Time.now.utc)
       tag.history.add(other.id, Time.now.utc)
 
@@ -44,7 +44,7 @@ RSpec.describe 'Native tag show' do
       expect(anonymous).to eq(result.except('following', 'featuring'))
       expect(response.headers['Cache-Control']).to include('public', 'max-age=15')
 
-      Fabricate(:featured_tag, tag:, account: user.account)
+      create_featured_tag(tag:, account: user.account)
       expect(expect_parity(url: '/api/v1/tags/CATURDAY')).to eq(result.merge('featuring' => true))
     end
   end

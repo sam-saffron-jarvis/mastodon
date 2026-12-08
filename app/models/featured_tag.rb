@@ -14,72 +14,83 @@
 #  tag_id         :bigint(8)        not null
 #
 
-class FeaturedTag < ApplicationRecord
-  belongs_to :account, inverse_of: :featured_tags
-  belongs_to :tag, inverse_of: :featured_tags, optional: true # Set after validation
-
-  validates :name, presence: true, on: :create, if: -> { tag_id.nil? }
-  validates :name, format: { with: Tag::HASHTAG_NAME_RE }, on: :create, allow_blank: true
-  validates :tag_id, uniqueness: { scope: :account_id }
-
-  validate :validate_featured_tags_limit, on: :create
-
-  normalizes :name, with: ->(name) { name.strip.delete_prefix('#') }
-
-  scope :by_name, ->(name) { joins(:tag).where(tag: { name: }) }
-
-  before_validation :set_tag
-
-  before_create :reset_data
+# A hashtag pinned to a profile.
+#
+# This is a value record, not an ActiveRecord model: FeaturedTags owns every
+# statement against featured_tags. The shape is what the serializers and
+# ActivityPub payloads expect: id/name/display_name, account, tag,
+# statuses_count, last_status_at and sign?.
+class FeaturedTag
+  extend ActiveModel::Naming
+  include ActiveModel::Conversion
 
   LIMIT = 10
+
+  attr_reader :id, :account_id, :tag_id, :name, :statuses_count, :last_status_at,
+              :created_at, :updated_at, :account, :tag
+
+  def initialize(attributes = nil, account: nil, tag: nil, **kwargs)
+    attributes = (attributes || {}).to_h.merge(kwargs).symbolize_keys
+
+    @id = attributes[:id]&.to_i
+    @account_id = attributes[:account_id]&.to_i
+    @tag_id = attributes[:tag_id]&.to_i
+    @name = attributes[:name]
+    @statuses_count = attributes[:statuses_count].to_i
+    @last_status_at = cast_time(attributes[:last_status_at])
+    @created_at = cast_time(attributes[:created_at])
+    @updated_at = cast_time(attributes[:updated_at])
+    @account = account
+    @tag = tag
+  end
+
+  def display_name
+    name || tag.display_name
+  end
 
   def sign?
     true
   end
 
-  def display_name
-    attributes['name'] || tag.display_name
+  def with_associations(account: nil, tag: nil)
+    self.class.new(attributes, account: account || self.account, tag: tag || self.tag)
   end
 
-  def increment(timestamp)
-    update(statuses_count: statuses_count + 1, last_status_at: timestamp)
+  def attributes
+    {
+      'id' => id,
+      'account_id' => account_id,
+      'tag_id' => tag_id,
+      'name' => name,
+      'statuses_count' => statuses_count,
+      'last_status_at' => last_status_at,
+      'created_at' => created_at,
+      'updated_at' => updated_at,
+    }
   end
 
-  def decrement(deleted_status)
-    if statuses_count <= 1
-      update(statuses_count: 0, last_status_at: nil)
-    elsif last_status_at.present? && last_status_at > deleted_status.created_at
-      update(statuses_count: statuses_count - 1)
-    else
-      # Fetching the latest status creation time can be expensive, so only perform it
-      # if we know we are deleting the latest status using this tag
-      update(statuses_count: statuses_count - 1, last_status_at: visible_tagged_account_statuses.where(id: ...deleted_status.id).pick(:created_at))
-    end
+  def [](attribute)
+    attributes[attribute.to_s]
+  end
+
+  def ==(other)
+    other.instance_of?(self.class) && other.id == id && !id.nil?
+  end
+  alias eql? ==
+
+  def hash
+    [self.class, id].hash
+  end
+
+  def inspect
+    "#<FeaturedTag id: #{id.inspect}, account_id: #{account_id.inspect}, tag_id: #{tag_id.inspect}, name: #{name.inspect}, statuses_count: #{statuses_count}>"
   end
 
   private
 
-  def set_tag
-    if tag.nil?
-      self.tag = Tag.find_or_create_by_names(name)&.first
-    elsif tag&.new_record?
-      tag.save
-    end
-  end
+  def cast_time(value)
+    return if value.nil? || value.is_a?(Time)
 
-  def reset_data
-    self.statuses_count = visible_tagged_account_statuses.count
-    self.last_status_at = visible_tagged_account_statuses.pick(:created_at)
-  end
-
-  def validate_featured_tags_limit
-    return unless account.local?
-
-    errors.add(:base, I18n.t('featured_tags.errors.limit')) if account.featured_tags.count >= LIMIT
-  end
-
-  def visible_tagged_account_statuses
-    account.statuses.distributable_visibility.tagged_with(tag)
+    Time.zone.parse(value.to_s)
   end
 end

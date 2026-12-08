@@ -16,8 +16,8 @@ RSpec.describe 'Native followed tags' do
 
   before do
     Fabricate(:tag_follow, account: other)
-    Fabricate(:featured_tag, account: user.account, tag: follows.second.tag, name: nil)
-    Fabricate(:featured_tag, account: other, tag: unlistable, name: nil)
+    create_featured_tag(account: user.account, tag: follows.second.tag)
+    create_featured_tag(account: other, tag: unlistable)
   end
 
   def read_tags(path, request_headers)

@@ -29,8 +29,9 @@ class Tag < ApplicationRecord
   # rubocop:enable Rails/HasAndBelongsToMany
 
   has_many :passive_relationships, class_name: 'TagFollow', inverse_of: :tag, dependent: :destroy
-  has_many :featured_tags, dependent: :destroy, inverse_of: :tag
   has_many :followers, through: :passive_relationships, source: :account
+  # featured_tags is retired from ActiveRecord; its rows are removed with the
+  # tag by the ON DELETE CASCADE foreign key instead of a dependent association.
 
   has_one :trend, class_name: 'TagTrend', inverse_of: :tag, dependent: :destroy
 
@@ -60,7 +61,13 @@ class Tag < ApplicationRecord
   scope :trendable, -> { Setting.trendable_by_default ? where(trendable: [true, nil]) : where(trendable: true) }
   scope :not_trendable, -> { where(trendable: false) }
   scope :suggestions_for_account, ->(account) { recently_used(account).having('count(statuses.id) > 1').not_featured_by(account) }
-  scope :not_featured_by, ->(account) { where.not(id: account.featured_tags.select(:tag_id)) }
+  # FeaturedTag is a value record without an ActiveRecord relation, so ask the
+  # repository for the ids. An empty list must not become `where.not(id: [])`,
+  # which would exclude every tag.
+  scope :not_featured_by, lambda { |account|
+    tag_ids = FeaturedTags.tag_ids_for(account)
+    tag_ids.empty? ? all : where.not(id: tag_ids)
+  }
   scope :recently_used, lambda { |account|
                           joins(:statuses)
                             .where(statuses: { id: account.statuses.select(:id).where(id: (Mastodon::Snowflake.id_at(RECENT_STATUS_MAX_AGE.ago)..)).limit(RECENT_STATUS_LIMIT) })

@@ -286,6 +286,9 @@ class DeleteAccountService < BaseService
   end
 
   def purge_association(association_name)
+    # featured_tags is a value record with a repository, not an association.
+    return FeaturedTags.destroy_for_account(@account) if association_name == 'featured_tags'
+
     association = @account.public_send(association_name)
 
     if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)

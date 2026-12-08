@@ -18,7 +18,7 @@ RSpec.describe RemoveFeaturedTagWorker do
       before { stub_service }
 
       let(:account) { Fabricate :account }
-      let(:featured_tag) { Fabricate :featured_tag }
+      let(:featured_tag) { create_featured_tag }
 
       it 'calls the service for processing' do
         worker.perform(account.id, featured_tag.id)
