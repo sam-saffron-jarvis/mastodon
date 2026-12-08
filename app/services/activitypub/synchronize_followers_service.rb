@@ -49,7 +49,8 @@ class ActivityPub::SynchronizeFollowersService < BaseService
 
       if expected_follower.requested?(@account)
         # For some reason the follow request went through but we missed it
-        expected_follower.follow_requests.find_by(target_account: @account)&.authorize!
+        request = FollowRequests.find_pair(expected_follower.id, @account.id)
+        FollowRequests.authorize!(request) if request
       else
         # Since we were not aware of the follow from our side, we do not have an
         # ID for it that we can include in the Undo activity. For this reason,

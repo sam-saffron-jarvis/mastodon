@@ -38,6 +38,8 @@ class FixAccountsUniqueIndex < ActiveRecord::Migration[5.2]
     belongs_to :account
   end
 
+  class FollowRequest < ApplicationRecord; end
+
   disable_ddl_transaction!
 
   def up

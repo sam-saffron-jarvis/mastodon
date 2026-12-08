@@ -47,7 +47,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
         it 'creates a follow request' do
           expect(sender.requested?(recipient)).to be true
-          expect(sender.follow_requests.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(FollowRequests.find_pair(sender.id, recipient.id).uri).to eq 'foo'
         end
       end
 
@@ -79,7 +79,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
         it 'creates a follow request' do
           expect(sender.requested?(recipient)).to be true
-          expect(sender.follow_requests.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(FollowRequests.find_pair(sender.id, recipient.id).uri).to eq 'foo'
         end
       end
     end
@@ -168,7 +168,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
     context 'when a follow request already exists' do
       before do
-        sender.follow_requests.create!(target_account: recipient, uri: 'bar')
+        sender.request_follow!(recipient, uri: 'bar')
       end
 
       context 'when silenced account following an unlocked account' do
@@ -183,7 +183,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
         it 'correctly sets the new URI' do
           expect(sender.requested?(recipient)).to be true
-          expect(sender.follow_requests.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(FollowRequests.find_pair(sender.id, recipient.id).uri).to eq 'foo'
         end
       end
 
@@ -199,7 +199,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
         it 'correctly sets the new URI' do
           expect(sender.requested?(recipient)).to be true
-          expect(sender.follow_requests.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(FollowRequests.find_pair(sender.id, recipient.id).uri).to eq 'foo'
         end
       end
     end

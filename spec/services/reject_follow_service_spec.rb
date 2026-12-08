@@ -10,7 +10,7 @@ RSpec.describe RejectFollowService do
   describe 'local' do
     let(:bob) { Fabricate(:account) }
 
-    before { FollowRequest.create(account: bob, target_account: sender) }
+    before { bob.request_follow!(sender) }
 
     it 'removes follow request and does not create relation' do
       subject.call(bob, sender)
@@ -26,7 +26,7 @@ RSpec.describe RejectFollowService do
     let(:bob) { Fabricate(:account, username: 'bob', domain: 'example.com', protocol: :activitypub, inbox_url: 'http://example.com/inbox') }
 
     before do
-      FollowRequest.create(account: bob, target_account: sender)
+      bob.request_follow!(sender)
       stub_request(:post, bob.inbox_url).to_return(status: 200)
     end
 

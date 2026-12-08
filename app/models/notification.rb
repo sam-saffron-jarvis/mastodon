@@ -126,7 +126,6 @@ class Notification < ApplicationRecord
     belongs_to :mention, inverse_of: :notification
     belongs_to :status, inverse_of: :notification
     belongs_to :follow, inverse_of: :notification
-    belongs_to :follow_request, inverse_of: :notification
     belongs_to :poll, inverse_of: false
     belongs_to :report, inverse_of: false
     belongs_to :account_relationship_severance_event, inverse_of: false
@@ -145,15 +144,29 @@ class Notification < ApplicationRecord
     @type ||= (super || LEGACY_TYPE_CLASS_MAP[activity_type]).to_sym
   end
 
+  # Keep the persisted polymorphic discriminator for resident notifications
+  # without resolving it to a retired AR class.
   def activity
-    activity_type == FavouriteEntry::ACTIVITY_TYPE ? favourite : super
+    return favourite if activity_type == FavouriteEntry::ACTIVITY_TYPE
+    return super unless activity_type == FollowRequests::ACTIVITY_TYPE
+    return @pending_follow_activity if @pending_follow_activity && @pending_follow_activity.id == activity_id
+
+    FollowRequests.find(activity_id)
   end
 
   def activity=(record)
+    @pending_follow_activity = nil
+
     if record.is_a?(FavouriteEntry)
       self.activity_type = FavouriteEntry::ACTIVITY_TYPE
       self.activity_id = record.id
       self.favourite = record
+    elsif record.is_a?(FollowRequests::Request)
+      association(:activity).reset
+      @pending_follow_activity = record
+      self.activity_type = FollowRequests::ACTIVITY_TYPE
+      self.activity_id = record.id
+      self.from_account_id = record.account_id
     else
       super
     end
@@ -169,6 +182,11 @@ class Notification < ApplicationRecord
     @favourite_attributes = @attributes
     @favourite_id = activity_id
     @favourite = entry
+  end
+
+  def reload(...)
+    @pending_follow_activity = nil
+    super
   end
 
   def target_status
@@ -272,7 +290,9 @@ class Notification < ApplicationRecord
     case activity_type
     when 'Status'
       self.from_account_id = type == :quoted_update ? activity&.quote&.quoted_account_id : activity&.account_id
-    when 'Follow', 'Favourite', 'FollowRequest', 'Poll', 'Report', 'Quote', 'Collection'
+    when FollowRequests::ACTIVITY_TYPE
+      self.from_account_id ||= activity&.account_id
+    when 'Follow', 'Favourite', 'Poll', 'Report', 'Quote', 'Collection'
       self.from_account_id = activity&.account_id
     when 'CollectionItem'
       self.from_account_id = activity&.collection&.account_id

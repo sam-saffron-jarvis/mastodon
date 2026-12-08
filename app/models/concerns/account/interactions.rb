@@ -5,7 +5,7 @@ module Account::Interactions
 
   included do
     # Follow relations
-    has_many :follow_requests, dependent: :destroy
+    before_destroy -> { FollowRequests.destroy_outgoing!(id) }
 
     with_options class_name: 'Follow', dependent: :destroy do
       has_many :active_relationships,  foreign_key: 'account_id', inverse_of: :account
@@ -52,17 +52,8 @@ module Account::Interactions
     rel
   end
 
-  def request_follow!(other_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false)
-    rel = follow_requests.create_with(show_reblogs: reblogs.nil? || reblogs, notify: notify.nil? ? false : notify, uri: uri, languages: languages, rate_limit: rate_limit, bypass_follow_limit: bypass_limit)
-      .find_or_create_by!(target_account: other_account)
-
-    rel.show_reblogs = reblogs   unless reblogs.nil?
-    rel.notify       = notify    unless notify.nil?
-    rel.languages    = languages unless languages.nil?
-
-    rel.save! if rel.changed?
-
-    rel
+  def request_follow!(other_account, **)
+    FollowRequests.request!(self, other_account, **)
   end
 
   def block!(other_account, uri: nil)
@@ -185,7 +176,7 @@ module Account::Interactions
   end
 
   def requested?(other_account)
-    follow_requests.exists?(target_account: other_account)
+    FollowRequests.requested?(id, other_account.is_a?(Account) ? other_account.id : other_account)
   end
 
   def favourited?(status)

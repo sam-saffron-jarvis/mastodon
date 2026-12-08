@@ -1350,8 +1350,8 @@ RSpec.describe Mastodon::CLI::Accounts do
       Fabricate :block, target_account: account_targeted_block
       Fabricate :mute, target_account: account_targeted_mute
       Fabricate :report, target_account: account_targeted_report
-      Fabricate :follow_request, account: account_with_follow_request
-      Fabricate :follow_request, target_account: account_targeted_follow_request
+      fabricate_follow_request account: account_with_follow_request
+      fabricate_follow_request target_account: account_targeted_follow_request
       stub_parallelize_with_progress!
     end
 

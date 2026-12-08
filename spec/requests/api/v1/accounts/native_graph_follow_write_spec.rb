@@ -49,11 +49,11 @@ RSpec.describe 'Graph follow write stock dispatch', use_transactional_tests: fal
     it 'creates and edits a follow request without merging feeds or incrementing counters', :aggregate_failures do
       expect(request_follow).to include(path: :stock)
       expect(response.parsed_body).to include(following: false, requested: true)
-      follow_request = actor.follow_requests.find_by!(target_account: target)
+      follow_request = FollowRequests.find_pair!(actor, target)
 
       expect(request_follow(params: { reblogs: false })).to include(path: :stock)
       expect(response.parsed_body).to include(following: false, requested: true, showing_reblogs: false)
-      expect(actor.follow_requests.sole).to eq(follow_request)
+      expect(FollowRequests.find_pair!(actor, target).id).to eq(follow_request.id)
       expect(actor.reload.following_count).to eq(0)
       expect(LocalNotificationWorker).to have_received(:perform_async).with(target.id, follow_request.id, 'FollowRequest', 'follow_request').once
       expect(MergeWorker).to_not have_received(:perform_async)
@@ -66,7 +66,7 @@ RSpec.describe 'Graph follow write stock dispatch', use_transactional_tests: fal
     it 'keeps the pending request and only prepares the stock ActivityPub delivery', :aggregate_failures do
       expect(request_follow).to include(path: :stock)
       expect(response.parsed_body).to include(following: true, requested: false) # Stock response for an open remote target.
-      expect(actor.follow_requests.sole.target_account_id).to eq(target.id)
+      expect(FollowRequests.find_pair!(actor, target).target_account_id).to eq(target.id)
       expect(ActivityPub::DeliveryWorker).to have_received(:perform_async).with(match_json_values(type: 'Follow'), actor.id, target.inbox_url, { 'bypass_availability' => true }).once
       expect(LocalNotificationWorker).to_not have_received(:perform_async)
     end
@@ -105,7 +105,7 @@ RSpec.describe 'Graph follow write stock dispatch', use_transactional_tests: fal
     expect(response).to have_http_status(403)
     expect(response.parsed_body).to eq(stock_body)
     expect(actor.active_relationships).to be_empty
-    expect(actor.follow_requests).to be_empty
+    expect(actor).to_not be_requested(target)
     expect(LocalNotificationWorker).to_not have_received(:perform_async)
     expect(ActivityPub::DeliveryWorker).to_not have_received(:perform_async)
   end

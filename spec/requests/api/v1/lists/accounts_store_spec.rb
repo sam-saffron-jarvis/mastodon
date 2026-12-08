@@ -78,7 +78,7 @@ RSpec.describe 'Lists native member reads' do
   describe 'GET /api/v1/accounts/:id/lists' do
     it 'returns owned lists containing the target account, including pending follows', :aggregate_failures do
       pending_member = Fabricate(:account)
-      Fabricate(:follow_request, account: user.account, target_account: pending_member)
+      fabricate_follow_request(account: user.account, target_account: pending_member)
       list.accounts << pending_member
       Lists::List.create!(user.account, title: 'without target')
 

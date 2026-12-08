@@ -2,28 +2,24 @@
 
 module NativeFollowRequests
   Page = Data.define(:accounts, :request_ids)
+  CURSOR_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
   module_function
 
   def load(viewer_id, limit:, max_id:, since_id:)
     binds = { viewer_id:, limit: }
     parts = []
-    if max_id
+    if max_id.present?
       parts << :before
-      binds[:max_id] = max_id
+      binds[:max_id] = CURSOR_TYPE.serialize(max_id)
     end
-    if since_id
+    if since_id.present?
       parts << :after
-      binds[:since_id] = since_id
+      binds[:since_id] = CURSOR_TYPE.serialize(since_id)
     end
 
     rows = Qsql.with { |db| NativeFollowRequestQueries::Page.variant(*parts).call(db, **binds) }
-    request_ids = rows.map(&:id)
-    # Users have no unique index on account_id. Leave the stock eager loader
-    # in charge of choosing a user if that association has multiple rows.
-    return unless request_ids.uniq.size == request_ids.size
-
-    Page.new(accounts: rows.map { |row| build_account(row) }, request_ids:)
+    Page.new(accounts: rows.map { |row| build_account(row) }, request_ids: rows.map(&:id))
   end
 
   def build_account(row)

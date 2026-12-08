@@ -536,7 +536,7 @@ RSpec.describe ActivityPub::TagManager do
 
       before do
         bob.follow!(author)
-        FollowRequest.create!(account: foo, target_account: author)
+        FollowRequests.create!(account: foo, target_account: author)
         status.mentions.create(account: alice)
         status.mentions.create(account: bob)
         status.mentions.create(account: foo)
@@ -595,7 +595,7 @@ RSpec.describe ActivityPub::TagManager do
 
       before do
         bob.follow!(author)
-        FollowRequest.create!(account: foo, target_account: author)
+        FollowRequests.create!(account: foo, target_account: author)
         status.mentions.create(account: alice)
         status.mentions.create(account: bob)
         status.mentions.create(account: foo)

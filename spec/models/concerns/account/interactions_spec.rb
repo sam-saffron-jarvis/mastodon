@@ -599,7 +599,7 @@ RSpec.describe Account::Interactions do
 
     context 'with requested by target_account' do
       it 'returns true' do
-        Fabricate(:follow_request, account: account, target_account: target_account)
+        fabricate_follow_request(account: account, target_account: target_account)
         expect(subject).to be true
       end
     end
@@ -827,7 +827,7 @@ RSpec.describe Account::Interactions do
     before do
       inactive_follower_user.account.follow!(account)
       follower_user.account.follow!(account)
-      follow_request_user.account.follow_requests.create!(target_account: account)
+      follow_request_user.account.request_follow!(account)
 
       inactive_follower_list.accounts << account
       follower_list.accounts << account

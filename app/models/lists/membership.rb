@@ -146,7 +146,7 @@ module Lists
     end
 
     def follow_request
-      @follow_request ||= FollowRequest.find_by(id: follow_request_id) if follow_request_id
+      @follow_request ||= FollowRequests.find(follow_request_id) if follow_request_id
     end
 
     def follow=(value)
@@ -206,7 +206,7 @@ module Lists
 
     def set_follow
       self.follow = Follow.find_by(account_id: list.account_id, target_account_id: account.id)
-      self.follow_request = FollowRequest.find_by(account_id: list.account_id, target_account_id: account.id) if follow.nil?
+      self.follow_request = FollowRequests.find_pair(list.account_id, account.id) if follow.nil?
     end
   end
 end

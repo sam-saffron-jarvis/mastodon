@@ -27,7 +27,7 @@ RSpec.describe ActivityPub::Activity::Accept do
 
       context 'with a regular Follow' do
         before do
-          Fabricate(:follow_request, account: recipient, target_account: sender)
+          fabricate_follow_request(account: recipient, target_account: sender)
         end
 
         it 'creates a follow relationship, removes the follow request, and queues a refresh' do

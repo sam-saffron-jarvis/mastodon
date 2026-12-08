@@ -109,7 +109,7 @@ RSpec.describe 'Accounts' do
 
     context 'when the added account has been sent a follow request' do
       before do
-        user.account.follow_requests.create!(target_account: bob)
+        user.account.request_follow!(bob)
       end
 
       it 'adds account to the list', :aggregate_failures do

@@ -35,7 +35,7 @@ RSpec.describe BulkImportService do
 
         stub_resolve_account_and_drain_workers
 
-        expect(FollowRequest.includes(:target_account).where(account: account).map { |follow_request| follow_request.target_account.acct })
+        expect(Account.joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id').where(follow_requests: { account_id: account.id }).map(&:acct))
           .to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
       end
     end
@@ -72,7 +72,7 @@ RSpec.describe BulkImportService do
 
         stub_resolve_account_and_drain_workers
 
-        expect(FollowRequest.includes(:target_account).where(account: account).map { |follow_request| follow_request.target_account.acct })
+        expect(Account.joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id').where(follow_requests: { account_id: account.id }).map(&:acct))
           .to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
       end
     end

@@ -27,7 +27,7 @@ RSpec.describe AccountSuggestions::Source do
         Fabricate :account_domain_block, account: account, domain: account_domain_blocked_account.domain
         Fabricate :block, account: account, target_account: blocked_account
         Fabricate :follow_recommendation_mute, account: account, target_account: follow_recommendation_muted_account
-        Fabricate :follow_request, account: account, target_account: follow_requested_account
+        fabricate_follow_request account: account, target_account: follow_requested_account
         Fabricate :follow, account: account, target_account: following_account
       end
 

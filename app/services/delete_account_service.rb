@@ -44,7 +44,6 @@ class DeleteAccountService < BaseService
     conversations
     domain_blocks
     featured_tags
-    follow_requests
     list_accounts
     migrations
     mute_relationships
@@ -224,6 +223,8 @@ class DeleteAccountService < BaseService
       case association_name
       when 'custom_filters'
         FilterRepository.new(@account).purge!
+      when 'follow_requests'
+        FollowRequests.purge_outgoing!(@account.id)
       when 'list_accounts'
         purge_list_accounts!
       when 'owned_lists'

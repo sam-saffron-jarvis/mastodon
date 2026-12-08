@@ -61,8 +61,8 @@ RSpec.describe 'Native account relationships API' do
   it 'retains every stock relationship field and the unsorted target order, including with_suspended' do
     viewer.follow!(blocked, reblogs: false, notify: false, languages: ['en'])
     blocked.follow!(viewer)
-    FollowRequest.create!(account: viewer, target_account: blocked, show_reblogs: true, notify: true, languages: ['fr'])
-    FollowRequest.create!(account: blocked, target_account: viewer)
+    FollowRequests.create!(account: viewer, target_account: blocked, show_reblogs: true, notify: true, languages: ['fr'])
+    FollowRequests.create!(account: blocked, target_account: viewer)
     Block.create!(account: viewer, target_account: blocked)
     Block.create!(account: blocked, target_account: viewer)
     NativeMute.create!(account: viewer, target_account: blocked, hide_notifications: false, expires_at: 3.days.from_now)

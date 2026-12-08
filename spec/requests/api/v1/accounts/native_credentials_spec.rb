@@ -32,9 +32,9 @@ RSpec.describe 'Native verify credentials' do
     emoji = Fabricate(:custom_emoji)
     requester = Fabricate(:user).account
     account.update!(note: "Hi @#{requester.username} :#{emoji.shortcode}:")
-    Fabricate(:follow_request, account: requester, target_account: account)
-    Fabricate(:follow_request, account: Fabricate(:account, suspended: true), target_account: account)
-    Fabricate(:follow_request, account: Fabricate(:account, requested_deletion: true), target_account: account)
+    fabricate_follow_request(account: requester, target_account: account)
+    fabricate_follow_request(account: Fabricate(:account, suspended: true), target_account: account)
+    fabricate_follow_request(account: Fabricate(:account, requested_deletion: true), target_account: account)
     stock = read_credentials(headers)
 
     batches = []
@@ -51,7 +51,7 @@ RSpec.describe 'Native verify credentials' do
     expect(queries.count('NativePolledReadQueries::FollowRequests')).to eq(1)
   end
 
-  it 'does not count follow requests on the native path when the handle requires stock rendering' do
+  it 'counts follow requests in the serializer when the handle requires stock rendering' do
     account.update_column(:username, "! #{account.username}")
     stock = read_credentials(headers)
 
@@ -63,7 +63,7 @@ RSpec.describe 'Native verify credentials' do
     expect(response).to have_http_status(200)
     expect(response.parsed_body[:invalid_handle]).to be(true)
     expect(queries).to include('NativeTimelineAccountQueries::ById')
-    expect(queries).to_not include('NativePolledReadQueries::FollowRequests')
+    expect(queries.count('NativePolledReadQueries::FollowRequests')).to eq(1)
   end
 
   it 'only counts follow requests for credentials, including when the profile has no extras' do

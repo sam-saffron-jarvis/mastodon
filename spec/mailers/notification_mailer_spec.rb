@@ -148,7 +148,7 @@ RSpec.describe NotificationMailer do
   end
 
   describe 'follow_request' do
-    let(:follow_request) { Fabricate(:follow_request, account: sender, target_account: receiver.account) }
+    let(:follow_request) { fabricate_follow_request(account: sender, target_account: receiver.account) }
     let(:notification) { Notification.create!(account: receiver.account, activity: follow_request) }
     let(:mail) { prepared_mailer_for(receiver.account).follow_request }
 

@@ -15,7 +15,7 @@ RSpec.describe Lists::Membership do
     end
 
     it 'sets the follow request when the owner has a pending request' do
-      follow_request = Fabricate(:follow_request, account: owner)
+      follow_request = fabricate_follow_request(account: owner)
       membership = described_class.create!(list:, account: follow_request.target_account)
 
       expect(membership).to have_attributes(follow_id: nil, follow_request_id: follow_request.id)

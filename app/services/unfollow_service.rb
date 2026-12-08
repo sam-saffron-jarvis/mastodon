@@ -49,10 +49,10 @@ class UnfollowService < BaseService
   end
 
   def undo_follow_request!
-    follow_request = FollowRequest.find_by(account: @follower, target_account: @followee)
+    follow_request = FollowRequests.find_pair(@follower.id, @followee.id)
     return unless follow_request
 
-    follow_request.destroy!
+    FollowRequests.destroy!(follow_request)
 
     send_undo_follow(follow_request) unless @followee.local?
 

@@ -34,10 +34,10 @@ class MoveWorker
     # First, approve pending follow requests for the new account,
     # this allows correctly processing list memberships with pending
     # follow requests
-    FollowRequest.where(account: @source_account.followers, target_account_id: @target_account.id).find_each do |follow_request|
+    FollowRequests.each_for_move(@target_account.id, @source_account.id) do |follow_request|
       add_to_matching_lists!(follow_request.id)
 
-      follow_request.authorize!
+      FollowRequests.authorize!(follow_request)
     end
 
     # Then handle accounts that follow both the old and new account

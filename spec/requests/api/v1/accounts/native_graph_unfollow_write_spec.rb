@@ -55,7 +55,7 @@ RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: f
 
       expect(request_unfollow).to include(path: :stock)
       expect(response.parsed_body).to include(following: false, requested: false)
-      expect(FollowRequest.exists?(pending_request.id)).to be(false)
+      expect(FollowRequests.find(pending_request.id)).to be_nil
       expect(Notification.exists?(notification.id)).to be(false)
       expect(UnmergeWorker).to_not have_received(:perform_async)
       expect(ActivityPub::DeliveryWorker).to_not have_received(:perform_async)
@@ -71,7 +71,7 @@ RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: f
 
       expect(request_unfollow).to include(path: :stock)
       expect(response.parsed_body).to include(requested: false, domain_blocking: true)
-      expect(FollowRequest.exists?(pending_request.id)).to be(false)
+      expect(FollowRequests.find(pending_request.id)).to be_nil
       expect(ActivityPub::DeliveryWorker).to have_received(:perform_async).with(match_json_values(type: 'Undo'), actor.id, target.inbox_url).once
       expect(UnmergeWorker).to_not have_received(:perform_async)
     end

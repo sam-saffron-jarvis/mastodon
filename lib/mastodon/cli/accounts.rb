@@ -580,8 +580,8 @@ module Mastodon::CLI
         .where.not(referencing_account(Block, :target_account_id))
         .where.not(mutes_reference_account)
         .where.not(referencing_account(Report, :target_account_id))
-        .where.not(referencing_account(FollowRequest, :account_id))
-        .where.not(referencing_account(FollowRequest, :target_account_id))
+        .where.not('EXISTS (SELECT 1 FROM follow_requests WHERE follow_requests.account_id = accounts.id)')
+        .where.not('EXISTS (SELECT 1 FROM follow_requests WHERE follow_requests.target_account_id = accounts.id)')
     end
 
     def favourites_reference_account

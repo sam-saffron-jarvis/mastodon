@@ -16,7 +16,7 @@ RSpec.describe FollowService do
       end
 
       it 'creates a follow request with reblogs' do
-        expect(FollowRequest.find_by(account: sender, target_account: bob, show_reblogs: true)).to_not be_nil
+        expect(FollowRequests.find_pair(sender.id, bob.id)).to have_attributes(show_reblogs: true)
       end
     end
 
@@ -28,7 +28,7 @@ RSpec.describe FollowService do
       end
 
       it 'creates a follow request without reblogs' do
-        expect(FollowRequest.find_by(account: sender, target_account: bob, show_reblogs: false)).to_not be_nil
+        expect(FollowRequests.find_pair(sender.id, bob.id)).to have_attributes(show_reblogs: false)
       end
     end
 
@@ -41,7 +41,7 @@ RSpec.describe FollowService do
       end
 
       it 'creates a follow request with reblogs' do
-        expect(FollowRequest.find_by(account: sender, target_account: bob, show_reblogs: true)).to_not be_nil
+        expect(FollowRequests.find_pair(sender.id, bob.id)).to have_attributes(show_reblogs: true)
       end
     end
 
@@ -148,7 +148,7 @@ RSpec.describe FollowService do
     it 'creates follow request and sends an activity to inbox', :inline_jobs do
       subject.call(sender, bob)
 
-      expect(FollowRequest.find_by(account: sender, target_account: bob))
+      expect(FollowRequests.find_pair(sender.id, bob.id))
         .to_not be_nil
 
       expect(a_request(:post, 'http://example.com/inbox'))

@@ -2,38 +2,26 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Native follow requests index' do
+RSpec.describe 'Follow requests index pagination' do
   let(:user) { Fabricate(:user, account_attributes: { locked: true }) }
   let(:viewer) { user.account }
   let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read:follows') }
 
-  def read_requests(params: {}, credential: token, native: false)
+  def read_requests(params: {}, credential: token)
     headers = {}
     headers['Authorization'] = "Bearer #{credential.token}" if credential
-    headers['X-Qsql-Native'] = '1' if native
-    events = []
-    observer = ->(*args) { events << args.last }
-    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') do
-      get '/api/v1/follow_requests', headers:, params:
-    end
-    [response.status, response.body, response.headers['Link'], events]
-  end
-
-  def expect_parity(stock, path: :native, reason: :supported, **)
-    events = path ? [{ endpoint: :follow_requests, path:, reason: }] : []
-    expect(stock.last).to be_empty
-    expect(read_requests(native: true, **)).to eq(stock.first(3) + [events])
+    get '/api/v1/follow_requests', headers:, params: params
+    response
   end
 
   def expect_page(ids, params: {})
-    stock = read_requests(params:)
-    expect(stock.first).to eq(200)
-    expect(JSON.parse(stock[1]).pluck('id')).to eq(ids.map(&:to_s))
-    expect_parity(stock, params:)
+    read_requests(params:)
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body.pluck(:id)).to eq(ids.map(&:to_s))
   end
 
   def incoming(account)
-    Fabricate(:follow_request, account:, target_account: viewer)
+    fabricate_follow_request(account:, target_account: viewer)
   end
 
   it 'returns the correct local and remote accounts and uses their incoming request IDs for Link', :aggregate_failures do
@@ -45,15 +33,14 @@ RSpec.describe 'Native follow requests index' do
     remote = Fabricate(:remote_account, username: 'old_handle', moved_to_account: moved, silenced: true)
     older = incoming(remote)
     newer = incoming(requester.account)
-    Fabricate(:follow_request, account: requester.account)
-    Fabricate(:follow_request, account: remote)
+    fabricate_follow_request(account: requester.account)
+    fabricate_follow_request(account: remote)
 
-    stock = read_requests
-    local_json, remote_json = JSON.parse(stock[1])
-    expect(stock.first).to eq(200)
-    expect(local_json).to include('id' => requester.account_id.to_s, 'noindex' => true, 'statuses_count' => 9, 'roles' => [{ 'id' => role.id.to_s, 'name' => role.name, 'color' => role.color }])
-    expect(remote_json).to include('id' => remote.id.to_s, 'limited' => true, 'moved' => a_hash_including('id' => moved.id.to_s))
-    expect_parity(stock)
+    read_requests
+    local_json, remote_json = response.parsed_body
+    expect(response).to have_http_status(200)
+    expect(local_json).to include(id: requester.account_id.to_s, noindex: true, statuses_count: 9, roles: [{ id: role.id.to_s, name: role.name, color: role.color }])
+    expect(remote_json).to include(id: remote.id.to_s, limited: true, moved: a_hash_including(id: moved.id.to_s))
 
     expect_page([requester.account_id, remote.id], params: { limit: 2 })
     expect(response).to include_pagination_headers(
@@ -81,36 +68,50 @@ RSpec.describe 'Native follow requests index' do
     end
   end
 
-  it 'leaves unknown parameters and malformed cursors on stock', :aggregate_failures do
+  it 'ignores unsupported params and bounds pagination using the provided cursor' do
+    account = Fabricate(:account)
+    request = incoming(account)
+    expect_page([account.id], params: { min_id: request.id.to_s })
+    expect_page([], params: { max_id: request.id.to_s })
+  end
+
+  it 'raises the stock pagination error for a zero limit with matching accounts', :aggregate_failures do
     incoming(Fabricate(:account))
-    [{ min_id: '1' }, { max_id: ['1'] }, { since_id: '1abc' }].each do |params|
-      expect_parity(read_requests(params:), path: :fallback, reason: :unsupported_params, params:)
+
+    expect { read_requests(params: { limit: 0 }) }.to raise_error(NoMethodError) do |error|
+      expect(error.name).to eq(:follow_requests)
+      expect(error.receiver).to be_nil
     end
   end
 
-  it 'runs scope and viewer eligibility checks ahead of dispatch', :aggregate_failures do
+  it 'raises the same pagination error on an empty inbox when a nonnumeric limit coerces to zero' do
+    expect { read_requests(params: { limit: 'abc' }) }.to raise_error(NoMethodError, "undefined method 'follow_requests' for nil")
+  end
+
+  it 'returns an empty page without a Link when a positive limit has no matches', :aggregate_failures do
+    request = incoming(Fabricate(:account))
+
+    expect_page([], params: { limit: 1, max_id: request.id })
+    expect(response.headers['Link']).to be_nil
+  end
+
+  it 'retains scope and viewer eligibility requirements', :aggregate_failures do
     incoming(Fabricate(:account))
     wrong_scope = Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'write:follows')
     client = Fabricate(:accessible_access_token, resource_owner_id: nil, scopes: 'read:follows')
     [nil, wrong_scope, client].zip([401, 403, 422]).each do |credential, status|
-      stock = read_requests(credential:)
-      expect(stock.first).to eq(status)
-      expect_parity(stock, path: nil, credential:)
+      expect(read_requests(credential:)).to have_http_status(status)
     end
 
     user.update!(disabled: true)
-    stock = read_requests
-    expect(stock.first).to eq(403)
-    expect_parity(stock, path: nil)
+    expect(read_requests).to have_http_status(403)
   end
 
-  it 'falls back when a requester has ambiguous user rows' do
+  it 'lists an account only once when it has multiple user rows' do
     account = Fabricate(:account)
     incoming(account)
     Fabricate(:user, account:)
 
-    stock = read_requests
-    expect(JSON.parse(stock[1]).pluck('id')).to eq([account.id.to_s])
-    expect_parity(stock, path: :fallback, reason: :ambiguous_requester)
+    expect_page([account.id])
   end
 end

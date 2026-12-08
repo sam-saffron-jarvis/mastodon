@@ -102,7 +102,7 @@ RSpec.describe Notification do
 
     context 'when activity_type is a FollowRequest' do
       it 'sets the notification from_account correctly' do
-        follow_request = Fabricate(:follow_request)
+        follow_request = fabricate_follow_request
 
         notification = Fabricate.build(:notification, activity_type: 'FollowRequest', activity: follow_request)
 
@@ -247,7 +247,7 @@ RSpec.describe Notification do
       let(:status) { Fabricate(:status) }
       let(:reblog) { Fabricate(:status, reblog: Fabricate(:status)) }
       let(:follow) { Fabricate(:follow) }
-      let(:follow_request) { Fabricate(:follow_request) }
+      let(:follow_request) { fabricate_follow_request }
       let(:favourite) { Fabricate(:favourite) }
       let(:poll) { Fabricate(:poll) }
 

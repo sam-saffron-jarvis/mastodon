@@ -20,7 +20,7 @@ module NativeGroupedNotificationsFixture
     rows[:signup] = candidate_notification(viewer, :'admin.sign_up', signup, 'signup-candidate')
     rows[:later_signup] = candidate_notification(viewer, :'admin.sign_up', later_signup, 'signup-candidate')
     rows[:report] = candidate_notification(viewer, :'admin.report', Fabricate(:report, account: third, target_account: signup))
-    rows[:follow_request] = candidate_notification(viewer, :follow_request, Fabricate(:follow_request, account: signup, target_account: viewer))
+    rows[:follow_request] = candidate_notification(viewer, :follow_request, fabricate_follow_request(account: signup, target_account: viewer))
     rows
   end
 

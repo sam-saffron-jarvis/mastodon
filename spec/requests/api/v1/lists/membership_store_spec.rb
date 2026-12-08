@@ -27,7 +27,7 @@ RSpec.describe 'Lists native membership endpoints', clean_committed_records: tru
     end
 
     it 'stores a pending follow request without a merge job', :aggregate_failures do
-      follow_request = Fabricate(:follow_request, account: user.account, target_account: member)
+      follow_request = fabricate_follow_request(account: user.account, target_account: member)
 
       post path, headers: headers, params: { account_ids: [member.id.to_s] }
 
@@ -118,7 +118,7 @@ RSpec.describe 'Lists native membership endpoints', clean_committed_records: tru
     end
 
     it 'removes a pending membership without an unmerge', :aggregate_failures do
-      Fabricate(:follow_request, account: user.account, target_account: member)
+      fabricate_follow_request(account: user.account, target_account: member)
       list.accounts << member
 
       delete path, headers: headers, params: { account_ids: [member.id.to_s] }

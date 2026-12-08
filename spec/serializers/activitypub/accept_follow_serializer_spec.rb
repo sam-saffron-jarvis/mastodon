@@ -6,7 +6,7 @@ RSpec.describe ActivityPub::AcceptFollowSerializer do
   subject { serialized_record_json(record, described_class, adapter: ActivityPub::Adapter) }
 
   describe 'serializing an object' do
-    let(:record) { Fabricate :follow_request }
+    let(:record) { fabricate_follow_request }
 
     it 'returns expected attributes' do
       expect(subject.deep_symbolize_keys)
