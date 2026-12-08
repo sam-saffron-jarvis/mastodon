@@ -4,6 +4,7 @@ class Api::V1::StatusesController < Api::BaseController
   include Authorization
   include Api::InteractionPoliciesConcern
   include Api::NativeStatusRead
+  include Api::NativeWriteExperiment
 
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }, except: [:create, :update, :destroy]
   before_action -> { doorkeeper_authorize! :write, :'write:statuses' }, only:   [:create, :update, :destroy]
@@ -46,6 +47,9 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def create
+    # Measure the stock lifecycle; a raw INSERT would skip Status callbacks.
+    native_write(:status_create) { nil }
+
     @status = PostStatusService.new.call(
       current_user.account,
       text: status_params[:status],

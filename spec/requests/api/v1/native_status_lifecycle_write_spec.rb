@@ -1,0 +1,59 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+
+RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
+  include_context 'with API authentication'
+
+  around do |example|
+    DatabaseCleaner.cleaning { example.run }
+  ensure
+    Rails.application.load_seed
+    Setting.registrations_mode = 'open'
+  end
+
+  let(:scopes) { 'write:statuses' }
+  let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
+  let(:original) { Fabricate(:status, account: Fabricate(:user).account, visibility: :public) }
+  let(:owned_status) { Fabricate(:status, account: user.account) }
+
+  def probe_status_write(opt_in: '1', &block)
+    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: opt_in) do
+      capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/, &block)
+    end
+  end
+
+  def expect_stock_write(events, endpoint)
+    expected = { endpoint: endpoint, path: :stock, reason: :unsupported_shape }
+    expect(events.map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
+  end
+
+  it 'posts through the stock callbacks and distribution path with both opt-ins' do
+    events = probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
+
+    expect(response).to have_http_status(200)
+    status = user.account.statuses.sole
+    expect(status).to have_attributes(text: 'New status', uri: be_present)
+    expect(status.conversation.parent_status).to eq(status)
+    expect(user.account.reload.statuses_count).to eq(1)
+    expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', status.id)
+    expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status.id)
+    expect_stock_write(events, :status_create)
+  end
+
+  it 'does not probe without the environment flag' do
+    events = probe_status_write(opt_in: nil) do
+      post '/api/v1/statuses', headers: write_headers, params: { status: 'Stock' }
+    end
+
+    expect(response).to have_http_status(200)
+    expect(events).to be_empty
+  end
+
+  it 'does not probe without the header' do
+    events = probe_status_write { post '/api/v1/statuses', headers: headers, params: { status: 'Stock' } }
+
+    expect(response).to have_http_status(200)
+    expect(events).to be_empty
+  end
+end
