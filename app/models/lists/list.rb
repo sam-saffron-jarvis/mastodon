@@ -192,9 +192,24 @@ module Lists
         lists
       end
 
-      def local_distribution_ids(account_id)
-        ListQueries.db do |db|
-          ListQueries::LocalDistributionIds.call(db, account_id:, active_since: User::ACTIVE_DURATION.ago)
+      # Match find_in_batches: push ascending IDs in bounded, fresh batches.
+      def each_local_distribution_id_batch(account_id, batch_size: 1_000)
+        active_since = User::ACTIVE_DURATION.ago
+        after_id = nil
+        loop do
+          ids = ListQueries.db do |db|
+            if after_id.nil?
+              ListQueries::LocalDistributionIds.call(db, account_id:, active_since:, limit: batch_size)
+            else
+              ListQueries::LocalDistributionIds.variant(:after).call(db, account_id:, active_since:, limit: batch_size, after_id:)
+            end
+          end
+          break if ids.empty?
+
+          yield ids
+          break if ids.size < batch_size
+
+          after_id = ids.last
         end
       end
 

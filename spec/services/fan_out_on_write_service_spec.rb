@@ -68,6 +68,25 @@ RSpec.describe FanOutOnWriteService do
         .to have_received(:publish).with('timeline:public:media', match_json_values(expected_payload))
     end
 
+    it 'pushes ordered list batches and sees a newly eligible ID in the next batch', :aggregate_failures do
+      # Seed the relation directly to exercise over a thousand deliveries without
+      # fabricating dozens of list owners or running any nested jobs.
+      seed_self_lists(alice.id, 1, 1_001)
+      batches = []
+      allow(FeedInsertWorker).to receive(:push_bulk) do |rows, &arguments|
+        jobs = rows.map(&arguments)
+        next unless jobs.first&.fetch(2) == 'list'
+
+        batches << jobs
+        seed_self_lists(alice.id, 1_002, 1_002) if batches.one?
+      end
+
+      subject.call(status)
+
+      expect(batches.map(&:size)).to eq([1_000, 2])
+      expect(batches.flatten(1)).to eq((1..1_002).map { |id| [status.id, id, 'list', { 'update' => nil }] })
+    end
+
     context 'with silenced_account_ids' do
       it 'calls LocalNotificationWorker with the expected arguments' do
         expect { subject.call(status, silenced_account_ids: [eve.id]) }
@@ -139,6 +158,20 @@ RSpec.describe FanOutOnWriteService do
         expect(PushUpdateWorker).to have_enqueued_sidekiq_job(anything, status.id, "timeline:#{eve.id}:notifications", { 'update' => true })
       end
     end
+  end
+
+  def seed_self_lists(account_id, first, last)
+    ApplicationRecord.lease_connection.raw_connection.exec_params(<<~SQL, [account_id, first, last]).clear
+      WITH inserted AS (
+        INSERT INTO lists (id, account_id, created_at, updated_at)
+        SELECT id, $1::bigint, now(), now()
+        FROM generate_series($2::bigint, $3::bigint) id
+        ORDER BY id DESC
+        RETURNING id
+      )
+      INSERT INTO list_accounts (list_id, account_id)
+      SELECT id, $1 FROM inserted
+    SQL
   end
 
   def expect_no_broadcasting

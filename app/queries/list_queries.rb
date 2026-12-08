@@ -270,7 +270,11 @@ module ListQueries
     WHERE la.account_id = :account_id
       AND (la.follow_id IS NOT NULL OR l.account_id = :account_id)
       AND u.current_sign_in_at >= :active_since
+      /*after*/
+    ORDER BY l.id ASC
+    LIMIT :limit
   SQL
+  LocalDistributionIds.optional(:after, 'AND l.id > :after_id')
 
   InactiveFeedIds = column(<<~SQL.squish)
     SELECT l.id FROM lists l
