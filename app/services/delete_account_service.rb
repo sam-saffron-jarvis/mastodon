@@ -289,6 +289,11 @@ class DeleteAccountService < BaseService
     # featured_tags is a value record with a repository, not an association.
     return FeaturedTags.destroy_for_account(@account) if association_name == 'featured_tags'
 
+    # The ScheduledStatus model and its association are retired, but the purge
+    # step keeps its position in ASSOCIATIONS_ON_PURGE. The replacement is the
+    # same account-scoped batched delete the association issued.
+    return NativeScheduledStatus.delete_all_for_account(@account.id) if association_name == 'scheduled_statuses'
+
     association = @account.public_send(association_name)
 
     if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)

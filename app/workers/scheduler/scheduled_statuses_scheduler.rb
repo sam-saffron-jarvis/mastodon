@@ -14,13 +14,9 @@ class Scheduler::ScheduledStatusesScheduler
   private
 
   def publish_scheduled_statuses!
-    due_statuses.find_each do |scheduled_status|
+    NativeScheduledStatus.each_due(time_due_at) do |scheduled_status|
       PublishScheduledStatusWorker.perform_at(scheduled_status.scheduled_at, scheduled_status.id)
     end
-  end
-
-  def due_statuses
-    ScheduledStatus.where(scheduled_at: ..time_due_at)
   end
 
   def publish_scheduled_announcements!
@@ -42,6 +38,6 @@ class Scheduler::ScheduledStatusesScheduler
   end
 
   def time_due_at
-    Time.now.utc + ScheduledStatus::MINIMUM_OFFSET
+    Time.now.utc + NativeScheduledStatus::MINIMUM_OFFSET
   end
 end

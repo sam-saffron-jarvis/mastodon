@@ -160,13 +160,13 @@ class PostStatusService < BaseService
       # the media attachments when the scheduled status is created
 
       ApplicationRecord.transaction do
-        @status = @account.scheduled_statuses.create!(scheduled_status_attributes)
+        @status = NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
       end
     else
       raise ActiveRecord::RecordInvalid
     end
   rescue Antispam::SilentlyDrop
-    @status = @account.scheduled_statuses.new(scheduled_status_attributes).tap(&:delete)
+    @status = NativeScheduledStatus.unsaved(account_id: @account.id, **scheduled_status_attributes)
   end
 
   def postprocess_status!
@@ -233,7 +233,7 @@ class PostStatusService < BaseService
 
   def idempotency_duplicate
     if scheduled?
-      @account.scheduled_statuses.find(@idempotency_duplicate)
+      NativeScheduledStatus.find_owned!(@account.id, @idempotency_duplicate)
     else
       @account.statuses.find(@idempotency_duplicate)
     end

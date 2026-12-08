@@ -37,7 +37,7 @@ RSpec.describe PostStatusService do
       status = subject.call(account, text: 'Hi future!', media_ids: [media.id.to_s], scheduled_at: future)
 
       expect(status)
-        .to be_a(ScheduledStatus)
+        .to be_a(NativeScheduledStatus::Status)
         .and have_attributes(
           scheduled_at: eq(future),
           params: include(

@@ -28,6 +28,7 @@ RSpec.describe DeleteAccountService do
 
     let!(:account_note) { Fabricate(:account_note, account: account) }
     let!(:generated_annual_report) { Fabricate(:generated_annual_report, account: account) }
+    let!(:scheduled_status) { create_scheduled_status(account: account, scheduled_at: 20.hours.from_now) }
 
     before do
       Fabricate(:report, target_account: account, status_ids: [reported_status.id])
@@ -56,6 +57,7 @@ RSpec.describe DeleteAccountService do
       expect { account_note.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { collection.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { generated_annual_report.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(scheduled_status_row(scheduled_status.id)).to be_nil
     end
 
     def expect_deletion_of_associated_target_records

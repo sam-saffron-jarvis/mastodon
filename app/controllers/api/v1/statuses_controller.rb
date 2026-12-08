@@ -199,7 +199,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def serializer_for_status
-    @status.is_a?(ScheduledStatus) ? REST::ScheduledStatusSerializer : REST::StatusSerializer
+    @status.is_a?(NativeScheduledStatus::Status) ? REST::ScheduledStatusSerializer : REST::StatusSerializer
   end
 
   def unexpected_accounts_error_json(error)

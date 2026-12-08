@@ -452,7 +452,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'creates a scheduled status' do
-          expect { subject }.to change { account.scheduled_statuses.count }.from(0).to(1)
+          expect { subject }.to change { scheduled_status_count(account) }.from(0).to(1)
         end
 
         context 'when the scheduling time is less than 5 minutes' do
@@ -464,7 +464,25 @@ RSpec.describe '/api/v1/statuses' do
             expect(response).to have_http_status(422)
             expect(response.content_type)
               .to start_with('application/json')
-            expect(account.scheduled_statuses).to be_empty
+            expect(scheduled_status_count(account)).to eq(0)
+          end
+        end
+
+        context 'when antispam silently drops the scheduled status' do
+          let(:params) do
+            { status: 'check https://banned.example now', scheduled_at: 2.hours.from_now,
+              in_reply_to_id: Fabricate(:status).id }
+          end
+
+          before { redis.sadd('antispam:spammy_texts', 'banned.example') }
+
+          it 'SS-WR-03 returns the unsaved scheduled shape without a row', :aggregate_failures do
+            subject
+
+            expect(response).to have_http_status(200)
+            expect(response.parsed_body)
+              .to include('id' => '', 'scheduled_at' => match_api_datetime_format, 'media_attachments' => [])
+            expect(scheduled_status_count(account)).to eq(0)
           end
         end
       end
