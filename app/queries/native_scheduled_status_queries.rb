@@ -34,15 +34,17 @@ module NativeScheduledStatusQueries
     LIMIT 1
   SQL
 
+  # Match stock's unnamed validation and write statements: a first use must
+  # not need a separate Parse/Sync on each database connection.
   # `validate_total_limit`
-  TotalCount = value(<<~SQL)
+  TotalCount = value(<<~SQL).custom_plan
     SELECT COUNT(*)
     FROM scheduled_statuses
     WHERE account_id = :account_id
   SQL
 
   # `validate_daily_limit`: the retired model compared the server-side date.
-  DailyCount = value(<<~SQL)
+  DailyCount = value(<<~SQL).custom_plan
     SELECT COUNT(*)
     FROM scheduled_statuses
     WHERE account_id = :account_id
@@ -50,14 +52,14 @@ module NativeScheduledStatusQueries
   SQL
 
   # The retired model let the columns and sequence supply everything else.
-  Insert = one(<<~SQL)
+  Insert = one(<<~SQL).custom_plan
     INSERT INTO scheduled_statuses (account_id, params, scheduled_at)
     VALUES (:account_id, :params, :scheduled_at)
     RETURNING id
   SQL
 
   # `update!(scheduled_at:)` only writes when the cast value changed.
-  Update = exec(<<~SQL)
+  Update = exec(<<~SQL).custom_plan
     UPDATE scheduled_statuses
     SET scheduled_at = :scheduled_at
     WHERE id = :id
@@ -65,13 +67,13 @@ module NativeScheduledStatusQueries
 
   # `has_many :media_attachments, dependent: :nullify` unlinks without a
   # timestamp bump before the row is deleted.
-  NullifyMedia = exec(<<~SQL)
+  NullifyMedia = exec(<<~SQL).custom_plan
     UPDATE media_attachments
     SET scheduled_status_id = NULL
     WHERE scheduled_status_id = :id
   SQL
 
-  Delete = exec(<<~SQL)
+  Delete = exec(<<~SQL).custom_plan
     DELETE FROM scheduled_statuses
     WHERE id = :id
   SQL
@@ -102,6 +104,17 @@ module NativeScheduledStatusQueries
     .optional(:forward, after: 'AND id > :min_id', direction: 'ASC')
 
   Due.optional(:after, after: 'AND id > :last_id')
+
+  # Register reachable variants for the railtie's boot-time type check.
+  # Nothing is prepared on a session or executed against data at boot.
+  Page.variant(:backward)
+  Page.variant(:backward, :before)
+  Page.variant(:backward, :since)
+  Page.variant(:backward, :before, :since)
+  Page.variant(:forward)
+  Page.variant(:forward, :before)
+  Due.variant(:after)
+  PurgeBatchIds.variant(:after)
 
   # rubocop:enable Rails/SquishedSQLHeredocs
 end
