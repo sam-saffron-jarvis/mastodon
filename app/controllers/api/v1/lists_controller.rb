@@ -29,7 +29,13 @@ class Api::V1::ListsController < Api::BaseController
   end
 
   def update
-    @list.update!(list_params)
+    attributes = list_params
+    updated_list = native_write(:list_update) { NativeListWrite.new(current_account).update(@list, attributes) }
+    if updated_list
+      @list = updated_list
+    else
+      @list.update!(attributes)
+    end
     render json: @list, serializer: REST::ListSerializer
   end
 

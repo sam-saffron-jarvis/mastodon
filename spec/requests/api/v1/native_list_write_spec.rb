@@ -39,6 +39,31 @@ RSpec.describe 'Native list writes', use_transactional_tests: false do
     expect_list_write(events, :list_create, 'InsertList')
   end
 
+  it 'updates only the supplied changed field on the owned list', :aggregate_failures do
+    list = Fabricate(:list, account: user.account, replies_policy: :followed, exclusive: true)
+    events = probe_list_write do
+      put "/api/v1/lists/#{list.id}", headers: write_headers, params: { title: 'Changed' }
+    end
+
+    expect(response).to have_http_status(:ok)
+    expect(list.reload.attributes.symbolize_keys).to include(title: 'Changed', replies_policy: 'followed', exclusive: true)
+    expect(response.parsed_body).to eq(id: list.id.to_s, title: 'Changed', replies_policy: 'followed', exclusive: true)
+    expect_list_write(events, :list_update, 'UpdateList')
+  end
+
+  it 'leaves the timestamp alone for unchanged list attributes', :aggregate_failures do
+    list = Fabricate(:list, account: user.account, updated_at: 1.day.ago)
+
+    events = probe_list_write do
+      expect do
+        patch "/api/v1/lists/#{list.id}", headers: write_headers, params: { title: list.title }
+      end.to_not change { list.reload.updated_at }
+    end
+
+    expect(response).to have_http_status(:ok)
+    expect(events.map(&:payload)).to include(a_hash_including(endpoint: :list_update, path: :stock))
+  end
+
   it 'keeps invalid input on Rails even when opted in', :aggregate_failures do
     events = probe_list_write do
       post '/api/v1/lists', headers: write_headers, params: { title: '', replies_policy: 'invalid' }
