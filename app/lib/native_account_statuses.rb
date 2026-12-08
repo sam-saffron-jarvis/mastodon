@@ -47,22 +47,22 @@ class NativeAccountStatuses
 
   def page_ids(db, access)
     upward = @params[:min_id].present?
-    pinned = truthy?(:pinned)
-    direction = if pinned
-                  upward ? :pinned_up : :pinned
-                else
-                  upward ? :up : :down
-                end
-    parts = [direction]
     visibilities, mention_visibilities = visible_levels(access)
     only_media = truthy?(:only_media)
+    exclude_replies = truthy?(:exclude_replies)
     exclude_reblogs = truthy?(:exclude_reblogs)
     tagged = @params[:tagged].present?
+    parts = [page_order(upward, only_media || exclude_replies || exclude_reblogs || tagged)]
     binds = {
-      account_id: @account_id, viewer_id: @viewer_id, limit: @limit,
-      visibilities: visibilities, mention_visibilities: mention_visibilities,
-      exclude_replies: truthy?(:exclude_replies), exclude_reblogs: exclude_reblogs,
-      only_media: only_media, tag: (HashtagNormalizer.new.normalize(@params[:tagged]) if tagged),
+      account_id: @account_id,
+      viewer_id: @viewer_id,
+      limit: @limit,
+      visibilities: visibilities,
+      mention_visibilities: mention_visibilities,
+      exclude_replies: exclude_replies,
+      exclude_reblogs: exclude_reblogs,
+      only_media: only_media,
+      tag: (HashtagNormalizer.new.normalize(@params[:tagged]) if tagged),
     }
     add_cursors(parts, binds, upward)
     if another_account? && !only_media && !exclude_reblogs && !tagged
@@ -74,8 +74,23 @@ class NativeAccountStatuses
     upward ? ids.reverse : ids
   end
 
+  def page_order(upward, status_filter)
+    return upward ? :up : :down unless truthy?(:pinned)
+    return :pinned_up if upward
+
+    # Stock merges the active Status filter after the pin scope, replacing its order.
+    status_filter ? :pinned_filtered : :pinned
+  end
+
   def visible_levels(access)
     return [[0, 1], []] unless @viewer_id
+
+    if truthy?(:exclude_direct)
+      return [[0, 1, 2], []] if !another_account? || access.following
+
+      return [[0, 1], [2]]
+    end
+
     return [[0, 1, 2, 3, 4], []] unless another_account?
 
     [access.following ? [0, 1, 2] : [0, 1], [2, 3, 4]]

@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
 class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
+  # Stock applies exclude_direct but omits it from pagination links. Keep the
+  # native request allowlist separate from AccountStatusesFilter::KEYS.
+  NATIVE_QUERY_KEYS = (%w(limit max_id since_id min_id exclude_direct) + AccountStatusesFilter::KEYS.map(&:to_s)).freeze
+
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }
   before_action :set_account
 
@@ -20,40 +24,51 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
   private
 
   def set_account
-    if native_account_statuses?
-      native = NativeAccountStatuses.new(params[:account_id].to_i, current_account, limit: limit_param(DEFAULT_STATUSES_LIMIT), params: params)
-      case native.load
-      when :missing then raise ActiveRecord::RecordNotFound
-      when :loaded then return @native_account_statuses = native
-      end
-    end
+    return if request.headers['X-Qsql-Native'] == '1' && load_native_account_statuses
 
     super
   end
 
-  def native_account_statuses?
-    return false unless request.headers['X-Qsql-Native'] == '1'
-    return false if replica_enabled? || request.query_parameters.key?('account_id')
-    return false unless (params.keys - %w(controller action account_id limit max_id since_id min_id) - AccountStatusesFilter::KEYS.map(&:to_s)).empty?
+  def load_native_account_statuses
+    ActiveSupport::Notifications.instrument('native.web_client_read', endpoint: :account_statuses, path: :fallback) do |event|
+      reason = native_account_statuses_fallback_reason
+      if reason
+        event[:reason] = reason
+        next false
+      end
 
-    id = params[:account_id]
-    return false unless id.is_a?(String) && id.match?(/\A(?:0|[1-9]\d{0,18})\z/) && id.to_i < (2**63)
-    return false unless %i(limit max_id since_id min_id).all? { |key| native_integer?(params[key]) }
-    return false if limit_param(DEFAULT_STATUSES_LIMIT).zero?
-
-    return false unless AccountStatusesFilter::KEYS.all? { |key| params[key].nil? || params[key].is_a?(String) }
-
-    !pinned_with_status_filter?
+      native = NativeAccountStatuses.new(params[:account_id].to_i, current_account, limit: limit_param(DEFAULT_STATUSES_LIMIT), params: params)
+      case native.load
+      when :loaded
+        event[:path] = :native
+        event[:reason] = :supported
+        @native_account_statuses = native
+      when :missing
+        event[:path] = :native
+        event[:reason] = :missing_account
+        raise ActiveRecord::RecordNotFound
+      else
+        event[:reason] = :unsupported_status_page
+        false
+      end
+    end
   end
 
-  def pinned_with_status_filter?
-    # Merging a Status scope after pinned_scope replaces its pin-time order.
-    return false unless params[:pinned]
+  def native_account_statuses_fallback_reason
+    return :read_replica if replica_enabled?
+    return :unsupported_params unless request.get? && request.request_parameters.empty?
+    return :unsupported_params unless (params.keys - %w(controller action account_id) - NATIVE_QUERY_KEYS).empty?
 
-    boolean = ActiveModel::Type::Boolean.new
-    return false unless boolean.cast(params[:pinned])
+    query_keys = ActionDispatch::QueryParser.each_pair(request.query_string).map { |key, _| key }
+    return :unsupported_params unless (query_keys - NATIVE_QUERY_KEYS).empty?
+    return :ambiguous_params unless query_keys.uniq.size == query_keys.size
 
-    params[:tagged].present? || %i(only_media exclude_replies exclude_reblogs).any? { |key| boolean.cast(params[key]) }
+    id = params[:account_id]
+    return :invalid_account_id unless id.is_a?(String) && id.match?(/\A(?:0|[1-9]\d{0,18})\z/) && id.to_i < (2**63)
+    return :invalid_pagination unless %i(limit max_id since_id min_id).all? { |key| native_integer?(params[key]) }
+    return :invalid_pagination if limit_param(DEFAULT_STATUSES_LIMIT).zero?
+
+    nil
   end
 
   def native_integer?(value)

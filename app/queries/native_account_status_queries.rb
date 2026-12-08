@@ -19,6 +19,8 @@ module NativeAccountStatusQueries
 
   ExcludedDomains = column 'SELECT domain FROM account_domain_blocks WHERE account_id = :viewer_id'
 
+  fragment :pin_join, 'JOIN status_pins p ON p.status_id = s.id AND p.account_id = :account_id'
+
   Page = column <<~SQL
     SELECT s.id FROM statuses s
     /*pin_join*/
@@ -42,8 +44,9 @@ module NativeAccountStatusQueries
     ORDER BY /*pin_order*/ s.id /*direction*/
     LIMIT :limit
   SQL
-  Page.optional(:pinned, pin_join: 'JOIN status_pins p ON p.status_id = s.id AND p.account_id = :account_id', pin_order: 'p.created_at DESC,', direction: 'DESC')
-  Page.optional(:pinned_up, pin_join: 'JOIN status_pins p ON p.status_id = s.id AND p.account_id = :account_id', pin_order: '', direction: 'ASC')
+  Page.optional(:pinned, pin_join: '{pin_join}', pin_order: 'p.created_at DESC,', direction: 'DESC')
+  Page.optional(:pinned_up, pin_join: '{pin_join}', direction: 'ASC')
+  Page.optional(:pinned_filtered, pin_join: '{pin_join}', direction: 'DESC')
   Page.optional(:up, direction: 'ASC')
   Page.optional(:down, direction: 'DESC')
   Page.optional(:before, 'AND s.id < :before_id')
