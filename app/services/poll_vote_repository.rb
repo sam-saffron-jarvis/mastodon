@@ -20,7 +20,8 @@ module PollVoteRepository
   end
 
   def self.each_local_voted_status_batch(limit:, &block)
-    each_batch(PollVoteQueries::LocalVotedStatusBatch, limit, limit:, &block)
+    sql_limit = limit.is_a?(Float) ? limit.to_i : limit
+    each_batch(PollVoteQueries::LocalVotedStatusBatch, limit, limit: sql_limit, &block)
   end
 
   def self.reassign_account(from_id, account_id)

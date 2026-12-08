@@ -136,7 +136,10 @@ class FavouriteRepository
     end
 
     def each_local_batch(limit:, &block)
-      batches(Queries::LocalBatch, limit, &block)
+      # Thor accepts decimal batch sizes. Stock trims the SQL LIMIT but
+      # compares the page length with the original size before continuing.
+      sql_limit = limit.is_a?(Float) ? limit.to_i : limit
+      batches(Queries::LocalBatch, limit, sql_limit: sql_limit, &block)
     end
 
     def each_purge_batch(account_id, limit: 1000)
@@ -202,10 +205,10 @@ class FavouriteRepository
       raise ActiveRecord::RecordInvalid, entry
     end
 
-    def batches(statement, limit, **binds)
+    def batches(statement, limit, sql_limit: limit, **binds)
       after_id = nil
       loop do
-        rows = run(statement, **binds, after_id: after_id, has_after: !after_id.nil?, limit: limit)
+        rows = run(statement, **binds, after_id: after_id, has_after: !after_id.nil?, limit: sql_limit)
         break if rows.empty?
 
         yield rows

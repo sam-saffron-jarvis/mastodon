@@ -150,9 +150,10 @@ class BookmarkRepository
     def each_local_batch(limit: DEFAULT_BATCH_SIZE)
       return enum_for(:each_local_batch, limit:) unless block_given?
 
+      sql_limit = limit.is_a?(Float) ? limit.to_i : limit
       cursor = nil
       loop do
-        rows = run(Queries::Batch, limit:, after_id: cursor, has_after: !cursor.nil?)
+        rows = run(Queries::Batch, limit: sql_limit, after_id: cursor, has_after: !cursor.nil?)
         break if rows.empty?
 
         yield rows.map { |row| entry(row) }
