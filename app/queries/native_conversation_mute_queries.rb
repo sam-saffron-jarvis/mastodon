@@ -15,6 +15,13 @@ module NativeConversationMuteQueries
     LIMIT 1
   SQL
 
+  OwnedNullConversation = one <<~SQL.squish
+    SELECT id, account_id, conversation_id
+    FROM conversation_mutes
+    WHERE account_id = :account_id AND conversation_id IS NULL
+    LIMIT 1
+  SQL
+
   # create_or_find_by! re-reads the unique-index winner with the adapter's
   # create_or_find_by_lock (FOR UPDATE) when a transaction is open.
   LockedOwned = one <<~SQL.squish

@@ -69,11 +69,17 @@ RSpec.describe NativeConversationMute do
       end.to_not(change { conversation_mute_count })
     end
 
-    it 'raises InvalidForeignKey for a missing conversation without poisoning the caller transaction', :aggregate_failures do
-      expect { described_class.mute(account.id, 0) }
-        .to raise_error(ActiveRecord::InvalidForeignKey)
+    it 'rejects a missing conversation before inserting or advancing the sequence' do
+      expect do
+        expect { described_class.mute(account.id, nil) }
+          .to raise_error(ActiveRecord::RecordInvalid, 'Validation failed: Conversation must exist')
+      end.not_to change { conversation_mute_sequence }
+    end
 
-      expect(account.muting_conversation?(conversation)).to be(false)
+    it 'rejects a non-Conversation target without advancing the sequence' do
+      expect do
+        expect { described_class.mute(account.id, 0) }.to raise_error(ActiveRecord::AssociationTypeMismatch)
+      end.not_to change { conversation_mute_sequence }
     end
   end
 
