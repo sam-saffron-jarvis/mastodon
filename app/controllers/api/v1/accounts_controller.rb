@@ -85,6 +85,9 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def unfollow
+    # Keep the relationship Redis lock even for a no-op. A removal may need
+    # dependent notification/list cleanup and feed or ActivityPub effects.
+    native_write(:account_unfollow) { nil }
     UnfollowService.new.call(current_user.account, @account)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships
   end
