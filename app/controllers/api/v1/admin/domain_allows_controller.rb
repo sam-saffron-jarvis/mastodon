@@ -4,6 +4,7 @@ class Api::V1::Admin::DomainAllowsController < Api::BaseController
   include Authorization
   include AccountableConcern
   include Admin::PermissionsConcern
+  include Api::NativeAdminDomainRead
 
   LIMIT = 100
   MAX_LIMIT = 500
@@ -18,7 +19,11 @@ class Api::V1::Admin::DomainAllowsController < Api::BaseController
 
   def index
     authorize :domain_allow, :index?
-    render json: @domain_allows, each_serializer: REST::Admin::DomainAllowSerializer
+    if @native_domain_page
+      render json: @domain_allows.map { |row| native_admin_domain_allow_json(row) }
+    else
+      render json: @domain_allows, each_serializer: REST::Admin::DomainAllowSerializer
+    end
   end
 
   def show
@@ -49,7 +54,9 @@ class Api::V1::Admin::DomainAllowsController < Api::BaseController
   private
 
   def set_domain_allows
-    @domain_allows = DomainAllow.order(id: :desc).to_a_paginated_by_id(limit_param(LIMIT, MAX_LIMIT), params_slice(:max_id, :since_id, :min_id))
+    limit = limit_param(LIMIT, MAX_LIMIT)
+    @native_domain_page = native_admin_domain_page(:admin_domain_allows, NativeAdminDomainQueries::Allows, limit)
+    @domain_allows = @native_domain_page || DomainAllow.order(id: :desc).to_a_paginated_by_id(limit, params_slice(:max_id, :since_id, :min_id))
   end
 
   def set_domain_allow
