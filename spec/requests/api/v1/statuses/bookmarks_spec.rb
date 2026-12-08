@@ -56,6 +56,18 @@ RSpec.describe 'Bookmarks' do
       expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
     end
 
+    it 'returns the stock validation error when a boost normalises to an existing bookmark' do
+      original = Fabricate(:status)
+      boost = Fabricate(:status, reblog: original)
+      BookmarkRepository.create_or_find!(account: user.account, status: original)
+
+      post "/api/v1/statuses/#{boost.id}/bookmark", headers: headers
+
+      expect(response).to have_http_status(422)
+      expect(response.parsed_body).to eq('error' => 'Validation failed: Status has already been taken')
+      expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
+    end
+
     context 'with private status of not-followed account' do
       let(:status) { Fabricate(:status, visibility: :private) }
 
