@@ -84,7 +84,7 @@ RSpec.describe 'Native suggestions' do
     end
     expect_parity(url: '/api/v2/suggestions.json?limit=20', route: nil, status: 404)
     expect_parity(url: '/api/v2/suggestions', route: :fallback, reason: :unsupported_params)
-    expect_parity(url: '/api/v2/suggestions/?limit=20', route: :fallback, reason: :unsupported_params)
+    expect_parity(url: '/api/v2/suggestions/?limit=20') # Rails normalizes the trailing slash.
     expect_parity(method: :head, route: :fallback, reason: :unsupported_method)
   end
 
