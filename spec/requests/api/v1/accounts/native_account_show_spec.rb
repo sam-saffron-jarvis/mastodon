@@ -17,7 +17,7 @@ RSpec.describe 'Native account show' do
     rng = Random.new(818_041)
     local = Array.new(3) { Fabricate(:user, confirmed_at: Time.current).account }
     remote = Array.new(3) { Fabricate(:account, domain: 'peer.example') }
-    pending = Fabricate(:user, approved: false, confirmed_at: Time.current).account
+    pending = Fabricate(:user).tap { |user| user.update_column(:approved, false) }.account
     unconfirmed = Fabricate(:user).tap { |user| user.update_column(:confirmed_at, nil) }.account
     removed = Fabricate(:account, domain: 'gone.example', requested_deletion: true)
     all = local + remote

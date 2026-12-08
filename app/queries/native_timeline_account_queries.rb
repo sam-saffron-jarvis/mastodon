@@ -25,7 +25,7 @@ module NativeTimelineAccountQueries
     FROM accounts a
     LEFT JOIN account_stats stats ON stats.account_id = a.id
     LEFT JOIN LATERAL (
-      SELECT id, role_id, settings FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
+      SELECT id, role_id, settings, approved, confirmed_at FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
     ) u ON a.domain IS NULL
     LEFT JOIN user_roles everyone ON everyone.id = -99 AND u.id IS NOT NULL
     LEFT JOIN user_roles role ON role.id = COALESCE(u.role_id, everyone.id)
