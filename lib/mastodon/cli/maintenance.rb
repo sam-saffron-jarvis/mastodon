@@ -527,7 +527,9 @@ module Mastodon::CLI
 
       say 'Deduplicating domain_allows…'
       duplicate_record_ids(:domain_allows, 'domain').each do |row|
-        DomainAllow.where(id: row['ids'].split(',')).order(id: :desc).to_a.drop(1).each(&:destroy)
+        row['ids'].split(',').map(&:to_i).sort.reverse.drop(1).each do |id|
+          NativeDomainAllow.destroy_id(id)
+        end
       end
     ensure
       say 'Restoring domain_allows indexes…'

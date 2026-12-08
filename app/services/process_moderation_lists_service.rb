@@ -69,7 +69,7 @@ class ProcessModerationListsService < BaseService
   private
 
   def collect_retractions!(subscription)
-    DomainAllow.where(moderation_subscription_id: subscription.id).where.not(domain: subscription.advisories.domain_target_type.accept_action.pluck(:target_key)).find_each do |domain_allow|
+    NativeDomainAllow.each_managed(subscription.id, subscription.advisories.domain_target_type.accept_action.pluck(:target_key)) do |domain_allow|
       @retractions[domain_allow.domain] = Retraction.new(
         action: 'accept',
         target_type: 'domain',
@@ -127,7 +127,7 @@ class ProcessModerationListsService < BaseService
     case [advisory.target_type, advisory.action]
     when ['domain', 'accept']
       # TODO: error handling
-      domain_allow = DomainAllow.create!(domain: advisory.target_key, moderation_subscription_id: advisory.moderation_subscription_id)
+      domain_allow = NativeDomainAllow.create!(domain: advisory.target_key, moderation_subscription_id: advisory.moderation_subscription_id)
       representative.action_logs.create!(action: 'create', target: domain_allow, moderation_subscription_id: domain_allow.moderation_subscription_id)
       true
     when ['domain', 'reject'], ['domain', 'limit']

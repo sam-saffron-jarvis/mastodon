@@ -506,7 +506,7 @@ RSpec.describe 'Caching behavior' do
       let(:dummy_signature) { 'dummy-signature' }
 
       before do
-        DomainAllow.create!(domain: remote_actor.domain)
+        NativeDomainAllow.create!(domain: remote_actor.domain)
         remote_actor.follow!(alice)
       end
 

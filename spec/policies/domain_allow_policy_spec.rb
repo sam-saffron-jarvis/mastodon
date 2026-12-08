@@ -11,13 +11,13 @@ RSpec.describe DomainAllowPolicy do
   permissions :index?, :show?, :create?, :destroy? do
     context 'when admin' do
       it 'permits' do
-        expect(subject).to permit(admin, DomainAllow)
+        expect(subject).to permit(admin, :domain_allow)
       end
     end
 
     context 'when not admin' do
       it 'denies' do
-        expect(subject).to_not permit(john, DomainAllow)
+        expect(subject).to_not permit(john, :domain_allow)
       end
     end
   end

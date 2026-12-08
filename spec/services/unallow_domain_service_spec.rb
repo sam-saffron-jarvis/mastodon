@@ -51,7 +51,7 @@ RSpec.describe UnallowDomainService do
   end
 
   def bad_domain_allowed
-    DomainAllow.allowed?(bad_domain)
+    NativeDomainAllow.allowed?(bad_domain)
   end
 
   def bad_domain_account_exists

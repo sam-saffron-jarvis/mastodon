@@ -46,7 +46,7 @@ class ModerationSuggestion < ApplicationRecord
   def to_domain_allow
     raise ArgumentError unless target_type == 'domain' && action == 'accept'
 
-    DomainAllow.new(domain: target_key, moderation_subscription_id: moderation_subscription_id)
+    NativeDomainAllow::Candidate.new(domain: target_key, moderation_subscription_id: moderation_subscription_id)
   end
 
   def to_domain_block

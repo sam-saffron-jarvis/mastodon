@@ -66,6 +66,7 @@ module Admin
 
     def set_instances
       @instances = filtered_instances.page(params[:page])
+      NativeDomainAllow.preload_for(@instances)
     end
 
     def preload_delivery_failures!

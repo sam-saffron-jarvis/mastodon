@@ -23,9 +23,9 @@ module Admin
 
         @import.csv_rows.each do |row|
           domain = row['#domain'].strip
-          next if DomainAllow.allowed?(domain)
+          next if NativeDomainAllow.allowed?(domain)
 
-          domain_allow = DomainAllow.new(domain: domain)
+          domain_allow = NativeDomainAllow::Candidate.new(domain: domain)
           log_action :create, domain_allow if domain_allow.save
         end
         flash[:notice] = I18n.t('admin.domain_allows.created_msg')
@@ -47,7 +47,7 @@ module Admin
 
     def export_data
       CSV.generate(headers: export_headers, write_headers: true) do |content|
-        DomainAllow.allowed_domains.each do |domain|
+        NativeDomainAllow.allowed_domains.each do |domain|
           content << [domain]
         end
       end

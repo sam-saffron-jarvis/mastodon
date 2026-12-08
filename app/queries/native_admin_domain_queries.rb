@@ -4,13 +4,6 @@ module NativeAdminDomainQueries
   extend Qsql::Queries
 
   # rubocop:disable Rails/SquishedSQLHeredocs -- The standalone qsql check does not load Active Support.
-  Allows = many(<<~SQL)
-    SELECT id, domain, created_at
-    FROM domain_allows
-    WHERE TRUE /*before*/ /*after*/
-    ORDER BY id /*direction*/ LIMIT :limit
-  SQL
-
   EmailDomainBlocks = many(<<~SQL)
     SELECT id, domain, created_at, allow_with_approval
     FROM email_domain_blocks
@@ -29,7 +22,7 @@ module NativeAdminDomainQueries
 
   # rubocop:enable Rails/SquishedSQLHeredocs
 
-  [Allows, EmailDomainBlocks, Tags].each do |query|
+  [EmailDomainBlocks, Tags].each do |query|
     query.optional(:before, before: 'AND id < :max_id')
       .optional(:since, after: 'AND id > :since_id')
       .optional(:backward, direction: 'DESC')
