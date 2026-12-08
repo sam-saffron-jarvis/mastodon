@@ -2,12 +2,12 @@
 
 class Api::V2::Notifications::PoliciesController < Api::BaseController
   include Api::NativeWebClientMetadataRead
+  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, only: :show
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: :update
 
   before_action :require_user!
-  before_action :set_policy, only: :update
 
   def show
     return if native_web_client_metadata_read(:notification_policy) { render_native_policy }
@@ -17,6 +17,15 @@ class Api::V2::Notifications::PoliciesController < Api::BaseController
   end
 
   def update
+    policy = native_write(:notification_policy_update) { NativeNotificationPolicy.load(current_account.id) }
+    if policy
+      # Only batch the existing reads; assignment and persistence still go through Rails.
+      policy.record.account = current_account if policy.record.new_record?
+      policy.record.update!(resource_params)
+      return render json: policy, serializer: REST::NotificationPolicySerializer
+    end
+
+    set_policy
     @policy.update!(resource_params)
     render json: @policy, serializer: REST::NotificationPolicySerializer
   end
