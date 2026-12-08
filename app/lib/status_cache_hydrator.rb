@@ -53,11 +53,12 @@ class StatusCacheHydrator
   end
 
   def fill_status_payload(payload, status, account, nested: false, fresh: true)
+    bookmarks = BookmarkRepository::TABLE
     queries = [
       Favourite.where(account_id: account.id, status_id: status.id).arel.exists.as('favourited'),
       Status.where(account_id: account.id, reblog_of_id: status.id).arel.exists.as('reblogged'),
       ConversationMute.where(account_id: account.id, conversation_id: status.conversation_id).arel.exists.as('muted'),
-      Bookmark.where(account_id: account.id, status_id: status.id).arel.exists.as('bookmarked'),
+      bookmarks.project(1).where(bookmarks[:account_id].eq(account.id).and(bookmarks[:status_id].eq(status.id))).exists.as('bookmarked'),
     ]
 
     if status.account_id == account.id

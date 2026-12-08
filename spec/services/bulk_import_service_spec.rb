@@ -275,8 +275,8 @@ RSpec.describe BulkImportService do
       end
 
       before do
-        account.bookmarks.create!(status: already_bookmarked)
-        account.bookmarks.create!(status: bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: already_bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: bookmarked)
       end
 
       it 'enqueues workers for the expected rows and updates bookmarks after worker run' do
@@ -287,7 +287,7 @@ RSpec.describe BulkImportService do
 
         stub_fetch_remote_and_drain_workers
 
-        expect(account.bookmarks.map { |bookmark| bookmark.status.uri })
+        expect(bookmark_uris)
           .to contain_exactly(already_bookmarked.uri, status.uri, bookmarked.uri, 'https://domain.unknown/foo')
       end
     end
@@ -312,8 +312,8 @@ RSpec.describe BulkImportService do
       end
 
       before do
-        account.bookmarks.create!(status: already_bookmarked)
-        account.bookmarks.create!(status: bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: already_bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: bookmarked)
       end
 
       it 'enqueues workers for the expected rows and updates bookmarks' do
@@ -324,7 +324,7 @@ RSpec.describe BulkImportService do
 
         stub_fetch_remote_and_drain_workers
 
-        expect(account.bookmarks.map { |bookmark| bookmark.status.uri })
+        expect(bookmark_uris)
           .to contain_exactly(status.uri, bookmarked.uri, 'https://domain.unknown/foo')
       end
     end
@@ -456,6 +456,12 @@ RSpec.describe BulkImportService do
         .jobs
         .pluck('args')
         .flatten
+    end
+
+    def bookmark_uris
+      BookmarkRepository.each_account_batch(account.id, with_statuses: true).flat_map do |bookmarks|
+        bookmarks.map { |bookmark| bookmark.status&.uri }
+      end
     end
 
     def stub_resolve_account_and_drain_workers

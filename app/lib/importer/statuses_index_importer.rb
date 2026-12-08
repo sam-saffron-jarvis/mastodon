@@ -12,37 +12,47 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
       # could end up being a very large array
 
       scope.reorder(nil).find_in_batches(batch_size: @batch_size) do |tmp|
-        in_work_unit(tmp.map(&:status_id)) do |status_ids|
-          deleted = 0
-
-          bulk = ActiveRecord::Base.connection_pool.with_connection do
-            to_index = index.adapter.default_scope.where(id: status_ids)
-            crutches = Chewy::Index::Crutch::Crutches.new index, to_index
-            to_index.map do |object|
-              # This is unlikely to happen, but the post may have been
-              # un-interacted with since it was queued for indexing
-              if object.searchable_by.empty?
-                deleted += 1
-                { delete: { _id: object.id } }
-              else
-                { index: { _id: object.id, data: index.compose(object, crutches, fields: []) } }
-              end
-            end
-          end
-
-          indexed = bulk.size - deleted
-
-          Chewy::Index::Import::BulkRequest.new(index).perform(bulk)
-
-          [indexed, deleted]
-        end
+        index_batch(tmp)
       end
+    end
+
+    # Bookmarks are read through the typed store now, so they cannot be part
+    # of the ActiveRecord scope list above.
+    BookmarkRepository.each_local_batch(limit: @batch_size) do |rows|
+      index_batch(rows)
     end
 
     wait!
   end
 
   private
+
+  def index_batch(tmp)
+    in_work_unit(tmp.map(&:status_id)) do |status_ids|
+      deleted = 0
+
+      bulk = ActiveRecord::Base.connection_pool.with_connection do
+        to_index = index.adapter.default_scope.where(id: status_ids)
+        crutches = Chewy::Index::Crutch::Crutches.new index, to_index
+        to_index.map do |object|
+          # This is unlikely to happen, but the post may have been
+          # un-interacted with since it was queued for indexing
+          if object.searchable_by.empty?
+            deleted += 1
+            { delete: { _id: object.id } }
+          else
+            { index: { _id: object.id, data: index.compose(object, crutches, fields: []) } }
+          end
+        end
+      end
+
+      indexed = bulk.size - deleted
+
+      Chewy::Index::Import::BulkRequest.new(index).perform(bulk)
+
+      [indexed, deleted]
+    end
+  end
 
   def index
     StatusesIndex
@@ -54,7 +64,6 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
       local_mentions_scope,
       local_favourites_scope,
       local_votes_scope,
-      local_bookmarks_scope,
     ]
   end
 
@@ -64,10 +73,6 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
 
   def local_favourites_scope
     Favourite.where(account: Account.local).select(:id, :status_id)
-  end
-
-  def local_bookmarks_scope
-    Bookmark.select(:id, :status_id)
   end
 
   def local_votes_scope

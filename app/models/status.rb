@@ -87,7 +87,8 @@ class Status < ApplicationRecord
   has_one :owned_conversation, class_name: 'Conversation', foreign_key: 'parent_status_id', inverse_of: :parent_status, dependent: nil
 
   has_many :favourites, inverse_of: :status, dependent: :destroy
-  has_many :bookmarks, inverse_of: :status, dependent: :destroy
+  # Keep this in the original dependent-destroy slot, before reblogs.
+  set_callback :destroy, :before, :destroy_bookmark_entries
   has_many :reblogs, foreign_key: 'reblog_of_id', class_name: 'Status', inverse_of: :reblog, dependent: :destroy
   has_many :reblogged_by_accounts, through: :reblogs, class_name: 'Account', source: :account
   has_many :replies, foreign_key: 'in_reply_to_id', class_name: 'Status', inverse_of: :thread, dependent: nil
@@ -104,7 +105,6 @@ class Status < ApplicationRecord
   has_many :local_mentioned, -> { merge(Account.local) }, through: :active_mentions, source: :account
   has_many :local_favorited, -> { merge(Account.local) }, through: :favourites, source: :account
   has_many :local_reblogged, -> { merge(Account.local) }, through: :reblogs, source: :account
-  has_many :local_bookmarked, -> { merge(Account.local) }, through: :bookmarks, source: :account
   has_many :local_replied, -> { merge(Account.local) }, through: :replies, source: :account
 
   has_and_belongs_to_many :tags # rubocop:disable Rails/HasAndBelongsToMany
@@ -363,7 +363,7 @@ class Status < ApplicationRecord
     end
 
     def bookmarks_map(status_ids, account_id)
-      Bookmark.select(:status_id).where(status_id: status_ids).where(account_id: account_id).to_h { |f| [f.status_id, true] }
+      BookmarkRepository.status_ids(account_id, status_ids).index_with(true)
     end
 
     def reblogs_map(status_ids, account_id)
@@ -415,6 +415,10 @@ class Status < ApplicationRecord
   end
 
   private
+
+  def destroy_bookmark_entries
+    BookmarkRepository.destroy_for_status(self)
+  end
 
   def update_status_stat!(attrs)
     return if marked_for_destruction? || destroyed?

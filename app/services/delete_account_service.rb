@@ -207,9 +207,9 @@ class DeleteAccountService < BaseService
   end
 
   def purge_bookmarks!
-    @account.bookmarks.in_batches do |bookmarks|
-      Chewy.strategy.current.update(StatusesIndex, bookmarks.pluck(:status_id)) if Chewy.enabled?
-      bookmarks.delete_all
+    BookmarkRepository.each_account_batch(@account.id) do |bookmarks|
+      Chewy.strategy.current.update(StatusesIndex, bookmarks.map(&:status_id)) if Chewy.enabled?
+      BookmarkRepository.purge_batch(@account.id, bookmarks.map(&:id))
     end
   end
 

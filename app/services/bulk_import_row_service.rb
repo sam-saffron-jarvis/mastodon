@@ -36,7 +36,7 @@ class BulkImportRowService
     when :bookmarks
       return false unless StatusPolicy.new(@account, @target_status).show?
 
-      @account.bookmarks.find_or_create_by!(status: @target_status)
+      BookmarkRepository.create_or_find!(account: @account, status: @target_status)
     when :lists
       list = Lists::List.find_or_create_by_title!(@account, @data['list_name'])
 

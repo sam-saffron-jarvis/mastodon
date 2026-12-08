@@ -33,7 +33,6 @@ module Mastodon::CLI
     class FeaturedTag < ApplicationRecord; end
     class CustomEmoji < ApplicationRecord; end
     class CustomEmojiCategory < ApplicationRecord; end
-    class Bookmark < ApplicationRecord; end
     class WebauthnCredential < ApplicationRecord; end
     class FollowRecommendationSuppression < ApplicationRecord; end
     class CanonicalEmailBlock < ApplicationRecord; end
@@ -69,6 +68,34 @@ module Mastodon::CLI
 
     class AccountStat < ApplicationRecord
       belongs_to :account, inverse_of: :account_stat
+    end
+
+    # This CLI operates on historical schemas and intentionally does not run
+    # current application callbacks/queries during deduplication.
+    module BookmarkRows
+      TABLE = Arel::Table.new(:bookmarks)
+      BATCH_SIZE = 1000
+
+      def self.move(connection, column, source, destination)
+        batch = TABLE.project(TABLE[:id]).where(TABLE[column].eq(source)).order(TABLE[:id].asc).take(BATCH_SIZE)
+        loop do
+          ids = connection.select_values(batch)
+          ids.each do |id|
+            update = Arel::UpdateManager.new.table(TABLE)
+            update.set([[TABLE[column], Arel::Nodes.build_quoted(destination)], [TABLE[:updated_at], Arel::Nodes.build_quoted(Time.current)]])
+            update.where(TABLE[:id].eq(id))
+            # Contain a uniqueness conflict in its own savepoint: rows after a
+            # skipped duplicate still need to be moved.
+            connection.transaction(requires_new: true) { connection.update(update) }
+          rescue ActiveRecord::RecordNotUnique
+            next
+          end
+          break if ids.size < BATCH_SIZE
+
+          batch = TABLE.project(TABLE[:id]).where(TABLE[column].eq(source))
+            .where(TABLE[:id].gt(ids.last)).order(TABLE[:id].asc).take(BATCH_SIZE)
+        end
+      end
     end
 
     # Dummy class, to make migration possible across version changes
@@ -745,8 +772,8 @@ module Mastodon::CLI
     end
 
     def merge_statuses!(main_status, duplicate_status)
+      BookmarkRows.move(database_connection, :status_id, duplicate_status.id, main_status.id) if db_table_exists?(:bookmarks)
       owned_classes = [Favourite, Mention, Poll]
-      owned_classes << Bookmark if db_table_exists?(:bookmarks)
       owned_classes.each do |klass|
         klass.where(status_id: duplicate_status.id).find_each do |record|
           record.update_attribute(:status_id, main_status.id)

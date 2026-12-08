@@ -1,0 +1,93 @@
+# frozen_string_literal: true
+
+module BookmarkQueries
+  extend Qsql::Queries
+
+  fragment :columns, 'id, account_id, status_id, created_at, updated_at'
+
+  Find = one <<~SQL.squish
+    SELECT {columns} FROM bookmarks
+    WHERE account_id = :account_id AND status_id = :status_id
+  SQL
+
+  Exists = value <<~SQL.squish
+    SELECT EXISTS (SELECT 1 FROM bookmarks WHERE account_id = :account_id AND status_id = :status_id)
+  SQL
+
+  ById = one 'SELECT {columns} FROM bookmarks WHERE id = :id'
+
+  # `find_or_create_by!` only inserts on a miss; an existing pair returns the
+  # stored row. ON CONFLICT keeps the same outcome if a writer races this one.
+  Insert = one <<~SQL.squish
+    INSERT INTO bookmarks (account_id, status_id, created_at, updated_at)
+    VALUES (:account_id, :status_id, :now, :now)
+    ON CONFLICT (account_id, status_id) DO NOTHING
+    RETURNING {columns}
+  SQL
+
+  Delete = exec 'DELETE FROM bookmarks WHERE id = :id'
+
+  StatusIds = many <<~SQL.squish
+    SELECT status_id FROM bookmarks
+    WHERE account_id = :account_id AND status_id = ANY(:status_ids::bigint[])
+  SQL
+
+  LocalAccountIds = many <<~SQL.squish
+    SELECT b.account_id FROM bookmarks b
+    JOIN accounts a ON a.id = b.account_id
+    WHERE b.status_id = :status_id AND a.domain IS NULL
+  SQL
+
+  CountForAccount = value 'SELECT COUNT(*) FROM bookmarks WHERE account_id = :account_id'
+
+  # `find_each` batches by bookmark id. The export forces descending order.
+  AccountBatchUp = many <<~SQL.squish
+    SELECT {columns} FROM bookmarks
+    WHERE account_id = :account_id AND (NOT :has_after::boolean OR id > :after_id)
+    ORDER BY id ASC LIMIT :limit
+  SQL
+
+  AccountBatchDown = many <<~SQL.squish
+    SELECT {columns} FROM bookmarks
+    WHERE account_id = :account_id AND (NOT :has_before::boolean OR id < :before_id)
+    ORDER BY id DESC LIMIT :limit
+  SQL
+
+  # The stock statuses-index importer reads every bookmark row, not only rows
+  # owned by local accounts.
+  Batch = many <<~SQL.squish
+    SELECT {columns} FROM bookmarks
+    WHERE (NOT :has_after::boolean OR id > :after_id)
+    ORDER BY id ASC LIMIT :limit
+  SQL
+
+  StatusBatch = many <<~SQL.squish
+    SELECT {columns} FROM bookmarks
+    WHERE status_id = :status_id AND (NOT :has_after::boolean OR id > :after_id)
+    ORDER BY id ASC LIMIT :limit
+  SQL
+
+  # Bookmarks index fallback: the stock relation was
+  # `account.bookmarks.joins(:status)` with the Status `kept` default scope.
+  fragment :page_join, <<~SQL.squish
+    FROM bookmarks b
+    JOIN statuses s ON s.id = b.status_id AND s.deleted_at IS NULL
+    WHERE b.account_id = :account_id
+      AND (NOT :has_max::boolean OR b.id < :max_id)
+      AND (NOT :has_lower::boolean OR b.id > :lower_id)
+  SQL
+
+  PageDown = many <<~SQL.squish
+    SELECT b.id, b.account_id, b.status_id, b.created_at, b.updated_at {page_join}
+    ORDER BY b.id DESC LIMIT :limit
+  SQL
+
+  PageUp = many <<~SQL.squish
+    SELECT b.id, b.account_id, b.status_id, b.created_at, b.updated_at {page_join}
+    ORDER BY b.id ASC LIMIT :limit
+  SQL
+
+  Purge = exec <<~SQL.squish
+    DELETE FROM bookmarks WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
+  SQL
+end

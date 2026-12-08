@@ -178,7 +178,8 @@ class BackupService < BaseService
   end
 
   def bookmark_statuses
-    Status.reorder(nil).joins(:bookmarks).includes(:account).merge(account.bookmarks)
+    Status.reorder(nil).joins('INNER JOIN bookmarks ON bookmarks.status_id = statuses.id')
+      .where(BookmarkRepository::TABLE[:account_id].eq(account.id)).includes(:account)
   end
 
   def collection_presenter(id, size: 0)

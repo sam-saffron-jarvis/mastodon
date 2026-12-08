@@ -35,10 +35,12 @@ RSpec.describe 'Bookmarks' do
     it 'is idempotent for an already bookmarked status' do
       bookmark = Fabricate(:bookmark, account: user.account, status: status)
 
-      expect { subject }.to not_change { bookmark.reload.updated_at }
-        .and not_change(Bookmark, :count)
+      expect { subject }.to(
+        not_change { BookmarkRepository.find_entry(bookmark.id).updated_at }
+          .and(not_change { BookmarkRepository.count_for_account(user.account.id) })
+      )
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(200)
       expect(response.parsed_body).to include(bookmarked: true)
     end
 
@@ -48,9 +50,10 @@ RSpec.describe 'Bookmarks' do
 
       post "/api/v1/statuses/#{boost.id}/bookmark", headers: headers
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(200)
       expect(response.parsed_body).to include(id: boost.id.to_s, bookmarked: true)
-      expect(user.account.bookmarks.pluck(:status_id)).to eq([original.id])
+      expect(BookmarkRepository.find(account_id: user.account.id, status_id: original.id)).to be_present
+      expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
     end
 
     context 'with private status of not-followed account' do
@@ -105,42 +108,30 @@ RSpec.describe 'Bookmarks' do
     end
   end
 
-  describe 'bookmark creation with the native write experiment', use_transactional_tests: false, clean_committed_records: true do
-    it 'uses the stock statements for both fresh and duplicate bookmarks', :aggregate_failures do
+  describe 'typed bookmark write', use_transactional_tests: false, clean_committed_records: true do
+    it 'inserts once through qsql and reuses the row on a duplicate', :aggregate_failures do
       status = Fabricate(:status)
       path = "/api/v1/statuses/#{status.id}/bookmark"
-      write_headers = headers.merge('X-Qsql-Write' => '1')
 
-      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
-        stock_fresh = bookmark_statements { post path, headers: headers }
-        expect(response).to have_http_status(200)
-        stock_body = response.body
-        stock_repeat = bookmark_statements { post path, headers: headers }
-        expect(stock_fresh.grep(/\AINSERT INTO "bookmarks"/).size).to eq(1)
-        expect(stock_repeat).to include(start_with('SELECT')).and all(start_with('SELECT'))
-        Bookmark.find_by!(account: user.account, status: status).destroy!
+      first = bookmark_statements { post path, headers: headers }
+      expect(response).to have_http_status(200)
+      fresh_body = response.body
+      expect(first.count { |sql| sql.include?('INSERT INTO bookmarks') }).to eq(1)
 
-        expect(bookmark_statements { post path, headers: write_headers }).to eq(stock_fresh)
-        expect(response).to have_http_status(200)
-        expect(response.body).to eq(stock_body)
-        bookmark = Bookmark.find_by!(account: user.account, status: status)
-
-        expect(bookmark_statements { post path, headers: write_headers }).to eq(stock_repeat)
-        expect(response).to have_http_status(200)
-        expect(response.body).to eq(stock_body)
-        expect(user.account.bookmarks.pluck(:id)).to eq([bookmark.id])
-      end
+      repeat = bookmark_statements { post path, headers: headers }
+      expect(repeat.count { |sql| sql.include?('INSERT INTO bookmarks') }).to eq(0)
+      expect(response).to have_http_status(200)
+      expect(response.body).to eq(fresh_body)
+      expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
     end
+  end
 
-    def bookmark_statements(&block)
-      events = capture_notifications(/\A(?:sql\.active_record|sql\.qsql|native\.write_spike)\z/, &block)
-               .reject { |event| event.name == 'sql.qsql' && event.payload[:label] == 'FilterCacheQueries::Rules' }
-      expect(events.map(&:name).uniq).to eq(['sql.active_record'])
+  def bookmark_statements(&block)
+    events = capture_notifications(/\A(?:sql\.active_record|sql\.qsql)\z/, &block)
 
-      events.filter_map do |event|
-        sql = event.payload[:sql]
-        sql if !event.payload[:cached] && sql&.include?('"bookmarks"')
-      end
+    events.filter_map do |event|
+      sql = event.payload[:sql]
+      sql if !event.payload[:cached] && sql&.include?('bookmarks')
     end
   end
 
@@ -156,7 +147,7 @@ RSpec.describe 'Bookmarks' do
     context 'with public status' do
       context 'when the status was previously bookmarked' do
         before do
-          Bookmark.find_or_create_by!(account: user.account, status: status)
+          BookmarkRepository.create_or_find!(account: user.account, status: status)
         end
 
         it 'unbookmarks the status successfully and includes updated json', :aggregate_failures do
@@ -177,7 +168,7 @@ RSpec.describe 'Bookmarks' do
         let(:status) { Fabricate(:status) }
 
         before do
-          Bookmark.find_or_create_by!(account: user.account, status: status)
+          BookmarkRepository.create_or_find!(account: user.account, status: status)
           status.account.block!(user.account)
         end
 
@@ -214,7 +205,7 @@ RSpec.describe 'Bookmarks' do
 
       post "/api/v1/statuses/#{own_status.id}/unbookmark", headers: headers
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(200)
       expect(response.parsed_body).to include(bookmarked: false)
       expect(policy.last_inspected).to eq(own_status.id)
     end
@@ -232,24 +223,18 @@ RSpec.describe 'Bookmarks' do
     end
   end
 
-  describe 'native unbookmark candidate', use_transactional_tests: false, clean_committed_records: true do
+  describe 'typed unbookmark write', use_transactional_tests: false, clean_committed_records: true do
     it 'removes an existing bookmark even if the author blocks the viewer', :aggregate_failures do
       status = Fabricate(:status)
       status.account.block!(user.account)
       path = "/api/v1/statuses/#{status.id}/unbookmark"
-      Fabricate(:bookmark, account: user.account, status: status)
-      post path, headers: headers
-      expect(response).to have_http_status(:ok)
-      stock_body = response.body
-
       bookmark = Fabricate(:bookmark, account: user.account, status: status)
-      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
-        events = capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: headers.merge('X-Qsql-Write' => '1') }
-        expect(events.map(&:payload)).to include(a_hash_including(label: 'NativeBookmarkWriteQueries::Delete'), { endpoint: :status_unbookmark, path: :native, reason: :supported })
-      end
-      expect(response).to have_http_status(:ok)
-      expect(response.body).to eq(stock_body)
-      expect(Bookmark.exists?(bookmark.id)).to be false
+
+      statements = bookmark_statements { post path, headers: headers }
+
+      expect(response).to have_http_status(200)
+      expect(statements.count { |sql| sql.include?('DELETE FROM bookmarks') }).to eq(1)
+      expect(BookmarkRepository.find_entry(bookmark.id)).to be_nil
     end
   end
 end

@@ -17,9 +17,23 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, c
     end
   end
 
+  # Bookmark is no longer an ActiveRecord model: the serializer's
+  # `bookmarked` readers are now BookmarkQueries::Exists (lazy) and
+  # BookmarkQueries::StatusIds (relationship presenter). They are the only qsql
+  # events allowed on a stock path.
+  def bookmark_read?(event)
+    event.name == 'sql.qsql' && %w(BookmarkQueries::Exists BookmarkQueries::StatusIds).include?(event.payload[:label])
+  end
+
+  def bookmark_reads(events)
+    events.select { |event| bookmark_read?(event) }
+  end
+
   def expect_stock_write(events, endpoint, reason: :unsupported_shape)
+    bookmark_events = bookmark_reads(events)
+    expect(bookmark_events.size).to be <= 2
     expected = { endpoint: endpoint, path: :stock, reason: }
-    expect(events.map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
+    expect((events - bookmark_events).map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
   end
 
   def expect_native_response(events, endpoint)
@@ -152,13 +166,13 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, c
     end
 
     expect(response).to have_http_status(200)
-    expect(events).to be_empty
+    expect(events - bookmark_reads(events)).to be_empty
   end
 
   it 'does not probe without the header' do
     events = probe_status_write { post '/api/v1/statuses', headers: headers, params: { status: 'Stock' } }
 
     expect(response).to have_http_status(200)
-    expect(events).to be_empty
+    expect(events - bookmark_reads(events)).to be_empty
   end
 end

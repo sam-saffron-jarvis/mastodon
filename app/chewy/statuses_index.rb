@@ -52,7 +52,13 @@ class StatusesIndex < Chewy::Index
     },
   }
 
-  index_scope ::Status.unscoped.kept.without_reblogs.includes(:media_attachments, :local_mentioned, :local_favorited, :local_reblogged, :local_bookmarked, :tags, preview_cards_status: :preview_card, preloadable_poll: :local_voters), delete_if: ->(status) { status.searchable_by.empty? }
+  local_bookmarkers = <<~SQL.squish
+    ARRAY(SELECT b.account_id FROM bookmarks b INNER JOIN accounts a ON a.id = b.account_id
+      WHERE b.status_id = statuses.id AND a.domain IS NULL) AS local_bookmarker_ids
+  SQL
+  index_scope ::Status.unscoped.kept.without_reblogs.select('statuses.*', local_bookmarkers)
+    .includes(:media_attachments, :local_mentioned, :local_favorited, :local_reblogged, :tags, preview_cards_status: :preview_card, preloadable_poll: :local_voters),
+              delete_if: ->(status) { status.searchable_by.empty? }
 
   root date_detection: false do
     field(:id, type: 'long')

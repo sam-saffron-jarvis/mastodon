@@ -141,15 +141,17 @@ class BulkImportService < BaseService
     rows_by_uri = @import.rows.index_by { |row| row.data['uri'] }
 
     if @import.overwrite?
-      @account.bookmarks.includes(:status).find_each do |bookmark|
-        row = rows_by_uri.delete(ActivityPub::TagManager.instance.uri_for(bookmark.status))
+      BookmarkRepository.each_account_batch(@account.id, with_statuses: true) do |bookmarks|
+        bookmarks.each do |bookmark|
+          row = rows_by_uri.delete(ActivityPub::TagManager.instance.uri_for(bookmark.status))
 
-        if row.nil?
-          bookmark.destroy!
-        else
-          row.destroy
-          @import.processed_items += 1
-          @import.imported_items += 1
+          if row.nil?
+            BookmarkRepository.destroy(bookmark, account: @account)
+          else
+            row.destroy
+            @import.processed_items += 1
+            @import.imported_items += 1
+          end
         end
       end
 

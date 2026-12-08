@@ -1,0 +1,306 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+
+RSpec.describe BookmarkRepository do
+  let(:account) { Fabricate(:account) }
+  let(:status) { Fabricate(:status) }
+
+  describe '.create_or_find!' do
+    it 'inserts one row and returns its attributes' do
+      bookmark = described_class.create_or_find!(account: account, status: status)
+
+      expect(bookmark.id).to be_present
+      expect(bookmark.account_id).to eq(account.id)
+      expect(bookmark.status_id).to eq(status.id)
+      expect(described_class.count_for_account(account.id)).to eq(1)
+    end
+
+    it 'is idempotent for an already bookmarked status' do
+      first = described_class.create_or_find!(account: account, status: status)
+
+      expect { described_class.create_or_find!(account: account, status: status) }.to(
+        not_change { described_class.find_entry(first.id).updated_at }
+          .and(not_change { described_class.count_for_account(account.id) })
+      )
+    end
+
+    it 'does not consume a sequence value for a duplicate' do
+      described_class.create_or_find!(account: account, status: status)
+      sequence = -> { ActiveRecord::Base.connection.select_value('SELECT last_value FROM bookmarks_id_seq').to_i }
+      before = sequence.call
+
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(sequence.call).to eq(before)
+    end
+
+    it 'stores the original status when the target is a boost' do
+      original = Fabricate(:status)
+      boost = Fabricate(:status, reblog: original)
+
+      bookmark = described_class.create_or_find!(account: account, status: boost)
+
+      expect(bookmark.status_id).to eq(original.id)
+      expect(described_class.find(account_id: account.id, status_id: boost.id)).to be_nil
+      expect(described_class.find(account_id: account.id, status_id: original.id)).to be_present
+    end
+
+    it 'raises the stock uniqueness error when a boost normalises to an existing bookmark' do
+      original = Fabricate(:status)
+      boost = Fabricate(:status, reblog: original)
+      described_class.create_or_find!(account: account, status: original)
+
+      expect { described_class.create_or_find!(account: account, status: boost) }
+        .to raise_error(ActiveRecord::RecordInvalid, 'Validation failed: Status has already been taken')
+    end
+
+    it 'updates the statuses index for a new row' do
+      allow(Chewy).to receive(:enabled?).and_return(true)
+      allow(Chewy.strategy.current).to receive(:name).and_return(:base)
+      allow(StatusesIndex).to receive(:update_index)
+
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(StatusesIndex).to have_received(:update_index).with(status).once
+    end
+
+    it 'does not update the statuses index for a stored row' do
+      described_class.create_or_find!(account: account, status: status)
+      allow(Chewy).to receive(:enabled?).and_return(true)
+      allow(Chewy.strategy.current).to receive(:name).and_return(:base)
+      allow(StatusesIndex).to receive(:update_index)
+
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(StatusesIndex).to_not have_received(:update_index)
+    end
+  end
+
+  describe '.exists?' do
+    it 'reports the pair and ignores another account' do
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(described_class.exists?(account_id: account.id, status_id: status.id)).to be true
+      expect(described_class.exists?(account_id: Fabricate(:account).id, status_id: status.id)).to be false
+    end
+  end
+
+  describe '.status_ids' do
+    it 'returns only this account page matches' do
+      first = Fabricate(:status)
+      second = Fabricate(:status)
+      described_class.create_or_find!(account: account, status: first)
+      described_class.create_or_find!(account: account, status: second)
+      described_class.create_or_find!(account: Fabricate(:account), status: Fabricate(:status))
+
+      expect(described_class.status_ids(account.id, [first.id, second.id])).to contain_exactly(first.id, second.id)
+      expect(described_class.status_ids(account.id, [])).to eq([])
+    end
+  end
+
+  describe '.local_account_ids' do
+    it 'keeps local bookmarkers only' do
+      remote = Fabricate(:account, domain: 'remote.example')
+      described_class.create_or_find!(account: account, status: status)
+      described_class.create_or_find!(account: remote, status: status)
+
+      expect(described_class.local_account_ids(status.id)).to eq([account.id])
+    end
+  end
+
+  describe '.page' do
+    it 'returns kept statuses in bookmark-id order with the stock cursors' do
+      first = described_class.create_or_find!(account: account, status: Fabricate(:status))
+      second = described_class.create_or_find!(account: account, status: Fabricate(:status))
+      third = described_class.create_or_find!(account: account, status: Fabricate(:status))
+      removed = described_class.create_or_find!(account: account, status: Fabricate(:status))
+      removed.status.discard
+
+      expect(described_class.page(account.id, 10, {}).map(&:id)).to eq([third.id, second.id, first.id])
+      expect(described_class.page(account.id, 10, { max_id: second.id }).map(&:id)).to eq([first.id])
+      expect(described_class.page(account.id, 10, { since_id: first.id }).map(&:id)).to eq([third.id, second.id])
+      expect(described_class.page(account.id, 10, { min_id: first.id }).map(&:id)).to eq([third.id, second.id])
+      expect(described_class.page(account.id, 2, {}).map(&:id)).to eq([third.id, second.id])
+      expect(described_class.page(account.id, 10, {})).to all(have_attributes(status: be_present))
+    end
+
+    it 'does not cross into another account' do
+      described_class.create_or_find!(account: account, status: status)
+      other = described_class.create_or_find!(account: Fabricate(:account), status: Fabricate(:status))
+
+      expect(described_class.page(account.id, 10, {}).map(&:id)).to_not include(other.id)
+    end
+  end
+
+  describe '.destroy' do
+    it 'removes the row' do
+      bookmark = described_class.create_or_find!(account: account, status: status)
+
+      described_class.destroy(bookmark, account: account)
+
+      expect(described_class.find_entry(bookmark.id)).to be_nil
+      expect(described_class.count_for_account(account.id)).to eq(0)
+    end
+
+    it 'rewinds the cleanup cursor for a self-authored bookmark' do
+      own_status = Fabricate(:status, account: account)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: account)
+      bookmark = described_class.create_or_find!(account: account, status: own_status)
+      policy.record_last_inspected(own_status.id + 1)
+
+      described_class.destroy(bookmark, account: account)
+
+      expect(policy.last_inspected).to eq(own_status.id)
+    end
+
+    it 'does not rewind the cleanup cursor for another author' do
+      policy = Fabricate(:account_statuses_cleanup_policy, account: account)
+      bookmark = described_class.create_or_find!(account: account, status: status)
+      policy.record_last_inspected(status.id + 1)
+
+      described_class.destroy(bookmark, account: account)
+
+      expect(policy.last_inspected).to eq(status.id + 1)
+    end
+
+    it 'updates the statuses index after the delete' do
+      bookmark = described_class.create_or_find!(account: account, status: status)
+      allow(Chewy).to receive(:enabled?).and_return(true)
+      allow(Chewy.strategy.current).to receive(:name).and_return(:base)
+      allow(StatusesIndex).to receive(:update_index)
+
+      described_class.destroy(bookmark, account: account)
+
+      expect(StatusesIndex).to have_received(:update_index).with(status).once
+    end
+  end
+
+  describe '.destroy_for_status' do
+    it 'removes every account bookmark and rewinds only the author cleanup cursor' do
+      own_status = Fabricate(:status, account: account)
+      other_account = Fabricate(:account)
+      own_bookmark = described_class.create_or_find!(account: account, status: own_status)
+      other_bookmark = described_class.create_or_find!(account: other_account, status: own_status)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: account)
+      policy.record_last_inspected(own_status.id + 1)
+
+      described_class.destroy_for_status(own_status)
+
+      expect(described_class.find_entry(own_bookmark.id)).to be_nil
+      expect(described_class.find_entry(other_bookmark.id)).to be_nil
+      expect(policy.last_inspected).to eq(own_status.id)
+    end
+  end
+
+  describe '.destroy_for_account' do
+    it 'removes all of the account bookmarks' do
+      bookmarks = Array.new(3) { described_class.create_or_find!(account: account, status: Fabricate(:status)) }
+      kept = described_class.create_or_find!(account: Fabricate(:account), status: Fabricate(:status))
+
+      described_class.destroy_for_account(account)
+
+      expect(described_class.count_for_account(account.id)).to eq(0)
+      expect(bookmarks.map { |bookmark| described_class.find_entry(bookmark.id) }).to all(be_nil)
+      expect(described_class.find_entry(kept.id)).to be_present
+    end
+  end
+
+  describe '.purge_batch' do
+    it 'deletes without running the destroy cleanup rewind' do
+      own_status = Fabricate(:status, account: account)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: account)
+      bookmark = described_class.create_or_find!(account: account, status: own_status)
+      policy.record_last_inspected(own_status.id + 1)
+
+      described_class.purge_batch(account.id, [bookmark.id])
+
+      expect(described_class.find_entry(bookmark.id)).to be_nil
+      expect(policy.last_inspected).to eq(own_status.id + 1)
+    end
+  end
+
+  describe '.each_account_batch' do
+    it 'walks descending bookmark ids with statuses attached' do
+      bookmarks = Array.new(3) { described_class.create_or_find!(account: account, status: Fabricate(:status)) }
+      seen = []
+      described_class.each_account_batch(account.id, limit: 2, descending: true, with_statuses: true) do |rows|
+        seen.concat(rows)
+      end
+
+      expect(seen.map(&:id)).to eq(bookmarks.reverse.map(&:id))
+      expect(seen.map { |row| row.status.id }).to eq(bookmarks.reverse.map(&:status_id))
+    end
+  end
+
+  describe '.each_local_batch' do
+    it 'reads every bookmark row, including remote bookmarkers' do
+      local = described_class.create_or_find!(account: account, status: status)
+      remote = described_class.create_or_find!(account: Fabricate(:account, domain: 'remote.example'), status: Fabricate(:status))
+      seen = []
+      described_class.each_local_batch(limit: 1) { |rows| seen.concat(rows) }
+
+      expect(seen.map(&:id)).to contain_exactly(local.id, remote.id)
+    end
+  end
+
+  describe 'dependent teardown callbacks' do
+    it 'is wired into Status#destroy' do
+      own_status = Fabricate(:status, account: account)
+      bookmark = described_class.create_or_find!(account: account, status: own_status)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: account)
+      policy.record_last_inspected(own_status.id + 1)
+
+      own_status.destroy!
+
+      expect(described_class.find_entry(bookmark.id)).to be_nil
+      expect(policy.last_inspected).to eq(own_status.id)
+    end
+
+    it 'is wired into Account#destroy' do
+      bookmark = described_class.create_or_find!(account: account, status: status)
+
+      account.destroy!
+
+      expect(described_class.find_entry(bookmark.id)).to be_nil
+    end
+  end
+
+  describe 'dependent readers' do
+    it 'answers Account#bookmarked? through the proper status' do
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(account.bookmarked?(status)).to be true
+      expect(account.bookmarked?(Fabricate(:status, reblog: status))).to be true
+    end
+
+    it 'fills Status.bookmarks_map' do
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(Status.bookmarks_map([status.id, Fabricate(:status).id], account.id)).to eq(status.id => true)
+    end
+
+    it 'adds local bookmarkers to the private search audience' do
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(status.searchable_by).to include(account.id)
+    end
+
+    it 'excludes bookmarked statuses from the unused-media scope' do
+      attachment = Fabricate(:media_attachment, status: status)
+      described_class.create_or_find!(account: account, status: status)
+
+      expect(MediaAttachment.where(id: attachment.id).without_local_interaction).to be_empty
+    end
+  end
+
+  describe 'Chewy index scope' do
+    it 'preloads local bookmarker ids into searchable_by' do
+      described_class.create_or_find!(account: account, status: status)
+      row = StatusesIndex.adapter.default_scope.find(status.id)
+
+      expect(row[:local_bookmarker_ids]).to eq([account.id])
+      expect(row.searchable_by).to include(account.id)
+    end
+  end
+end

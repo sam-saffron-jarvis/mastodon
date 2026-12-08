@@ -197,7 +197,7 @@ module Account::Interactions
   end
 
   def bookmarked?(status)
-    status.proper.bookmarks.exists?(account: self)
+    BookmarkRepository.exists?(account_id: id, status_id: status.proper.id)
   end
 
   def reblogged?(status)
