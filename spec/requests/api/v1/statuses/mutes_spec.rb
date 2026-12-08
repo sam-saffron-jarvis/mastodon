@@ -8,9 +8,7 @@ RSpec.describe 'API V1 Statuses Mutes' do
   let(:scopes)  { 'write:mutes' }
   let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
 
-  describe 'native mute candidate', use_transactional_tests: false do
-    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
-
+  describe 'native mute candidate', use_transactional_tests: false, clean_committed_records: true do
     it 'requires both opt-ins and preserves the response across repeated mutes', :aggregate_failures do
       status = Fabricate(:status, account: user.account)
       path = "/api/v1/statuses/#{status.id}/mute"
@@ -39,9 +37,7 @@ RSpec.describe 'API V1 Statuses Mutes' do
     end
   end
 
-  describe 'native unmute candidate', use_transactional_tests: false do
-    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
-
+  describe 'native unmute candidate', use_transactional_tests: false, clean_committed_records: true do
     it 'matches stock for present and absent mutes and does not delete another account’s row', :aggregate_failures do
       status = Fabricate(:status, account: user.account)
       other_mute = Fabricate(:account).mute_conversation!(status.conversation)

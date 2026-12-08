@@ -105,9 +105,7 @@ RSpec.describe 'Bookmarks' do
     end
   end
 
-  describe 'bookmark creation with the native write experiment', use_transactional_tests: false do
-    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
-
+  describe 'bookmark creation with the native write experiment', use_transactional_tests: false, clean_committed_records: true do
     it 'uses the stock statements for both fresh and duplicate bookmarks', :aggregate_failures do
       status = Fabricate(:status)
       path = "/api/v1/statuses/#{status.id}/bookmark"
@@ -233,9 +231,7 @@ RSpec.describe 'Bookmarks' do
     end
   end
 
-  describe 'native unbookmark candidate', use_transactional_tests: false do
-    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
-
+  describe 'native unbookmark candidate', use_transactional_tests: false, clean_committed_records: true do
     it 'removes an existing bookmark even if the author blocks the viewer', :aggregate_failures do
       status = Fabricate(:status)
       status.account.block!(user.account)

@@ -86,7 +86,7 @@ RSpec.describe 'Favourites', :inline_jobs do
     end
   end
 
-  describe 'favourite write experiment', inline_jobs: false, use_transactional_tests: false do
+  describe 'favourite write experiment', inline_jobs: false, use_transactional_tests: false, clean_committed_records: true do
     let(:status) { Fabricate(:status) }
     let(:path) { "/api/v1/statuses/#{status.id}/favourite" }
     let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
@@ -94,8 +94,6 @@ RSpec.describe 'Favourites', :inline_jobs do
     around do |example|
       ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') { example.run }
     end
-
-    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
 
     it 'does not probe qsql for fresh or duplicate favourites', :aggregate_failures do
       allow(ActivityTracker).to receive(:increment).and_call_original
@@ -230,9 +228,7 @@ RSpec.describe 'Favourites', :inline_jobs do
     end
   end
 
-  describe 'native unfavourite candidate', inline_jobs: false, use_transactional_tests: false do
-    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
-
+  describe 'native unfavourite candidate', inline_jobs: false, use_transactional_tests: false, clean_committed_records: true do
     it 'leaves predicted serialization and asynchronous removal on stock', :aggregate_failures do
       status = Fabricate(:status)
       favourite = Fabricate(:favourite, account: user.account, status: status)

@@ -67,9 +67,7 @@ RSpec.describe 'API V1 Polls Votes' do
     end
   end
 
-  describe 'native vote candidate', use_transactional_tests: false do
-    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
-
+  describe 'native vote candidate', use_transactional_tests: false, clean_committed_records: true do
     it 'keeps hidden totals, voter counts and distribution decisions on the service', :aggregate_failures do
       poll = Fabricate(:poll, hide_totals: true, voters_count: 0)
 

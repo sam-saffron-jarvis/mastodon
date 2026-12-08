@@ -59,9 +59,7 @@ RSpec.describe 'Pins' do
       end
     end
 
-    context 'when the status is already pinned', use_transactional_tests: false do
-      after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
-
+    context 'when the status is already pinned', use_transactional_tests: false, clean_committed_records: true do
       before { Fabricate(:status_pin, status: status, account: user.account) }
 
       it 'rejects the duplicate without distributing a second Add' do
@@ -144,7 +142,7 @@ RSpec.describe 'Pins' do
       end
     end
 
-    it 'rewinds the cleanup cursor before distributing the Remove activity', use_transactional_tests: false do
+    it 'rewinds the cleanup cursor before distributing the Remove activity', use_transactional_tests: false, clean_committed_records: true do
       Fabricate(:status_pin, status: status, account: user.account)
       policy = Fabricate(:account_statuses_cleanup_policy, account: user.account)
       policy.record_last_inspected(status.id + 1)
@@ -162,8 +160,6 @@ RSpec.describe 'Pins' do
 
       expect(response).to have_http_status(:ok)
       expect(ActivityPub::RawDistributionWorker).to have_received(:perform_async).once
-    ensure
-      DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks))
     end
 
     context 'when the status is not pinned' do

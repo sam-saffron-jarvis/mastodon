@@ -2,15 +2,8 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
+RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, clean_committed_records: true do
   include_context 'with API authentication'
-
-  around do |example|
-    DatabaseCleaner.cleaning { example.run }
-  ensure
-    Rails.application.load_seed
-    Setting.registrations_mode = 'open'
-  end
 
   let(:scopes) { 'write:statuses' }
   let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
