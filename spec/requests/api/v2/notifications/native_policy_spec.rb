@@ -73,10 +73,10 @@ RSpec.describe 'Native notification policy' do
 
   it 'keeps nonexact query/formats and HEAD on stock' do
     add_request(user.account, Fabricate(:remote_account), 10)
-    %w(?limit=20 ?flag=x ?offset[]=4 .json).each do |suffix|
+    %w(?limit=20 ?flag=x ?offset[]=4).each do |suffix|
       expect_parity(url: "#{path}#{suffix}", route: :fallback, reason: :unsupported_params)
     end
-    expect_parity(url: "#{path}/", status: 404, route: nil)
+    %w(.json /).each { |suffix| expect_parity(url: "#{path}#{suffix}", status: 404, route: nil) }
     expect_parity(method: :head, route: :fallback, reason: :unsupported_method)
   end
 
