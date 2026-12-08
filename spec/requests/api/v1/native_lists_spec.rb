@@ -15,20 +15,26 @@ RSpec.describe 'Native lists' do
 
   def read_lists(path, request_headers)
     events = []
+    queries = []
     observer = ->(*args) { events << args.last.slice(:endpoint, :path, :reason) }
-    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') { get path, headers: request_headers }
+    query_observer = ->(*args) { queries << args.last[:label] }
+    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') do
+      ActiveSupport::Notifications.subscribed(query_observer, 'sql.qsql') { get path, headers: request_headers }
+    end
 
-    [[response.status, response.body, response.headers.values_at('Content-Type', 'Link', 'ETag', 'Cache-Control', 'Vary')], events]
+    [[response.status, response.body, response.headers.values_at('Content-Type', 'Link', 'ETag', 'Cache-Control', 'Vary', 'WWW-Authenticate')], events, queries]
   end
 
-  def expect_parity(path: '/api/v1/lists', request_headers: headers, status: 200, route: :native, reason: :supported)
-    stock, stock_events = read_lists(path, request_headers)
-    candidate, candidate_events = read_lists(path, request_headers.merge('X-Qsql-Native' => '1'))
+  def expect_parity(path: '/api/v1/lists', request_headers: headers, status: 200, endpoint: :lists, route: :native, reason: :supported, query: 'Owned')
+    stock, stock_events, stock_queries = read_lists(path, request_headers)
+    candidate, candidate_events, candidate_queries = read_lists(path, request_headers.merge('X-Qsql-Native' => '1'))
 
     expect(stock.first).to eq(status)
     expect(stock_events).to be_empty
+    expect(stock_queries).to be_empty
     expect(candidate).to eq(stock)
-    expect(candidate_events).to eq(route ? [{ endpoint: :lists, path: route, reason: }] : [])
+    expect(candidate_events).to eq(route ? [{ endpoint:, path: route, reason: }] : [])
+    expect(candidate_queries).to eq(route == :native ? ["NativeListQueries::#{query}"] : [])
     JSON.parse(stock[1])
   end
 
@@ -47,8 +53,19 @@ RSpec.describe 'Native lists' do
     expect_parity(status: 403, route: nil)
   end
 
-  it 'leaves show on stock without dispatching the index reader' do
-    expect(expect_parity(path: "/api/v1/lists/#{lists.first.id}", route: nil)).to include('id' => lists.first.id.to_s)
+  it 'uses the owned row for show and returns the same not found response for missing or foreign lists' do
+    list = lists.first
+    foreign = List.where.not(account: user.account).sole
+
+    expect(expect_parity(path: "/api/v1/lists/#{list.id}", endpoint: :list_show, query: 'OwnedById')).to include('id' => list.id.to_s)
+    [foreign.id, -1].each do |id|
+      expect_parity(path: "/api/v1/lists/#{id}", status: 404, endpoint: :list_show, query: 'OwnedById')
+    end
+  end
+
+  it 'keeps unsupported show IDs and query shapes on stock' do
+    expect_parity(path: '/api/v1/lists/not-a-number', status: 404, endpoint: :list_show, route: :fallback, reason: :unsupported_list_id)
+    expect_parity(path: "/api/v1/lists/#{lists.first.id}?limit=1", endpoint: :list_show, route: :fallback, reason: :unsupported_params)
   end
 
   it 'leaves all non-boot query shapes on stock' do

@@ -3,7 +3,7 @@
 module Api::NativeWebClientMetadataRead
   private
 
-  # The block renders on success (returning nil), or returns a stock fallback reason.
+  # The block handles the request (returning nil), or returns a stock fallback reason.
   def native_web_client_metadata_read(endpoint, route_keys = [])
     return false unless request.headers['X-Qsql-Native'] == '1'
 
