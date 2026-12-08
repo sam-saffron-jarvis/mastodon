@@ -66,7 +66,10 @@ module NativePolledRead
   def credentials(user)
     account = user.account
     Qsql.with do |db|
-      payload = render_account(db, account.id, account.id)
+      follow_requests = nil
+      payload = render_account(db, account.id, account.id) do |batch|
+        follow_requests = batch.call(Queries::FollowRequests, account_id: account.id)
+      end
       next unless payload
 
       association_keys = %i(moved emojis roles fields)
@@ -74,7 +77,7 @@ module NativePolledRead
       payload[:source] = {
         privacy: user.setting_default_privacy, sensitive: user.setting_default_sensitive,
         language: user.setting_default_language, note: account.note, fields: account.fields.map(&:to_h),
-        follow_requests_count: Queries::FollowRequests.call(db, account_id: account.id),
+        follow_requests_count: follow_requests.value,
         hide_collections: account.hide_collections, discoverable: account.discoverable,
         indexable: account.indexable, attribution_domains: account.attribution_domains,
         quote_policy: user.setting_default_quote_policy,
@@ -90,14 +93,19 @@ module NativePolledRead
     end
   end
 
-  def render_account(db, id, viewer_id)
-    render_loaded_account(db, NativeTimeline::Accounts.new(db, [id], viewer_id), id)
+  def render_account(db, id, viewer_id, &enqueue)
+    render_loaded_account(db, NativeTimeline::Accounts.new(db, [id], viewer_id), id, &enqueue)
   end
 
   def render_loaded_account(db, accounts, id)
-    return if accounts[id]&.invalidated_username?
+    account = accounts[id]
+    return if !account || account.invalidated_username?
 
-    extras = db.pipeline { |batch| [accounts.enqueue_emojis(batch, {}), accounts.enqueue_profile_mentions(batch)] }
+    extras = db.pipeline do |batch|
+      results = [accounts.enqueue_emojis(batch, {}), accounts.enqueue_profile_mentions(batch)]
+      yield batch if block_given?
+      results
+    end
     accounts.resolve_extras(*extras)
     accounts.render(id)&.dup
   end
