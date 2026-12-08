@@ -76,7 +76,8 @@ RSpec.describe 'Native notification policy' do
     %w(?limit=20 ?flag=x ?offset[]=4).each do |suffix|
       expect_parity(url: "#{path}#{suffix}", route: :fallback, reason: :unsupported_params)
     end
-    %w(.json /).each { |suffix| expect_parity(url: "#{path}#{suffix}", status: 404, route: nil) }
+    expect_parity(url: "#{path}.json", status: 404, route: nil)
+    expect_parity(url: "#{path}/", route: :fallback, reason: :unsupported_params)
     expect_parity(method: :head, route: :fallback, reason: :unsupported_method)
   end
 
