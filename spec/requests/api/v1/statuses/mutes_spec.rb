@@ -39,6 +39,32 @@ RSpec.describe 'API V1 Statuses Mutes' do
     end
   end
 
+  describe 'native unmute candidate', use_transactional_tests: false do
+    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
+
+    it 'matches stock for present and absent mutes and does not delete another account’s row', :aggregate_failures do
+      status = Fabricate(:status, account: user.account)
+      other_mute = Fabricate(:account).mute_conversation!(status.conversation)
+      path = "/api/v1/statuses/#{status.id}/unmute"
+      user.account.mute_conversation!(status.conversation)
+
+      post path, headers: headers
+      expect(response).to have_http_status(:ok)
+      stock_body = response.body
+      user.account.mute_conversation!(status.conversation)
+
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+        2.times do
+          events = capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: headers.merge('X-Qsql-Write' => '1') }
+          expect(events.map(&:payload)).to include(a_hash_including(label: 'NativeConversationMuteQueries::Unmute'), { endpoint: :status_unmute, path: :native, reason: :supported })
+          expect(response).to have_http_status(:ok)
+          expect(response.body).to eq(stock_body)
+        end
+      end
+      expect(ConversationMute.where(conversation: status.conversation).pluck(:id)).to eq([other_mute.id])
+    end
+  end
+
   context 'with an oauth token' do
     describe 'POST /api/v1/statuses/:status_id/mute' do
       let(:status) { Fabricate(:status, account: user.account) }
@@ -71,6 +97,17 @@ RSpec.describe 'API V1 Statuses Mutes' do
       before do
         user.account.mute_conversation!(status.conversation)
         post "/api/v1/statuses/#{status.id}/unmute", headers: headers
+      end
+
+      it 'is idempotent and leaves other accounts’ mutes in place' do
+        other_mute = Fabricate(:account).mute_conversation!(status.conversation)
+
+        expect { post "/api/v1/statuses/#{status.id}/unmute", headers: headers }
+          .to not_change(ConversationMute, :count)
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to include(id: status.id.to_s, muted: false)
+        expect(ConversationMute.exists?(other_mute.id)).to be true
       end
 
       it 'destroys the conversation mute', :aggregate_failures do

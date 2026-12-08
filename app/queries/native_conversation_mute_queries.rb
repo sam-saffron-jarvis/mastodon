@@ -16,4 +16,10 @@ module NativeConversationMuteQueries
     UNION ALL
     SELECT id FROM inserted
   SQL
+
+  Unmute = exec <<~SQL
+    DELETE FROM conversation_mutes WHERE id = (
+      SELECT id FROM conversation_mutes WHERE account_id = :account_id AND conversation_id = :conversation_id
+    )
+  SQL
 end

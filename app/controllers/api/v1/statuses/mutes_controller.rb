@@ -16,7 +16,10 @@ class Api::V1::Statuses::MutesController < Api::V1::Statuses::BaseController
   end
 
   def destroy
-    current_account.unmute_conversation!(@conversation)
+    unmuted = native_write(:status_unmute) do
+      Qsql.with { |db| NativeConversationMuteQueries::Unmute.call(db, account_id: current_account.id, conversation_id: @conversation.id) } if native_conversation_shape?
+    end
+    current_account.unmute_conversation!(@conversation) unless unmuted
     @mutes_map = { @conversation.id => false }
 
     render json: @status, serializer: REST::StatusSerializer
