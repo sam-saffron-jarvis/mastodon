@@ -64,7 +64,7 @@ module NativeSuggestions
     end
     misses = [-> { settings_value(settings.value) }, -> { ids.value }, -> { domains.value }]
     keys.zip(misses).map do |key, load|
-      cached.fetch(key) { Rails.cache.fetch(key, &load) }
+      cached.fetch(key) { Rails.cache.fetch(key) { load.call } }
     end
   end
 
