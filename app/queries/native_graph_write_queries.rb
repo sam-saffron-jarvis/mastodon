@@ -29,4 +29,10 @@ module NativeGraphWriteQueries
     ON CONFLICT (account_id, domain) DO NOTHING
     RETURNING id
   SQL
+
+  DeleteDomainBlock = value <<~SQL
+    DELETE FROM account_domain_blocks
+    WHERE account_id = :account_id AND domain = :domain
+    RETURNING id
+  SQL
 end

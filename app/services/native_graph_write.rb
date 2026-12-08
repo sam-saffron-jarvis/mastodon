@@ -51,7 +51,24 @@ class NativeGraphWrite
     true
   end
 
+  def unblock_domain(domain)
+    return unless sql_text?(domain)
+
+    normalized_domain = normalized_block_domain(domain)
+    return unless sql_text?(normalized_domain)
+
+    deleted = query(Queries::DeleteDomainBlock, account_id: @account.id, domain: normalized_domain)
+    invalidate_domain_block(normalized_domain) if deleted
+    true
+  end
+
   private
+
+  def normalized_block_domain(domain)
+    @account.normalized_domain(domain)
+  rescue Addressable::URI::InvalidURIError, IDN::Idna::IdnaError
+    nil
+  end
 
   def sql_text?(value)
     value.is_a?(String) && value.valid_encoding? && !value.include?("\0")

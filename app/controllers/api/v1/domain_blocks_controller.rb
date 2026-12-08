@@ -24,7 +24,9 @@ class Api::V1::DomainBlocksController < Api::BaseController
   end
 
   def destroy
-    current_account.unblock_domain!(domain_block_params[:domain])
+    domain = domain_block_params[:domain]
+    unblocked = native_write(:domain_unblock) { NativeGraphWrite.new(current_account).unblock_domain(domain) }
+    current_account.unblock_domain!(domain) unless unblocked
     render_empty
   end
 
