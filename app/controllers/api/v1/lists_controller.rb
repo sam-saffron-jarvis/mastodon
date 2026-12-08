@@ -2,6 +2,7 @@
 
 class Api::V1::ListsController < Api::BaseController
   include Api::NativeWebClientMetadataRead
+  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :read, :'read:lists' }, only: [:index, :show]
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:index, :show]
@@ -21,7 +22,9 @@ class Api::V1::ListsController < Api::BaseController
   end
 
   def create
-    @list = List.create!(list_params.merge(account: current_account))
+    attributes = list_params
+    @list = native_write(:list_create) { NativeListWrite.new(current_account).create(attributes) }
+    @list ||= List.create!(attributes.merge(account: current_account))
     render json: @list, serializer: REST::ListSerializer
   end
 
