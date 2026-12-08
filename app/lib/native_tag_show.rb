@@ -8,14 +8,7 @@ module NativeTagShow
 
   def load(input, account_id)
     name = Tag.normalize_value_for(:name, input)
-    lookup = NativeTagShowQueries::ByName
-    row = Qsql.with do |db|
-      if account_id
-        lookup.variant(:viewer).call(db, name:, account_id:)
-      else
-        lookup.call(db, name:)
-      end
-    end
+    row = Qsql.with { |db| NativeTagShowQueries::ByName.call(db, name:, account_id:) }
 
     tag = row ? Tag.instantiate(row.attributes) : Tag.new(name: input, display_name: input)
     if account_id
