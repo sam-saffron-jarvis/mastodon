@@ -79,11 +79,12 @@ RSpec.describe 'Native suggestions' do
       expect(expect_parity.pluck('account').pluck('id')).to eq(Rails.cache.read(recommendations_key).map(&:first).reject(&:negative?).map(&:to_s))
     end
 
-    %w(?limit=01 ?limit=-20 ?limit=80 ?limit=20&offset=0 ?offset=-1 ?limit=%32%30 ?limit=20&max_id=1 ?limit=20&limit=20 .json?limit=20).each do |suffix|
+    %w(?limit=01 ?limit=-20 ?limit=80 ?limit=20&offset=0 ?offset=-1 ?limit=%32%30 ?limit=20&max_id=1 ?limit=20&limit=20).each do |suffix|
       expect_parity(url: "/api/v2/suggestions#{suffix}", route: :fallback, reason: :unsupported_params)
     end
+    expect_parity(url: '/api/v2/suggestions.json?limit=20', route: nil, status: 404)
     expect_parity(url: '/api/v2/suggestions', route: :fallback, reason: :unsupported_params)
-    expect_parity(url: '/api/v2/suggestions/?limit=20', route: nil, status: 404)
+    expect_parity(url: '/api/v2/suggestions/?limit=20', route: :fallback, reason: :unsupported_params)
     expect_parity(method: :head, route: :fallback, reason: :unsupported_method)
   end
 
