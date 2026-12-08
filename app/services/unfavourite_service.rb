@@ -4,8 +4,10 @@ class UnfavouriteService < BaseService
   include Payloadable
 
   def call(account, status)
-    favourite = Favourite.find_by!(account: account, status: status)
-    favourite.destroy!
+    favourite = FavouriteRepository.find(account_id: account.id, status_id: status.id)
+    raise ActiveRecord::RecordNotFound unless favourite && FavouriteRepository.destroy(favourite, account: account, status: status)
+
+    favourite.status = status
     create_notification(favourite) if !status.account.local? && status.account.activitypub?
     favourite
   end

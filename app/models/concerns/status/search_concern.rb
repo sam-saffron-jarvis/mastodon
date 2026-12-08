@@ -14,7 +14,7 @@ module Status::SearchConcern
       ids << account_id if local?
 
       ids += local_mentioned.pluck(:id)
-      ids += local_favorited.pluck(:id)
+      ids += has_attribute?(:local_favouriter_ids) ? self[:local_favouriter_ids] : FavouriteRepository.local_account_ids(id)
       ids += local_reblogged.pluck(:id)
       ids += has_attribute?(:local_bookmarker_ids) ? self[:local_bookmarker_ids] : BookmarkRepository.local_account_ids(id)
       ids += preloadable_poll.local_voters.pluck(:id) if preloadable_poll.present?

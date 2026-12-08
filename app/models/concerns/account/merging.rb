@@ -6,7 +6,7 @@ module Account::Merging
 
   ACCOUNT_MERGING_CLASSES = {
     account_id: [
-      Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, Favourite,
+      Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, FavouriteRepository,
       Follow, FollowRequest, Block, Mute,
       AccountModerationNote, AccountPin, AccountStat, :list_accounts,
       PollVote, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
@@ -51,6 +51,8 @@ module Account::Merging
       classes.each do |klass|
         if klass == :list_accounts
           merge_list_accounts!(other_account)
+        elsif klass == FavouriteRepository
+          FavouriteRepository.reattribute(other_account.id, id)
         else
           klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
             record.update_attribute(attribute, id)

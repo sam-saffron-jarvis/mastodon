@@ -67,7 +67,7 @@ RSpec.describe AccountStatusesCleanupService do
           expect(subject.call(account_policy, 20)).to eq 3
           expect(Status.find_by(id: self_faved.id)).to_not be_nil
           expect(subject.call(account_policy, 20)).to eq 0
-          favourite.destroy!
+          FavouriteRepository.destroy(favourite)
           expect(subject.call(account_policy, 20)).to eq 1
           expect(Status.find_by(id: self_faved.id)).to be_nil
         end

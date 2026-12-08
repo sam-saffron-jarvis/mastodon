@@ -184,7 +184,7 @@ RSpec.describe Status do
     it 'is decremented when favourite is removed' do
       favourite = Fabricate(:favourite, account: bob, status: subject)
       expect(subject.favourites_count).to eq 1
-      favourite.destroy
+      FavouriteRepository.destroy(favourite)
       expect(subject.favourites_count).to eq 0
     end
   end
@@ -222,7 +222,7 @@ RSpec.describe Status do
     it 'is decremented when favourite is removed' do
       favourite = Fabricate(:favourite, account: bob, status: subject)
       expect(subject.untrusted_favourites_count).to eq 1
-      favourite.destroy
+      FavouriteRepository.destroy(favourite)
       expect(subject.untrusted_favourites_count).to eq 0
     end
   end

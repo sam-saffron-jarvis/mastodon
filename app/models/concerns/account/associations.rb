@@ -6,6 +6,7 @@ module Account::Associations
   included do
     # Keep Bookmark teardown in the original dependent-callback slot.
     destroy_bookmarks = -> { before_destroy { BookmarkRepository.destroy_for_account(self) } }
+    destroy_favourites = -> { before_destroy { FavouriteRepository.destroy_for_account(self) } }
 
     # Core associations
     with_options dependent: :destroy do
@@ -23,7 +24,7 @@ module Account::Associations
         has_many :curated_collection_items, through: :collections, class_name: 'CollectionItem', source: :collection_items
         has_many :featured_in_collections, through: :collection_items, class_name: 'Collection', source: :collection
         has_many :conversations, class_name: 'AccountConversation'
-        has_many :favourites
+        destroy_favourites.call
         has_many :instance_moderation_notes
         has_many :media_attachments
         has_many :mentions

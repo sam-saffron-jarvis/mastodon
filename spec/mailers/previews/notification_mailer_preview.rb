@@ -23,7 +23,7 @@ class NotificationMailerPreview < ActionMailer::Preview
 
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/favourite
   def favourite
-    activity = Favourite.last
+    activity = FavouriteRepository.last
     mailer_for(activity.status.account, activity).favourite
   end
 

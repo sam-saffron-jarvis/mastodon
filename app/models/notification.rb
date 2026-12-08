@@ -112,7 +112,6 @@ class Notification < ApplicationRecord
     reblog: [status: :reblog],
     mention: [mention: :status],
     quote: [quote: :status],
-    favourite: [favourite: :status],
     poll: [poll: :status],
     update: :status,
     quoted_update: :status,
@@ -128,7 +127,6 @@ class Notification < ApplicationRecord
     belongs_to :status, inverse_of: :notification
     belongs_to :follow, inverse_of: :notification
     belongs_to :follow_request, inverse_of: :notification
-    belongs_to :favourite, inverse_of: :notification
     belongs_to :poll, inverse_of: false
     belongs_to :report, inverse_of: false
     belongs_to :account_relationship_severance_event, inverse_of: false
@@ -145,6 +143,32 @@ class Notification < ApplicationRecord
 
   def type
     @type ||= (super || LEGACY_TYPE_CLASS_MAP[activity_type]).to_sym
+  end
+
+  def activity
+    activity_type == FavouriteEntry::ACTIVITY_TYPE ? favourite : super
+  end
+
+  def activity=(record)
+    if record.is_a?(FavouriteEntry)
+      self.activity_type = FavouriteEntry::ACTIVITY_TYPE
+      self.activity_id = record.id
+      self.favourite = record
+    else
+      super
+    end
+  end
+
+  def favourite
+    return @favourite if @favourite_attributes.equal?(@attributes) && @favourite_id == activity_id
+
+    self.favourite = FavouriteRepository.fetch_entry(activity_id)
+  end
+
+  def favourite=(entry)
+    @favourite_attributes = @attributes
+    @favourite_id = activity_id
+    @favourite = entry
   end
 
   def target_status
@@ -192,6 +216,12 @@ class Notification < ApplicationRecord
 
     def preload_cache_collection_target_statuses(notifications, &_block)
       notifications.group_by(&:type).each do |type, grouped_notifications|
+        if type == :favourite
+          favourites = FavouriteRepository.preload_statuses(grouped_notifications.map(&:activity_id))
+          grouped_notifications.each { |notification| notification.favourite = favourites[notification.activity_id] }
+          next
+        end
+
         associations = TARGET_STATUS_INCLUDES_BY_TYPE[type]
         next unless associations
 

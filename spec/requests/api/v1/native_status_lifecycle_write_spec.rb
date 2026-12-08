@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, clean_committed_records: true do
+RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_transactional_tests: false do
   include_context 'with API authentication'
 
   let(:scopes) { 'write:statuses' }
@@ -23,23 +23,20 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, c
     end
   end
 
-  # Bookmark is no longer an ActiveRecord model: the serializer's
-  # `bookmarked` readers are now BookmarkQueries::Exists (lazy) and
-  # BookmarkQueries::StatusIds (relationship presenter). They are the only qsql
-  # events allowed on a stock path.
-  def bookmark_read?(event)
-    event.name == 'sql.qsql' && %w(BookmarkQueries::Exists BookmarkQueries::StatusIds).include?(event.payload[:label])
-  end
-
-  def bookmark_reads(events)
-    events.select { |event| bookmark_read?(event) }
+  # Stock status writes still use the serializer's independent typed
+  # Bookmark and Favourite readers; none of these labels selects a native
+  # status-lifecycle path or performs a write.
+  def interaction_reads(events)
+    labels = %w(BookmarkQueries::Exists BookmarkQueries::StatusIds FavouriteQueries::Exists FavouriteQueries::StatusIds)
+    events.select { |event| event.name == 'sql.qsql' && labels.include?(event.payload[:label]) }
   end
 
   def expect_stock_write(events, endpoint, reason: :unsupported_shape)
-    bookmark_events = bookmark_reads(events)
-    expect(bookmark_events.size).to be <= 2
+    reads = interaction_reads(events)
+    expect(reads.count { |event| event.payload[:label].start_with?('BookmarkQueries::') }).to be <= 2
+    expect(reads.count { |event| event.payload[:label].start_with?('FavouriteQueries::') }).to be <= 2
     expected = { endpoint: endpoint, path: :stock, reason: }
-    expect((events - bookmark_events).map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
+    expect((events - reads).map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
   end
 
   def expect_native_response(events, endpoint)
@@ -172,13 +169,13 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, c
     end
 
     expect(response).to have_http_status(200)
-    expect(events - bookmark_reads(events)).to be_empty
+    expect(events - interaction_reads(events)).to be_empty
   end
 
   it 'does not probe without the header' do
     events = probe_status_write { post '/api/v1/statuses', headers: headers, params: { status: 'Stock' } }
 
     expect(response).to have_http_status(200)
-    expect(events - bookmark_reads(events)).to be_empty
+    expect(events - interaction_reads(events)).to be_empty
   end
 end

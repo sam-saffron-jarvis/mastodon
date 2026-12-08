@@ -106,8 +106,8 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
     return if status.nil? || !status.account.local?
 
     if @account.favourited?(status)
-      favourite = status.favourites.where(account: @account).first
-      favourite&.destroy
+      favourite = FavouriteRepository.find(account_id: @account.id, status_id: status.id)
+      FavouriteRepository.destroy(favourite, account: @account, status: status, bang: false) if favourite
     else
       delete_later!(object_uri)
     end

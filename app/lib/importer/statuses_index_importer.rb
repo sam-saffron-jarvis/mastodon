@@ -6,18 +6,11 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     # and calculating the searchable_by for each of them (majority of which
     # would be empty), we approach the index from the other end
 
-    scopes.each do |scope|
-      # We could be tempted to keep track of status IDs we have already processed
-      # from a different scope to avoid indexing them multiple times, but that
-      # could end up being a very large array
+    import_scope(local_statuses_scope)
+    import_scope(local_mentions_scope)
+    FavouriteRepository.each_local_batch(limit: @batch_size) { |rows| index_batch(rows) }
+    import_scope(local_votes_scope)
 
-      scope.reorder(nil).find_in_batches(batch_size: @batch_size) do |tmp|
-        index_batch(tmp)
-      end
-    end
-
-    # Bookmarks are read through the typed store now, so they cannot be part
-    # of the ActiveRecord scope list above.
     BookmarkRepository.each_local_batch(limit: @batch_size) do |rows|
       index_batch(rows)
     end
@@ -58,21 +51,12 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     StatusesIndex
   end
 
-  def scopes
-    [
-      local_statuses_scope,
-      local_mentions_scope,
-      local_favourites_scope,
-      local_votes_scope,
-    ]
+  def import_scope(scope)
+    scope.reorder(nil).find_in_batches(batch_size: @batch_size) { |rows| index_batch(rows) }
   end
 
   def local_mentions_scope
     Mention.where(account: Account.local, silent: false).select(:id, :status_id)
-  end
-
-  def local_favourites_scope
-    Favourite.where(account: Account.local).select(:id, :status_id)
   end
 
   def local_votes_scope

@@ -197,12 +197,10 @@ class DeleteAccountService < BaseService
   end
 
   def purge_favourites!
-    @account.favourites.in_batches do |favourites|
-      ids = favourites.pluck(:status_id)
+    FavouriteRepository.each_purge_batch(@account.id) do |ids|
       StatusStat.where(status_id: ids).update_all('favourites_count = GREATEST(0, favourites_count - 1)')
       Chewy.strategy.current.update(StatusesIndex, ids) if Chewy.enabled?
       Rails.cache.delete_multi(ids.flat_map { |id| ["v3:statuses/#{id}", "statuses/show:v3:statuses/#{id}"] })
-      favourites.delete_all
     end
   end
 

@@ -1,40 +1,18 @@
 # frozen_string_literal: true
 
 class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseController
-  include Api::NativeWriteExperiment
-
   before_action -> { doorkeeper_authorize! :write, :'write:favourites' }
   before_action :require_user!
   skip_before_action :set_status, only: [:destroy]
 
   def create
-    if native_favourite?
-      json = native_favourite.create(@status) { authorize_with current_account, @status, :favourite? }
-      return render json: json if json
-    end
-
-    # The service's idempotency lookup covers both fresh and duplicate favourites.
-    native_write(:status_favourite) { nil }
     FavouriteService.new.call(current_account, @status)
     render json: @status, serializer: REST::StatusSerializer
   end
 
   def destroy
-    if native_favourite?
-      json = native_favourite.unfavourite_response do |status, enqueue|
-        if enqueue
-          UnfavouriteWorker.perform_async(current_account.id, status.id)
-        else
-          authorize status, :show?
-        end
-      end
-      return render json: json if json
-    end
-
-    # This API predicts the result and queues removal; the worker owns the
-    # notification destroy, counters, cleanup cursor and federation lifecycle.
-    native_write(:status_unfavourite) { nil }
-    fav = current_account.favourites.find_by(status_id: params[:status_id])
+    # The API predicts the result; the worker owns the removal transaction.
+    fav = FavouriteRepository.find(account_id: current_account.id, status_id: params[:status_id])
 
     if fav
       @status = fav.status
@@ -50,19 +28,5 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
     render json: @status, serializer: REST::StatusSerializer, relationships: relationships
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found
-  end
-
-  private
-
-  def native_favourite?
-    return false unless request.headers['X-Qsql-Native'] == '1' && NativeFavourite.enabled?
-    return false if request.query_parameters.any? || (params.keys - %w(controller action status_id)).any?
-
-    id = params[:status_id]
-    id.is_a?(String) && id.match?(/\A[1-9]\d{0,18}\z/) && NativeFavourite.valid_id?(id.to_i)
-  end
-
-  def native_favourite
-    NativeFavourite.new(current_account.id, params[:status_id].to_i)
   end
 end

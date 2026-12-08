@@ -100,7 +100,7 @@ RSpec.describe NotificationMailer do
   end
 
   describe 'favourite' do
-    let(:favourite) { Favourite.create!(account: sender, status: own_status) }
+    let(:favourite) { FavouriteRepository.create!(account: sender, status: own_status) }
     let(:notification) { Notification.create!(account: receiver.account, activity: favourite) }
     let(:mail) { prepared_mailer_for(own_status.account).favourite }
 

@@ -572,7 +572,7 @@ module Mastodon::CLI
         .without_silenced
         .where.not(actor_type: 'Group')
         .where.not(referencing_account(Mention, :account_id))
-        .where.not(referencing_account(Favourite, :account_id))
+        .where.not(favourites_reference_account)
         .where.not(referencing_account(Status, :account_id))
         .where.not(referencing_account(Follow, :account_id))
         .where.not(referencing_account(Follow, :target_account_id))
@@ -582,6 +582,11 @@ module Mastodon::CLI
         .where.not(referencing_account(Report, :target_account_id))
         .where.not(referencing_account(FollowRequest, :account_id))
         .where.not(referencing_account(FollowRequest, :target_account_id))
+    end
+
+    def favourites_reference_account
+      table = FavouriteRepository::TABLE
+      table.project(1).where(table[:account_id].eq(Account.arel_table[:id])).exists
     end
 
     def referencing_account(model, attribute)

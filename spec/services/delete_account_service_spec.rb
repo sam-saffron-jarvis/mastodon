@@ -50,7 +50,7 @@ RSpec.describe DeleteAccountService do
       expect { mention.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { media_attachment.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { favourite.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
       expect { active_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { passive_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { poll.reload }.to raise_error(ActiveRecord::RecordNotFound)

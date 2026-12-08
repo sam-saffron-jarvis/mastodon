@@ -1,0 +1,229 @@
+# frozen_string_literal: true
+
+class FavouriteRepository
+  Queries = FavouriteQueries
+  TABLE = Arel::Table.new(:favourites)
+  PageEntry = Data.define(:id, :status)
+
+  class << self
+    def find(account_id:, status_id:)
+      row = run(Queries::Find, account_id: bigint(account_id), status_id: bigint(status_id))
+      FavouriteEntry.new(row) if row
+    end
+
+    def exists?(account_id:, status_id:)
+      run(Queries::Exists, account_id: account_id, status_id: status_id)
+    end
+
+    def fetch_entry(id)
+      row = run(Queries::ById, id: bigint(id))
+      FavouriteEntry.new(row) if row
+    end
+
+    def last
+      row = run(Queries::Last)
+      FavouriteEntry.new(row) if row
+    end
+
+    def preload_statuses(ids)
+      rows = run(Queries::ByIds, ids: ids)
+      statuses = Status.where(id: rows.map(&:status_id)).index_by(&:id)
+      rows.to_h do |row|
+        entry = FavouriteEntry.new(row)
+        entry.status = statuses[row.status_id]
+        [entry.id, entry]
+      end
+    end
+
+    def status_ids(account_id, status_ids)
+      ids = status_ids.filter_map { |status_id| bigint(status_id) }
+      return [] if ids.empty?
+
+      run(Queries::StatusIds, account_id: bigint(account_id), status_ids: ids).map(&:status_id)
+    end
+
+    def account_ids(status_id)
+      run(Queries::AccountIds, status_id: status_id).map(&:account_id)
+    end
+
+    def local_account_ids(status_id)
+      run(Queries::LocalAccountIds, status_id: status_id).map(&:account_id)
+    end
+
+    def count_for(status_id, since: nil)
+      since ? run(Queries::RecentCount, status_id: status_id, since: since) : run(Queries::Count, status_id: status_id)
+    end
+
+    def page(account_id, limit, cursors)
+      ascending = cursors[:min_id].present?
+      lower = ascending ? cursors[:min_id] : cursors[:since_id]
+      max = cursors[:max_id]
+      query = ascending ? Queries::PageUp : Queries::PageDown
+      max_id = cursor(max)
+      lower_id = cursor(lower)
+      binds = { account_id: account_id, limit: limit }
+      binds[:max_id] = max_id if max.present?
+      binds[:lower_id] = lower_id if lower.present?
+      variants = []
+      variants << :after if binds.key?(:lower_id)
+      variants << :before if binds.key?(:max_id)
+      rows = run(variants.empty? ? query : query.variant(*variants), **binds)
+      rows.reverse! if ascending
+      rows.map { |row| PageEntry.new(row.favourite_cursor, Qsql::Rails.instantiate(Status, row)) }
+    end
+
+    def create!(account:, status:)
+      status = status.reblog if status&.reblog?
+      ApplicationRecord.transaction do
+        validate_associations!(account, status)
+        row = run(Queries::Insert, account_id: account.id, status_id: status.id, now: Time.current.floor(6))
+        unless row
+          entry = FavouriteEntry.new(account: account, status: status)
+          entry.errors.add(:status_id, :taken)
+          raise ActiveRecord::RecordInvalid, entry
+        end
+
+        change_counter(status, 1)
+        update_index(status)
+        ApplicationRecord.current_transaction.after_commit do
+          Fasp::AnnounceTrendWorker.perform_async(status.id, 'favourite') if Mastodon::Feature.fasp_enabled?
+        end
+        FavouriteEntry.new(row, account: account, status: status)
+      end
+    rescue PG::UniqueViolation => e
+      raise ActiveRecord::RecordNotUnique, e.message
+    end
+
+    def destroy(entry, account: nil, status: entry.status, bang: true)
+      ApplicationRecord.transaction do
+        # Keep the dependent notification callback before DELETE. Lock the row so
+        # overlapping removals cannot both run the side effects/counter decrement.
+        next unless run(Queries::Lock, id: entry.id)
+
+        # Use a new statement snapshot after any lock wait, so a notification
+        # committed while waiting is visible to the dependent destroy.
+        notification = Notification.find_by(activity_type: FavouriteEntry::ACTIVITY_TYPE, activity_id: entry.id)
+        if notification && !notification.destroy
+          raise ActiveRecord::RecordNotDestroyed.new('Failed to destroy favourite notification', notification) if bang
+
+          raise ActiveRecord::Rollback
+        end
+
+        run(Queries::Delete, id: entry.id)
+        update_index(status)
+        change_counter(status, -1) if status
+        if status&.account_id == entry.account_id
+          account ||= entry.account
+          account.statuses_cleanup_policy&.invalidate_last_inspected(status, :unfav) if account&.local?
+        end
+        entry
+      end
+    end
+
+    def destroy_for_status(status)
+      run(Queries::ByStatus, status_id: status.id).each { |row| destroy(FavouriteEntry.new(row), status: status) }
+    end
+
+    def destroy_for_account(account)
+      # Dependent destroys execute inside the parent transaction.
+      each_account_batch(account.id) do |rows|
+        rows.each { |row| destroy(FavouriteEntry.new(row), account: account) }
+      end
+    end
+
+    def each_account_batch(account_id, limit: 1000, &block)
+      batches(Queries::AccountBatch, limit, account_id: account_id, &block)
+    end
+
+    def each_local_batch(limit:, &block)
+      batches(Queries::LocalBatch, limit, &block)
+    end
+
+    def each_purge_batch(account_id, limit: 1000)
+      Qsql.source.with(connection_owner: ApplicationRecord) do |connection|
+        db = connection.unprepared
+        after_id = nil
+        loop do
+          ids = if after_id
+                  Queries::PurgeIds.variant(:after).call(db, account_id: account_id, limit: limit, after_id: after_id)
+                else
+                  Queries::PurgeIds.call(db, account_id: account_id, limit: limit)
+                end
+          break if ids.empty?
+
+          # Stock in_batches selects IDs in PK order, then plucks statuses
+          # without ORDER BY. Keep that order for Chewy and cache invalidation.
+          yield Queries::PurgeStatusIds.call(db, account_id: account_id, ids: ids)
+          Queries::Purge.call(db, account_id: account_id, ids: ids)
+          break if ids.size < limit
+
+          after_id = ids.last
+        end
+      end
+    end
+
+    def reattribute(old_account_id, account_id)
+      each_account_batch(old_account_id) do |rows|
+        rows.each do |row|
+          ApplicationRecord.transaction(requires_new: true) do
+            next if run(Queries::Reattribute, id: row.id, account_id: account_id, old_account_id: old_account_id, now: Time.current.floor(6)).zero?
+
+            update_index(Status.find_by(id: row.status_id))
+          end
+        rescue PG::UniqueViolation
+          next
+        end
+      end
+    end
+
+    def bigint(value)
+      value = value.id if value.is_a?(ApplicationRecord)
+      cursor(value)
+    rescue ActiveModel::RangeError
+      nil
+    end
+
+    def cursor(value)
+      Status.type_for_attribute('id').serialize(value)
+    end
+
+    private
+
+    def run(statement, **binds)
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| statement.call(db, **binds) }
+    end
+
+    def validate_associations!(account, status)
+      return if account&.persisted? && status&.persisted?
+
+      entry = FavouriteEntry.new(account: account, status: status)
+      entry.errors.add(:account, :required) unless account&.persisted?
+      entry.errors.add(:status, :required) unless status&.persisted?
+      raise ActiveRecord::RecordInvalid, entry
+    end
+
+    def batches(statement, limit, **binds)
+      after_id = nil
+      loop do
+        rows = run(statement, **binds, after_id: after_id, has_after: !after_id.nil?, limit: limit)
+        break if rows.empty?
+
+        yield rows
+        break if rows.size < limit
+
+        after_id = rows.last.id
+      end
+    end
+
+    def update_index(status)
+      StatusesIndex.update_index(status) if Chewy.enabled? && Chewy.strategy.current.name != :bypass
+    end
+
+    def change_counter(status, delta)
+      return if status.marked_for_destruction? || status.destroyed?
+
+      run(Queries::ChangeStat, status_id: status.id, delta: delta, local: status.local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.current.floor(6))
+      status.reset_status_stat
+    end
+  end
+end

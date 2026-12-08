@@ -585,10 +585,10 @@ RSpec.describe Account::Interactions do
   describe '#favourited?' do
     subject { account.favourited?(status) }
 
-    let(:status) { Fabricate(:status, account: account, favourites: favourites) }
+    let(:status) { Fabricate(:status, account: account) }
 
     context 'when favorited' do
-      let(:favourites) { [Fabricate(:favourite, account: account)] }
+      before { Fabricate(:favourite, account: account, status: status) }
 
       it 'returns true' do
         expect(subject).to be true
@@ -596,8 +596,6 @@ RSpec.describe Account::Interactions do
     end
 
     context 'when not favorited' do
-      let(:favourites) { [] }
-
       it 'returns false' do
         expect(subject).to be false
       end

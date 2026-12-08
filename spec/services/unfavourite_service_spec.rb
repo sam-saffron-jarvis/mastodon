@@ -14,8 +14,7 @@ RSpec.describe UnfavouriteService do
         it 'destroys the favourite' do
           subject.call(favourite.account, status)
 
-          expect { favourite.reload }
-            .to raise_error(ActiveRecord::RecordNotFound)
+          expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
         end
       end
 
@@ -25,8 +24,7 @@ RSpec.describe UnfavouriteService do
         it 'destroys the favourite and sends a notification' do
           subject.call(favourite.account, status)
 
-          expect { favourite.reload }
-            .to raise_error(ActiveRecord::RecordNotFound)
+          expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
           expect(ActivityPub::DeliveryWorker)
             .to have_enqueued_sidekiq_job(anything, favourite.account.id, status.account.inbox_url)
         end

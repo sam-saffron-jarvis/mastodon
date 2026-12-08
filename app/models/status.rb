@@ -86,7 +86,8 @@ class Status < ApplicationRecord
 
   has_one :owned_conversation, class_name: 'Conversation', foreign_key: 'parent_status_id', inverse_of: :parent_status, dependent: nil
 
-  has_many :favourites, inverse_of: :status, dependent: :destroy
+  # Keep this in the original dependent-destroy slot, before bookmarks and reblogs.
+  set_callback :destroy, :before, :destroy_favourite_entries
   # Keep this in the original dependent-destroy slot, before reblogs.
   set_callback :destroy, :before, :destroy_bookmark_entries
   has_many :reblogs, foreign_key: 'reblog_of_id', class_name: 'Status', inverse_of: :reblog, dependent: :destroy
@@ -103,7 +104,6 @@ class Status < ApplicationRecord
 
   # Those associations are used for the private search index
   has_many :local_mentioned, -> { merge(Account.local) }, through: :active_mentions, source: :account
-  has_many :local_favorited, -> { merge(Account.local) }, through: :favourites, source: :account
   has_many :local_reblogged, -> { merge(Account.local) }, through: :reblogs, source: :account
   has_many :local_replied, -> { merge(Account.local) }, through: :replies, source: :account
 
@@ -359,7 +359,7 @@ class Status < ApplicationRecord
 
   class << self
     def favourites_map(status_ids, account_id)
-      Favourite.select(:status_id).where(status_id: status_ids).where(account_id: account_id).to_h { |f| [f.status_id, true] }
+      FavouriteRepository.status_ids(account_id, status_ids).index_with(true)
     end
 
     def bookmarks_map(status_ids, account_id)
@@ -415,6 +415,10 @@ class Status < ApplicationRecord
   end
 
   private
+
+  def destroy_favourite_entries
+    FavouriteRepository.destroy_for_status(self)
+  end
 
   def destroy_bookmark_entries
     BookmarkRepository.destroy_for_status(self)

@@ -15,7 +15,6 @@ module Mastodon::CLI
     class Poll < ApplicationRecord; end
     class Report < ApplicationRecord; end
     class Tombstone < ApplicationRecord; end
-    class Favourite < ApplicationRecord; end
     class Follow < ApplicationRecord; end
     class FollowRequest < ApplicationRecord; end
     class Block < ApplicationRecord; end
@@ -73,18 +72,18 @@ module Mastodon::CLI
 
     # This CLI operates on historical schemas and intentionally does not run
     # current application callbacks/queries during deduplication.
-    module BookmarkRows
-      TABLE = Arel::Table.new(:bookmarks)
+    module InteractionRows
       BATCH_SIZE = 1000
 
-      def self.move(connection, column, source, destination)
-        batch = TABLE.project(TABLE[:id]).where(TABLE[column].eq(source)).order(TABLE[:id].asc).take(BATCH_SIZE)
+      def self.move(connection, table_name, column, source, destination)
+        table = Arel::Table.new(table_name)
+        batch = table.project(table[:id]).where(table[column].eq(source)).order(table[:id].asc).take(BATCH_SIZE)
         loop do
           ids = connection.select_values(batch)
           ids.each do |id|
-            update = Arel::UpdateManager.new.table(TABLE)
-            update.set([[TABLE[column], Arel::Nodes.build_quoted(destination)], [TABLE[:updated_at], Arel::Nodes.build_quoted(Time.current)]])
-            update.where(TABLE[:id].eq(id))
+            update = Arel::UpdateManager.new.table(table)
+            update.set([[table[column], Arel::Nodes.build_quoted(destination)], [table[:updated_at], Arel::Nodes.build_quoted(Time.current)]])
+            update.where(table[:id].eq(id))
             # Contain a uniqueness conflict in its own savepoint: rows after a
             # skipped duplicate still need to be moved.
             connection.transaction(requires_new: true) { connection.update(update) }
@@ -93,9 +92,15 @@ module Mastodon::CLI
           end
           break if ids.size < BATCH_SIZE
 
-          batch = TABLE.project(TABLE[:id]).where(TABLE[column].eq(source))
-            .where(TABLE[:id].gt(ids.last)).order(TABLE[:id].asc).take(BATCH_SIZE)
+          batch = table.project(table[:id]).where(table[column].eq(source))
+            .where(table[:id].gt(ids.last)).order(table[:id].asc).take(BATCH_SIZE)
         end
+      end
+    end
+
+    module BookmarkRows
+      def self.move(connection, column, source, destination)
+        InteractionRows.move(connection, :bookmarks, column, source, destination)
       end
     end
 
@@ -129,7 +134,7 @@ module Mastodon::CLI
         # to check for (and skip past) uniqueness errors
 
         owned_classes = [
-          Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, Favourite,
+          Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, :favourites,
           Follow, FollowRequest, Block, Mute,
           AccountModerationNote, AccountPin, AccountStat, ListAccount,
           PollVote, Mention
@@ -143,6 +148,11 @@ module Mastodon::CLI
         owned_classes << TagFollow if db_table_exists?(:tag_follows)
 
         owned_classes.each do |klass|
+          if klass == :favourites
+            self.class.with_connection { |connection| InteractionRows.move(connection, :favourites, :account_id, other_account.id, id) }
+            next
+          end
+
           klass.where(account_id: other_account.id).find_each do |record|
             record.update_attribute(:account_id, id)
           rescue ActiveRecord::RecordNotUnique
@@ -773,7 +783,8 @@ module Mastodon::CLI
     end
 
     def merge_statuses!(main_status, duplicate_status)
-      owned_classes = [Favourite, Mention, Poll]
+      InteractionRows.move(database_connection, :favourites, :status_id, duplicate_status.id, main_status.id)
+      owned_classes = [Mention, Poll]
       owned_classes.each do |klass|
         klass.where(status_id: duplicate_status.id).find_each do |record|
           record.update_attribute(:status_id, main_status.id)

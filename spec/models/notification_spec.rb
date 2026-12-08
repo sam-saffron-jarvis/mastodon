@@ -48,7 +48,7 @@ RSpec.describe Notification do
     end
 
     it 'returns :favourite for a Favourite' do
-      notification = described_class.new(activity: Favourite.new)
+      notification = described_class.new(activity: FavouriteEntry.new)
       expect(notification.type).to eq :favourite
     end
 
@@ -317,9 +317,8 @@ RSpec.describe Notification do
         def favourite_attributes
           have_attributes(
             type: :favourite,
-            favourite: have_loaded_association(:status),
             target_status: eq(favourite.status).and(have_loaded_association(:account))
-          ).and(have_loaded_association(:favourite))
+          )
         end
 
         def poll_attributes

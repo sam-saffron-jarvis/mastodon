@@ -48,7 +48,7 @@ RSpec.describe StatusReachFinder do
         let(:bob) { Fabricate(:account, username: 'bob', domain: 'foo.bar', protocol: :activitypub, inbox_url: 'https://foo.bar/inbox') }
 
         before do
-          bob.favourites.create!(status: status)
+          FavouriteRepository.create!(account: bob, status: status)
         end
 
         it 'includes the inbox of the favouriter' do

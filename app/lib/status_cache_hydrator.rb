@@ -65,8 +65,17 @@ class StatusCacheHydrator
     )
 
     bookmarks = BookmarkRepository::TABLE
+    favourites = FavouriteRepository::TABLE
+    favourite_account_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('account_id', account.id, ActiveRecord::Type::BigInteger.new)
+    )
+    favourite_status_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('status_id', status.id, ActiveRecord::Type::BigInteger.new)
+    )
     queries = [
-      Favourite.where(account_id: account.id, status_id: status.id).arel.exists.as('favourited'),
+      favourites.project(1).where(
+        favourites[:account_id].eq(favourite_account_id).and(favourites[:status_id].eq(favourite_status_id))
+      ).exists.as('favourited'),
       Status.where(account_id: account.id, reblog_of_id: status.id).arel.exists.as('reblogged'),
       conversation_mutes.project(conversation_mutes[Arel.star]).where(
         conversation_mutes[:account_id].eq(mute_account_id).and(

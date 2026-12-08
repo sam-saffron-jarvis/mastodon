@@ -7,15 +7,15 @@ class FavouriteService < BaseService
   # Favourite a status and notify remote user
   # @param [Account] account
   # @param [Status] status
-  # @return [Favourite]
+  # @return [FavouriteEntry]
   def call(account, status)
     authorize_with account, status, :favourite?
 
-    favourite = Favourite.find_by(account: account, status: status)
+    favourite = FavouriteRepository.find(account_id: account.id, status_id: status.id)
 
     return favourite unless favourite.nil?
 
-    favourite = Favourite.create!(account: account, status: status)
+    favourite = FavouriteRepository.create!(account: account, status: status)
 
     Trends.statuses.register(status)
 
@@ -31,7 +31,7 @@ class FavouriteService < BaseService
     status = favourite.status
 
     if status.account.local?
-      LocalNotificationWorker.perform_async(status.account_id, favourite.id, 'Favourite', 'favourite')
+      LocalNotificationWorker.perform_async(status.account_id, favourite.id, FavouriteEntry::ACTIVITY_TYPE, 'favourite')
     elsif status.account.activitypub?
       ActivityPub::DeliveryWorker.perform_async(build_json(favourite), favourite.account_id, status.account.inbox_url)
     end

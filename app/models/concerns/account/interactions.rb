@@ -192,7 +192,7 @@ module Account::Interactions
   end
 
   def favourited?(status)
-    status.proper.favourites.exists?(account: self)
+    FavouriteRepository.exists?(account_id: id, status_id: status.proper.id)
   end
 
   def bookmarked?(status)

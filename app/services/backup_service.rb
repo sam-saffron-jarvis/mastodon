@@ -150,7 +150,8 @@ class BackupService < BaseService
   end
 
   def favourite_statuses
-    Status.reorder(nil).joins(:favourites).includes(:account).merge(account.favourites)
+    Status.reorder(nil).joins('INNER JOIN favourites ON favourites.status_id = statuses.id')
+      .where(FavouriteRepository::TABLE[:account_id].eq(account.id)).includes(:account)
   end
 
   def dump_bookmarks!(zipfile)
