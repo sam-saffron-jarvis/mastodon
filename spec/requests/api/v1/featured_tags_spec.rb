@@ -127,6 +127,16 @@ RSpec.describe 'FeaturedTags' do
       end
     end
 
+    it 'reuses the existing record for a normalized spelling without distributing again' do
+      tag = create_featured_tag(account: user.account, name: 'existing')
+
+      post '/api/v1/featured_tags', headers: headers, params: { name: ' #existing ' }, as: :json
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body.fetch('id')).to eq(tag.id.to_s)
+      expect(ActivityPub::AccountRawDistributionWorker).to_not have_enqueued_sidekiq_job
+    end
+
     context 'when tag name is already taken' do
       before do
         create_featured_tag(account: user.account, name: params[:name])

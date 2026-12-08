@@ -13,10 +13,10 @@ class CreateFeaturedTagService < BaseService
 
     ActivityPub::AccountRawDistributionWorker.perform_async(build_json(@featured_tag), @account.id)
     @featured_tag
-  rescue Mastodon::ValidationError
+  rescue ActiveRecord::RecordInvalid => e
     raise if raise_error
 
-    nil
+    e.record
   end
 
   private

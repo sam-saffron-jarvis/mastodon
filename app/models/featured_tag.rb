@@ -22,12 +22,23 @@
 # statuses_count, last_status_at and sign?.
 class FeaturedTag
   extend ActiveModel::Naming
+  extend ActiveModel::Translation
   include ActiveModel::Conversion
 
   LIMIT = 10
 
   attr_reader :id, :account_id, :tag_id, :name, :statuses_count, :last_status_at,
               :created_at, :updated_at, :account, :tag
+
+  def self.i18n_scope
+    :activerecord
+  end
+
+  alias read_attribute_for_validation public_send
+
+  def errors
+    @errors ||= ActiveModel::Errors.new(self)
+  end
 
   def initialize(attributes = nil, account: nil, tag: nil, **kwargs)
     attributes = (attributes || {}).to_h.merge(kwargs).symbolize_keys

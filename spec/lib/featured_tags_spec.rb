@@ -37,7 +37,7 @@ RSpec.describe FeaturedTags do
 
       it 'rejects the duplicate on tag_id' do
         expect { described_class.create!(account, 'Test') }
-          .to raise_error(Mastodon::ValidationError, /Tag has already been taken/)
+          .to raise_error(ActiveRecord::RecordInvalid, /Tag has already been taken/)
       end
     end
 
@@ -51,7 +51,7 @@ RSpec.describe FeaturedTags do
 
         it 'rejects the extra tag' do
           expect { described_class.create!(account, 'second') }
-            .to raise_error(Mastodon::ValidationError, /#{I18n.t('featured_tags.errors.limit')}/)
+            .to raise_error(ActiveRecord::RecordInvalid, /#{I18n.t('featured_tags.errors.limit')}/)
         end
       end
 
@@ -70,7 +70,7 @@ RSpec.describe FeaturedTags do
     context 'with an invalid name' do
       it 'rejects it without persisting a tag created during validation' do
         expect { described_class.create!(account, 'asj&*!') }
-          .to raise_error(Mastodon::ValidationError, /Name is invalid/)
+          .to raise_error(ActiveRecord::RecordInvalid, /Name is invalid/)
         expect(Tag.find_normalized('asj')).to be_nil
       end
     end
@@ -78,7 +78,7 @@ RSpec.describe FeaturedTags do
     context 'with a blank name and no tag' do
       it 'rejects it' do
         expect { described_class.create!(account, nil) }
-          .to raise_error(Mastodon::ValidationError, /Name can't be blank/)
+          .to raise_error(ActiveRecord::RecordInvalid, /Name can't be blank/)
       end
     end
 

@@ -36,7 +36,7 @@ module FeaturedTags
   def for_tag_names(account, tag_names)
     return [] if tag_names.empty?
 
-    rows = Qsql.with { |db| Queries::ForAccountAndTagNames.call(db, account_id: account.id, tag_names: tag_names) }
+    rows = Qsql.with { |db| Queries::ForAccountAndTagNames.call(db, account_id: account.id, tag_names: normalized_tag_names(tag_names)) }
     hydrate(rows, account:)
   end
 
@@ -61,7 +61,7 @@ module FeaturedTags
   end
 
   def find_by_name(account, name)
-    row = Qsql.with { |db| Queries::ByAccountAndName.call(db, account_id: account.id, name: name.to_s) }
+    row = Qsql.with { |db| Queries::ByAccountAndName.call(db, account_id: account.id, name: normalize_name(name)) }
     build(row, account:) if row
   end
 
@@ -110,8 +110,7 @@ module FeaturedTags
   # --------------------------------------------------------------- writes
 
   # Mirrors FeaturedTag.create!: normalise, find/create the Tag, validate, then
-  # persist with the stock status recount. Raises Mastodon::ValidationError where
-  # the stock model added a validation error, so API error handling returns 422.
+  # persist with the stock status recount, keeping its typed error contract.
   def create!(account, name_or_tag)
     name = name_or_tag.is_a?(Tag) ? nil : normalize_name(name_or_tag)
     # Stock validates inside its save transaction, including tag creation in
@@ -136,11 +135,6 @@ module FeaturedTags
     return [existing, false] if existing
 
     [create!(account, name_or_tag), true]
-  rescue ActiveRecord::RecordNotUnique
-    existing = find_for(account, name_or_tag)
-    raise if existing.nil?
-
-    [existing, false]
   end
 
   def update_name!(record, name)
@@ -192,7 +186,7 @@ module FeaturedTags
 
   # FetchFeaturedCollectionService: remove named tags only.
   def destroy_for_tag_names(account, tag_names)
-    tag_names = Array(tag_names).map(&:to_s)
+    tag_names = normalized_tag_names(tag_names)
     return 0 if tag_names.empty?
 
     Qsql.with { |db| Queries::DestroyForAccountAndTagNames.call(db, account_id: account.id, tag_names:) }
@@ -201,7 +195,7 @@ module FeaturedTags
   # FetchFeaturedTagsCollectionService: remove every tag that is not in the set.
   # An empty set deletes nothing, as the stock `NOT (name IN (NULL))` did.
   def destroy_excluding_tag_names(account, tag_names)
-    tag_names = Array(tag_names).map(&:to_s)
+    tag_names = normalized_tag_names(tag_names)
     return 0 if tag_names.empty?
 
     Qsql.with { |db| Queries::DestroyForAccountExcludingTagNames.call(db, account_id: account.id, tag_names:) }
@@ -228,6 +222,10 @@ module FeaturedTags
     name.to_s.strip.delete_prefix('#')
   end
 
+  def normalized_tag_names(values)
+    Array(values).map { |name| Tag.normalize_value_for(:name, name) }
+  end
+
   def hydrate(rows, account: nil)
     rows.map { |row| build(row, account:) }
   end
@@ -246,13 +244,11 @@ module FeaturedTags
 
   # Preserve validation order and report all failures, not just the first.
   def validate!(account, tag, name)
-    errors = []
-    errors << "Name #{I18n.t('errors.messages.blank')}" if name.blank? && tag.nil?
-    errors << "Name #{I18n.t('errors.messages.invalid')}" if name.present? && !Tag::HASHTAG_NAME_RE.match?(name)
-    errors << "Tag #{I18n.t('errors.messages.taken')}" if tag && exists?(account_id: account.id, tag_id: tag.id)
-    errors << I18n.t('featured_tags.errors.limit') if account.local? && count(account) >= FeaturedTag::LIMIT
-    return if errors.empty?
-
-    raise Mastodon::ValidationError, "Validation failed: #{errors.join(', ')}"
+    record = FeaturedTag.new(name:, account:, tag:)
+    record.errors.add(:name, :blank) if name.blank? && tag.nil?
+    record.errors.add(:name, :invalid) if name.present? && !Tag::HASHTAG_NAME_RE.match?(name)
+    record.errors.add(:tag_id, :taken) if tag && exists?(account_id: account.id, tag_id: tag.id)
+    record.errors.add(:base, I18n.t('featured_tags.errors.limit')) if account.local? && count(account) >= FeaturedTag::LIMIT
+    raise ActiveRecord::RecordInvalid, record if record.errors.any?
   end
 end

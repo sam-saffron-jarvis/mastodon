@@ -37,7 +37,7 @@ RSpec.describe ActivityPub::Activity::Remove do
     end
 
     context 'when removing a featured tag' do
-      let(:tag) { Fabricate(:tag) }
+      let(:tag) { Fabricate(:tag, name: 'mixedcase', display_name: 'MixedCase') }
 
       let(:json) do
         {
