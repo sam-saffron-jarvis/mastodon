@@ -5,7 +5,8 @@ module NativeFollowRequestQueries
 
   # Request IDs, not account IDs, define the order and both cursor bounds.
   # The source account must be available before applying the limit.
-  Page = many(<<~SQL.squish)
+  # rubocop:disable-next Rails/SquishedSQLHeredocs -- Also loaded by qsql without Active Support.
+  Page = many(<<~SQL)
     WITH page AS (
       SELECT r.id, r.account_id
       FROM follow_requests r JOIN accounts a ON a.id = r.account_id
