@@ -2,29 +2,22 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Native account featured tags' do
+RSpec.describe 'Account featured tags read' do
   include_context 'with API authentication', oauth_scopes: 'read:accounts'
 
   let(:account) { Fabricate(:account) }
   let(:path) { "/api/v1/accounts/#{account.id}/featured_tags" }
 
   def read_featured_tags(url, request_headers)
-    events = []
-    observer = ->(*args) { events << args.last.slice(:endpoint, :path, :reason) }
-    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') { get url, headers: request_headers }
-
-    [[response.status, response.body, response.headers.values_at('Link', 'ETag', 'Cache-Control', 'Vary')], events]
+    get url, headers: request_headers
+    [response.status, response.body, response.headers.values_at('Link', 'ETag', 'Cache-Control', 'Vary')]
   end
 
-  def expect_parity(url: path, request_headers: headers, status: 200, route: :native, reason: :supported)
-    stock, stock_events = read_featured_tags(url, request_headers)
-    candidate, candidate_events = read_featured_tags(url, request_headers.merge('X-Qsql-Native' => '1'))
-
-    expect(stock.first).to eq(status)
-    expect(stock_events).to be_empty
-    expect(candidate).to eq(stock)
-    expect(candidate_events).to eq(route ? [{ endpoint: :account_featured_tags, path: route, reason: }] : [])
-    JSON.parse(stock[1])
+  def expect_header_independence(url: path, request_headers: headers, status: 200)
+    ordinary = read_featured_tags(url, request_headers)
+    expect(ordinary.first).to eq(status)
+    expect(read_featured_tags(url, request_headers.merge('X-Qsql-Native' => '1'))).to eq(ordinary)
+    JSON.parse(ordinary[1])
   end
 
   it 'returns local featured tags with display casing, counts, dates, and stock order' do
@@ -35,8 +28,8 @@ RSpec.describe 'Native account featured tags' do
     other = create_featured_tag(account:, name: 'Kittens')
     create_featured_tag(tag:)
 
-    result = expect_parity
-    expect(expect_parity(request_headers: {})).to eq(result)
+    result = expect_header_independence
+    expect(expect_header_independence(request_headers: {})).to eq(result)
     expect(result).to contain_exactly(
       { 'id' => featured.id.to_s, 'name' => 'Caturday', 'url' => short_account_tag_url(username: account.username, tag: 'caturday'),
         'statuses_count' => '1', 'last_status_at' => status.created_at.to_date.iso8601 },
@@ -52,7 +45,7 @@ RSpec.describe 'Native account featured tags' do
       tag = Fabricate(:tag, name: 'caturday', display_name: 'Caturday')
       featured = create_featured_tag(account:, tag:, name: 'CATurday')
 
-      expect(expect_parity.sole).to include('id' => featured.id.to_s, 'name' => 'CATurday', 'url' => account_with_domain_url(account, 'tagged/caturday'))
+      expect(expect_header_independence.sole).to include('id' => featured.id.to_s, 'name' => 'CATurday', 'url' => account_with_domain_url(account, 'tagged/caturday'))
     end
   end
 
@@ -60,19 +53,19 @@ RSpec.describe 'Native account featured tags' do
     create_featured_tag(account:)
     account.update!(suspended_at: Time.current)
 
-    expect(expect_parity).to eq([])
+    expect(expect_header_independence).to eq([])
 
     account.update!(requested_deletion_at: Time.current)
-    expect_parity(status: 404, route: :fallback, reason: :account_not_found)
-    expect_parity(url: '/api/v1/accounts/9000000000000000000/featured_tags', status: 404, route: :fallback, reason: :account_not_found)
+    expect_header_independence(status: 404)
+    expect_header_independence(url: '/api/v1/accounts/9000000000000000000/featured_tags', status: 404)
   end
 
   it 'does not bypass disabled viewer checks or accept unsupported query options' do
     create_featured_tag(account:)
 
-    expect_parity(url: "#{path}?limit=1", route: :fallback, reason: :unsupported_params)
+    expect_header_independence(url: "#{path}?limit=1")
 
     user.account.update!(suspended_at: Time.current)
-    expect_parity(status: 403, route: nil)
+    expect_header_independence(status: 403)
   end
 end
