@@ -16,7 +16,32 @@ module NativeTimeline
       def poll_row(status) = @rows[status.poll_id]
       def poll_emoji_text(poll) = poll.options.join(' ')
     end
-    private_constant :ProfileInput, :PollInput, :PollInputs
+
+    # Before the detail flight, emoji discovery uses the row, profile domain
+    # and poll options; Relationships.enqueue_page only traverses status rows.
+    # Finish these same objects with the regular Status initializer after the
+    # inputs are verified, retaining the emoji text and quotes already built.
+    class GraphStatus < Status
+      alias load_details initialize
+      public :load_details
+
+      def initialize(row, statuses, account, attachments) # rubocop:disable Lint/MissingSuper -- The initializer runs once in load_details.
+        @row = row
+        @statuses = statuses
+        @account = account
+        @attachments = attachments
+      end
+    end
+
+    class GraphAccounts < Accounts
+      def load_verified_rows(rows, settings)
+        # Profile discovery only memoizes fields and emojifiable text. The
+        # stability check guarantees both still match the full account rows.
+        rows.each { |id, row| self[id].__setobj__(row) }
+        @settings = settings
+      end
+    end
+    private_constant :ProfileInput, :PollInput, :PollInputs, :GraphStatus, :GraphAccounts
 
     private
 
@@ -40,14 +65,15 @@ module NativeTimeline
         poll = PollInput.new(**input.symbolize_keys)
         [poll.id, poll]
       end
-      accounts = Accounts.from_rows(profiles, @viewer_id, html: @html, content_cache: @content_cache)
+      accounts = GraphAccounts.from_rows(profiles, @viewer_id, html: @html, content_cache: @content_cache)
       input_polls = PollInputs.new(polls)
-      draft_statuses = build_statuses(rows, accounts, {}, input_polls)
-      draft_page = page.map { |row| draft_statuses.fetch(row.id) }
+      statuses = {}
+      rows.each_value { |row| statuses[row.id] = GraphStatus.new(row, statuses, accounts[row.account_id], input_polls) }
+      page_statuses = page.map { |row| statuses.fetch(row.id) }
       reads = db.pipeline do |batch|
-        enqueue_details(batch, rows, profiles, accounts, emoji_texts(draft_statuses, input_polls), draft_page)
+        enqueue_details(batch, rows, profiles, accounts, emoji_texts(statuses, input_polls), page_statuses)
       end
-      resolve(rows, page, profiles, polls, accounts, reads)
+      resolve(rows, statuses, page_statuses, profiles, polls, accounts, reads)
     end
 
     def enqueue_details(batch, rows, profiles, accounts, texts, page)
@@ -61,7 +87,7 @@ module NativeTimeline
        Relationships.enqueue_filters(batch, @viewer_id), Relationships.enqueue_page(batch, @viewer_id, page)]
     end
 
-    def resolve(rows, page, profiles, polls, accounts, reads)
+    def resolve(rows, statuses, page, profiles, polls, accounts, reads)
       mentions_result, tags_result, attachment_results, account_results, emojis, handles, filters, page_results = reads
       mentions = mentions_result.value
       @attachments = Attachments.new(attachment_results, @viewer_id, html: @html)
@@ -72,10 +98,13 @@ module NativeTimeline
 
       @tags = tags_result.value
       @accounts = accounts
-      @accounts.load_rows(account_rows, settings)
+      @accounts.load_verified_rows(account_rows, settings)
       @accounts.resolve_extras(emojis, handles)
-      @by_id = build_statuses(rows, @accounts, mentions, @attachments)
-      @statuses = page.map { |row| @by_id.fetch(row.id) }
+      @by_id = statuses
+      @by_id.each_value do |status|
+        status.load_details(status.row, statuses, @accounts, mentions.fetch(status.id, EMPTY), @attachments)
+      end
+      @statuses = page
       @relationships = Relationships.new(@viewer_id, @statuses, @accounts, filters, page_results)
       true
     end

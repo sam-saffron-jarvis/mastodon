@@ -107,6 +107,57 @@ RSpec.describe 'Native Home timeline' do
     end
   end
 
+  context 'with a boosted quote and a cross-domain poll' do
+    let(:remote) { Fabricate(:remote_account) }
+    let!(:local_emoji) { Fabricate(:custom_emoji, shortcode: 'party') }
+    let!(:remote_emoji) { Fabricate(:custom_emoji, shortcode: 'party', domain: remote.domain) }
+    let(:target) { Fabricate(:status, account: author) }
+    let(:quoted) { Fabricate(:status, account: viewer) }
+    let(:status) { Fabricate(:status, account: author, text: "Hi @#{viewer.username}") }
+    let(:boost) { Fabricate(:status, account: viewer, reblog: status) }
+
+    before do
+      author.update!(note: "Hello @#{viewer.username}", fields: [{ name: 'Mood', value: ' :party: ' }])
+      Fabricate(:quote, status: quoted, quoted_status: target, state: :accepted)
+      Fabricate(:status_pin, status: quoted, account: viewer)
+      poll = Fabricate(:poll, status: quoted, account: remote, options: [':party:', 'Other'])
+      quoted.update!(poll_id: poll.id)
+      Fabricate(:mention, status:, account: viewer)
+      Fabricate(:quote, status:, quoted_status: quoted, state: :accepted)
+      redis.zadd(feed_key, [status, boost].map { |entry| [entry.id, entry.id] })
+    end
+
+    it 'keeps status and poll emoji domains, profile fields, mentions, and nested quotes in parity', :aggregate_failures do
+      expect_home([boost.id, status.id])
+
+      payload = response.parsed_body.last
+      expect(payload['mentions'].pluck('id')).to eq([viewer.id.to_s])
+      expect(payload['content']).to include('class="u-url mention"')
+      expect(payload['account']['note']).to include('class="u-url mention"')
+      expect(payload['account']['fields']).to contain_exactly(include('name' => 'Mood', 'value' => ':party:'))
+      expect(payload['account']['emojis'].pluck('url')).to contain_exactly(end_with(local_emoji.image.url))
+      nested = payload.dig('quote', 'quoted_status')
+      expect(nested).to include('pinned' => true, 'quote' => { 'state' => 'accepted', 'quoted_status_id' => target.id.to_s })
+      expect(nested['emojis'].pluck('url')).to contain_exactly(end_with(local_emoji.image.url))
+      expect(nested.dig('poll', 'emojis').pluck('url')).to contain_exactly(end_with(remote_emoji.image.url))
+    end
+  end
+
+  it 'falls back to stock when profile input changes between max pipeline flights' do
+    status = Fabricate(:status, account: author)
+    redis.zadd(feed_key, status.id, status.id)
+    allow(NativeTimeline::Accounts).to receive(:enqueue_rows).and_wrap_original do |call, *args|
+      author.update!(note: 'Edited after the graph read')
+      call.call(*args)
+    end
+
+    native = home_response({}, native: true, pipeline: 'max')
+    stock = home_response({})
+
+    expect(native).to eq(stock.first(4) + [[{ endpoint: :home, path: :fallback, reason: :unsupported_load }]])
+    expect(stock[1]).to include('Edited after the graph read')
+  end
+
   it 'renders an empty partial page once without a decision subscriber', :aggregate_failures do
     refresh = AsyncRefresh.create("account:#{viewer.id}:regeneration")
     headers = { 'Authorization' => "Bearer #{token.token}", 'X-Qsql-Native' => '1' }
