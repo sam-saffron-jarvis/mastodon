@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Native bookmarks index' do
+RSpec.describe 'Typed bookmarks index' do
   let(:user) { Fabricate(:user) }
   let(:viewer) { user.account }
   let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read:bookmarks') }
@@ -11,25 +11,19 @@ RSpec.describe 'Native bookmarks index' do
     headers = {}
     headers['Authorization'] = "Bearer #{credential.token}" if credential
     headers['X-Qsql-Native'] = '1' if native
-    events = []
-    observer = ->(*args) { events << args.last }
-    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') do
-      get '/api/v1/bookmarks', headers:, params:
-    end
-    [response.status, response.body, response.headers['Link'], events]
+    get '/api/v1/bookmarks', headers: headers, params: params
+    [response.status, response.body, response.headers['Link']]
   end
 
-  def expect_parity(stock, path: :native, reason: :supported, **)
-    events = path ? [{ endpoint: :bookmarks, path:, reason: }] : []
-    expect(stock.last).to be_empty
-    expect(read_bookmarks(native: true, **)).to eq(stock.first(3) + [events])
+  def expect_header_ignored(normal, **)
+    expect(read_bookmarks(native: true, **)).to eq(normal)
   end
 
   def expect_page(ids, params: {})
     stock = read_bookmarks(params:)
     expect(stock.first).to eq(200)
     expect(JSON.parse(stock[1]).pluck('id')).to eq(ids.map(&:to_s))
-    expect_parity(stock, params:)
+    expect_header_ignored(stock, params:)
   end
 
   def expected_page(bookmarks, params)
@@ -39,6 +33,16 @@ RSpec.describe 'Native bookmarks index' do
     limit = params.fetch(:limit).abs
     page = params[:min_id] ? eligible.first(limit).reverse : eligible.reverse.first(limit)
     page.map(&:status_id)
+  end
+
+  it 'reads the typed page regardless of the legacy header' do
+    Fabricate(:bookmark, account: viewer)
+
+    [false, true].each do |native|
+      events = capture_notifications(/\A(?:sql\.qsql|native\.web_client_read)\z/) { read_bookmarks(native:) }
+      expect(events.map(&:name)).not_to include('native.web_client_read')
+      expect(events.map { |event| event.payload[:label] }).to include('BookmarkQueries::PageDown')
+    end
   end
 
   it 'returns the stored statuses, not a public timeline, in descending bookmark order', :aggregate_failures do
@@ -62,7 +66,7 @@ RSpec.describe 'Native bookmarks index' do
                                                                                [private_post.id.to_s, 'private', true, true],
                                                                              ])
     expect(body.pluck('id')).to_not include(other.status_id.to_s)
-    expect_parity(stock)
+    expect_header_ignored(stock)
 
     expect_page([direct.id, private_post.id], params: { limit: 2 })
     expect(response).to include_pagination_headers(
@@ -89,29 +93,29 @@ RSpec.describe 'Native bookmarks index' do
     end
   end
 
-  it 'keeps unknown or malformed shapes on stock', :aggregate_failures do
+  it 'ignores the old header for extra or malformed params', :aggregate_failures do
     Fabricate(:bookmark, account: viewer)
     [{ source: true }, { min_id: ['1'] }, { max_id: '1abc' }, { since_id: '1abc' }].each do |params|
-      expect_parity(read_bookmarks(params:), path: :fallback, reason: :unsupported_params, params:)
+      expect_header_ignored(read_bookmarks(params:), params:)
     end
   end
 
-  it 'leaves authorization and viewer eligibility checks ahead of dispatch', :aggregate_failures do
+  it 'preserves authorization and viewer eligibility checks', :aggregate_failures do
     Fabricate(:bookmark, account: viewer)
     wrong_scope = Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read:follows')
     [nil, wrong_scope].zip([401, 403]).each do |credential, status|
       stock = read_bookmarks(credential:)
       expect(stock.first).to eq(status)
-      expect_parity(stock, path: nil, credential:)
+      expect_header_ignored(stock, credential:)
     end
 
     viewer.update!(suspended_at: Time.current)
     stock = read_bookmarks
     expect(stock.first).to eq(403)
-    expect_parity(stock, path: nil)
+    expect_header_ignored(stock)
   end
 
-  it 'falls back if a nonempty page cannot use the native renderer' do
+  it 'renders a collection entry regardless of the legacy header' do
     status = Fabricate(:status, account: viewer)
     collection = Fabricate(:collection, account: viewer)
     Fabricate(:tagged_object, status:, object: collection)
@@ -119,6 +123,6 @@ RSpec.describe 'Native bookmarks index' do
 
     stock = read_bookmarks
     expect(JSON.parse(stock[1]).pluck('id')).to eq([status.id.to_s])
-    expect_parity(stock, path: :fallback, reason: :unsupported_load)
+    expect_header_ignored(stock)
   end
 end

@@ -10,18 +10,21 @@ module BookmarkQueries
     WHERE account_id = :account_id AND status_id = :status_id
   SQL
 
+  LockedFind = one <<~SQL.squish
+    SELECT {columns} FROM bookmarks
+    WHERE account_id = :account_id AND status_id = :status_id FOR UPDATE
+  SQL
+
   Exists = value <<~SQL.squish
     SELECT EXISTS (SELECT 1 FROM bookmarks WHERE account_id = :account_id AND status_id = :status_id)
   SQL
 
   ById = one 'SELECT {columns} FROM bookmarks WHERE id = :id'
 
-  # `find_or_create_by!` only inserts on a miss; an existing pair returns the
-  # stored row. ON CONFLICT keeps the same outcome if a writer races this one.
+  # Let the savepoint see the unique error so the retry uses Rails' raw key.
   Insert = one <<~SQL.squish
     INSERT INTO bookmarks (account_id, status_id, created_at, updated_at)
     VALUES (:account_id, :status_id, :now, :now)
-    ON CONFLICT (account_id, status_id) DO NOTHING
     RETURNING {columns}
   SQL
 
@@ -61,14 +64,12 @@ module BookmarkQueries
     ORDER BY id ASC LIMIT :limit
   SQL
 
-  StatusBatch = many <<~SQL.squish
-    SELECT {columns} FROM bookmarks
-    WHERE status_id = :status_id AND (NOT :has_after::boolean OR id > :after_id)
-    ORDER BY id ASC LIMIT :limit
-  SQL
+  # Stock dependent destroy loads the whole association without an ORDER BY.
+  # Do not impose PK order: it can reverse the observed Chewy callback order.
+  ForStatus = many 'SELECT {columns} FROM bookmarks WHERE status_id = :status_id'
+  ForAccount = many 'SELECT {columns} FROM bookmarks WHERE account_id = :account_id'
 
-  # Bookmarks index fallback: the stock relation was
-  # `account.bookmarks.joins(:status)` with the Status `kept` default scope.
+  # Keep the Status kept scope applied by the stock association join.
   fragment :page_join, <<~SQL.squish
     FROM bookmarks b
     JOIN statuses s ON s.id = b.status_id AND s.deleted_at IS NULL

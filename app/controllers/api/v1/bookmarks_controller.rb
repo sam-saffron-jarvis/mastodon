@@ -1,29 +1,16 @@
 # frozen_string_literal: true
 
 class Api::V1::BookmarksController < Api::BaseController
-  include Api::NativeCursorRead
-
   before_action -> { doorkeeper_authorize! :read, :'read:bookmarks' }
   before_action :require_user!
   after_action :insert_pagination_headers
 
   def index
-    return if native_cursor_read(:bookmarks, default_limit: DEFAULT_STATUSES_LIMIT, cursors: %w(max_id since_id min_id)) { |limit| render_native_bookmarks(limit) }
-
     @statuses = load_statuses
     render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
   end
 
   private
-
-  def render_native_bookmarks(limit)
-    page = NativeTimeline::FeedPage.new(current_account, limit:, params:)
-    return :unsupported_load unless page.interactions_page(bookmark: true)
-
-    @results = page.interactions
-    render json: page.json
-    nil
-  end
 
   def load_statuses
     preloaded_bookmarks

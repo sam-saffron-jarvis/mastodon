@@ -33,22 +33,27 @@ class BookmarkRepository
 
       original = status.reblog? ? status.reblog : status
       raise_record_invalid(account, nil, :status, :required) if original.nil?
-      raise_record_invalid(account, original, :status_id, :taken) if original.id != status.id && exists?(account_id: account.id, status_id: original.id)
       raise_record_invalid(account, original, :status, :required) unless original.persisted?
 
-      ApplicationRecord.transaction do
-        row = run(Queries::Insert, account_id: account.id, status_id: original.id, now: Time.current)
-        if row
-          update_index(original)
-          entry(row, account: account, status: original)
-        else
-          # A concurrent find_or_create_by! returns the already stored row.
-          stored = run(Queries::Find, account_id: account.id, status_id: original.id)
-          raise_record_invalid(account, original, :status_id, :taken) unless stored
-
-          entry(stored, account: account, status: original)
+      outer_transaction = ApplicationRecord.current_transaction.open?
+      Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
+        if Queries::Exists.call(db, account_id: account.id, status_id: original.id)
+          raise_record_invalid(account, original, :status_id, :taken)
         end
+
+        row = Queries::Insert.call(db, account_id: account.id, status_id: original.id, now: Time.current.floor(6))
+        update_index(original)
+        entry(row, account:, status: original)
       end
+    rescue PG::UniqueViolation => e
+      raise unless e.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == 'index_bookmarks_on_account_id_and_status_id'
+
+      # Rails retries by the original relation attributes, not the normalized
+      # INSERT key. In an outer transaction the winner is read FOR UPDATE.
+      row = run(outer_transaction ? Queries::LockedFind : Queries::Find, account_id: account.id, status_id: status.id)
+      raise ActiveRecord::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
+
+      entry(row, account:, status:)
     end
 
     def destroy(bookmark, account: nil, status: nil)
@@ -62,15 +67,11 @@ class BookmarkRepository
     end
 
     def destroy_for_status(status)
-      each_status_batch(status.id) do |rows|
-        rows.each { |row| destroy(row, status: status) }
-      end
+      run(Queries::ForStatus, status_id: status.id).each { |row| destroy(entry(row), status:) }
     end
 
     def destroy_for_account(account)
-      each_account_batch(account.id) do |rows|
-        rows.each { |row| destroy(row, account: account) }
-      end
+      run(Queries::ForAccount, account_id: account.id).each { |row| destroy(entry(row), account:) }
     end
 
     def status_ids(account_id, status_ids)
@@ -88,7 +89,7 @@ class BookmarkRepository
       run(Queries::CountForAccount, account_id: bigint(account_id))
     end
 
-    # The bookmarks index fallback. Options use `max_id`, `since_id` and
+    # The bookmarks index. Options use `max_id`, `since_id` and
     # `min_id` like `Paginable#to_a_paginated_by_id`.
     def page(account_id, limit, options)
       ascending = options[:min_id].present?
@@ -149,20 +150,6 @@ class BookmarkRepository
     end
 
     private
-
-    def each_status_batch(status_id, limit: DEFAULT_BATCH_SIZE)
-      cursor = nil
-      loop do
-        rows = run(Queries::StatusBatch, status_id: bigint(status_id), limit:,
-                                         after_id: cursor, has_after: !cursor.nil?)
-        break if rows.empty?
-
-        yield rows.map { |row| entry(row) }
-        break if rows.size < limit
-
-        cursor = rows.last.id
-      end
-    end
 
     def entry(row, account: nil, status: nil)
       BookmarkEntry.new(row, account:, status:)
