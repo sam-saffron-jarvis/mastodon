@@ -24,14 +24,16 @@ class Announcement < ApplicationRecord
   scope :chronological, -> { order(coalesced_chronology_timestamps.asc) }
   scope :reverse_chronological, -> { order(coalesced_chronology_timestamps.desc) }
 
-  has_many :announcement_mutes, dependent: :destroy
+  before_validation :set_published, on: :create
+
+  # The retired AnnouncementMute dependent destroy keeps its slot: mute rows are
+  # deleted before the reactions, as the association order did.
+  before_destroy :delete_announcement_mutes
   has_many :announcement_reactions, dependent: :destroy
 
   validates :text, presence: true
   validates :starts_at, presence: true, if: :ends_at?
   validates :ends_at, presence: true, if: :starts_at?
-
-  before_validation :set_published, on: :create
 
   class << self
     def coalesced_chronology_timestamps
@@ -102,6 +104,10 @@ class Announcement < ApplicationRecord
   end
 
   private
+
+  def delete_announcement_mutes
+    AnnouncementMutes.delete_for_announcement(id)
+  end
 
   def grouped_ordered_announcement_reactions
     announcement_reactions

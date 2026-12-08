@@ -39,7 +39,8 @@ module Account::Interactions
     has_many :muting, -> { order(mutes: { id: :desc }) }, through: :mute_relationships, source: :target_account
     has_many :muted_by, -> { order(mutes: { id: :desc }) }, through: :muted_by_relationships, source: :account
     has_many :domain_blocks, class_name: 'AccountDomainBlock', dependent: :destroy
-    has_many :announcement_mutes, dependent: :destroy
+    # The retired AnnouncementMute dependent destroy keeps its slot.
+    before_destroy -> { AnnouncementMutes.delete_for_account(id) }
   end
 
   def follow!(other_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false)

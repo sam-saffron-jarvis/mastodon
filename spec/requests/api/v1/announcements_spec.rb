@@ -53,7 +53,9 @@ RSpec.describe 'API V1 Announcements' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(announcement.announcement_mutes.find_by(account: user.account)).to_not be_nil
+        # The retired model owned the only association; assert the committed row.
+        rows = ActiveRecord::Base.connection.select_all('SELECT account_id, announcement_id FROM announcement_mutes').to_a
+        expect(rows).to eq([{ 'account_id' => user.account_id, 'announcement_id' => announcement.id }])
       end
     end
   end

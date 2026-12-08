@@ -14,7 +14,7 @@ class Api::V1::AnnouncementsController < Api::BaseController
   end
 
   def dismiss
-    AnnouncementMute.find_or_create_by!(account: current_account, announcement: @announcement)
+    AnnouncementMutes.dismiss!(account_id: current_account.id, announcement_id: @announcement.id)
     render_empty
   end
 

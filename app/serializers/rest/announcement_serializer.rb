@@ -26,7 +26,7 @@ class REST::AnnouncementSerializer < ActiveModel::Serializer
     muted_ids = instance_options[:announcement_muted_ids]
     return muted_ids.include?(object.id) if muted_ids
 
-    object.announcement_mutes.exists?(account: current_user.account)
+    AnnouncementMutes.muted?(account_id: current_user.account_id, announcement_id: object.id)
   end
 
   def content
