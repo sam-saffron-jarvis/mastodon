@@ -3,6 +3,36 @@
 require 'rails_helper'
 
 RSpec.describe 'Admin Instances' do
+  describe 'GET /admin/instances' do
+    let(:domain) { 'moderator-probe.example' }
+
+    before { Fabricate(:domain_allow, domain: domain) }
+
+    it 'does not load instances or domain allows for a moderator without federation access' do
+      sign_in Fabricate(:moderator_user)
+      allow(NativeDomainAllowQueries::ForDomains).to receive(:call).and_call_original
+      instance_reads = []
+      capture = ->(*, payload) { instance_reads << payload[:sql] if payload[:sql].include?('FROM "instances"') }
+
+      ActiveSupport::Notifications.subscribed(capture, 'sql.active_record') { get admin_instances_path }
+
+      expect(response).to have_http_status(403)
+      expect(instance_reads).to be_empty
+      expect(NativeDomainAllowQueries::ForDomains).to_not have_received(:call)
+    end
+
+    it 'preloads domain allows once for the authorized page' do
+      sign_in Fabricate(:admin_user)
+      allow(NativeDomainAllowQueries::ForDomains).to receive(:call).and_call_original
+
+      get admin_instances_path
+
+      expect(response).to have_http_status(200)
+      expect(response.body).to include(domain)
+      expect(NativeDomainAllowQueries::ForDomains).to have_received(:call).with(anything, domains: [domain]).once
+    end
+  end
+
   describe 'GET /admin/instances/:id' do
     before { sign_in Fabricate(:admin_user) }
 
