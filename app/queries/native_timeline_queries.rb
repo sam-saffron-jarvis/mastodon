@@ -26,9 +26,15 @@ module NativeTimelineQueries
     WHERE s.deleted_at IS NULL AND s.id = ANY(:ids)
   SQL
 
+  fragment :home_candidates, <<~SQL
+    WHERE s.deleted_at IS NULL AND s.id = ANY(:ids)
+    /*exclude_direct*/ /*exclude_reblogs*/ /*exclude_quotes*/ /*exclude_replies*/
+    ORDER BY s.id /*descending*/ LIMIT :limit
+  SQL
+
   Page = many(<<~SQL).skip_if_empty(:ids)
-    {status_with_details}
-    ORDER BY s.id DESC LIMIT :limit
+    {status_details}
+    {home_candidates}
   SQL
 
   Related = many('{status_with_details}').skip_if_empty(:ids)
@@ -38,8 +44,7 @@ module NativeTimelineQueries
     WITH page_ids AS MATERIALIZED (
       SELECT s.id, s.reblog_of_id
       FROM statuses s
-      WHERE s.deleted_at IS NULL AND s.id = ANY(:ids)
-      ORDER BY s.id DESC LIMIT :limit
+      {home_candidates}
     ), reblog_ids AS (
       SELECT DISTINCT original.id
       FROM page_ids p
@@ -115,6 +120,16 @@ module NativeTimelineQueries
     CROSS JOIN (SELECT max(id) AS id FROM page_ids) first_page
     ORDER BY g.hop, CASE WHEN g.hop = 0 THEN r.id END DESC, r.id
   SQL
+
+  # Match Feed#from_redis, including its reply status ID comparison (not
+  # in_reply_to_account_id) and exclusion of any quote association state.
+  [Page, PageGraph].each do |query|
+    query.optional(:descending, 'DESC')
+         .optional(:exclude_direct, 'AND s.visibility <> 3')
+         .optional(:exclude_reblogs, 'AND s.reblog_of_id IS NULL')
+         .optional(:exclude_quotes, 'AND NOT EXISTS (SELECT 1 FROM quotes excluded_quote WHERE excluded_quote.status_id = s.id)')
+         .optional(:exclude_replies, 'AND (s.in_reply_to_id IS NULL OR s.in_reply_to_id = :viewer_id)')
+  end
 
   Mentions = many(<<~SQL).group_by(:status_id).skip_if_empty(:ids)
     SELECT id, status_id, account_id FROM mentions

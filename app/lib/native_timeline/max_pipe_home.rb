@@ -21,7 +21,8 @@ module NativeTimeline
     private
 
     def load_page(db, ids)
-      graph = NativeTimelineQueries::PageGraph.call(db, ids:, limit: @limit)
+      query, binds = page_query(NativeTimelineQueries::PageGraph, ids)
+      graph = query.call(db, **binds)
       return true if graph.empty?
 
       page = graph.select(&:page_origin)
