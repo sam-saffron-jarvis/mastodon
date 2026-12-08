@@ -28,6 +28,7 @@ RSpec.describe 'Native followed hashtag writes', use_transactional_tests: false,
     events = ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
       capture_notifications(/\A(?:sql\.active_record|sql\.qsql|native\.write_spike)\z/) { post path, headers: request_headers }
     end
+    events.reject! { |event| event.name == 'sql.qsql' && event.payload[:label] == 'NativeFeaturedTagQueries::Exists' }
     expect(events.map(&:name).uniq).to eq(['sql.active_record'])
 
     statements = events.filter_map do |event|

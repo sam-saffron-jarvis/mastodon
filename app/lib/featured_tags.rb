@@ -144,7 +144,10 @@ module FeaturedTags
   end
 
   def update_name!(record, name)
-    row = Qsql.with { |db| Queries::UpdateName.call(db, id: record.id, name: normalize_name(name), now: Time.now.utc) }
+    name = normalize_name(name)
+    return record if record.name == name
+
+    row = Qsql.with { |db| Queries::UpdateName.call(db, id: record.id, name:, now: Time.now.utc) }
     build(row, account: record.account, tag: record.tag)
   end
 

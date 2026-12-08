@@ -61,13 +61,9 @@ class Tag < ApplicationRecord
   scope :trendable, -> { Setting.trendable_by_default ? where(trendable: [true, nil]) : where(trendable: true) }
   scope :not_trendable, -> { where(trendable: false) }
   scope :suggestions_for_account, ->(account) { recently_used(account).having('count(statuses.id) > 1').not_featured_by(account) }
-  # FeaturedTag is a value record without an ActiveRecord relation, so ask the
-  # repository for the ids. An empty list must not become `where.not(id: [])`,
-  # which would exclude every tag.
-  scope :not_featured_by, lambda { |account|
-    tag_ids = FeaturedTags.tag_ids_for(account)
-    tag_ids.empty? ? all : where.not(id: tag_ids)
-  }
+  # Keep the stock anti-subquery inside this still-AR Tag read. Fetching the
+  # featured IDs separately adds a round trip and can span two snapshots.
+  scope :not_featured_by, ->(account) { where('tags.id NOT IN (SELECT tag_id FROM featured_tags WHERE account_id = ?)', account.id) }
   scope :recently_used, lambda { |account|
                           joins(:statuses)
                             .where(statuses: { id: account.statuses.select(:id).where(id: (Mastodon::Snowflake.id_at(RECENT_STATUS_MAX_AGE.ago)..)).limit(RECENT_STATUS_LIMIT) })

@@ -123,7 +123,7 @@ RSpec.describe 'FeaturedTags' do
         post '/api/v1/featured_tags', headers: headers, params: { name: ['existing'] }, as: :json
 
         expect(response).to have_http_status(422)
-        expect(response.parsed_body).to eq(error: 'Validation failed: Name is invalid, Tag has already been taken')
+        expect(response.parsed_body).to eq('error' => 'Validation failed: Name is invalid, Tag has already been taken')
       end
     end
 
