@@ -17,7 +17,9 @@ class Api::V2::Notifications::PoliciesController < Api::BaseController
   end
 
   def update
-    policy = native_write(:notification_policy_update) { NativeNotificationPolicy.load(current_account.id) }
+    policy = native_write(:notification_policy_update) do
+      NativeNotificationPolicy.load(current_account.id) if valid_policy_enums?(resource_params)
+    end
     if policy
       # Only batch the existing reads; assignment and persistence still go through Rails.
       policy.record.account = current_account if policy.record.new_record?
@@ -47,8 +49,16 @@ class Api::V2::Notifications::PoliciesController < Api::BaseController
     end
   end
 
+  def valid_policy_enums?(attributes)
+    attributes.each_pair { |name, value| NotificationPolicy.type_for_attribute(name).assert_valid_value(value) }
+    true
+  rescue ArgumentError
+    # Only decide routing here; the stock update still raises the assignment error.
+    false
+  end
+
   def resource_params
-    params.permit(
+    @resource_params ||= params.permit(
       :for_not_following,
       :for_not_followers,
       :for_new_accounts,
