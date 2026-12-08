@@ -60,6 +60,21 @@ RSpec.describe 'Native followed hashtag writes', use_transactional_tests: false 
     expect(events.map { |event| event.payload[:label] }).to include('NativeTagFollowWriteQueries::InsertFollow')
   end
 
+  it 'unfollows only for the caller and enqueues the same unmerge job on repeat', :aggregate_failures do
+    Fabricate(:tag_follow, tag: tag, account: user.account)
+    other_follow = Fabricate(:tag_follow, tag: tag)
+
+    2.times do |count|
+      events = probe_tag_follow_write { post "/api/v1/tags/#{tag.name}/unfollow", headers: write_headers }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: tag.id.to_s, following: false)
+      expect(TagFollow.where(tag: tag)).to contain_exactly(other_follow)
+      expect(TagUnmergeWorker.jobs.count { |job| job['args'] == [tag.id, user.account.id] }).to eq(count + 1)
+      expect_tag_follow_write(events, :tag_follow_delete, 'DeleteFollow')
+    end
+  end
+
   it 'creates new tags through Rails rather than probing tag autosave', :aggregate_failures do
     events = probe_tag_follow_write { post '/api/v1/tags/NewHashtag/follow', headers: write_headers }
 

@@ -31,6 +31,13 @@ class NativeTagFollowWrite
     end
   end
 
+  def delete
+    return unless @tag.persisted?
+
+    Qsql.with { |db| Queries::DeleteFollow.call(db, **target) }
+    true
+  end
+
   private
 
   def target

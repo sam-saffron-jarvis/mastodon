@@ -29,7 +29,9 @@ class Api::V1::TagsController < Api::BaseController
   end
 
   def unfollow
-    TagFollow.find_by(account: current_account, tag: @tag)&.destroy!
+    unless native_write(:tag_follow_delete) { NativeTagFollowWrite.new(@tag, current_account).delete }
+      TagFollow.find_by(account: current_account, tag: @tag)&.destroy!
+    end
     TagUnmergeWorker.perform_async(@tag.id, current_account.id)
     render json: @tag, serializer: REST::TagSerializer
   end
