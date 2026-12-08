@@ -28,7 +28,14 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
       authorize @status, :show?
     end
 
-    bookmark&.destroy!
+    deleted = native_write(:status_unbookmark) do
+      # Self-unbookmarks can rewind the cleanup cursor; indexed installs also
+      # need the model's destroy callback. Keep both paths on the model.
+      if bookmark && native_bookmark_shape? && @status.account_id != current_account.id && !Chewy.enabled?
+        Qsql.with { |db| NativeBookmarkWriteQueries::Delete.call(db, id: bookmark.id) }
+      end
+    end
+    bookmark&.destroy! unless deleted
 
     render json: @status, serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new([@status], current_account.id, bookmarks_map: { @status.id => false })
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError

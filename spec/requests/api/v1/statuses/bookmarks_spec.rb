@@ -191,6 +191,19 @@ RSpec.describe 'Bookmarks' do
       end
     end
 
+    it 'rewinds the cleanup cursor when removing a bookmark on a self-authored status' do
+      own_status = Fabricate(:status, account: user.account)
+      Fabricate(:bookmark, account: user.account, status: own_status)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: user.account)
+      policy.record_last_inspected(own_status.id + 1)
+
+      post "/api/v1/statuses/#{own_status.id}/unbookmark", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(bookmarked: false)
+      expect(policy.last_inspected).to eq(own_status.id)
+    end
+
     context 'with private status that was not bookmarked' do
       let(:status) { Fabricate(:status, visibility: :private) }
 
@@ -201,6 +214,29 @@ RSpec.describe 'Bookmarks' do
         expect(response.content_type)
           .to start_with('application/json')
       end
+    end
+  end
+
+  describe 'native unbookmark candidate', use_transactional_tests: false do
+    after { DatabaseCleaner.clean_with(:deletion, except: %w(settings user_roles username_blocks)) }
+
+    it 'removes an existing bookmark even if the author blocks the viewer', :aggregate_failures do
+      status = Fabricate(:status)
+      status.account.block!(user.account)
+      path = "/api/v1/statuses/#{status.id}/unbookmark"
+      Fabricate(:bookmark, account: user.account, status: status)
+      post path, headers: headers
+      expect(response).to have_http_status(:ok)
+      stock_body = response.body
+
+      bookmark = Fabricate(:bookmark, account: user.account, status: status)
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+        events = capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post path, headers: headers.merge('X-Qsql-Write' => '1') }
+        expect(events.map(&:payload)).to include(a_hash_including(label: 'NativeBookmarkWriteQueries::Delete'), { endpoint: :status_unbookmark, path: :native, reason: :supported })
+      end
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to eq(stock_body)
+      expect(Bookmark.exists?(bookmark.id)).to be false
     end
   end
 end
