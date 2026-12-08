@@ -17,7 +17,8 @@ class ActivityPub::OutboxesController < ActivityPub::BaseController
       expires_in(3.minutes, public: public_fetch_mode?)
     end
 
-    render json: outbox_presenter, serializer: ActivityPub::OutboxSerializer, adapter: ActivityPub::Adapter, content_type: 'application/activity+json'
+    render json: outbox_presenter, serializer: ActivityPub::OutboxSerializer, adapter: ActivityPub::Adapter,
+           content_type: 'application/activity+json', outbox_self_replies: @outbox_self_replies
   end
 
   private
@@ -60,8 +61,11 @@ class ActivityPub::OutboxesController < ActivityPub::BaseController
 
     viewer = signed_request_account
     if NativeFederationRead.enabled?(request, :outbox_page, params) && viewer.nil? && request.headers['Signature'].blank? && request.headers['Signature-Input'].blank?
-      statuses = NativeFederationRead.instrument(:outbox_page) { NativeFederationRead.public_outbox(@account, LIMIT, params) }
-      return @statuses = preload_collection(statuses, Status) if statuses
+      page = NativeFederationRead.instrument(:outbox_page) { NativeFederationRead.public_outbox(@account, LIMIT, params) }
+      if page
+        @outbox_self_replies = page.self_replies
+        return @statuses = preload_collection(page.statuses, Status)
+      end
     end
 
     @statuses = preload_collection_paginated_by_id(

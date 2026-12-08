@@ -36,12 +36,30 @@ module NativeFederationReadQueries
     WHERE s.id = :id AND s.account_id = :account_id AND s.deleted_at IS NULL
   SQL
 
+  # For each Note on the bounded page, match Status#self_replies: the first
+  # kept public/unlisted replies by the same account, in ascending ID order.
+  # rubocop:disable-next Rails/SquishedSQLHeredocs
   PublicOutbox = many(<<~SQL)
-    SELECT to_jsonb(s) || jsonb_build_object('ordered_media_attachment_ids', s.ordered_media_attachment_ids::text) AS status_attributes
-    FROM statuses s
-    WHERE s.account_id = :account_id AND s.deleted_at IS NULL AND s.visibility IN (0, 1)
-      /*before*/ /*after*/
-    ORDER BY s.id /*descending*/ LIMIT :limit
+    SELECT s.id, to_jsonb(s) || jsonb_build_object('ordered_media_attachment_ids', s.ordered_media_attachment_ids::text) AS status_attributes,
+           CASE WHEN s.reblog_of_id IS NULL THEN (
+             SELECT COALESCE(jsonb_agg(jsonb_build_array(reply.id, reply.uri) ORDER BY reply.id), '[]'::jsonb)
+             FROM (
+               SELECT r.id, r.uri
+               FROM statuses r
+               WHERE r.in_reply_to_id = s.id AND r.account_id = :account_id
+                 AND r.deleted_at IS NULL AND r.visibility IN (0, 1)
+               ORDER BY r.id LIMIT :self_replies_limit
+             ) reply
+           ) END AS self_replies
+    FROM (
+      SELECT * FROM statuses
+      WHERE account_id = :account_id AND deleted_at IS NULL AND visibility IN (0, 1)
+        /*before*/ /*after*/
+      ORDER BY id /*page_order*/ LIMIT :limit
+    ) s
+    ORDER BY s.id /*result_order*/
   SQL
-  PublicOutbox.optional(:descending, 'DESC').optional(:before, 'AND s.id < :before_id').optional(:after, 'AND s.id > :after_id')
+  PublicOutbox.optional(:descending, page_order: 'DESC', result_order: 'DESC')
+    .optional(:before, 'AND id < :before_id')
+    .optional(:after, 'AND id > :after_id')
 end

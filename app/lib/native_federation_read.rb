@@ -2,6 +2,7 @@
 
 module NativeFederationRead
   Queries = NativeFederationReadQueries
+  OutboxPage = Data.define(:statuses, :self_replies)
 
   module_function
 
@@ -59,14 +60,14 @@ module NativeFederationRead
   end
 
   def public_outbox(owner, limit, params)
-    return [] if owner.unavailable?
+    return OutboxPage.new([], {}) if owner.unavailable?
     return unless %i(max_id min_id since_id).all? { |key| params[key].blank? || integer(params[key]) }
 
     min = integer(params[:min_id])
     after = min || integer(params[:since_id])
     before = integer(params[:max_id])
     parts = min ? [] : [:descending]
-    binds = { account_id: owner.id, limit: }
+    binds = { account_id: owner.id, limit:, self_replies_limit: ActivityPub::NoteSerializer::SELF_REPLIES_LIMIT }
     if before
       parts << :before
       binds[:before_id] = before
@@ -77,7 +78,12 @@ module NativeFederationRead
     end
     rows = Qsql.with { |db| Queries::PublicOutbox.variant(*parts).call(db, **binds) }
     rows.reverse! if min
-    rows.map { |row| instantiate(Status, row.status_attributes) }
+    self_replies = {}
+    statuses = rows.map do |row|
+      self_replies[row.id] = row.self_replies if row.self_replies
+      instantiate(Status, row.status_attributes)
+    end
+    OutboxPage.new(statuses, self_replies)
   end
 
   def integer(value)
