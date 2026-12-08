@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::ListsController < Api::BaseController
+  include Api::NativeWebClientMetadataRead
+
   before_action -> { doorkeeper_authorize! :read, :'read:lists' }, only: [:index, :show]
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:index, :show]
 
@@ -8,6 +10,8 @@ class Api::V1::ListsController < Api::BaseController
   before_action :set_list, except: [:index, :create]
 
   def index
+    return if native_web_client_metadata_read(:lists) { render_native_lists }
+
     @lists = List.where(account: current_account).all
     render json: @lists, each_serializer: REST::ListSerializer
   end
@@ -32,6 +36,12 @@ class Api::V1::ListsController < Api::BaseController
   end
 
   private
+
+  def render_native_lists
+    rows = Qsql.with { |db| NativeListQueries::Owned.call(db, account_id: current_user.account_id) }
+    render json: rows.map { |row| List.instantiate(row.to_h.stringify_keys) }, each_serializer: REST::ListSerializer
+    nil
+  end
 
   def set_list
     @list = List.where(account: current_account).find(params[:id])
