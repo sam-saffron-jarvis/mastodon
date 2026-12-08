@@ -74,7 +74,9 @@ RSpec.describe 'Suggestions' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(FollowRecommendationMute.exists?(account: user.account, target_account: jeff)).to be true
+      get '/api/v1/suggestions', headers: read_headers
+
+      expect(response.parsed_body).to contain_exactly(include(id: bob.id.to_s))
     end
 
     context 'without an authorization header' do
@@ -85,6 +87,11 @@ RSpec.describe 'Suggestions' do
 
         expect(response).to have_http_status(401)
       end
+    end
+
+    def read_headers
+      token = Fabricate(:access_token, resource_owner_id: user.id, scopes: 'read:accounts')
+      { 'Authorization' => "Bearer #{token.token}" }
     end
   end
 end
