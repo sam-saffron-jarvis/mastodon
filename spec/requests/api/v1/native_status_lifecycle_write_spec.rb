@@ -13,7 +13,13 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false, c
   def probe_status_write(opt_in: '1', &block)
     ClimateControl.modify(QSQL_WRITE_EXPERIMENT: opt_in) do
       capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/, &block)
-        .reject { |event| event.name == 'sql.qsql' && %w(FilterCacheQueries::Rules NativeFeaturedTagQueries::IncrementTargets NativeFeaturedTagQueries::IncrementFor).include?(event.payload[:label]) }
+        .reject do |event|
+          next false unless event.name == 'sql.qsql'
+
+          label = event.payload[:label].to_s
+          label.start_with?('NativeConversationMuteQueries::') ||
+            %w(FilterCacheQueries::Rules NativeFeaturedTagQueries::IncrementTargets NativeFeaturedTagQueries::IncrementFor).include?(label)
+        end
     end
   end
 

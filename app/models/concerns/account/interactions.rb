@@ -38,7 +38,6 @@ module Account::Interactions
     end
     has_many :muting, -> { order(mutes: { id: :desc }) }, through: :mute_relationships, source: :target_account
     has_many :muted_by, -> { order(mutes: { id: :desc }) }, through: :muted_by_relationships, source: :account
-    has_many :conversation_mutes, dependent: :destroy
     has_many :domain_blocks, class_name: 'AccountDomainBlock', dependent: :destroy
     has_many :announcement_mutes, dependent: :destroy
   end
@@ -87,7 +86,7 @@ module Account::Interactions
   end
 
   def mute_conversation!(conversation)
-    conversation_mutes.find_or_create_by!(conversation: conversation)
+    NativeConversationMute.mute(id, conversation)
   end
 
   def block_domain!(other_domain)
@@ -110,8 +109,7 @@ module Account::Interactions
   end
 
   def unmute_conversation!(conversation)
-    mute = conversation_mutes.find_by(conversation: conversation)
-    mute&.destroy!
+    NativeConversationMute.unmute(id, conversation)
   end
 
   def unblock_domain!(other_domain)
@@ -177,7 +175,7 @@ module Account::Interactions
   end
 
   def muting_conversation?(conversation)
-    conversation_mutes.exists?(conversation: conversation)
+    NativeConversationMute.muting?(id, conversation)
   end
 
   def muting_notifications?(other_account)

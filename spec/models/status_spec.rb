@@ -326,8 +326,19 @@ RSpec.describe Status do
     end
 
     it 'contains true value' do
-      account.mute_conversation!(status.conversation)
+      create_conversation_mute(account, status.conversation)
       expect(subject[status.conversation.id]).to be true
+    end
+
+    it 'returns an empty hash without a statement for an empty list' do
+      described_class.mutes_map([status.conversation.id], account.id) # warm the connection and statement
+      expect(statement_dispatches { described_class.mutes_map([], account.id) }).to eq(0)
+      expect(described_class.mutes_map([], account.id)).to eq({})
+    end
+
+    it 'does not leak another account’s mute' do
+      create_conversation_mute(Fabricate(:account), status.conversation)
+      expect(subject).to eq({})
     end
   end
 

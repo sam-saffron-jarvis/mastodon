@@ -53,11 +53,26 @@ class StatusCacheHydrator
   end
 
   def fill_status_payload(payload, status, account, nested: false, fresh: true)
+    # Build the same exists fragment the retired model produced, including the
+    # bind parameters, so the combined fan-out statement keeps one cached plan
+    # per shape instead of one per viewer/conversation pair.
+    conversation_mutes = Arel::Table.new(:conversation_mutes)
+    mute_account_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('account_id', account.id, ActiveRecord::Type::BigInteger.new)
+    )
+    mute_conversation_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('conversation_id', status.conversation_id, ActiveRecord::Type::BigInteger.new)
+    )
+
     bookmarks = BookmarkRepository::TABLE
     queries = [
       Favourite.where(account_id: account.id, status_id: status.id).arel.exists.as('favourited'),
       Status.where(account_id: account.id, reblog_of_id: status.id).arel.exists.as('reblogged'),
-      ConversationMute.where(account_id: account.id, conversation_id: status.conversation_id).arel.exists.as('muted'),
+      conversation_mutes.project(conversation_mutes[Arel.star]).where(
+        conversation_mutes[:account_id].eq(mute_account_id).and(
+          conversation_mutes[:conversation_id].eq(mute_conversation_id)
+        )
+      ).exists.as('muted'),
       bookmarks.project(1).where(bookmarks[:account_id].eq(account.id).and(bookmarks[:status_id].eq(status.id))).exists.as('bookmarked'),
     ]
 

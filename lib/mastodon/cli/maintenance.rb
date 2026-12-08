@@ -20,6 +20,7 @@ module Mastodon::CLI
     class FollowRequest < ApplicationRecord; end
     class Block < ApplicationRecord; end
     class Mute < ApplicationRecord; end
+    class ConversationMute < ApplicationRecord; end
     class AccountIdentityProof < ApplicationRecord; end
     class AccountModerationNote < ApplicationRecord; end
     class AccountPin < ApplicationRecord; end

@@ -87,6 +87,11 @@ RSpec.describe NotifyService do
       expect { subject }.to_not change(Notification, :count)
     end
 
+    it 'notifies when another account muted the conversation' do
+      Fabricate(:account).mute_conversation!(activity.status.conversation)
+      expect { subject }.to change(Notification, :count)
+    end
+
     it 'does not notify when it is a reply to a blocked user' do
       recipient.block!(asshole)
       expect { subject }.to_not change(Notification, :count)

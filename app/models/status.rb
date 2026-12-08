@@ -371,7 +371,7 @@ class Status < ApplicationRecord
     end
 
     def mutes_map(conversation_ids, account_id)
-      ConversationMute.select(:conversation_id).where(conversation_id: conversation_ids).where(account_id: account_id).to_h { |m| [m.conversation_id, true] }
+      NativeConversationMute.mutes_map(conversation_ids, account_id)
     end
 
     def pins_map(status_ids, account_id)

@@ -294,6 +294,13 @@ class DeleteAccountService < BaseService
     # same account-scoped batched delete the association issued.
     return NativeScheduledStatus.delete_all_for_account(@account.id) if association_name == 'scheduled_statuses'
 
+    # ConversationMute is retired; keep the list slot and order but delete the
+    # owner's rows without an ActiveRecord association.
+    if association_name == 'conversation_mutes'
+      NativeConversationMute.purge(@account.id)
+      return
+    end
+
     association = @account.public_send(association_name)
 
     if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)

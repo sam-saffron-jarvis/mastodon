@@ -19,6 +19,28 @@ RSpec.describe StatusCacheHydrator do
         end
       end
 
+      context 'when the viewer has muted the conversation' do
+        before do
+          create_conversation_mute(account, status.conversation)
+        end
+
+        it 'renders the same attributes as a full render', :aggregate_failures do
+          expect(subject).to eql(compare_to_hash)
+          expect(subject[:muted]).to be true
+        end
+      end
+
+      context 'when another account has muted the conversation' do
+        before do
+          create_conversation_mute(Fabricate(:account), status.conversation)
+        end
+
+        it 'renders the same attributes as a full render', :aggregate_failures do
+          expect(subject).to eql(compare_to_hash)
+          expect(subject[:muted]).to be false
+        end
+      end
+
       context 'when handling a new status with a preview card with unverified account attribution' do
         let(:preview_card) { Fabricate(:preview_card, unverified_author_account: account) }
 
