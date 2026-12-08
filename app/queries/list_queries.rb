@@ -10,6 +10,22 @@ module ListQueries
     SELECT l.* FROM lists l WHERE l.account_id = :account_id
   SQL
 
+  # The index renders these four fields without hydrating mutable lists.
+  OwnedSummaries = many(<<~SQL.squish).row do
+    SELECT l.id, l.title, l.replies_policy AS replies_policy_code, l.exclusive
+    FROM lists l WHERE l.account_id = :account_id
+  SQL
+    alias_method :read_attribute_for_serialization, :public_send
+
+    def self.model_name
+      Lists::List.model_name
+    end
+
+    def replies_policy
+      Lists::List::REPLIES_POLICIES.key(replies_policy_code)
+    end
+  end
+
   OwnedById = one(<<~SQL.squish)
     SELECT l.* FROM lists l WHERE l.account_id = :account_id AND l.id = :id
   SQL
@@ -58,28 +74,26 @@ module ListQueries
     WHERE l.account_id = :account_id AND la.account_id = :target_id
   SQL
 
-  # Ordering and limit follow Account#paginate_by_max_id; visibility filters run
-  # before the limit, exactly like the stock join plus scope.
-  MemberPageIds = column(<<~SQL.squish)
-    SELECT m.account_id
-    FROM list_accounts m
-    INNER JOIN accounts a ON a.id = m.account_id
+  # Select Accounts in the membership query rather than fetching them again
+  # by ID. Visibility is applied before the limit, like the stock association.
+  fragment :members, <<~SQL.squish
+    SELECT a.*
+    FROM accounts a
+    INNER JOIN list_accounts m ON m.account_id = a.id
     WHERE m.list_id = :list_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
-      /*before*/ /*after*/
-    ORDER BY m.account_id DESC
+  SQL
+
+  MemberPage = many(<<~SQL.squish)
+    {members} /*before*/ /*after*/
+    ORDER BY a.id DESC
     LIMIT :limit
   SQL
-  MemberPageIds
-    .optional(:before, 'AND m.account_id < :max_id')
-    .optional(:after, 'AND m.account_id > :since_id')
+  MemberPage
+    .optional(:before, 'AND a.id < :max_id')
+    .optional(:after, 'AND a.id > :since_id')
 
   # The unlimited stock arm has no order and no limit.
-  MemberIds = column(<<~SQL.squish)
-    SELECT m.account_id
-    FROM list_accounts m
-    INNER JOIN accounts a ON a.id = m.account_id
-    WHERE m.list_id = :list_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
-  SQL
+  Members = many('{members}')
 
   ActiveMemberIds = column(<<~SQL.squish)
     SELECT la.account_id FROM list_accounts la

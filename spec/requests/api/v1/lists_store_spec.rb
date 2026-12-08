@@ -57,13 +57,14 @@ RSpec.describe 'Lists native store endpoints', :clean_committed_records, use_tra
       list = Lists::List.create!(user.account, title: 'same')
       before = Lists::List.find_owned!(user.account.id, list.id).updated_at
 
-      events = capture_notifications('sql.qsql') do
+      events = capture_notifications(/\A(?:sql\.qsql|sql\.active_record)\z/) do
         patch "/api/v1/lists/#{list.id}", headers: headers, params: { title: 'same' }
       end
 
       expect(response).to have_http_status(200)
       expect(Lists::List.find_owned!(user.account.id, list.id).updated_at).to eq(before)
-      expect(events.map { |event| event.payload[:label] }).to_not include('ListQueries::UpdateList[title]')
+      expect(events).to_not include(have_attributes(payload: a_hash_including(label: a_string_starting_with('ListQueries::UpdateList'))))
+      expect(events).to_not include(have_attributes(payload: a_hash_including(name: 'Account Exists?')))
     end
   end
 

@@ -8,7 +8,7 @@ class Api::V1::ListsController < Api::BaseController
   before_action :set_list, only: :update
 
   def index
-    @lists = Lists::List.owned(current_user.account_id)
+    @lists = ListQueries.db { |db| ListQueries::OwnedSummaries.call(db, account_id: current_user.account_id) }
     render json: @lists, each_serializer: REST::ListSerializer
   end
 
@@ -36,6 +36,7 @@ class Api::V1::ListsController < Api::BaseController
 
   def set_list
     @list = Lists::List.find_owned!(current_user.account_id, params[:id])
+    @list.account = current_account
   end
 
   def list_params

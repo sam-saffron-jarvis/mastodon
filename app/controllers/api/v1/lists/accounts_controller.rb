@@ -34,18 +34,18 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   end
 
   def load_accounts
-    scope = Account.where(id: unlimited? ? member_ids : member_page_ids)
-      .without_suspended
-      .includes(:account_stat, :user)
-    unlimited? ? scope : scope.order(id: :desc)
+    rows = unlimited? ? list_members : list_member_page
+    accounts = rows.map { |row| Account.instantiate(row.to_h.transform_keys!(&:name)) }
+    ActiveRecord::Associations::Preloader.new(records: accounts, associations: [:account_stat, :user]).call unless accounts.empty?
+    accounts
   end
 
   # Stock limit=0 arm: no order and no limit.
-  def member_ids
-    ListQueries.db { |db| ListQueries::MemberIds.call(db, list_id: @list.id) }
+  def list_members
+    ListQueries.db { |db| ListQueries::Members.call(db, list_id: @list.id) }
   end
 
-  def member_page_ids
+  def list_member_page
     parts = []
     binds = { list_id: @list.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT) }
 
@@ -63,7 +63,7 @@ class Api::V1::Lists::AccountsController < Api::BaseController
     # empty the page. The second cursor can still raise an int8 range error.
     return [] if binds.value?(nil)
 
-    ListQueries.db { |db| ListQueries::MemberPageIds.variant(*parts).call(db, **binds) }
+    ListQueries.db { |db| ListQueries::MemberPage.variant(*parts).call(db, **binds) }
   end
 
   def account_ids

@@ -39,6 +39,25 @@ RSpec.describe 'Lists native member reads' do
       expect(response.parsed_body.pluck('id')).to match_array(members.map { |item| item.id.to_s })
     end
 
+    it 'serializes member profile fields and preloaded statistics from the joined read', :aggregate_failures do
+      member = Fabricate(:remote_account, fields: [{ 'name' => 'Profile', 'value' => 'Member' }])
+      user.account.follow!(member)
+      list.accounts << member
+      member.account_stat.update!(followers_count: 42)
+
+      events = capture_notifications('sql.qsql') do
+        get "/api/v1/lists/#{list.id}/accounts", headers: headers, params: { limit: 1 }
+      end
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body.sole).to include(
+        'id' => member.id.to_s,
+        'followers_count' => 42,
+        'fields' => [a_hash_including('name' => 'Profile', 'value' => 'Member')]
+      )
+      expect(events.map { |event| event.payload[:label] }).to include('ListQueries::MemberPage')
+    end
+
     it 'returns an empty page for a non-numeric cursor', :aggregate_failures do
       get "/api/v1/lists/#{list.id}/accounts", headers: headers, params: { max_id: 'abc' }
 

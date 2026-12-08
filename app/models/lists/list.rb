@@ -267,6 +267,7 @@ module Lists
 
     def update!(attributes)
       candidate = self.class.new(attributes_from_database.merge(normalize_attributes(attributes)))
+      candidate.account = @account if @account && candidate.account_id == @account.id
       raise ActiveRecord::RecordInvalid, candidate unless candidate.valid?
 
       fields = UPDATABLE.reject { |name| candidate.public_send(name) == public_send(name) }
