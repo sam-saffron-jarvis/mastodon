@@ -2,6 +2,7 @@
 
 class Api::V1::TagsController < Api::BaseController
   include Api::NativeWebClientMetadataRead
+  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :follow, :write, :'write:follows' }, only: [:follow, :unfollow]
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, only: [:feature, :unfeature]
@@ -21,7 +22,9 @@ class Api::V1::TagsController < Api::BaseController
   end
 
   def follow
-    TagFollow.create_with(rate_limit: true).find_or_create_by!(tag: @tag, account: current_account)
+    unless native_write(:tag_follow_create) { NativeTagFollowWrite.new(@tag, current_account).create }
+      TagFollow.create_with(rate_limit: true).find_or_create_by!(tag: @tag, account: current_account)
+    end
     render json: @tag, serializer: REST::TagSerializer
   end
 
