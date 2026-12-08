@@ -107,6 +107,17 @@ RSpec.describe 'Native Home timeline' do
     end
   end
 
+  it 'renders an empty partial page once without a decision subscriber', :aggregate_failures do
+    refresh = AsyncRefresh.create("account:#{viewer.id}:regeneration")
+    headers = { 'Authorization' => "Bearer #{token.token}", 'X-Qsql-Native' => '1' }
+
+    get '/api/v1/timelines/home', headers:, params: { exclude_direct: true }
+
+    expect(response).to have_http_status(:partial_content).and not_have_http_link_header
+    expect(response.parsed_body).to eq([])
+    expect(response.headers['Mastodon-Async-Refresh']).to eq("id=\"#{refresh.id}\", retry=5")
+  end
+
   it 'reports a real load bailout without changing the stock response' do
     status = Fabricate(:status, account: viewer)
     collection = Fabricate(:collection, account: viewer)
