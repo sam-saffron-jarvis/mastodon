@@ -68,9 +68,10 @@ RSpec.describe FeaturedTags do
     end
 
     context 'with an invalid name' do
-      it 'rejects it' do
+      it 'rejects it without persisting a tag created during validation' do
         expect { described_class.create!(account, 'asj&*!') }
           .to raise_error(Mastodon::ValidationError, /Name is invalid/)
+        expect(Tag.find_normalized('asj')).to be_nil
       end
     end
 

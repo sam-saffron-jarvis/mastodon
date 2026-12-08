@@ -114,16 +114,17 @@ module FeaturedTags
   # the stock model added a validation error, so API error handling returns 422.
   def create!(account, name_or_tag)
     name = name_or_tag.is_a?(Tag) ? nil : normalize_name(name_or_tag)
-    tag = name_or_tag.is_a?(Tag) ? save_tag(name_or_tag) : Tag.find_or_create_by_names(name)&.first
-    validate!(account, tag, name)
+    # Stock validates inside its save transaction, including tag creation in
+    # before_validation. Failed feature attempts must not commit a new tag.
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
+      tag = name_or_tag.is_a?(Tag) ? save_tag(name_or_tag) : Tag.find_or_create_by_names(name)&.first
+      validate!(account, tag, name)
 
-    statuses_count = Qsql.with { |db| Queries::VisibleStatusCount.call(db, account_id: account.id, tag_id: tag.id) }.to_i
-    last_status_at = Qsql.with { |db| Queries::VisibleLatestCreatedAt.call(db, account_id: account.id, tag_id: tag.id) }
-
-    row = Qsql.with do |db|
-      Queries::Insert.call(db, account_id: account.id, tag_id: tag.id, name:, statuses_count:, last_status_at:, now: Time.now.utc)
+      statuses_count = Queries::VisibleStatusCount.call(db, account_id: account.id, tag_id: tag.id).to_i
+      last_status_at = Queries::VisibleLatestCreatedAt.call(db, account_id: account.id, tag_id: tag.id)
+      row = Queries::Insert.call(db, account_id: account.id, tag_id: tag.id, name:, statuses_count:, last_status_at:, now: Time.now.utc)
+      build(row, account:, tag:)
     end
-    build(row, account:, tag:)
   rescue PG::UniqueViolation => e
     raise ActiveRecord::RecordNotUnique, e.message
   end
