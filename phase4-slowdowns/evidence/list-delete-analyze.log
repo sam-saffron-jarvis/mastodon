@@ -1,0 +1,66 @@
+Run options: exclude {streaming: true, search: true, js: true}
+
+Randomized with seed 12072
+empty: List Load: SELECT "lists".* FROM "lists" WHERE "lists"."account_id" = $1 AND "lists"."id" = $2 LIMIT $3 FOR UPDATE
+Limit  (cost=0.28..8.31 rows=1 width=53) (actual time=0.002..0.002 rows=1.00 loops=1)
+  Buffers: shared hit=4
+  ->  LockRows  (cost=0.28..8.31 rows=1 width=53) (actual time=0.002..0.002 rows=1.00 loops=1)
+        Buffers: shared hit=4
+        ->  Index Scan using lists_pkey on lists  (cost=0.28..8.30 rows=1 width=53) (actual time=0.001..0.002 rows=1.00 loops=1)
+              Index Cond: (id = '193'::bigint)
+              Filter: (account_id = '117749548201529443'::bigint)
+              Index Searches: 1
+              Buffers: shared hit=3
+Planning Time: 0.013 ms
+Execution Time: 0.006 ms
+empty: ListAccount Load: SELECT "list_accounts".* FROM "list_accounts" WHERE "list_accounts"."list_id" = $1
+Index Scan using index_list_accounts_on_list_id_and_account_id on list_accounts  (cost=0.28..8.29 rows=1 width=40) (actual time=0.001..0.001 rows=0.00 loops=1)
+  Index Cond: (list_id = '193'::bigint)
+  Index Searches: 1
+  Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.009 ms
+Execution Time: 0.002 ms
+full: List Load: SELECT "lists".* FROM "lists" WHERE "lists"."account_id" = $1 AND "lists"."id" = $2 LIMIT $3 FOR UPDATE
+Limit  (cost=0.28..8.31 rows=1 width=53) (actual time=0.002..0.002 rows=1.00 loops=1)
+  Buffers: shared hit=4
+  ->  LockRows  (cost=0.28..8.31 rows=1 width=53) (actual time=0.002..0.002 rows=1.00 loops=1)
+        Buffers: shared hit=4
+        ->  Index Scan using lists_pkey on lists  (cost=0.28..8.30 rows=1 width=53) (actual time=0.001..0.001 rows=1.00 loops=1)
+              Index Cond: (id = '194'::bigint)
+              Filter: (account_id = '117749548201529443'::bigint)
+              Index Searches: 1
+              Buffers: shared hit=3
+Planning Time: 0.008 ms
+Execution Time: 0.005 ms
+full: ListAccount Load: SELECT "list_accounts".* FROM "list_accounts" WHERE "list_accounts"."list_id" = $1
+Bitmap Heap Scan on list_accounts  (cost=4.53..13.93 rows=32 width=40) (actual time=0.002..0.003 rows=32.00 loops=1)
+  Recheck Cond: (list_id = '194'::bigint)
+  Heap Blocks: exact=1
+  Buffers: shared hit=3
+  ->  Bitmap Index Scan on index_list_accounts_on_list_id_and_account_id  (cost=0.00..4.52 rows=32 width=0) (actual time=0.001..0.001 rows=32.00 loops=1)
+        Index Cond: (list_id = '194'::bigint)
+        Index Searches: 1
+        Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.007 ms
+Execution Time: 0.005 ms
+empty: DeleteList
+Delete on lists  (cost=0.28..8.30 rows=0 width=0) (actual time=0.005..0.005 rows=0.00 loops=1)
+  Buffers: shared hit=5
+  ->  Index Scan using lists_pkey on lists  (cost=0.28..8.30 rows=1 width=6) (actual time=0.001..0.001 rows=1.00 loops=1)
+        Index Cond: (id = '193'::bigint)
+        Filter: (account_id = '117749548201529443'::bigint)
+        Index Searches: 1
+        Buffers: shared hit=3
+Planning Time: 0.008 ms
+Trigger for constraint fk_rails_e54e356c88: time=0.024 calls=1
+Execution Time: 0.046 ms
+.
+
+Finished in 0.80897 seconds (files took 1.06 seconds to load)
+1 example, 0 failures
+
+Randomized with seed 12072

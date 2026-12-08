@@ -1,0 +1,2 @@
+# Empty final TSV fields are represented by trailing tab delimiters.
+writes-inventory.tsv whitespace=-blank-at-eol
