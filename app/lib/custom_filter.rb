@@ -8,14 +8,18 @@ class CustomFilter
 
   CONTEXT_TYPE = ActiveRecord::Type.lookup(:string, adapter: :postgresql, array: true)
   TIME_DECODER = PG::TextDecoder::TimestampUtc.new.freeze
-  private_constant :CONTEXT_TYPE, :TIME_DECODER
+  FIELD_NAMES = %w(id account_id action context created_at expires_at phrase updated_at).index_by(&:to_sym).freeze
+  TIME_FIELDS = { created_at: :wire_created_at, expires_at: :wire_expires_at, updated_at: :wire_updated_at }.freeze
+  private_constant :CONTEXT_TYPE, :TIME_DECODER, :FIELD_NAMES, :TIME_FIELDS
 
   attr_reader :id, :title, :context, :filter_action
 
   alias read_attribute_for_serialization public_send
 
   def initialize(row)
-    initialize_attributes(row.to_h)
+    attributes = row.to_h
+    TIME_FIELDS.each { |field, wire_field| attributes[field] = attributes.fetch(wire_field) }
+    initialize_attributes(attributes)
   end
 
   def expired?(now)
@@ -33,8 +37,9 @@ class CustomFilter
   private
 
   def marshal_dump
-    [{ 'id' => id, 'account_id' => @account_id, 'action' => @action, 'context' => CONTEXT_TYPE.serialize(context),
-       'created_at' => @created_at, 'expires_at' => @expires_at, 'phrase' => title, 'updated_at' => @updated_at }, false]
+    values = { 'id' => id, 'account_id' => @account_id, 'action' => @action, 'context' => CONTEXT_TYPE.serialize(context),
+               'created_at' => @created_at, 'expires_at' => @expires_at, 'phrase' => title, 'updated_at' => @updated_at }
+    [@field_order.to_h { |name| [name, values.fetch(name)] }, false]
   end
 
   def marshal_load(payload)
@@ -42,9 +47,13 @@ class CustomFilter
     raise ArgumentError, 'Invalid filters:v3 record' unless payload.is_a?(Array) && payload.size == 2 && attributes.is_a?(Hash) && new_record == false
 
     initialize_attributes(attributes.symbolize_keys)
+  rescue KeyError, TypeError, NoMethodError => e
+    raise ArgumentError, 'Invalid filters:v3 record', cause: e
   end
 
   def initialize_attributes(attributes)
+    @field_order = attributes.keys.filter_map { |field| FIELD_NAMES[field] }.freeze
+    raise ArgumentError, 'Invalid filters:v3 fields' unless @field_order.size == FIELD_NAMES.size
     @id = attributes.fetch(:id)
     @account_id = attributes.fetch(:account_id)
     @action = attributes.fetch(:action)

@@ -18,6 +18,21 @@ RSpec.describe FilterCache do
     end
   end
 
+  it 'keeps stock v3 Marshal field ordering from the physical projection', :aggregate_failures do
+    wire_fields = %i(id account_id expires_at phrase context created_at updated_at action)
+    values = [1, 2, nil, 'test', ['home'], nil, nil, 0]
+    attributes = wire_fields.zip(values).to_h.merge(wire_created_at: '2026-01-02 00:00:00.123456',
+                                                     wire_expires_at: nil, wire_updated_at: '2026-01-02 00:00:01.123456')
+    cached = CustomFilter.new(attributes)
+    expect(cached.send(:marshal_dump).first.keys).to eq(wire_fields.map(&:to_s))
+    expect(Marshal.load(Marshal.dump(cached)).send(:marshal_dump)).to eq(cached.send(:marshal_dump))
+  end
+
+  it 'refuses an unrecognizable v3 payload through the Redis cache error contract' do
+    cached = CustomFilter.allocate
+    expect { cached.send(:marshal_load, [{ 'id' => 1 }, false]) }.to raise_error(ArgumentError)
+  end
+
   it 'warms once, skips empty filters, and drops expired filters on a cache hit', :aggregate_failures do
     freeze_time do
       repository.create_keyword!(filter.id, keyword: 'needle')

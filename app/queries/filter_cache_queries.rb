@@ -5,9 +5,11 @@ module FilterCacheQueries
 
   fragment :active_filter, 'f.account_id = :account_id AND (f.expires_at IS NULL OR f.expires_at > :now)'
 
+  # Stock Marshal writes database attributes in physical column order. Keep
+  # f.* ahead of the typed rule data so both stock schema layouts encode alike.
   fragment :cache_record, <<~SQL.squish
-    f.id, f.account_id, f.action, f.context, f.created_at::text AS created_at,
-    f.expires_at::text AS expires_at, f.phrase, f.updated_at::text AS updated_at
+    f.*, f.created_at::text AS wire_created_at, f.expires_at::text AS wire_expires_at,
+    f.updated_at::text AS wire_updated_at
   SQL
 
   # Keep keyword-backed filters first, followed by status-only filters.
