@@ -36,14 +36,7 @@ module NativeConversationMute
     def mute(account_id, conversation)
       raise ActiveRecord::RecordNotSaved, 'You cannot call create unless the parent is saved' if account_id.nil?
 
-      conversation_id = id_for(conversation)
-      row = with_db do |db|
-        if conversation_id.nil?
-          Queries::OwnedNullConversation.call(db, account_id:)
-        else
-          Queries::Owned.call(db, account_id:, conversation_id:)
-        end
-      end
+      row = find_owned(account_id, id_for(conversation))
       return record(row) if row
 
       if conversation.nil?
@@ -59,16 +52,21 @@ module NativeConversationMute
 
       record(insert(account_id, conversation))
     rescue PG::ForeignKeyViolation => e
-      raise ActiveRecord::InvalidForeignKey, e.message
+      raise ActiveRecord::InvalidForeignKey, "#{e.class}: #{e.message}"
+    rescue PG::NotNullViolation => e
+      raise ActiveRecord::NotNullViolation, "#{e.class}: #{e.message}"
     end
 
-    # find_by + destroy!: one owner-scoped DELETE, nil when absent. Two
-    # concurrent unmutes still delete at most one row.
+    # Keep the lookup before the write, so an absent pair doesn't invalidate
+    # Rails' request query cache and a concurrent delete retains its result.
     def unmute(account_id, conversation)
       return if account_id.nil?
 
-      row = with_db { |db| Queries::Unmute.call(db, account_id:, conversation_id: id_for(conversation)) }
-      record(row, destroyed: true) if row
+      row = find_owned(account_id, id_for(conversation))
+      return unless row
+
+      with_db { |db| Queries::Delete.call(db, id: row.id) }
+      record(row, destroyed: true)
     end
 
     def muting?(account_id, conversation)
@@ -118,12 +116,22 @@ module NativeConversationMute
 
     private
 
+    def find_owned(account_id, conversation_id)
+      with_db do |db|
+        if conversation_id.nil?
+          Queries::OwnedNullConversation.call(db, account_id:)
+        else
+          Queries::Owned.call(db, account_id:, conversation_id:)
+        end
+      end
+    end
+
     def insert(account_id, conversation)
       conversation_id = conversation.id
       if conversation.new_record?
         # Persist the belongs_to target and the mute in the same savepoint.
         ApplicationRecord.transaction(requires_new: true) do
-          conversation.save!
+          conversation.save
           conversation_id = conversation.id
           with_db { |db| Queries::Insert.call(db, account_id:, conversation_id:) }
         end
@@ -132,13 +140,17 @@ module NativeConversationMute
           Queries::Insert.call(db, account_id:, conversation_id:)
         end
       end
-    rescue PG::UniqueViolation
+    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
       # Check the same raw lookup key on retry, including an unsaved target's
       # original NULL key when the parent insert was rolled back.
       lookup_id = conversation.id if conversation.persisted?
       row = with_db do |db|
         if lookup_id.nil?
-          Queries::OwnedNullConversation.call(db, account_id:)
+          if ApplicationRecord.lease_connection.transaction_open?
+            Queries::LockedOwnedNullConversation.call(db, account_id:)
+          else
+            Queries::OwnedNullConversation.call(db, account_id:)
+          end
         elsif ApplicationRecord.lease_connection.transaction_open?
           Queries::LockedOwned.call(db, account_id:, conversation_id: lookup_id)
         else

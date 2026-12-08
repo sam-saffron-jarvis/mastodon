@@ -79,7 +79,7 @@ RSpec.describe 'API V1 Statuses Mutes' do
         expect(response.content_type)
           .to start_with('application/json')
         expect(response.parsed_body).to include(id: status.id.to_s, muted: false)
-        expect(labels).to include('NativeConversationMuteQueries::Unmute')
+        expect(labels).to include('NativeConversationMuteQueries::Owned', 'NativeConversationMuteQueries::Delete')
         expect(conversation_mute_ids(nil, status.conversation)).to eq([other_mute])
       end
 

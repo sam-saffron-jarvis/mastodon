@@ -32,6 +32,14 @@ module NativeConversationMuteQueries
     FOR UPDATE
   SQL
 
+  LockedOwnedNullConversation = one <<~SQL.squish
+    SELECT id, account_id, conversation_id
+    FROM conversation_mutes
+    WHERE account_id = :account_id AND conversation_id IS NULL
+    LIMIT 1
+    FOR UPDATE
+  SQL
+
   # create! inside create_or_find_by!'s savepoint. The table has no timestamps.
   Insert = one <<~SQL.squish
     INSERT INTO conversation_mutes (account_id, conversation_id)
@@ -39,15 +47,8 @@ module NativeConversationMuteQueries
     RETURNING id, account_id, conversation_id
   SQL
 
-  # find_by + destroy!: destroy deletes by primary key, so keep the subselect.
-  Unmute = one <<~SQL.squish
-    DELETE FROM conversation_mutes
-    WHERE id = (
-      SELECT id FROM conversation_mutes
-      WHERE account_id = :account_id AND conversation_id = :conversation_id
-    )
-    RETURNING id, account_id, conversation_id
-  SQL
+  # The caller first looks up the owner pair, then deletes only that row.
+  Delete = exec('DELETE FROM conversation_mutes WHERE id = :id').custom_plan
 
   # exists?(conversation:), owner-scoped.
   Exists = value <<~SQL.squish
