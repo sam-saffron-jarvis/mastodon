@@ -99,6 +99,7 @@ class Api::V1::StatusesController < Api::BaseController
   def destroy
     @status = Status.where(account: current_account).find(params[:id])
     authorize @status, :destroy?
+    native_write(:status_delete) { nil }
 
     # JSON is generated before `discard_with_reblogs` in order to have the proper URL
     # for media attachments, as it would otherwise redirect to the media proxy

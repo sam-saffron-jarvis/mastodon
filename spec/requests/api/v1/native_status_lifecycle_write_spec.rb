@@ -54,6 +54,15 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
     expect_stock_write(events, :status_update)
   end
 
+  it 'discards a status and queues stock redraft removal' do
+    events = probe_status_write { delete "/api/v1/statuses/#{owned_status.id}", headers: write_headers }
+
+    expect(response).to have_http_status(200)
+    expect(Status.with_discarded.find(owned_status.id)).to be_discarded
+    expect(RemovalWorker).to have_enqueued_sidekiq_job(owned_status.id, { 'redraft' => true })
+    expect_stock_write(events, :status_delete)
+  end
+
   it 'does not probe without the environment flag' do
     events = probe_status_write(opt_in: nil) do
       post '/api/v1/statuses', headers: write_headers, params: { status: 'Stock' }
