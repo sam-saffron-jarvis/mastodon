@@ -1,14 +1,21 @@
 # frozen_string_literal: true
 
 class Api::V1::TagsController < Api::BaseController
+  include Api::NativeWebClientMetadataRead
+
   before_action -> { doorkeeper_authorize! :follow, :write, :'write:follows' }, only: [:follow, :unfollow]
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, only: [:feature, :unfeature]
   before_action :require_user!, except: :show
-  before_action :set_or_create_tag
+  before_action :set_or_create_tag, except: :show
 
   override_rate_limit_headers :follow, family: :follows
 
   def show
+    return if native_web_client_metadata_read(:tag_show, %w(id)) { render_native_tag }
+
+    set_or_create_tag
+    return if performed?
+
     cache_if_unauthenticated!
     render json: @tag, serializer: REST::TagSerializer
   end
@@ -35,6 +42,16 @@ class Api::V1::TagsController < Api::BaseController
   end
 
   private
+
+  def render_native_tag
+    id = params[:id]
+    return :invalid_tag unless id.is_a?(String) && Tag::HASHTAG_NAME_RE.match?(id)
+
+    result = NativeTagShow.load(id, current_user&.account_id)
+    cache_if_unauthenticated!
+    render json: result.tag, serializer: REST::TagSerializer, relationships: result.relationships
+    nil
+  end
 
   def set_or_create_tag
     return not_found unless Tag::HASHTAG_NAME_RE.match?(params[:id])
