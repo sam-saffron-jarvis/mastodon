@@ -62,6 +62,19 @@ class NativeGraphWrite
     true
   end
 
+  def endorse(target)
+    pair = relationship(target)
+    return true if AccountPin.exists?(**pair)
+
+    # Only creation checks whether the actor follows the target; an existing
+    # pin remains a no-op even if the relationship is no longer present.
+    return unless AccountPin.new(account: @account, target_account: target).valid?
+    return unless query(Queries::InsertPin, **pair, now: Time.current)
+
+    invalidate_relationship(target)
+    true
+  end
+
   private
 
   def normalized_block_domain(domain)

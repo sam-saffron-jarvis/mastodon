@@ -35,4 +35,11 @@ module NativeGraphWriteQueries
     WHERE account_id = :account_id AND domain = :domain
     RETURNING id
   SQL
+
+  InsertPin = value <<~SQL
+    INSERT INTO account_pins (account_id, target_account_id, created_at, updated_at)
+    VALUES (:account_id, :target_account_id, :now, :now)
+    ON CONFLICT (account_id, target_account_id) DO NOTHING
+    RETURNING id
+  SQL
 end
