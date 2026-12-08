@@ -58,7 +58,7 @@ class SuspendAccountService < BaseService
   end
 
   def unmerge_from_list_timelines!
-    @account.lists_for_local_distribution.reorder(nil).find_each do |list|
+    @account.lists_for_local_distribution.each do |list|
       FeedManager.instance.unmerge_from_list(@account, list)
     end
   end

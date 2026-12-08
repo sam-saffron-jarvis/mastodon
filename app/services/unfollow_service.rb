@@ -28,7 +28,7 @@ class UnfollowService < BaseService
 
     # List members are removed immediately with the follow relationship removal,
     # so we need to fetch the list IDs first
-    list_ids = @follower.owned_lists.with_list_account(@followee).pluck(:list_id) unless @options[:skip_unmerge]
+    list_ids = Lists::List.owned_ids_with_member(@follower.id, @followee.id) unless @options[:skip_unmerge]
 
     follow.destroy!
 

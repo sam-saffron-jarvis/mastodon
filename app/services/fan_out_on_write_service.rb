@@ -115,9 +115,9 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_lists!
-    @account.lists_for_local_distribution.select(:id).reorder(nil).find_in_batches do |lists|
-      FeedInsertWorker.push_bulk(lists) do |list|
-        [@status.id, list.id, 'list', { 'update' => update? }]
+    Lists::List.local_distribution_ids(@account.id).each_slice(1_000) do |list_ids|
+      FeedInsertWorker.push_bulk(list_ids) do |list_id|
+        [@status.id, list_id, 'list', { 'update' => update? }]
       end
     end
   end

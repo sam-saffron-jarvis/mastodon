@@ -8,7 +8,7 @@ class PrecomputeFeedService < BaseService
 
     FeedManager.instance.populate_home(account) unless skip_timeline?(:home, account.id)
 
-    account.owned_lists.each do |list|
+    Lists::List.owned(account.id).each do |list|
       FeedManager.instance.populate_list(list) unless skip_timeline?(:list, list.id)
     end
   ensure

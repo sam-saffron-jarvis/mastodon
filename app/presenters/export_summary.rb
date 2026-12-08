@@ -8,7 +8,6 @@ class ExportSummary
     :bookmarks,
     :custom_filters,
     :domain_blocks,
-    :owned_lists,
     :media_attachments,
     :muting,
     to: :account,
@@ -45,7 +44,7 @@ class ExportSummary
   end
 
   def total_lists
-    counts[:owned_lists].value
+    counts[:owned_lists]
   end
 
   def total_mutes
@@ -68,7 +67,7 @@ class ExportSummary
       bookmarks: account_bookmarks.async_count,
       custom_filters: account_custom_filters.async_count,
       domain_blocks: account_domain_blocks.async_count,
-      owned_lists: account_owned_lists.async_count,
+      owned_lists: Lists::List.owned_count(account.id),
       muting: account_muting.async_count,
       storage: account_media_attachments.async_sum(:file_file_size),
     }

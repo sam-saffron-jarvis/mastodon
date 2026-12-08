@@ -53,8 +53,8 @@ class FollowMigrationService < FollowService
   end
 
   def migrate_list_accounts!
-    ListAccount.where(follow_id: @original_follow.id).includes(:list).find_each do |list_account|
-      list_account.list.accounts << @target_account
+    Lists::Membership.lists_for_follow_ids([@original_follow.id]).each do |list|
+      list.accounts << @target_account
     rescue ActiveRecord::RecordInvalid
       nil
     end

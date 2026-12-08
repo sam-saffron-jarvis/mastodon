@@ -37,7 +37,7 @@ class BulkImportRowService
 
       @account.bookmarks.find_or_create_by!(status: @target_status)
     when :lists
-      list = @account.owned_lists.find_or_create_by!(title: @data['list_name'])
+      list = Lists::List.find_or_create_by_title!(@account, @data['list_name'])
 
       FollowService.new.call(@account, @target_account) unless @account.id == @target_account.id
 

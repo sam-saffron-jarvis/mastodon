@@ -809,7 +809,8 @@ RSpec.describe Account::Interactions do
     end
 
     it 'includes only the list from the active follower and from oneself' do
-      expect(account.lists_for_local_distribution.to_a).to contain_exactly(follower_list, self_list)
+      # Native list rows replace the retired AR relation, so compare ids.
+      expect(account.lists_for_local_distribution.map(&:id)).to contain_exactly(follower_list.id, self_list.id)
     end
   end
 end

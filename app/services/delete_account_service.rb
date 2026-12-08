@@ -216,7 +216,24 @@ class DeleteAccountService < BaseService
 
   def purge_other_associations!
     associations_for_destruction.each do |association_name|
-      purge_association(association_name)
+      case association_name
+      when 'list_accounts'
+        purge_list_accounts!
+      when 'owned_lists'
+        purge_owned_lists!
+      else
+        purge_association(association_name)
+      end
+    end
+  end
+
+  def purge_list_accounts!
+    ListQueries.db { |db| ListQueries::DeleteMembershipsForAccount.call(db, account_id: @account.id) }
+  end
+
+  def purge_owned_lists!
+    Lists::List.owned_ids(@account.id).each do |list_id|
+      Lists::List.destroy_owned!(@account.id, list_id)
     end
   end
 
@@ -224,7 +241,7 @@ class DeleteAccountService < BaseService
     return unless @account.local?
 
     FeedManager.instance.clean_feeds!(:home, [@account.id])
-    FeedManager.instance.clean_feeds!(:list, @account.owned_lists.pluck(:id))
+    FeedManager.instance.clean_feeds!(:list, Lists::List.owned_ids(@account.id))
   end
 
   def purge_profile!

@@ -14,7 +14,10 @@ class RemoveAccountsFromListService < BaseService
   private
 
   def update_list!
-    ListAccount.where(list: @list, account: @accounts).destroy_all
+    account_ids = @accounts.map(&:id)
+    ListQueries.db do |db|
+      ListQueries::DeleteMembershipsForListAccounts.call(db, list_id: @list.id, account_ids:)
+    end
   end
 
   def unmerge_from_list!
@@ -24,6 +27,9 @@ class RemoveAccountsFromListService < BaseService
   end
 
   def unmerge_account_ids
-    ListAccount.where(list: @list, account: @accounts).where.not(follow_id: nil).pluck(:account_id)
+    account_ids = @accounts.map(&:id)
+    ListQueries.db do |db|
+      ListQueries::ActiveMemberIdsForAccounts.call(db, list_id: @list.id, account_ids:)
+    end
   end
 end

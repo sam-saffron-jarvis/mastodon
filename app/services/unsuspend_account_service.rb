@@ -53,7 +53,7 @@ class UnsuspendAccountService < BaseService
   end
 
   def merge_into_list_timelines!
-    @account.lists_for_local_distribution.reorder(nil).find_each do |list|
+    @account.lists_for_local_distribution.each do |list|
       FeedManager.instance.merge_into_list(@account, list)
     end
   end

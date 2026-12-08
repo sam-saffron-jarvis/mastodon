@@ -28,7 +28,7 @@ class Api::V1::Timelines::ListController < Api::V1::Timelines::BaseController
   private
 
   def set_list
-    @list = List.where(account: current_account).find(params[:id])
+    @list = Lists::List.find_owned!(current_user.account_id, params[:id])
   end
 
   def set_statuses

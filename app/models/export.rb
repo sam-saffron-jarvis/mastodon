@@ -37,9 +37,9 @@ class Export
 
   def to_lists_csv
     CSV.generate do |csv|
-      account.owned_lists.select(:title, :id).each do |list|
-        list.accounts.select(:username, :domain).each do |account|
-          csv << [list.title, acct(account)]
+      Lists::List.owned(account.id).each do |list|
+        Account.where(id: list.member_account_ids).select(:username, :domain).each do |member|
+          csv << [list.title, acct(member)]
         end
       end
     end

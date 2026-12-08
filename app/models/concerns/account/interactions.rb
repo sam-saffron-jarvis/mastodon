@@ -220,9 +220,7 @@ module Account::Interactions
   end
 
   def lists_for_local_distribution
-    scope = lists.joins(account: :user)
-    scope.where.not(list_accounts: { follow_id: nil }).or(scope.where(account_id: id))
-      .merge(User.signed_in_recently)
+    Lists::List.local_distribution(id)
   end
 
   def remote_followers_hash(url)

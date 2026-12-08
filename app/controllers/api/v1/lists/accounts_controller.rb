@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::Lists::AccountsController < Api::BaseController
-  include Api::NativeWriteExperiment
+  MEMBER_CURSOR_TYPE = ActiveModel::Type::Integer.new(limit: 8)
+  private_constant :MEMBER_CURSOR_TYPE
 
   before_action -> { doorkeeper_authorize! :read, :'read:lists' }, only: [:show]
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:show]
@@ -17,33 +18,52 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   end
 
   def create
-    ids = account_ids
-    unless native_write(:list_account_add) { NativeListMembershipWrite.new(@list, current_account).add(ids) }
-      AddAccountsToListService.new.call(@list, Account.find(ids))
-    end
+    AddAccountsToListService.new.call(@list, Account.find(account_ids))
     render_empty
   end
 
   def destroy
-    ids = account_ids
-    unless native_write(:list_account_remove) { NativeListMembershipWrite.new(@list, current_account).remove(ids) }
-      RemoveAccountsFromListService.new.call(@list, Account.where(id: ids))
-    end
+    RemoveAccountsFromListService.new.call(@list, Account.where(id: account_ids))
     render_empty
   end
 
   private
 
   def set_list
-    @list = List.where(account: current_account).find(params[:list_id])
+    @list = Lists::List.find_owned!(current_user.account_id, params[:list_id])
   end
 
   def load_accounts
-    if unlimited?
-      @list.accounts.without_suspended.includes(:account_stat, :user).all
-    else
-      @list.accounts.without_suspended.includes(:account_stat, :user).paginate_by_max_id(limit_param(DEFAULT_ACCOUNTS_LIMIT), params[:max_id], params[:since_id])
+    scope = Account.where(id: unlimited? ? member_ids : member_page_ids)
+      .without_suspended
+      .includes(:account_stat, :user)
+    unlimited? ? scope : scope.order(id: :desc)
+  end
+
+  # Stock limit=0 arm: no order and no limit.
+  def member_ids
+    ListQueries.db { |db| ListQueries::MemberIds.call(db, list_id: @list.id) }
+  end
+
+  def member_page_ids
+    parts = []
+    binds = { list_id: @list.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT) }
+
+    if (max_id = params[:max_id]).present?
+      parts << :before
+      binds[:max_id] = MEMBER_CURSOR_TYPE.serialize(max_id)
     end
+
+    if (since_id = params[:since_id]).present?
+      parts << :after
+      binds[:since_id] = MEMBER_CURSOR_TYPE.serialize(since_id)
+    end
+
+    # Stock serializes both cursors in order before a NULL comparison can
+    # empty the page. The second cursor can still raise an int8 range error.
+    return [] if binds.value?(nil)
+
+    ListQueries.db { |db| ListQueries::MemberPageIds.variant(*parts).call(db, **binds) }
   end
 
   def account_ids

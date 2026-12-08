@@ -545,6 +545,7 @@ class Account < ApplicationRecord
   before_create :prepare_reach_filter, if: :local?
   before_create :generate_keys
   before_destroy :clean_feed_manager
+  before_destroy :clean_owned_list_feeds
 
   def ensure_keys!
     return unless local? && public_key.blank? && keypairs.empty?
@@ -591,6 +592,12 @@ class Account < ApplicationRecord
 
   def clean_feed_manager
     FeedManager.instance.clean_feeds!(:home, [id])
+  end
+
+  # The retired owned_lists association used to clean each list feed through
+  # the retired List before_destroy hook. Rows cascade from the account delete.
+  def clean_owned_list_feeds
+    FeedManager.instance.clean_feeds!(:list, Lists::List.owned_ids(id))
   end
 
   def create_canonical_email_block!

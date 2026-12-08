@@ -16,7 +16,7 @@ class AddAccountsToListService < BaseService
   def update_list!
     ApplicationRecord.transaction do
       @accounts.each do |account|
-        @list.accounts << account
+        Lists::Membership.create!(list: @list, account:)
       end
     end
   end
@@ -28,6 +28,9 @@ class AddAccountsToListService < BaseService
   end
 
   def merge_account_ids
-    ListAccount.where(list: @list, account: @accounts).where.not(follow_id: nil).pluck(:account_id)
+    account_ids = @accounts.map(&:id)
+    ListQueries.db do |db|
+      ListQueries::ActiveMemberIdsForAccounts.call(db, list_id: @list.id, account_ids:)
+    end
   end
 end

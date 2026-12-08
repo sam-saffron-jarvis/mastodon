@@ -108,7 +108,7 @@ RSpec.describe 'Lists' do
       expect(response.content_type)
         .to start_with('application/json')
       expect(response.parsed_body).to match(a_hash_including(title: 'my list', replies_policy: 'none', exclusive: true))
-      expect(List.where(account: user.account).count).to eq(1)
+      expect(Lists::List.owned_count(user.account.id)).to eq(1)
     end
 
     context 'when a title is not given' do
@@ -218,7 +218,7 @@ RSpec.describe 'Lists' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(List.where(id: list.id)).to_not exist
+      expect(Lists::List.exists?(id: list.id)).to be(false)
     end
 
     context 'when the list does not exist' do

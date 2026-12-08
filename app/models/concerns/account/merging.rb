@@ -8,7 +8,7 @@ module Account::Merging
     account_id: [
       Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, Favourite,
       Follow, FollowRequest, Block, Mute,
-      AccountModerationNote, AccountPin, AccountStat, ListAccount,
+      AccountModerationNote, AccountPin, AccountStat, :list_accounts,
       PollVote, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
       Appeal, TagFollow, Quote, Collection, CollectionItem
     ],
@@ -25,6 +25,20 @@ module Account::Merging
     quoted_account_id: [Quote],
   }.freeze
 
+  def merge_list_accounts!(other_account)
+    rows = ListQueries.db do |db|
+      ListQueries::MembershipRowsForAccount.call(db, account_id: other_account.id)
+    end
+
+    rows.each do |row|
+      ListQueries.db do |db|
+        ListQueries::ReassignMembershipAccount.call(db, id: row.id, account_id: id)
+      end
+    rescue ActiveRecord::RecordNotUnique
+      next
+    end
+  end
+
   def merge_with!(other_account)
     # Since it's the same remote resource, the remote resource likely
     # already believes we are following/blocking, so it's safe to
@@ -35,10 +49,14 @@ module Account::Merging
 
     ACCOUNT_MERGING_CLASSES.each do |attribute, classes|
       classes.each do |klass|
-        klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
-          record.update_attribute(attribute, id)
-        rescue ActiveRecord::RecordNotUnique
-          next
+        if klass == :list_accounts
+          merge_list_accounts!(other_account)
+        else
+          klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
+            record.update_attribute(attribute, id)
+          rescue ActiveRecord::RecordNotUnique
+            next
+          end
         end
       end
     end

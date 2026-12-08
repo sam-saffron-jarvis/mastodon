@@ -35,11 +35,7 @@ class MoveWorker
     # this allows correctly processing list memberships with pending
     # follow requests
     FollowRequest.where(account: @source_account.followers, target_account_id: @target_account.id).find_each do |follow_request|
-      ListAccount.where(follow_id: follow_request.id).includes(:list).find_each do |list_account|
-        list_account.list.accounts << @target_account
-      rescue ActiveRecord::RecordInvalid
-        nil
-      end
+      add_to_matching_lists!(follow_request.id)
 
       follow_request.authorize!
     end
@@ -48,11 +44,7 @@ class MoveWorker
     source_local_followers
       .where(account: @target_account.followers.local)
       .in_batches do |follows|
-        ListAccount.where(follow: follows).includes(:list).find_each do |list_account|
-          list_account.list.accounts << @target_account
-        rescue ActiveRecord::RecordInvalid
-          nil
-        end
+        add_to_matching_lists!(follows.ids)
       end
 
     # Finally, handle the common case of accounts not following the new account
@@ -60,7 +52,9 @@ class MoveWorker
       .where.not(account: @target_account.followers.local)
       .where.not(account_id: @target_account.id)
       .in_batches do |follows|
-        ListAccount.where(follow: follows).in_batches.update_all(account_id: @target_account.id)
+        ListQueries.db do |db|
+          ListQueries::ReassignMembershipsForFollows.call(db, follow_ids: follows.ids, account_id: @target_account.id)
+        end
         num_moved += follows.update_all(target_account_id: @target_account.id)
 
         # Clear any relationship cache, since callbacks are not called
@@ -75,6 +69,14 @@ class MoveWorker
       end
 
     num_moved
+  end
+
+  def add_to_matching_lists!(follow_ids)
+    Lists::Membership.lists_for_follow_ids(Array(follow_ids)).each do |list|
+      list.accounts << @target_account
+    rescue ActiveRecord::RecordInvalid
+      nil
+    end
   end
 
   def source_local_followers

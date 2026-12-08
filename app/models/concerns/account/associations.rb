@@ -23,7 +23,6 @@ module Account::Associations
         has_many :custom_filters
         has_many :favourites
         has_many :featured_tags, -> { includes(:tag) }
-        has_many :list_accounts
         has_many :instance_moderation_notes
         has_many :media_attachments
         has_many :mentions
@@ -31,7 +30,6 @@ module Account::Associations
         has_many :notification_permissions
         has_many :notification_requests
         has_many :notifications
-        has_many :owned_lists, class_name: 'List'
         has_many :polls
         has_many :report_notes
         has_many :reports
@@ -63,9 +61,6 @@ module Account::Associations
 
     # Account records endorsed (pinned) by the account
     has_many :endorsed_accounts, through: :account_pins, class_name: 'Account', source: :target_account
-
-    # List records the account has been added to (not owned by the account)
-    has_many :lists, through: :list_accounts
 
     # Account record where account has been migrated
     belongs_to :moved_to_account, class_name: 'Account', optional: true

@@ -35,9 +35,11 @@ class FollowRequest < ApplicationRecord
     follow = account.follow!(target_account, reblogs: show_reblogs, notify: notify, languages: languages, uri: uri, bypass_limit: true)
 
     if account.local?
-      ListAccount.where(follow_request: self).update_all(follow_request_id: nil, follow_id: follow.id)
+      ListQueries.db do |db|
+        ListQueries::UpdateFollowRequestMemberships.call(db, follow_request_id: id, follow_id: follow.id)
+      end
       MergeWorker.perform_async(target_account.id, account.id, 'home')
-      MergeWorker.push_bulk(account.owned_lists.with_list_account(target_account).pluck(:id)) do |list_id|
+      MergeWorker.push_bulk(Lists::List.owned_ids_with_member(account.id, target_account.id)) do |list_id|
         [target_account.id, list_id, 'list']
       end
     end

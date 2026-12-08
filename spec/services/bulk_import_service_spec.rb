@@ -329,6 +329,28 @@ RSpec.describe BulkImportService do
       end
     end
 
+    context 'when overwriting lists with a persisted nil title' do
+      let(:import_type) { 'lists' }
+      let(:overwrite) { true }
+
+      it 'deletes omitted lists before reporting the invalid title', :aggregate_failures do
+        retained = Fabricate(:list, account:, title: 'retained')
+        removed = Fabricate(:list, account:, title: 'removed')
+        retained.accounts << account
+        import.rows.create!(data: { 'list_name' => retained.title, 'acct' => account.acct })
+        import.rows.create!(data: { 'list_name' => nil, 'acct' => account.acct })
+
+        expect { subject.call(import) }
+          .to raise_error(ActiveRecord::RecordInvalid, "Validation failed: Title can't be blank")
+
+        expect(Lists::List.owned(account.id)).to contain_exactly(retained)
+        expect(Lists::List.exists?(id: removed.id)).to be(false)
+        expect(retained.accounts.to_a).to be_empty
+        expect(import.reload.state).to eq('finished')
+        expect(Import::RowWorker.jobs).to be_empty
+      end
+    end
+
     context 'when importing custom_filters' do
       let(:import_type) { 'custom_filters' }
       let!(:rows) do

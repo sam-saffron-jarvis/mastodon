@@ -143,12 +143,9 @@ RSpec.describe BulkImportRowService do
         end
 
         def target_account_on_list?
-          ListAccount
-            .joins(:list)
-            .exists?(
-              account_id: target_account.id,
-              list: { title: list_name }
-            )
+          ListQueries.db do |db|
+            ListQueries::MembershipExistsForAccountTitle.call(db, account_id: target_account.id, title: list_name)
+          end.present?
         end
       end
 
@@ -166,7 +163,7 @@ RSpec.describe BulkImportRowService do
         it 'does not create a new list' do
           account.follow!(target_account)
 
-          expect { subject.call(import_row) }.to_not(change { List.where(title: list_name).count })
+          expect { subject.call(import_row) }.to_not(change { Lists::List.count_with_title(list_name) })
         end
       end
     end

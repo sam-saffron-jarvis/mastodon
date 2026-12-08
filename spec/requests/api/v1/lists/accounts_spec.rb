@@ -48,6 +48,37 @@ RSpec.describe 'Accounts' do
         expect(response.parsed_body.size).to eq(params[:limit])
       end
     end
+
+    context 'with an out-of-range cursor' do
+      let(:overflow) { '9223372036854775808' }
+      let(:underflow) { '-9223372036854775809' }
+
+      context 'when both cursors overflow' do
+        let(:params) { { max_id: overflow, since_id: underflow } }
+
+        it 'raises for max_id first' do
+          expect { subject }.to raise_error(ActiveModel::RangeError, /\A#{overflow} is out of range/)
+        end
+      end
+
+      context 'when max_id is not numeric' do
+        let(:params) { { max_id: 'abc', since_id: underflow } }
+
+        it 'still raises for the out-of-range since_id' do
+          expect { subject }.to raise_error(ActiveModel::RangeError, /\A#{underflow} is out of range/)
+        end
+      end
+
+      context 'with an unlimited page' do
+        let(:params) { { limit: 0, max_id: overflow, since_id: underflow } }
+
+        it 'returns the list without applying either cursor' do
+          subject
+
+          expect(response.parsed_body).to match_array(expected_response)
+        end
+      end
+    end
   end
 
   describe 'POST /api/v1/lists/:id/accounts' do

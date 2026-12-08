@@ -42,7 +42,7 @@ class FeedManager
   # The filter result of the status to a particular feed
   # @param [Symbol] timeline_type
   # @param [Status] status
-  # @param [Account|List] receiver
+  # @param [Account|Lists::List] receiver
   # @return [void|Symbol] nil, :filter, or :skip_home
   def filter(timeline_type, status, receiver)
     case timeline_type
@@ -60,7 +60,7 @@ class FeedManager
   # Check if the status should not be added to a feed
   # @param [Symbol] timeline_type
   # @param [Status] status
-  # @param [Account|List] receiver
+  # @param [Account|Lists::List] receiver
   # @return [Boolean]
   def filter?(timeline_type, status, receiver)
     !!filter(timeline_type, status, receiver)
@@ -95,7 +95,7 @@ class FeedManager
   end
 
   # Add a status to a list feed and send a streaming API update
-  # @param [List] list
+  # @param [Lists::List] list
   # @param [Status] status
   # @param [Boolean] update
   # @return [Boolean]
@@ -110,7 +110,7 @@ class FeedManager
   end
 
   # Remove a status from a list feed and send a streaming API update
-  # @param [List] list
+  # @param [Lists::List] list
   # @param [Status] status
   # @param [Boolean] update
   # @return [Boolean]
@@ -182,7 +182,7 @@ class FeedManager
 
   # Fill a list feed with an account's statuses
   # @param [Account] from_account
-  # @param [List] list
+  # @param [Lists::List] list
   # @return [void]
   def merge_into_list(from_account, list)
     return unless list.account.user&.signed_in_recently?
@@ -247,7 +247,7 @@ class FeedManager
 
   # Remove an account's statuses from a list feed
   # @param [Account] from_account
-  # @param [List] list
+  # @param [Lists::List] list
   # @return [void]
   def unmerge_from_list(from_account, list)
     timeline_key        = key(:list, list.id)
@@ -300,7 +300,7 @@ class FeedManager
   end
 
   # Clear all statuses from or mentioning target_account from a list feed
-  # @param [List] list
+  # @param [Lists::List] list
   # @param [Account] target_account
   # @return [void]
   def clear_from_list(list, target_account)
@@ -324,7 +324,7 @@ class FeedManager
   # @param [Account] target_account
   # @return [void]
   def clear_from_lists(account, target_account)
-    List.where(account: account).find_each do |list|
+    Lists::List.owned(account.id).sort_by(&:id).each do |list|
       clear_from_list(list, target_account)
     end
   end
@@ -375,7 +375,7 @@ class FeedManager
   end
 
   # Populate list feed of account from scratch
-  # @param [List] list
+  # @param [Lists::List] list
   # @return [void]
   def populate_list(list)
     limit        = FeedManager::MAX_ITEMS / 2
@@ -552,13 +552,13 @@ class FeedManager
 
   # Check if status should not be added to the list feed
   # @param [Status] status
-  # @param [List] list
+  # @param [Lists::List] list
   # @return [Boolean]
   def filter_from_list?(status, list)
     if status.reply? && status.in_reply_to_account_id != status.account_id                                                       # Status is a reply to account other than status account
       should_filter = status.in_reply_to_account_id != list.account_id                                                           # Status replies to account id other than list account
       should_filter &&= !list.show_followed?                                                                                     # List show_followed? is false
-      should_filter &&= !(list.show_list? && ListAccount.exists?(list_id: list.id, account_id: status.in_reply_to_account_id))   # If show_list? true, check for a ListAccount with list and reply to account
+      should_filter &&= !(list.show_list? && Lists::Membership.exists?(list_id: list.id, account_id: status.in_reply_to_account_id)) # If show_list? true, check for a ListAccount with list and reply to account
 
       return !!should_filter
     end
@@ -675,7 +675,7 @@ class FeedManager
   # are going to be checked by the filtering methods
   # @param [Integer] receiver_id
   # @param [Array<Status>] statuses
-  # @param [List] list
+  # @param [Lists::List] list
   # @return [Hash]
   def build_crutches(receiver_id, statuses, list: nil)
     crutches = {}
@@ -707,15 +707,24 @@ class FeedManager
   end
 
   def crutches_exclusive_list_users(recipient_id, statuses)
-    lists = List.where(account_id: recipient_id, exclusive: true)
-    ListAccount.where(list: lists, account_id: statuses.map(&:account_id)).pluck(:account_id).index_with(true)
+    account_ids = statuses.map(&:account_id)
+    return {} if account_ids.empty?
+
+    ListQueries.db do |db|
+      ListQueries::MembershipRepliesForExclusiveLists.call(db, account_id: recipient_id, account_ids:)
+    end.index_with(true)
   end
 
   def crutches_following(recipient_id, statuses, list)
     if list.blank? || list.show_followed?
       Follow.where(account_id: recipient_id, target_account_id: statuses.filter_map(&:in_reply_to_account_id)).pluck(:target_account_id).index_with(true)
     elsif list.show_list?
-      ListAccount.where(list_id: list.id, account_id: statuses.filter_map(&:in_reply_to_account_id)).pluck(:account_id).index_with(true)
+      account_ids = statuses.filter_map(&:in_reply_to_account_id)
+      return {} if account_ids.empty?
+
+      ListQueries.db do |db|
+        ListQueries::MembershipRepliesForList.call(db, list_id: list.id, account_ids:)
+      end.index_with(true)
     else
       {}
     end

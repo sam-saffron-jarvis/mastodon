@@ -157,21 +157,21 @@ RSpec.describe FeedManager do
         expect(subject.filter?(:home, status, alice)).to be false
       end
 
+      # The native store reads the row, so exclusive must be persisted instead
+      # of stubbing the retired List.where scope.
       it 'returns true for post from followee on exclusive list' do
-        list.exclusive = true
+        list.update!(exclusive: true)
         alice.follow!(bob)
         list.accounts << bob
-        allow(List).to receive(:where).and_return(list)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         expect(subject.filter?(:home, status, alice)).to be true
         expect(subject.filter(:home, status, alice)).to be :skip_home
       end
 
       it 'returns true for reblog from followee on exclusive list' do
-        list.exclusive = true
+        list.update!(exclusive: true)
         alice.follow!(jeff)
         list.accounts << jeff
-        allow(List).to receive(:where).and_return(list)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         reblog = Fabricate(:status, reblog: status, account: jeff)
         expect(subject.filter?(:home, reblog, alice)).to be true

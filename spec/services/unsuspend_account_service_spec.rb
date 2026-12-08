@@ -55,7 +55,7 @@ RSpec.describe UnsuspendAccountService do
 
       def expect_feeds_merged
         expect(FeedManager.instance).to have_received(:merge_into_home).with(account, local_follower)
-        expect(FeedManager.instance).to have_received(:merge_into_list).with(account, list)
+        expect(FeedManager.instance).to have_received(:merge_into_list).with(account, having_attributes(id: list.id))
       end
 
       def expect_updates_sent
@@ -88,7 +88,7 @@ RSpec.describe UnsuspendAccountService do
 
         def expect_feeds_merged
           expect(FeedManager.instance).to have_received(:merge_into_home).with(account, local_follower)
-          expect(FeedManager.instance).to have_received(:merge_into_list).with(account, list)
+          expect(FeedManager.instance).to have_received(:merge_into_list).with(account, having_attributes(id: list.id))
         end
 
         def change_suspended_flag
@@ -113,7 +113,7 @@ RSpec.describe UnsuspendAccountService do
 
         def expect_feeds_not_merged
           expect(FeedManager.instance).to_not have_received(:merge_into_home).with(account, local_follower)
-          expect(FeedManager.instance).to_not have_received(:merge_into_list).with(account, list)
+          expect(FeedManager.instance).to_not have_received(:merge_into_list).with(account, having_attributes(id: list.id))
         end
 
         def change_suspended_to_true
@@ -135,7 +135,7 @@ RSpec.describe UnsuspendAccountService do
 
         def expect_feeds_not_merged
           expect(FeedManager.instance).to_not have_received(:merge_into_home).with(account, local_follower)
-          expect(FeedManager.instance).to_not have_received(:merge_into_list).with(account, list)
+          expect(FeedManager.instance).to_not have_received(:merge_into_list).with(account, having_attributes(id: list.id))
         end
       end
     end

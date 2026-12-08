@@ -70,7 +70,7 @@ class RemoveStatusService < BaseService
   end
 
   def remove_from_lists
-    @account.lists_for_local_distribution.select(:id, :account_id).includes(account: :user).reorder(nil).find_each do |list|
+    Lists::List.local_distribution(@account.id, with_accounts: true).each do |list|
       FeedManager.instance.unpush_from_list(list, @status)
     end
   end

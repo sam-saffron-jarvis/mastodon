@@ -167,17 +167,19 @@ class BulkImportService < BaseService
     included_lists = rows.map { |row| row.data['list_name'] }.uniq
 
     if @import.overwrite?
-      @account.owned_lists.where.not(title: included_lists).destroy_all
+      Lists::List.owned_ids_except_titles(@account.id, included_lists).each do |list_id|
+        Lists::List.destroy_owned!(@account.id, list_id)
+      end
 
       # As list membership changes do not retroactively change timeline
       # contents, simplify things by just clearing everything
-      @account.owned_lists.find_each do |list|
-        list.list_accounts.destroy_all
+      ListQueries.db do |db|
+        ListQueries::DeleteMembershipsForOwnedLists.call(db, account_id: @account.id)
       end
     end
 
     included_lists.each do |title|
-      @account.owned_lists.find_or_create_by!(title: title)
+      Lists::List.find_or_create_by_title!(@account, title)
     end
 
     Import::RowWorker.push_bulk(rows) do |row|

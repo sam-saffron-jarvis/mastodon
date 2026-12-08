@@ -38,7 +38,7 @@ RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: f
     expect(Follow.exists?(follow.id)).to be(false)
     expect(AccountPin.exists?(pin.id)).to be(false)
     expect(Notification.exists?(notification.id)).to be(false)
-    expect(ListAccount.exists?(membership.id)).to be(false)
+    expect(Lists::Membership.exists?(id: membership.id)).to be(false)
     expect(actor.reload.following_count).to eq(0)
     expect(target.reload.followers_count).to eq(0)
     expect(UnmergeWorker).to have_received(:perform_async).with(target.id, actor.id, 'home').once
