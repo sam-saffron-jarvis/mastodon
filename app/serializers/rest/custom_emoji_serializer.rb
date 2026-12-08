@@ -27,6 +27,6 @@ class REST::CustomEmojiSerializer < ActiveModel::Serializer
   end
 
   def category_loaded?
-    object.association(:category).loaded? && object.category.present?
+    object.category_loaded? && object.category.present?
   end
 end

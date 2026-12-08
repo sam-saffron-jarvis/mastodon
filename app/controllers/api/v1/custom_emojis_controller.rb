@@ -14,10 +14,14 @@ class Api::V1::CustomEmojisController < Api::BaseController
     native_web_client_metadata_read(:custom_emojis) { render_native_emojis }
     return if performed?
 
-    render_with_cache(each_serializer: REST::CustomEmojiSerializer) { CustomEmoji.listed.includes(:category) }
+    render_with_cache(each_serializer: REST::CustomEmojiSerializer) { custom_emojis_for_api }
   end
 
   private
+
+  def custom_emojis_for_api
+    CustomEmojiCategory.preload(CustomEmoji.listed.to_a)
+  end
 
   def render_native_emojis
     cache_hit = true

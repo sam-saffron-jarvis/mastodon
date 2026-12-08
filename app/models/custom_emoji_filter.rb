@@ -39,7 +39,12 @@ class CustomEmojiFilter
   def scope_for(key, value)
     case key.to_s
     when 'local'
-      CustomEmoji.local.left_joins(:category).reorder(CustomEmojiCategory.arel_table[:name].asc.nulls_first).order(shortcode: :asc)
+      category_table = CustomEmojiCategory.arel_table
+      join = CustomEmoji.arel_table
+        .join(category_table, Arel::Nodes::OuterJoin)
+        .on(category_table[:id].eq(CustomEmoji.arel_table[:category_id]))
+        .join_sources
+      CustomEmoji.local.joins(join).reorder(category_table[:name].asc.nulls_first).order(shortcode: :asc)
     when 'remote'
       CustomEmoji.remote
     when 'by_domain'
