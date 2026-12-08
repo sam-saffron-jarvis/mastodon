@@ -63,6 +63,27 @@ RSpec.describe 'Status lifecycle write spike', use_transactional_tests: false do
     expect_stock_write(events, :status_delete)
   end
 
+  it 'creates a boost through the stock callbacks and distribution path' do
+    events = probe_status_write { post "/api/v1/statuses/#{original.id}/reblog", headers: write_headers }
+
+    expect(response).to have_http_status(200)
+    reblog = user.account.statuses.sole
+    expect(reblog).to have_attributes(reblog_of_id: original.id, uri: be_present)
+    expect(original.reload.reblogs_count).to eq(1)
+    expect(response.parsed_body).to include(reblog: include(id: original.id.to_s, reblogs_count: 1))
+    expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(reblog.id)
+    expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(original.account_id, reblog.id, 'Status', 'reblog')
+    expect_stock_write(events, :status_reblog)
+  end
+
+  it 'does not enter the reblog action for a hidden target' do
+    private_status = Fabricate(:status, account: original.account, visibility: :private)
+    events = probe_status_write { post "/api/v1/statuses/#{private_status.id}/reblog", headers: write_headers }
+
+    expect(response).to have_http_status(404)
+    expect(events).to be_empty
+  end
+
   it 'does not probe without the environment flag' do
     events = probe_status_write(opt_in: nil) do
       post '/api/v1/statuses', headers: write_headers, params: { status: 'Stock' }
