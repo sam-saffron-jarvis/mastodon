@@ -209,8 +209,8 @@ module Account::Interactions
   end
 
   def status_matches_filters(status)
-    active_filters = CustomFilter.cached_filters_for(id)
-    CustomFilter.apply_cached_filters(active_filters, status)
+    active_filters = FilterCache.for_account(id)
+    FilterCache.apply(active_filters, status)
   end
 
   def followers_for_local_distribution

@@ -145,8 +145,8 @@ class StatusCacheHydrator
   end
 
   def mapped_applied_custom_filter(account, status)
-    CustomFilter
-      .apply_cached_filters(CustomFilter.cached_filters_for(account.id), status)
+    FilterCache
+      .apply(FilterCache.for_account(account.id), status)
       .map { |filter| serialized_filter(filter) }
   end
 

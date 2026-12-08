@@ -42,7 +42,6 @@ class DeleteAccountService < BaseService
     aliases
     conversation_mutes
     conversations
-    custom_filters
     domain_blocks
     featured_tags
     follow_requests
@@ -217,6 +216,8 @@ class DeleteAccountService < BaseService
   def purge_other_associations!
     associations_for_destruction.each do |association_name|
       case association_name
+      when 'custom_filters'
+        FilterRepository.new(@account).purge!
       when 'list_accounts'
         purge_list_accounts!
       when 'owned_lists'

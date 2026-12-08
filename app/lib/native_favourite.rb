@@ -140,8 +140,8 @@ class NativeFavourite
   def encode(payload, status)
     # Stock reads/writes the filter cache, then the settings cache during
     # serialization, *after* the write-side effects or unfavourite enqueue.
-    cached_filters = CustomFilter.cached_filters_for(@account_id)
-    payload[:filtered] = CustomFilter.apply_cached_filters(cached_filters, status).map do |result|
+    cached_filters = FilterCache.for_account(@account_id)
+    payload[:filtered] = FilterCache.apply(cached_filters, status).map do |result|
       filter = result.filter
       {
         filter: { id: filter.id.to_s, title: filter.title, context: filter.context, expires_at: filter.expires_at, filter_action: filter.filter_action },

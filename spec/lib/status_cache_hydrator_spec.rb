@@ -56,7 +56,7 @@ RSpec.describe StatusCacheHydrator do
         let(:status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
         before do
-          account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'renders the same attributes as a full render' do
@@ -214,7 +214,7 @@ RSpec.describe StatusCacheHydrator do
           let(:quoted_status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
           before do
-            account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+            FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
           end
 
           it 'renders the same attributes as a full render' do
@@ -266,7 +266,7 @@ RSpec.describe StatusCacheHydrator do
             let(:quoted_status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
             before do
-              account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+              FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
             end
 
             it 'renders the same attributes as a full render' do
@@ -348,7 +348,7 @@ RSpec.describe StatusCacheHydrator do
           let(:reblog) { Fabricate(:status, text: 'this toot is about that banned word') }
 
           before do
-            account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+            FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
           end
 
           it 'renders the same attributes as a full render' do

@@ -4,7 +4,6 @@ module NativeTimeline
   class Relationships
     Queries = NativeTimelineRelationshipQueries
     PINNABLE_VISIBILITIES = %w(public unlisted private).freeze
-    FILTER_ACTIONS = { 0 => 'warn', 1 => 'hide', 2 => 'blur' }.freeze
     EMPTY_HASH = {}.freeze
     EMPTY_ARRAY = [].freeze
 
@@ -127,9 +126,9 @@ module NativeTimeline
         filter = filters[id]
         next if filter.nil? || (filter.expires_at && filter.expires_at < now)
 
-        regexp = Regexp.union(keywords[id].map { |keyword| keyword_regex(keyword) }) if keywords.key?(id)
+        regexp = Regexp.union(keywords[id].map { |keyword| FilterCache.keyword_regex(keyword.keyword, keyword.whole_word) }) if keywords.key?(id)
         status_ids = filter_statuses[id]&.map(&:status_id)
-        rendered = { id: id.to_s, title: filter.phrase, context: filter.context, expires_at: filter.expires_at, filter_action: FILTER_ACTIONS[filter.action] }
+        rendered = { id: id.to_s, title: filter.phrase, context: filter.context, expires_at: filter.expires_at, filter_action: FilterCache::ACTIONS[filter.action] }
         [rendered, regexp, status_ids]
       end
       return EMPTY_HASH if rules.empty?
@@ -155,15 +154,6 @@ module NativeTimeline
         result[status.id] = matches
         result[status.reblog_of_id] = matches if status.reblog? && !@standalone
       end
-    end
-
-    def keyword_regex(rule)
-      escaped = Regexp.escape(rule.keyword)
-      return /#{escaped}/i unless rule.whole_word
-
-      start_boundary = '\b' if /\A[[:word:]]/.match?(rule.keyword)
-      end_boundary = '\b' if /[[:word:]]\z/.match?(rule.keyword)
-      /(?mix:#{start_boundary}#{escaped}#{end_boundary})/
     end
 
     def searchable_text(status)

@@ -395,9 +395,9 @@ RSpec.describe BulkImportService do
         subject.call(import)
         expect(row_worker_job_args).to match_array(rows.map(&:id))
         stub_fetch_remote_and_drain_workers
-        expect(account.custom_filters.count).to eq(3)
-        expect(account.custom_filters.order(:phrase).last.statuses.count).to eq(1)
-        expect(account.custom_filters.last.keywords.count).to eq(2)
+        expect(FilterRepository.new(account).count).to eq(3)
+        expect(FilterRepository.new(account).categories(ordered: true).last.statuses.count).to eq(1)
+        expect(FilterRepository.new(account).categories.last.keywords.count).to eq(2)
       end
     end
 
@@ -445,9 +445,9 @@ RSpec.describe BulkImportService do
         subject.call(import)
         expect(row_worker_job_args).to match_array(rows.map(&:id))
         stub_fetch_remote_and_drain_workers
-        expect(account.custom_filters.count).to eq(2)
-        expect(account.custom_filters.order(:phrase).last.statuses.count).to eq(1)
-        expect(account.custom_filters.order(:phrase).last.keywords.count).to eq(2)
+        expect(FilterRepository.new(account).count).to eq(2)
+        expect(FilterRepository.new(account).categories(ordered: true).last.statuses.count).to eq(1)
+        expect(FilterRepository.new(account).categories(ordered: true).last.keywords.count).to eq(2)
       end
     end
 

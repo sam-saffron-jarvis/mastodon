@@ -190,7 +190,7 @@ class BulkImportService < BaseService
   def import_custom_filters!
     rows = @import.rows.to_a
 
-    @account.custom_filters.destroy_all if @import.overwrite?
+    FilterRepository.new(@account).destroy_all! if @import.overwrite?
 
     Import::RowWorker.push_bulk(rows) do |row|
       [row.id]

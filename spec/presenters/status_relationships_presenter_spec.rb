@@ -77,7 +77,7 @@ RSpec.describe StatusRelationshipsPresenter do
       let(:options) { {} }
 
       before do
-        Account.find(current_account_id).custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+        FilterRepository.new(Account.find(current_account_id)).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
       end
 
       it 'sets @filters_map to filter top-level status' do
@@ -114,9 +114,9 @@ RSpec.describe StatusRelationshipsPresenter do
       let(:options) { {} }
 
       before do
-        filter = Account.find(current_account_id).custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide)
-        filter.statuses.create!(status_id: statuses[0].id)
-        filter.statuses.create!(status_id: statuses[1].reblog_of_id)
+        filter = FilterRepository.new(Account.find(current_account_id)).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide))
+        FilterRepository.new(Account.find(current_account_id)).create_status_rule!(filter.id, status_id: statuses[0].id)
+        FilterRepository.new(Account.find(current_account_id)).create_status_rule!(filter.id, status_id: statuses[1].reblog_of_id)
       end
 
       it 'sets @filters_map to filter top-level status' do

@@ -55,7 +55,10 @@ class Export
 
   def to_custom_filters_json
     data_collection = { custom_filters: [] }
-    account.custom_filters.includes(:keywords, :statuses).order(:phrase).each do |filter|
+    repository = FilterRepository.new(account)
+    filters = repository.categories(ordered: true)
+    repository.attach_statuses(filters.flat_map(&:statuses))
+    filters.each do |filter|
       keywords_attributes = filter.keywords.map { |k| { keyword: k.keyword, whole_word: k.whole_word } }
 
       data_collection[:custom_filters] << {

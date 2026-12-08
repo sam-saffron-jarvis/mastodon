@@ -56,7 +56,7 @@ namespace :tests do
         exit(1)
       end
 
-      unless Account.find_by(username: 'user', domain: nil).custom_filters.map { |filter| filter.keywords.pluck(:keyword) } == [['test'], ['take']]
+      unless FilterRepository.new(Account.find_by(username: 'user', domain: nil)).categories.map { |filter| filter.keywords.map(&:keyword) } == [['test'], ['take']]
         puts 'CustomFilterKeyword records not created as expected'
         exit(1)
       end

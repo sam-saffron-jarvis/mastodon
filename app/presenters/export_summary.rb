@@ -6,7 +6,6 @@ class ExportSummary
   delegate(
     :blocking,
     :bookmarks,
-    :custom_filters,
     :domain_blocks,
     :media_attachments,
     :muting,
@@ -28,7 +27,7 @@ class ExportSummary
   end
 
   def total_custom_filters
-    counts[:custom_filters].value
+    counts[:custom_filters]
   end
 
   def total_domain_blocks
@@ -65,7 +64,7 @@ class ExportSummary
     {
       blocks: account_blocking.async_count,
       bookmarks: account_bookmarks.async_count,
-      custom_filters: account_custom_filters.async_count,
+      custom_filters: FilterRepository.new(account).count,
       domain_blocks: account_domain_blocks.async_count,
       owned_lists: Lists::List.owned_count(account.id),
       muting: account_muting.async_count,

@@ -62,7 +62,7 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
         before do
-          user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -73,7 +73,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -86,8 +86,8 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, text: 'hello world') }
 
         before do
-          filter = user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide)
-          filter.statuses.create!(status_id: status.id)
+          filter = FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide))
+          FilterRepository.new(user.account).create_status_rule!(filter.id, status_id: status.id)
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -98,7 +98,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -111,7 +111,7 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, reblog: Fabricate(:status, text: 'this toot is about that banned word')) }
 
         before do
-          user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -122,7 +122,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:reblog][:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),

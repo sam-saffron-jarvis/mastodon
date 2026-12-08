@@ -48,10 +48,10 @@ class StatusRelationshipsPresenter
   private
 
   def build_filters_map(statuses, current_account_id)
-    active_filters = CustomFilter.cached_filters_for(current_account_id)
+    active_filters = FilterCache.for_account(current_account_id)
 
     @filters_map = statuses.each_with_object({}) do |status, h|
-      filter_matches = CustomFilter.apply_cached_filters(active_filters, status)
+      filter_matches = FilterCache.apply(active_filters, status)
 
       unless filter_matches.empty?
         h[status.id] = filter_matches
