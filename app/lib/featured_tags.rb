@@ -241,17 +241,15 @@ module FeaturedTags
     tag
   end
 
-  # FeaturedTag's validations, in the stock order and with the stock messages.
+  # Preserve validation order and report all failures, not just the first.
   def validate!(account, tag, name)
-    raise Mastodon::ValidationError, "Validation failed: Name #{I18n.t('errors.messages.blank')}" if name.blank? && tag.nil?
-    raise Mastodon::ValidationError, "Validation failed: Tag #{I18n.t('errors.messages.blank')}" if tag.nil?
+    errors = []
+    errors << "Name #{I18n.t('errors.messages.blank')}" if name.blank? && tag.nil?
+    errors << "Name #{I18n.t('errors.messages.invalid')}" if name.present? && !Tag::HASHTAG_NAME_RE.match?(name)
+    errors << "Tag #{I18n.t('errors.messages.taken')}" if tag && exists?(account_id: account.id, tag_id: tag.id)
+    errors << I18n.t('featured_tags.errors.limit') if account.local? && count(account) >= FeaturedTag::LIMIT
+    return if errors.empty?
 
-    raise Mastodon::ValidationError, "Validation failed: Name #{I18n.t('errors.messages.invalid')}" if name.present? && !Tag::HASHTAG_NAME_RE.match?(name)
-
-    raise Mastodon::ValidationError, "Validation failed: Tag #{I18n.t('errors.messages.taken')}" if exists?(account_id: account.id, tag_id: tag.id)
-
-    return unless account.local? && count(account) >= FeaturedTag::LIMIT
-
-    raise Mastodon::ValidationError, "Validation failed: #{I18n.t('featured_tags.errors.limit')}"
+    raise Mastodon::ValidationError, "Validation failed: #{errors.join(', ')}"
   end
 end

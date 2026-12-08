@@ -116,6 +116,17 @@ RSpec.describe 'FeaturedTags' do
       end
     end
 
+    context 'when malformed input also maps to an already featured tag' do
+      it 'preserves all stock validation messages in order' do
+        create_featured_tag(account: user.account, name: 'existing')
+
+        post '/api/v1/featured_tags', headers: headers, params: { name: ['existing'] }, as: :json
+
+        expect(response).to have_http_status(422)
+        expect(response.parsed_body).to eq(error: 'Validation failed: Name is invalid, Tag has already been taken')
+      end
+    end
+
     context 'when tag name is already taken' do
       before do
         create_featured_tag(account: user.account, name: params[:name])
