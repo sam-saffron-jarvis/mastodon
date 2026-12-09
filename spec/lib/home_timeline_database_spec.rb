@@ -1,0 +1,47 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+
+RSpec.describe HomeTimelineDatabase do
+  module HomeTimelineDatabaseSpecQueries
+    extend Qsql::Queries
+
+    Database = value('SELECT current_database()::text')
+    Write = exec('UPDATE settings SET value = value WHERE false')
+  end
+
+  let(:config) { ApplicationRecord.connection_db_config }
+  let(:qsql) { Rails.application.config.qsql }
+  let(:configs) { instance_double(ActiveRecord::DatabaseConfigurations) }
+
+  before do
+    allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new('production'))
+    allow(configs).to receive(:configs_for).with(env_name: 'production', name: 'primary', include_hidden: true).and_return(config)
+    allow(configs).to receive(:configs_for).with(env_name: 'production', name: 'replica', include_hidden: true).and_return(config)
+    described_class.configure(configs, qsql, replica: true)
+  end
+
+  after do
+    described_class.remove_instance_variable(:@pools).values.uniq.each(&:disconnect!)
+  end
+
+  it 'routes to distinct direct pools without checking out a Rails connection', :aggregate_failures do
+    expect(Qsql.source).not_to receive(:with)
+    readers = [:writing, :reading].map do |role|
+      allow(ApplicationRecord).to receive(:current_role).and_return(role)
+      described_class.with do |db|
+        expect(HomeTimelineDatabaseSpecQueries::Database.call(db)).to eq(config.database)
+        db.pg.backend_pid
+      end
+    end
+    expect(readers.uniq.size).to eq(2)
+  end
+
+  it 'rejects writes on the reader without mutating the server session' do
+    allow(ApplicationRecord).to receive(:current_role).and_return(:reading)
+
+    described_class.with do |db|
+      expect { HomeTimelineDatabaseSpecQueries::Write.call(db) }.to raise_error(ActiveRecord::ReadOnlyError)
+    end
+  end
+end

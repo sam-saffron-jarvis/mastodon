@@ -28,7 +28,7 @@ module HomeStatusPage
     occurrences = statuses + statuses.filter_map(&:reblog)
     cards = occurrences.filter_map { |status| status.preview_cards_status&.preview_card }
     selected = occurrences.uniq(&:id)
-    Qsql.source.with(connection_owner: Status) do |db|
+    HomeTimelineDatabase.with do |db|
       payloads = HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
                                                          conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id))
       occurrences.each { |status| attach_payload(status, payloads.fetch(status.id)) }
@@ -46,7 +46,7 @@ module HomeStatusPage
     related = if ids.empty?
                 {}
               else
-                Qsql.source.with(connection_owner: Status) do |db|
+                HomeTimelineDatabase.with do |db|
                   HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
                 end
               end

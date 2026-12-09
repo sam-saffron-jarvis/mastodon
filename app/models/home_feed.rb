@@ -10,7 +10,7 @@ class HomeFeed < Feed
     selection = HomeStatusPage.select_candidates(redis:, account_id: @account.id, limit:, max_id:, since_id:, min_id:, filters: @options)
     return [] unless selection.read_required?
 
-    rows = Qsql.source.with(connection_owner: Status) { |db| selection.load(db) }
+    rows = HomeTimelineDatabase.with { |db| selection.load(db) }
     # The existing preloader and REST serializer still consume Status records.
     rows.map! { |row| Status.instantiate(row.to_h.stringify_keys) }
   end

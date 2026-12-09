@@ -63,7 +63,7 @@ class StatusRelationshipsPresenter
     maps = Array.new(5) { {} }
     return maps if status_ids.empty?
 
-    rows = Qsql.source.with(connection_owner: Status) do |db|
+    rows = HomeTimelineDatabase.with do |db|
       NativeTimelineRelationshipQueries::StatusFlags.call(db, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids:, standalone: false)
     end
     rows.each do |kind, id|
