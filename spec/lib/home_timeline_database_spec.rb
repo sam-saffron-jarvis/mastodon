@@ -37,6 +37,29 @@ RSpec.describe HomeTimelineDatabase do
     expect(readers.uniq.size).to eq(2)
   end
 
+  describe '.insert_everyone', use_transactional_tests: false do
+    let(:attributes) { { id: -901, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.current } }
+
+    after { UserRole.where(id: attributes[:id]).delete_all }
+
+    it 'permits the named write only in a writable writer context and translates insert races', :aggregate_failures do
+      allow(ApplicationRecord).to receive(:current_preventing_writes).and_return(true)
+      expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::ReadOnlyError)
+
+      allow(ApplicationRecord).to receive(:current_preventing_writes).and_return(false)
+      allow(ApplicationRecord).to receive(:current_role).and_return(:reading)
+      expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::ReadOnlyError)
+
+      allow(ApplicationRecord).to receive(:current_role).and_return(:writing)
+      expect(described_class.insert_everyone(**attributes).id).to eq(attributes[:id])
+      expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::RecordNotUnique)
+
+      described_class.with do |db|
+        expect { HomeTimelineDatabaseSpecQueries::Write.call(db) }.to raise_error(ActiveRecord::ReadOnlyError)
+      end
+    end
+  end
+
   it 'rejects writes on the reader without mutating the server session' do
     allow(ApplicationRecord).to receive(:current_role).and_return(:reading)
 

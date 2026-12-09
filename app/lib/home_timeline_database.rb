@@ -56,6 +56,9 @@ module HomeTimelineDatabase
 
   def insert_everyone(...)
     with_write(EVERYONE_ROLE, UserRole) { |db| NativeApiAuthQueries::InsertEveryone.call(db, ...) }
+  rescue PG::UniqueViolation => e
+    # Match the stock create! error when another request creates the row first.
+    raise ActiveRecord::RecordNotUnique.new(e.message)
   end
 
   def with_write(policy, connection_owner)

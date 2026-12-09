@@ -178,6 +178,23 @@ RSpec.describe 'Native API authentication' do
   end
 
   describe 'committed home auth effects', :clean_committed_records, use_transactional_tests: false do
+    it 'creates a missing everyone role with the stock attributes when first needed', :aggregate_failures do
+      id = UserRole::EVERYONE_ROLE_ID
+      saved = UserRole.where(id:).take&.attributes
+      UserRole.where(id:).delete_all
+      stock = UserRole.everyone.attributes.except('created_at', 'updated_at')
+      UserRole.where(id:).delete_all
+      user.update_column(:role_id, nil)
+
+      events = capture_notifications('sql.qsql') do
+        expect(request_with_auth('/api/v1/timelines/home', token).first).to eq(200)
+      end
+      expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::InsertEveryone')
+      expect(UserRole.find(id).attributes.except('created_at', 'updated_at')).to eq(stock)
+    ensure
+      UserRole.upsert(saved) if saved
+    end
+
     it 'commits overdue tracking for a revoked token before publishing the disconnect', :aggregate_failures do
       travel_to(Time.zone.at(1_800_000_000)) do
         token.update!(revoked_at: 2.days.ago, last_used_at: 24.hours.ago, last_used_ip: '192.0.2.10')
