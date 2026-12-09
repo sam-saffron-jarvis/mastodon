@@ -102,7 +102,7 @@ class Api::BaseController < ApplicationController
   private
 
   def doorkeeper_token
-    return super unless request.headers['X-Qsql-Native-Auth'] == '1'
+    return super unless request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
     # Keep session and mutation paths on stock. Do not use Rack::Attack's
