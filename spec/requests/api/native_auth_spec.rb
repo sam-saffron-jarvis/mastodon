@@ -13,6 +13,9 @@ RSpec.describe 'Native API authentication' do
     allow(NativeApiAuth).to receive(:home_request?).and_wrap_original do |predicate, request|
       !@force_stock_auth && predicate.call(request)
     end
+    allow(NativeApiAuth).to receive(:account_show_request?).and_wrap_original do |predicate, request|
+      !@force_stock_auth && predicate.call(request)
+    end
   end
 
   def request_with_auth(path, token = nil, native: false, stock: false, headers: {})
@@ -323,6 +326,66 @@ RSpec.describe 'Native API authentication' do
     stock = request_with_auth(path, token, stock: true)
     expect(stock.first).to eq(200)
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:fallback]])
+  end
+
+  describe 'committed account show authentication', :clean_committed_records, use_transactional_tests: false do
+    let(:account_path) { "/api/v1/accounts/#{user.account_id}" }
+
+    before { token.update!(scopes: 'read:accounts', last_used_at: Time.current) }
+
+    it 'does separate throttle and controller reads and preserves the auth tracing override' do
+      stock = request_with_auth(account_path, token, stock: true)
+      expect(stock.first).to eq(200)
+      expect(token_selects { expect(request_with_auth(account_path, token).first(3)).to eq(stock.first(3)) }).to eq(%w(sql.qsql sql.qsql))
+      expect(request_with_auth(account_path, token, native: true)).to eq(stock.first(3) + [[:native]])
+    end
+
+    it 'rechecks account show authorization after classifying the throttle bucket' do
+      allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
+        lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
+      end
+
+      expect(request_with_auth(account_path, token).first).to eq(401)
+    end
+
+    it 'requires read or read:accounts and keeps app-only tokens on stock authorization semantics' do
+      token.update!(scopes: 'write:statuses')
+      expect(request_with_auth(account_path, token).first).to eq(403)
+
+      token.update!(resource_owner_id: nil, scopes: 'read')
+      expect(request_with_auth(account_path, token).first).to eq(200)
+      ClimateControl.modify DISALLOW_UNAUTHENTICATED_API_ACCESS: 'true' do
+        expect(request_with_auth(account_path, token).first).to eq(401)
+      end
+    end
+
+    it 'keeps cookie, query, noncanonical and replica requests off the default auth path' do
+      requests = {
+        account_path => { 'Cookie' => 'session-probe=present' },
+        "#{account_path}?format=json" => {},
+        "#{account_path}/" => {},
+      }
+      requests.each do |path, request_headers|
+        expect(token_selects { expect(request_with_auth(path, token, headers: request_headers).first).to eq(200) }).not_to include('sql.qsql')
+      end
+
+      allow(DatabaseHelper).to receive(:replica_enabled?).and_return(true)
+      expect(token_selects { expect(request_with_auth(account_path, token).first).to eq(200) }).not_to include('sql.qsql')
+    end
+
+    it 'uses the unchanged per-token bucket and 429 headers' do
+      travel_to(Time.zone.at(1_800_000_000)) do
+        Rack::Attack.cache.write("#{Time.now.to_i / 300}:throttle_per_token_api:#{token.id}", 300, 300)
+        rate_headers = %w(X-RateLimit-Limit X-RateLimit-Remaining X-RateLimit-Reset)
+        stock = request_with_auth(account_path, token, stock: true)
+        expected = response.headers.values_at(*rate_headers)
+        expect(stock.first).to eq(429)
+        expect(expected).to eq(['300', '0', (Time.now.utc + 300).iso8601(6)])
+
+        expect(request_with_auth(account_path, token)).to eq(stock)
+        expect(response.headers.values_at(*rate_headers)).to eq(expected)
+      end
+    end
   end
 
   describe 'committed token effects', :clean_committed_records, use_transactional_tests: false do

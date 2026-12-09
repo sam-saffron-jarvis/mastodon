@@ -6,6 +6,9 @@ module NativeApiAuth
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
   GROUPED_NOTIFICATIONS_PATH = '/api/v2/notifications'
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
+  ACCOUNT_SHOW_PREFIX = '/api/v1/accounts/'
+  ACCOUNT_SHOW_PATH = %r{\A/api/v1/accounts/[1-9][0-9]{0,18}\z}
+  MAX_ACCOUNT_SHOW_PATH = '/api/v1/accounts/9223372036854775807'
   ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
   STATUS_CREATION_PATH = '/api/v1/statuses'
@@ -90,12 +93,15 @@ module NativeApiAuth
   end
 
   def status_create_owner_connection?
-    return false if DatabaseHelper.replica_enabled? || !supported_configuration?
+    !DatabaseHelper.replica_enabled? && supported_configuration? && unscoped_owner_models?
+  end
 
+  def unscoped_owner_models?
     pool = User.connection_pool
     Account.connection_pool.equal?(pool) && UserRole.connection_pool.equal?(pool) && WebauthnCredential.connection_pool.equal?(pool) &&
       [User, Account, UserRole, WebauthnCredential].none? { |model| model.current_scope || model.default_scopes? }
   end
+  private_class_method :unscoped_owner_models?
 
   def status_create_owner(token)
     # Keep ordinary Doorkeeper validation and the current request's token.
@@ -198,6 +204,56 @@ module NativeApiAuth
 
   def context_request?(request)
     request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
+  end
+
+  def account_show_path(request)
+    path = request.path_info
+    return unless path.ascii_only? && ACCOUNT_SHOW_PATH.match?(path)
+    return if path.bytesize == MAX_ACCOUNT_SHOW_PATH.bytesize && path > MAX_ACCOUNT_SHOW_PATH
+    return unless request.get? && !request.get_header('rack.methodoverride.original_method')
+
+    # Routing can collapse duplicate slashes and strip a trailing slash.
+    # Compare the original path without slicing off a possible query.
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return if original && original != path && !(original.getbyte(path.bytesize) == '?'.ord && original.start_with?(path))
+
+    path
+  end
+  private_class_method :account_show_path
+
+  def opt_in_account_show_id(request)
+    # The explicit override can ask for JSON, but cannot replace the path ID.
+    query = request.get_header('QUERY_STRING')
+    return unless query.nil? || query.empty? || query == 'format=json'
+
+    account_show_path(request)&.delete_prefix(ACCOUNT_SHOW_PREFIX)
+  end
+
+  def account_show_request?(request)
+    query = request.get_header('QUERY_STRING')
+    return false if query && !query.empty?
+
+    path = account_show_path(request)
+    return false unless path && request.get_header('HTTP_COOKIE').blank?
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless (length.nil? || length == '' || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').blank?
+
+    if request.respond_to?(:path_parameters)
+      id = request.path_parameters[:id]
+      return false unless id.is_a?(String) && path.bytesize == ACCOUNT_SHOW_PREFIX.bytesize + id.bytesize && path.end_with?(id)
+      return false if request.request_parameters.any?
+    end
+
+    true
+  end
+
+  def account_show_connection?
+    return false if DatabaseHelper.replica_enabled? || Account.current_role != :writing || Account.current_preventing_writes
+
+    pool = Account.connection_pool
+    ApplicationRecord.connection_pool.equal?(pool) && Doorkeeper::AccessToken.connection_pool.equal?(pool) &&
+      !pool.active_connection&.transaction_open? && unscoped_owner_models? &&
+      !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
   end
 
   def account_statuses_request?(request)

@@ -105,6 +105,14 @@ class Api::BaseController < ApplicationController
 
   private
 
+  def canonical_account_show_request?
+    # Share only the request shape between authorization and rendering. Each
+    # phase still checks the current connection and transaction state.
+    return @canonical_account_show_request if defined?(@canonical_account_show_request)
+
+    @canonical_account_show_request = NativeApiAuth.account_show_request?(request)
+  end
+
   def doorkeeper_token
     traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
     status_create = controller_path == 'api/v1/statuses' && action_name == 'create' && NativeApiAuth.status_creation_request?(request)
@@ -113,6 +121,7 @@ class Api::BaseController < ApplicationController
              when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
              when 'api/v2/notifications' then NativeApiAuth.grouped_notifications_request?(request)
              when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
+             when 'api/v1/accounts' then action_name == 'show' && canonical_account_show_request? && NativeApiAuth.account_show_connection?
              when 'api/v1/accounts/statuses' then NativeApiAuth.account_statuses_request?(request)
              when 'api/v1/timelines/public' then NativeApiAuth.public_timeline_request?(request)
              when 'api/v1/timelines/tag' then NativeApiAuth.tag_timeline_request?(request)
