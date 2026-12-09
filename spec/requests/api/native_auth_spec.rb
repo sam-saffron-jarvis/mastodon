@@ -9,7 +9,14 @@ RSpec.describe 'Native API authentication' do
   let(:application) { Fabricate(:application) }
   let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, application:, scopes: 'read:statuses') }
 
-  def request_with_auth(path, token = nil, native: false, headers: {})
+  before do
+    allow(NativeApiAuth).to receive(:home_request?).and_wrap_original do |predicate, request|
+      !@force_stock_auth && predicate.call(request)
+    end
+  end
+
+  def request_with_auth(path, token = nil, native: false, stock: false, headers: {})
+    @force_stock_auth = stock
     request_headers = { 'Accept' => 'application/json' }
     request_headers['Authorization'] = "Bearer #{token.token}" if token
     request_headers.merge!(headers)
@@ -30,13 +37,13 @@ RSpec.describe 'Native API authentication' do
     role = Fabricate(:user_role, require_2fa: true)
     user.update_column(:role_id, role.id)
     path = '/api/v1/timelines/home'
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     native = request_with_auth(path, token, native: true)
     expect(stock.first).to eq(403)
     expect(native).to eq(stock.first(3) + [[:native]])
 
     Fabricate(:webauthn_credential, user_id: user.id)
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     native = request_with_auth(path, token, native: true)
     expect(stock.first).to eq(200)
     expect(native).to eq(stock.first(3) + [[:native]])
@@ -45,7 +52,7 @@ RSpec.describe 'Native API authentication' do
   it 'uses the existing application serializer for ownerless credentials' do
     token.update!(resource_owner_id: nil)
     path = '/api/v1/apps/verify_credentials'
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     native = request_with_auth(path, token, native: true)
     expect(stock.first).to eq(200)
     expect(native).to eq(stock.first(3) + [[:native]])
@@ -53,7 +60,7 @@ RSpec.describe 'Native API authentication' do
 
   it 'cannot turn an ambiguous credential into a native login' do
     path = "/api/v1/timelines/home?#{URI.encode_www_form(access_token: token.token)}"
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     native = request_with_auth(path, token, native: true)
     expect(stock.first).to eq(401)
     expect(native).to eq(stock.first(3) + [[:fallback]])
@@ -74,17 +81,17 @@ RSpec.describe 'Native API authentication' do
   it 'leaves scope checks and unknown or revoked token errors to Doorkeeper' do
     path = '/api/v1/timelines/home'
     token.update!(scopes: 'write:statuses')
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     expect(stock.first).to eq(403)
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
 
     token.update!(revoked_at: Time.current)
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     expect(stock.first).to eq(401)
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
 
     headers = { 'Authorization' => 'Bearer a-nonexistent-token' }
-    stock = request_with_auth(path, headers:)
+    stock = request_with_auth(path, stock: true, headers:)
     expect(stock.first).to eq(401)
     expect(request_with_auth(path, native: true, headers:)).to eq(stock.first(3) + [[:native]])
   end
@@ -92,7 +99,7 @@ RSpec.describe 'Native API authentication' do
   it 'rejects a suspended account even when its bearer token is still valid' do
     user.account.update!(suspended_at: Time.current)
     path = '/api/v1/timelines/home'
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     expect(stock.first).to eq(403)
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
   end
@@ -106,10 +113,22 @@ RSpec.describe 'Native API authentication' do
       end
     end
 
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     expect(stock.first).to eq(401)
     token.update_column(:revoked_at, nil)
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
+  end
+
+  it 'sees an ownerless token revoked after throttle classification' do
+    token.update!(resource_owner_id: nil)
+    path = '/api/v1/timelines/home'
+    expect(request_with_auth(path, token).first).to eq(422)
+
+    allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
+      lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
+    end
+
+    expect(request_with_auth(path, token).first).to eq(401)
   end
 
   it 'uses the same token bucket and 429 response before the controller' do
@@ -117,7 +136,7 @@ RSpec.describe 'Native API authentication' do
     travel_to(Time.zone.at(1_800_000_000)) do
       Rack::Attack.cache.write("#{Time.now.to_i / 300}:throttle_per_token_api:#{token.id}", 300, 300)
       rate_limit_headers = %w(X-RateLimit-Limit X-RateLimit-Remaining X-RateLimit-Reset)
-      stock = request_with_auth(path, token)
+      stock = request_with_auth(path, token, stock: true)
       stock_headers = response.headers.values_at(*rate_limit_headers)
       expect(stock.first).to eq(429)
       expect(stock_headers).to eq(['300', '0', (Time.now.utc + 300).iso8601(6)])
@@ -129,7 +148,7 @@ RSpec.describe 'Native API authentication' do
 
   it 'does no token lookup for a public emoji request without credentials' do
     path = '/api/v1/custom_emojis'
-    stock = request_with_auth(path)
+    stock = request_with_auth(path, stock: true)
     expect(stock.first).to eq(200)
     expect(token_selects { expect(request_with_auth(path, native: true)).to eq(stock.first(3) + [[:fallback]]) }).to be_empty
   end
@@ -137,12 +156,12 @@ RSpec.describe 'Native API authentication' do
   it 'keeps guest and cookie-only emoji requests on stock auth on restricted instances' do
     path = '/api/v1/custom_emojis'
     ClimateControl.modify DISALLOW_UNAUTHENTICATED_API_ACCESS: 'true' do
-      stock = request_with_auth(path)
+      stock = request_with_auth(path, stock: true)
       expect(stock.first).to eq(401)
       expect(token_selects { expect(request_with_auth(path, native: true)).to eq(stock.first(3) + [[:fallback]]) }).to be_empty
 
       sign_in user
-      stock = request_with_auth(path)
+      stock = request_with_auth(path, stock: true)
       expect(stock.first).to eq(200)
       expect(token_selects { expect(request_with_auth(path, native: true)).to eq(stock.first(3) + [[:fallback]]) }).to be_empty
       expect(request.get_header('HTTP_COOKIE')).to include('_session_id=')
@@ -153,7 +172,7 @@ RSpec.describe 'Native API authentication' do
   it 'uses stock Doorkeeper when a fallback secret strategy is configured' do
     allow(Doorkeeper.configuration).to receive(:token_secret_fallback_strategy).and_return(Doorkeeper::SecretStoring::Plain)
     path = '/api/v1/timelines/home'
-    stock = request_with_auth(path, token)
+    stock = request_with_auth(path, token, stock: true)
     expect(stock.first).to eq(200)
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:fallback]])
   end
