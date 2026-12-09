@@ -18,15 +18,21 @@ class Api::V1::Timelines::TagController < Api::V1::Timelines::TopicController
     end
 
     statuses = typed_timeline_members(%w(id local remote only_media any all none), topic: true)
+    render_media = !statuses.nil? && default_tag_render?
     unless statuses
       load_tag
       statuses = @tag ? tag_timeline_statuses : []
     end
     cache_if_unauthenticated!
-    render_typed_statuses(statuses)
+    render_typed_statuses(statuses, render_media:, render_reads: (HomeStatusRenderReads if render_media))
   end
 
   private
+
+  def default_tag_render?
+    @direct_api_auth == true && request.headers['X-Qsql-Native'] != '1' &&
+      request.request_parameters.empty? && !request.query_parameters.key?('id') && Tag::HASHTAG_NAME_RE.match?(params[:id])
+  end
 
   def topic_settings_source
     HomeTimelineDatabase

@@ -47,14 +47,17 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
     end
 
     graph = [@status, *statuses]
-    HomeStatusPage.preload(graph)
+    render_media = default_context_render?
+    HomeStatusPage.preload(graph, render_media:)
     HomeStatusPage.preload_quote_targets(graph)
-    HomeStatusPage.preload_render_quote_accounts(graph)
+    HomeStatusPage.preload_render_quote_accounts(graph, render_media:)
     refresh_context(@status)
 
     render json: @context, serializer: REST::ContextSerializer,
            relationships: StatusRelationshipsPresenter.new(graph, current_user&.account_id, batch_flags: true),
-           home_status_page: true, everyone_role_loader: -> { @context_everyone_role ||= NativeApiAuth.everyone_role }
+           home_status_page: true, home_render_media: render_media,
+           emoji_read_source: (HomeStatusRenderReads if render_media), follow_read_source: (HomeStatusRenderReads if render_media),
+           everyone_role_loader: -> { @context_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
   private
@@ -91,7 +94,7 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
     end
 
     id = params[:status_id]
-    if id.is_a?(String) && id.match?(/\A(?:0|[1-9]\d{0,18})\z/) && id.to_i <= (2**63) - 1
+    if canonical_context_id?
       viewer = current_account
       row = HomeTimelineDatabase.with do |db|
         NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer&.id, viewer_domain: viewer&.domain)
@@ -107,10 +110,21 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
     not_found
   end
 
-  def native_context?
-    return false unless request.headers['X-Qsql-Native'] == '1'
-    return false if replica_enabled? || request.query_parameters.any? || (params.keys - %w(controller action status_id)).any?
+  def default_context_render?
+    # Stock auth (including replicas) and explicit native fallbacks keep their previous render reads.
+    @direct_api_auth == true && request.headers['X-Qsql-Native'] != '1' &&
+      canonical_context_params? && request.request_parameters.empty?
+  end
 
+  def native_context?
+    request.headers['X-Qsql-Native'] == '1' && !replica_enabled? && canonical_context_params?
+  end
+
+  def canonical_context_params?
+    request.query_parameters.empty? && (params.keys - %w(controller action status_id)).empty? && canonical_context_id?
+  end
+
+  def canonical_context_id?
     id = params[:status_id]
     id.is_a?(String) && id.match?(/\A(?:0|[1-9]\d{0,18})\z/) && id.to_i <= (2**63) - 1
   end

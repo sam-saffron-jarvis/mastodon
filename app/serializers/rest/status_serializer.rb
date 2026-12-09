@@ -183,7 +183,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     {
       automatic: object.proper.quote_policy_as_keys(:automatic),
       manual: object.proper.quote_policy_as_keys(:manual),
-      current_user: object.proper.quote_policy_for_account(current_user&.account, follow_source: instance_options[:home_render_reads]),
+      current_user: object.proper.quote_policy_for_account(current_user&.account, follow_source: instance_options[:follow_read_source] || instance_options[:home_render_reads]),
     }
   end
 

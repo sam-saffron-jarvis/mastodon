@@ -37,6 +37,48 @@ RSpec.describe 'Tag' do
 
     it_behaves_like 'forbidden for wrong scope', 'profile'
 
+    it 'hydrates media ownership and resolves following on the typed tag page without changing its links', :aggregate_failures do
+      account.update!(locked: true, discoverable: true)
+      user.account.follow!(account)
+      owner = Fabricate(:account, suspended_at: Time.current)
+      media = Fabricate(:media_attachment, status: life_status, account: owner)
+      life_status.update_column(:ordered_media_attachment_ids, [media.id])
+      request_headers = headers
+      allow(HomeStatusPage).to receive(:preload).and_call_original
+
+      queries = capture_notifications('sql.qsql') do
+        get "/api/v1/timelines/tag/#{hashtag}", headers: request_headers, params: { limit: 1 }
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.sole).to include(
+        id: life_status.id.to_s,
+        account: include(feature_approval: include(current_user: 'automatic')),
+        media_attachments: [include(id: media.id.to_s, url: a_string_ending_with(media_proxy_path(media.id, :original)))]
+      )
+      expect(response).to include_pagination_headers(
+        prev: api_v1_timelines_tag_url(hashtag, limit: 1, min_id: life_status.id),
+        next: api_v1_timelines_tag_url(hashtag, limit: 1, max_id: life_status.id)
+      )
+      expect(HomeStatusPage).to have_received(:preload).with(array_including(have_attributes(id: life_status.id)), render_media: true)
+      expect(queries.map { |event| event.payload[:label] }).to include(a_string_starting_with('NativeStatusReadQueries::TagPageRows'), 'HomeStatusPageQueries::Follows')
+    end
+
+    it 'preserves the renderer when the explicit native opt-in falls back', :aggregate_failures do
+      collection = Fabricate(:collection, account: account)
+      Fabricate(:tagged_object, status: life_status, object: collection)
+      allow(HomeStatusPage).to receive(:preload).and_call_original
+
+      events = capture_notifications('native.status_read') do
+        get "/api/v1/timelines/tag/#{hashtag}", headers: headers.merge('X-Qsql-Native' => '1')
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.pluck(:id)).to eq([life_status.id.to_s])
+      expect(events.map { |event| event.payload[:path] }).to eq([:fallback])
+      expect(HomeStatusPage).to have_received(:preload).with(anything, render_media: false)
+    end
+
     context 'when given only one hashtag' do
       let(:expected_statuses) { [life_status] }
 

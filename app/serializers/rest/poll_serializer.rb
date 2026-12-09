@@ -21,7 +21,7 @@ class REST::PollSerializer < ActiveModel::Serializer
   end
 
   def emojis
-    source = poll_read_source || instance_options[:home_render_reads]
+    source = poll_read_source || instance_options[:emoji_read_source] || instance_options[:home_render_reads]
     source ? object.emojis(source:) : object.emojis
   end
 
