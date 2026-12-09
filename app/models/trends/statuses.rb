@@ -30,8 +30,8 @@ class Trends::Statuses < Trends::Base
     end
   end
 
-  def register(status, at_time = Time.now.utc)
-    add(status.proper, status.account_id, at_time) if eligible?(status.proper)
+  def register(status, at_time = Time.now.utc, &quote_reader)
+    add(status.proper, status.account_id, at_time) if eligible?(status.proper, &quote_reader)
   end
 
   def add(status, _account_id, at_time = Time.now.utc)
@@ -88,13 +88,11 @@ class Trends::Statuses < Trends::Base
 
   private
 
-  def eligible?(status)
-    status.created_at.past? &&
-      opted_into_trends?(status) &&
-      !sensitive_content?(status) &&
-      !status.reply? &&
-      valid_locale?(status.language) &&
-      (status.quote.nil? || trendable_quote?(status.quote))
+  def eligible?(status, &quote_reader)
+    return false unless status.created_at.past? && opted_into_trends?(status) && !sensitive_content?(status) && !status.reply? && valid_locale?(status.language)
+
+    quote = quote_reader ? quote_reader.call(status) : status.quote
+    quote.nil? || trendable_quote?(quote)
   end
 
   def opted_into_trends?(status)

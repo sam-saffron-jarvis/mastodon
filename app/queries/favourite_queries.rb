@@ -43,6 +43,79 @@ module FavouriteQueries
   PageUp = many 'SELECT f.id AS favourite_cursor, s.* {personal_page} /*before*/ /*after*/ ORDER BY f.id ASC LIMIT :limit'
   PageUp.optional(:before, 'AND f.id < :max_id').optional(:after, 'AND f.id > :lower_id')
 
+  fragment :standalone_root, <<~SQL.squish
+    author.domain IS NULL AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL) AND s.visibility = 0
+    AND NOT s.sensitive AND s.spoiler_text = ''
+    AND s.reblog_of_id IS NULL AND s.in_reply_to_id IS NULL AND s.in_reply_to_account_id IS NULL AND NOT s.reply AND s.poll_id IS NULL
+  SQL
+
+  fragment :standalone_associations, <<~SQL.squish
+    NOT EXISTS (SELECT 1 FROM media_attachments WHERE status_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM mentions WHERE status_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM statuses_tags WHERE status_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM tagged_objects WHERE status_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM preview_cards_statuses WHERE status_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM quotes WHERE status_id = s.id)
+  SQL
+
+  # Select the kept Status.find row even when it cannot take the standalone lane.
+  # Structural eligibility does not preload the author or any policy inputs.
+  WriteRoot = one <<~SQL.squish
+    SELECT s.*, CASE
+      WHEN author.id <> -99 AND {standalone_root} THEN ({standalone_associations})
+      ELSE FALSE
+    END AS standalone_eligible
+    FROM statuses s LEFT JOIN accounts author ON author.id = s.account_id
+    WHERE s.id = :id AND s.deleted_at IS NULL
+  SQL
+
+  ViewerlessShow = one 'SELECT * FROM statuses WHERE id = :id AND deleted_at IS NULL'
+
+  ShowAuthor = one <<~SQL.squish
+    SELECT to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
+        'attribution_domains', a.attribution_domains::text) AS attributes
+    FROM accounts a WHERE a.id = :id
+  SQL
+
+  ShowBlocked = value <<~SQL.squish
+    SELECT EXISTS (SELECT 1 FROM blocks WHERE account_id = :author_id AND target_account_id = :viewer_id)
+  SQL
+
+  WritePolicy = one <<~SQL.squish
+    SELECT EXISTS (SELECT 1 FROM blocks WHERE account_id = :author_id AND target_account_id = :viewer_id) AS blocked_by_author,
+           EXISTS (SELECT 1 FROM blocks WHERE account_id = :viewer_id AND target_account_id = :author_id) AS blocking_author
+  SQL
+
+  TrendQuoteExists = value 'SELECT EXISTS (SELECT 1 FROM quotes WHERE status_id = :id)'
+
+  # These associations are read after all create effects. Do not use the
+  # absence checks that admitted the write as the response snapshot.
+  WriteRenderInputs = one <<~SQL.squish
+    SELECT to_jsonb(st) AS status_stat, to_jsonb(ast) AS account_stat,
+           row_to_json(author_user) AS author_user, to_jsonb(role) AS author_role,
+           to_jsonb(c) AS conversation,
+           CASE WHEN app.id IS NOT NULL THEN json_build_object('id', app.id, 'name', app.name, 'website', app.website) END AS application
+    FROM (SELECT :id::bigint AS id, :author_id::bigint AS account_id) s
+    LEFT JOIN status_stats st ON st.status_id = s.id
+    LEFT JOIN account_stats ast ON ast.account_id = s.account_id
+    LEFT JOIN LATERAL (
+      SELECT id, account_id, role_id, settings FROM users WHERE account_id = s.account_id LIMIT 1
+    ) author_user ON TRUE
+    LEFT JOIN user_roles role ON role.id = author_user.role_id
+    LEFT JOIN conversations c ON c.id = :conversation_id
+    LEFT JOIN oauth_applications app ON app.id = :application_id
+    WHERE {standalone_associations}
+  SQL
+
+  # Keep admission and the raw-key lookup in one read. No row means the
+  # target is unsupported; a row with a NULL favourite id is a plain-root miss.
+  FindStandalone = one <<~SQL.squish
+    SELECT f.id, f.account_id, f.status_id, f.created_at
+    FROM statuses s JOIN accounts author ON author.id = s.account_id
+    LEFT JOIN favourites f ON f.status_id = s.id AND f.account_id = :account_id
+    WHERE s.id = :status_id AND author.id = :author_id AND {standalone_root} AND {standalone_associations}
+  SQL
+
   Insert = one <<~SQL.squish
     INSERT INTO favourites (account_id, status_id, created_at, updated_at)
     SELECT :account_id, :status_id, :now, :now

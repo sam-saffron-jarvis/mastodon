@@ -11,6 +11,23 @@ class FavouriteRepository
       FavouriteEntry.new(row) if row
     end
 
+    # Nil means admission failed before any mutation. A raw-key hit returns
+    # the existing entry without running any create effects.
+    def find_or_create_standalone!(account:, status:)
+      return unless standalone_candidate?(account, status)
+
+      entry, created = HomeTimelineDatabase.with_favourite_creation_writer do |db|
+        row = Queries::FindStandalone.call(db, account_id: bigint(account.id), status_id: bigint(status.id), author_id: status.account_id)
+        next unless row
+
+        row.id ? [FavouriteEntry.new(row), false] : [insert_standalone!(db, account, status), true]
+      end
+      return unless entry
+
+      announce_trend(status) if created
+      [entry, created]
+    end
+
     def exists?(account_id:, status_id:)
       run(Queries::Exists, account_id: account_id, status_id: status_id)
     end
@@ -76,18 +93,10 @@ class FavouriteRepository
       status = status.reblog if status&.reblog?
       ApplicationRecord.transaction do
         validate_associations!(account, status)
-        row = run(Queries::Insert, account_id: account.id, status_id: status.id, now: Time.current.floor(6))
-        unless row
-          entry = FavouriteEntry.new(account: account, status: status)
-          entry.errors.add(:status_id, :taken)
-          raise ActiveRecord::RecordInvalid, entry
-        end
-
+        row = insert_row!(account, status)
         change_counter(status, 1)
         update_index(status)
-        ApplicationRecord.current_transaction.after_commit do
-          Fasp::AnnounceTrendWorker.perform_async(status.id, 'favourite') if Mastodon::Feature.fasp_enabled?
-        end
+        ApplicationRecord.current_transaction.after_commit { announce_trend(status) }
         FavouriteEntry.new(row, account: account, status: status)
       end
     rescue PG::UniqueViolation => e
@@ -192,8 +201,49 @@ class FavouriteRepository
 
     private
 
-    def run(statement, **binds)
-      Qsql.source.with(connection_owner: ApplicationRecord) { |db| statement.call(db, **binds) }
+    def standalone_candidate?(account, status)
+      # Chewy may synchronously read the uncommitted row on the Rails lease.
+      return false if Chewy.enabled? || !HomeTimelineDatabase.favourite_creation_writer_available?
+      return false unless account.instance_of?(Account) && account.persisted? && account.local? && !account.has_changes_to_save?
+
+      status.instance_of?(Status) && status.persisted? && !status.has_changes_to_save? && !status.marked_for_destruction? &&
+        !status.discarded? && status.local? && status.public_visibility? && status.account.local? &&
+        !status.reblog? && !status.reply? && !status.in_reply_to_account_id && !status.poll_id && !status.sensitive? && status.spoiler_text.blank?
+    end
+
+    def insert_standalone!(db, account, status)
+      db.transaction do
+        validate_associations!(account, status)
+        ActiveRecord::Base.clear_query_caches_for_current_thread if ApplicationRecord.connection_pool.dirties_query_cache
+        row = insert_row!(account, status, db: db)
+        change_counter(status, 1, db: db)
+        FavouriteEntry.new(row, account: account, status: status)
+      end
+    rescue PG::UniqueViolation => e
+      # Keep the repository's conflict error; don't turn it into a second lookup
+      # or another write, even if it arose at COMMIT.
+      raise ActiveRecord::RecordNotUnique, e.message
+    rescue PG::ReadOnlySqlTransaction => e
+      raise ActiveRecord::ReadOnlyError, e.message
+    end
+
+    def insert_row!(account, status, db: nil)
+      row = run(Queries::Insert, db: db, account_id: account.id, status_id: status.id, now: Time.current.floor(6))
+      return row if row
+
+      entry = FavouriteEntry.new(account: account, status: status)
+      entry.errors.add(:status_id, :taken)
+      raise ActiveRecord::RecordInvalid, entry
+    end
+
+    def announce_trend(status)
+      Fasp::AnnounceTrendWorker.perform_async(status.id, 'favourite') if Mastodon::Feature.fasp_enabled?
+    end
+
+    def run(statement, db: nil, **binds)
+      return statement.call(db, **binds) if db
+
+      Qsql.source.with(connection_owner: ApplicationRecord) { |connection| statement.call(connection, **binds) }
     end
 
     def validate_associations!(account, status)
@@ -222,10 +272,10 @@ class FavouriteRepository
       StatusesIndex.update_index(status) if Chewy.enabled? && Chewy.strategy.current.name != :bypass
     end
 
-    def change_counter(status, delta)
+    def change_counter(status, delta, db: nil)
       return if status.marked_for_destruction? || status.destroyed?
 
-      run(Queries::ChangeStat, status_id: status.id, delta: delta, local: status.local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.current.floor(6))
+      run(Queries::ChangeStat, db: db, status_id: status.id, delta: delta, local: status.local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.current.floor(6))
       status.reset_status_stat
     end
   end

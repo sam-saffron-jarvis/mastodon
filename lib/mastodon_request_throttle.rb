@@ -123,6 +123,11 @@ class MastodonRequestThrottle
   end
 
   class Request < Rack::Request
+    def initialize(env, original_path_info = env['PATH_INFO'])
+      super(env)
+      @path_was_normalized = true if original_path_info != env['PATH_INFO']
+    end
+
     def authenticated_token
       return @authenticated_token if defined?(@authenticated_token)
 
@@ -147,6 +152,11 @@ class MastodonRequestThrottle
         if NativeApiAuth.supported_token?(credential)
           snapshot = NativeApiAuth.capture_request_token(self, credential)
           return @authenticated_token = snapshot if snapshot
+        end
+      elsif !defined?(@path_was_normalized) && NativeApiAuth.favourite_creation_request?(self)
+        credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
+        if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
+          return @authenticated_token = snapshot
         end
       end
 
@@ -283,8 +293,9 @@ class MastodonRequestThrottle
     return @app.call(env) if !self.class.enabled || env['rack.attack.called']
 
     env['rack.attack.called'] = true
-    env['PATH_INFO'] = ActionDispatch::Journey::Router::Utils.normalize_path(env['PATH_INFO'])
-    request = Request.new(env)
+    original_path_info = env['PATH_INFO']
+    env['PATH_INFO'] = ActionDispatch::Journey::Router::Utils.normalize_path(original_path_info)
+    request = Request.new(env, original_path_info)
 
     if blocklisted?(request)
       self.class.blocklisted_responder.call(request)

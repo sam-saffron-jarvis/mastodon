@@ -25,6 +25,9 @@ module NativeApiAuth
   STATUS_CREATION_PATH = '/api/v1/statuses'
   BOOKMARK_CREATION_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/bookmark\z}
   BOOKMARK_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
+  FAVOURITE_CREATION_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/favourite\z}
+  FAVOURITE_BEARER = /\ABearer #{TOKEN_BODY}\z/
+  MAX_FAVOURITE_STATUS_ID = '9223372036854775807'
   TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
 
   # User#role reads (and can create) the everyone role when role_id is nil;
@@ -52,15 +55,17 @@ module NativeApiAuth
   class Snapshot
     attr_reader :cache
 
-    def initialize(credential, row, cache)
+    def initialize(credential, row, cache, path)
       @credential = credential.dup.freeze
       @row = row
       @cache = cache
+      @path = path&.dup&.freeze
     end
 
     def id = @row&.token_attributes&.fetch('id')
     def resource_owner_id = @row&.token_attributes&.fetch('resource_owner_id')
     def matches?(credential) = @credential == credential
+    def matches_path?(path) = @path == path
     def inspect = '#<NativeApiAuth::Snapshot>'
     alias to_s inspect
 
@@ -455,7 +460,45 @@ module NativeApiAuth
   end
   private_class_method :bookmark_creation_bodyless?
 
-  def capture_request_token(request, credential)
+  def favourite_creation_request?(request)
+    # Decline anonymous requests before any route parsing or DB checks.
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization.is_a?(String) && authorization.start_with?('Bearer ')
+
+    path = request.path_info
+    return false unless request.post? && path.end_with?('/favourite')
+    mode = ENV['QSQL_FAVOURITE_CREATE_ZERO_AR_EXPERIMENT']
+    return false unless mode.nil? || (mode == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1')
+    return false unless authorization.bytesize <= 1_031 && authorization.ascii_only? && FAVOURITE_BEARER.match?(authorization)
+
+    query = request.get_header('QUERY_STRING')
+    return false unless query.nil? || query.empty?
+    return false unless request.get_header('HTTP_COOKIE').to_s.empty? && request.script_name.empty?
+    return false if request.get_header('rack.methodoverride.original_method')
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless (length.nil? || length.empty? || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
+
+    id = path[FAVOURITE_CREATION_PATH, 1] if path.ascii_only?
+    return false unless id && (id.bytesize < 19 || id <= MAX_FAVOURITE_STATUS_ID)
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false if original && original != path
+    return false if request.respond_to?(:path_parameters) && (request.path_parameters[:status_id] != id || request.request_parameters.any?)
+
+    favourite_creation_enabled? && HomeTimelineDatabase.favourite_creation_writer_available?
+  end
+
+  def favourite_creation_connection?
+    favourite_creation_enabled? && HomeTimelineDatabase.status_creation_reader_available?(Status) &&
+      HomeTimelineDatabase.favourite_creation_writer_available?
+  end
+
+  def favourite_creation_enabled?
+    !Chewy.enabled? && !Rails.application.config.qsql.skip_boot && ENV['QSQL_SKIP_BOOT'] != '1'
+  end
+  private_class_method :favourite_creation_enabled?
+
+  def capture_request_token(request, credential, path: nil)
     return unless snapshot_available?(request)
 
     model = Doorkeeper::AccessToken
@@ -469,7 +512,7 @@ module NativeApiAuth
     end
     return unless result
 
-    snapshot = Snapshot.new(credential, result.first, cache)
+    snapshot = Snapshot.new(credential, result.first, cache, path)
     # A private marker in the original store follows the same cache clear,
     # disable and eviction rules as the stock lookup. It holds no SQL result.
     cache.compute_if_absent(snapshot) { snapshot }
@@ -477,9 +520,9 @@ module NativeApiAuth
     snapshot
   end
 
-  def request_snapshot(request)
+  def request_snapshot(request, path: nil)
     snapshot = request.get_header(REQUEST_SNAPSHOT)
-    return unless snapshot.instance_of?(Snapshot) && snapshot_available?(request)
+    return unless snapshot.instance_of?(Snapshot) && snapshot.matches_path?(path) && snapshot_available?(request)
 
     cache = Doorkeeper::AccessToken.connection_pool.query_cache
     return unless cache.equal?(snapshot.cache) && cache[snapshot].equal?(snapshot)

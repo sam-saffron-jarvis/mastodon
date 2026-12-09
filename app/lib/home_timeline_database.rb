@@ -46,8 +46,9 @@ module HomeTimelineDatabase
   ).freeze
   SCHEDULED_STATUS_CREATION = HomeWritePolicy.new('NativeScheduledStatusQueries::Insert').freeze
   BOOKMARK_CREATION = HomeWritePolicy.new('BookmarkQueries::Insert').freeze
+  FAVOURITE_CREATION = HomeWritePolicy.new('FavouriteQueries::Insert', 'FavouriteQueries::ChangeStat').freeze
   private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE,
-                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION, :BOOKMARK_CREATION
+                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION, :BOOKMARK_CREATION, :FAVOURITE_CREATION
 
   module_function
 
@@ -132,14 +133,39 @@ module HomeTimelineDatabase
     standalone_primary_writer_available?
   end
 
+  def favourite_creation_writer_available?
+    pool = standalone_primary_pool
+    return false unless pool && Status.connection_pool.equal?(pool) && Account.connection_pool.equal?(pool)
+
+    # Stock auth and policy may already have leased the adapter. Only an
+    # enclosing transaction or a read-only lease precludes a separate writer.
+    connection = pool.active_connection
+    !connection&.transaction_open? && !connection&.preventing_writes?
+  end
+
+  def with_favourite_creation_writer
+    raise ActiveRecord::ReadOnlyError, 'favourite creation requires the direct writer' unless favourite_creation_writer_available?
+
+    with_write(FAVOURITE_CREATION, ApplicationRecord) do |db|
+      raise Qsql::Error, 'favourite creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
+
+      yield db
+    end
+  end
+
   def standalone_primary_writer_available?
-    return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
-    return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
+    pool = standalone_primary_pool
+    !pool.nil? && !pool.active_connection?
+  end
+
+  def standalone_primary_pool
+    return unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
+    return unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
 
     pool = ApplicationRecord.connection_pool
-    pool.db_config == @writer_config && !pool.active_connection?
+    pool if pool.db_config == @writer_config
   end
-  private_class_method :standalone_primary_writer_available?
+  private_class_method :standalone_primary_writer_available?, :standalone_primary_pool
 
   def with_bookmark_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'bookmark creation requires the direct writer' unless standalone_primary_writer_available?
