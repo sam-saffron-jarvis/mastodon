@@ -48,6 +48,25 @@ module NativeTimelineRelationshipQueries
   SQL
   FilterStatuses.group_by(:custom_filter_id)
 
+  # Membership only: Account's policy predicates test presence, not the
+  # follow preferences or mute expiry stored in the stock relation maps.
+  QuoteAuthorFlags = tuples <<~SQL
+    SELECT 'following'::text, target_account_id, NULL::text AS domain
+    FROM follows WHERE account_id = :viewer_id AND target_account_id = ANY(:author_ids::bigint[])
+    UNION ALL
+    SELECT 'blocked_by', account_id, NULL
+    FROM blocks WHERE target_account_id = :viewer_id AND account_id = ANY(:author_ids::bigint[])
+    UNION ALL
+    SELECT 'blocking', target_account_id, NULL
+    FROM blocks WHERE account_id = :viewer_id AND target_account_id = ANY(:author_ids::bigint[])
+    UNION ALL
+    SELECT 'muting', target_account_id, NULL
+    FROM mutes WHERE account_id = :viewer_id AND target_account_id = ANY(:author_ids::bigint[])
+    UNION ALL
+    SELECT 'domain_blocking_by_domain', NULL, domain
+    FROM account_domain_blocks WHERE account_id = :viewer_id AND domain = ANY(:domains::text[])
+  SQL
+
   QuoteVisibility = many <<~SQL
     WITH preloaded_authors AS (
       SELECT id, domain FROM accounts WHERE id = ANY(:author_ids)

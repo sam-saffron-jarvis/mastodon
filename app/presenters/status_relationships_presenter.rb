@@ -3,13 +3,15 @@
 class StatusRelationshipsPresenter
   PINNABLE_VISIBILITIES = %w(public unlisted private).freeze
   FLAG_KINDS = %w(reblog favourite bookmark mute pin).freeze
-  private_constant :FLAG_KINDS
+  QUOTE_AUTHOR_KINDS = %i(following blocked_by blocking muting domain_blocking_by_domain).freeze
+  private_constant :FLAG_KINDS, :QUOTE_AUTHOR_KINDS
 
   attr_reader :reblogs_map, :favourites_map, :mutes_map, :pins_map,
               :bookmarks_map, :filters_map, :attributes_map
 
   def initialize(statuses, current_account_id = nil, batch_flags: false, **options)
     @current_account_id = current_account_id
+    @batch_flags = batch_flags
 
     # Keeping a reference to @statuses is ok since `StatusRelationshipsPresenter`
     # basically never outlives the statuses collection it is passed
@@ -57,7 +59,28 @@ class StatusRelationshipsPresenter
     @authoring_accounts ||= @statuses.compact.flat_map { |s| [s.account, s.proper.account, s.proper.quote&.quoted_account] }.uniq.compact
   end
 
+  def preload_quote_author_relations!(viewer)
+    if @batch_flags && viewer.id == @current_account_id
+      # As in the original serializer, this happens on the rendering role,
+      # not on a replica used to choose the page.
+      @quote_author_relations ||= load_quote_author_relations(viewer.id, authoring_accounts.map(&:id), authoring_accounts.filter_map(&:domain).uniq)
+      viewer.use_preloaded_relations!(@quote_author_relations)
+    else
+      viewer.preload_relations!(authoring_accounts.map(&:id), authoring_accounts.map(&:domain).uniq)
+    end
+  end
+
   private
+
+  def load_quote_author_relations(viewer_id, author_ids, domains)
+    maps = QUOTE_AUTHOR_KINDS.index_with { {} }
+    HomeTimelineDatabase.with do |db|
+      NativeTimelineRelationshipQueries::QuoteAuthorFlags.call(db, viewer_id:, author_ids:, domains: domains.compact).each do |kind, id, domain|
+        maps.fetch(kind.to_sym)[id || domain] = true
+      end
+    end
+    maps
+  end
 
   def load_flags(status_ids, conversation_ids, pinnable_status_ids, viewer_id)
     maps = Array.new(5) { {} }

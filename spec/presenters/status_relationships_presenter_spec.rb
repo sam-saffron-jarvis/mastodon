@@ -173,5 +173,21 @@ RSpec.describe StatusRelationshipsPresenter do
       expect(described_class.new(statuses, viewer.id)).to have_attributes(expected)
       expect(described_class.new(statuses, viewer.id, batch_flags: true)).to have_attributes(expected)
     end
+
+    it 'loads quote author blocks and follows once without broadening the author set', :aggregate_failures do
+      author = other_status.account
+      outsider = Fabricate(:account)
+      Fabricate(:follow, account: viewer, target_account: author)
+      Fabricate(:follow, account: viewer, target_account: outsider)
+      Fabricate(:block, account: author, target_account: viewer)
+      presenter = described_class.new(statuses, viewer.id, batch_flags: true)
+
+      events = capture_notifications('sql.qsql') { 2.times { presenter.preload_quote_author_relations!(viewer) } }
+
+      expect(events.map { |event| event.payload[:label] }).to eq(['NativeTimelineRelationshipQueries::QuoteAuthorFlags'])
+      expect(viewer.following?(author)).to be true
+      expect(viewer.blocked_by?(author)).to be true
+      expect(viewer.following?(outsider)).to be false
+    end
   end
 end

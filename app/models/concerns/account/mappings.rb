@@ -88,6 +88,10 @@ module Account::Mappings
     @preloaded_relations = relations_map(...)
   end
 
+  def use_preloaded_relations!(relations)
+    @preloaded_relations = relations
+  end
+
   private
 
   def relations_map(account_ids, domains = nil, **options)

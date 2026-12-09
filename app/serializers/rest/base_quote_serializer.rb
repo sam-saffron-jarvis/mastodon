@@ -20,11 +20,7 @@ class REST::BaseQuoteSerializer < ActiveModel::Serializer
 
   def status_filter
     @status_filter ||= begin
-      if current_user && instance_options[:relationships]
-        account_ids = instance_options[:relationships].authoring_accounts.pluck(:id)
-        domains = instance_options[:relationships].authoring_accounts.pluck(:domain).uniq
-        current_user.account.preload_relations!(account_ids, domains)
-      end
+      instance_options[:relationships]&.preload_quote_author_relations!(current_user.account) if current_user
       StatusFilter.new(object.quoted_status, current_user&.account)
     end
   end
