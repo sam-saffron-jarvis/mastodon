@@ -5,6 +5,7 @@ module NativeApiAuth
   TOKEN_PATTERN = %r{\A[A-Za-z0-9._~+/-]+=*\z}
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
+  ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
 
   # User#role reads (and can create) the everyone role when role_id is nil;
   # the ordinary association preloader can't represent that special case.
@@ -93,6 +94,10 @@ module NativeApiAuth
 
   def context_request?(request)
     request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
+  end
+
+  def account_statuses_request?(request)
+    request.get? && ACCOUNT_STATUSES_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
 
   def discriminator(token)

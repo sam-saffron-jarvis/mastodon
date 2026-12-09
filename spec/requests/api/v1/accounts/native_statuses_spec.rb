@@ -21,6 +21,8 @@ RSpec.describe 'Native account statuses' do
     stock, stock_events = read_statuses(url, request_headers)
     native, native_events = read_statuses(url, request_headers.merge('X-Qsql-Native' => '1'))
 
+    fallback, = read_statuses("#{url}&unused=1", request_headers)
+    expect(fallback.first(2)).to eq(stock.first(2))
     expect(stock.first).to eq(200)
     expect(stock_events).to be_empty
     expect(native).to eq(stock)
@@ -110,6 +112,21 @@ RSpec.describe 'Native account statuses' do
     expect_parity('exclude_direct=true&%65xclude_direct=false', route: :fallback, reason: :ambiguous_params)
     expect_parity('exclude_direct[]=true', route: :fallback, reason: :unsupported_params)
     expect_parity('max_id=', route: :fallback, reason: :invalid_pagination)
+  end
+
+  it 'renders edited status, poll, media and quote payloads identically to the stock status scope' do
+    media = Fabricate(:media_attachment, account:)
+    status = Fabricate(:status, account:, edited_at: 1.hour.ago, media_attachments: [media], ordered_media_attachment_ids: [media.id])
+    Fabricate(:quote, status:, state: :accepted)
+    reply = Fabricate(:status, account:, thread: status)
+    poll = Fabricate(:poll, account:, status: reply)
+    reply.update!(poll:)
+
+    typed, = read_statuses(path, headers)
+    fallback, = read_statuses("#{path}?unused=1", headers)
+
+    expect(typed).to eq(fallback)
+    expect(JSON.parse(typed[1]).pluck('id')).to include(status.id.to_s)
   end
 
   it 'preserves the account not-found response' do

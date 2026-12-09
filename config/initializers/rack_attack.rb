@@ -8,7 +8,8 @@ class Rack::Attack
       return @authenticated_token if defined?(@authenticated_token)
 
       request = Doorkeeper::Grape::AuthorizationDecorator.new(self)
-      if (NativeApiAuth.home_request?(self) || NativeApiAuth.context_request?(self)) && NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
+      if (NativeApiAuth.home_request?(self) || NativeApiAuth.context_request?(self) || NativeApiAuth.account_statuses_request?(self)) &&
+         NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         return @authenticated_token = nil if credential.nil?
         return @authenticated_token = NativeApiAuth.discriminator(credential) if NativeApiAuth.supported_token?(credential)

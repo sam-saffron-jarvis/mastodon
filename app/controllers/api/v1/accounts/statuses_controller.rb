@@ -17,14 +17,25 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
       return render json: @native_account_statuses.json
     end
 
-    @statuses = load_statuses
-    render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
+    @statuses = @status_page_rows ? load_typed_statuses : load_statuses
+    HomeStatusPage.preload_render_quote_accounts(@statuses)
+    render json: @statuses, each_serializer: REST::StatusSerializer,
+           relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true),
+           home_status_page: true, everyone_role_loader: -> { @account_status_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
   private
 
   def set_account
     return if request.headers['X-Qsql-Native'] == '1' && load_native_account_statuses
+
+    if native_account_statuses_fallback_reason(allow_replica: true).nil?
+      page = NativeAccountStatuses.new(params[:account_id].to_i, current_account, limit: limit_param(DEFAULT_STATUSES_LIMIT), params: params)
+      @status_page_rows = HomeTimelineDatabase.with { |db| page.select_rows(db) }
+      raise ActiveRecord::RecordNotFound unless @status_page_rows
+
+      return
+    end
 
     super
   end
@@ -54,8 +65,8 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
     end
   end
 
-  def native_account_statuses_fallback_reason
-    return :read_replica if replica_enabled?
+  def native_account_statuses_fallback_reason(allow_replica: false)
+    return :read_replica if !allow_replica && replica_enabled?
     return :unsupported_params unless request.get? && request.request_parameters.empty?
     return :unsupported_params unless (params.keys - %w(controller action account_id) - NATIVE_QUERY_KEYS).empty?
 
@@ -75,14 +86,19 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
     value.nil? || (value.is_a?(String) && value.match?(/\A-?\d{1,19}\z/) && value.to_i.between?(-(2**63), (2**63) - 1))
   end
 
+  def load_typed_statuses
+    statuses = @status_page_rows.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+    HomeStatusPage.preload_quote_targets(HomeStatusPage.preload(statuses))
+  end
+
   def load_statuses
-    @account.unavailable? ? [] : preloaded_account_statuses
+    return [] if @account.unavailable?
+
+    HomeStatusPage.preload_quote_targets(HomeStatusPage.preload(preloaded_account_statuses))
   end
 
   def preloaded_account_statuses
-    preload_collection_paginated_by_id(
-      AccountStatusesFilter.new(@account, current_account, params).results,
-      Status,
+    AccountStatusesFilter.new(@account, current_account, params).results.to_a_paginated_by_id(
       limit_param(DEFAULT_STATUSES_LIMIT),
       params_slice(:max_id, :since_id, :min_id)
     )

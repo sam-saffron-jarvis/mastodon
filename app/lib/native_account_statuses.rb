@@ -15,16 +15,13 @@ class NativeAccountStatuses
 
   def load
     Qsql.with do |db|
-      access = Queries::AccountAccess.call(db, account_id: @account_id, viewer_id: @viewer_id, viewer_domain: @viewer_domain)
-      next :missing unless access
+      ids = select_page(db, Queries::Page)
+      next :missing unless ids
 
       @statuses = []
-      next :loaded if access.unavailable || (another_account? && access.blocked)
-
-      ids = page_ids(db, access)
       next :loaded if ids.empty?
 
-      rows = NativeTimelineQueries::Related.call(db, ids: ids).index_by(&:id)
+      rows = NativeTimelineQueries::Related.call(db, ids:).index_by(&:id)
       next :unsupported unless rows.size == ids.size
 
       @page = NativeTimeline::StatusPage.new(@viewer_id)
@@ -35,17 +32,30 @@ class NativeAccountStatuses
     end
   end
 
+  # A missing account is distinct from an existing account with an empty page.
+  def select_rows(db)
+    select_page(db, Queries::PageRows)
+  end
+
   def json
     ActiveSupport::JSON.encode(statuses.map { |status| @page.render(status) }, escape: false)
   end
 
   private
 
+  def select_page(db, query)
+    access = Queries::AccountAccess.call(db, account_id: @account_id, viewer_id: @viewer_id, viewer_domain: @viewer_domain)
+    return unless access
+    return [] if access.unavailable || (another_account? && access.blocked)
+
+    page_rows(db, access, query)
+  end
+
   def another_account?
     @viewer_id && @viewer_id != @account_id
   end
 
-  def page_ids(db, access)
+  def page_rows(db, access, query)
     upward = @params[:min_id].present?
     visibilities, mention_visibilities = visible_levels(access)
     only_media = truthy?(:only_media)
@@ -70,8 +80,8 @@ class NativeAccountStatuses
       binds[:excluded_accounts] = Rails.cache.fetch("exclude_account_ids_for:#{@viewer_id}") { Queries::ExcludedAccounts.call(db, viewer_id: @viewer_id) }
       binds[:excluded_domains] = Rails.cache.fetch("exclude_domains_for:#{@viewer_id}") { Queries::ExcludedDomains.call(db, viewer_id: @viewer_id) }
     end
-    ids = Queries::Page.variant(*parts).call(db, **binds)
-    upward ? ids.reverse : ids
+    rows = query.variant(*parts).call(db, **binds)
+    upward ? rows.reverse : rows
   end
 
   def page_order(upward, status_filter)

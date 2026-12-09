@@ -131,6 +131,17 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token).first).to eq(401)
   end
 
+  it 'rechecks an account timeline credential after Rack classifies it' do
+    path = "/api/v1/accounts/#{user.account.id}/statuses"
+    expect(request_with_auth(path, token).first).to eq(200)
+
+    allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
+      lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
+    end
+
+    expect(request_with_auth(path, token).first).to eq(401)
+  end
+
   it 'uses stock context authentication when a read replica is configured', :aggregate_failures do
     status = Fabricate(:status, account: user.account)
     path = "/api/v1/statuses/#{status.id}/context"

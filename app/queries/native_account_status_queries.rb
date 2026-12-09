@@ -21,8 +21,8 @@ module NativeAccountStatusQueries
 
   fragment :pin_join, 'JOIN status_pins p ON p.status_id = s.id AND p.account_id = :account_id'
 
-  Page = column <<~SQL
-    SELECT s.id FROM statuses s
+  fragment :account_page, <<~SQL
+    FROM statuses s
     /*pin_join*/
     WHERE s.account_id = :account_id AND s.deleted_at IS NULL
       AND (s.visibility = ANY(:visibilities::integer[]) OR
@@ -44,14 +44,7 @@ module NativeAccountStatusQueries
     ORDER BY /*pin_order*/ s.id /*direction*/
     LIMIT :limit
   SQL
-  Page.optional(:pinned, pin_join: '{pin_join}', pin_order: 'p.created_at DESC,', direction: 'DESC')
-  Page.optional(:pinned_up, pin_join: '{pin_join}', direction: 'ASC')
-  Page.optional(:pinned_filtered, pin_join: '{pin_join}', direction: 'DESC')
-  Page.optional(:up, direction: 'ASC')
-  Page.optional(:down, direction: 'DESC')
-  Page.optional(:before, 'AND s.id < :before_id')
-  Page.optional(:after, 'AND s.id > :after_id')
-  Page.optional(:boosts, <<~SQL)
+  fragment :boost_visibility, <<~SQL
     AND (s.reblog_of_id IS NULL OR EXISTS (
       SELECT 1 FROM statuses r LEFT JOIN accounts a ON a.id = r.account_id
       WHERE r.id = s.reblog_of_id AND r.deleted_at IS NULL
@@ -63,4 +56,18 @@ module NativeAccountStatusQueries
       )
     ))
   SQL
+
+  Page = column('SELECT s.id {account_page}')
+  PageRows = many('SELECT s.* {account_page}')
+
+  [Page, PageRows].each do |query|
+    query.optional(:pinned, pin_join: '{pin_join}', pin_order: 'p.created_at DESC,', direction: 'DESC')
+    query.optional(:pinned_up, pin_join: '{pin_join}', direction: 'ASC')
+    query.optional(:pinned_filtered, pin_join: '{pin_join}', direction: 'DESC')
+    query.optional(:up, direction: 'ASC')
+    query.optional(:down, direction: 'DESC')
+    query.optional(:before, 'AND s.id < :before_id')
+    query.optional(:after, 'AND s.id > :after_id')
+    query.optional(:boosts, '{boost_visibility}')
+  end
 end
