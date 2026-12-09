@@ -38,8 +38,19 @@ class PollExpirationNotifyWorker
   end
 
   def notify_remote_voters_and_owner!
-    ActivityPub::DistributePollUpdateWorker.perform_async(@poll.status.id)
+    ActivityPub::DistributePollUpdateWorker.perform_async(expiration_owner_id)
     LocalNotificationWorker.perform_async(@poll.account_id, @poll.id, 'Poll', 'poll')
+  end
+
+  def expiration_owner_id
+    # Only for the fresh Poll from #perform, before its status association is read.
+    # Use the association's kept scope without loading a Status for one ID.
+    query = @poll.association(:status).scope.reselect(:id)
+    id = Status.with_connection { |connection| connection.select_value(query.arel, 'Poll expiration owner') }
+    return Status.type_for_attribute('id').deserialize(id) unless id.nil?
+
+    # Preserve the required owner's `status.id` failure before enqueue.
+    raise NoMethodError.new("undefined method 'id' for nil", :id, [], receiver: nil)
   end
 
   def notify_local_voters!
