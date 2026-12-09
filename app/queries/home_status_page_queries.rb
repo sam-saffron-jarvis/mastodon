@@ -56,6 +56,14 @@ module HomeStatusPageQueries
     WHERE a.id = ANY(:ids::bigint[])
   SQL
 
+  QuoteFilterPayloads = many(<<~SQL).index_by(:id)
+    SELECT status.id,
+           row_to_json(polls) AS poll,
+           (SELECT json_agg(media) FROM media_attachments media WHERE media.status_id = status.id) AS attachments
+    FROM unnest(:ids::bigint[], :poll_ids::bigint[]) AS status(id, poll_id)
+    LEFT JOIN polls ON polls.id = status.poll_id
+  SQL
+
   Payloads = many(<<~SQL).index_by(:status_id)
     SELECT page.status_id,
            GREATEST(stats.replies_count, 0) AS replies_count,

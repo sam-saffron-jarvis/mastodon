@@ -160,6 +160,18 @@ RSpec.describe HomeStatusPage do
       expect(queries.map { |event| event.payload[:label] }).to eq(['HomeStatusPageQueries::Related'])
       expect(statuses.map { |status| status.quote.quoted_status }).to eq([kept, nil])
     end
+
+    it 'loads only missing quoted filter inputs and uses the stock attachment order', :aggregate_failures do
+      media = Fabricate(:media_attachment, status: original, description: 'caption')
+      original.update_column(:ordered_media_attachment_ids, [media.id])
+      status = Status.find(original.id)
+      described_class.preload_filter_inputs([status])
+
+      expect(status.association(:preloadable_poll)).to be_loaded
+      expect(status.association(:media_attachments)).to be_loaded
+      expect(status.ordered_media_attachments).to eq([media])
+      expect(status.searchable_text).to include('caption')
+    end
   end
 
   def expect_load(expected_query)

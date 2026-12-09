@@ -41,6 +41,24 @@ module HomeStatusPage
     statuses
   end
 
+  # The reader only needs these fields if keyword filters read searchable
+  # text. Other quote payloads remain owned by the rendering connection.
+  def self.preload_filter_inputs(statuses)
+    targets = statuses.reject { |status| status.reblog? || (status.association(:media_attachments).loaded? && status.association(:preloadable_poll).loaded?) }
+    return if targets.empty?
+
+    rows = HomeTimelineDatabase.with do |db|
+      HomeStatusPageQueries::QuoteFilterPayloads.call(db, ids: targets.map(&:id), poll_ids: targets.map(&:poll_id))
+    end
+    targets.each do |status|
+      row = rows.fetch(status.id)
+      poll = status.association(:preloadable_poll)
+      poll.target = row.poll && Poll.instantiate(row.poll) unless poll.loaded?
+      media = status.association(:media_attachments)
+      media.target = row.attachments ? row.attachments.map { |data| MediaAttachment.instantiate(data) } : [] unless media.loaded?
+    end
+  end
+
   def self.preload_quote_targets(statuses)
     quotes = statuses.filter_map { |status| status.proper&.quote }
     ids = quotes.filter_map(&:quoted_status_id).uniq

@@ -97,6 +97,7 @@ class StatusRelationshipsPresenter
 
   def build_filters_map(statuses, current_account_id)
     active_filters = FilterCache.for_account(current_account_id)
+    HomeStatusPage.preload_filter_inputs(statuses) if @batch_flags && active_filters.any? { |_, rules| rules[:keywords] }
 
     @filters_map = statuses.each_with_object({}) do |status, h|
       filter_matches = FilterCache.apply(active_filters, status)
