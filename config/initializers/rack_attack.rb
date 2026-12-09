@@ -60,7 +60,8 @@ class Rack::Attack
     end
 
     def api_request?
-      path.start_with?('/api')
+      # Rack's path joins SCRIPT_NAME and PATH_INFO even for a root mount.
+      (script_name.empty? ? path_info : path).start_with?('/api')
     end
 
     def path_matches?(other_path)

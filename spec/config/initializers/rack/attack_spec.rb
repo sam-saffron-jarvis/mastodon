@@ -71,6 +71,14 @@ RSpec.describe Rack::Attack, type: :request do
   let(:remote_ip) { '1.2.3.5' }
   let(:discriminator) { remote_ip }
 
+  it 'classifies API requests by the full Rack path at root and under a mount', :aggregate_failures do
+    bookmark_path = '/api/v1/statuses/42/bookmark'
+    expect(described_class::Request.new('SCRIPT_NAME' => '', 'PATH_INFO' => bookmark_path)).to be_api_request
+    expect(described_class::Request.new('SCRIPT_NAME' => '', 'PATH_INFO' => '/auth')).not_to be_api_request
+    expect(described_class::Request.new('SCRIPT_NAME' => '/mastodon', 'PATH_INFO' => bookmark_path)).not_to be_api_request
+    expect(described_class::Request.new('SCRIPT_NAME' => '/api', 'PATH_INFO' => '/v1/statuses/42/bookmark')).to be_api_request
+  end
+
   describe 'throttle excessive confirmation e-mail requests by e-mail address' do
     let(:throttle) { 'throttle_email_confirmations/email' }
     let(:limit) { 5 }
