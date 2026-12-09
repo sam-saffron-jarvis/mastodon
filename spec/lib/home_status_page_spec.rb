@@ -119,6 +119,20 @@ RSpec.describe HomeStatusPage do
       expect(status.quote).to eq(quote)
       expect(status.quote.status).to equal(status)
     end
+
+    it 'retains the preview card source URL, author, and status tags', :aggregate_failures do
+      tag = Fabricate(:tag, name: 'example')
+      author = Fabricate(:account)
+      card = Fabricate(:preview_card, author_account: author)
+      original.tags << tag
+      PreviewCardsStatus.create!(status: original, preview_card: card, url: 'https://example.test/original')
+
+      status = described_class.preload([Status.find(original.id)]).sole
+
+      expect(status.tags).to eq([tag])
+      expect(status.preview_card).to eq(card)
+      expect(status.preview_card).to have_attributes(author_account: author, original_url: 'https://example.test/original')
+    end
   end
 
   def expect_load(expected_query)

@@ -68,7 +68,10 @@ module HomeStatusPageQueries
            CASE WHEN apps.id IS NOT NULL THEN json_build_object('id', apps.id, 'name', apps.name, 'website', apps.website) END AS application,
            (SELECT json_agg(media) FROM media_attachments media WHERE media.status_id = page.status_id) AS attachments,
            (SELECT json_agg(mentions) FROM mentions WHERE mentions.status_id = page.status_id AND NOT mentions.silent) AS mentions,
-           row_to_json(quotes) AS quote
+           (SELECT json_agg(tags) FROM statuses_tags edge JOIN tags ON tags.id = edge.tag_id WHERE edge.status_id = page.status_id) AS tags,
+           row_to_json(quotes) AS quote,
+           row_to_json(card_link) AS card_link,
+           row_to_json(card) AS card
     FROM unnest(:ids::bigint[], :poll_ids::bigint[], :conversation_ids::bigint[], :application_ids::bigint[])
          AS page(status_id, poll_id, conversation_id, application_id)
     LEFT JOIN status_stats stats ON stats.status_id = page.status_id
@@ -76,5 +79,9 @@ module HomeStatusPageQueries
     LEFT JOIN conversations ON conversations.id = page.conversation_id
     LEFT JOIN oauth_applications apps ON apps.id = page.application_id
     LEFT JOIN quotes ON quotes.status_id = page.status_id
+    LEFT JOIN LATERAL (
+      SELECT * FROM preview_cards_statuses WHERE status_id = page.status_id LIMIT 1
+    ) card_link ON TRUE
+    LEFT JOIN preview_cards card ON card.id = card_link.preview_card_id
   SQL
 end
