@@ -36,12 +36,26 @@ RSpec.describe Setting do
 
       context 'when the setting has been saved to database' do
         it 'returns the value from database' do
-          notifications = capture_notifications('sql.active_record') do
+          notifications = capture_notifications('sql.qsql') do
             expect(described_class[key]).to eq 42
           end
 
-          expect(notifications.size).to eq(1)
-          expect(notifications.first.payload[:name]).to eq('Setting Load')
+          expect(notifications.map { |event| event.payload[:label] }).to eq(['SettingQueries::ByKey'])
+        end
+
+        it 'distinguishes a stored nil from a missing row' do
+          described_class[key] = nil
+          Rails.cache.delete(cache_key)
+
+          expect(described_class[key]).to be_nil
+        end
+
+        it 'preserves permitted YAML values' do
+          value = { setting: :enabled }.with_indifferent_access
+          described_class[key] = value
+          Rails.cache.delete(cache_key)
+
+          expect(described_class[key]).to eql(value)
         end
       end
 
@@ -60,7 +74,7 @@ RSpec.describe Setting do
       end
 
       it 'does not query the database' do
-        notifications = capture_notifications('sql.active_record') do
+        notifications = capture_notifications('sql.qsql') do
           described_class[key]
         end
 

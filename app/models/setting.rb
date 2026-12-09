@@ -74,9 +74,19 @@ class Setting < ApplicationRecord
 
     def [](key)
       Rails.cache.fetch(cache_key(key)) do
-        db_val = find_by(var: key)
-        db_val ? db_val.value : default_settings[key]
+        if key.is_a?(String)
+          row = Qsql.source.with(connection_owner: self) { |db| SettingQueries::ByKey.call(db, key:) }
+          row ? decode_value(row.value) : default_settings[key]
+        else
+          # Non-string callers retain Active Record's predicate coercion.
+          db_val = find_by(var: key)
+          db_val ? db_val.value : default_settings[key]
+        end
       end
+    end
+
+    def decode_value(value)
+      YAML.safe_load(value, permitted_classes: [ActiveSupport::HashWithIndifferentAccess, Symbol]) if value.present?
     end
 
     # set a setting value by [] notation
@@ -97,7 +107,7 @@ class Setting < ApplicationRecord
 
   # get the value field, YAML decoded
   def value
-    YAML.safe_load(self[:value], permitted_classes: [ActiveSupport::HashWithIndifferentAccess, Symbol]) if self[:value].present?
+    self.class.decode_value(self[:value])
   end
 
   # set the value field, YAML encoded
