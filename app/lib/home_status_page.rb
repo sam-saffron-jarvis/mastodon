@@ -111,7 +111,6 @@ module HomeStatusPage
 
     HomeTimelineDatabase.with { |db| fetch_related(db, ids) }
   end
-  private_class_method :load_related
 
   def self.fetch_related(db, ids)
     HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
@@ -121,7 +120,6 @@ module HomeStatusPage
   def self.load_authors(db, ids)
     HomeStatusPageQueries::Authors.call(db, ids:).transform_values! { |row| build_author(row) }
   end
-  private_class_method :load_authors
 
   def self.build_author(row)
     account = Account.instantiate(row.attributes)

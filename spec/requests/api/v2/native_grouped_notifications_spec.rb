@@ -31,6 +31,14 @@ RSpec.describe 'Native grouped notifications' do
     JSON.parse(stock[1])
   end
 
+  it 'reads grouped metadata directly while retaining the standard serializer' do
+    events = capture_notifications('sql.qsql') { read_notifications({ grouped_types: %w(favourite) }) }
+
+    expect(events.map { |event| event.payload[:label] }).to include('NativeNotificationQueries::GroupDetails[inclusive]')
+    group = response.parsed_body[:notification_groups].find { |entry| entry[:type] == 'favourite' }
+    expect(group[:notifications_count]).to eq(5)
+  end
+
   it 'runs the SPA grouping and exclusions with full and partial accounts' do
     full = expect_parity(captured_spa_params)
     partial = expect_parity(spa_params.merge(expand_accounts: 'partial_avatars'))
@@ -62,6 +70,15 @@ RSpec.describe 'Native grouped notifications' do
     expect(expect_parity(params.merge(max_id: rows[:legacy_follow].id)).fetch('notification_groups').pluck('group_key')).to eq(%w(favourite-candidate follow-candidate))
     ascending = params.merge(min_id: rows[:first_favourite].id, max_id: rows[:legacy_follow].id, since_id: rows[:report].id)
     expect(expect_parity(ascending).fetch('notification_groups').pluck('group_key')).to eq(%w(favourite-candidate follow-candidate))
+  end
+
+  it 'uses direct page selection for ordinary requests and returns forward pages newest first' do
+    events = capture_notifications('sql.qsql') do
+      read_notifications({ min_id: rows[:first_favourite].id, limit: 2, types: %w(follow), grouped_types: %w(unknown) })
+    end
+
+    expect(events.map { |event| event.payload[:label] }).to include('NativeNotificationQueries::Page[after,ascending,filter_types,group_types,unfiltered]')
+    expect(response.parsed_body[:notification_groups].pluck(:page_max_id)).to eq(rows.values_at(:second_follow, :first_follow).map { |row| row.id.to_s })
   end
 
   it 'uses the type allowlist only when narrowing the stock set and the decoded type only when building groups' do

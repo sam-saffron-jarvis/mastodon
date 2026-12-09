@@ -8,7 +8,8 @@ module NativeNotificationQueries
   # Filtering and optional grouping use the stored type, before decoding legacy rows.
   Page = many(<<~SQL)
     WITH RECURSIVE eligible AS NOT MATERIALIZED (
-      SELECT n.id, n.created_at, n.from_account_id, n.activity_id, n.activity_type, n.type, n.group_key,
+      SELECT n.id, n.account_id, n.created_at, n.updated_at, n.filtered, n.from_account_id,
+             n.activity_id, n.activity_type, n.type, n.group_key,
              COALESCE(/*group_type_start*/ n.group_key /*group_type_end*/, 'ungrouped-' || n.id) AS page_group_key
       FROM notifications n
       JOIN accounts a ON a.id = n.from_account_id
@@ -26,7 +27,7 @@ module NativeNotificationQueries
       ) next_notification
       WHERE cardinality(p.visited) < :limit::integer
     ), typed AS (
-      SELECT id, created_at, from_account_id, activity_id, group_key,
+      SELECT id, account_id, created_at, updated_at, filtered, from_account_id, activity_id, activity_type, group_key, type AS raw_type,
              COALESCE(type, CASE activity_type
                WHEN 'Mention' THEN 'mention'
                WHEN 'Status' THEN 'reblog'
@@ -79,11 +80,11 @@ module NativeNotificationQueries
             WHERE n.account_id = :viewer_id AND n.group_key = groups.group_key AND n.id >= :lower_id
             ORDER BY n.id ASC LIMIT 1) AS min_id
     FROM unnest(:group_keys::text[]) AS groups(group_key)
-    CROSS JOIN LATERAL (
+    LEFT JOIN LATERAL (
       SELECT n.id, n.created_at FROM notifications n
       WHERE n.account_id = :viewer_id AND n.group_key = groups.group_key /*upper*/
       ORDER BY n.id DESC LIMIT 1
-    ) latest
+    ) latest ON TRUE
   SQL
   GroupDetails.optional(:inclusive, upper: 'AND n.id <= :upper_id')
   GroupDetails.optional(:exclusive, upper: 'AND n.id < :upper_id')

@@ -6,7 +6,7 @@ class NotificationGroup < ActiveModelSerializers::Model
   # Try to keep this consistent with `app/javascript/mastodon/models/notification_group.ts`
   SAMPLE_ACCOUNTS_SIZE = 8
 
-  def self.from_notifications(notifications, pagination_range: nil, grouped_types: nil)
+  def self.from_notifications(notifications, pagination_range: nil, grouped_types: nil, direct: false)
     return [] if notifications.empty?
 
     grouped_types = grouped_types.presence&.map(&:to_sym) || Notification::GROUPABLE_NOTIFICATION_TYPES
@@ -14,8 +14,16 @@ class NotificationGroup < ActiveModelSerializers::Model
     grouped_notifications = notifications.filter { |notification| notification.group_key.present? && grouped_types.include?(notification.type) }
     group_keys = grouped_notifications.pluck(:group_key)
 
-    groups_data = load_groups_data(notifications.first.account_id, group_keys, pagination_range: pagination_range)
-    accounts_map = Account.where(id: groups_data.values.pluck(1).flatten).index_by(&:id)
+    data_loader = direct ? :load_direct_groups_data : :load_groups_data
+    groups_data = send(data_loader, notifications.first.account_id, group_keys, pagination_range: pagination_range)
+    account_ids = groups_data.values.flat_map { |data| data[1] }.uniq
+    accounts_map = if account_ids.empty?
+                     {}
+                   elsif direct
+                     HomeTimelineDatabase.with { |db| HomeStatusPage.load_authors(db, account_ids) }
+                   else
+                     Account.where(id: account_ids).index_by(&:id)
+                   end
 
     notifications.map do |notification|
       if notification.group_key.present? && grouped_types.include?(notification.type)
@@ -57,6 +65,26 @@ class NotificationGroup < ActiveModelSerializers::Model
 
   class << self
     private
+
+    # Stock summaries explicitly use ActiveRecord::Base, unlike the page's models.
+    def load_direct_groups_data(account_id, group_keys, pagination_range:)
+      return {} if group_keys.empty?
+
+      query = NativeNotificationQueries::GroupDetails
+      binds = { viewer_id: account_id, group_keys: group_keys.uniq, lower_id: pagination_range&.begin || 0, sample_size: SAMPLE_ACCOUNTS_SIZE }
+      if pagination_range&.end
+        query = query.variant(pagination_range.exclude_end? ? :exclusive : :inclusive)
+        binds[:upper_id] = pagination_range.end
+      end
+
+      HomeTimelineDatabase.with(connection_owner: ActiveRecord::Base) do |db|
+        query.call(db, **binds).transform_values do |row|
+          result = [row.latest_id, row.sample_account_ids, row.notifications_count]
+          result.concat([row.min_id, row.latest_at]) if pagination_range
+          result
+        end
+      end
+    end
 
     def load_groups_data(account_id, group_keys, pagination_range: nil)
       return {} if group_keys.empty?

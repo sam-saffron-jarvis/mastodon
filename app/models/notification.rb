@@ -190,6 +190,8 @@ class Notification < ApplicationRecord
   end
 
   def target_status
+    return @page_target_status if defined?(@page_target_status)
+
     case type
     when :status, :update, :quoted_update
       status
@@ -204,6 +206,10 @@ class Notification < ApplicationRecord
     when :poll
       poll&.status
     end
+  end
+
+  def preload_page_target_status(status)
+    @page_target_status = status
   end
 
   def target_collection

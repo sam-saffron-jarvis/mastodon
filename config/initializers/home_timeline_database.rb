@@ -12,7 +12,7 @@ Rails.application.config.after_initialize do |app|
 
   ApplicationRecord.connection_pool.with_connection(prevent_permanent_checkout: true) do
     [Account, AccountStat, Collection, Conversation, Doorkeeper::AccessToken, Doorkeeper::Application,
-     MediaAttachment, Mention, Poll, PreviewCard, PreviewCardsStatus, Quote,
+     MediaAttachment, Mention, Notification, Poll, PreviewCard, PreviewCardsStatus, Quote,
      Status, StatusStat, Tag, TaggedObject, User, UserRole, WebauthnCredential].each do |model|
       model.load_schema
       model.primary_key

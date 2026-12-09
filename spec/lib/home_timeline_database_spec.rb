@@ -37,6 +37,14 @@ RSpec.describe HomeTimelineDatabase do
     expect(readers.uniq.size).to eq(2)
   end
 
+  it 'keeps the primary connection for an explicit Active Record base read inside the page reader' do
+    allow(ApplicationRecord).to receive(:current_role).and_return(:reading)
+    reader = described_class.with { |db| db.pg.backend_pid }
+    primary = described_class.with(connection_owner: ActiveRecord::Base) { |db| db.pg.backend_pid }
+
+    expect(primary).not_to eq(reader)
+  end
+
   describe '.insert_everyone', use_transactional_tests: false do
     let(:attributes) { { id: -901, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.current } }
 

@@ -21,12 +21,15 @@ class Api::V2::NotificationsController < Api::BaseController
     with_read_replica do
       @notifications = load_notifications
       @grouped_notifications = load_grouped_notifications
-      @relationships = StatusRelationshipsPresenter.new(target_statuses_from_notifications, current_user&.account_id)
+      @relationships = StatusRelationshipsPresenter.new(target_statuses_from_notifications, current_user&.account_id, batch_flags: @notification_page_direct)
       @presenter = GroupedNotificationsPresenter.new(@grouped_notifications, expand_accounts: expand_accounts_param)
 
-      # Preload associations to avoid N+1s
-      ActiveRecord::Associations::Preloader.new(records: @presenter.accounts, associations: [:account_stat, { user: :role }]).call
+      unless @notification_page_direct
+        ActiveRecord::Associations::Preloader.new(records: @presenter.accounts, associations: [:account_stat, { user: :role }]).call
+      end
     end
+
+    HomeStatusPage.preload_render_quote_accounts(target_statuses_from_notifications) if @notification_page_direct
 
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#index rendering') do |span|
       statuses = @grouped_notifications.filter_map { |group| group.target_status&.id }
@@ -40,7 +43,7 @@ class Api::V2::NotificationsController < Api::BaseController
         'app.notification_grouping.expand_accounts_param' => expand_accounts_param
       )
 
-      render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships, expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types]
+      render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships, expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types], home_status_page: @notification_page_direct
     end
   end
 
@@ -129,15 +132,28 @@ class Api::V2::NotificationsController < Api::BaseController
 
   def load_notifications
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#load_notifications') do
-      notifications = browserable_account_notifications.includes(from_account: [:account_stat, :user]).to_a_grouped_paginated_by_id(
-        limit_param(DEFAULT_NOTIFICATIONS_LIMIT),
-        params.slice(:max_id, :since_id, :min_id, :grouped_types).permit(:max_id, :since_id, :min_id, grouped_types: [])
-      )
+      notifications = load_notification_page
 
-      Notification.preload_cache_collection_target_statuses(notifications) do |target_statuses|
-        preload_collection(target_statuses, Status)
+      unless @notification_page_direct
+        Notification.preload_cache_collection_target_statuses(notifications) do |target_statuses|
+          preload_collection(target_statuses, Status)
+        end
       end
+      notifications
     end
+  end
+
+  def load_notification_page
+    limit = limit_param(DEFAULT_NOTIFICATIONS_LIMIT)
+    cursors = params.slice(:max_id, :since_id, :min_id, :grouped_types).permit(:max_id, :since_id, :min_id, grouped_types: [])
+    filters = browserable_params
+    page = GroupedNotificationPage.new(current_account.id, limit:, filters:, cursors:, include_filtered: truthy_param?(:include_filtered))
+    if page.supported?
+      @notification_page_direct = true
+      return page.load
+    end
+
+    browserable_account_notifications.includes(from_account: [:account_stat, :user]).to_a_grouped_paginated_by_id(limit, cursors)
   end
 
   def load_grouped_notifications
@@ -157,7 +173,7 @@ class Api::V2::NotificationsController < Api::BaseController
         end
       end
 
-      NotificationGroup.from_notifications(@notifications, pagination_range: pagination_range, grouped_types: params[:grouped_types])
+      NotificationGroup.from_notifications(@notifications, pagination_range: pagination_range, grouped_types: params[:grouped_types], direct: true)
     end
   end
 
