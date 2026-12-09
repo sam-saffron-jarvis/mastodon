@@ -148,4 +148,30 @@ RSpec.describe StatusRelationshipsPresenter do
       end
     end
   end
+
+  describe 'batched timeline flags' do
+    let(:viewer) { Fabricate(:account) }
+    let(:own_status) { Fabricate(:status, account: viewer) }
+    let(:other_status) { Fabricate(:status) }
+    let(:statuses) { [own_status, other_status] }
+
+    it 'keeps the same reblog, favourite, bookmark, mute, and pin maps', :aggregate_failures do
+      boost = Fabricate(:status, account: viewer, reblog: other_status)
+      boost.discard!
+      Fabricate(:favourite, account: viewer, status: other_status)
+      Fabricate(:bookmark, account: viewer, status: other_status)
+      viewer.mute_conversation!(other_status.conversation)
+      Fabricate(:status_pin, account: viewer, status: own_status)
+      expected = {
+        reblogs_map: { other_status.id => true },
+        favourites_map: { other_status.id => true },
+        bookmarks_map: { other_status.id => true },
+        mutes_map: { other_status.conversation_id => true },
+        pins_map: { own_status.id => true },
+      }
+
+      expect(described_class.new(statuses, viewer.id)).to have_attributes(expected)
+      expect(described_class.new(statuses, viewer.id, batch_flags: true)).to have_attributes(expected)
+    end
+  end
 end

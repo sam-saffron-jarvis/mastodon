@@ -24,7 +24,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
         ar_fixed = ArFixedHomeTimeline.new(@statuses, current_account)
         ar_fixed.preload_quotes
       end
-      @relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
+      @relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
     end
 
     ar_fixed&.preload_serialization
