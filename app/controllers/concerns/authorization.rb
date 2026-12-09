@@ -9,7 +9,7 @@ module Authorization
     current_account
   end
 
-  def authorize(*)
+  def authorize(...)
     super
   rescue Pundit::NotAuthorizedError
     raise Mastodon::NotPermittedError

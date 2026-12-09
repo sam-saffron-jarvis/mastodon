@@ -6,6 +6,11 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
   skip_before_action :set_status, only: [:destroy]
 
   def create
+    if @native_bookmark && native_bookmark_creation? && @native_bookmark.supported_render?
+      BookmarkRepository.create_or_find!(account: current_account, status: @status, standalone: true)
+      return render json: @status, serializer: REST::StatusSerializer, **@native_bookmark.response_options
+    end
+
     BookmarkRepository.create_or_find!(account: current_account, status: @status)
     # Both the boost and its nested original ask for the same relationship.
     # Memoize only while rendering, after the write and any callbacks finished.
@@ -27,5 +32,61 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
     render json: @status, serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new([@status], current_account.id, bookmarks_map: { @status.id => false })
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found
+  end
+
+  private
+
+  def doorkeeper_token
+    return @doorkeeper_token if @bookmark_request_snapshot
+    return super if defined?(@bookmark_request_snapshot) || action_name != 'create'
+
+    @bookmark_request_snapshot = false
+    return super unless NativeApiAuth.bookmark_creation_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request)
+    return super unless snapshot
+
+    # A verified cache hit can also mean a missing bearer. Preserve its nil
+    # through later callbacks; do not treat it as a reason to read again.
+    @bookmark_request_snapshot = true
+    @doorkeeper_token = snapshot.lookup(status_create: false).token
+  end
+
+  def find_bearer_owner(token)
+    return super unless @bookmark_request_snapshot
+
+    owner = NativeApiAuth.bookmark_owner(token)
+    return super unless owner
+
+    @native_bookmark_auth = true
+    owner
+  end
+
+  def native_bookmark_creation?
+    @native_bookmark_auth && NativeApiAuth.bookmark_creation_request?(request) &&
+      HomeTimelineDatabase.status_creation_reader_available?(ApplicationRecord)
+  end
+
+  def set_status
+    return super unless native_bookmark_creation?
+
+    candidate = NativeBookmarkCreation.load(params[:status_id], current_account)
+    return super unless candidate
+
+    @status = candidate.status
+    # An unsupported row still goes through stock policy, using the status
+    # already selected at this callback. Do not replace it with a later read.
+    return authorize(@status, :show?) unless candidate.supported_root?
+
+    authorize @status, :show?, policy_class: NativeBookmarkCreation::ShowPolicy
+    @native_bookmark = candidate
+  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+    not_found
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_bookmark_auth
+
+    NativeApiAuth.track_status_create_last_use(token, request)
   end
 end

@@ -140,6 +140,16 @@ class MastodonRequestThrottle
         end
       end
 
+      # If the bookmark token cannot be shared, let Doorkeeper use its stock
+      # query cache instead of adding an independent discriminator SELECT.
+      if NativeApiAuth.bookmark_creation_request?(self)
+        credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
+        if NativeApiAuth.supported_token?(credential)
+          snapshot = NativeApiAuth.capture_request_token(self, credential)
+          return @authenticated_token = snapshot if snapshot
+        end
+      end
+
       @authenticated_token = Doorkeeper::OAuth::Token.authenticate(request, *Doorkeeper.configuration.access_token_methods)
     end
 

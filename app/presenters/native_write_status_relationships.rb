@@ -15,7 +15,7 @@ class NativeWriteStatusRelationships
     new(status, account)
   end
 
-  def initialize(status, account)
+  def initialize(status, account, preloaded_render: false)
     @status = status
     @account = account
     @direct = HomeTimelineDatabase.direct_available? && !DatabaseHelper.replica_enabled? && Status.current_role == :writing &&
@@ -37,7 +37,7 @@ class NativeWriteStatusRelationships
           pinnable_status_ids: pinnable ? [status.id] : [],
           standalone: true
         )
-        load_render_snapshot(db) if render_snapshot_supported?
+        load_render_snapshot(db) if !preloaded_render && render_snapshot_supported?
         rows
       end
     end

@@ -26,31 +26,24 @@ class BookmarkRepository
     # Mirrors `account.bookmarks.find_or_create_by!(account: account, status:
     # status)`: the raw store-first hit wins, a boost is normalised before its
     # insert, and a normalised duplicate raises the same uniqueness error.
-    def create_or_find!(account:, status:)
+    def create_or_find!(account:, status:, standalone: false)
       validate_associations!(account, status)
+      return create_or_find_standalone!(account, status) if standalone
+
       stored = find(account_id: account.id, status_id: status.id)
       return stored if stored
 
-      original = status.reblog? ? status.reblog : status
-      raise_record_invalid(account, nil, :status, :required) if original.nil?
-      raise_record_invalid(account, original, :status, :required) unless original.persisted?
-
+      original = original_status!(account, status)
       outer_transaction = ApplicationRecord.current_transaction.open?
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
-        raise_record_invalid(account, original, :status_id, :taken) if Queries::Exists.call(db, account_id: account.id, status_id: original.id)
-
-        row = Queries::Insert.call(db, account_id: account.id, status_id: original.id, now: Time.current.floor(6))
-        update_index(original)
-        entry(row, account:, status: original)
+        insert!(db, account, original) { update_index(original) }
       end
     rescue PG::UniqueViolation
-      # Rails retries any uniqueness failure by the original relation
-      # attributes, not the normalized INSERT key or violated constraint.
-      # In an outer transaction the winner is read FOR UPDATE.
-      row = run(outer_transaction ? Queries::LockedFind : Queries::Find, account_id: account.id, status_id: status.id)
-      raise ActiveRecord::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
+      raise if standalone # The standalone path certifies its own rollback.
 
-      entry(row, account:, status:)
+      # Rails retries by the raw relation attributes, not the normalized key.
+      row = run(outer_transaction ? Queries::LockedFind : Queries::Find, account_id: account.id, status_id: status.id)
+      concurrent_entry!(row, account, status)
     end
 
     def destroy(bookmark, account: nil, status: nil)
@@ -168,6 +161,59 @@ class BookmarkRepository
     end
 
     private
+
+    def create_or_find_standalone!(account, status)
+      raise ArgumentError, 'unsupported standalone bookmark' if status.reblog? || Chewy.enabled? || Mastodon::Feature.fasp_enabled?
+
+      HomeTimelineDatabase.with_bookmark_creation_writer do |db|
+        raw_key = { account_id: bigint(account.id), status_id: bigint(status.id) }
+        stored = Queries::Find.call(db, **raw_key)
+        next entry(stored) if stored
+
+        original = original_status!(account, status)
+        insert_standalone!(db, account, original, raw_key)
+      end
+    end
+
+    def insert_standalone!(db, account, status, raw_key)
+      unique_error = nil
+      db.transaction do
+        insert!(db, account, status, standalone: true)
+      rescue PG::UniqueViolation => e
+        unique_error = e if db.pg.transaction_status == PG::PQTRANS_INERROR
+        raise
+      end
+    rescue PG::UniqueViolation => e
+      # Only recover a statement failure whose transaction qsql rolled back.
+      # A failure at COMMIT or on a lost connection must never trigger a retry.
+      pg = db.pg
+      raise unless e.equal?(unique_error) && !pg.finished? && pg.status == PG::CONNECTION_OK && pg.transaction_status == PG::PQTRANS_IDLE
+
+      concurrent_entry!(Queries::Find.call(db, **raw_key), account, status)
+    rescue PG::ReadOnlySqlTransaction => e
+      raise ActiveRecord::ReadOnlyError, e.message
+    end
+
+    def original_status!(account, status)
+      original = status.reblog? ? status.reblog : status
+      raise_record_invalid(account, original, :status, :required) unless original&.persisted?
+      original
+    end
+
+    def insert!(db, account, status, standalone: false)
+      raise_record_invalid(account, status, :status_id, :taken) if Queries::Exists.call(db, account_id: account.id, status_id: status.id)
+
+      ActiveRecord::Base.clear_query_caches_for_current_thread if standalone && ApplicationRecord.connection_pool.dirties_query_cache
+      row = Queries::Insert.call(db, account_id: account.id, status_id: status.id, now: Time.current.floor(6))
+      yield if block_given?
+      entry(row, account:, status:)
+    end
+
+    def concurrent_entry!(row, account, status)
+      raise ActiveRecord::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
+
+      entry(row, account:, status:)
+    end
 
     def page_rows(query, account_id, limit, max, lower)
       # Preserve the existing bigint serialization order and keep a present

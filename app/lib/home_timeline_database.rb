@@ -45,8 +45,9 @@ module HomeTimelineDatabase
     'NativeStatusCreationQueries::StoreLocalUri'
   ).freeze
   SCHEDULED_STATUS_CREATION = HomeWritePolicy.new('NativeScheduledStatusQueries::Insert').freeze
+  BOOKMARK_CREATION = HomeWritePolicy.new('BookmarkQueries::Insert').freeze
   private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE,
-                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION
+                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION, :BOOKMARK_CREATION
 
   module_function
 
@@ -139,6 +140,12 @@ module HomeTimelineDatabase
     pool.db_config == @writer_config && !pool.active_connection?
   end
   private_class_method :standalone_primary_writer_available?
+
+  def with_bookmark_creation_writer(&block)
+    raise ActiveRecord::ReadOnlyError, 'bookmark creation requires the direct writer' unless standalone_primary_writer_available?
+
+    with_write(BOOKMARK_CREATION, ApplicationRecord, &block)
+  end
 
   def with_scheduled_status_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?

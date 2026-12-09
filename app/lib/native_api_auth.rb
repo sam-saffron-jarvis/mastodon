@@ -23,6 +23,8 @@ module NativeApiAuth
   FOLLOW_REQUESTS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
   STATUS_CREATION_PATH = '/api/v1/statuses'
+  BOOKMARK_CREATION_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/bookmark\z}
+  BOOKMARK_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
 
   # User#role reads (and can create) the everyone role when role_id is nil;
@@ -155,11 +157,7 @@ module NativeApiAuth
   def request_owner(token, status_create:)
     id = token.resource_owner_id
     raise ActiveRecord::RecordNotFound unless id
-    return User.find(id) unless status_create_owner_connection?
-
-    result = HomeTimelineDatabase.read_status_creation(User) do |db|
-      [NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: id)]
-    end
+    result = read_request_owner(id)
     return User.find(id) unless result
 
     row = result.first
@@ -167,6 +165,24 @@ module NativeApiAuth
 
     status_create ? hydrate_status_create_owner(row) : hydrate_owner(row, direct: true)
   end
+
+  def bookmark_owner(token)
+    id = token.resource_owner_id
+    raise ActiveRecord::RecordNotFound unless id
+
+    row = read_request_owner(id)&.first
+    # Incomplete owners use stock loading, including its Everyone-role behavior.
+    hydrate_owner(row, direct: true) if row&.user_attributes && row.account_attributes && row.role_attributes.present?
+  end
+
+  def read_request_owner(id)
+    return unless status_create_owner_connection?
+
+    HomeTimelineDatabase.read_status_creation(User) do |db|
+      [NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: id)]
+    end
+  end
+  private_class_method :read_request_owner
 
   def status_create_owner(token)
     # Keep ordinary Doorkeeper validation and the current request's token.
@@ -386,6 +402,58 @@ module NativeApiAuth
       request.get_header('HTTP_COOKIE').blank? && status_create_owner_connection? &&
       !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
   end
+
+  def bookmark_creation_request?(request)
+    # Keep anonymous requests on the cheap stock path; there is nothing to
+    # classify as a bearer before reaching the experiment or transport checks.
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization.is_a?(String) && authorization.start_with?('Bearer ')
+
+    return false unless authorization.bytesize <= 1_031 && authorization.ascii_only? && BOOKMARK_AUTHORIZATION.match?(authorization)
+    return false unless bookmark_creation_transport?(request)
+    return false if Rails.application.config.qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
+
+    # The middleware checks the reader before capture. The controller must
+    # claim the cache marker before checking for an empty cache again.
+    !Chewy.enabled? && !Mastodon::Feature.fasp_enabled? &&
+      status_create_owner_connection? && supported_connection?(load_application: true) && User.connection_pool.equal?(ApplicationRecord.connection_pool) &&
+      [Doorkeeper::AccessToken, Doorkeeper::Application].none? { |model| model.current_scope || model.default_scopes? }
+  end
+
+  def bookmark_creation_transport?(request)
+    return false unless request.get_header('REQUEST_METHOD') == 'POST' && request.get_header('HTTP_COOKIE').to_s.empty?
+    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
+    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('QUERY_STRING').to_s.empty?
+
+    path = request.path_info
+    # Routing can normalize PATH_INFO; a missing raw target cannot prove that
+    # the caller sent the canonical path (or that it didn't end in '?').
+    return false unless request.get_header('REQUEST_URI') == path
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false if original && original != path
+
+    id = path[BOOKMARK_CREATION_PATH, 1]
+    return false unless id && id.to_i < (2**63) && bookmark_creation_bodyless?(request)
+
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters[:status_id] == id && request.request_parameters.empty?
+  end
+  private_class_method :bookmark_creation_transport?
+
+  def bookmark_creation_bodyless?(request)
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless (length.nil? || length == '' || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
+    return false unless request.get_header('RAW_POST_DATA').to_s.empty?
+
+    # Don't read or rewind arbitrary input to prove it is empty. Puma strips
+    # Transfer-Encoding after decoding, so Content-Length: 0 alone doesn't
+    # distinguish its empty body (NullIO) from a decoded chunked Tempfile.
+    input = request.get_header('rack.input')
+    input.nil? || (input.instance_of?(StringIO) && input.size.zero?) || (defined?(Puma::NullIO) && input.instance_of?(Puma::NullIO))
+  end
+  private_class_method :bookmark_creation_bodyless?
 
   def capture_request_token(request, credential)
     return unless snapshot_available?(request)
