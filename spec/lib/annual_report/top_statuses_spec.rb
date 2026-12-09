@@ -21,6 +21,22 @@ RSpec.describe AnnualReport::TopStatuses do
       end
     end
 
+    context 'with unlisted and non-distributable statuses' do
+      let(:account) { Fabricate :account }
+      let(:unlisted_status) { Fabricate :status, account: account, visibility: :unlisted }
+
+      before do
+        unlisted_status.status_stat.update!(reblogs_count: -1)
+        Fabricate(:status, account: account).status_stat.update!(reblogs_count: -9)
+        Fabricate(:status, account: account, visibility: :private).status_stat.update!(reblogs_count: 99)
+      end
+
+      it 'chooses the distributable status using the stored share count' do
+        expect(subject.generate.fetch(:top_statuses))
+          .to eq(by_reblogs: unlisted_status.id.to_s, by_favourites: nil, by_replies: nil)
+      end
+    end
+
     context 'with an active account' do
       let(:account) { Fabricate :account }
 
