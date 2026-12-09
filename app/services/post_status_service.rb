@@ -144,14 +144,18 @@ class PostStatusService < BaseService
 
   def standalone_creation_requested?(attributes)
     if attributes.key?(:poll_attributes)
-      @options[:native_poll_commit] && @options[:scheduled_at].nil? && !idempotency_given? && @in_reply_to.nil?
+      @options[:native_poll_commit] && @options[:scheduled_at].nil? && !idempotency_given? &&
+        (@in_reply_to.nil? || @options[:native_plain_commit])
     else
       @options[:native_plain_commit] && (!idempotency_given? || @options[:native_keyed_create])
     end
   end
 
   def standalone_reply_options?
-    @in_reply_to.nil? || @options.values_at(:scheduled_at, :media_ids, :poll, :idempotency, :sensitive, :spoiler_text).all?(&:nil?)
+    @in_reply_to.nil? || (
+      @options.values_at(:scheduled_at, :media_ids, :idempotency, :sensitive, :spoiler_text).all?(&:nil?) &&
+        (@options[:poll].nil? || @options[:native_poll_commit])
+    )
   end
 
   def preprocess_attributes!

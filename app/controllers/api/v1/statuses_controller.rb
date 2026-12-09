@@ -173,8 +173,12 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def plain_poll_status_write?(values)
+    reply = values.key?(:in_reply_to_id)
+    return false if reply && !@standalone_reply_candidate
+
+    allowed_keys = reply ? %w(status language visibility poll in_reply_to_id) : %w(status language visibility poll)
     values[:poll].is_a?(ActionController::Parameters) && values[:poll].present? &&
-      values.each_key.all? { |key| %w(status language visibility poll).include?(key) } && plain_status_write_text?(values) &&
+      values.each_key.all? { |key| allowed_keys.include?(key) } && plain_status_write_text?(values) &&
       Extractor.extract_hashtags(values[:status].strip).empty? && Extractor.extract_urls_with_indices(values[:status]).empty? &&
       NativeApiAuth.status_creation_request?(request)
   end
@@ -239,7 +243,8 @@ class Api::V1::StatusesController < Api::BaseController
   def standalone_reply_request?
     return false unless NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
     return false if request.get_header('HTTP_IDEMPOTENCY_KEY')
-    return false unless (params.keys - %w(controller action status language visibility in_reply_to_id)).empty?
+    return false unless (params.keys - %w(controller action status language visibility in_reply_to_id poll)).empty?
+    return false if params.key?(:poll) && !(params[:poll].is_a?(ActionController::Parameters) && params[:poll].present?)
     return false unless params[:language].nil? || params[:language].is_a?(String)
     return false unless params[:visibility].nil? || params[:visibility] == 'public'
     return false unless PostStatusService::StandalonePlainCreation.plain_reply_text?(status_params[:status])

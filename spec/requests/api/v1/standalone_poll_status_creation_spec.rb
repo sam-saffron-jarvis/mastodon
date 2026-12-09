@@ -210,6 +210,42 @@ RSpec.describe 'Standalone poll status creation', :clean_committed_records, use_
     end.to raise_error(ActiveRecord::NotNullViolation, /multiple/)
   end
 
+  it 'keeps a public poll reply in the parent conversation and commits the poll before publishing effects', :aggregate_failures do
+    parent = Fabricate(:status, visibility: :public)
+    params[:in_reply_to_id] = parent.id.to_s
+    ApplicationRecord.connection_pool.release_connection
+    expect(NativeStatusCreationQueries::InsertStandalonePlainReply).to receive(:call).once.and_call_original
+    expect(NativeStatusCreationQueries::InsertStandalonePoll).to receive(:call).once.and_call_original
+    expect(NativeStatusCreationQueries::LinkStandalonePoll).to receive(:call).once.and_call_original
+    expect(NativeStatusCreationQueries::InsertRootConversation).not_to receive(:call)
+    expect(PollExpirationNotifyWorker).to receive(:perform_at).once.and_wrap_original do |enqueue, expires_at, poll_id|
+      expect(ActivityPub::DistributionWorker.jobs.size).to eq(1)
+      expect(Poll.find(poll_id).status).to have_attributes(in_reply_to_id: parent.id, conversation_id: parent.conversation_id, poll_id:)
+      ApplicationRecord.connection_pool.release_connection
+      enqueue.call(expires_at, poll_id)
+    end
+
+    post '/api/v1/statuses', headers: headers, params: params, as: :json
+
+    expect(response).to have_http_status(:ok)
+    reply = user.account.statuses.sole
+    expect(reply).to have_attributes(in_reply_to_id: parent.id, conversation_id: parent.conversation_id)
+    expect(parent.reload.replies_count).to eq(1)
+    expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s, poll: include(id: reply.poll_id.to_s))
+    expect(reply.poll.options).to eq(poll_options)
+  end
+
+  it 'retains the same not-found response for an inaccessible parent with a poll' do
+    parent = Fabricate(:status, visibility: :private)
+    ApplicationRecord.connection_pool.release_connection
+    expect(NativeStatusCreationQueries::InsertStandalonePoll).not_to receive(:call)
+
+    post '/api/v1/statuses', headers: headers, params: params.merge(in_reply_to_id: parent.id.to_s), as: :json
+
+    expect(response).to have_http_status(:not_found)
+    expect(user.account.statuses).to be_empty
+  end
+
   it 'leaves poll-and-tag on the stock writer and persists both children' do
     expect(HomeTimelineDatabase).not_to receive(:with_status_creation_writer)
     expect(NativeStatusCreationQueries::RenderPoll).not_to receive(:call)

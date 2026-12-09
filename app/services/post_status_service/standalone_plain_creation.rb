@@ -28,7 +28,7 @@ class PostStatusService::StandalonePlainCreation
     end
     return false unless attributes[:media_attachments] == [] && attributes[:ordered_media_attachment_ids] == []
     return false unless attributes.keys.all? { |key| INPUTS.include?(key) }
-    return false if attributes.key?(:poll_attributes) && !(parent.nil? && poll_supported?(attributes[:poll_attributes], account, text))
+    return false if attributes.key?(:poll_attributes) && !poll_supported?(attributes[:poll_attributes], account, text)
 
     creation_schema?
   end
