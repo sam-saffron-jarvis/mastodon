@@ -115,14 +115,14 @@ class CustomEmoji < ApplicationRecord
   end
 
   class << self
-    def from_text(text, domain = nil)
+    def from_text(text, domain = nil, source: Qsql.source)
       return [] if text.blank?
 
       shortcodes = text.scan(SCAN_RE).map(&:first).uniq
 
       return [] if shortcodes.empty?
 
-      EntityCache.instance.emoji(shortcodes, domain)
+      EntityCache.instance.emoji(shortcodes, domain, source:)
     end
 
     def search(shortcode)

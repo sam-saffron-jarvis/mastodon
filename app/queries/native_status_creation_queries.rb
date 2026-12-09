@@ -49,6 +49,18 @@ module NativeStatusCreationQueries
   AttachPhoto.optional :timestamp, ', updated_at = :updated_at'
   AttachPhoto.variant(:timestamp)
 
+  InsertStandalonePoll = one <<~SQL
+    INSERT INTO polls (
+      account_id, status_id, created_at, updated_at, options, cached_tallies, expires_at,
+      multiple, hide_totals, voters_count, votes_count
+    ) VALUES (
+      :account_id, :status_id, :created_at, :updated_at, :options::varchar[], :cached_tallies::bigint[], :expires_at,
+      :multiple, :hide_totals, :voters_count, :votes_count
+    ) RETURNING *
+  SQL
+
+  LinkStandalonePoll = exec 'UPDATE statuses SET poll_id = :poll_id WHERE id = :id'
+
   InsertRootConversation = value <<~SQL
     INSERT INTO conversations (created_at, parent_account_id, parent_status_id, updated_at, uri)
     VALUES (:created_at, NULL, NULL, :updated_at, NULL)
@@ -122,6 +134,11 @@ module NativeStatusCreationQueries
     SELECT EXISTS (SELECT 1 FROM polls WHERE status_id = :status_id) AS poll,
            EXISTS (SELECT 1 FROM quotes WHERE status_id = :status_id) AS quote
   SQL
+
+  RenderPoll = one 'SELECT * FROM polls WHERE id = :poll_id'
+  RenderPollAccount = one 'SELECT domain FROM accounts WHERE id = :account_id'
+
+  QuotePresent = value 'SELECT EXISTS (SELECT 1 FROM quotes WHERE status_id = :status_id)'
 
   PollPresent = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM polls WHERE status_id = :status_id)

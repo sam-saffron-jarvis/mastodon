@@ -4,7 +4,19 @@ module Status::NativePlainInsert
   extend ActiveSupport::Concern
 
   module PlainValues; end
-  private_constant :PlainValues
+
+  module StandalonePollBuildScope
+    private
+
+    def scope_for_create
+      return super unless owner.new_record? && owner.id.nil? && !reflection.has_scope? && !klass.current_scope && !klass.default_scopes?
+
+      # For the fresh, unscoped has-one, this is the only value Rails' scope
+      # would supply. Building that scope needs an alias tracker and a checkout.
+      { 'status_id' => nil }
+    end
+  end
+  private_constant :PlainValues, :StandalonePollBuildScope
 
   BIND_COLUMNS = %w(account_id application_id conversation_id created_at updated_at language
                     quote_approval_policy sensitive spoiler_text text visibility).freeze
@@ -51,6 +63,13 @@ module Status::NativePlainInsert
     rescue PG::Error => e
       raise connection.send(:translate_exception_class, e, NativeStatusCreationQueries::InsertPlainStatus.variant.sql, [])
     end
+  end
+
+  # Keep the generated nested writer and builder, including attribute
+  # coercion and inverse setup. Only the draft's build scope is specialized.
+  def build_poll(...)
+    association(:poll).extend(StandalonePollBuildScope) if @standalone_plain_creation
+    super
   end
 
   private

@@ -33,6 +33,7 @@ module HomeTimelineDatabase
   EVERYONE_ROLE = HomeWritePolicy.new('NativeApiAuthQueries::InsertEveryone').freeze
   STATUS_CREATION = HomeWritePolicy.new(
     'NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::InsertStandalonePlainStatus',
+    'NativeStatusCreationQueries::InsertStandalonePoll', 'NativeStatusCreationQueries::LinkStandalonePoll',
     'NativeStatusCreationQueries::LinkRootConversation[timestamp]', 'NativeStatusCreationQueries::IncrementAccountStatusCount',
     'NativeStatusCreationQueries::StoreLocalUri', 'NativeStatusCreationQueries::InsertStandalonePlainReply',
     'NativeStatusCreationQueries::InsertParentStatusStat', variants: ['NativeStatusCreationQueries::UpdateParentStatusStat']
@@ -87,6 +88,33 @@ module HomeTimelineDatabase
     raise ActiveRecord::ReadOnlyError, 'status creation requires the direct writer' unless direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
 
     with_write(STATUS_CREATION, Status, &block)
+  end
+
+  def read_status_creation(model)
+    return unless status_creation_reader_available?(model)
+
+    with(connection_owner: model) do |db|
+      begin
+        yield db
+      rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+        pg = db.pg
+        raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+
+        nil
+      end
+    end
+  end
+
+  def status_creation_reader_available?(model)
+    return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
+    return false unless model.current_role == :writing && !model.current_preventing_writes && model.current_shard == :default
+
+    pool = model.connection_pool
+    return false unless pool.equal?(ApplicationRecord.connection_pool) && pool.db_config == @writer_config && !pool.active_connection?
+
+    # A dispatch hook can borrow and return a Rails lease before rendering. If
+    # it populated the request's query cache, do not bypass Rails' snapshot.
+    !pool.query_cache_enabled || pool.query_cache.empty?
   end
 
   def status_photo_creation_writer_available?

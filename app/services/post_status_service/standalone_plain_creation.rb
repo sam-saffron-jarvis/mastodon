@@ -1,17 +1,19 @@
 # frozen_string_literal: true
 
 # Standalone writer for plain local roots (optionally with a completed local
-# photo) and plain replies to a visible local root. Other shapes use Rails.
+# photo or an API poll) and plain replies to a visible local root. Other shapes use Rails.
 class PostStatusService::StandalonePlainCreation
   Queries = NativeStatusCreationQueries
-  INPUTS = %i(text media_attachments ordered_media_attachment_ids sensitive spoiler_text visibility language application rate_limit quote_approval_policy thread).freeze
+  INPUTS = %i(text media_attachments ordered_media_attachment_ids sensitive spoiler_text visibility language application rate_limit quote_approval_policy thread poll_attributes).freeze
+  POLL_INPUTS = %w(account expires_in hide_totals multiple options voters_count).freeze
+  POLL_COLUMNS = %w(account_id cached_tallies created_at expires_at hide_totals id last_fetched_at lock_version multiple options status_id updated_at voters_count votes_count).freeze
   STATUS_STAT_COLUMNS = %w(created_at favourites_count id quotes_count reblogs_count replies_count status_id untrusted_favourites_count untrusted_reblogs_count updated_at).freeze
   MEDIA_COLUMNS = %w(account_id blurhash created_at description file_content_type file_file_name file_file_size file_meta
                     file_storage_schema_version file_updated_at id processing remote_url scheduled_status_id shortcode status_id
                     thumbnail_content_type thumbnail_file_name thumbnail_file_size thumbnail_remote_url thumbnail_storage_schema_version
                     thumbnail_updated_at type updated_at).freeze
   PHOTO_TYPES = %w(image/jpeg image/png image/webp).freeze
-  private_constant :Queries, :INPUTS, :STATUS_STAT_COLUMNS, :MEDIA_COLUMNS, :PHOTO_TYPES
+  private_constant :Queries, :INPUTS, :POLL_INPUTS, :POLL_COLUMNS, :STATUS_STAT_COLUMNS, :MEDIA_COLUMNS, :PHOTO_TYPES
 
   def self.supported?(account, attributes)
     return false unless writer_available? && supported_account?(account)
@@ -26,6 +28,7 @@ class PostStatusService::StandalonePlainCreation
     end
     return false unless attributes[:media_attachments] == [] && attributes[:ordered_media_attachment_ids] == []
     return false unless attributes.keys.all? { |key| INPUTS.include?(key) }
+    return false if attributes.key?(:poll_attributes) && !(parent.nil? && poll_supported?(attributes[:poll_attributes], account, text))
 
     creation_schema?
   end
@@ -71,9 +74,19 @@ class PostStatusService::StandalonePlainCreation
       StatusStat.primary_key == 'id' && StatusStat.column_names.sort == STATUS_STAT_COLUMNS &&
       StatusStat.record_timestamps && StatusStat.partial_updates? && !StatusStat.partial_inserts?
   end
-  private_class_method :writer_available?, :supported_account?, :creation_schema?, :reply_stat_schema?
+
+  def self.poll_supported?(attributes, account, text)
+    return false unless ApplicationRecord.current_shard == :default && Extractor.extract_hashtags(text.strip).empty?
+    return false unless attributes.keys.all? { |key| POLL_INPUTS.include?(key.to_s) } && attributes[:account].equal?(account) && attributes[:voters_count] == 0
+    # These explicit values cast to NULL; keep their database errors on Rails.
+    return false if %i(multiple hide_totals).any? { |key| attributes.key?(key) && attributes[key].in?([nil, '']) }
+
+    Poll.connection_pool.equal?(ApplicationRecord.connection_pool) && !Poll.current_scope && !Poll.default_scopes? && Poll.column_names.sort == POLL_COLUMNS
+  end
+  private_class_method :writer_available?, :supported_account?, :creation_schema?, :reply_stat_schema?, :poll_supported?
 
   def self.photo_supported?(account, attributes)
+    return false if attributes.key?(:poll_attributes)
     return false unless attributes[:thread].nil? && HomeTimelineDatabase.status_photo_creation_writer_available? && supported?(account, attributes)
     return false if Account.current_scope || Account.default_scopes? || MediaAttachment.current_scope || MediaAttachment.default_scopes?
     return false unless [Status, Conversation, MediaAttachment].all?(&:record_timestamps) && MediaAttachment.partial_updates?
@@ -86,6 +99,9 @@ class PostStatusService::StandalonePlainCreation
   end
 
   def self.build_draft(account, attributes)
+    # A nested poll builds during attribute assignment, before Status.new returns.
+    return Status.new(standalone_plain_creation: true, **attributes, account:) if attributes.key?(:poll_attributes)
+
     Status.new(attributes.merge(account:)).tap { |draft| draft.standalone_plain_creation = true }
   end
 
@@ -93,6 +109,7 @@ class PostStatusService::StandalonePlainCreation
     @account = account
     @application = attributes[:application]
     @parent = attributes[:thread]
+    @standalone_poll = attributes.key?(:poll_attributes)
     @draft = self.class.build_draft(account, attributes)
   end
 
@@ -172,6 +189,8 @@ class PostStatusService::StandalonePlainCreation
         status = hydrate(row, conversation_time, conversation_time)
         photo_updated = attach_photo(db, status, photo)
         clear_query_cache
+      elsif @standalone_poll && @draft.association_cached?(:poll) && @draft.poll
+        poll_row = persist_poll(db, row.id)
       end
       unless @parent
         linked_at = Time.now.utc.floor(6)
@@ -181,7 +200,7 @@ class PostStatusService::StandalonePlainCreation
         status.conversation.updated_at = linked_at
         status.conversation.clear_attribute_changes([:updated_at])
       else
-        status = hydrate(row, conversation_time, linked_at)
+        status = hydrate(row, conversation_time, linked_at, poll_row:)
       end
       commit_pending = true if photo
       status
@@ -274,8 +293,22 @@ class PostStatusService::StandalonePlainCreation
     end
   end
 
-  def hydrate(row, conversation_time, linked_at)
-    status = Status.instantiate(row.to_h.stringify_keys)
+  # Rails records the rate limit first, autosaves the nested poll, and only then
+  # runs Status#set_poll_id (update_column, without changing updated_at).
+  def persist_poll(db, status_id)
+    poll = @draft.poll
+    now = Time.now.utc.floor(6)
+    Queries::InsertStandalonePoll.call(
+      db, account_id: @account.id, status_id:, created_at: now, updated_at: now,
+      options: poll.options, cached_tallies: poll.cached_tallies, expires_at: poll.expires_at.getutc.floor(6),
+      multiple: poll.multiple, hide_totals: poll.hide_totals, voters_count: poll.voters_count, votes_count: poll.votes_count
+    ).tap { |row| Queries::LinkStandalonePoll.call(db, id: status_id, poll_id: row.id) }
+  end
+
+  def hydrate(row, conversation_time, linked_at, poll_row: nil)
+    attributes = row.to_h.stringify_keys
+    attributes['poll_id'] = poll_row.id if poll_row
+    status = Status.instantiate(attributes)
     status.association(:account).target = @account
     status.association(:application).target = @application
     if @parent
@@ -287,7 +320,18 @@ class PostStatusService::StandalonePlainCreation
       root.association(:parent_account).target = @account
       status.association(:conversation).target = root
     end
+    hydrate_poll(status, poll_row) if poll_row
     status
+  end
+
+  def hydrate_poll(status, row)
+    # Leave the serializer's separate preloadable_poll association to load the
+    # committed row in the usual way. Dispatch sees the autosaved child's time,
+    # which Rails has not yet truncated to the persisted precision.
+    poll = Poll.instantiate(row.to_h.stringify_keys.merge('expires_at' => @draft.poll.expires_at))
+    poll.association(:account).target = @account
+    poll.association(:status).target = status
+    status.association(:poll).target = poll
   end
 
   # Preserve the model's create-commit order. FASP and Chewy use the Rails

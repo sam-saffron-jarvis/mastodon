@@ -57,8 +57,8 @@ class Poll < ApplicationRecord
     account.id == account_id || vote_exists?(account)
   end
 
-  def own_votes(account)
-    PollVoteRepository.choices(id, account.id)
+  def own_votes(account, source: Qsql.source)
+    PollVoteRepository.choices(id, account.id, source:)
   end
 
   def vote_exists?(account)
@@ -71,8 +71,8 @@ class Poll < ApplicationRecord
 
   delegate :local?, :remote?, to: :account
 
-  def emojis
-    @emojis ||= CustomEmoji.from_text(options.join(' '), account.domain)
+  def emojis(source: Qsql.source)
+    @emojis ||= CustomEmoji.from_text(options.join(' '), emoji_domain, source:)
   end
 
   class Option < ActiveModelSerializers::Model
@@ -96,6 +96,10 @@ class Poll < ApplicationRecord
   end
 
   private
+
+  def emoji_domain
+    account.domain
+  end
 
   def delete_votes
     PollVoteRepository.run(PollVoteQueries::DeleteForPoll, poll_id: id)

@@ -96,6 +96,10 @@ class PostStatusService < BaseService
     @standalone_photo
   end
 
+  def standalone_poll_created?
+    @standalone_status && @options[:native_poll_commit] && @status&.poll_id.present?
+  end
+
   private
 
   def create_standalone_photo
@@ -127,13 +131,22 @@ class PostStatusService < BaseService
 
   def create_immediate_status
     attributes = status_attributes
-    if @options[:native_plain_commit] && (!idempotency_given? || @options[:native_keyed_create]) && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
+    if standalone_creation_requested?(attributes) && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
        standalone_reply_options? && StandalonePlainCreation.supported?(@account, attributes)
-      @standalone_status = @native_plain_commit = true
+      @standalone_status = true
+      @native_plain_commit = true unless attributes.key?(:poll_attributes)
       StandalonePlainCreation.new(@account, attributes).call
     else
       ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
                              quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit)
+    end
+  end
+
+  def standalone_creation_requested?(attributes)
+    if attributes.key?(:poll_attributes)
+      @options[:native_poll_commit] && @options[:scheduled_at].nil? && !idempotency_given? && @in_reply_to.nil?
+    else
+      @options[:native_plain_commit] && (!idempotency_given? || @options[:native_keyed_create])
     end
   end
 
@@ -184,7 +197,7 @@ class PostStatusService < BaseService
   def standalone_schedule?(attributes)
     @options[:native_plain_schedule] && !idempotency_given? && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
       HomeTimelineDatabase.scheduled_status_creation_writer_available? && !Account.current_scope && !Account.default_scopes? &&
-      StandalonePlainCreation.supported?(@account, attributes) && Extractor.extract_hashtags(attributes[:text]).empty?
+      !attributes.key?(:poll_attributes) && StandalonePlainCreation.supported?(@account, attributes) && Extractor.extract_hashtags(attributes[:text]).empty?
   end
 
   def plain_validation_draft?(draft)
@@ -195,7 +208,7 @@ class PostStatusService < BaseService
   end
 
   def postprocess_status!
-    if @native_plain_commit || @standalone_photo
+    if @native_plain_commit || @standalone_status
       source = @standalone_status && !Status.connection_pool.active_connection? ? HomeTimelineDatabase : Qsql.source
       process_hashtags_service.call(@status, empty_tags_source: source)
     else
@@ -209,7 +222,20 @@ class PostStatusService < BaseService
     preload_standalone_dispatch_children if @standalone_status
     poll = poll_for_notification
     PollExpirationNotifyWorker.perform_at(poll.expires_at, poll.id) if poll
+    preload_standalone_poll_quote if standalone_poll_created?
     ActivityPub::QuoteRequestWorker.perform_async(@status.quote.id) if @status.quote&.quoted_status.present? && !@status.quote&.quoted_status&.local?
+  end
+
+  def preload_standalone_poll_quote
+    association = @status.association(:quote)
+    return unless NativeStatusPollRender.unloaded?(association)
+
+    # This is the first stock quote read, after expiry was enqueued. A late
+    # quote (including one attached by a dispatch hook) uses the stock loader.
+    present = HomeTimelineDatabase.read_status_creation(Quote) do |db|
+      NativeStatusCreationQueries::QuotePresent.call(db, status_id: @status.id)
+    end
+    association.target = nil if present == false
   end
 
   def preload_standalone_dispatch_children
@@ -416,6 +442,7 @@ class PostStatusService < BaseService
     @options.dup.tap do |options_hash|
       # Execution hints are not persisted in scheduled post parameters.
       options_hash.delete(:native_plain_commit)
+      options_hash.delete(:native_poll_commit)
       options_hash.delete(:native_plain_schedule)
       options_hash.delete(:native_keyed_create)
       options_hash.delete(:native_photo_commit)

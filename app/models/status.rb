@@ -277,13 +277,13 @@ class Status < ApplicationRecord
     @reported ||= account.targeted_reports.unresolved.exists?(['? = ANY(status_ids)', id]) || account.strikes.exists?(['? = ANY(status_ids)', id.to_s])
   end
 
-  def emojis
+  def emojis(source: Qsql.source)
     return @emojis if defined?(@emojis)
 
     fields  = [spoiler_text, text]
     fields += preloadable_poll.options unless preloadable_poll.nil?
 
-    @emojis = CustomEmoji.from_text(fields.join(' '), account.domain)
+    @emojis = CustomEmoji.from_text(fields.join(' '), account.domain, source:)
   end
 
   def ordered_media_attachments

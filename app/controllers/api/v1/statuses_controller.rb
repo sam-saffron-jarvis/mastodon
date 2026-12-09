@@ -51,6 +51,7 @@ class Api::V1::StatusesController < Api::BaseController
     idempotency = request.headers['Idempotency-Key']
     native_keyed_create = idempotency.present? && NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
     plain = (idempotency.blank? || native_keyed_create) && plain_status_write_response?(values)
+    poll = idempotency.blank? && plain_poll_status_write?(values)
     scheduled_plain = idempotency.blank? && plain_scheduled_status_write?(values)
     photo = idempotency.blank? && photo_status_write?(values)
     service = PostStatusService.new
@@ -66,7 +67,7 @@ class Api::V1::StatusesController < Api::BaseController
       visibility: values[:visibility],
       language: values[:language],
       scheduled_at: values[:scheduled_at],
-      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate || photo),
+      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate || photo || poll),
       poll: values[:poll],
       allowed_mentions: values[:allowed_mentions],
       idempotency:,
@@ -74,10 +75,14 @@ class Api::V1::StatusesController < Api::BaseController
       native_plain_commit: plain || @standalone_reply_candidate,
       native_plain_schedule: scheduled_plain,
       native_keyed_create:,
-      native_photo_commit: photo
+      native_photo_commit: photo,
+      native_poll_commit: poll
     )
 
-    relationships = create_response_relationships(service.native_plain_response? || service.standalone_photo? || (@standalone_reply_candidate && service.standalone_status?))
+    standalone_poll = service.standalone_poll_created?
+    standalone_reply = @standalone_reply_candidate && service.standalone_status?
+    relationships = create_response_relationships(service.native_plain_response? || service.standalone_photo? || standalone_reply || standalone_poll)
+    NativeStatusPollRender.attach(@status) if standalone_poll && relationships&.direct?
     render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
@@ -165,6 +170,13 @@ class Api::V1::StatusesController < Api::BaseController
     return false unless values.each_key.all? { |key| key == 'status' || key == 'language' || key == 'visibility' }
 
     plain_status_write_text?(values)
+  end
+
+  def plain_poll_status_write?(values)
+    values[:poll].is_a?(ActionController::Parameters) && values[:poll].present? &&
+      values.each_key.all? { |key| %w(status language visibility poll).include?(key) } && plain_status_write_text?(values) &&
+      Extractor.extract_hashtags(values[:status].strip).empty? && Extractor.extract_urls_with_indices(values[:status]).empty? &&
+      NativeApiAuth.status_creation_request?(request)
   end
 
   def plain_scheduled_status_write?(values)
