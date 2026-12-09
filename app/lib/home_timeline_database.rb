@@ -14,12 +14,15 @@ module HomeTimelineDatabase
   end
 
   class HomeWritePolicy < ReadOnlyPolicy
-    def initialize(*queries)
+    def initialize(*queries, variants: [])
       @queries = queries.freeze
+      @variants = variants.freeze
     end
 
     def check_write!(statement)
-      return if @queries.include?(statement.label.to_s) && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+      if ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+        return if @queries.include?(statement.label.to_s) || (!@variants.empty? && @variants.include?(statement.query.name))
+      end
 
       super
     end
@@ -31,7 +34,8 @@ module HomeTimelineDatabase
   STATUS_CREATION = HomeWritePolicy.new(
     'NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::InsertStandalonePlainStatus',
     'NativeStatusCreationQueries::LinkRootConversation[timestamp]', 'NativeStatusCreationQueries::IncrementAccountStatusCount',
-    'NativeStatusCreationQueries::StoreLocalUri'
+    'NativeStatusCreationQueries::StoreLocalUri', 'NativeStatusCreationQueries::InsertStandalonePlainReply',
+    'NativeStatusCreationQueries::InsertParentStatusStat', variants: ['NativeStatusCreationQueries::UpdateParentStatusStat']
   ).freeze
   SCHEDULED_STATUS_CREATION = HomeWritePolicy.new('NativeScheduledStatusQueries::Insert').freeze
   private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE, :STATUS_CREATION, :SCHEDULED_STATUS_CREATION

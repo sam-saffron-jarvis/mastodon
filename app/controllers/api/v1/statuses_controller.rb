@@ -65,17 +65,17 @@ class Api::V1::StatusesController < Api::BaseController
       visibility: values[:visibility],
       language: values[:language],
       scheduled_at: values[:scheduled_at],
-      application: status_creation_application(plain || scheduled_plain || native_keyed_create),
+      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate),
       poll: values[:poll],
       allowed_mentions: values[:allowed_mentions],
       idempotency:,
       with_rate_limit: true,
-      native_plain_commit: plain,
+      native_plain_commit: plain || @standalone_reply_candidate,
       native_plain_schedule: scheduled_plain,
       native_keyed_create:
     )
 
-    relationships = create_response_relationships(service.native_plain_response?)
+    relationships = create_response_relationships(service.native_plain_response? || (@standalone_reply_candidate && service.standalone_status?))
     render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
@@ -189,25 +189,64 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def set_thread
+    @standalone_reply_candidate = false
     id = status_params[:in_reply_to_id]
     return if id.blank?
 
     if canonical_reply_id?(id)
-      # Keep the visibility decision and the row we hand to the write service
-      # in the same snapshot, on the connection used by the stock lookup.
-      viewer = current_account
-      row = Qsql.source.with(connection_owner: Status) do |db|
-        NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer.id, viewer_domain: viewer.domain)
+      if standalone_reply_request?
+        row = direct_reply_parent(id)
+        if row != :stock
+          @thread = visible_reply_parent(row)
+          @standalone_reply_candidate = PostStatusService::StandalonePlainCreation.reply_parent?(@thread)
+          return
+        end
+      else
+        # Preserve the existing lookup for creates outside the standalone lane.
+        @thread = visible_reply_parent(Qsql.source.with(connection_owner: Status) { |db| reply_parent_row(db, id) })
+        return
       end
-      raise ActiveRecord::RecordNotFound unless row&.allowed
-
-      @thread = Status.instantiate(row.to_h.stringify_keys.except('allowed'))
-    else
-      @thread = Status.find(id)
-      authorize(@thread, :show?)
     end
+
+    @thread = Status.find(id)
+    authorize(@thread, :show?)
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     render json: { error: I18n.t('statuses.errors.in_reply_not_found') }, status: 404
+  end
+
+  def standalone_reply_request?
+    return false unless NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
+    return false if request.get_header('HTTP_IDEMPOTENCY_KEY')
+    return false unless (params.keys - %w(controller action status language visibility in_reply_to_id)).empty?
+    return false unless params[:language].nil? || params[:language].is_a?(String)
+    return false unless params[:visibility].nil? || params[:visibility] == 'public'
+    return false unless PostStatusService::StandalonePlainCreation.plain_reply_text?(status_params[:status])
+    return false unless (status_params[:visibility] || current_user.setting_default_privacy).to_s == 'public' && !current_account.silenced?
+
+    PostStatusService::StandalonePlainCreation.reply_candidate?(current_account)
+  end
+
+  def direct_reply_parent(id)
+    HomeTimelineDatabase.with(connection_owner: Status) do |db|
+      reply_parent_row(db, id)
+    rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+      pg = db.pg
+      raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+
+      :stock
+    end
+  end
+
+  def reply_parent_row(db, id)
+    viewer = current_account
+    NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer.id, viewer_domain: viewer.domain)
+  end
+
+  def visible_reply_parent(row)
+    # Check visibility and hydrate the parent from the very same snapshot.
+    raise ActiveRecord::RecordNotFound unless row&.allowed
+
+    Status.instantiate(row.to_h.stringify_keys.except('allowed'))
   end
 
   def canonical_reply_id?(id)

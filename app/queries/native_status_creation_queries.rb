@@ -7,20 +7,26 @@ module NativeStatusCreationQueries
   # key, without touching updated_at or moving this write into the insert.
   StoreLocalUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
 
-  fragment :plain_insert, <<~SQL
-    INSERT INTO statuses (
-      account_id, application_id, conversation_id, created_at, deleted_at, edited_at, fetched_replies_at,
-      in_reply_to_account_id, in_reply_to_id, language, local, ordered_media_attachment_ids, poll_id,
-      quote_approval_policy, reblog_of_id, reply, sensitive, spoiler_text, text, trendable, updated_at, uri, url, visibility
-    ) VALUES (
-      :account_id, :application_id, :conversation_id, :created_at, NULL, NULL, NULL,
-      NULL, NULL, :language, TRUE, ARRAY[]::bigint[], NULL,
-      :quote_approval_policy, NULL, FALSE, :sensitive, :spoiler_text, :text, NULL, :updated_at, NULL, NULL, :visibility
-    )
+  fragment :plain_columns, <<~SQL
+    account_id, application_id, conversation_id, created_at, deleted_at, edited_at, fetched_replies_at,
+    language, local, ordered_media_attachment_ids, poll_id, quote_approval_policy, reblog_of_id, sensitive,
+    spoiler_text, text, trendable, updated_at, uri, url, visibility, in_reply_to_account_id, in_reply_to_id, reply
   SQL
+
+  fragment :plain_values, <<~SQL
+    :account_id, :application_id, :conversation_id, :created_at, NULL, NULL, NULL,
+    :language, TRUE, ARRAY[]::bigint[], NULL, :quote_approval_policy, NULL, :sensitive,
+    :spoiler_text, :text, NULL, :updated_at, NULL, NULL, :visibility
+  SQL
+
+  fragment :plain_insert, 'INSERT INTO statuses ({plain_columns}) VALUES ({plain_values}, NULL, NULL, FALSE)'
 
   InsertPlainStatus = value '{plain_insert} RETURNING id'
   InsertStandalonePlainStatus = one '{plain_insert} RETURNING *'
+  InsertStandalonePlainReply = one <<~SQL
+    INSERT INTO statuses ({plain_columns}) VALUES ({plain_values}, :in_reply_to_account_id, :in_reply_to_id, TRUE)
+    RETURNING *
+  SQL
 
   InsertRootConversation = value <<~SQL
     INSERT INTO conversations (created_at, parent_account_id, parent_status_id, updated_at, uri)
@@ -55,6 +61,30 @@ module NativeStatusCreationQueries
       AND NOT EXISTS (SELECT 1 FROM preview_cards_statuses WHERE status_id = s.id)
       AND NOT EXISTS (SELECT 1 FROM media_attachments WHERE status_id = s.id)
   SQL
+
+  # Match the two branches of Status#increment_count!, not an atomic upsert.
+  # The select is unlocked; an existing row is updated by its loaded primary key.
+  ParentStatusStat = one 'SELECT * FROM status_stats WHERE status_id = :status_id LIMIT 1'
+
+  InsertParentStatusStat = exec <<~SQL
+    INSERT INTO status_stats (
+      status_id, replies_count, favourites_count, reblogs_count, quotes_count,
+      untrusted_favourites_count, untrusted_reblogs_count, created_at, updated_at
+    ) VALUES (
+      :status_id, :replies_count, :favourites_count, :reblogs_count, :quotes_count,
+      :untrusted_favourites_count, :untrusted_reblogs_count, :now, :now
+    )
+  SQL
+
+  UpdateParentStatusStat = exec <<~SQL
+    UPDATE status_stats SET replies_count = :replies_count /*updated_at*/ /*untrusted_favourites_count*/ /*untrusted_reblogs_count*/
+    WHERE id = :id
+  SQL
+  UpdateParentStatusStat.optional(:updated_at, ', updated_at = :updated_at')
+    .optional(:untrusted_favourites_count, ', untrusted_favourites_count = :untrusted_favourites_count')
+    .optional(:untrusted_reblogs_count, ', untrusted_reblogs_count = :untrusted_reblogs_count')
+
+  ResponseConversationId = value 'SELECT id FROM conversations WHERE id = :id LIMIT 1'
 
   # On a new post these are usually absent, but the post and queued workers
   # are already visible. Preserve stock loading if anything has been added.

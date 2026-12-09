@@ -357,6 +357,81 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
     expect(events.map { |event| [event.name, event.payload[:label]] }).to eq([['sql.qsql', 'NativeTimelineRelationshipQueries::StatusFlags']])
   end
 
+  context 'with the standalone reply writer available' do
+    around do |example|
+      pools = HomeTimelineDatabase.instance_variable_get(:@pools)
+      pool = HomeTimelineDatabase.send(:build_pool, ApplicationRecord.connection_pool.db_config, Rails.application.config.qsql)
+      HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
+      example.run
+    ensure
+      HomeTimelineDatabase.instance_variable_set(:@pools, pools)
+      pool&.disconnect!
+    end
+
+    def post_reply(id, text: 'A plain reply')
+      request_headers = headers
+      ApplicationRecord.connection_pool.release_connection
+      post '/api/v1/statuses', headers: request_headers, params: { status: text, visibility: 'public', in_reply_to_id: id.to_s }, as: :json
+    end
+
+    it 'looks up the visible parent directly and renders stock JSON with the actual conversation mute', :aggregate_failures do
+      user.account.mute_conversation!(original.conversation)
+      allow(NativeStatusContextQueries::RootStatus).to receive(:call).and_wrap_original do |query, db, **binds|
+        expect(Status.connection_pool.active_connection?).to be_falsey
+        query.call(db, **binds)
+      end
+      allow(NativeStatusCreationQueries::ResponseConversationId).to receive(:call).and_call_original
+
+      post_reply(original.id)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(content: '<p>A plain reply</p>', in_reply_to_id: original.id.to_s,
+                                              in_reply_to_account_id: original.account_id.to_s, muted: true,
+                                              mentions: [], tags: [], media_attachments: [], poll: nil, card: nil, quote: nil)
+      expect(NativeStatusContextQueries::RootStatus).to have_received(:call).once
+      expect(NativeStatusCreationQueries::ResponseConversationId).to have_received(:call).with(anything, id: original.conversation_id).once
+    end
+
+    it 'does not use a dangling conversation ID for response flags', :aggregate_failures do
+      id = original.conversation_id
+      Conversation.delete(id)
+      allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call).and_call_original
+
+      post_reply(original.id)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(muted: false)
+      expect(user.account.statuses.sole.conversation_id).to eq(id)
+      expect(NativeTimelineRelationshipQueries::StatusFlags).to have_received(:call).with(anything, hash_including(conversation_ids: [nil])).once
+    end
+
+    it 'keeps a forbidden parent indistinguishable from a missing parent', :aggregate_failures do
+      original.account.block!(user.account)
+      allow(HomeTimelineDatabase).to receive(:with_status_creation_writer).and_call_original
+
+      post_reply(original.id)
+      hidden = [response.status, response.parsed_body]
+      post_reply((2**63) - 1)
+
+      expect(hidden).to eq([404, response.parsed_body])
+      expect(response).to have_http_status(:not_found)
+      expect(user.account.statuses).to be_empty
+      expect(HomeTimelineDatabase).not_to have_received(:with_status_creation_writer)
+    end
+
+    it 'keeps rich replies and noncanonical IDs on the stock writer', :aggregate_failures do
+      allow(HomeTimelineDatabase).to receive(:with_status_creation_writer).and_call_original
+
+      post_reply(original.id, text: 'A #tagged reply')
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body[:tags].pluck(:name)).to eq(['tagged'])
+      post_reply("0#{original.id}")
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body[:in_reply_to_id]).to eq(original.id.to_s)
+      expect(HomeTimelineDatabase).not_to have_received(:with_status_creation_writer)
+    end
+  end
+
   it 'does not enter the write experiment without the environment flag' do
     events = probe_status_write(opt_in: nil) do
       post '/api/v1/statuses', headers: write_headers, params: { status: 'Stock' }

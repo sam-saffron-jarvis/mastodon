@@ -52,10 +52,11 @@ class PostStatusService < BaseService
     @standalone_status = false
     @account     = account
     @options     = options
-    @native_plain_response = @options[:native_plain_commit]
     @text        = @options[:text] || ''
     @in_reply_to = @options[:thread]
     @quoted_status = @options[:quoted_status]
+    @native_plain_commit = @options[:native_plain_commit] && @in_reply_to.nil?
+    @native_plain_response = @native_plain_commit
 
     preprocess_attributes!
 
@@ -83,18 +84,26 @@ class PostStatusService < BaseService
     @native_plain_response
   end
 
+  def standalone_status?
+    @standalone_status
+  end
+
   private
 
   def create_immediate_status
     attributes = status_attributes
     if @options[:native_plain_commit] && (!idempotency_given? || @options[:native_keyed_create]) && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
-       StandalonePlainCreation.supported?(@account, attributes)
-      @standalone_status = true
+       standalone_reply_options? && StandalonePlainCreation.supported?(@account, attributes)
+      @standalone_status = @native_plain_commit = true
       StandalonePlainCreation.new(@account, attributes).call
     else
       ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
-                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @options[:native_plain_commit])
+                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit)
     end
+  end
+
+  def standalone_reply_options?
+    @in_reply_to.nil? || @options.values_at(:scheduled_at, :media_ids, :poll, :idempotency, :sensitive, :spoiler_text).all?(&:nil?)
   end
 
   def preprocess_attributes!
@@ -151,7 +160,7 @@ class PostStatusService < BaseService
   end
 
   def postprocess_status!
-    if @options[:native_plain_commit]
+    if @native_plain_commit
       source = @standalone_status && !Status.connection_pool.active_connection? ? HomeTimelineDatabase : Qsql.source
       process_hashtags_service.call(@status, empty_tags_source: source)
     else
@@ -196,7 +205,7 @@ class PostStatusService < BaseService
   end
 
   def poll_for_notification
-    return @status.poll unless @options[:native_plain_commit] && @status.instance_of?(Status) && @status.persisted?
+    return @status.poll unless @native_plain_commit && @status.instance_of?(Status) && @status.persisted?
 
     association = @status.association(:poll)
     pool = Status.connection_pool

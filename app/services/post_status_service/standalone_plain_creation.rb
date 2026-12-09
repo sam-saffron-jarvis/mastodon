@@ -1,29 +1,72 @@
 # frozen_string_literal: true
 
-# Standalone writer for the narrow, local root text case. Unsupported requests
-# still use the normal model save and all of its callbacks and associations.
+# Standalone writer for plain local roots and replies to a visible local root.
+# Unsupported requests keep the normal model save and all of its callbacks.
 class PostStatusService::StandalonePlainCreation
   Queries = NativeStatusCreationQueries
-  INPUTS = %i(text media_attachments ordered_media_attachment_ids sensitive spoiler_text visibility language application rate_limit quote_approval_policy).freeze
-  private_constant :Queries, :INPUTS
+  INPUTS = %i(text media_attachments ordered_media_attachment_ids sensitive spoiler_text visibility language application rate_limit quote_approval_policy thread).freeze
+  STATUS_STAT_COLUMNS = %w(created_at favourites_count id quotes_count reblogs_count replies_count status_id untrusted_favourites_count untrusted_reblogs_count updated_at).freeze
+  private_constant :Queries, :INPUTS, :STATUS_STAT_COLUMNS
 
   def self.supported?(account, attributes)
-    return false unless HomeTimelineDatabase.direct_available? && ActiveRecord.default_timezone == :utc
-    return false if Chewy.enabled? || Mastodon::Feature.fasp_enabled?
-    return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
-    return false if DatabaseHelper.replica_enabled? || ApplicationRecord.connection_pool.active_connection?
-    return false unless account.instance_of?(Account) && account.persisted? && account.local? && !account.unavailable? && !account.has_changes_to_save?
-    return false if account.association(:statuses).loaded? || account.association(:statuses).target.present? || account.association(:account_stat).loaded?
+    return false unless writer_available? && supported_account?(account)
+
     text = attributes[:text]
-    return false unless attributes[:visibility].to_s == 'public' && text.is_a?(String) && !Account::MENTION_RE.match?(text) && Extractor.extract_urls_with_indices(text).empty?
+    return false unless attributes[:visibility].to_s == 'public' && text.is_a?(String)
+    parent = attributes[:thread]
+    if parent.nil?
+      return false if Account::MENTION_RE.match?(text) || Extractor.extract_urls_with_indices(text).any?
+    else
+      return false unless plain_reply_text?(text) && reply_parent?(parent) && reply_stat_schema?
+    end
     return false unless attributes[:media_attachments] == [] && attributes[:ordered_media_attachment_ids] == []
     return false unless attributes.keys.all? { |key| INPUTS.include?(key) }
 
+    creation_schema?
+  end
+
+  def self.reply_candidate?(account)
+    writer_available? && supported_account?(account) && creation_schema? && reply_stat_schema? &&
+      Account.connection_pool.equal?(Status.connection_pool) && Account.current_scope.nil? && !Account.default_scopes?
+  end
+
+  def self.reply_parent?(parent)
+    parent.instance_of?(Status) && parent.persisted? && !parent.has_changes_to_save? && !parent.marked_for_destruction? &&
+      parent.local? && parent.public_visibility? && !parent.reply? && !parent.reblog? && !parent.discarded? &&
+      !parent.association(:status_stat).loaded? && !parent.association(:status_stat).target
+  end
+
+  def self.plain_reply_text?(text)
+    text.is_a?(String) && text.valid_encoding? && !text.match?(%r{[#@:/]}) && !Account::MENTION_RE.match?(text) &&
+      Extractor.extract_hashtags(text).empty? && Extractor.extract_urls_with_indices(text).empty?
+  end
+
+  def self.writer_available?
+    HomeTimelineDatabase.direct_available? && ActiveRecord.default_timezone == :utc &&
+      !Chewy.enabled? && !Mastodon::Feature.fasp_enabled? && !DatabaseHelper.replica_enabled? &&
+      ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes &&
+      !ApplicationRecord.connection_pool.active_connection?
+  end
+
+  def self.supported_account?(account)
+    account.instance_of?(Account) && account.persisted? && account.local? && !account.unavailable? && !account.has_changes_to_save? &&
+      !account.association(:statuses).loaded? && account.association(:statuses).target.blank? && !account.association(:account_stat).loaded?
+  end
+
+  def self.creation_schema?
     pool = ApplicationRecord.connection_pool
     [Status, Conversation, AccountStat].all? { |model| model.connection_pool.equal?(pool) && model.current_scope.nil? } &&
       Status.native_plain_insert_schema? && Conversation.column_names.sort == %w(created_at id parent_account_id parent_status_id updated_at uri) &&
       !Conversation.default_scopes? && !AccountStat.default_scopes?
   end
+
+  def self.reply_stat_schema?
+    Status.current_role == :writing && !Status.current_preventing_writes &&
+      StatusStat.connection_pool.equal?(Status.connection_pool) && !StatusStat.current_scope && !StatusStat.default_scopes? &&
+      StatusStat.primary_key == 'id' && StatusStat.column_names.sort == STATUS_STAT_COLUMNS &&
+      StatusStat.record_timestamps && StatusStat.partial_updates? && !StatusStat.partial_inserts?
+  end
+  private_class_method :writer_available?, :supported_account?, :creation_schema?, :reply_stat_schema?
 
   def self.build_draft(account, attributes)
     Status.new(attributes.merge(account:)).tap { |draft| draft.standalone_plain_creation = true }
@@ -32,6 +75,7 @@ class PostStatusService::StandalonePlainCreation
   def initialize(account, attributes)
     @account = account
     @application = attributes[:application]
+    @parent = attributes[:thread]
     @draft = self.class.build_draft(account, attributes)
   end
 
@@ -58,20 +102,20 @@ class PostStatusService::StandalonePlainCreation
     rate_recorded = false
     committed = false
     status = db.transaction do
-      conversation_time = Time.now.utc.floor(6)
-      conversation_id = Queries::InsertRootConversation.call(db, created_at: conversation_time, updated_at: conversation_time)
-      now = Time.now.utc.floor(6)
-      row = Queries::InsertStandalonePlainStatus.call(
-        db, account_id: @account.id, application_id: @application&.id, conversation_id:, created_at: now, updated_at: now,
-        language: @draft.language, quote_approval_policy: @draft.quote_approval_policy, sensitive: @draft.sensitive,
-        spoiler_text: @draft.spoiler_text, text: @draft.text, visibility: Status.visibilities.fetch(@draft.visibility)
-      )
+      conversation_id = @draft.conversation_id
+      unless @parent
+        conversation_time = Time.now.utc.floor(6)
+        conversation_id = Queries::InsertRootConversation.call(db, created_at: conversation_time, updated_at: conversation_time)
+      end
+      row = insert_status(db, conversation_id)
       if rate_limiter
         rate_limiter.record!
         rate_recorded = true
       end
-      linked_at = Time.now.utc.floor(6)
-      Queries::LinkRootConversation.variant(:timestamp).call(db, id: conversation_id, parent_status_id: row.id, parent_account_id: @account.id, updated_at: linked_at)
+      unless @parent
+        linked_at = Time.now.utc.floor(6)
+        Queries::LinkRootConversation.variant(:timestamp).call(db, id: conversation_id, parent_status_id: row.id, parent_account_id: @account.id, updated_at: linked_at)
+      end
       hydrate(row, conversation_time, linked_at)
     end
     committed = true
@@ -80,15 +124,33 @@ class PostStatusService::StandalonePlainCreation
     rate_limiter.rollback! if rate_recorded && !committed
   end
 
+  def insert_status(db, conversation_id)
+    now = Time.now.utc.floor(6)
+    binds = {
+      account_id: @account.id, application_id: @application&.id, conversation_id:, created_at: now, updated_at: now,
+      language: @draft.language, quote_approval_policy: @draft.quote_approval_policy, sensitive: @draft.sensitive,
+      spoiler_text: @draft.spoiler_text, text: @draft.text, visibility: Status.visibilities.fetch(@draft.visibility),
+    }
+    if @parent
+      Queries::InsertStandalonePlainReply.call(db, **binds, in_reply_to_id: @draft.in_reply_to_id, in_reply_to_account_id: @draft.in_reply_to_account_id)
+    else
+      Queries::InsertStandalonePlainStatus.call(db, **binds)
+    end
+  end
+
   def hydrate(row, conversation_time, linked_at)
     status = Status.instantiate(row.to_h.stringify_keys)
-    root = Conversation.instantiate('id' => row.conversation_id, 'uri' => nil, 'parent_status_id' => status.id,
-                                    'parent_account_id' => @account.id, 'created_at' => conversation_time, 'updated_at' => linked_at)
-    root.association(:parent_status).target = status
-    root.association(:parent_account).target = @account
     status.association(:account).target = @account
     status.association(:application).target = @application
-    status.association(:conversation).target = root
+    if @parent
+      status.association(:thread).target = @parent
+    else
+      root = Conversation.instantiate('id' => row.conversation_id, 'uri' => nil, 'parent_status_id' => status.id,
+                                      'parent_account_id' => @account.id, 'created_at' => conversation_time, 'updated_at' => linked_at)
+      root.association(:parent_status).target = status
+      root.association(:parent_account).target = @account
+      status.association(:conversation).target = root
+    end
     status
   end
 
@@ -97,10 +159,35 @@ class PostStatusService::StandalonePlainCreation
   def after_commit(db, status)
     TriggerWebhookWorker.perform_async('status.created', 'Status', status.id)
     Queries::IncrementAccountStatusCount.call(db, account_id: @account.id, status_created_at: status.created_at.utc.floor(6))
+    increment_parent_replies(db) if @parent
     uri = ActivityPub::TagManager.instance.uri_for(status)
     status[:uri] = uri
     status.clear_attribute_changes([:uri])
     Queries::StoreLocalUri.call(db, id: status.id, uri:)
     ActivityTracker.increment('activity:statuses:local')
+  end
+
+  def increment_parent_replies(db)
+    row = Queries::ParentStatusStat.call(db, status_id: @parent.id)
+    stat = row ? StatusStat.instantiate(row.to_h.stringify_keys) : StatusStat.new(status_id: @parent.id)
+    stat.association(:status).target = @parent
+    stat.replies_count += 1 # The stock getter clamps a negative stored count to zero.
+    return unless stat.valid? # Also applies StatusStat's stock untrusted-count clamps.
+
+    now = Time.now.utc
+    ActiveRecord::Base.clear_query_caches_for_current_thread if StatusStat.connection_pool.dirties_query_cache
+    # The read above is outside this write transaction. Preserve stock's race
+    # boundaries (including a possible first-insert conflict), without retrying.
+    db.transaction do
+      if row
+        stat.updated_at = now
+        changes = stat.changes_to_save.transform_values(&:last).symbolize_keys
+        changes[:updated_at] = changes[:updated_at].utc.floor(6) if changes.key?(:updated_at)
+        Queries::UpdateParentStatusStat.variant(*(changes.keys - [:replies_count])).call(db, id: stat.id, **changes)
+      else
+        binds = stat.attributes.symbolize_keys.except(:id, :created_at, :updated_at)
+        Queries::InsertParentStatusStat.call(db, **binds, now: now.floor(6))
+      end
+    end
   end
 end

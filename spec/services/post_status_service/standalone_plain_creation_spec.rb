@@ -60,6 +60,82 @@ RSpec.describe PostStatusService::StandalonePlainCreation, :clean_committed_reco
     expect(status.reload).to have_attributes(account_id: account.id, text: 'Standalone public post')
   end
 
+  context 'when replying to a local public root' do
+    let(:parent) { Fabricate(:status, visibility: :public) }
+    let(:reply_attributes) { attributes.merge(thread: parent) }
+
+    it 'commits the reply before webhook, author and parent stats, URI, activity, and dispatch', :aggregate_failures do
+      account
+      parent
+      ApplicationRecord.connection_pool.release_connection
+      expect(described_class.supported?(account, reply_attributes)).to be(true)
+      expect(described_class.supported?(account, reply_attributes.merge(text: 'Hello @author'))).to be(false)
+      allow(Setting).to receive(:[]).and_call_original
+      allow(Setting).to receive(:[]).with('email_subscriptions', source: HomeTimelineDatabase).and_return(false)
+      allow(ActivityTracker).to receive(:increment).and_call_original
+      expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).ordered.and_call_original
+      expect(NativeStatusCreationQueries::IncrementAccountStatusCount).to receive(:call).ordered.and_call_original
+      expect(NativeStatusCreationQueries::ParentStatusStat).to receive(:call).ordered.and_wrap_original do |query, db, **binds|
+        expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
+        query.call(db, **binds)
+      end
+      expect(NativeStatusCreationQueries::InsertParentStatusStat).to receive(:call).ordered.and_call_original
+      expect(NativeStatusCreationQueries::StoreLocalUri).to receive(:call).ordered.and_call_original
+      expect(ActivityTracker).to receive(:increment).with('activity:statuses:local').ordered.and_call_original
+      expect(LinkCrawlWorker).to receive(:perform_async).ordered.and_call_original
+      service = PostStatusService.new
+      status = nil
+
+      events = capture_notifications(/\Asql\.(active_record|qsql)\z/) do
+        status = service.call(account, text: 'Plain reply', visibility: 'public', thread: parent, with_rate_limit: true, native_plain_commit: true)
+      end
+
+      expect(service).to be_standalone_status
+      expect(events.select { |event| event.name == 'sql.active_record' && event.payload[:name] != 'SCHEMA' }).to be_empty
+      labels = events.map { |event| event.payload[:label] }
+      expect(labels).to include('NativeStatusCreationQueries::InsertStandalonePlainReply')
+      expect(labels).not_to include('NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::LinkRootConversation[timestamp]')
+      expect(status.reload).to have_attributes(reply: true, thread: parent, conversation_id: parent.conversation_id,
+                                               in_reply_to_account_id: parent.account_id, uri: be_present)
+      stat = parent.reload.status_stat
+      expect(stat).to have_attributes(replies_count: 1, favourites_count: 0, reblogs_count: 0, quotes_count: 0)
+      expect(stat.created_at).to eq(stat.updated_at)
+      expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status.id)
+    end
+
+    it 'updates the sampled row, preserving its creation time and stock clamps', :aggregate_failures do
+      stat = parent.create_status_stat!(favourites_count: 7, reblogs_count: 4, quotes_count: 3, created_at: 1.day.ago, updated_at: 1.day.ago)
+      stat.update_columns(replies_count: -5, untrusted_favourites_count: -3, untrusted_reblogs_count: StatusStat::MAX_UNTRUSTED_COUNT + 1)
+      parent.reload
+      original_time = stat.reload.created_at
+      allow(NativeStatusCreationQueries::ParentStatusStat).to receive(:call).and_wrap_original do |query, db, **binds|
+        query.call(db, **binds).tap { stat.update_columns(replies_count: 10, favourites_count: 8) }
+      end
+
+      described_class.new(account, reply_attributes).call
+
+      expect(stat.reload).to have_attributes(created_at: original_time, updated_at: be > original_time, replies_count: 1,
+                                             favourites_count: 8, reblogs_count: 4, quotes_count: 3,
+                                             untrusted_favourites_count: 0, untrusted_reblogs_count: StatusStat::MAX_UNTRUSTED_COUNT)
+    end
+
+    it 'does not replay a committed reply after a competing first stat insert', :aggregate_failures do
+      parent
+      allow(NativeStatusCreationQueries::ParentStatusStat).to receive(:call).and_wrap_original do |query, db, **binds|
+        query.call(db, **binds).tap { StatusStat.create!(status: parent, replies_count: 9) }
+      end
+
+      count_before = account.reload.statuses_count
+      expect { described_class.new(account, reply_attributes).call }.to raise_error(ActiveRecord::RecordNotUnique)
+
+      status = Status.where(account_id: account.id, in_reply_to_id: parent.id).sole
+      expect(status).to have_attributes(in_reply_to_id: parent.id, uri: nil)
+      expect(account.reload.statuses_count).to eq(count_before + 1)
+      expect(parent.reload.replies_count).to eq(9)
+      expect(NativeStatusCreationQueries::ParentStatusStat).to have_received(:call).once
+    end
+  end
+
   it 'rejects other writes and restores the default read-only policy' do
     operation = ->(db) { NativeScheduledStatusQueries::Delete.call(db, id: 42) }
     expect { HomeTimelineDatabase.with_status_creation_writer(&operation) }.to raise_error(ActiveRecord::ReadOnlyError)

@@ -21,16 +21,19 @@ class NativeWriteStatusRelationships
     @direct = HomeTimelineDatabase.direct_available? && !DatabaseHelper.replica_enabled? && Status.current_role == :writing &&
               !Status.current_preventing_writes && !Status.connection_pool.active_connection?
     source = @direct ? HomeTimelineDatabase : Qsql.source
-    # Stock checks the associated conversation, not a dangling status column.
-    conversation = status.conversation
+    association = status.association(:conversation)
+    direct_conversation = @direct && status.reply? && can_preload?(association) && !association.target
+    conversation_id = status.conversation&.id unless direct_conversation
     pinnable = status.account_id == account.id && StatusRelationshipsPresenter::PINNABLE_VISIBILITIES.include?(status.visibility)
     flags = source.with(connection_owner: Status) do |db|
       read_for_render(db) do
+        # Stock checks for an associated row, not just the inherited ID.
+        conversation_id = NativeStatusCreationQueries::ResponseConversationId.call(db, id: status.conversation_id) if direct_conversation && status.conversation_id
         rows = NativeTimelineRelationshipQueries::StatusFlags.call(
           db,
           viewer_id: account.id,
           status_ids: [status.id],
-          conversation_ids: [conversation&.id],
+          conversation_ids: [conversation_id],
           pinnable_status_ids: pinnable ? [status.id] : [],
           standalone: true
         )
