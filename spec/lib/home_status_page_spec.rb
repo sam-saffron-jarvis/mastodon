@@ -72,7 +72,7 @@ RSpec.describe HomeStatusPage do
       page = [Status.find(boost.id)]
       queries = capture_notifications('sql.qsql') { described_class.preload(page) }
 
-      expect(queries.map { |event| event.payload[:label] }).to contain_exactly('HomeStatusPageQueries::Payloads', 'HomeStatusPageQueries::Authors')
+      expect(queries.map { |event| event.payload[:label] }).to contain_exactly('HomeStatusPageQueries::Related', 'HomeStatusPageQueries::Payloads', 'HomeStatusPageQueries::Authors')
       expect(page.sole).to have_attributes(replies_count: 0, favourites_count: 0)
       expect(page.sole.reblog).to have_attributes(replies_count: 0, favourites_count: 7)
     end

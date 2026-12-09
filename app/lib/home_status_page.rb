@@ -5,7 +5,7 @@ module HomeStatusPage
   SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
   ASSOCIATIONS = (Status::CACHEABLE_ASSOCIATIONS.grep(Symbol).excluding(:status_stat, :media_attachments, :preloadable_poll, :conversation, :application) +
                   [:active_mentions, { tagged_objects: :object, preview_cards_status: :preview_card, quote: :status }]).freeze
-  PRELOADS = [*ASSOCIATIONS, :thread, { reblog: ASSOCIATIONS }].freeze
+  PRELOADS = [*ASSOCIATIONS, { reblog: ASSOCIATIONS }].freeze
   private_constant :SIGNED_BIGINT, :ASSOCIATIONS, :PRELOADS
 
   Selection = Data.define(:ids, :account_id, :limit, :filters, :oldest_window, :read_required) do
@@ -24,6 +24,7 @@ module HomeStatusPage
   def self.preload(statuses)
     return statuses if statuses.empty?
 
+    attach_related_statuses(statuses)
     ActiveRecord::Associations::Preloader.new(records: statuses, associations: PRELOADS).call
     occurrences = statuses + statuses.filter_map(&:reblog)
     cards = occurrences.filter_map { |status| status.preview_cards_status&.preview_card }
@@ -44,6 +45,22 @@ module HomeStatusPage
     occurrences.each { |status| attach_payload(status, payloads.fetch(status.id)) }
     statuses
   end
+
+  def self.attach_related_statuses(statuses)
+    ids = statuses.flat_map { |status| [status.in_reply_to_id, status.reblog_of_id] }.compact.uniq
+    related = if ids.empty?
+                {}
+              else
+                Qsql.source.with(connection_owner: Status) do |db|
+                  HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
+                end
+              end
+    statuses.each do |status|
+      status.association(:thread).target = related[status.in_reply_to_id]
+      status.association(:reblog).target = related[status.reblog_of_id]
+    end
+  end
+  private_class_method :attach_related_statuses
 
   def self.build_author(row)
     account = Account.instantiate(row.attributes)

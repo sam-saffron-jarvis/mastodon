@@ -35,6 +35,12 @@ module HomeStatusPageQueries
     ORDER BY page.id DESC
   SQL
 
+  Related = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT {columns}
+    FROM statuses s
+    WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
+  SQL
+
   Authors = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
     SELECT a.id,
            to_jsonb(a) - 'private_key' AS attributes,
