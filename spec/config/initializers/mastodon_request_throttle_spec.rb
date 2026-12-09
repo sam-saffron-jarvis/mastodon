@@ -2,20 +2,14 @@
 
 require 'rails_helper'
 
-RSpec.describe Rack::Attack, type: :request do
+RSpec.describe MastodonRequestThrottle, type: :request do
   def app
     Rails.application
   end
 
   shared_examples 'throttled endpoint' do
     before do
-      # Rack::Attack periods are not rolling, so avoid flaky tests by setting the time in a way
-      # to avoid crossing period boundaries.
-
-      # The code Rack::Attack uses to set periods is the following:
-      # https://github.com/rack/rack-attack/blob/v6.7.0/lib/rack/attack/cache.rb#L70-L72
-      # So we want to minimize `Time.now.to_i % period`
-
+      # Align with the start of a fixed window to avoid crossing it mid-example.
       travel_to Time.zone.at(counter_prefix * period.seconds)
     end
 
@@ -74,8 +68,8 @@ RSpec.describe Rack::Attack, type: :request do
   it 'classifies API requests by the full Rack path at root and under a mount', :aggregate_failures do
     bookmark_path = '/api/v1/statuses/42/bookmark'
     expect(described_class::Request.new('SCRIPT_NAME' => '', 'PATH_INFO' => bookmark_path)).to be_api_request
-    expect(described_class::Request.new('SCRIPT_NAME' => '', 'PATH_INFO' => '/auth')).not_to be_api_request
-    expect(described_class::Request.new('SCRIPT_NAME' => '/mastodon', 'PATH_INFO' => bookmark_path)).not_to be_api_request
+    expect(described_class::Request.new('SCRIPT_NAME' => '', 'PATH_INFO' => '/auth')).to_not be_api_request
+    expect(described_class::Request.new('SCRIPT_NAME' => '/mastodon', 'PATH_INFO' => bookmark_path)).to_not be_api_request
     expect(described_class::Request.new('SCRIPT_NAME' => '/api', 'PATH_INFO' => '/v1/statuses/42/bookmark')).to be_api_request
   end
 

@@ -73,7 +73,8 @@ gem 'parslet'
 gem 'premailer-rails'
 gem 'public_suffix', '~> 7.0'
 gem 'pundit', '~> 2.3'
-gem 'rack-attack', '~> 6.6'
+# Kept unloaded while the stock-comparison deck still references Rack::Attack.
+gem 'rack-attack', '~> 6.6', require: false
 gem 'rack-cors', require: 'rack/cors'
 gem 'rack-proxy', require: 'rack/proxy'
 gem 'rails-i18n', '~> 8.0'

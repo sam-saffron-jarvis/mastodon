@@ -173,7 +173,7 @@ RSpec.describe 'Native account relationships API' do
 
     def revoke_in_per_token_throttle
       bucket = "throttle_per_token_api:#{token.id}"
-      allow(Rack::Attack.cache).to receive(:count).and_wrap_original do |count, key, period|
+      allow(MastodonRequestThrottle.cache).to receive(:count).and_wrap_original do |count, key, period|
         count.call(key, period).tap do
           token.update_column(:revoked_at, Time.current) if key == bucket && token.revoked_at.nil?
         end

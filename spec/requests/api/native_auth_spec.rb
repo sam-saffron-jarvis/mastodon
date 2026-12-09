@@ -179,10 +179,10 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
   end
 
-  it 'sees revocation after Rack::Attack classified the token when the controller reads it again' do
+  it 'sees revocation after MastodonRequestThrottle classified the token when the controller reads it again' do
     path = '/api/v1/timelines/home'
     discriminator = "throttle_per_token_api:#{token.id}"
-    allow(Rack::Attack.cache).to receive(:count).and_wrap_original do |count, key, period|
+    allow(MastodonRequestThrottle.cache).to receive(:count).and_wrap_original do |count, key, period|
       count.call(key, period).tap do
         token.update_column(:revoked_at, Time.current) if key == discriminator
       end
@@ -285,7 +285,7 @@ RSpec.describe 'Native API authentication' do
   it 'uses the same token bucket and 429 response before the controller' do
     path = '/api/v1/timelines/home'
     travel_to(Time.zone.at(1_800_000_000)) do
-      Rack::Attack.cache.write("#{Time.now.to_i / 300}:throttle_per_token_api:#{token.id}", 300, 300)
+      MastodonRequestThrottle.cache.write("#{Time.now.to_i / 300}:throttle_per_token_api:#{token.id}", 300, 300)
       rate_limit_headers = %w(X-RateLimit-Limit X-RateLimit-Remaining X-RateLimit-Reset)
       stock = request_with_auth(path, token, stock: true)
       stock_headers = response.headers.values_at(*rate_limit_headers)
@@ -375,7 +375,7 @@ RSpec.describe 'Native API authentication' do
 
     it 'uses the unchanged per-token bucket and 429 headers' do
       travel_to(Time.zone.at(1_800_000_000)) do
-        Rack::Attack.cache.write("#{Time.now.to_i / 300}:throttle_per_token_api:#{token.id}", 300, 300)
+        MastodonRequestThrottle.cache.write("#{Time.now.to_i / 300}:throttle_per_token_api:#{token.id}", 300, 300)
         rate_headers = %w(X-RateLimit-Limit X-RateLimit-Remaining X-RateLimit-Reset)
         stock = request_with_auth(account_path, token, stock: true)
         expected = response.headers.values_at(*rate_headers)
