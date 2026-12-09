@@ -16,30 +16,59 @@ module HomeStatusPage
     end
   end
 
-  # Only roots and their reblogs had status stats preloaded on the reader.
-  # Quoted status stats still load on demand in the rendering phase.
   def self.preload(statuses)
     return statuses if statuses.empty?
 
     attach_related_statuses(statuses)
-    occurrences = statuses + statuses.filter_map(&:reblog)
+    preload_payloads(statuses + statuses.filter_map(&:reblog), statuses.filter_map(&:thread))
+    statuses
+  end
+
+  # The stock serializer gets these accounts on the rendering connection:
+  # quoted_account supplies relationship keys; the status's account is used
+  # for policy and URLs. These need not be the same account.
+  def self.preload_render_quote_accounts(statuses)
+    quotes = statuses.filter_map { |status| status.proper&.quote }
+    return if quotes.empty?
+
+    local_or_accepted = quotes.select { |quote| quote.accepted? || quote.status.local? }
+    targets = local_or_accepted.filter_map(&:quoted_status)
+    ids = (quotes.filter_map(&:quoted_account_id) + targets.map(&:account_id)).uniq
+    return if ids.empty?
+
+    authors = HomeTimelineDatabase.with { |db| load_authors(db, ids) }
+    targets.each { |status| status.association(:account).target = authors[status.account_id] }
+    quotes.each { |quote| quote.association(:quoted_account).target = authors[quote.quoted_account_id] }
+  end
+
+  def self.preload_render_quote_status(status)
+    preload_payloads([status], [], nested_quotes: true) unless status.association(:status_stat).loaded?
+  end
+
+  def self.preload_payloads(occurrences, related, nested_quotes: false)
     selected = occurrences.uniq(&:id)
     HomeTimelineDatabase.with do |db|
       payloads = HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
                                                          conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id))
       occurrences.each { |status| attach_payload(status, payloads.fetch(status.id)) }
       cards = occurrences.filter_map { |status| status.preview_cards_status&.preview_card }
-      author_targets = occurrences + statuses.filter_map(&:thread) + occurrences.flat_map(&:active_mentions)
+      author_targets = occurrences + related + occurrences.flat_map(&:active_mentions)
+      if nested_quotes
+        quotes = occurrences.filter_map(&:quote)
+        quote_targets = fetch_related(db, quotes.filter_map(&:quoted_status_id).uniq)
+        quotes.each { |quote| quote.association(:quoted_status).target = quote_targets[quote.quoted_status_id] }
+        author_targets.concat(quote_targets.values).reject! { |record| record.association(:account).loaded? }
+      end
       author_ids = (author_targets.map(&:account_id) + cards.map(&:author_account_id)).compact.uniq
-      authors = HomeStatusPageQueries::Authors.call(db, ids: author_ids).transform_values! { |row| build_author(row) }
+      authors = load_authors(db, author_ids)
       author_targets.each { |record| record.association(:account).target = authors[record.account_id] }
       cards.each { |card| card.association(:author_account).target = authors[card.author_account_id] }
     end
     # Other polymorphic targets still use their model's association scope.
     tagged_objects = occurrences.flat_map(&:tagged_objects).reject { |tagged| tagged.association(:object).loaded? }
     ActiveRecord::Associations::Preloader.new(records: tagged_objects, associations: :object).call unless tagged_objects.empty?
-    statuses
   end
+  private_class_method :preload_payloads
 
   # The reader only needs these fields if keyword filters read searchable
   # text. Other quote payloads remain owned by the rendering connection.
@@ -80,11 +109,19 @@ module HomeStatusPage
   def self.load_related(ids)
     return {} if ids.empty?
 
-    HomeTimelineDatabase.with do |db|
-      HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
-    end
+    HomeTimelineDatabase.with { |db| fetch_related(db, ids) }
   end
   private_class_method :load_related
+
+  def self.fetch_related(db, ids)
+    HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
+  end
+  private_class_method :fetch_related
+
+  def self.load_authors(db, ids)
+    HomeStatusPageQueries::Authors.call(db, ids:).transform_values! { |row| build_author(row) }
+  end
+  private_class_method :load_authors
 
   def self.build_author(row)
     account = Account.instantiate(row.attributes)
@@ -107,8 +144,10 @@ module HomeStatusPage
     status.association(:status_stat).target = row
     status.association(:application).target = row.application && Doorkeeper::Application.instantiate(row.application)
     status.association(:conversation).target = row.conversation && Conversation.instantiate(row.conversation)
-    status.association(:preloadable_poll).target = row.poll && Poll.instantiate(row.poll)
-    status.association(:media_attachments).target = row.attachments ? row.attachments.map { |data| MediaAttachment.instantiate(data) } : []
+    poll = status.association(:preloadable_poll)
+    poll.target = row.poll && Poll.instantiate(row.poll) unless poll.loaded?
+    media = status.association(:media_attachments)
+    media.target = row.attachments ? row.attachments.map { |data| MediaAttachment.instantiate(data) } : [] unless media.loaded?
     status.association(:tags).target = row.tags ? row.tags.map { |data| Tag.instantiate(data) } : []
     status.association(:tagged_objects).target = row.tagged_objects ? row.tagged_objects.map { |data| build_tagged_object(status, data) } : []
     card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)

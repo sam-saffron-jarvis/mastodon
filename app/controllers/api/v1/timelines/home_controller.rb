@@ -29,13 +29,18 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
       @relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
     end
 
-    ar_fixed&.preload_serialization
+    if ar_fixed
+      ar_fixed.preload_serialization
+    else
+      HomeStatusPage.preload_render_quote_accounts(@statuses)
+    end
 
     add_async_refresh_header(account_home_feed.async_refresh, retry_seconds: 5)
 
     render json: @statuses,
            each_serializer: REST::StatusSerializer,
            relationships: @relationships,
+           home_quote_payloads: ar_fixed.nil?,
            status: account_home_feed.regenerating? ? 206 : 200
   end
 

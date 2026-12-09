@@ -161,6 +161,32 @@ RSpec.describe HomeStatusPage do
       expect(statuses.map { |status| status.quote.quoted_status }).to eq([kept, nil])
     end
 
+    it 'preloads visible quote payloads without replacing reader-loaded media', :aggregate_failures do
+      target = Fabricate(:status)
+      nested = Fabricate(:status)
+      media = Fabricate(:media_attachment, status: target, description: 'original caption')
+      mention = Fabricate(:mention, status: target)
+      Fabricate(:quote, status: original, quoted_status: target, state: :accepted)
+      Fabricate(:quote, status: target, quoted_status: nested, state: :accepted)
+      page = described_class.preload([Status.find(original.id)])
+      described_class.preload_quote_targets(page)
+      quoted = page.sole.quote.quoted_status
+      described_class.preload_filter_inputs([quoted])
+      media.update_column(:description, 'updated caption')
+
+      described_class.preload_render_quote_accounts(page)
+      described_class.preload_render_quote_status(quoted)
+
+      queries = capture_notifications('sql.active_record') do
+        expect(quoted.account).to eq(target.account)
+        expect(quoted.active_mentions.map(&:account_id)).to eq([mention.account_id])
+        expect(quoted.media_attachments.sole.description).to eq('original caption')
+        expect(quoted.quote.quoted_status.account_id).to eq(nested.account_id)
+        expect(quoted.quote.quoted_status.account).to eq(nested.account)
+      end
+      expect(queries).to be_empty
+    end
+
     it 'loads only missing quoted filter inputs and uses the stock attachment order', :aggregate_failures do
       media = Fabricate(:media_attachment, status: original, description: 'caption')
       original.update_column(:ordered_media_attachment_ids, [media.id])
