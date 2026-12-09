@@ -56,6 +56,10 @@ module HomeStatusPageQueries
     WHERE a.id = ANY(:ids::bigint[])
   SQL
 
+  Follows = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM follows WHERE account_id = :account_id AND target_account_id = :target_account_id)
+  SQL
+
   QuoteFilterPayloads = many(<<~SQL).index_by(:id)
     SELECT status.id,
            row_to_json(polls) AS poll,
@@ -74,7 +78,10 @@ module HomeStatusPageQueries
            row_to_json(polls) AS poll,
            row_to_json(conversations) AS conversation,
            CASE WHEN apps.id IS NOT NULL THEN json_build_object('id', apps.id, 'name', apps.name, 'website', apps.website) END AS application,
-           (SELECT json_agg(media) FROM media_attachments media WHERE media.status_id = page.status_id) AS attachments,
+           media.attachments,
+           CASE WHEN :render_media::boolean AND media.attachments IS NOT NULL THEN COALESCE((
+             SELECT TRUE FROM statuses s WHERE s.id = page.status_id AND s.deleted_at IS NULL
+           ), FALSE) END AS media_status_kept,
            (SELECT json_agg(mentions) FROM mentions WHERE mentions.status_id = page.status_id AND NOT mentions.silent) AS mentions,
            (SELECT json_agg(tags) FROM statuses_tags edge JOIN tags ON tags.id = edge.tag_id WHERE edge.status_id = page.status_id) AS tags,
            (SELECT json_agg(to_jsonb(tagged) || jsonb_build_object('collection', to_jsonb(collections)))
@@ -90,6 +97,9 @@ module HomeStatusPageQueries
     LEFT JOIN polls ON polls.id = page.poll_id
     LEFT JOIN conversations ON conversations.id = page.conversation_id
     LEFT JOIN oauth_applications apps ON apps.id = page.application_id
+    LEFT JOIN LATERAL (
+      SELECT json_agg(attachment) AS attachments FROM media_attachments attachment WHERE attachment.status_id = page.status_id
+    ) media ON TRUE
     LEFT JOIN quotes ON quotes.status_id = page.status_id
     LEFT JOIN LATERAL (
       SELECT * FROM preview_cards_statuses WHERE status_id = page.status_id LIMIT 1

@@ -15,7 +15,7 @@ class EntityCache
     end
   end
 
-  def emoji(shortcodes, domain, source: Qsql.source)
+  def emoji(shortcodes, domain, source: nil)
     shortcodes = Array(shortcodes)
     return [] if shortcodes.empty?
 
@@ -29,7 +29,7 @@ class EntityCache
     if uncached_ids.empty?
       uncached = {}
     else
-      uncached = find_emojis(shortcodes, domain, source:)
+      uncached = find_emojis(shortcodes, domain, source || Qsql.source)
       uncached.each_value { |item| Rails.cache.write(to_key(:emoji, item.shortcode, domain), item, expires_in: MAX_EXPIRATION) }
     end
 
@@ -53,7 +53,7 @@ class EntityCache
     Account.instantiate(row.to_h.stringify_keys) if row
   end
 
-  def find_emojis(shortcodes, domain, source:)
+  def find_emojis(shortcodes, domain, source)
     # Preserve the full shortcode set on a partially warm cache, and the
     # serialized AR values shared with existing workers.
     query = EntityCacheQueries::Emojis

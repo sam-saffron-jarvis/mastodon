@@ -126,6 +126,104 @@ RSpec.describe 'Native grouped notifications' do
     expect(report).to_not have_key('fallback')
   end
 
+  it 'batches reports and their collection IDs and renders target statistics with the Rails serializers', :aggregate_failures do
+    report = rows[:report].activity
+    target = report.target_account
+    target.account_stat.update!(followers_count: 7, following_count: -2, statuses_count: 3, last_status_at: Time.utc(2025, 2, 6, 10))
+    collection = Fabricate(:collection, account: target)
+    2.times { report.collection_reports.create!(collection:) }
+    report.update!(category: :spam, forwarded: false, action_taken_at: Time.utc(2025, 2, 7))
+
+    other_report = Fabricate(:report, account: report.account)
+    other_report.target_account.account_stat.destroy! if other_report.target_account.account_stat.persisted?
+    candidate_notification(user.account, :'admin.report', other_report)
+
+    events = capture_notifications(/\Asql\.(?:active_record|qsql)\z/) do
+      read_notifications({ types: %w(admin.report), supported_types: %w(favourite), expand_accounts: 'partial_avatars' })
+    end
+    direct, legacy = events.partition { |event| event.name == 'sql.qsql' }
+
+    expect(response).to have_http_status(200)
+    expect(direct.count { |event| event.payload[:label] == 'NativeNotificationQueries::Reports' }).to eq(1)
+    expect(legacy.map { |event| event.payload[:sql] }.grep(/(?:FROM|JOIN) "(?:reports|collection_reports|account_stats)"/)).to be_empty
+
+    newest, original = response.parsed_body[:notification_groups]
+    expect(original.dig(:fallback, :title)).to include('class="u-url mention"')
+    expect(original[:report]).to include(
+      id: report.id.to_s, collection_ids: [collection.id.to_s, collection.id.to_s], category: 'spam', forwarded: false,
+      action_taken: true, action_taken_at: match_api_datetime_format, rule_ids: nil,
+      target_account: include(id: target.id.to_s, followers_count: 7, following_count: 0, statuses_count: 3, last_status_at: '2025-02-06')
+    )
+    expect(newest[:report]).to include(
+      id: other_report.id.to_s, collection_ids: [], action_taken: false,
+      target_account: include(followers_count: 0, following_count: 0, statuses_count: 0, last_status_at: nil)
+    )
+  end
+
+  it 'skips the report query on pages with no report notifications' do
+    events = capture_notifications('sql.qsql') do
+      read_notifications({ types: %w(follow) })
+    end
+
+    expect(events.map { |event| event.payload[:label] }).not_to include('NativeNotificationQueries::Reports')
+  end
+
+  context 'with a poll notification' do
+    let(:poll_owner) { Fabricate(:remote_account, domain: 'poll-render.example') }
+    let(:poll_params) { { types: %w(poll) } }
+    let(:poll) do
+      status = Fabricate(:status, account: user.account)
+      Fabricate(:poll, status:, account: poll_owner, options: ['First :grouped_warm:', 'Second :grouped_cold:']).tap do |record|
+        status.update_column(:poll_id, record.id)
+        candidate_notification(user.account, :poll, record)
+      end
+    end
+
+    it 'uses the render source for the actual poll owner, cache misses and fresh viewer votes', :aggregate_failures do
+      warm = Fabricate(:custom_emoji, domain: poll_owner.domain, shortcode: 'grouped_warm')
+      cold = Fabricate(:custom_emoji, domain: poll_owner.domain, shortcode: 'grouped_cold', visible_in_picker: false)
+      Fabricate(:poll_vote, poll:, choice: 0)
+      Rails.cache.write('emoji:grouped_warm:poll-render.example', warm)
+      Rails.cache.delete('emoji:grouped_cold:poll-render.example')
+      allow(GroupedNotificationPollReads).to receive(:with).and_call_original
+
+      labels = capture_notifications(/\Asql\.qsql(?:\.entity_cache)?\z/) { read_notifications(poll_params) }.map { |event| event.payload[:label] }
+      expect(response.parsed_body.dig(:statuses, 0, :poll)).to include(voted: false, own_votes: [], emojis: [include(shortcode: warm.shortcode), include(shortcode: cold.shortcode, visible_in_picker: false)])
+      expect(labels.grep(/PollOwner|PollVoteQueries::(?:Voted|Choices)|EntityCacheQueries::Emojis\[remote\]/)).to contain_exactly('NativeNotificationQueries::PollOwner', 'PollVoteQueries::Voted', 'PollVoteQueries::Choices', 'EntityCacheQueries::Emojis[remote]')
+      expect(Rails.cache.read('emoji:grouped_cold:poll-render.example')).to be_a(CustomEmoji).and eq(cold)
+      expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: CustomEmoji).once
+      expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: ApplicationRecord).twice
+
+      Fabricate(:poll_vote, poll:, account: user.account, choice: 1)
+      labels = capture_notifications('sql.qsql.entity_cache') { read_notifications(poll_params) }.map { |event| event.payload[:label] }
+      expect(labels).to_not include('EntityCacheQueries::Emojis[remote]')
+      expect(response.parsed_body.dig(:statuses, 0, :poll)).to include(voted: true, own_votes: [1])
+    end
+
+    it 'does not repeat the owner statement for two polls by the same account', :aggregate_failures do
+      poll
+      status = Fabricate(:status, account: user.account)
+      other = Fabricate(:poll, status:, account: poll_owner)
+      status.update_column(:poll_id, other.id)
+      candidate_notification(user.account, :poll, other)
+
+      events = Account.cache { capture_notifications('sql.qsql') { read_notifications(poll_params) } }
+
+      expect(response.parsed_body[:statuses].size).to eq(2)
+      expect(events.count { |event| event.payload[:label] == 'NativeNotificationQueries::PollOwner' }).to eq(1)
+    end
+
+    it 'does not activate the poll source when the page falls back to Rails' do
+      poll
+      direct = read_notifications(poll_params)
+      allow(GroupedNotificationPage).to receive(:new).and_return(instance_double(GroupedNotificationPage, supported?: false))
+      allow(GroupedNotificationPollReads).to receive(:with).and_call_original
+
+      expect(read_notifications(poll_params)).to eq(direct)
+      expect(GroupedNotificationPollReads).to_not have_received(:with)
+    end
+  end
+
   it 'honors filtered notifications written by the notification policy' do
     viewer = user.account
     NotificationPolicy.create!(account: viewer, for_not_following: :filter)

@@ -96,11 +96,15 @@ module Account::Interactions
     block&.destroy
   end
 
-  def following?(other_account)
+  def following?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
 
     preloaded_relation(:following, other_id) do
-      active_relationships.exists?(target_account: other_account)
+      if source
+        source.following?(self, other_account) { active_relationships.exists?(target_account: other_account) }
+      else
+        active_relationships.exists?(target_account: other_account)
+      end
     end
   end
 
@@ -112,8 +116,8 @@ module Account::Interactions
     !following_anyone?
   end
 
-  def followed_by?(other_account)
-    other_account.following?(self)
+  def followed_by?(other_account, source: nil)
+    other_account.following?(self, source:)
   end
 
   def blocking?(other_account)

@@ -135,7 +135,10 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def emojis
-    object.unavailable? ? [] : object.emojis
+    return [] if object.unavailable?
+
+    source = instance_options[:home_render_reads]
+    source ? object.emojis(source:) : object.emojis
   end
 
   def fields
@@ -171,8 +174,9 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def noindex
-    if instance_options[:everyone_role_loader] || instance_options[:native_status_writer]
-      object.user&.settings&.[]('noindex') { Setting['noindex', source: HomeTimelineDatabase] }
+    source = instance_options[:home_render_reads]
+    if source || instance_options[:everyone_role_loader] || instance_options[:native_status_writer]
+      object.user&.settings&.[]('noindex') { Setting['noindex', source: source || HomeTimelineDatabase] }
     else
       object.user_prefers_noindex?
     end
@@ -188,7 +192,7 @@ class REST::AccountSerializer < ActiveModel::Serializer
     {
       automatic: object.feature_policy_as_keys(:automatic),
       manual: object.feature_policy_as_keys(:manual),
-      current_user: object.feature_policy_for_account(current_user&.account),
+      current_user: object.feature_policy_for_account(current_user&.account, follow_source: instance_options[:home_render_reads]),
     }
   end
 
@@ -205,7 +209,9 @@ class REST::AccountSerializer < ActiveModel::Serializer
   def email_subscriptions
     user = object.user
     loader = instance_options[:everyone_role_loader]
-    if user && user.role_id.nil? && loader
+    if (reads = instance_options[:home_render_reads]) && user
+      displayed_role(user).can?(:manage_email_subscriptions) { reads.everyone_role } && user.email_subscriptions_enabled?
+    elsif user && user.role_id.nil? && loader
       loader.call.can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
     else
       object.user_can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
@@ -215,8 +221,13 @@ class REST::AccountSerializer < ActiveModel::Serializer
   private
 
   def displayed_role(user)
-    loader = instance_options[:everyone_role_loader]
-    return loader.call if user && user.role_id.nil? && loader
+    if user && user.role_id.nil?
+      reads = instance_options[:home_render_reads]
+      return reads.everyone_role if reads
+
+      loader = instance_options[:everyone_role_loader]
+      return loader.call if loader
+    end
 
     user&.role
   end

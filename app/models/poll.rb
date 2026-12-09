@@ -53,16 +53,16 @@ class Poll < ApplicationRecord
     remote? && last_fetched_before_expiration? && time_passed_since_last_fetch?
   end
 
-  def voted?(account)
-    account.id == account_id || vote_exists?(account)
+  def voted?(account, source: nil)
+    account.id == account_id || vote_exists?(account, source:)
   end
 
-  def own_votes(account, source: Qsql.source)
+  def own_votes(account, source: nil)
     PollVoteRepository.choices(id, account.id, source:)
   end
 
-  def vote_exists?(account)
-    PollVoteRepository.voted?(id, account.id)
+  def vote_exists?(account, source: nil)
+    PollVoteRepository.voted?(id, account.id, source:)
   end
 
   def votes_exist?
@@ -71,8 +71,11 @@ class Poll < ApplicationRecord
 
   delegate :local?, :remote?, to: :account
 
-  def emojis(source: Qsql.source)
-    @emojis ||= CustomEmoji.from_text(options.join(' '), emoji_domain, source:)
+  def emojis(source: nil)
+    @emojis ||= begin
+      domain = source.respond_to?(:poll_owner) ? source.poll_owner(self) { account }.domain : emoji_domain
+      CustomEmoji.from_text(options.join(' '), domain, source:)
+    end
   end
 
   class Option < ActiveModelSerializers::Model

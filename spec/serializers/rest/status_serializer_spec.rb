@@ -10,6 +10,7 @@ RSpec.describe REST::StatusSerializer do
       options: {
         scope: current_user,
         scope_name: :current_user,
+        home_render_reads: home_render_reads,
       }
     )
   end
@@ -18,6 +19,34 @@ RSpec.describe REST::StatusSerializer do
   let(:alice) { Fabricate(:account, username: 'alice') }
   let(:bob)   { Fabricate(:account, username: 'bob', domain: 'other.com') }
   let(:status) { Fabricate(:status, account: alice) }
+  let(:home_render_reads) { nil }
+
+  describe '#quote_approval' do
+    let(:home_render_reads) { HomeStatusRenderReads }
+    let(:status) { Fabricate(:status, account: alice, quote_approval_policy: policy) }
+    let(:policy) { (InteractionPolicy::POLICY_FLAGS[:followers] << 16) | InteractionPolicy::POLICY_FLAGS[:following] }
+
+    before { alice.follow!(current_user.account) }
+
+    it 'uses the Home read source for both directions of the follow check', :aggregate_failures do
+      events = capture_notifications('sql.qsql') do
+        expect(subject['quote_approval']).to eq(
+          'automatic' => ['followers'],
+          'manual' => ['following'],
+          'current_user' => 'manual'
+        )
+      end
+
+      expect(events.count { |event| event.payload[:label] == 'HomeStatusPageQueries::Follows' }).to eq(2)
+    end
+
+    it 'honors preloaded follows without reading a different snapshot' do
+      current_user.account.use_preloaded_relations!(following: { alice.id => true })
+      expect(home_render_reads).to_not receive(:following?)
+
+      expect(subject['quote_approval']['current_user']).to eq('automatic')
+    end
+  end
 
   context 'with a local status' do
     context 'with a quote and a CW but no contents' do

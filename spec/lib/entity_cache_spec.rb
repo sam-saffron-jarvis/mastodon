@@ -34,6 +34,28 @@ RSpec.describe EntityCache do
       end
     end
 
+    it 'uses the Home source only on a miss and preserves the mixed-cache snapshot', :aggregate_failures do
+      cache = ActiveSupport::Cache::MemoryStore.new
+      allow(Rails).to receive(:cache).and_return(cache)
+      remote_domain = 'remote.test'
+      cache_lookup = described_class.instance
+      stale = Fabricate(:custom_emoji, domain: remote_domain, visible_in_picker: true)
+      fresh = Fabricate(:custom_emoji, domain: remote_domain)
+      local = Fabricate(:custom_emoji)
+      stale_key = cache_lookup.to_key(:emoji, stale.shortcode, remote_domain)
+      cache.write(stale_key, stale)
+      stale.update_columns(visible_in_picker: false)
+      expect(HomeStatusRenderReads).to receive(:with).with(connection_owner: CustomEmoji).once.and_call_original
+
+      mixed = cache_lookup.emoji([stale.shortcode, local.shortcode, fresh.shortcode], remote_domain, source: HomeStatusRenderReads)
+      warm = cache_lookup.emoji([fresh.shortcode, stale.shortcode], remote_domain, source: HomeStatusRenderReads)
+
+      expect(mixed).to eq([stale, fresh])
+      expect(mixed.first.visible_in_picker).to be true
+      expect(warm).to eq([fresh, stale])
+      expect(warm.last.visible_in_picker).to be false
+    end
+
     context 'when called with an empty list of shortcodes' do
       let(:shortcodes) { [] }
       let(:domain)     { 'example.org' }

@@ -37,6 +37,12 @@ class REST::StatusSerializer < ActiveModel::Serializer
   has_one :preloadable_poll, key: :poll, serializer: REST::PollSerializer
   has_one :quote_approval
 
+  def emojis
+    source = instance_options[:home_render_reads]
+    # With no explicit source, standalone poll creation supplies its own.
+    source ? object.emojis(source:) : object.emojis
+  end
+
   def quote
     object.quote if object.quote&.acceptable?
   end
@@ -177,7 +183,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     {
       automatic: object.proper.quote_policy_as_keys(:automatic),
       manual: object.proper.quote_policy_as_keys(:manual),
-      current_user: object.proper.quote_policy_for_account(current_user&.account),
+      current_user: object.proper.quote_policy_for_account(current_user&.account, follow_source: instance_options[:home_render_reads]),
     }
   end
 

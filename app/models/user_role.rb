@@ -125,6 +125,10 @@ class UserRole < ApplicationRecord
   def self.everyone
     UserRole.find(EVERYONE_ROLE_ID)
   rescue ActiveRecord::RecordNotFound
+    create_everyone!
+  end
+
+  def self.create_everyone!
     UserRole.create!(id: EVERYONE_ROLE_ID, permissions: Flags::DEFAULT)
   end
 
@@ -148,8 +152,8 @@ class UserRole < ApplicationRecord
     self.permissions = value.filter_map(&:presence).reduce(Flags::NONE) { |bitmask, privilege| FLAGS.key?(privilege.to_sym) ? (bitmask | FLAGS[privilege.to_sym]) : bitmask }
   end
 
-  def can?(*any_of_privileges)
-    any_of_privileges.any? { |privilege| in_permissions?(privilege) }
+  def can?(*any_of_privileges, &everyone_role)
+    any_of_privileges.any? { |privilege| in_permissions?(privilege, &everyone_role) }
   end
 
   def overrides?(other_role)
@@ -169,7 +173,8 @@ class UserRole < ApplicationRecord
 
     # Otherwise, compute permissions based on special conditions
     @computed_permissions ||= begin
-      permissions = self.class.everyone.permissions | self.permissions
+      everyone = block_given? ? yield : self.class.everyone
+      permissions = everyone.permissions | self.permissions
 
       if administrator?
         Flags::ALL
@@ -189,10 +194,10 @@ class UserRole < ApplicationRecord
 
   private
 
-  def in_permissions?(privilege)
+  def in_permissions?(privilege, &everyone_role)
     raise ArgumentError, "Unknown privilege: #{privilege}" unless FLAGS.key?(privilege)
 
-    computed_permissions & FLAGS[privilege] == FLAGS[privilege]
+    computed_permissions(&everyone_role) & FLAGS[privilege] == FLAGS[privilege]
   end
 
   def set_position

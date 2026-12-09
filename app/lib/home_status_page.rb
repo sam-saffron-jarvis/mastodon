@@ -16,18 +16,27 @@ module HomeStatusPage
     end
   end
 
-  def self.preload(statuses)
+  def self.preload(statuses, render_media: false)
     return statuses if statuses.empty?
 
     attach_related_statuses(statuses)
-    preload_payloads(statuses + statuses.filter_map(&:reblog), statuses.filter_map(&:thread))
+    preload_payloads(statuses + statuses.filter_map(&:reblog), statuses.filter_map(&:thread), render_media:)
     statuses
   end
 
   # The stock serializer gets these accounts on the rendering connection:
   # quoted_account supplies relationship keys; the status's account is used
-  # for policy and URLs. These need not be the same account.
-  def self.preload_render_quote_accounts(statuses)
+  # for policy and URLs. These need not be the same account. When the page
+  # came from a replica, the attachment associations also belong here.
+  def self.preload_render_quote_accounts(statuses, render_media: false)
+    if render_media && DatabaseHelper.replica_enabled?
+      media = statuses.flat_map do |status|
+        reblog = status.association(:reblog)
+        loaded_media(status) + (reblog.loaded? && reblog.target ? loaded_media(reblog.target) : [])
+      end
+      preload_missing_media_associations(media)
+    end
+
     quotes = statuses.filter_map { |status| status.proper&.quote }
     return if quotes.empty?
 
@@ -41,16 +50,26 @@ module HomeStatusPage
     quotes.each { |quote| quote.association(:quoted_account).target = authors[quote.quoted_account_id] }
   end
 
-  def self.preload_render_quote_status(status)
-    preload_payloads([status], [], nested_quotes: true) unless status.association(:status_stat).loaded?
+  def self.preload_render_quote_status(status, render_media: false)
+    if status.association(:status_stat).loaded?
+      preload_missing_media_associations(loaded_media(status)) if render_media && DatabaseHelper.replica_enabled?
+    else
+      preload_payloads([status], [], nested_quotes: true, render_media:)
+    end
   end
 
-  def self.preload_payloads(occurrences, related, nested_quotes: false)
+  def self.preload_payloads(occurrences, related, render_media:, nested_quotes: false)
     selected = occurrences.uniq(&:id)
+    media = []
     HomeTimelineDatabase.with do |db|
       payloads = HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
-                                                         conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id))
-      occurrences.each { |status| attach_payload(status, payloads.fetch(status.id)) }
+                                                         conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id), render_media:)
+      occurrences.each do |status|
+        row = payloads.fetch(status.id)
+        attachments = attach_payload(status, row)
+        attachments.each { |attachment| media << [attachment, status, row.media_status_kept] } if render_media
+      end
+      typed_media = !media.empty? && !DatabaseHelper.replica_enabled? && stock_media_scope?(Status) && stock_media_scope?(Account)
       cards = occurrences.filter_map { |status| status.preview_cards_status&.preview_card }
       author_targets = occurrences + related + occurrences.flat_map(&:active_mentions)
       if nested_quotes
@@ -59,16 +78,105 @@ module HomeStatusPage
         quotes.each { |quote| quote.association(:quoted_status).target = quote_targets[quote.quoted_status_id] }
         author_targets.concat(quote_targets.values).reject! { |record| record.association(:account).loaded? }
       end
-      author_ids = (author_targets.map(&:account_id) + cards.map(&:author_account_id)).compact.uniq
-      authors = load_authors(db, author_ids)
+      author_ids = author_targets.map(&:account_id) + cards.map(&:author_account_id)
+      author_ids.concat(media.filter_map { |attachment,| attachment.account_id if pending_media_target?(attachment.association(:account)) }) if typed_media
+      authors = load_authors(db, author_ids.compact.uniq)
       author_targets.each { |record| record.association(:account).target = authors[record.account_id] }
       cards.each { |card| card.association(:author_account).target = authors[card.author_account_id] }
+      attach_media_targets(media, authors) if typed_media
+    end
+    # Home can select media on the replica, but lazy status/owner reads used
+    # to happen on the rendering connection. Do not cache replica targets.
+    if !media.empty? && (nested_quotes || !DatabaseHelper.replica_enabled?)
+      preload_missing_media_associations(media.map(&:first))
     end
     # Other polymorphic targets still use their model's association scope.
     tagged_objects = occurrences.flat_map(&:tagged_objects).reject { |tagged| tagged.association(:object).loaded? }
     ActiveRecord::Associations::Preloader.new(records: tagged_objects, associations: :object).call unless tagged_objects.empty?
   end
   private_class_method :preload_payloads
+
+  def self.attach_media_targets(media, authors)
+    media.each do |attachment, status, kept|
+      owner = attachment.association(:account)
+      owner.target = authors[attachment.account_id] if pending_media_target?(owner)
+
+      parent = attachment.association(:status)
+      next unless pending_media_target?(parent)
+
+      # A status selected earlier is not proof that it is still kept. Only
+      # reuse it when the payload read confirmed the association's row.
+      if attachment.status_id.nil?
+        parent.target = nil
+      elsif attachment.status_id == status.id
+        if kept == false
+          parent.target = nil
+        elsif kept && status.persisted? && !status.discarded?
+          parent.target = status
+        end
+      end
+    end
+  end
+  private_class_method :attach_media_targets
+
+  def self.loaded_media(status)
+    association = status.association(:media_attachments)
+    association.loaded? ? association.target : []
+  end
+  private_class_method :loaded_media
+
+  def self.pending_media_target?(association)
+    !association.loaded? || association.stale_target?
+  end
+  private_class_method :pending_media_target?
+
+  def self.stock_media_scope?(model)
+    return false if model.current_scope || model.global_current_scope
+
+    values = model.scope_for_association.values
+    model == Status ? values == Status.unscoped.recent.kept.values : values.empty?
+  end
+  private_class_method :stock_media_scope?
+
+  def self.preload_missing_media_associations(attachments)
+    return if attachments.empty?
+
+    { status: Status, account: Account }.each do |name, model|
+      pending = attachments.filter_map do |attachment|
+        association = attachment.association(name)
+        association if pending_media_target?(association)
+      end
+      next if pending.empty?
+
+      if stock_media_scope?(model)
+        pending.each(&:reset)
+        ActiveRecord::Associations::Preloader.new(records: pending.map(&:owner), associations: name).call
+      else
+        preload_scoped_media_targets(model, pending)
+      end
+    end
+  end
+  private_class_method :preload_missing_media_associations
+
+  def self.preload_scoped_media_targets(model, pending)
+    groups = pending.group_by { |association| association.owner[association.reflection.foreign_key] }
+    groups.delete(nil)&.each { |association| association.target = nil }
+    return if groups.empty?
+
+    # Use the exact belongs-to scope, including global scopes and any
+    # per-owner limit/offset, in one read for this association.
+    grouped = groups.values
+    sql = grouped.each_with_index.map do |associations, index|
+      association = associations.first
+      association.reset_scope
+      scope = association.scope
+      scope = scope.limit(1) unless scope.limit_value == 0
+      "SELECT #{index} AS home_media_owner_index, target.* FROM (#{scope.to_sql}) target"
+    end.join(' UNION ALL ')
+    records = model.find_by_sql(sql).index_by { |record| record[:home_media_owner_index] }
+    grouped.each_with_index { |associations, index| associations.each { |association| association.target = records[index] } }
+  end
+  private_class_method :preload_scoped_media_targets
 
   # The reader only needs these fields if keyword filters read searchable
   # text. Other quote payloads remain owned by the rendering connection.
@@ -151,6 +259,7 @@ module HomeStatusPage
     card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
     card_link.association(:preview_card).target = row.card && PreviewCard.instantiate(row.card) if card_link
     status.association(:preview_cards_status).target = card_link
+    media.target
   end
   private_class_method :attach_payload
 

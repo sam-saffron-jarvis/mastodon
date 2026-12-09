@@ -78,6 +78,28 @@ RSpec.describe 'Home', :inline_jobs do
       end
     end
 
+    it 'resolves feature approval, Everyone and emoji after loading the Home page', :aggregate_failures do
+      everyone = UserRole.everyone
+      author = Fabricate(:user, role: nil, account_attributes: { locked: true, discoverable: true }).account
+      follow = user.account.follow!(author)
+      emoji = Fabricate(:custom_emoji)
+      status = PostStatusService.new.call(author, text: "A post with :#{emoji.shortcode}:")
+      Rails.cache.delete(EntityCache.instance.to_key(:emoji, emoji.shortcode, nil))
+      allow(HomeStatusPage).to receive(:preload_render_quote_accounts).and_wrap_original do |preload, statuses, **options|
+        preload.call(statuses, **options)
+        # These writes happen after the page and its authors have been loaded.
+        follow.delete
+        everyone.update!(highlighted: true)
+      end
+      queries = capture_notifications(/\Asql\.qsql(?:\.entity_cache)?\z/) { subject }
+
+      expect(response).to have_http_status(:ok)
+      rendered = response.parsed_body.find { |entry| entry[:id] == status.id.to_s }
+      expect(rendered).to include(emojis: [include(shortcode: emoji.shortcode)])
+      expect(rendered[:account]).to include(feature_approval: include(current_user: 'denied'), roles: [include(id: everyone.id.to_s)])
+      expect(queries.map { |event| event.payload[:label] }).to include('HomeStatusPageQueries::Follows', 'NativeApiAuthQueries::FindEveryone', a_string_starting_with('EntityCacheQueries::Emojis'))
+    end
+
     context 'when the timeline is regenerating' do
       let(:async_refresh) { AsyncRefresh.create("account:#{user.account_id}:regeneration") }
 

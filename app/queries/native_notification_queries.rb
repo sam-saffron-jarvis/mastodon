@@ -89,6 +89,8 @@ module NativeNotificationQueries
   GroupDetails.optional(:inclusive, upper: 'AND n.id <= :upper_id')
   GroupDetails.optional(:exclusive, upper: 'AND n.id < :upper_id')
 
+  PollOwner = one 'SELECT domain FROM accounts WHERE id = :id'
+
   Reports = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
     SELECT r.id, r.target_account_id, r.action_taken_at, r.category, r.comment,
            r.forwarded, r.created_at, r.status_ids, r.rule_ids,

@@ -9,6 +9,28 @@ class GroupedNotificationPage
   COLUMNS = %w(id account_id created_at updated_at filtered from_account_id activity_id activity_type group_key).freeze
   private_constant :SIGNED_BIGINT, :TYPES, :GROUPABLE_TYPES, :COLUMNS
 
+  # These associations were lazy on the direct page, so load them on the
+  # rendering connection rather than taking a new snapshot on the replica.
+  def self.preload_render_reports(notifications)
+    report_notifications = notifications.select { |notification| notification.type == :'admin.report' }
+    return if report_notifications.empty?
+
+    HomeTimelineDatabase.with(connection_owner: Report) do |db|
+      rows = NativeNotificationQueries::Reports.call(db, ids: report_notifications.map(&:activity_id).uniq)
+      accounts = HomeStatusPage.load_authors(db, rows.values.map(&:target_account_id).uniq)
+      reports = rows.transform_values do |row|
+        Report.instantiate(row.to_h.except(:collection_ids).stringify_keys).tap do |report|
+          report.association(:target_account).target = accounts[report.target_account_id]
+        end
+      end
+
+      report_notifications.each do |notification|
+        notification.association(:report).target = reports[notification.activity_id]
+      end
+      rows.transform_values(&:collection_ids)
+    end
+  end
+
   def initialize(viewer_id, limit:, filters:, cursors:, include_filtered:)
     @viewer_id = viewer_id
     @limit = limit

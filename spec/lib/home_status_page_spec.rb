@@ -90,7 +90,134 @@ RSpec.describe HomeStatusPage do
 
       expect(status.ordered_media_attachments.map(&:id)).to eq([media.id, first.id, media.id])
       expect(status.ordered_media_attachments.first.file.meta.to_json).to eq(meta.to_json)
+      expect(status.ordered_media_attachments.first.association(:status)).not_to be_loaded
+      expect(status.ordered_media_attachments.first.association(:account)).not_to be_loaded
       expect(status.preloadable_poll).to have_attributes(options: ['Red, blue', 'Green'], cached_tallies: [3, 9])
+    end
+
+    it 'hydrates media status and actual owner in the payload and author batches', :aggregate_failures do
+      other = Fabricate(:status)
+      suspended = Fabricate(:account, suspended_at: Time.current)
+      local = Fabricate(:media_attachment, status: original, account: original.account)
+      held = Fabricate(:media_attachment, status: other, account: suspended)
+      page = [Status.find(original.id), Status.find(other.id)]
+      urls = media_urls(MediaAttachment.find(local.id))
+      expect(urls).not_to eq(media_proxy_urls(local))
+
+      queries = capture_notifications('sql.qsql') do
+        ar_queries = capture_notifications('sql.active_record') do
+          described_class.preload(page, render_media: true)
+          local_media, held_media = page.map { |status| status.media_attachments.sole }
+          expect(local_media.status).to equal(page.first)
+          expect(local_media.account).to equal(page.first.account)
+          expect(media_urls(local_media)).to eq(urls)
+          expect(held_media.status).to equal(page.last)
+          expect(held_media.account).to eq(suspended)
+          expect(held_media.account).not_to eq(page.last.account)
+          expect(held_media).not_to be_discarded
+          expect(held_media).to be_on_hold
+          expect(media_urls(held_media)).to eq(media_proxy_urls(held))
+        end
+        expect(ar_queries).to be_empty
+      end
+      expect(queries.map { |event| event.payload[:label] }).to eq(['HomeStatusPageQueries::Payloads', 'HomeStatusPageQueries::Authors'])
+    end
+
+    it 'does not reuse a selected status discarded before the payload was loaded', :aggregate_failures do
+      media = Fabricate(:media_attachment, status: original)
+      media.update_column(:account_id, nil)
+      status = Status.find(original.id)
+      original.update_column(:deleted_at, Time.current)
+
+      queries = capture_notifications('sql.active_record') do
+        described_class.preload([status], render_media: true)
+        attachment = status.media_attachments.sole
+        expect(attachment.status).to be_nil
+        expect(attachment.account).to be_nil
+        expect(attachment).to be_discarded
+        expect(media_urls(attachment)).to eq(media_proxy_urls(media))
+      end
+      expect(queries).to be_empty
+    end
+
+    it 'batches missing targets from an already-loaded attachment snapshot', :aggregate_failures do
+      owner = Fabricate(:account)
+      prior_status = Fabricate(:status)
+      first = Fabricate(:media_attachment, account: owner, status: prior_status)
+      second = Fabricate(:media_attachment, account: owner, status: prior_status)
+      attachment_snapshot = MediaAttachment.where(id: [first.id, second.id]).to_a
+      Status.where(id: prior_status.id).delete_all
+      Account.where(id: owner.id).delete_all
+      status = Status.find(original.id)
+      status.association(:media_attachments).target = attachment_snapshot
+      queries = capture_notifications('sql.active_record') { described_class.preload([status], render_media: true) }
+      expect(attachment_target_reads(queries).size).to eq(1)
+
+      queries = capture_notifications('sql.active_record') do
+        expect(status.media_attachments).to eq(attachment_snapshot)
+        attachment_snapshot.each do |attachment|
+          expect(attachment.status).to be_nil
+          expect(attachment.account).to be_nil
+          expect(attachment).to be_discarded
+          expect(media_urls(attachment)).to eq(media_proxy_urls(attachment))
+        end
+      end
+      expect(queries).to be_empty
+    end
+
+    it 'batches scoped fallback targets using the stock association scopes', :aggregate_failures do
+      other = Fabricate(:status)
+      suspended = Fabricate(:account, suspended_at: Time.current)
+      first = Fabricate(:media_attachment, status: original, account: suspended)
+      second = Fabricate(:media_attachment, status: other)
+      page = [Status.find(original.id), Status.find(other.id)]
+      other.update_column(:deleted_at, Time.current)
+
+      Status.unscoped.scoping do
+        Account.where(suspended_at: nil).limit(1).scoping(all_queries: true) do
+          expected_urls = [first, second].map { |media| media_urls(MediaAttachment.find(media.id)) }
+          queries = capture_notifications('sql.active_record') { described_class.preload(page, render_media: true) }
+          expect(attachment_target_reads(queries).size).to eq(2)
+
+          queries = capture_notifications('sql.active_record') do
+            first_media, second_media = page.map { |status| status.media_attachments.sole }
+            expect(first_media.account).to be_nil
+            expect(first_media.status).to eq(original)
+            expect(second_media.account).to eq(second.account)
+            expect(second_media.status).to be_discarded
+            expect([first_media, second_media].map { |attachment| media_urls(attachment) }).to eq(expected_urls)
+          end
+          expect(queries).to be_empty
+        end
+      end
+    end
+
+    it 'preloads both fallback associations on the rendering connection for replica pages', :aggregate_failures do
+      other = Fabricate(:status)
+      owner = Fabricate(:account)
+      first = Fabricate(:media_attachment, status: original, account: owner)
+      second = Fabricate(:media_attachment, status: other)
+      page = [Status.find(original.id), Status.find(other.id)]
+      allow(DatabaseHelper).to receive(:replica_enabled?).and_return(true)
+
+      described_class.preload(page, render_media: true)
+      first_media, second_media = page.map { |status| status.media_attachments.sole }
+      expect(first_media.association(:account)).not_to be_loaded
+      expect(second_media.association(:status)).not_to be_loaded
+      owner.update_column(:suspended_at, Time.current)
+      other.update_column(:deleted_at, Time.current)
+
+      queries = capture_notifications('sql.active_record') { described_class.preload_render_quote_accounts(page, render_media: true) }
+      expect(attachment_target_reads(queries).size).to eq(2)
+      queries = capture_notifications('sql.active_record') do
+        expect(first_media.account).to eq(owner)
+        expect(first_media.account).to be_suspended
+        expect(media_urls(first_media)).to eq(media_proxy_urls(first))
+        expect(second_media.status).to be_nil
+        expect(second_media).to be_discarded
+        expect(media_urls(second_media)).to eq(media_proxy_urls(second))
+      end
+      expect(queries).to be_empty
     end
 
     it 'hydrates an author and explicit role with the counters and application settings', :aggregate_failures do
@@ -172,15 +299,20 @@ RSpec.describe HomeStatusPage do
       described_class.preload_quote_targets(page)
       quoted = page.sole.quote.quoted_status
       described_class.preload_filter_inputs([quoted])
+      urls = media_urls(MediaAttachment.find(media.id))
       media.update_column(:description, 'updated caption')
 
       described_class.preload_render_quote_accounts(page)
-      described_class.preload_render_quote_status(quoted)
+      described_class.preload_render_quote_status(quoted, render_media: true)
 
       queries = capture_notifications('sql.active_record') do
         expect(quoted.account).to eq(target.account)
         expect(quoted.active_mentions.map(&:account_id)).to eq([mention.account_id])
-        expect(quoted.media_attachments.sole.description).to eq('original caption')
+        attachment = quoted.media_attachments.sole
+        expect(attachment.description).to eq('original caption')
+        expect(attachment.status).to equal(quoted)
+        expect(attachment.account).to eq(media.account)
+        expect(media_urls(attachment)).to eq(urls)
         expect(quoted.quote.quoted_status.account_id).to eq(nested.account_id)
         expect(quoted.quote.quoted_status.account).to eq(nested.account)
       end
@@ -198,6 +330,20 @@ RSpec.describe HomeStatusPage do
       expect(status.ordered_media_attachments).to eq([media])
       expect(status.searchable_text).to include('caption')
     end
+  end
+
+  def attachment_target_reads(queries)
+    queries.select { |event| event.payload[:sql].match?(/FROM "(?:accounts|statuses)"/) }
+  end
+
+  def media_urls(attachment)
+    serializer = REST::MediaAttachmentSerializer.new(attachment)
+    [serializer.url, serializer.preview_url]
+  end
+
+  def media_proxy_urls(attachment)
+    serializer = REST::MediaAttachmentSerializer.new(attachment)
+    %i(original small).map { |style| serializer.media_proxy_url(attachment.id, style) }
   end
 
   def expect_load(expected_query)

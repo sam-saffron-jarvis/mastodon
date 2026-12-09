@@ -29,7 +29,10 @@ class Api::V2::NotificationsController < Api::BaseController
       end
     end
 
-    HomeStatusPage.preload_render_quote_accounts(target_statuses_from_notifications) if @notification_page_direct
+    if @notification_page_direct
+      HomeStatusPage.preload_render_quote_accounts(target_statuses_from_notifications)
+      report_collection_ids = GroupedNotificationPage.preload_render_reports(@notifications)
+    end
 
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#index rendering') do |span|
       statuses = @grouped_notifications.filter_map { |group| group.target_status&.id }
@@ -45,7 +48,8 @@ class Api::V2::NotificationsController < Api::BaseController
 
       render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships,
              expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
-             home_status_page: @notification_page_direct, everyone_role_loader: notification_everyone_role_loader
+             home_status_page: @notification_page_direct, everyone_role_loader: notification_everyone_role_loader,
+             report_collection_ids:, grouped_notification_poll_source: (GroupedNotificationPollReads if @notification_page_direct)
     end
   end
 

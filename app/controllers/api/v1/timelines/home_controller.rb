@@ -32,7 +32,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
     if ar_fixed
       ar_fixed.preload_serialization
     else
-      HomeStatusPage.preload_render_quote_accounts(@statuses)
+      HomeStatusPage.preload_render_quote_accounts(@statuses, render_media: true)
     end
 
     add_async_refresh_header(account_home_feed.async_refresh, retry_seconds: 5)
@@ -41,6 +41,8 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
            each_serializer: REST::StatusSerializer,
            relationships: @relationships,
            home_status_page: ar_fixed.nil?,
+           home_render_media: ar_fixed.nil?,
+           home_render_reads: (HomeStatusRenderReads if @direct_api_auth && !ar_fixed),
            status: account_home_feed.regenerating? ? 206 : 200
   end
 
@@ -93,7 +95,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   end
 
   def load_statuses
-    HomeStatusPage.preload(home_statuses)
+    HomeStatusPage.preload(home_statuses, render_media: request.headers['X-Ar-Fixed'] != '1')
   end
 
   def home_statuses

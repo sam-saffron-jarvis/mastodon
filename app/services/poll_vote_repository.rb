@@ -5,14 +5,14 @@ module PollVoteRepository
     source.with(connection_owner: ApplicationRecord) { |db| query.call(db, **params) }
   end
 
-  def self.voted?(poll_id, account_id)
-    poll_id.present? && account_id.present? && run(PollVoteQueries::Voted, poll_id:, account_id:).present?
+  def self.voted?(poll_id, account_id, source: nil)
+    poll_id.present? && account_id.present? && run(PollVoteQueries::Voted, poll_id:, account_id:, source: source || Qsql.source).present?
   end
 
-  def self.choices(poll_id, account_id, source: Qsql.source)
+  def self.choices(poll_id, account_id, source: nil)
     return [] unless poll_id && account_id
 
-    run(PollVoteQueries::Choices, poll_id:, account_id:, source:)
+    run(PollVoteQueries::Choices, poll_id:, account_id:, source: source || Qsql.source)
   end
 
   def self.each_local_voter_batch(poll_id, &block)
