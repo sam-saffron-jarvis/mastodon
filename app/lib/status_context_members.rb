@@ -6,14 +6,19 @@ module StatusContextMembers
 
   def self.load(ids, viewer)
     HomeTimelineDatabase.with do |db|
-      members = NativeStatusContextQueries::Members.call(db, ids:, viewer_id: viewer&.id, viewer_domain: viewer&.domain)
+      members = NativeStatusContextQueries::MemberStatuses.call(db, ids:, viewer_id: viewer&.id, viewer_domain: viewer&.domain)
       preload_viewer_relations(db, viewer, members.values) if viewer
-      kept = ids.select { |id| members[id]&.allowed }
-      statuses = HomeStatusPage.load_related(kept)
-      kept.filter_map { |id| statuses[id] }
+      # Materialize the same row that passed visibility, not a newer version
+      # fetched by ID after the status may have been edited or made private.
+      ids.uniq.filter_map do |id|
+        member = members[id]
+        Status.instantiate(member.to_h.stringify_keys.except('allowed', 'account_domain')) if member&.allowed
+      end
     end
   end
 
+  # Stock replaces these maps after each walk, before removing invisible
+  # members. The quote serializer installs its own map before checking a quote.
   def self.preload_viewer_relations(db, viewer, members)
     maps = RELATIONS.index_with { {} }
     if members.any?

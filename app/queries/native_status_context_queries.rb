@@ -60,16 +60,28 @@ module NativeStatusContextQueries
     SELECT id FROM tree ORDER BY path LIMIT :limit
   SQL
 
-  Members = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
-    SELECT s.id, s.account_id, s.in_reply_to_account_id, a.domain AS account_domain,
-           ((:viewer_id::bigint IS NOT NULL AND s.account_id = :viewer_id) OR
-             (({can_show})
-               AND (a.silenced_at IS NULL OR {follows})
-               AND NOT EXISTS (SELECT 1 FROM blocks WHERE account_id = :viewer_id AND target_account_id = s.account_id)
-               AND NOT EXISTS (SELECT 1 FROM account_domain_blocks WHERE account_id = :viewer_id AND domain = a.domain)
-               AND NOT EXISTS (SELECT 1 FROM mutes WHERE account_id = :viewer_id AND target_account_id = s.account_id)
-             )) AS allowed
+  fragment :visible_member, <<~SQL
+    ((:viewer_id::bigint IS NOT NULL AND s.account_id = :viewer_id) OR
+      (({can_show})
+        AND (a.silenced_at IS NULL OR {follows})
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE account_id = :viewer_id AND target_account_id = s.account_id)
+        AND NOT EXISTS (SELECT 1 FROM account_domain_blocks WHERE account_id = :viewer_id AND domain = a.domain)
+        AND NOT EXISTS (SELECT 1 FROM mutes WHERE account_id = :viewer_id AND target_account_id = s.account_id)
+      ))
+  SQL
+
+  fragment :kept_members, <<~SQL
     FROM statuses s JOIN accounts a ON a.id = s.account_id
     WHERE s.id = ANY(:ids) AND s.deleted_at IS NULL
+  SQL
+
+  Members = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT s.id, s.account_id, s.in_reply_to_account_id, ({visible_member}) AS allowed
+    {kept_members}
+  SQL
+
+  MemberStatuses = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT s.*, a.domain AS account_domain, ({visible_member}) AS allowed
+    {kept_members}
   SQL
 end
