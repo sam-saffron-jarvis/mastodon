@@ -72,9 +72,25 @@ RSpec.describe HomeStatusPage do
       page = [Status.find(boost.id)]
       queries = capture_notifications('sql.qsql') { described_class.preload(page) }
 
-      expect(queries.map { |event| event.payload[:label] }).to eq(['HomeStatusPageQueries::Stats'])
+      expect(queries.map { |event| event.payload[:label] }).to eq(['HomeStatusPageQueries::Payloads'])
       expect(page.sole).to have_attributes(replies_count: 0, favourites_count: 0)
       expect(page.sole.reblog).to have_attributes(replies_count: 0, favourites_count: 7)
+    end
+
+    it 'preserves attachment order and metadata and poll arrays', :aggregate_failures do
+      media = Fabricate(:media_attachment, status: original)
+      first = Fabricate(:media_attachment, status: original)
+      meta = { 'original' => { 'width' => 5, 'height' => 1 } }
+      media.update_column(:file_meta, meta)
+      original.update_columns(ordered_media_attachment_ids: [media.id, first.id, media.id])
+      poll = Fabricate(:poll, status: original, account: original.account, options: ['Red, blue', 'Green'], cached_tallies: [3, 9])
+      original.update_column(:poll_id, poll.id)
+
+      status = described_class.preload([Status.find(original.id)]).sole
+
+      expect(status.ordered_media_attachments.map(&:id)).to eq([media.id, first.id, media.id])
+      expect(status.ordered_media_attachments.first.file.meta.to_json).to eq(meta.to_json)
+      expect(status.preloadable_poll).to have_attributes(options: ['Red, blue', 'Green'], cached_tallies: [3, 9])
     end
   end
 

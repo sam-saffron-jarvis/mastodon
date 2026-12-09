@@ -3,10 +3,9 @@
 # The ordinary HomeFeed's bounded Redis window and qsql status page reads.
 module HomeStatusPage
   SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
-  ASSOCIATIONS = Status::CACHEABLE_ASSOCIATIONS.excluding(:status_stat).freeze
-  EMPTY_STATS = Data.define(:replies_count, :reblogs_count, :favourites_count, :quotes_count,
-                            :untrusted_reblogs_count, :untrusted_favourites_count).new(0, 0, 0, 0, nil, nil)
-  private_constant :SIGNED_BIGINT, :ASSOCIATIONS, :EMPTY_STATS
+  ASSOCIATIONS = Status::CACHEABLE_ASSOCIATIONS.excluding(:status_stat, :media_attachments, :preloadable_poll, :conversation, :application).freeze
+  PRELOADS = [*ASSOCIATIONS, reblog: ASSOCIATIONS, thread: :account].freeze
+  private_constant :SIGNED_BIGINT, :ASSOCIATIONS, :PRELOADS
 
   Selection = Data.define(:ids, :account_id, :limit, :filters, :oldest_window, :read_required) do
     def read_required? = read_required
@@ -24,16 +23,25 @@ module HomeStatusPage
   def self.preload(statuses)
     return statuses if statuses.empty?
 
-    ActiveRecord::Associations::Preloader.new(records: statuses, associations: [*ASSOCIATIONS, reblog: ASSOCIATIONS, thread: :account]).call
+    ActiveRecord::Associations::Preloader.new(records: statuses, associations: PRELOADS).call
     occurrences = statuses + statuses.filter_map(&:reblog)
-    stats = Qsql.source.with(connection_owner: Status) do |db|
-      HomeStatusPageQueries::Stats.call(db, ids: occurrences.map(&:id).uniq)
+    rows = Qsql.source.with(connection_owner: Status) do |db|
+      selected = occurrences.uniq(&:id)
+      HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
+                                               conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id))
     end
-    occurrences.each do |status|
-      status.association(:status_stat).target = stats.fetch(status.id, EMPTY_STATS)
-    end
+    occurrences.each { |status| attach_payload(status, rows.fetch(status.id)) }
     statuses
   end
+
+  def self.attach_payload(status, row)
+    status.association(:status_stat).target = row
+    status.association(:application).target = row.application && Doorkeeper::Application.instantiate(row.application)
+    status.association(:conversation).target = row.conversation && Conversation.instantiate(row.conversation)
+    status.association(:preloadable_poll).target = row.poll && Poll.instantiate(row.poll)
+    status.association(:media_attachments).target = row.attachments ? row.attachments.map { |data| MediaAttachment.instantiate(data) } : []
+  end
+  private_class_method :attach_payload
 
   def self.select_candidates(redis:, account_id:, limit:, max_id:, since_id:, min_id:, filters:)
     max_id = max_id.presence&.to_i

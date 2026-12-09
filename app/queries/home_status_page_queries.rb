@@ -35,12 +35,22 @@ module HomeStatusPageQueries
     ORDER BY page.id DESC
   SQL
 
-  Stats = many(<<~SQL).index_by(:status_id)
-    SELECT status_id, GREATEST(replies_count, 0) AS replies_count,
-           GREATEST(reblogs_count, 0) AS reblogs_count,
-           GREATEST(favourites_count, 0) AS favourites_count,
-           GREATEST(quotes_count, 0) AS quotes_count,
-           untrusted_reblogs_count, untrusted_favourites_count
-    FROM status_stats WHERE status_id = ANY(:ids::bigint[])
+  Payloads = many(<<~SQL).index_by(:status_id)
+    SELECT page.status_id,
+           GREATEST(stats.replies_count, 0) AS replies_count,
+           GREATEST(stats.reblogs_count, 0) AS reblogs_count,
+           GREATEST(stats.favourites_count, 0) AS favourites_count,
+           GREATEST(stats.quotes_count, 0) AS quotes_count,
+           stats.untrusted_reblogs_count, stats.untrusted_favourites_count,
+           row_to_json(polls) AS poll,
+           row_to_json(conversations) AS conversation,
+           CASE WHEN apps.id IS NOT NULL THEN json_build_object('id', apps.id, 'name', apps.name, 'website', apps.website) END AS application,
+           (SELECT json_agg(media) FROM media_attachments media WHERE media.status_id = page.status_id) AS attachments
+    FROM unnest(:ids::bigint[], :poll_ids::bigint[], :conversation_ids::bigint[], :application_ids::bigint[])
+         AS page(status_id, poll_id, conversation_id, application_id)
+    LEFT JOIN status_stats stats ON stats.status_id = page.status_id
+    LEFT JOIN polls ON polls.id = page.poll_id
+    LEFT JOIN conversations ON conversations.id = page.conversation_id
+    LEFT JOIN oauth_applications apps ON apps.id = page.application_id
   SQL
 end
