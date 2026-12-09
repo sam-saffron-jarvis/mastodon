@@ -15,7 +15,7 @@ module NativeStatusCreationQueries
 
   fragment :plain_values, <<~SQL
     :account_id, :application_id, :conversation_id, :created_at, NULL, NULL, NULL,
-    :language, TRUE, ARRAY[]::bigint[], NULL, :quote_approval_policy, NULL, :sensitive,
+    :language, TRUE, ARRAY[/*photo*/]::bigint[], NULL, :quote_approval_policy, NULL, :sensitive,
     :spoiler_text, :text, NULL, :updated_at, NULL, NULL, :visibility
   SQL
 
@@ -23,10 +23,31 @@ module NativeStatusCreationQueries
 
   InsertPlainStatus = value '{plain_insert} RETURNING id'
   InsertStandalonePlainStatus = one '{plain_insert} RETURNING *'
+  InsertStandalonePlainStatus.optional :photo, ':media_id::bigint'
+  InsertStandalonePlainStatus.variant(:photo)
+
   InsertStandalonePlainReply = one <<~SQL
     INSERT INTO statuses ({plain_columns}) VALUES ({plain_values}, :in_reply_to_account_id, :in_reply_to_id, TRUE)
     RETURNING *
   SQL
+
+  # Same predicates as PostStatusService's initial association read. Do not
+  # lock the row or repeat these predicates at the later association update.
+  FindUnattachedPhoto = one <<~SQL
+    SELECT id, account_id, status_id, scheduled_status_id, created_at, updated_at, type, processing, remote_url, shortcode,
+           description, blurhash, file_file_name, file_content_type, file_file_size, file_updated_at, file_storage_schema_version,
+           file_meta::text AS file_meta, thumbnail_file_name, thumbnail_content_type, thumbnail_file_size, thumbnail_updated_at,
+           thumbnail_remote_url, thumbnail_storage_schema_version
+    FROM media_attachments
+    WHERE id = :id AND account_id = :account_id AND status_id IS NULL
+  SQL
+
+  AttachPhoto = exec <<~SQL
+    UPDATE media_attachments SET status_id = :status_id /*timestamp*/
+    WHERE id = :id
+  SQL
+  AttachPhoto.optional :timestamp, ', updated_at = :updated_at'
+  AttachPhoto.variant(:timestamp)
 
   InsertRootConversation = value <<~SQL
     INSERT INTO conversations (created_at, parent_account_id, parent_status_id, updated_at, uri)

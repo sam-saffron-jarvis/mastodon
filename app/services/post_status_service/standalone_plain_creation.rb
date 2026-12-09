@@ -1,12 +1,17 @@
 # frozen_string_literal: true
 
-# Standalone writer for plain local roots and replies to a visible local root.
-# Unsupported requests keep the normal model save and all of its callbacks.
+# Standalone writer for plain local roots (optionally with a completed local
+# photo) and plain replies to a visible local root. Other shapes use Rails.
 class PostStatusService::StandalonePlainCreation
   Queries = NativeStatusCreationQueries
   INPUTS = %i(text media_attachments ordered_media_attachment_ids sensitive spoiler_text visibility language application rate_limit quote_approval_policy thread).freeze
   STATUS_STAT_COLUMNS = %w(created_at favourites_count id quotes_count reblogs_count replies_count status_id untrusted_favourites_count untrusted_reblogs_count updated_at).freeze
-  private_constant :Queries, :INPUTS, :STATUS_STAT_COLUMNS
+  MEDIA_COLUMNS = %w(account_id blurhash created_at description file_content_type file_file_name file_file_size file_meta
+                    file_storage_schema_version file_updated_at id processing remote_url scheduled_status_id shortcode status_id
+                    thumbnail_content_type thumbnail_file_name thumbnail_file_size thumbnail_remote_url thumbnail_storage_schema_version
+                    thumbnail_updated_at type updated_at).freeze
+  PHOTO_TYPES = %w(image/jpeg image/png image/webp).freeze
+  private_constant :Queries, :INPUTS, :STATUS_STAT_COLUMNS, :MEDIA_COLUMNS, :PHOTO_TYPES
 
   def self.supported?(account, attributes)
     return false unless writer_available? && supported_account?(account)
@@ -68,6 +73,18 @@ class PostStatusService::StandalonePlainCreation
   end
   private_class_method :writer_available?, :supported_account?, :creation_schema?, :reply_stat_schema?
 
+  def self.photo_supported?(account, attributes)
+    return false unless attributes[:thread].nil? && HomeTimelineDatabase.status_photo_creation_writer_available? && supported?(account, attributes)
+    return false if Account.current_scope || Account.default_scopes? || MediaAttachment.current_scope || MediaAttachment.default_scopes?
+    return false unless [Status, Conversation, MediaAttachment].all?(&:record_timestamps) && MediaAttachment.partial_updates?
+    return false unless MediaAttachment.connection_pool.equal?(Status.connection_pool) && MediaAttachment.column_names.sort == MEDIA_COLUMNS
+    return false if MediaAttachment.locking_enabled? || MediaAttachment.composite_query_constraints_list != %w(id)
+    return false unless Paperclip::Attachment.default_options[:storage] == :filesystem
+
+    text = attributes[:text]
+    attributes[:sensitive] == false && attributes[:spoiler_text] == '' && text.strip.present? && Extractor.extract_hashtags(text).empty?
+  end
+
   def self.build_draft(account, attributes)
     Status.new(attributes.merge(account:)).tap { |draft| draft.standalone_plain_creation = true }
   end
@@ -79,13 +96,11 @@ class PostStatusService::StandalonePlainCreation
     @draft = self.class.build_draft(account, attributes)
   end
 
-  def call
-    Antispam.new(@draft).local_preflight_check!
-    # The same model validates length, text, tags, visibility, and the owner.
-    # No nested children are accepted by this adapter.
-    raise ActiveRecord::RecordInvalid, @draft unless @draft.valid?
+  def call(photo: nil)
+    return create_photo(photo) if photo
 
-    ActiveRecord::Base.clear_query_caches_for_current_thread if Status.connection_pool.dirties_query_cache
+    validate_draft!
+    clear_query_cache
     HomeTimelineDatabase.with_status_creation_writer do |db|
       status = persist(db)
       after_commit(db, status)
@@ -97,44 +112,165 @@ class PostStatusService::StandalonePlainCreation
 
   private
 
-  def persist(db)
+  def validate_draft!
+    Antispam.new(@draft).local_preflight_check!
+    raise ActiveRecord::RecordInvalid, @draft unless @draft.valid?
+  end
+
+  def create_photo(photo)
+    return unless eligible_photo?(photo)
+
+    # The fresh draft has no children or add callbacks. Install the target
+    # and inverse without building the Rails collection scope (which leases).
+    media = @draft.association(:media_attachments)
+    media.set_inverse_instance(photo)
+    media.target = [photo]
+    @draft.ordered_media_attachment_ids = [photo.id]
+    Antispam.new(@draft).local_preflight_check!
+
+    HomeTimelineDatabase.with_status_photo_creation_writer do |db|
+      photo_updated = false
+      status = persist(db, photo:) { |updated| photo_updated = updated }
+      next unless status
+
+      after_commit(db, status, photo: true)
+      # Rails enrolls the status before the attachment. Only a one-row media
+      # update gets the attachment's update-commit callback.
+      photo.send(:reset_parent_cache) if photo_updated
+      status
+    end
+  end
+
+  def clear_query_cache
+    ActiveRecord::Base.clear_query_caches_for_current_thread if Status.connection_pool.dirties_query_cache
+  end
+
+  def persist(db, photo: nil)
     rate_limiter = @draft.rate_limiter(@account, family: :statuses) if @draft.rate_limit?
     rate_recorded = false
-    committed = false
+    committed = commit_pending = photo_write_started = photo_updated = false
     status = db.transaction do
+      if photo
+        # Only a declined admission with no writes can go back to Rails.
+        next unless valid_photo_draft?(photo)
+
+        clear_query_cache
+        photo_write_started = true
+      end
+
       conversation_id = @draft.conversation_id
       unless @parent
         conversation_time = Time.now.utc.floor(6)
         conversation_id = Queries::InsertRootConversation.call(db, created_at: conversation_time, updated_at: conversation_time)
       end
-      row = insert_status(db, conversation_id)
+      row = insert_status(db, conversation_id, photo)
       if rate_limiter
         rate_limiter.record!
         rate_recorded = true
+      end
+      if photo
+        status = hydrate(row, conversation_time, conversation_time)
+        photo_updated = attach_photo(db, status, photo)
+        clear_query_cache
       end
       unless @parent
         linked_at = Time.now.utc.floor(6)
         Queries::LinkRootConversation.variant(:timestamp).call(db, id: conversation_id, parent_status_id: row.id, parent_account_id: @account.id, updated_at: linked_at)
       end
-      hydrate(row, conversation_time, linked_at)
+      if photo
+        status.conversation.updated_at = linked_at
+        status.conversation.clear_attribute_changes([:updated_at])
+      else
+        status = hydrate(row, conversation_time, linked_at)
+      end
+      commit_pending = true if photo
+      status
     end
     committed = true
+    yield photo_updated if block_given?
     status
+  rescue Qsql::TransactionRolledBack
+    commit_pending = false
+    raise
+  rescue PG::Error => e
+    # An explicit server rejection of COMMIT means rollback. A lost outcome
+    # does not: neither replay the post nor undo its possibly committed rate.
+    commit_pending = false if commit_pending && e.result && !db.pg.finished? && db.pg.status == PG::CONNECTION_OK && db.pg.transaction_status == PG::PQTRANS_IDLE
+    raise
   ensure
-    rate_limiter.rollback! if rate_recorded && !committed
+    clear_query_cache if photo_write_started && !committed && !commit_pending
+    rate_limiter.rollback! if rate_recorded && !committed && (!photo || !commit_pending)
   end
 
-  def insert_status(db, conversation_id)
+  def insert_status(db, conversation_id, photo)
     now = Time.now.utc.floor(6)
     binds = {
       account_id: @account.id, application_id: @application&.id, conversation_id:, created_at: now, updated_at: now,
       language: @draft.language, quote_approval_policy: @draft.quote_approval_policy, sensitive: @draft.sensitive,
       spoiler_text: @draft.spoiler_text, text: @draft.text, visibility: Status.visibilities.fetch(@draft.visibility),
     }
-    if @parent
+    if photo
+      clear_query_cache
+      Queries::InsertStandalonePlainStatus.variant(:photo).call(db, **binds, media_id: photo.id)
+    elsif @parent
       Queries::InsertStandalonePlainReply.call(db, **binds, in_reply_to_id: @draft.in_reply_to_id, in_reply_to_account_id: @draft.in_reply_to_account_id)
     else
       Queries::InsertStandalonePlainStatus.call(db, **binds)
+    end
+  end
+
+  def eligible_photo?(photo)
+    # Stock can attach a scheduled row because the read only checks status_id.
+    # Keep that case on Rails, along with other non-photo media.
+    photo.scheduled_status_id.nil? && photo.remote_url == '' && photo.image? && photo.processing_complete? &&
+      PHOTO_TYPES.include?(photo.file_content_type) && photo.file_file_name.present? && photo.thumbnail_file_name.nil? &&
+      photo.association(:account).target.equal?(@account)
+  end
+
+  def valid_photo_draft?(photo)
+    valid = @draft.valid?
+    # A persisted but invalid child has special Rails autosave behavior. Do
+    # not write it (or skip its association save) on the independent writer.
+    return false if photo.errors.any? || photo.has_changes_to_save?
+
+    raise ActiveRecord::RecordInvalid, @draft unless valid
+
+    true
+  end
+
+  def attach_photo(db, status, photo)
+    photo.status = status
+    rows = nil
+    saved = photo.valid? && photo.run_callbacks(:save) do
+      photo.run_callbacks(:update) do
+        # Use the loaded row's dirty attributes, not the database's current
+        # values, just as the association's partial update does.
+        photo.updated_at = Time.now.utc unless photo.will_save_change_to_updated_at?
+        unless (photo.changed_attribute_names_to_save - %w(status_id updated_at)).empty?
+          raise ActiveRecord::RecordInvalid, @draft
+        end
+        rows = update_photo(db, photo)
+        photo.changes_applied
+        # Even if the row disappeared, Rails treats 0 as a successful save
+        # and continues synchronous callbacks with the loaded object.
+        true
+      end
+    end
+    unless saved
+      @draft.errors.add(:media_attachments, :invalid)
+      raise ActiveRecord::RecordInvalid, @draft
+    end
+    status.association(:media_attachments).target = [photo]
+    rows == 1
+  end
+
+  def update_photo(db, photo)
+    clear_query_cache
+    binds = { id: photo.id_in_database, status_id: photo.status_id }
+    if photo.will_save_change_to_updated_at?
+      Queries::AttachPhoto.variant(:timestamp).call(db, **binds, updated_at: photo.updated_at.getutc.floor(6))
+    else
+      Queries::AttachPhoto.call(db, **binds)
     end
   end
 
@@ -156,13 +292,15 @@ class PostStatusService::StandalonePlainCreation
 
   # Preserve the model's create-commit order. FASP and Chewy use the Rails
   # path above; distribution and other service-level work still run later.
-  def after_commit(db, status)
+  def after_commit(db, status, photo: false)
     TriggerWebhookWorker.perform_async('status.created', 'Status', status.id)
+    clear_query_cache if photo
     Queries::IncrementAccountStatusCount.call(db, account_id: @account.id, status_created_at: status.created_at.utc.floor(6))
     increment_parent_replies(db) if @parent
     uri = ActivityPub::TagManager.instance.uri_for(status)
     status[:uri] = uri
     status.clear_attribute_changes([:uri])
+    clear_query_cache if photo
     Queries::StoreLocalUri.call(db, id: status.id, uri:)
     ActivityTracker.increment('activity:statuses:local')
   end

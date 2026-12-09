@@ -37,8 +37,15 @@ module HomeTimelineDatabase
     'NativeStatusCreationQueries::StoreLocalUri', 'NativeStatusCreationQueries::InsertStandalonePlainReply',
     'NativeStatusCreationQueries::InsertParentStatusStat', variants: ['NativeStatusCreationQueries::UpdateParentStatusStat']
   ).freeze
+  STATUS_PHOTO_CREATION = HomeWritePolicy.new(
+    'NativeStatusCreationQueries::AttachPhoto', 'NativeStatusCreationQueries::AttachPhoto[timestamp]',
+    'NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::InsertStandalonePlainStatus[photo]',
+    'NativeStatusCreationQueries::LinkRootConversation[timestamp]', 'NativeStatusCreationQueries::IncrementAccountStatusCount',
+    'NativeStatusCreationQueries::StoreLocalUri'
+  ).freeze
   SCHEDULED_STATUS_CREATION = HomeWritePolicy.new('NativeScheduledStatusQueries::Insert').freeze
-  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE, :STATUS_CREATION, :SCHEDULED_STATUS_CREATION
+  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE,
+                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION
 
   module_function
 
@@ -82,13 +89,28 @@ module HomeTimelineDatabase
     with_write(STATUS_CREATION, Status, &block)
   end
 
+  def status_photo_creation_writer_available?
+    standalone_primary_writer_available?
+  end
+
+  def with_status_photo_creation_writer(&block)
+    raise ActiveRecord::ReadOnlyError, 'photo status creation requires the direct writer' unless status_photo_creation_writer_available?
+
+    with_write(STATUS_PHOTO_CREATION, Status, &block)
+  end
+
   def scheduled_status_creation_writer_available?
+    standalone_primary_writer_available?
+  end
+
+  def standalone_primary_writer_available?
     return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
     return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
 
     pool = ApplicationRecord.connection_pool
     pool.db_config == @writer_config && !pool.active_connection?
   end
+  private_class_method :standalone_primary_writer_available?
 
   def with_scheduled_status_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?

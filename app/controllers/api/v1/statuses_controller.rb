@@ -52,6 +52,7 @@ class Api::V1::StatusesController < Api::BaseController
     native_keyed_create = idempotency.present? && NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
     plain = (idempotency.blank? || native_keyed_create) && plain_status_write_response?(values)
     scheduled_plain = idempotency.blank? && plain_scheduled_status_write?(values)
+    photo = idempotency.blank? && photo_status_write?(values)
     service = PostStatusService.new
     @status = service.call(
       current_user.account,
@@ -65,17 +66,18 @@ class Api::V1::StatusesController < Api::BaseController
       visibility: values[:visibility],
       language: values[:language],
       scheduled_at: values[:scheduled_at],
-      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate),
+      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate || photo),
       poll: values[:poll],
       allowed_mentions: values[:allowed_mentions],
       idempotency:,
       with_rate_limit: true,
       native_plain_commit: plain || @standalone_reply_candidate,
       native_plain_schedule: scheduled_plain,
-      native_keyed_create:
+      native_keyed_create:,
+      native_photo_commit: photo
     )
 
-    relationships = create_response_relationships(service.native_plain_response? || (@standalone_reply_candidate && service.standalone_status?))
+    relationships = create_response_relationships(service.native_plain_response? || service.standalone_photo? || (@standalone_reply_candidate && service.standalone_status?))
     render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
@@ -169,6 +171,14 @@ class Api::V1::StatusesController < Api::BaseController
     values[:scheduled_at].is_a?(String) && values[:scheduled_at].present? &&
       values.each_key.all? { |key| %w(status language visibility scheduled_at).include?(key) } &&
       plain_status_write_text?(values) && NativeApiAuth.status_creation_request?(request)
+  end
+
+  def photo_status_write?(values)
+    return false unless values[:media_ids].is_a?(Array) && values[:media_ids].size == 1 && values[:status].present?
+    return false unless params.keys.all? { |key| %w(controller action status media_ids visibility).include?(key) }
+    return false if native_write_enabled? # The experimental response path takes a Rails lease.
+
+    plain_status_write_text?(values) && NativeApiAuth.status_creation_request?(request) && HomeTimelineDatabase.status_photo_creation_writer_available?
   end
 
   def plain_status_write_text?(values)
