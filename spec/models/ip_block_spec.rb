@@ -53,6 +53,7 @@ RSpec.describe IpBlock do
       expect(described_class.blocked?('198.51.100.231')).to be false
       expect(described_class.blocked?('2001:db9::123')).to be false
     end
+
     context 'when the IP is blocked' do
       it 'returns true' do
         described_class.create!(ip: '127.0.0.1', severity: :no_access)

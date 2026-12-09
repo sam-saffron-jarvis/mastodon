@@ -47,8 +47,11 @@ class IpBlock < ApplicationRecord
 
     def blocked_ips_map
       Rails.cache.fetch(CACHE_KEY) do
-        networks = Qsql.source.with(connection_owner: self) do |db|
-          IpBlockQueries::Networks.call(db, severity: severities.fetch('no_access'))
+        # Attribute the middleware cache fill separately from endpoint queries.
+        networks = Qsql::Rails.with_notification_name('sql.qsql.ip_blocklist') do
+          Qsql.source.with(connection_owner: self) do |db|
+            IpBlockQueries::Networks.call(db, severity: severities.fetch('no_access'))
+          end
         end
         FastIpMap.new(networks.map! { |network| IPAddr.new(network) })
       end

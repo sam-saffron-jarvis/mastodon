@@ -75,7 +75,10 @@ class Setting < ApplicationRecord
     def [](key)
       Rails.cache.fetch(cache_key(key)) do
         if key.is_a?(String)
-          row = Qsql.source.with(connection_owner: self) { |db| SettingQueries::ByKey.call(db, key:) }
+          # Attribute cache fills separately from the caller's qsql queries.
+          row = Qsql::Rails.with_notification_name('sql.qsql.setting') do
+            Qsql.source.with(connection_owner: self) { |db| SettingQueries::ByKey.call(db, key:) }
+          end
           row ? decode_value(row.value) : default_settings[key]
         else
           # Non-string callers retain Active Record's predicate coercion.

@@ -36,7 +36,7 @@ RSpec.describe Setting do
 
       context 'when the setting has been saved to database' do
         it 'returns the value from database' do
-          notifications = capture_notifications('sql.qsql') do
+          notifications = capture_notifications('sql.qsql.setting') do
             expect(described_class[key]).to eq 42
           end
 
@@ -74,7 +74,7 @@ RSpec.describe Setting do
       end
 
       it 'does not query the database' do
-        notifications = capture_notifications('sql.qsql') do
+        notifications = capture_notifications(/\Asql\.(?:active_record|qsql(?:\.setting)?)\z/) do
           described_class[key]
         end
 
