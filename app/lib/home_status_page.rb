@@ -3,8 +3,7 @@
 # The ordinary HomeFeed's bounded Redis window and qsql status page reads.
 module HomeStatusPage
   SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
-  ASSOCIATIONS = (Status::CACHEABLE_ASSOCIATIONS.grep(Symbol).excluding(:status_stat, :media_attachments, :preloadable_poll, :conversation, :application) +
-                  [:active_mentions, { tagged_objects: :object, preview_cards_status: :preview_card, quote: :status }]).freeze
+  ASSOCIATIONS = [:tags, { tagged_objects: :object, preview_cards_status: :preview_card }].freeze
   PRELOADS = [*ASSOCIATIONS, { reblog: ASSOCIATIONS }].freeze
   private_constant :SIGNED_BIGINT, :ASSOCIATIONS, :PRELOADS
 
@@ -28,21 +27,17 @@ module HomeStatusPage
     ActiveRecord::Associations::Preloader.new(records: statuses, associations: PRELOADS).call
     occurrences = statuses + statuses.filter_map(&:reblog)
     cards = occurrences.filter_map { |status| status.preview_cards_status&.preview_card }
-    quoting_statuses = occurrences.filter_map { |status| status.quote&.status }
-    author_targets = occurrences + quoting_statuses + statuses.filter_map(&:thread) + occurrences.flat_map(&:active_mentions)
-    author_ids = (author_targets.map(&:account_id) + cards.map(&:author_account_id)).compact.uniq
     selected = occurrences.uniq(&:id)
-    payloads, authors = Qsql.source.with(connection_owner: Status) do |db|
-      payload_result, author_result = db.pipeline do |p|
-        [p.call(HomeStatusPageQueries::Payloads, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
-                                               conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id)),
-         p.call(HomeStatusPageQueries::Authors, ids: author_ids)]
-      end
-      [payload_result.value, author_result.value.transform_values! { |row| build_author(row) }]
+    Qsql.source.with(connection_owner: Status) do |db|
+      payloads = HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
+                                                         conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id))
+      occurrences.each { |status| attach_payload(status, payloads.fetch(status.id)) }
+      author_targets = occurrences + statuses.filter_map(&:thread) + occurrences.flat_map(&:active_mentions)
+      author_ids = (author_targets.map(&:account_id) + cards.map(&:author_account_id)).compact.uniq
+      authors = HomeStatusPageQueries::Authors.call(db, ids: author_ids).transform_values! { |row| build_author(row) }
+      author_targets.each { |record| record.association(:account).target = authors[record.account_id] }
+      cards.each { |card| card.association(:author_account).target = authors[card.author_account_id] }
     end
-    author_targets.each { |record| record.association(:account).target = authors[record.account_id] }
-    cards.each { |card| card.association(:author_account).target = authors[card.author_account_id] }
-    occurrences.each { |status| attach_payload(status, payloads.fetch(status.id)) }
     statuses
   end
 
@@ -76,6 +71,10 @@ module HomeStatusPage
   private_class_method :build_author
 
   def self.attach_payload(status, row)
+    quote = row.quote && Quote.instantiate(row.quote)
+    quote.association(:status).target = status if quote
+    status.association(:quote).target = quote
+    status.association(:active_mentions).target = row.mentions ? row.mentions.map { |data| Mention.instantiate(data) } : []
     status.association(:status_stat).target = row
     status.association(:application).target = row.application && Doorkeeper::Application.instantiate(row.application)
     status.association(:conversation).target = row.conversation && Conversation.instantiate(row.conversation)

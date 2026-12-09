@@ -106,6 +106,19 @@ RSpec.describe HomeStatusPage do
       expect(author.user_shows_application?).to be false
       expect(author.user.role).to eq(role)
     end
+
+    it 'loads active mention authors and preserves the quote inverse', :aggregate_failures do
+      mentioned = Fabricate(:account)
+      Fabricate(:mention, status: original, account: mentioned)
+      Fabricate(:mention, status: original, silent: true)
+      quote = Fabricate(:quote, status: original)
+
+      status = described_class.preload([Status.find(original.id)]).sole
+
+      expect(status.active_mentions.map(&:account)).to eq([mentioned])
+      expect(status.quote).to eq(quote)
+      expect(status.quote.status).to equal(status)
+    end
   end
 
   def expect_load(expected_query)
