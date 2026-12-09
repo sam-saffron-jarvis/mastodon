@@ -35,6 +35,19 @@ RSpec.describe 'API V1 Statuses Contexts' do
 
         before { Fabricate(:status, account: user.account, thread: status) }
 
+        it 'walks both tree directions with typed IDs and keeps stock visibility', :aggregate_failures do
+          hidden = Fabricate(:status, thread: status, visibility: :private)
+          kept = Fabricate(:status, thread: hidden)
+          events = capture_notifications('sql.qsql') { get "/api/v1/statuses/#{status.id}/context", headers: headers }
+
+          expect(response).to have_http_status(:ok)
+          expect(events.map { |event| event.payload[:label] }).to include('NativeStatusContextQueries::Ancestors', 'NativeStatusContextQueries::Descendants')
+          expect(response.parsed_body[:ancestors].pluck(:id)).to eq([status.in_reply_to_id.to_s])
+          descendants = response.parsed_body[:descendants].pluck(:id)
+          expect(descendants).to include(kept.id.to_s)
+          expect(descendants).not_to include(hidden.id.to_s)
+        end
+
         it 'returns http success' do
           get "/api/v1/statuses/#{status.id}/context", headers: headers
 

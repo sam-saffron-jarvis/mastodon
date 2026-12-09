@@ -36,17 +36,25 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
       descendants_depth_limit = DESCENDANTS_DEPTH_LIMIT
     end
 
-    ancestors_results   = @status.in_reply_to_id.nil? ? [] : @status.ancestors(ancestors_limit, current_account)
-    descendants_results = @status.descendants(descendants_limit, current_account, descendants_depth_limit)
-    loaded_ancestors    = preload_collection(ancestors_results, Status)
-    loaded_descendants  = preload_collection(descendants_results, Status)
+    ancestors_results   = @status.in_reply_to_id.nil? ? [] : @status.ancestors(ancestors_limit, current_account, typed_ids: true)
+    descendants_results = @status.descendants(descendants_limit, current_account, descendants_depth_limit, typed_ids: true)
+    statuses = ancestors_results + descendants_results
+    @context = Context.new(ancestors: ancestors_results, descendants: descendants_results)
 
-    @context = Context.new(ancestors: loaded_ancestors, descendants: loaded_descendants)
-    statuses = [@status] + @context.ancestors + @context.descendants
+    if statuses.empty?
+      refresh_context(@status)
+      return render json: @context, serializer: REST::ContextSerializer
+    end
 
+    graph = [@status, *statuses]
+    HomeStatusPage.preload(graph)
+    HomeStatusPage.preload_quote_targets(graph)
+    HomeStatusPage.preload_render_quote_accounts(graph)
     refresh_context(@status)
 
-    render json: @context, serializer: REST::ContextSerializer, relationships: StatusRelationshipsPresenter.new(statuses, current_user&.account_id)
+    render json: @context, serializer: REST::ContextSerializer,
+           relationships: StatusRelationshipsPresenter.new(graph, current_user&.account_id, batch_flags: true),
+           home_status_page: true, everyone_role_loader: -> { @context_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
   private
@@ -82,8 +90,19 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
       end
     end
 
-    @status = Status.find(params[:status_id])
-    authorize @status, :show?
+    id = params[:status_id]
+    if id.is_a?(String) && id.match?(/\A(?:0|[1-9]\d{0,18})\z/) && id.to_i <= (2**63) - 1
+      viewer = current_account
+      row = HomeTimelineDatabase.with do |db|
+        NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer&.id, viewer_domain: viewer&.domain)
+      end
+      return not_found unless row&.allowed
+
+      @status = Status.instantiate(row.to_h.stringify_keys.except('allowed'))
+    else
+      @status = Status.find(id)
+      authorize @status, :show?
+    end
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end

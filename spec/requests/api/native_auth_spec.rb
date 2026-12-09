@@ -119,6 +119,18 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:native]])
   end
 
+  it 'rechecks a context credential after Rack classifies it' do
+    status = Fabricate(:status, account: user.account)
+    path = "/api/v1/statuses/#{status.id}/context"
+    expect(request_with_auth(path, token).first).to eq(200)
+
+    allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
+      lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
+    end
+
+    expect(request_with_auth(path, token).first).to eq(401)
+  end
+
   it 'sees an ownerless token revoked after throttle classification' do
     token.update!(resource_owner_id: nil)
     path = '/api/v1/timelines/home'

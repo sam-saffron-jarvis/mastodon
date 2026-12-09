@@ -21,12 +21,12 @@ module Status::ThreadingConcern
     end
   end
 
-  def ancestors(limit, account = nil)
-    find_statuses_from_tree_path(ancestor_ids(limit), account)
+  def ancestors(limit, account = nil, typed_ids: false)
+    find_statuses_from_tree_path(ancestor_ids(limit, typed: typed_ids), account, typed: typed_ids)
   end
 
-  def descendants(limit, account = nil, depth = nil)
-    find_statuses_from_tree_path(descendant_ids(limit, depth), account, promote: true)
+  def descendants(limit, account = nil, depth = nil, typed_ids: false)
+    find_statuses_from_tree_path(descendant_ids(limit, depth, typed: typed_ids), account, promote: true, typed: typed_ids)
   end
 
   def self_replies(limit)
@@ -35,12 +35,17 @@ module Status::ThreadingConcern
 
   private
 
-  def ancestor_ids(limit)
+  def ancestor_ids(limit, typed: false)
     key = "ancestors:#{id}"
     ancestors = Rails.cache.fetch(key)
 
     if ancestors.nil? || ancestors[:limit] < limit
-      ids = ancestor_statuses(limit).pluck(:id).reverse!
+      ids = if typed
+              HomeTimelineDatabase.with { |db| NativeStatusContextQueries::Ancestors.call(db, parent_id: in_reply_to_id, limit:) }
+            else
+              ancestor_statuses(limit).pluck(:id)
+            end
+      ids.reverse!
       Rails.cache.write key, limit: limit, ids: ids
       ids
     else
@@ -68,10 +73,13 @@ module Status::ThreadingConcern
     SQL
   end
 
-  def descendant_ids(limit, depth)
+  def descendant_ids(limit, depth, typed: false)
     # use limit + 1 and depth + 1 because 'self' is included
     depth += 1 if depth.present?
     limit += 1 if limit.present?
+    if typed
+      return HomeTimelineDatabase.with { |db| NativeStatusContextQueries::Descendants.call(db, id:, limit:, depth:) } - [id]
+    end
 
     descendants_with_self = Status.find_by_sql([<<~SQL.squish, id: id, limit: limit, depth: depth])
       WITH RECURSIVE search_tree(id, path) AS (
@@ -93,8 +101,12 @@ module Status::ThreadingConcern
     descendants_with_self.pluck(:id) - [id]
   end
 
-  def find_statuses_from_tree_path(ids, account, promote: false)
-    statuses = Status.permitted_statuses_from_ids(ids, account, stable: true)
+  def find_statuses_from_tree_path(ids, account, promote: false, typed: false)
+    statuses = if typed
+                 StatusContextMembers.load(ids, account)
+               else
+                 Status.permitted_statuses_from_ids(ids, account, stable: true)
+               end
 
     # Bring self-replies to the top
     if promote

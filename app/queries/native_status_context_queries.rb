@@ -30,6 +30,12 @@ module NativeStatusContextQueries
     WHERE s.id = :id AND s.deleted_at IS NULL
   SQL
 
+  RootStatus = one <<~SQL
+    SELECT s.*, ({can_show}) AS allowed
+    FROM statuses s JOIN accounts a ON a.id = s.account_id
+    WHERE s.id = :id AND s.deleted_at IS NULL
+  SQL
+
   # Traverse all rows, including discarded or invisible intermediates. Stock
   # applies path ordering and the limit BEFORE loading/filtering kept statuses.
   Ancestors = column <<~SQL
@@ -55,7 +61,7 @@ module NativeStatusContextQueries
   SQL
 
   Members = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
-    SELECT s.id, s.account_id, s.in_reply_to_account_id,
+    SELECT s.id, s.account_id, s.in_reply_to_account_id, a.domain AS account_domain,
            ((:viewer_id::bigint IS NOT NULL AND s.account_id = :viewer_id) OR
              (({can_show})
                AND (a.silenced_at IS NULL OR {follows})

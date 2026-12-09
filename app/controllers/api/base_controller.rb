@@ -103,7 +103,10 @@ class Api::BaseController < ApplicationController
 
   def doorkeeper_token
     traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
-    home = controller_path == 'api/v1/timelines/home' && NativeApiAuth.home_request?(request)
+    home = case controller_path
+           when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
+           when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
+           end
     return super unless traced || home
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
