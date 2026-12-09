@@ -18,7 +18,8 @@ class ActivityPub::FetchAllRepliesWorker
 
   def perform(root_status_id, options = {})
     @batch = WorkerBatch.new(options['batch_id'])
-    @root_status = Status.remote.find_by(id: root_status_id)
+    # Apply the ID and local predicates in one relation before excluding null URIs.
+    @root_status = Status.where(local: false, id: root_status_id).where.not(uri: nil).take
 
     return unless @root_status&.should_fetch_replies?
 

@@ -92,6 +92,45 @@ RSpec.describe ActivityPub::FetchAllRepliesService do
       end
     end
 
+    context 'with a discarded parent' do
+      it 'does not expand the collection with replies to the discarded parent' do
+        Fabricate(:status, account: actor, in_reply_to_id: status.id, uri: 'http://example.com/stored-reply', created_at: 1.year.ago)
+        status.discard!
+
+        expect(subject.call(status.uri, payload)).to eq [items, 1]
+      end
+    end
+
+    context 'with a nil parent URI' do
+      it 'expands only the newest kept parent without a URI' do
+        local_actor = Fabricate(:account)
+        older, kept, discarded = Fabricate.times(3, :status, account: local_actor)
+        # Local posts get a URI on create; exercise legacy rows that still lack one.
+        [older, kept, discarded].each { |parent| parent.update_column(:uri, nil) }
+        discarded.discard!
+        old_reply = Fabricate(:status, account: actor, in_reply_to_id: older.id, uri: 'http://example.com/older-reply', created_at: 1.year.ago)
+        kept_reply = Fabricate(:status, account: actor, in_reply_to_id: kept.id, uri: 'http://example.com/kept-reply', created_at: 1.year.ago)
+        discarded_reply = Fabricate(:status, account: actor, in_reply_to_id: discarded.id, uri: 'http://example.com/discarded-reply', created_at: 1.year.ago)
+
+        expect(subject.call(nil, payload)).to eq [items + [kept_reply.uri], 1]
+        expect(old_reply.reload.fetched_replies_at).to be_nil
+        expect(discarded_reply.reload.fetched_replies_at).to be_nil
+      end
+    end
+
+    context 'with a non-string parent URI argument' do
+      it 'uses the newest kept match from a local array lookup without fetching or enqueuing' do
+        older_uri = status.uri
+        newest = Fabricate(:status, account: actor, uri: 'http://example.com/second-parent')
+        discarded = Fabricate(:status, account: actor, uri: 'http://example.com/discarded-parent')
+        discarded.discard!
+        reply = Fabricate(:status, account: actor, in_reply_to_id: newest.id, uri: 'http://example.com/stored-reply', created_at: 1.year.ago)
+        subject.instance_variable_set(:@status_uri, [older_uri, newest.uri, discarded.uri])
+
+        expect(subject.send(:filter_replies, [])).to eq [reply.uri]
+      end
+    end
+
     context 'with unsubscribed replies' do
       before do
         remote_actor = Fabricate(:account, domain: 'other.com', uri: 'http://other.com/account')
