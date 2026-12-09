@@ -72,12 +72,12 @@ class UserSettings
     @original_hash = original_hash || {}
   end
 
-  def [](key)
+  def [](key, &default)
     definition = self.class.definition_for(key)
 
     raise KeyError, "Undefined setting: #{key}" if definition.nil?
 
-    definition.value_for(key, @original_hash[definition.key])
+    definition.value_for(key, @original_hash[definition.key], &default)
   end
 
   def []=(key, value)

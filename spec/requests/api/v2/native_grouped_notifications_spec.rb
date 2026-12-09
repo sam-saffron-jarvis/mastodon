@@ -43,11 +43,17 @@ RSpec.describe 'Native grouped notifications' do
     everyone = UserRole.everyone
     everyone.update!(highlighted: true)
     sender = Fabricate(:user, role: nil).account
-    candidate_notification(user.account, :follow, Fabricate(:follow, account: sender, target_account: user.account))
+    other = Fabricate(:user, role: nil, settings_attributes: { 'noindex' => false }).account
+    Setting['noindex'] = true
+    [sender, other].each do |account|
+      candidate_notification(user.account, :follow, Fabricate(:follow, account:, target_account: user.account))
+    end
 
     read_notifications({})
 
-    expect(response.parsed_body[:accounts].find { |account| account[:id] == sender.id.to_s }).to include(roles: [include(id: everyone.id.to_s)])
+    accounts = response.parsed_body[:accounts].index_by { |account| account[:id] }
+    expect(accounts.fetch(sender.id.to_s)).to include(roles: [include(id: everyone.id.to_s)], noindex: true)
+    expect(accounts.fetch(other.id.to_s)).to include(noindex: false)
   end
 
   it 'runs the SPA grouping and exclusions with full and partial accounts' do
