@@ -49,7 +49,7 @@ class IpBlock < ApplicationRecord
       Rails.cache.fetch(CACHE_KEY) do
         # Attribute the middleware cache fill separately from endpoint queries.
         networks = Qsql::Rails.with_notification_name('sql.qsql.ip_blocklist') do
-          Qsql.source.with(connection_owner: self) do |db|
+          HomeTimelineDatabase.with(connection_owner: self) do |db|
             IpBlockQueries::Networks.call(db, severity: severities.fetch('no_access'))
           end
         end

@@ -26,8 +26,8 @@ module HomeTimelineDatabase
     @pools = { writing: writer, reading: reader ? build_pool(reader, qsql) : writer }.freeze
   end
 
-  def with
-    return Qsql.source.with(connection_owner: Status) { |db| yield db } unless @pools
+  def with(connection_owner: Status)
+    return Qsql.source.with(connection_owner:) { |db| yield db } unless @pools
 
     @pools.fetch(ApplicationRecord.current_role).with do |db|
       db.policy ||= READ_ONLY
