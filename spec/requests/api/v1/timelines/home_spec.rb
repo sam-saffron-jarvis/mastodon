@@ -46,6 +46,19 @@ RSpec.describe 'Home', :inline_jobs do
         expect(response.parsed_body.pluck(:id)).to match_array(home_statuses.map { |status| status.id.to_s })
       end
 
+      context 'when fetching the nearest page with an exclusion filter' do
+        let(:params) { { min_id: 0, limit: 3, exclude_quotes: 'false' } }
+
+        it 'excludes quotes before selecting the nearest statuses and returns them newest first' do
+          expected_ids = home_statuses.reject(&:quote).map(&:id).min(params[:limit]).reverse.map(&:to_s)
+          queries = capture_notifications('sql.qsql') { subject }
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body.pluck(:id)).to eq(expected_ids)
+          expect(queries.map { |query| query.payload[:label] }).to include('HomeStatusPageQueries::OldestWindow')
+        end
+      end
+
       context 'with limit param' do
         let(:params) { { limit: 1 } }
 
@@ -67,11 +80,8 @@ RSpec.describe 'Home', :inline_jobs do
 
     context 'when the timeline is regenerating' do
       let(:async_refresh) { AsyncRefresh.create("account:#{user.account_id}:regeneration") }
-      let(:timeline) { instance_double(HomeFeed, regenerating?: true, get: [], async_refresh:) }
 
-      before do
-        allow(HomeFeed).to receive(:new).and_return(timeline)
-      end
+      before { async_refresh }
 
       it 'returns http partial content' do
         subject

@@ -86,15 +86,11 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   end
 
   def load_statuses
-    preloaded_home_statuses
-  end
-
-  def preloaded_home_statuses
     preload_collection home_statuses, Status
   end
 
   def home_statuses
-    account_home_feed.get(
+    account_home_feed.get_kept_page(
       limit_param(DEFAULT_STATUSES_LIMIT),
       home_feed_params[:max_id],
       home_feed_params[:since_id],

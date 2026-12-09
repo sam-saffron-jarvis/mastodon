@@ -1,0 +1,74 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+
+RSpec.describe HomeStatusPage do
+  subject(:selection) do
+    described_class.select_candidates(redis:, account_id: account.id, limit: 0,
+                                      max_id:, since_id:, min_id:, filters:)
+  end
+
+  let(:account) { Fabricate(:account) }
+  let(:key) { FeedManager.instance.key(:home, account.id) }
+  let(:filters) { { exclude_direct: 'false' } }
+  let(:max_id) { nil }
+  let(:since_id) { nil }
+  let(:min_id) { nil }
+
+  before { redis.zadd(key, [[1, '00042'], [2, '43']]) }
+
+  it 'executes the bounded kept-status query for nonempty filtered zero cap' do
+    expect_load('HomeStatusPageQueries::Newest')
+  end
+
+  context 'when the reverse window has no IDs' do
+    let(:since_id) { 2 }
+
+    it 'does not ask for a database read' do
+      expect(selection).not_to be_read_required
+      expect(selection.load(nil)).to eq []
+    end
+  end
+
+  context 'when Redis applies the unfiltered limit' do
+    let(:filters) { {} }
+
+    it 'does not ask for a database read' do
+      expect(selection).not_to be_read_required
+      expect(selection.load(nil)).to eq []
+    end
+  end
+
+  context 'when the filtered forward window has no IDs' do
+    let(:min_id) { 2 }
+
+    it 'still executes the genuine outer kept-status query' do
+      expect_load('HomeStatusPageQueries::OldestWindow')
+    end
+  end
+
+  context 'when Redis members do not fit in a signed bigint' do
+    let(:since_id) { 2 }
+
+    it 'skips a single unbindable ID just like an impossible equality' do
+      redis.zadd(key, 3, '0009223372036854775810')
+      expect(selection).not_to be_read_required
+      expect(selection.load(nil)).to eq []
+    end
+
+    it 'executes the real kept-status membership query even when every member is unbindable' do
+      redis.zadd(key, [[3, '0009223372036854775810'], [4, '9223372036854775811']])
+      expect_load('HomeStatusPageQueries::Newest')
+    end
+  end
+
+  def expect_load(expected_query)
+    calls = []
+    listener = Qsql.subscribe { |event| calls << [event.label.to_s, event.rows] }
+    expect(selection).to be_read_required
+    expect(Qsql.with { |db| selection.load(db) }).to eq []
+    expect(calls).to eq [[expected_query, 0]]
+  ensure
+    Qsql.unsubscribe(listener) if listener
+  end
+end
