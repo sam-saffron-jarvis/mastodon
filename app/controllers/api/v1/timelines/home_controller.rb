@@ -40,7 +40,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
     render json: @statuses,
            each_serializer: REST::StatusSerializer,
            relationships: @relationships,
-           home_quote_payloads: ar_fixed.nil?,
+           home_status_page: ar_fixed.nil?,
            status: account_home_feed.regenerating? ? 206 : 200
   end
 

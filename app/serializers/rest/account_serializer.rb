@@ -22,7 +22,7 @@ class REST::AccountSerializer < ActiveModel::Serializer
   attribute :memorial, if: :memorial?
 
   attribute :feature_approval
-  attribute :email_subscriptions, if: -> { Rails.application.config.x.email_subscriptions && Setting.email_subscriptions }
+  attribute :email_subscriptions, if: :email_subscriptions_available?
 
   attribute :invalid_handle, if: :invalid_handle?
 
@@ -187,6 +187,16 @@ class REST::AccountSerializer < ActiveModel::Serializer
       manual: object.feature_policy_as_keys(:manual),
       current_user: object.feature_policy_for_account(current_user&.account),
     }
+  end
+
+  def email_subscriptions_available?
+    return false unless Rails.application.config.x.email_subscriptions
+
+    if instance_options[:home_status_page]
+      Setting['email_subscriptions', source: HomeTimelineDatabase]
+    else
+      Setting.email_subscriptions
+    end
   end
 
   def email_subscriptions
