@@ -21,7 +21,7 @@ module FilterCache
   end
 
   def self.load_rules(account_id, now)
-    grouped = Qsql.with { |db| FilterCacheQueries::Rules.call(db, account_id:, now:) }
+    grouped = Qsql.source.with(connection_owner: ApplicationRecord) { |db| FilterCacheQueries::Rules.call(db, account_id:, now:) }
     grouped.values.map do |rows|
       filter = CustomFilter.new(rows.first)
       regexps = rows.filter_map { |rule| keyword_regex(rule.keyword, rule.whole_word) unless rule.keyword.nil? }
