@@ -8,6 +8,7 @@ module NativeApiAuth
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
   ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
+  STATUS_CREATION_PATH = '/api/v1/statuses'
   TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
 
   # User#role reads (and can create) the everyone role when role_id is nil;
@@ -19,18 +20,30 @@ module NativeApiAuth
       @native_api_auth_everyone_role ||= NativeApiAuth.everyone_role
     end
   end
-  private_constant :PreloadedEveryoneRole
+  # If the owner query didn't see Everyone, defer its creation to the first
+  # actual role read and keep later reads on the same writer as stock.
+  module StatusCreateEveryoneRole
+    def role
+      return super unless role_id.nil?
+
+      NativeApiAuth.status_create_everyone_role
+    end
+  end
+  private_constant :PreloadedEveryoneRole, :StatusCreateEveryoneRole
 
   class Lookup
     attr_reader :token
 
-    def initialize(row, load_application:, direct:)
+    def initialize(row, load_application:, direct:, status_create: false)
       @row = row
       @direct = direct
+      @status_create = status_create
       return unless row
 
-      @token = instantiate(Doorkeeper::AccessToken, row.token_attributes)
-      preload(@token, :application, instantiate(Doorkeeper::Application, row.application_attributes)) if load_application
+      @token = NativeApiAuth.instantiate(Doorkeeper::AccessToken, row.token_attributes)
+      if load_application
+        NativeApiAuth.preload(@token, :application, NativeApiAuth.instantiate(Doorkeeper::Application, row.application_attributes))
+      end
     end
 
     def owner
@@ -43,34 +56,118 @@ module NativeApiAuth
         return User.find(@token.resource_owner_id)
       end
 
-      instantiate(User, @row.user_attributes).tap do |user|
-        preload(user, :account, instantiate(Account, @row.account_attributes))
-        role = instantiate(UserRole, @row.role_attributes)
-        if user.role_id.nil? && (role || @direct)
-          user.instance_variable_set(:@native_api_auth_everyone_role, role)
-          user.extend(PreloadedEveryoneRole)
-        elsif user.role_id
-          preload(user, :role, role)
-        end
-        credentials = Array(@row.webauthn_credentials).map { |attributes| instantiate(WebauthnCredential, attributes) }
-        user.association(:webauthn_credentials).target = credentials
-      end
-    end
+      return NativeApiAuth.hydrate_status_create_owner(@row) if @status_create
 
-    private
-
-    def instantiate(model, attributes)
-      model.instantiate(attributes.except(*model.ignored_columns)) if attributes
-    end
-
-    def preload(record, association_name, target)
-      association = record.association(association_name)
-      association.set_inverse_instance(target) if target
-      association.target = target
+      NativeApiAuth.hydrate_owner(@row, direct: @direct)
     end
   end
 
   module_function
+
+  def instantiate(model, attributes)
+    model.instantiate(attributes.except(*model.ignored_columns)) if attributes
+  end
+
+  def preload(record, association_name, target)
+    association = record.association(association_name)
+    association.set_inverse_instance(target) if target
+    association.target = target
+  end
+
+  def hydrate_owner(row, direct:)
+    instantiate(User, row.user_attributes).tap do |user|
+      preload(user, :account, instantiate(Account, row.account_attributes))
+      role = instantiate(UserRole, row.role_attributes)
+      if user.role_id.nil? && (role || direct)
+        user.instance_variable_set(:@native_api_auth_everyone_role, role)
+        user.extend(PreloadedEveryoneRole)
+      elsif user.role_id
+        preload(user, :role, role)
+      end
+      credentials = Array(row.webauthn_credentials).map { |attributes| instantiate(WebauthnCredential, attributes) }
+      user.association(:webauthn_credentials).target = credentials
+    end
+  end
+
+  def status_create_owner_connection?
+    return false if DatabaseHelper.replica_enabled? || !supported_configuration?
+
+    pool = User.connection_pool
+    Account.connection_pool.equal?(pool) && UserRole.connection_pool.equal?(pool) && WebauthnCredential.connection_pool.equal?(pool) &&
+      [User, Account, UserRole, WebauthnCredential].none? { |model| model.current_scope || model.default_scopes? }
+  end
+
+  def status_create_owner(token)
+    # Keep ordinary Doorkeeper validation and the current request's token.
+    # Never populate the user from the earlier Rack throttle lookup.
+    row = with_status_create_read(User) do |db|
+      NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: token.resource_owner_id)
+    end
+    raise ActiveRecord::RecordNotFound unless row
+
+    hydrate_status_create_owner(row)
+  end
+
+  def hydrate_status_create_owner(row)
+    hydrate_owner(row, direct: false).tap do |user|
+      user.extend(StatusCreateEveryoneRole) if user.role_id.nil? && row.role_attributes.nil?
+    end
+  end
+
+  def status_create_everyone_role
+    return UserRole.everyone unless status_create_owner_connection?
+
+    pool = UserRole.connection_pool
+    return UserRole.everyone if pool.active_connection&.transaction_open? || UserRole.current_role != :writing || UserRole.current_preventing_writes
+
+    id = UserRole::EVERYONE_ROLE_ID
+    if status_create_direct_writer?(UserRole)
+      row = HomeTimelineDatabase.with(connection_owner: UserRole) { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
+      unless row
+        ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+        row = HomeTimelineDatabase.insert_everyone(id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc.floor(6))
+      end
+      return instantiate(UserRole, row.to_h.stringify_keys)
+    end
+
+    row = pool.with_connection(prevent_permanent_checkout: true) do |connection|
+      begin
+        Qsql.source.with(connection_owner: UserRole) do |db|
+          NativeApiAuthQueries::FindEveryone.call(db, id:) || NativeApiAuthQueries::InsertEveryone.call(
+            db, id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc.floor(6)
+          )
+        end
+      rescue PG::Error => e
+        raise connection.send(:translate_exception_class, e, nil, [])
+      end
+    end
+    instantiate(UserRole, row.to_h.stringify_keys)
+  end
+
+  def status_create_application(token)
+    association = token.association(:application)
+    model = Doorkeeper::Application
+    return token.application if association.loaded? || association.klass != model || model.current_scope || model.default_scopes?
+    return token.application if DatabaseHelper.replica_enabled? || !supported_configuration? || !supported_connection?(load_application: true)
+
+    id = token.application_id
+    row = with_status_create_read(model) { |db| NativeApiAuthQueries::FindApplication.call(db, id:) } if id
+    preload(token, :application, row && instantiate(model, row.to_h.stringify_keys))
+  end
+
+  def with_status_create_read(model, &block)
+    pool = model.connection_pool
+    if status_create_direct_writer?(model)
+      HomeTimelineDatabase.with(connection_owner: model, &block)
+    else
+      pool.with_connection(prevent_permanent_checkout: true) { Qsql.source.with(connection_owner: model, &block) }
+    end
+  end
+
+  def status_create_direct_writer?(model)
+    HomeTimelineDatabase.direct_available? && model.current_role == :writing && !model.current_preventing_writes && !model.connection_pool.active_connection?
+  end
+  private_class_method :with_status_create_read, :status_create_direct_writer?
 
   def supported_configuration?
     config = Doorkeeper.configuration
@@ -115,6 +212,12 @@ module NativeApiAuth
     request.get? && TAG_TIMELINE_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
 
+  def status_creation_request?(request)
+    request.post? && request.path_info == STATUS_CREATION_PATH && request.get_header('HTTP_AUTHORIZATION').present? &&
+      request.get_header('HTTP_COOKIE').blank? && status_create_owner_connection? &&
+      !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
+  end
+
   def discriminator(token)
     with_direct_connection { |db| NativeApiAuthQueries::Discriminator.call(db, token:) }
   end
@@ -134,19 +237,47 @@ module NativeApiAuth
       return token.update_last_used(request)
     end
 
+    apply_last_use(token, request) { |**binds| HomeTimelineDatabase.track_last_use(**binds) }
+  end
+
+  def track_status_create_last_use(token, request)
+    model = Doorkeeper::AccessToken
+    pool = model.connection_pool
+    return token.update_last_used(request) if DatabaseHelper.replica_enabled? || !supported_configuration? || !supported_connection?(load_application: false)
+    return token.update_last_used(request) if pool.active_connection&.transaction_open? || model.current_scope || model.default_scopes?
+    return token.update_last_used(request) unless token.persisted? && !token.readonly? && !token.has_changes_to_save? && !token.use_refresh_token?
+
+    # The controller has its own stock bearer snapshot. Update it on the
+    # same Rails source so other request reads cannot see a stale query cache.
+    apply_last_use(token, request, fallback_on_noop: true) do |**binds|
+      binds[:last_used_at] = binds.fetch(:last_used_at).getutc.floor(6)
+      if status_create_direct_writer?(model)
+        ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+        HomeTimelineDatabase.track_last_use(**binds)
+      else
+        pool.with_connection(prevent_permanent_checkout: true) do
+          Qsql.source.with(connection_owner: model) { |db| NativeApiAuthQueries::TrackLastUse.call(db, **binds) }
+        end
+      end
+    end
+  end
+
+  def apply_last_use(token, request, fallback_on_noop: false)
     token.assign_attributes(last_used_at: Time.now.utc, last_used_ip: request.remote_ip)
     time_changed = token.will_save_change_to_last_used_at?
     ip_changed = token.will_save_change_to_last_used_ip?
+    return token.save if fallback_on_noop && !time_changed && !ip_changed
     return unless time_changed || ip_changed
 
     ip = token.last_used_ip
-    row = HomeTimelineDatabase.track_last_use(id: token.id, token: token.token, last_used_at: token.last_used_at,
-                                              last_used_ip: ip && "#{ip}/#{ip.prefix}", time_changed:, ip_changed:)
+    row = yield(id: token.id, token: token.token, last_used_at: token.last_used_at,
+                last_used_ip: ip && "#{ip}/#{ip.prefix}", time_changed:, ip_changed:)
     return unless row
 
     token.changes_applied
     token.push_to_streaming_api
   end
+  private_class_method :apply_last_use
 
   def everyone_role
     return UserRole.everyone if UserRole.connection_pool.active_connection&.transaction_open?
@@ -157,7 +288,7 @@ module NativeApiAuth
     UserRole.instantiate(row.to_h.stringify_keys)
   end
 
-  def lookup(token, load_application:, direct: false)
+  def lookup(token, load_application:, direct: false, status_create: false)
     row = if direct
             with_direct_connection { |db| NativeApiAuthQueries::Lookup.call(db, token:, load_application:) }
           else
@@ -165,6 +296,6 @@ module NativeApiAuth
               NativeApiAuthQueries::Lookup.call(db, token:, load_application:)
             end
           end
-    Lookup.new(row, load_application:, direct:)
+    Lookup.new(row, load_application:, direct:, status_create:)
   end
 end

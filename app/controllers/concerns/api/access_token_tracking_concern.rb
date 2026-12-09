@@ -14,10 +14,14 @@ module Api::AccessTokenTrackingConcern
   def update_access_token_last_used
     return unless access_token_needs_update?
 
+    track_access_token_last_use(doorkeeper_token)
+  end
+
+  def track_access_token_last_use(token)
     if @direct_api_auth
-      NativeApiAuth.track_last_use(doorkeeper_token, request)
+      NativeApiAuth.track_last_use(token, request)
     else
-      doorkeeper_token.update_last_used(request)
+      token.update_last_used(request)
     end
   end
 

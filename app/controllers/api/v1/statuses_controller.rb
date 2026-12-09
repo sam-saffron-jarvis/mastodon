@@ -47,26 +47,30 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def create
+    values = status_params
+    plain = plain_status_write_response?(values)
     @status = PostStatusService.new.call(
       current_user.account,
-      text: status_params[:status],
+      text: values[:status],
       thread: @thread,
       quoted_status: @quoted_status,
       quote_approval_policy: quote_approval_policy,
-      media_ids: status_params[:media_ids],
-      sensitive: status_params[:sensitive],
-      spoiler_text: status_params[:spoiler_text],
-      visibility: status_params[:visibility],
-      language: status_params[:language],
-      scheduled_at: status_params[:scheduled_at],
-      application: doorkeeper_token.application,
-      poll: status_params[:poll],
-      allowed_mentions: status_params[:allowed_mentions],
+      media_ids: values[:media_ids],
+      sensitive: values[:sensitive],
+      spoiler_text: values[:spoiler_text],
+      visibility: values[:visibility],
+      language: values[:language],
+      scheduled_at: values[:scheduled_at],
+      application: status_creation_application(plain),
+      poll: values[:poll],
+      allowed_mentions: values[:allowed_mentions],
       idempotency: request.headers['Idempotency-Key'],
-      with_rate_limit: true
+      with_rate_limit: true,
+      native_plain_commit: plain
     )
 
-    render json: @status, serializer: serializer_for_status, relationships: create_response_relationships
+    relationships = create_response_relationships(plain)
+    render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
   end
@@ -113,22 +117,48 @@ class Api::V1::StatusesController < Api::BaseController
 
   private
 
-  def create_response_relationships
-    native_write(:status_create) do
-      NativeWriteStatusRelationships.for(@status, current_account) if plain_status_write_response?
+  def find_bearer_owner(token)
+    return super unless action_name == 'create' && native_status_creation_request?(token) && token.resource_owner_id
+    return super unless NativeApiAuth.status_create_owner_connection?
+
+    NativeApiAuth.status_create_owner(token)
+  end
+
+  def track_access_token_last_use(token)
+    return super unless action_name == 'create' && native_status_creation_request?(token) && token.resource_owner_id
+
+    NativeApiAuth.track_status_create_last_use(token, request)
+  end
+
+  def status_creation_application(plain)
+    token = doorkeeper_token
+    return token.application unless plain && native_status_creation_request?(token)
+
+    NativeApiAuth.status_create_application(token)
+  end
+
+  def native_status_creation_request?(token)
+    request.post? && request.path_info == '/api/v1/statuses' && request.get_header('HTTP_COOKIE').blank? && token.instance_of?(Doorkeeper::AccessToken)
+  end
+
+  def create_response_relationships(plain)
+    if native_write_enabled?
+      native_write(:status_create) { NativeWriteStatusRelationships.for(@status, current_account) if plain }
+    elsif plain
+      NativeWriteStatusRelationships.for(@status, current_account)
     end
   rescue NativeWriteStatusRelationships::ReadError
     # The post and its jobs already committed; only fall back to stock rendering.
-    ActiveSupport::Notifications.instrument('native.write_spike', endpoint: :status_create, path: :stock, reason: :read_error)
+    ActiveSupport::Notifications.instrument('native.write_spike', endpoint: :status_create, path: :stock, reason: :read_error) if native_write_enabled?
     nil
   end
 
-  def plain_status_write_response?
+  def plain_status_write_response?(values)
     return false if request.headers['Idempotency-Key'].present?
-    return false if (status_params.keys - %w(status language visibility)).any?
+    return false unless values.each_key.all? { |key| key == 'status' || key == 'language' || key == 'visibility' }
 
-    text = status_params[:status]
-    visibility = status_params[:visibility]
+    text = values[:status]
+    visibility = values[:visibility]
     text.is_a?(String) && !text.match?(%r{[#@:/]}) && (visibility.nil? || visibility == 'public')
   end
 
@@ -144,10 +174,29 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def set_thread
-    @thread = Status.find(status_params[:in_reply_to_id]) if status_params[:in_reply_to_id].present?
-    authorize(@thread, :show?) if @thread.present?
+    id = status_params[:in_reply_to_id]
+    return if id.blank?
+
+    if canonical_reply_id?(id)
+      # Keep the visibility decision and the row we hand to the write service
+      # in the same snapshot, on the connection used by the stock lookup.
+      viewer = current_account
+      row = Qsql.source.with(connection_owner: Status) do |db|
+        NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer.id, viewer_domain: viewer.domain)
+      end
+      raise ActiveRecord::RecordNotFound unless row&.allowed
+
+      @thread = Status.instantiate(row.to_h.stringify_keys.except('allowed'))
+    else
+      @thread = Status.find(id)
+      authorize(@thread, :show?)
+    end
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     render json: { error: I18n.t('statuses.errors.in_reply_not_found') }, status: 404
+  end
+
+  def canonical_reply_id?(id)
+    (id.is_a?(String) || id.is_a?(Integer)) && id.to_s.match?(/\A[1-9]\d{0,18}\z/) && id.to_i < (2**63)
   end
 
   def set_quoted_status
@@ -171,7 +220,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def status_params
-    params.permit(
+    @status_params ||= params.permit(
       :status,
       :in_reply_to_id,
       :quoted_status_id,

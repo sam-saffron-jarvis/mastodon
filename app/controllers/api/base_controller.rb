@@ -44,7 +44,11 @@ class Api::BaseController < ApplicationController
     token = doorkeeper_token
     return unless token
 
-    @current_user ||= @native_api_auth_lookup ? @native_api_auth_lookup.owner : User.find(token.resource_owner_id)
+    @current_user ||= @native_api_auth_lookup ? @native_api_auth_lookup.owner : find_bearer_owner(token)
+  end
+
+  def find_bearer_owner(token)
+    User.find(token.resource_owner_id)
   end
 
   def current_user
@@ -103,7 +107,9 @@ class Api::BaseController < ApplicationController
 
   def doorkeeper_token
     traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+    status_create = controller_path == 'api/v1/statuses' && action_name == 'create' && NativeApiAuth.status_creation_request?(request)
     direct = case controller_path
+             when 'api/v1/statuses' then status_create
              when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
              when 'api/v2/notifications' then NativeApiAuth.grouped_notifications_request?(request)
              when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
@@ -114,9 +120,9 @@ class Api::BaseController < ApplicationController
     return super unless traced || direct
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
-    # Keep session and mutation paths on stock. Do not use Rack::Attack's
-    # earlier token snapshot for authorization (e.g. after cache invalidation).
-    if !request.get? || request.get_header('HTTP_COOKIE').present? || (!direct && replica_enabled?) || !NativeApiAuth.supported_configuration?
+    # Keep session and unsupported mutation paths on stock. The native
+    # controller lookup never uses the earlier Rack throttle snapshot.
+    if (!request.get? && !status_create) || request.get_header('HTTP_COOKIE').present? || (!direct && replica_enabled?) || !NativeApiAuth.supported_configuration?
       return traced ? fallback_to_doorkeeper(:unsupported_request) { super } : super
     end
 
@@ -132,14 +138,14 @@ class Api::BaseController < ApplicationController
     end
 
     if traced
-      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, direct:) }
+      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, direct:, status_create:) }
     else
-      load_native_token(credential, load_application:, direct:)
+      load_native_token(credential, load_application:, direct:, status_create:)
     end
   end
 
-  def load_native_token(credential, load_application:, direct:)
-    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, direct:)
+  def load_native_token(credential, load_application:, direct:, status_create: false)
+    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, direct:, status_create:)
     @direct_api_auth = direct
     @doorkeeper_token = @native_api_auth_lookup.token
   end

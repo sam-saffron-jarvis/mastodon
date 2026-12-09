@@ -171,7 +171,7 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def noindex
-    if instance_options[:everyone_role_loader]
+    if instance_options[:everyone_role_loader] || instance_options[:native_status_writer]
       object.user&.settings&.[]('noindex') { Setting['noindex', source: HomeTimelineDatabase] }
     else
       object.user_prefers_noindex?

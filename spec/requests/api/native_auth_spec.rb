@@ -49,6 +49,78 @@ RSpec.describe 'Native API authentication' do
     expect(native).to eq(stock.first(3) + [[:native]])
   end
 
+  it 'checks 2FA against the current controller-phase POST owner', :aggregate_failures do
+    role = Fabricate(:user_role, require_2fa: true)
+    user.update!(role: role)
+    token.update!(scopes: 'write:statuses')
+    headers = { 'Authorization' => "Bearer #{token.token}" }
+
+    events = capture_notifications('sql.qsql') do
+      post '/api/v1/statuses', headers: headers, params: { status: 'Two factor required' }
+    end
+
+    expect(response).to have_http_status(:forbidden)
+    expect(token.reload.last_used_at).to be_present
+    labels = events.map { |event| event.payload[:label] }
+    expect(labels).to include('NativeApiAuthQueries::Lookup')
+    expect(labels).not_to include('NativeApiAuthQueries::FindApplication')
+
+    Fabricate(:webauthn_credential, user_id: user.id)
+    post '/api/v1/statuses', headers: headers, params: { status: 'Two factor enrolled' }
+    expect(response).to have_http_status(:ok)
+  end
+
+  it 'loads the plain POST application after authorization and renders the registered application', :aggregate_failures do
+    token.update!(scopes: 'write:statuses')
+    application.update!(name: 'Status API client')
+    headers = { 'Authorization' => "Bearer #{token.token}" }
+
+    events = capture_notifications('sql.qsql') do
+      post '/api/v1/statuses', headers: headers, params: { status: 'Posted from a client' }
+    end
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body[:application]).to include(name: 'Status API client')
+    expect(user.account.statuses.sole.application_id).to eq(application.id)
+    expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::FindApplication')
+  end
+
+  it 'keeps POST query credentials on the stock token path' do
+    token.update!(scopes: 'write:statuses', last_used_at: Time.current)
+
+    events = capture_notifications('sql.qsql') do
+      post "/api/v1/statuses?#{URI.encode_www_form(access_token: token.token)}", params: { status: 'Query credential' }
+    end
+
+    expect(response).to have_http_status(:ok)
+    expect(events.map { |event| event.payload[:label] }).not_to include('NativeApiAuthQueries::Discriminator', 'NativeApiAuthQueries::Lookup')
+  end
+
+  it 'rejects a fresh ownerless POST without a second owner lookup', :aggregate_failures do
+    token.update!(resource_owner_id: nil, scopes: 'write:statuses')
+
+    events = capture_notifications('sql.qsql') do
+      post '/api/v1/statuses', headers: { 'Authorization' => "Bearer #{token.token}" }, params: { status: 'No owner' }
+    end
+
+    expect(response).to have_http_status(:unprocessable_content)
+    labels = events.map { |event| event.payload[:label] }
+    expect(labels).to include('NativeApiAuthQueries::Discriminator', 'NativeApiAuthQueries::Lookup')
+    expect(labels).not_to include('NativeApiAuthQueries::StatusCreateOwner')
+  end
+
+  it 'rechecks the ownerless POST token after Rack has classified it' do
+    token.update!(resource_owner_id: nil, scopes: 'write:statuses', last_used_at: Time.current)
+    allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
+      lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
+    end
+
+    post '/api/v1/statuses', headers: { 'Authorization' => "Bearer #{token.token}" }, params: { status: 'Do not accept a revoked token' }
+
+    expect(response).to have_http_status(:unauthorized)
+    expect(user.account.statuses).to be_empty
+  end
+
   it 'uses the existing application serializer for ownerless credentials' do
     token.update!(resource_owner_id: nil)
     path = '/api/v1/apps/verify_credentials'
@@ -253,7 +325,27 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:fallback]])
   end
 
-  describe 'committed home auth effects', :clean_committed_records, use_transactional_tests: false do
+  describe 'committed token effects', :clean_committed_records, use_transactional_tests: false do
+    it 'materializes the missing Everyone role at a POST role read', :aggregate_failures do
+      user.update_column(:role_id, nil)
+      token.update!(scopes: 'write:statuses')
+      id = UserRole::EVERYONE_ROLE_ID
+      saved = UserRole.where(id:).take&.attributes
+      UserRole.where(id:).delete_all
+      stock = UserRole.everyone.attributes.except('created_at', 'updated_at')
+      UserRole.where(id:).delete_all
+
+      events = capture_notifications('sql.qsql') do
+        post '/api/v1/statuses', headers: { 'Authorization' => "Bearer #{token.token}" }, params: { status: 'Needs the default role' }
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::InsertEveryone')
+      expect(UserRole.find(id).attributes.except('created_at', 'updated_at')).to eq(stock)
+    ensure
+      UserRole.upsert(saved) if saved
+    end
+
     it 'creates a missing everyone role with the stock attributes when first needed', :aggregate_failures do
       user.update_column(:role_id, nil)
       credential = token
@@ -270,6 +362,28 @@ RSpec.describe 'Native API authentication' do
       expect(UserRole.find(id).attributes.except('created_at', 'updated_at')).to eq(stock)
     ensure
       UserRole.upsert(saved) if saved
+    end
+
+    it 'tracks an overdue revoked POST before rejecting it and enqueues no post' do
+      travel_to(Time.zone.at(1_800_000_000)) do
+        token.update!(scopes: 'write:statuses', revoked_at: 2.days.ago, last_used_at: 25.hours.ago, last_used_ip: '192.0.2.10')
+        channel = "timeline:access_token:#{token.id}"
+        allow(redis).to receive(:publish).and_call_original
+        allow(redis).to receive(:publish).with(channel, { event: :kill }.to_json) do
+          expect(token.reload.last_used_at).to eq(Time.current)
+          expect(token.last_used_ip.to_s).to eq('2001:db8::21')
+        end
+
+        events = capture_notifications('sql.qsql') do
+          post '/api/v1/statuses', params: { status: 'Do not publish' },
+                                   headers: { 'Authorization' => "Bearer #{token.token}", 'REMOTE_ADDR' => '2001:db8::21' }
+        end
+
+        expect(response).to have_http_status(:unauthorized)
+        expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::TrackLastUse')
+        expect(user.account.statuses).to be_empty
+        expect(redis).to have_received(:publish).with(channel, { event: :kill }.to_json).once
+      end
     end
 
     it 'commits overdue tracking for a revoked token before publishing the disconnect', :aggregate_failures do

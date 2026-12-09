@@ -49,6 +49,7 @@ class PostStatusService < BaseService
   # @option [Enumerable] :allowed_mentions Optional array of expected mentioned account IDs, raises `UnexpectedMentionsError` if unexpected accounts end up in mentions
   # @return [Status]
   def call(account, options = {})
+    @standalone_status = false
     @account     = account
     @options     = options
     @text        = @options[:text] || ''
@@ -63,7 +64,7 @@ class PostStatusService < BaseService
       if scheduled?
         schedule_status!
       else
-        process_status!
+        @status = create_immediate_status
       end
     end
 
@@ -79,6 +80,18 @@ class PostStatusService < BaseService
 
   private
 
+  def create_immediate_status
+    attributes = status_attributes
+    if @options[:native_plain_commit] && !idempotency_given? && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
+       StandalonePlainCreation.supported?(@account, attributes)
+      @standalone_status = true
+      StandalonePlainCreation.new(@account, attributes).call
+    else
+      ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
+                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @options[:native_plain_commit])
+    end
+  end
+
   def preprocess_attributes!
     @sensitive    = (@options[:sensitive].nil? ? @account.user&.setting_default_sensitive : @options[:sensitive]) || @options[:spoiler_text].present?
     @text         = @options.delete(:spoiler_text) if @text.blank? && @options[:spoiler_text].present? && @quoted_status.blank?
@@ -91,61 +104,9 @@ class PostStatusService < BaseService
     raise ActiveRecord::RecordInvalid
   end
 
-  def process_status!
-    @status = @account.statuses.new(status_attributes)
-    process_mentions_service.call(@status)
-    safeguard_mentions!(@status)
-    safeguard_private_mention_quote!(@status)
-    attach_tagged_objects!(@status)
-    attach_quote!(@status)
-
-    antispam = Antispam.new(@status)
-    antispam.local_preflight_check!
-
-    # The following transaction block is needed to wrap the UPDATEs to
-    # the media attachments when the status is created
-    ApplicationRecord.transaction do
-      @status.save!
-    end
-  end
-
-  def safeguard_private_mention_quote!(status)
-    return if @quoted_status.nil? || @visibility.to_sym != :direct
-
-    # The mentions array test here is awkward because the relationship is not persisted at this time
-    return if @quoted_status.account_id == @account.id || status.mentions.to_a.any? { |mention| mention.account_id == @quoted_status.account_id && !mention.silent }
-
-    status.errors.add(:base, I18n.t('statuses.errors.quoted_user_not_mentioned'))
-    raise ActiveRecord::RecordInvalid, status
-  end
-
-  def attach_quote!(status)
-    return if @quoted_status.nil?
-
-    status.quote = Quote.create(quoted_status: @quoted_status, status: status)
-    status.quote.ensure_quoted_access
-
-    status.quote.accept! if @quoted_status.local? && StatusPolicy.new(@status.account, @quoted_status).quote?
-  end
-
-  def attach_tagged_objects!(status)
-    ProcessLinksService.new.call(status)
-  end
-
-  def safeguard_mentions!(status)
-    return if @options[:allowed_mentions].nil?
-
-    expected_account_ids = @options[:allowed_mentions].map(&:to_i)
-
-    unexpected_accounts = status.mentions.map(&:account).to_a.reject { |mentioned_account| expected_account_ids.include?(mentioned_account.id) }
-    return if unexpected_accounts.empty?
-
-    raise UnexpectedMentionsError.new('Post would be sent to unexpected accounts', unexpected_accounts)
-  end
-
   def schedule_status!
     status_for_validation = @account.statuses.build(status_attributes)
-    safeguard_private_mention_quote!(status_for_validation)
+    ImmediateCreation.check_private_mention_quote!(status_for_validation, @quoted_status, @visibility)
 
     antispam = Antispam.new(status_for_validation)
     antispam.local_preflight_check!
@@ -170,18 +131,80 @@ class PostStatusService < BaseService
   end
 
   def postprocess_status!
-    process_hashtags_service.call(@status)
+    if @options[:native_plain_commit]
+      source = @standalone_status && !Status.connection_pool.active_connection? ? HomeTimelineDatabase : Qsql.source
+      process_hashtags_service.call(@status, empty_tags_source: source)
+    else
+      process_hashtags_service.call(@status)
+    end
     Trends.tags.register(@status)
     LinkCrawlWorker.perform_async(@status.id)
     DistributionWorker.perform_async(@status.id)
     process_email_subscriptions!
     ActivityPub::DistributionWorker.perform_async(@status.id)
-    PollExpirationNotifyWorker.perform_at(@status.poll.expires_at, @status.poll.id) if @status.poll
+    preload_standalone_dispatch_children if @standalone_status
+    poll = poll_for_notification
+    PollExpirationNotifyWorker.perform_at(poll.expires_at, poll.id) if poll
     ActivityPub::QuoteRequestWorker.perform_async(@status.quote.id) if @status.quote&.quoted_status.present? && !@status.quote&.quoted_status&.local?
   end
 
+  def preload_standalone_dispatch_children
+    pool = Status.connection_pool
+    return if pool.active_connection? || @status.poll_id || Status.current_role != :writing || Status.current_preventing_writes
+
+    associations = %i(poll quote).to_h { |name| [name, @status.association(name)] }
+    return if associations.values.any? do |association|
+      model = association.klass
+      association.loaded? || association.target || model.current_scope || model.default_scopes? || !model.connection_pool.equal?(pool)
+    end
+
+    result = HomeTimelineDatabase.with(connection_owner: Status) do |db|
+      read_dispatch_children(db)
+    end
+    return unless result
+
+    associations.each { |name, association| association.target = nil unless result.public_send(name) }
+  end
+
+  def read_dispatch_children(db)
+    NativeStatusCreationQueries::DispatchChildren.call(db, status_id: @status.id)
+  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+    pg = db.pg
+    raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+
+    nil
+  end
+
+  def poll_for_notification
+    return @status.poll unless @options[:native_plain_commit] && @status.instance_of?(Status) && @status.persisted?
+
+    association = @status.association(:poll)
+    pool = Status.connection_pool
+    return @status.poll if association.loaded? || association.target || @status.poll_id || Poll.current_scope || Poll.default_scopes? || !Poll.connection_pool.equal?(pool)
+
+    poll = if @standalone_status && !pool.active_connection?
+             HomeTimelineDatabase.with(connection_owner: Status) { |db| poll_exists_on_writer?(db) }
+           else
+             pool.with_connection(prevent_permanent_checkout: true) do
+               Qsql.source.with(connection_owner: Status) { |db| poll_exists_on_writer?(db) }
+             end
+           end
+    return @status.poll if poll
+
+    association.target = nil
+  end
+
+  def poll_exists_on_writer?(db)
+    NativeStatusCreationQueries::PollPresent.call(db, status_id: @status.id)
+  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+    pg = db.pg
+    raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+
+    true
+  end
+
   def process_email_subscriptions!
-    return unless Rails.application.config.x.email_subscriptions && Setting.email_subscriptions &&
+    return unless Rails.application.config.x.email_subscriptions && email_subscriptions_enabled? &&
       @status.public_visibility? && (!@status.reply? || @status.in_reply_to_account_id == @status.account_id) &&
       @status.account.user_can?(:manage_email_subscriptions) &&
       @status.account.user_email_subscriptions_enabled?
@@ -192,6 +215,14 @@ class PostStatusService < BaseService
     redis.sadd("email_subscriptions:#{@status.account_id}:next_batch", @status.id)
     redis.expire("email_subscriptions:#{@status.account_id}:next_batch", EMAIL_DISTRIBUTION_TTL)
     EmailDistributionWorker.perform_in(EMAIL_DISTRIBUTION_DELAY, @status.account_id)
+  end
+
+  def email_subscriptions_enabled?
+    if @standalone_status && !Status.connection_pool.active_connection?
+      Setting['email_subscriptions', source: HomeTimelineDatabase]
+    else
+      Setting.email_subscriptions
+    end
   end
 
   def validate_media!
@@ -209,10 +240,6 @@ class PostStatusService < BaseService
 
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video') if @media.size > 1 && @media.find(&:audio_or_video?)
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready') if @media.any?(&:not_processed?)
-  end
-
-  def process_mentions_service
-    ProcessMentionsService.new
   end
 
   def process_hashtags_service
@@ -298,6 +325,8 @@ class PostStatusService < BaseService
 
   def scheduled_options
     @options.dup.tap do |options_hash|
+      # The execution hint is not persisted in scheduled post parameters.
+      options_hash.delete(:native_plain_commit)
       options_hash[:in_reply_to_id]  = options_hash.delete(:thread)&.id
       options_hash[:application_id]  = options_hash.delete(:application)&.id
       options_hash[:quoted_status_id] = options_hash.delete(:quoted_status)&.id

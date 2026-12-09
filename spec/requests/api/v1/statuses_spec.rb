@@ -427,6 +427,26 @@ RSpec.describe '/api/v1/statuses' do
         end
       end
 
+      context 'when replying to a status' do
+        let(:parent) { Fabricate(:status, visibility: :public) }
+        let(:params) { { status: 'Reply', in_reply_to_id: parent.id } }
+
+        it 'loads the reply target through the typed visibility query', :aggregate_failures do
+          events = capture_notifications('sql.qsql') { subject }
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s)
+          expect(events.map { |event| event.payload[:label] }).to include('NativeStatusContextQueries::RootStatus')
+        end
+
+        it 'does not create a reply to a private status the viewer cannot see' do
+          parent.update!(visibility: :private)
+
+          expect { subject }.not_to change(Status, :count)
+          expect(response).to have_http_status(:not_found)
+        end
+      end
+
       context 'with missing thread' do
         let(:params) { { status: 'Hello world', in_reply_to_id: 0 } }
 

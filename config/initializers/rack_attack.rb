@@ -21,7 +21,7 @@ class Rack::Attack
       NativeApiAuth.home_request?(self) || NativeApiAuth.grouped_notifications_request?(self) ||
         NativeApiAuth.context_request?(self) ||
         NativeApiAuth.account_statuses_request?(self) ||
-        NativeApiAuth.public_timeline_request?(self) || NativeApiAuth.tag_timeline_request?(self)
+        NativeApiAuth.public_timeline_request?(self) || NativeApiAuth.tag_timeline_request?(self) || NativeApiAuth.status_creation_request?(self)
     end
     private :native_discriminator_request?
 

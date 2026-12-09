@@ -24,6 +24,19 @@ module Account::Counters
     update_count!(key, 1, status_created_at:)
   end
 
+  def increment_status_count_with_qsql!(status_created_at:)
+    return increment_count!(:statuses_count, status_created_at:) if association(:account_stat).loaded? || AccountStat.current_scope
+
+    now = Time.now.utc
+    status_created_at = now if status_created_at.nil? || status_created_at > now
+    # Rails truncates timestamps to microseconds; PostgreSQL rounds text binds.
+    status_created_at = status_created_at.getutc.floor(6)
+    Qsql.source.with(connection_owner: AccountStat) do |db|
+      NativeStatusCreationQueries::IncrementAccountStatusCount.call(db, account_id: id, status_created_at:)
+    end
+    nil
+  end
+
   # @param [Symbol] key
   def decrement_count!(key)
     update_count!(key, -1)

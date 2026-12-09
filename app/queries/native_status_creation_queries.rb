@@ -1,0 +1,72 @@
+# frozen_string_literal: true
+
+module NativeStatusCreationQueries
+  extend Qsql::Queries
+
+  # Match the existing after-commit update_column: use the committed primary
+  # key, without touching updated_at or moving this write into the insert.
+  StoreLocalUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
+
+  fragment :plain_insert, <<~SQL
+    INSERT INTO statuses (
+      account_id, application_id, conversation_id, created_at, deleted_at, edited_at, fetched_replies_at,
+      in_reply_to_account_id, in_reply_to_id, language, local, ordered_media_attachment_ids, poll_id,
+      quote_approval_policy, reblog_of_id, reply, sensitive, spoiler_text, text, trendable, updated_at, uri, url, visibility
+    ) VALUES (
+      :account_id, :application_id, :conversation_id, :created_at, NULL, NULL, NULL,
+      NULL, NULL, :language, TRUE, ARRAY[]::bigint[], NULL,
+      :quote_approval_policy, NULL, FALSE, :sensitive, :spoiler_text, :text, NULL, :updated_at, NULL, NULL, :visibility
+    )
+  SQL
+
+  InsertPlainStatus = value '{plain_insert} RETURNING id'
+  InsertStandalonePlainStatus = one '{plain_insert} RETURNING *'
+
+  InsertRootConversation = value <<~SQL
+    INSERT INTO conversations (created_at, parent_account_id, parent_status_id, updated_at, uri)
+    VALUES (:created_at, NULL, NULL, :updated_at, NULL)
+    RETURNING id
+  SQL
+
+  LinkRootConversation = exec <<~SQL
+    UPDATE conversations
+    SET parent_account_id = :parent_account_id, parent_status_id = :parent_status_id /*timestamp*/
+    WHERE id = :id
+  SQL
+  LinkRootConversation.optional :timestamp, ', updated_at = :updated_at'
+  LinkRootConversation.variant(:timestamp)
+
+  # On a new post these are usually absent, but the post and queued workers
+  # are already visible. Preserve stock loading if anything has been added.
+  ResponseSnapshot = one <<~SQL
+    SELECT (SELECT to_jsonb(a) FROM account_stats a WHERE a.account_id = :account_id LIMIT 1) AS account_stat,
+           (SELECT to_jsonb(s) FROM status_stats s WHERE s.status_id = :status_id LIMIT 1) AS status_stat,
+           EXISTS (SELECT 1 FROM mentions WHERE status_id = :status_id AND NOT silent) AS active_mentions,
+           EXISTS (SELECT 1 FROM tagged_objects WHERE status_id = :status_id) AS tagged_objects,
+           EXISTS (SELECT 1 FROM preview_cards_statuses WHERE status_id = :status_id) AS preview_cards_status,
+           EXISTS (SELECT 1 FROM media_attachments WHERE status_id = :status_id) AS media_attachments
+  SQL
+
+  DispatchChildren = one <<~SQL
+    SELECT EXISTS (SELECT 1 FROM polls WHERE status_id = :status_id) AS poll,
+           EXISTS (SELECT 1 FROM quotes WHERE status_id = :status_id) AS quote
+  SQL
+
+  PollPresent = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM polls WHERE status_id = :status_id)
+  SQL
+
+  HasAttachedTags = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM statuses_tags WHERE status_id = :status_id)
+  SQL
+
+  IncrementAccountStatusCount = value <<~SQL
+    INSERT INTO account_stats (account_id, statuses_count, last_status_at, created_at, updated_at)
+    VALUES (:account_id, 1, :status_created_at, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT (account_id) DO UPDATE
+    SET statuses_count = account_stats.statuses_count + 1,
+        updated_at = CURRENT_TIMESTAMP,
+        last_status_at = GREATEST(account_stats.last_status_at, EXCLUDED.last_status_at)
+    RETURNING id
+  SQL
+end

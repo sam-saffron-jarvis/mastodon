@@ -49,6 +49,16 @@ RSpec.describe PostStatusService do
       expect(Status.where(text: 'Hi future!')).to_not exist
     end
 
+    it 'does not query persisted favourites or bookmarks when discarding the validation draft' do
+      allow(FavouriteRepository).to receive(:destroy_for_status).and_call_original
+      allow(BookmarkRepository).to receive(:destroy_for_status).and_call_original
+
+      expect(subject.call(account, text: 'Hi future!', scheduled_at: future)).to be_persisted
+
+      expect(FavouriteRepository).not_to have_received(:destroy_for_status)
+      expect(BookmarkRepository).not_to have_received(:destroy_for_status)
+    end
+
     it 'does not change statuses_count of account or replies_count of thread previous status' do
       expect { subject.call(account, text: 'Hi future!', scheduled_at: future, thread: previous_status) }
         .to not_change { account.statuses_count }

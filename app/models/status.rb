@@ -39,6 +39,7 @@ class Status < ApplicationRecord
   include Status::FaspConcern
   include Status::FetchRepliesConcern
   include Status::SafeReblogInsert
+  include Status::NativePlainInsert
   include Status::SearchConcern
   include Status::SnapshotConcern
   include Status::ThreadingConcern
@@ -68,6 +69,7 @@ class Status < ApplicationRecord
   # If `override_timestamps` is set at creation time, Snowflake ID creation
   # will be based on current time instead of `created_at`
   attr_accessor :override_timestamps
+  attr_writer :plain_commit_with_qsql, :standalone_plain_creation
 
   update_index('statuses', :proper)
   update_index('public_statuses', :proper)
@@ -417,11 +419,11 @@ class Status < ApplicationRecord
   private
 
   def destroy_favourite_entries
-    FavouriteRepository.destroy_for_status(self)
+    FavouriteRepository.destroy_for_status(self) unless new_record? && id.nil?
   end
 
   def destroy_bookmark_entries
-    BookmarkRepository.destroy_for_status(self)
+    BookmarkRepository.destroy_for_status(self) unless new_record? && id.nil?
   end
 
   def update_status_stat!(attrs)
@@ -431,7 +433,21 @@ class Status < ApplicationRecord
   end
 
   def store_uri
-    update_column(:uri, ActivityPub::TagManager.instance.uri_for(self)) if uri.nil?
+    return unless uri.nil?
+
+    local_uri = ActivityPub::TagManager.instance.uri_for(self)
+    if @plain_commit_with_qsql && persisted? && !readonly? && self.class.current_scope.nil?
+      # Keep the stock post-commit write and its dirty-tracking behavior.
+      # The Rails source preserves the current role and invalidates its query cache.
+      self[:uri] = local_uri
+      clear_attribute_change(:uri)
+      Qsql.source.with(connection_owner: self.class) { |db| NativeStatusCreationQueries::StoreLocalUri.call(db, id:, uri: local_uri) == 1 }
+    else
+      update_column(:uri, local_uri)
+    end
+  rescue PG::UniqueViolation => e
+    # Preserve the API's stock duplicate-record response; never retry the post.
+    raise ActiveRecord::RecordNotUnique.new(e.message)
   end
 
   def prepare_contents
@@ -455,15 +471,20 @@ class Status < ApplicationRecord
     if reply? && !thread.nil?
       self.in_reply_to_account_id = carried_over_reply_to_account_id
       self.conversation_id        = thread.conversation_id if conversation_id.nil?
-    elsif conversation_id.nil?
-      build_conversation
+    elsif conversation_id.nil? && !@standalone_plain_creation
+      root = build_conversation
+      root.native_root_insert = true if @plain_commit_with_qsql && account.local? && !reply? && !reblog?
     end
   end
 
   def update_conversation
-    return if reply?
+    return if reply? || conversation.nil? || !conversation.parent_status.nil?
 
-    conversation.update!(parent_status: self, parent_account: account) if conversation && conversation.parent_status.nil?
+    if conversation.native_root_insert?
+      conversation.link_native_root!(self)
+    else
+      conversation.update!(parent_status: self, parent_account: account)
+    end
   end
 
   def carried_over_reply_to_account_id
@@ -487,7 +508,11 @@ class Status < ApplicationRecord
   def increment_counter_caches
     return if direct_visibility?
 
-    account&.increment_count!(:statuses_count, status_created_at: created_at)
+    if @plain_commit_with_qsql && account
+      account.increment_status_count_with_qsql!(status_created_at: created_at)
+    else
+      account&.increment_count!(:statuses_count, status_created_at: created_at)
+    end
     reblog&.increment_count!(:reblogs_count) if reblog?
     thread&.increment_count!(:replies_count) if in_reply_to_id.present? && distributable?
   end

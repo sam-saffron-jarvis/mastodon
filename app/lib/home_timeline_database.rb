@@ -14,12 +14,12 @@ module HomeTimelineDatabase
   end
 
   class HomeWritePolicy < ReadOnlyPolicy
-    def initialize(query)
-      @query = query
+    def initialize(*queries)
+      @queries = queries.freeze
     end
 
     def check_write!(statement)
-      return if statement.label.to_s == @query && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+      return if @queries.include?(statement.label.to_s) && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
 
       super
     end
@@ -28,7 +28,12 @@ module HomeTimelineDatabase
   READ_ONLY = ReadOnlyPolicy.new.freeze
   TOKEN_TRACKING = HomeWritePolicy.new('NativeApiAuthQueries::TrackLastUse').freeze
   EVERYONE_ROLE = HomeWritePolicy.new('NativeApiAuthQueries::InsertEveryone').freeze
-  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE
+  STATUS_CREATION = HomeWritePolicy.new(
+    'NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::InsertStandalonePlainStatus',
+    'NativeStatusCreationQueries::LinkRootConversation[timestamp]', 'NativeStatusCreationQueries::IncrementAccountStatusCount',
+    'NativeStatusCreationQueries::StoreLocalUri'
+  ).freeze
+  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE, :STATUS_CREATION
 
   module_function
 
@@ -39,6 +44,10 @@ module HomeTimelineDatabase
     reader = configs.configs_for(env_name: Rails.env, name: 'replica', include_hidden: true) if replica
     writer = build_pool(primary, qsql)
     @pools = { writing: writer, reading: reader ? build_pool(reader, qsql) : writer }.freeze
+  end
+
+  def direct_available?
+    !@pools.nil?
   end
 
   def with(connection_owner: Status)
@@ -59,6 +68,12 @@ module HomeTimelineDatabase
   rescue PG::UniqueViolation => e
     # Match the stock create! error when another request creates the row first.
     raise ActiveRecord::RecordNotUnique.new(e.message)
+  end
+
+  def with_status_creation_writer(&block)
+    raise ActiveRecord::ReadOnlyError, 'status creation requires the direct writer' unless direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+
+    with_write(STATUS_CREATION, Status, &block)
   end
 
   def with_write(policy, connection_owner)
