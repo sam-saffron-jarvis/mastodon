@@ -23,6 +23,8 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
       if request.headers['X-Ar-Fixed'] == '1'
         ar_fixed = ArFixedHomeTimeline.new(@statuses, current_account)
         ar_fixed.preload_quotes
+      else
+        HomeStatusPage.preload_quote_targets(@statuses)
       end
       @relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
     end

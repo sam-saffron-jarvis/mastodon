@@ -145,6 +145,21 @@ RSpec.describe HomeStatusPage do
       end
       expect(queries).to be_empty
     end
+
+    it 'loads kept quote targets in one query and leaves discarded targets absent', :aggregate_failures do
+      kept = Fabricate(:status)
+      discarded = Fabricate(:status)
+      quoting = Fabricate(:status)
+      Fabricate(:quote, status: original, quoted_status: kept)
+      Fabricate(:quote, status: quoting, quoted_status: discarded)
+      discarded.discard!
+      statuses = described_class.preload([Status.find(original.id), Status.find(quoting.id)])
+
+      queries = capture_notifications('sql.qsql') { described_class.preload_quote_targets(statuses) }
+
+      expect(queries.map { |event| event.payload[:label] }).to eq(['HomeStatusPageQueries::Related'])
+      expect(statuses.map { |status| status.quote.quoted_status }).to eq([kept, nil])
+    end
   end
 
   def expect_load(expected_query)

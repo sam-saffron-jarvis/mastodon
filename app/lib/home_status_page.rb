@@ -41,21 +41,32 @@ module HomeStatusPage
     statuses
   end
 
+  def self.preload_quote_targets(statuses)
+    quotes = statuses.filter_map { |status| status.proper&.quote }
+    ids = quotes.filter_map(&:quoted_status_id).uniq
+    related = load_related(ids)
+    quotes.each { |quote| quote.association(:quoted_status).target = related[quote.quoted_status_id] }
+    statuses
+  end
+
   def self.attach_related_statuses(statuses)
     ids = statuses.flat_map { |status| [status.in_reply_to_id, status.reblog_of_id] }.compact.uniq
-    related = if ids.empty?
-                {}
-              else
-                HomeTimelineDatabase.with do |db|
-                  HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
-                end
-              end
+    related = load_related(ids)
     statuses.each do |status|
       status.association(:thread).target = related[status.in_reply_to_id]
       status.association(:reblog).target = related[status.reblog_of_id]
     end
   end
   private_class_method :attach_related_statuses
+
+  def self.load_related(ids)
+    return {} if ids.empty?
+
+    HomeTimelineDatabase.with do |db|
+      HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
+    end
+  end
+  private_class_method :load_related
 
   def self.build_author(row)
     account = Account.instantiate(row.attributes)
