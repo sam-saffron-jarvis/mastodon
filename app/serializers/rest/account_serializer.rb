@@ -164,11 +164,10 @@ class REST::AccountSerializer < ActiveModel::Serializer
   alias invalid_handle? invalid_handle
 
   def roles
-    if object.unavailable? || object.user.nil?
-      []
-    else
-      [object.user.role].compact.filter(&:highlighted?)
-    end
+    user = object.user unless object.unavailable?
+    return [] unless user
+
+    [displayed_role(user)].compact.filter(&:highlighted?)
   end
 
   def noindex
@@ -200,6 +199,21 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def email_subscriptions
-    object.user_can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
+    user = object.user
+    loader = instance_options[:everyone_role_loader]
+    if user && user.role_id.nil? && loader
+      loader.call.can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
+    else
+      object.user_can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
+    end
+  end
+
+  private
+
+  def displayed_role(user)
+    loader = instance_options[:everyone_role_loader]
+    return loader.call if user && user.role_id.nil? && loader
+
+    user&.role
   end
 end

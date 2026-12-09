@@ -43,7 +43,9 @@ class Api::V2::NotificationsController < Api::BaseController
         'app.notification_grouping.expand_accounts_param' => expand_accounts_param
       )
 
-      render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships, expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types], home_status_page: @notification_page_direct
+      render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships,
+             expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
+             home_status_page: @notification_page_direct, everyone_role_loader: notification_everyone_role_loader
     end
   end
 
@@ -128,6 +130,12 @@ class Api::V2::NotificationsController < Api::BaseController
     @notifications = page.notifications
     render json: page.json
     nil
+  end
+
+  def notification_everyone_role_loader
+    return unless @notification_page_direct
+
+    -> { @notification_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
   def load_notifications

@@ -39,6 +39,17 @@ RSpec.describe 'Native grouped notifications' do
     expect(group[:notifications_count]).to eq(5)
   end
 
+  it 'renders a local sender’s highlighted Everyone role without changing the permission checks' do
+    everyone = UserRole.everyone
+    everyone.update!(highlighted: true)
+    sender = Fabricate(:user, role: nil).account
+    candidate_notification(user.account, :follow, Fabricate(:follow, account: sender, target_account: user.account))
+
+    read_notifications({})
+
+    expect(response.parsed_body[:accounts].find { |account| account[:id] == sender.id.to_s }).to include(roles: [include(id: everyone.id.to_s)])
+  end
+
   it 'runs the SPA grouping and exclusions with full and partial accounts' do
     full = expect_parity(captured_spa_params)
     partial = expect_parity(spa_params.merge(expand_accounts: 'partial_avatars'))
