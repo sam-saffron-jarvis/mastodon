@@ -105,29 +105,44 @@ class PostStatusService < BaseService
   end
 
   def schedule_status!
-    status_for_validation = @account.statuses.build(status_attributes)
+    attributes = status_attributes
+    standalone = standalone_schedule?(attributes)
+    status_for_validation = if standalone
+                              StandalonePlainCreation.build_draft(@account, attributes)
+                            else
+                              @account.statuses.build(attributes)
+                            end
     ImmediateCreation.check_private_mention_quote!(status_for_validation, @quoted_status, @visibility)
+    Antispam.new(status_for_validation).local_preflight_check!
+    raise ActiveRecord::RecordInvalid unless status_for_validation.valid?
 
-    antispam = Antispam.new(status_for_validation)
-    antispam.local_preflight_check!
-
-    if status_for_validation.valid?
-      # Marking the status as destroyed is necessary to prevent the status from being
-      # persisted when the associated media attachments get updated when creating the
-      # scheduled status.
+    # There is nothing to autosave from the standalone draft. Only the
+    # scheduled row should reach the independent writer.
+    if standalone && plain_validation_draft?(status_for_validation) && HomeTimelineDatabase.scheduled_status_creation_writer_available?
+      @status = NativeScheduledStatus.create_standalone!(account_id: @account.id, scheduled_at: @scheduled_at, params: scheduled_options)
+    else
+      # Destroy the validation draft so it cannot be persisted when its media
+      # attachments are updated. Keep those updates in the Rails transaction.
       status_for_validation.destroy
-
-      # The following transaction block is needed to wrap the UPDATEs to
-      # the media attachments when the scheduled status is created
-
       ApplicationRecord.transaction do
         @status = NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
       end
-    else
-      raise ActiveRecord::RecordInvalid
     end
   rescue Antispam::SilentlyDrop
     @status = NativeScheduledStatus.unsaved(account_id: @account.id, **scheduled_status_attributes)
+  end
+
+  def standalone_schedule?(attributes)
+    @options[:native_plain_schedule] && !idempotency_given? && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
+      HomeTimelineDatabase.scheduled_status_creation_writer_available? && !Account.current_scope && !Account.default_scopes? &&
+      StandalonePlainCreation.supported?(@account, attributes) && Extractor.extract_hashtags(attributes[:text]).empty?
+  end
+
+  def plain_validation_draft?(draft)
+    draft.new_record? && draft.id.nil? && !draft.destroyed? && Status.reflect_on_all_associations.none? do |reflection|
+      name = reflection.name
+      !%i(account application).include?(name) && draft.association_cached?(name) && draft.association(name).target.present?
+    end
   end
 
   def postprocess_status!
@@ -325,8 +340,9 @@ class PostStatusService < BaseService
 
   def scheduled_options
     @options.dup.tap do |options_hash|
-      # The execution hint is not persisted in scheduled post parameters.
+      # Execution hints are not persisted in scheduled post parameters.
       options_hash.delete(:native_plain_commit)
+      options_hash.delete(:native_plain_schedule)
       options_hash[:in_reply_to_id]  = options_hash.delete(:thread)&.id
       options_hash[:application_id]  = options_hash.delete(:application)&.id
       options_hash[:quoted_status_id] = options_hash.delete(:quoted_status)&.id

@@ -169,15 +169,21 @@ module NativeScheduledStatus
       draft = Draft.new(account_id: account_id, scheduled_at: scheduled_at, params: params, media_attachments: media)
 
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, _transaction|
-        draft.validate_with(db)
-        draft.validate!
-
-        id = Queries::Insert.call(db, account_id: account_id, params: params, scheduled_at: scheduled_at).id
-        media.each { |attachment| attachment.update!(scheduled_status_id: id) }
-
-        Status.new(id: id, account_id: account_id, params: params, scheduled_at: scheduled_at,
-                   media_attachments: media)
+        insert_draft!(db, draft)
       end
+    end
+
+    # The standalone path accepts no media and cannot enlist in a Rails
+    # transaction. If the direct transaction fails, let the error propagate.
+    def create_standalone!(account_id:, scheduled_at:, params:)
+      draft = Draft.new(account_id: account_id, scheduled_at: SCHEDULED_AT_TYPE.cast(scheduled_at), params: PARAMS_TYPE.cast(params))
+
+      HomeTimelineDatabase.with_scheduled_status_creation_writer do |db|
+        db.transaction { insert_draft!(db, draft) }
+      end
+    rescue PG::ReadOnlySqlTransaction => e
+      # Match the error translation of Qsql's Rails writer without a retry.
+      raise ActiveRecord::ReadOnlyError, e.message
     end
 
     # `@status.update!(scheduled_status_params)`. Only a changed cast value
@@ -262,6 +268,17 @@ module NativeScheduledStatus
     end
 
     private
+
+    def insert_draft!(db, draft)
+      draft.validate_with(db)
+      draft.validate!
+
+      id = Queries::Insert.call(db, account_id: draft.account_id, params: draft.params, scheduled_at: draft.scheduled_at).id
+      draft.media_attachments.each { |attachment| attachment.update!(scheduled_status_id: id) }
+
+      Status.new(id: id, account_id: draft.account_id, params: draft.params, scheduled_at: draft.scheduled_at,
+                 media_attachments: draft.media_attachments)
+    end
 
     def page_rows(parts, args)
       Qsql.source.with(connection_owner: ApplicationRecord) do |db|

@@ -25,11 +25,14 @@ class PostStatusService::StandalonePlainCreation
       !Conversation.default_scopes? && !AccountStat.default_scopes?
   end
 
+  def self.build_draft(account, attributes)
+    Status.new(attributes.merge(account:)).tap { |draft| draft.standalone_plain_creation = true }
+  end
+
   def initialize(account, attributes)
     @account = account
     @application = attributes[:application]
-    @draft = Status.new(attributes.merge(account:))
-    @draft.standalone_plain_creation = true
+    @draft = self.class.build_draft(account, attributes)
   end
 
   def call

@@ -49,6 +49,7 @@ class Api::V1::StatusesController < Api::BaseController
   def create
     values = status_params
     plain = plain_status_write_response?(values)
+    scheduled_plain = plain_scheduled_status_write?(values)
     @status = PostStatusService.new.call(
       current_user.account,
       text: values[:status],
@@ -61,12 +62,13 @@ class Api::V1::StatusesController < Api::BaseController
       visibility: values[:visibility],
       language: values[:language],
       scheduled_at: values[:scheduled_at],
-      application: status_creation_application(plain),
+      application: status_creation_application(plain || scheduled_plain),
       poll: values[:poll],
       allowed_mentions: values[:allowed_mentions],
       idempotency: request.headers['Idempotency-Key'],
       with_rate_limit: true,
-      native_plain_commit: plain
+      native_plain_commit: plain,
+      native_plain_schedule: scheduled_plain
     )
 
     relationships = create_response_relationships(plain)
@@ -130,9 +132,9 @@ class Api::V1::StatusesController < Api::BaseController
     NativeApiAuth.track_status_create_last_use(token, request)
   end
 
-  def status_creation_application(plain)
+  def status_creation_application(native_lookup)
     token = doorkeeper_token
-    return token.application unless plain && native_status_creation_request?(token)
+    return token.application unless native_lookup && native_status_creation_request?(token)
 
     NativeApiAuth.status_create_application(token)
   end
@@ -154,8 +156,19 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def plain_status_write_response?(values)
-    return false if request.headers['Idempotency-Key'].present?
     return false unless values.each_key.all? { |key| key == 'status' || key == 'language' || key == 'visibility' }
+
+    plain_status_write_text?(values)
+  end
+
+  def plain_scheduled_status_write?(values)
+    values[:scheduled_at].is_a?(String) && values[:scheduled_at].present? &&
+      values.each_key.all? { |key| %w(status language visibility scheduled_at).include?(key) } &&
+      plain_status_write_text?(values) && NativeApiAuth.status_creation_request?(request)
+  end
+
+  def plain_status_write_text?(values)
+    return false if request.headers['Idempotency-Key'].present?
 
     text = values[:status]
     visibility = values[:visibility]

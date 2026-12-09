@@ -33,7 +33,8 @@ module HomeTimelineDatabase
     'NativeStatusCreationQueries::LinkRootConversation[timestamp]', 'NativeStatusCreationQueries::IncrementAccountStatusCount',
     'NativeStatusCreationQueries::StoreLocalUri'
   ).freeze
-  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE, :STATUS_CREATION
+  SCHEDULED_STATUS_CREATION = HomeWritePolicy.new('NativeScheduledStatusQueries::Insert').freeze
+  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE, :STATUS_CREATION, :SCHEDULED_STATUS_CREATION
 
   module_function
 
@@ -43,6 +44,7 @@ module HomeTimelineDatabase
     primary = configs.configs_for(env_name: Rails.env, name: 'primary', include_hidden: true)
     reader = configs.configs_for(env_name: Rails.env, name: 'replica', include_hidden: true) if replica
     writer = build_pool(primary, qsql)
+    @writer_config = primary
     @pools = { writing: writer, reading: reader ? build_pool(reader, qsql) : writer }.freeze
   end
 
@@ -74,6 +76,22 @@ module HomeTimelineDatabase
     raise ActiveRecord::ReadOnlyError, 'status creation requires the direct writer' unless direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
 
     with_write(STATUS_CREATION, Status, &block)
+  end
+
+  def scheduled_status_creation_writer_available?
+    return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
+    return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
+
+    pool = ApplicationRecord.connection_pool
+    pool.db_config == @writer_config && !pool.active_connection?
+  end
+
+  def with_scheduled_status_creation_writer(&block)
+    raise ActiveRecord::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?
+
+    pool = ApplicationRecord.connection_pool
+    ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+    with_write(SCHEDULED_STATUS_CREATION, ApplicationRecord, &block)
   end
 
   def with_write(policy, connection_owner)
