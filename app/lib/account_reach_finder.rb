@@ -41,7 +41,8 @@ class AccountReachFinder
 
   def recently_requested_inboxes
     Account
-      .where(id: @account.follow_requests.where({ created_at: recent_date_cutoff... }).select(:target_account_id))
+      .joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id')
+      .where(follow_requests: { account_id: @account.id, created_at: recent_date_cutoff... })
       .inboxes
       .take(RECENT_LIMIT)
   end

@@ -4,8 +4,8 @@ class RejectFollowService < BaseService
   include Payloadable
 
   def call(source_account, target_account)
-    follow_request = FollowRequest.find_by!(account: source_account, target_account: target_account)
-    follow_request.reject!
+    follow_request = FollowRequests.find_pair!(source_account, target_account)
+    FollowRequests.destroy!(follow_request)
     create_notification(follow_request) if !source_account.local? && source_account.activitypub?
     follow_request
   end

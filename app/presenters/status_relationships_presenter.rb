@@ -2,12 +2,16 @@
 
 class StatusRelationshipsPresenter
   PINNABLE_VISIBILITIES = %w(public unlisted private).freeze
+  FLAG_KINDS = %w(reblog favourite bookmark mute pin).freeze
+  QUOTE_AUTHOR_KINDS = %i(following blocked_by blocking muting domain_blocking_by_domain).freeze
+  private_constant :FLAG_KINDS, :QUOTE_AUTHOR_KINDS
 
   attr_reader :reblogs_map, :favourites_map, :mutes_map, :pins_map,
               :bookmarks_map, :filters_map, :attributes_map
 
-  def initialize(statuses, current_account_id = nil, **options)
+  def initialize(statuses, current_account_id = nil, batch_flags: false, **options)
     @current_account_id = current_account_id
+    @batch_flags = batch_flags
 
     # Keeping a reference to @statuses is ok since `StatusRelationshipsPresenter`
     # basically never outlives the statuses collection it is passed
@@ -30,13 +34,23 @@ class StatusRelationshipsPresenter
       conversation_ids    = statuses.flat_map { |s| [s.proper.conversation_id, s.proper.quote&.quoted_status&.conversation_id] }.uniq.compact
       pinnable_status_ids = statuses.flat_map { |s| [s.proper, s.proper.quote&.quoted_status] }.compact.filter_map { |s| s.id if s.account_id == current_account_id && PINNABLE_VISIBILITIES.include?(s.visibility) }
 
-      @filters_map     = build_filters_map(statuses.flat_map { |s| [s, s.proper.quote&.quoted_status] }.compact.uniq, current_account_id).merge(options[:filters_map] || {})
-      @reblogs_map     = Status.reblogs_map(status_ids, current_account_id).merge(options[:reblogs_map] || {})
-      @favourites_map  = Status.favourites_map(status_ids, current_account_id).merge(options[:favourites_map] || {})
-      @bookmarks_map   = Status.bookmarks_map(status_ids, current_account_id).merge(options[:bookmarks_map] || {})
-      @mutes_map       = Status.mutes_map(conversation_ids, current_account_id).merge(options[:mutes_map] || {})
-      @pins_map        = Status.pins_map(pinnable_status_ids, current_account_id).merge(options[:pins_map] || {})
-      @attributes_map  = options[:attributes_map] || {}
+      @filters_map = build_filters_map(statuses.flat_map { |s| [s, s.proper.quote&.quoted_status] }.compact.uniq, current_account_id).merge(options[:filters_map] || {})
+      flags = if batch_flags
+                load_flags(status_ids, conversation_ids, pinnable_status_ids, current_account_id)
+              else
+                [Status.reblogs_map(status_ids, current_account_id),
+                 Status.favourites_map(status_ids, current_account_id),
+                 Status.bookmarks_map(status_ids, current_account_id),
+                 Status.mutes_map(conversation_ids, current_account_id),
+                 Status.pins_map(pinnable_status_ids, current_account_id)]
+              end
+      @reblogs_map, @favourites_map, @bookmarks_map, @mutes_map, @pins_map = flags
+      @reblogs_map    = @reblogs_map.merge(options[:reblogs_map] || {})
+      @favourites_map = @favourites_map.merge(options[:favourites_map] || {})
+      @bookmarks_map  = @bookmarks_map.merge(options[:bookmarks_map] || {})
+      @mutes_map      = @mutes_map.merge(options[:mutes_map] || {})
+      @pins_map       = @pins_map.merge(options[:pins_map] || {})
+      @attributes_map = options[:attributes_map] || {}
     end
   end
 
@@ -45,13 +59,48 @@ class StatusRelationshipsPresenter
     @authoring_accounts ||= @statuses.compact.flat_map { |s| [s.account, s.proper.account, s.proper.quote&.quoted_account] }.uniq.compact
   end
 
+  def preload_quote_author_relations!(viewer)
+    if @batch_flags && viewer.id == @current_account_id
+      # As in the original serializer, this happens on the rendering role,
+      # not on a replica used to choose the page.
+      @quote_author_relations ||= load_quote_author_relations(viewer.id, authoring_accounts.map(&:id), authoring_accounts.filter_map(&:domain).uniq)
+      viewer.use_preloaded_relations!(@quote_author_relations)
+    else
+      viewer.preload_relations!(authoring_accounts.map(&:id), authoring_accounts.map(&:domain).uniq)
+    end
+  end
+
   private
 
+  def load_quote_author_relations(viewer_id, author_ids, domains)
+    maps = QUOTE_AUTHOR_KINDS.index_with { {} }
+    HomeTimelineDatabase.with do |db|
+      NativeTimelineRelationshipQueries::QuoteAuthorFlags.call(db, viewer_id:, author_ids:, domains: domains.compact).each do |kind, id, domain|
+        maps.fetch(kind.to_sym)[id || domain] = true
+      end
+    end
+    maps
+  end
+
+  def load_flags(status_ids, conversation_ids, pinnable_status_ids, viewer_id)
+    maps = Array.new(5) { {} }
+    return maps if status_ids.empty?
+
+    rows = HomeTimelineDatabase.with do |db|
+      NativeTimelineRelationshipQueries::StatusFlags.call(db, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids:, standalone: false)
+    end
+    rows.each do |kind, id|
+      maps.fetch(FLAG_KINDS.index(kind))[id] = true
+    end
+    maps
+  end
+
   def build_filters_map(statuses, current_account_id)
-    active_filters = CustomFilter.cached_filters_for(current_account_id)
+    active_filters = FilterCache.for_account(current_account_id, home: @batch_flags)
+    HomeStatusPage.preload_filter_inputs(statuses) if @batch_flags && active_filters.any? { |_, rules| rules[:keywords] }
 
     @filters_map = statuses.each_with_object({}) do |status, h|
-      filter_matches = CustomFilter.apply_cached_filters(active_filters, status)
+      filter_matches = FilterCache.apply(active_filters, status)
 
       unless filter_matches.empty?
         h[status.id] = filter_matches

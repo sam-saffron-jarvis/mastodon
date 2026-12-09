@@ -54,9 +54,9 @@ RSpec.describe 'API V2 Filters Keywords' do
           whole_word: false
         )
 
-      filter = user.account.custom_filters.first
+      filter = FilterRepository.new(user.account).categories.first
       expect(filter).to_not be_nil
-      expect(filter.keywords.pluck(:keyword)).to eq ['magic']
+      expect(filter.keywords.map(&:keyword)).to eq ['magic']
     end
 
     context "when trying to add to another another's user filters" do
@@ -114,7 +114,7 @@ RSpec.describe 'API V2 Filters Keywords' do
       expect(response.content_type)
         .to start_with('application/json')
 
-      expect(keyword.reload.keyword).to eq 'updated'
+      expect(FilterRepository.new(user.account).keyword(keyword.id).keyword).to eq 'updated'
     end
 
     context "when trying to update another user's filter keyword" do
@@ -141,7 +141,7 @@ RSpec.describe 'API V2 Filters Keywords' do
       expect(response.content_type)
         .to start_with('application/json')
 
-      expect { keyword.reload }.to raise_error ActiveRecord::RecordNotFound
+      expect { FilterRepository.new(user.account).keyword(keyword.id) }.to raise_error ActiveRecord::RecordNotFound
     end
 
     context "when trying to update another user's filter keyword" do

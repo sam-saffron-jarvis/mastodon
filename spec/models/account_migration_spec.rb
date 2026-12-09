@@ -23,7 +23,7 @@ RSpec.describe AccountMigration do
       let(:target_account) { Fabricate(:account, username: 'target', domain: 'remote.org') }
 
       before do
-        target_account.aliases.create!(acct: source_account.acct)
+        AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
 
         service_double = instance_double(ResolveAccountService)
         allow(ResolveAccountService).to receive(:new).and_return(service_double)

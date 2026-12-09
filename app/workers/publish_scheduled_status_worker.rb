@@ -6,13 +6,15 @@ class PublishScheduledStatusWorker
   sidekiq_options lock: :until_executed, lock_ttl: 1.hour.to_i
 
   def perform(scheduled_status_id)
-    scheduled_status = ScheduledStatus.find(scheduled_status_id)
-    scheduled_status.destroy!
+    scheduled_status = NativeScheduledStatus.find!(scheduled_status_id)
+    NativeScheduledStatus.destroy!(scheduled_status)
 
-    return true if scheduled_status.account.user_disabled?
+    account = Account.find(scheduled_status.account_id)
+
+    return true if account.user_disabled?
 
     PostStatusService.new.call(
-      scheduled_status.account,
+      account,
       options_with_objects(scheduled_status.params.with_indifferent_access)
     )
   rescue ActiveRecord::RecordNotFound, ActiveRecord::RecordInvalid

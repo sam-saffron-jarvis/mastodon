@@ -474,7 +474,7 @@ class Account < ApplicationRecord
   end
 
   def excluded_from_timeline_account_ids
-    Rails.cache.fetch("exclude_account_ids_for:#{id}") { block_relationships.pluck(:target_account_id) + blocked_by_relationships.pluck(:account_id) + mute_relationships.pluck(:target_account_id) }
+    Rails.cache.fetch("exclude_account_ids_for:#{id}") { block_relationships.pluck(:target_account_id) + blocked_by_relationships.pluck(:account_id) + NativeMute.excluded_ids(id) }
   end
 
   def excluded_from_timeline_domains
@@ -537,14 +537,15 @@ class Account < ApplicationRecord
   inverse_alias :show_collections, :hide_collections
   inverse_alias :unlocked, :locked
 
-  def emojis
-    @emojis ||= CustomEmoji.from_text(emojifiable_text, domain)
+  def emojis(source: nil)
+    @emojis ||= CustomEmoji.from_text(emojifiable_text, domain, source:)
   end
 
   before_validation :prepare_contents, if: :local?
   before_create :prepare_reach_filter, if: :local?
   before_create :generate_keys
   before_destroy :clean_feed_manager
+  before_destroy :clean_owned_list_feeds
 
   def ensure_keys!
     return unless local? && public_key.blank? && keypairs.empty?
@@ -591,6 +592,12 @@ class Account < ApplicationRecord
 
   def clean_feed_manager
     FeedManager.instance.clean_feeds!(:home, [id])
+  end
+
+  # The retired owned_lists association used to clean each list feed through
+  # the retired List before_destroy hook. Rows cascade from the account delete.
+  def clean_owned_list_feeds
+    FeedManager.instance.clean_feeds!(:list, Lists::List.owned_ids(id))
   end
 
   def create_canonical_email_block!

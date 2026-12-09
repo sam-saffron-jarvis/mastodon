@@ -72,7 +72,7 @@ class StatusReachFinder
 
   # Beware: Favourites can be created without the author having had access to the status
   def favourites_account_ids
-    @status.favourites.pluck(:account_id) if distributable? || unsafe?
+    FavouriteRepository.account_ids(@status.id) if distributable? || unsafe?
   end
 
   # Beware: Replies can be created without the author having had access to the status

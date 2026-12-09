@@ -5,6 +5,7 @@ class StatusesController < ApplicationController
   include SignatureAuthentication
   include Authorization
   include AccountOwnedConcern
+  include NativeFederationAccount
 
   vary_by -> { public_fetch_mode? ? 'Accept, Accept-Language, Cookie' : 'Accept, Accept-Language, Cookie, Signature' }
 
@@ -51,6 +52,12 @@ class StatusesController < ApplicationController
 
   private
 
+  def set_account
+    return super unless %w(show activity).include?(action_name)
+
+    @account = federation_account(:status_actor, username_param, account_id_param) || super
+  end
+
   def verify_embed_allowed
     not_found if @status.hidden? || @status.reblog?
   end
@@ -62,7 +69,12 @@ class StatusesController < ApplicationController
   end
 
   def set_status
-    @status = @account.statuses.find(params[:id])
+    loaded = if %w(show activity).include?(action_name) && NativeFederationRead.enabled?(request, :status, params)
+               NativeFederationRead.instrument(:status) { NativeFederationRead.status(params[:id], @account) }
+             end
+    return not_found if loaded == :missing
+
+    @status = loaded || @account.statuses.find(params[:id])
     authorize @status, :show?
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found

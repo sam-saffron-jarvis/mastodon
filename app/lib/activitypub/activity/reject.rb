@@ -3,7 +3,7 @@
 class ActivityPub::Activity::Reject < ActivityPub::Activity
   def perform
     return reject_follow_for_relay if relay_follow?
-    return follow_request_from_object.reject! unless follow_request_from_object.nil?
+    return FollowRequests.destroy!(follow_request_from_object) unless follow_request_from_object.nil?
     return UnfollowService.new.call(follow_from_object.account, @account) unless follow_from_object.nil?
     return reject_quote!(quote_request_from_object) unless quote_request_from_object.nil?
     return reject_feature_request! unless feature_request_from_object.nil?
@@ -21,8 +21,8 @@ class ActivityPub::Activity::Reject < ActivityPub::Activity
 
     return if target_account.nil? || !target_account.local?
 
-    follow_request = FollowRequest.find_by(account: target_account, target_account: @account)
-    follow_request&.reject!
+    follow_request = FollowRequests.find_pair(target_account.id, @account.id)
+    FollowRequests.destroy!(follow_request) if follow_request
 
     UnfollowService.new.call(target_account, @account) if target_account.following?(@account)
   end

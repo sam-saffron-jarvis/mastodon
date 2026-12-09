@@ -19,15 +19,17 @@ class Fasp::AnnounceTrendWorker < Fasp::BaseWorker
   private
 
   def trending?(subscription, status, trend_source)
-    scope = scope_for(status, trend_source)
     threshold = threshold_for(subscription, trend_source)
-    scope.where(created_at: subscription.timeframe_start..).count >= threshold
+    count = if trend_source == 'favourite'
+              FavouriteRepository.count_for(status.id, since: subscription.timeframe_start)
+            else
+              scope_for(status, trend_source).where(created_at: subscription.timeframe_start..).count
+            end
+    count >= threshold
   end
 
   def scope_for(status, trend_source)
     case trend_source
-    when 'favourite'
-      status.favourites
     when 'reblog'
       status.reblogs
     when 'reply'

@@ -9,6 +9,7 @@ module Admin
 
     def index
       authorize :instance, :index?
+      NativeDomainAllow.preload_for(@instances)
       preload_delivery_failures!
     end
 

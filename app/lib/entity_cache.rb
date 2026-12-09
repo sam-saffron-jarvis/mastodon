@@ -10,10 +10,12 @@ class EntityCache
   end
 
   def mention(username, domain)
-    Rails.cache.fetch(to_key(:mention, username, domain), expires_in: MAX_EXPIRATION) { Account.select(:id, :username, :domain, :url).find_remote(username, domain) }
+    Rails.cache.fetch(to_key(:mention, username, domain), expires_in: MAX_EXPIRATION) do
+      find_mention(username, domain) unless domain == 'handle.invalid'
+    end
   end
 
-  def emoji(shortcodes, domain)
+  def emoji(shortcodes, domain, source: nil)
     shortcodes = Array(shortcodes)
     return [] if shortcodes.empty?
 
@@ -27,7 +29,7 @@ class EntityCache
     if uncached_ids.empty?
       uncached = {}
     else
-      uncached = CustomEmoji.enabled.where(shortcode: shortcodes, domain: domain).index_by(&:shortcode)
+      uncached = find_emojis(shortcodes, domain, source || Qsql.source)
       uncached.each_value { |item| Rails.cache.write(to_key(:emoji, item.shortcode, domain), item, expires_in: MAX_EXPIRATION) }
     end
 
@@ -36,5 +38,30 @@ class EntityCache
 
   def to_key(type, *ids)
     "#{type}:#{ids.compact.map(&:downcase).join(':')}"
+  end
+
+  private
+
+  def find_mention(username, domain)
+    username = username.to_s.downcase
+    query = EntityCacheQueries::Mention
+    row = Qsql::Rails.with_notification_name('sql.qsql.entity_cache') do
+      Qsql.source.with(connection_owner: Account) do |db|
+        domain.nil? ? query.variant(:local).call(db, username:) : query.variant(:remote).call(db, username:, domain: domain.downcase)
+      end
+    end
+    Account.instantiate(row.to_h.stringify_keys) if row
+  end
+
+  def find_emojis(shortcodes, domain, source)
+    # Preserve the full shortcode set on a partially warm cache, and the
+    # serialized AR values shared with existing workers.
+    query = EntityCacheQueries::Emojis
+    rows = Qsql::Rails.with_notification_name('sql.qsql.entity_cache') do
+      source.with(connection_owner: CustomEmoji) do |db|
+        domain.nil? ? query.variant(:local).call(db, shortcodes:) : query.variant(:remote).call(db, shortcodes:, domain:)
+      end
+    end
+    rows.to_h { |row| [row.shortcode, CustomEmoji.instantiate(row.to_h.stringify_keys)] }
   end
 end

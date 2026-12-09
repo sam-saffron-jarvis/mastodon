@@ -6,7 +6,7 @@ class UnallowDomainService < BaseService
   def call(domain_allow)
     suspend_accounts!(domain_allow.domain) if limited_federation_mode?
 
-    domain_allow.destroy
+    NativeDomainAllow.destroy(domain_allow)
   end
 
   private

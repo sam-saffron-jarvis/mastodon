@@ -31,8 +31,8 @@ RSpec.describe Account::Interactions do
 
         it 'creates Mute, and returns Mute' do
           expect do
-            expect(subject).to be_a Mute
-          end.to change { account.mute_relationships.count }.by 1
+            expect(subject).to be_a NativeMute::Mute
+          end.to change { account.muting.count }.by 1
         end
       end
 
@@ -41,8 +41,8 @@ RSpec.describe Account::Interactions do
 
         it 'creates Mute, and returns Mute' do
           expect do
-            expect(subject).to be_a Mute
-          end.to change { account.mute_relationships.count }.by 1
+            expect(subject).to be_a NativeMute::Mute
+          end.to change { account.muting.count }.by 1
         end
       end
 
@@ -51,15 +51,15 @@ RSpec.describe Account::Interactions do
 
         it 'creates Mute, and returns Mute' do
           expect do
-            expect(subject).to be_a Mute
-          end.to change { account.mute_relationships.count }.by 1
+            expect(subject).to be_a NativeMute::Mute
+          end.to change { account.muting.count }.by 1
         end
       end
     end
 
     context 'when Mute already exists' do
       before do
-        account.mute_relationships << mute
+        mute
       end
 
       let(:mute) do
@@ -77,8 +77,8 @@ RSpec.describe Account::Interactions do
 
           it 'returns Mute without updating mute.hide_notifications' do
             expect do
-              expect(subject).to be_a Mute
-            end.to_not change { mute.reload.hide_notifications? }.from(true)
+              expect(subject).to be_a NativeMute::Mute
+            end.to_not change { hide_notifications_for(account, target_account) }.from(true)
           end
         end
 
@@ -87,8 +87,8 @@ RSpec.describe Account::Interactions do
 
           it 'returns Mute, and updates mute.hide_notifications false' do
             expect do
-              expect(subject).to be_a Mute
-            end.to change { mute.reload.hide_notifications? }.from(true).to(false)
+              expect(subject).to be_a NativeMute::Mute
+            end.to change { hide_notifications_for(account, target_account) }.from(true).to(false)
           end
         end
 
@@ -97,8 +97,8 @@ RSpec.describe Account::Interactions do
 
           it 'returns Mute without updating mute.hide_notifications' do
             expect do
-              expect(subject).to be_a Mute
-            end.to_not change { mute.reload.hide_notifications? }.from(true)
+              expect(subject).to be_a NativeMute::Mute
+            end.to_not change { hide_notifications_for(account, target_account) }.from(true)
           end
         end
       end
@@ -111,8 +111,8 @@ RSpec.describe Account::Interactions do
 
           it 'returns Mute, and updates mute.hide_notifications true' do
             expect do
-              expect(subject).to be_a Mute
-            end.to change { mute.reload.hide_notifications? }.from(false).to(true)
+              expect(subject).to be_a NativeMute::Mute
+            end.to change { hide_notifications_for(account, target_account) }.from(false).to(true)
           end
         end
 
@@ -121,8 +121,8 @@ RSpec.describe Account::Interactions do
 
           it 'returns Mute without updating mute.hide_notifications' do
             expect do
-              expect(subject).to be_a Mute
-            end.to_not change { mute.reload.hide_notifications? }.from(false)
+              expect(subject).to be_a NativeMute::Mute
+            end.to_not change { hide_notifications_for(account, target_account) }.from(false)
           end
         end
 
@@ -131,8 +131,8 @@ RSpec.describe Account::Interactions do
 
           it 'returns Mute, and updates mute.hide_notifications true' do
             expect do
-              expect(subject).to be_a Mute
-            end.to change { mute.reload.hide_notifications? }.from(false).to(true)
+              expect(subject).to be_a NativeMute::Mute
+            end.to change { hide_notifications_for(account, target_account) }.from(false).to(true)
           end
         end
       end
@@ -144,10 +144,10 @@ RSpec.describe Account::Interactions do
 
     let(:conversation) { Fabricate(:conversation) }
 
-    it 'creates and returns ConversationMute' do
+    it 'creates and returns the native record' do
       expect do
-        expect(subject).to be_a ConversationMute
-      end.to change { account.conversation_mutes.count }.by 1
+        expect(subject).to be_a NativeConversationMute::Record
+      end.to change { conversation_mute_count(account) }.by 1
     end
   end
 
@@ -222,8 +222,8 @@ RSpec.describe Account::Interactions do
 
     context 'when muting target_account' do
       it 'returns destroyed Mute' do
-        account.mute_relationships.create(target_account: target_account)
-        expect(subject).to be_a Mute
+        account.mute!(target_account)
+        expect(subject).to be_a NativeMute::Mute
         expect(subject).to be_destroyed
       end
     end
@@ -241,9 +241,9 @@ RSpec.describe Account::Interactions do
     let(:conversation) { Fabricate(:conversation) }
 
     context 'when muting the conversation' do
-      it 'returns destroyed ConversationMute' do
-        account.conversation_mutes.create(conversation: conversation)
-        expect(subject).to be_a ConversationMute
+      it 'returns the destroyed native record' do
+        create_conversation_mute(account, conversation)
+        expect(subject).to be_a NativeConversationMute::Record
         expect(subject).to be_destroyed
       end
     end
@@ -493,13 +493,12 @@ RSpec.describe Account::Interactions do
 
     context 'when muting target_account' do
       before do
-        mute = Fabricate(:mute, account: account, target_account: target_account)
-        account.mute_relationships << mute
+        Fabricate(:mute, account: account, target_account: target_account)
       end
 
       it 'returns true' do
         result = nil
-        expect { result = subject }.to execute_queries
+        expect(statement_dispatches { result = subject }).to eq 1
         expect(result).to be true
       end
 
@@ -508,7 +507,7 @@ RSpec.describe Account::Interactions do
           account.preload_relations!([target_account.id])
 
           result = nil
-          expect { result = subject }.to_not execute_queries
+          expect(statement_dispatches { result = subject }).to eq 0
           expect(result).to be true
         end
       end
@@ -528,7 +527,7 @@ RSpec.describe Account::Interactions do
 
     context 'when muting the conversation' do
       it 'returns true' do
-        account.conversation_mutes.create(conversation: conversation)
+        create_conversation_mute(account, conversation)
         expect(subject).to be true
       end
     end
@@ -540,12 +539,42 @@ RSpec.describe Account::Interactions do
     end
   end
 
+  describe '#muting' do
+    it 'orders a chainable account relation by descending mute ID' do
+      older_target = target_account
+      newer_target = Fabricate(:account)
+      Fabricate(:mute, account: account, target_account: older_target)
+      Fabricate(:mute, account: account, target_account: newer_target)
+
+      expect(account.muting.where(id: [older_target.id, newer_target.id]).pluck(:id)).to eq([newer_target.id, older_target.id])
+    end
+  end
+
+  describe 'mute predicates with ID inputs' do
+    before do
+      Fabricate(:mute, account: account, target_account: target_account, hide_notifications: true)
+    end
+
+    it 'matches an array containing a target ID and skips out-of-range IDs', :aggregate_failures do
+      ids = [2**63, target_account.id]
+
+      expect(account.muting?(ids)).to be true
+      expect(account.muting_notifications?(ids)).to be true
+    end
+
+    it 'does not match out-of-range IDs or an empty array', :aggregate_failures do
+      expect(account.muting?(2**63)).to be false
+      expect(account.muting_notifications?(-2**63 - 1)).to be false
+      expect(account.muting?([])).to be false
+      expect(account.muting_notifications?([])).to be false
+    end
+  end
+
   describe '#muting_notifications?' do
     subject { account.muting_notifications?(target_account) }
 
     before do
-      mute = Fabricate(:mute, target_account: target_account, account: account, hide_notifications: hide)
-      account.mute_relationships << mute
+      Fabricate(:mute, target_account: target_account, account: account, hide_notifications: hide)
     end
 
     context 'when muting notifications of target_account' do
@@ -570,7 +599,7 @@ RSpec.describe Account::Interactions do
 
     context 'with requested by target_account' do
       it 'returns true' do
-        Fabricate(:follow_request, account: account, target_account: target_account)
+        fabricate_follow_request(account: account, target_account: target_account)
         expect(subject).to be true
       end
     end
@@ -585,10 +614,10 @@ RSpec.describe Account::Interactions do
   describe '#favourited?' do
     subject { account.favourited?(status) }
 
-    let(:status) { Fabricate(:status, account: account, favourites: favourites) }
+    let(:status) { Fabricate(:status, account: account) }
 
     context 'when favorited' do
-      let(:favourites) { [Fabricate(:favourite, account: account)] }
+      before { Fabricate(:favourite, account: account, status: status) }
 
       it 'returns true' do
         expect(subject).to be true
@@ -596,8 +625,6 @@ RSpec.describe Account::Interactions do
     end
 
     context 'when not favorited' do
-      let(:favourites) { [] }
-
       it 'returns false' do
         expect(subject).to be false
       end
@@ -800,7 +827,7 @@ RSpec.describe Account::Interactions do
     before do
       inactive_follower_user.account.follow!(account)
       follower_user.account.follow!(account)
-      follow_request_user.account.follow_requests.create!(target_account: account)
+      follow_request_user.account.request_follow!(account)
 
       inactive_follower_list.accounts << account
       follower_list.accounts << account
@@ -809,7 +836,8 @@ RSpec.describe Account::Interactions do
     end
 
     it 'includes only the list from the active follower and from oneself' do
-      expect(account.lists_for_local_distribution.to_a).to contain_exactly(follower_list, self_list)
+      # Native list rows replace the retired AR relation, so compare ids.
+      expect(account.lists_for_local_distribution.map(&:id)).to contain_exactly(follower_list.id, self_list.id)
     end
   end
 end

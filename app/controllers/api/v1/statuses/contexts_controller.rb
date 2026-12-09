@@ -21,6 +21,11 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
   def show
     cache_if_unauthenticated!
 
+    if @native_context
+      refresh_context(@native_context)
+      return render json: @native_context.json
+    end
+
     ancestors_limit         = CONTEXT_LIMIT
     descendants_limit       = CONTEXT_LIMIT
     descendants_depth_limit = nil
@@ -31,37 +36,96 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
       descendants_depth_limit = DESCENDANTS_DEPTH_LIMIT
     end
 
-    ancestors_results   = @status.in_reply_to_id.nil? ? [] : @status.ancestors(ancestors_limit, current_account)
-    descendants_results = @status.descendants(descendants_limit, current_account, descendants_depth_limit)
-    loaded_ancestors    = preload_collection(ancestors_results, Status)
-    loaded_descendants  = preload_collection(descendants_results, Status)
+    ancestors_results   = @status.in_reply_to_id.nil? ? [] : @status.ancestors(ancestors_limit, current_account, typed_ids: true)
+    descendants_results = @status.descendants(descendants_limit, current_account, descendants_depth_limit, typed_ids: true)
+    statuses = ancestors_results + descendants_results
+    @context = Context.new(ancestors: ancestors_results, descendants: descendants_results)
 
-    @context = Context.new(ancestors: loaded_ancestors, descendants: loaded_descendants)
-    statuses = [@status] + @context.ancestors + @context.descendants
-
-    refresh_key = "context:#{@status.id}:refresh"
-    async_refresh = AsyncRefresh.new(refresh_key)
-
-    if async_refresh.running?
-      add_async_refresh_header(async_refresh)
-    elsif !current_account.nil? && @status.should_fetch_replies?
-      add_async_refresh_header(AsyncRefresh.create(refresh_key, count_results: true))
-
-      WorkerBatch.new.within do |batch|
-        batch.connect(refresh_key, threshold: 1.0)
-        ActivityPub::FetchAllRepliesWorker.perform_async(@status.id, { 'batch_id' => batch.id })
-      end
+    if statuses.empty?
+      refresh_context(@status)
+      return render json: @context, serializer: REST::ContextSerializer
     end
 
-    render json: @context, serializer: REST::ContextSerializer, relationships: StatusRelationshipsPresenter.new(statuses, current_user&.account_id)
+    graph = [@status, *statuses]
+    render_media = default_context_render?
+    HomeStatusPage.preload(graph, render_media:)
+    HomeStatusPage.preload_quote_targets(graph)
+    HomeStatusPage.preload_render_quote_accounts(graph, render_media:)
+    refresh_context(@status)
+
+    render json: @context, serializer: REST::ContextSerializer,
+           relationships: StatusRelationshipsPresenter.new(graph, current_user&.account_id, batch_flags: true),
+           home_status_page: true, home_render_media: render_media,
+           emoji_read_source: (HomeStatusRenderReads if render_media), follow_read_source: (HomeStatusRenderReads if render_media),
+           everyone_role_loader: -> { @context_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
   private
 
+  def refresh_context(status)
+    refresh_key = "context:#{status.id}:refresh"
+    async_refresh = AsyncRefresh.new(refresh_key)
+
+    if async_refresh.running?
+      add_async_refresh_header(async_refresh)
+    elsif !current_account.nil? && status.should_fetch_replies?
+      add_async_refresh_header(AsyncRefresh.create(refresh_key, count_results: true))
+
+      WorkerBatch.new.within do |batch|
+        batch.connect(refresh_key, threshold: 1.0)
+        ActivityPub::FetchAllRepliesWorker.perform_async(status.id, { 'batch_id' => batch.id })
+      end
+    end
+  end
+
   def set_status
-    @status = Status.find(params[:status_id])
-    authorize @status, :show?
+    if native_context?
+      viewer = current_account
+      context = NativeStatusContext.new(
+        params[:status_id].to_i, viewer,
+        ancestors_limit: viewer ? CONTEXT_LIMIT : ANCESTORS_LIMIT,
+        descendants_limit: viewer ? CONTEXT_LIMIT : DESCENDANTS_LIMIT,
+        descendants_depth: viewer ? nil : DESCENDANTS_DEPTH_LIMIT
+      )
+      case context.load
+      when :missing then return not_found
+      when :loaded then return @native_context = context
+      end
+    end
+
+    id = params[:status_id]
+    if canonical_context_id?
+      viewer = current_account
+      row = HomeTimelineDatabase.with do |db|
+        NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer&.id, viewer_domain: viewer&.domain)
+      end
+      return not_found unless row&.allowed
+
+      @status = Status.instantiate(row.to_h.stringify_keys.except('allowed'))
+    else
+      @status = Status.find(id)
+      authorize @status, :show?
+    end
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found
+  end
+
+  def default_context_render?
+    # Stock auth (including replicas) and explicit native fallbacks keep their previous render reads.
+    @direct_api_auth == true && request.headers['X-Qsql-Native'] != '1' &&
+      canonical_context_params? && request.request_parameters.empty?
+  end
+
+  def native_context?
+    request.headers['X-Qsql-Native'] == '1' && !replica_enabled? && canonical_context_params?
+  end
+
+  def canonical_context_params?
+    request.query_parameters.empty? && (params.keys - %w(controller action status_id)).empty? && canonical_context_id?
+  end
+
+  def canonical_context_id?
+    id = params[:status_id]
+    id.is_a?(String) && id.match?(/\A(?:0|[1-9]\d{0,18})\z/) && id.to_i <= (2**63) - 1
   end
 end

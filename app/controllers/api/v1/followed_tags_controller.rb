@@ -10,15 +10,17 @@ class Api::V1::FollowedTagsController < Api::BaseController
   after_action :insert_pagination_headers
 
   def index
-    render json: @results.map(&:tag), each_serializer: REST::TagSerializer, relationships: TagRelationshipsPresenter.new(@results.map(&:tag), current_user&.account_id)
+    tags = @results.map(&:tag)
+    render json: tags, each_serializer: REST::TagSerializer, relationships: TagRelationshipsPresenter.new(tags, current_user.account_id)
   end
 
   private
 
   def set_results
-    @results = TagFollow.where(account: current_account).joins(:tag).eager_load(:tag).to_a_paginated_by_id(
-      limit_param(TAGS_LIMIT),
-      params_slice(:max_id, :since_id, :min_id)
+    @results = TagFollows.page_for(
+      current_account,
+      limit: limit_param(TAGS_LIMIT),
+      **params_slice(:max_id, :since_id, :min_id).to_h.symbolize_keys
     )
   end
 

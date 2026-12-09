@@ -48,8 +48,8 @@ module Mastodon::CLI
 
       # Build scopes from command arguments
       if options[:limited_federation_mode]
-        account_scope = Account.remote.where.not(domain: DomainAllow.select(:domain))
-        emoji_scope   = CustomEmoji.remote.where.not(domain: DomainAllow.select(:domain))
+        account_scope = Account.remote.where('accounts.domain NOT IN (SELECT domain FROM domain_allows)')
+        emoji_scope   = CustomEmoji.remote.where('custom_emojis.domain NOT IN (SELECT domain FROM domain_allows)')
       else
         # Handle wildcard subdomains
         subdomain_patterns = domains.filter_map { |domain| "%.#{Account.sanitize_sql_like(domain[2..])}" if domain.start_with?('*.') }

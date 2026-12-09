@@ -19,14 +19,14 @@ RSpec.describe TagUnmergeWorker do
       unchanged_tagged_status.tags << followed_tag
       unchanged_tagged_status.tags << unchanged_followed_tag
 
-      tag_follow = TagFollow.create_with(rate_limit: false).find_or_create_by!(tag: followed_tag, account: follower)
-      TagFollow.create_with(rate_limit: false).find_or_create_by!(tag: unchanged_followed_tag, account: follower)
+      TagFollows.find_or_create!(account: follower, tag: followed_tag)
+      TagFollows.find_or_create!(account: follower, tag: unchanged_followed_tag)
 
       FeedManager.instance.push_to_home(follower, status_from_followed, update: false)
       FeedManager.instance.push_to_home(follower, tagged_status, update: false)
       FeedManager.instance.push_to_home(follower, unchanged_tagged_status, update: false)
 
-      tag_follow.destroy!
+      TagFollows.delete_for(follower, followed_tag)
     end
 
     it 'removes the expected status from the feed' do

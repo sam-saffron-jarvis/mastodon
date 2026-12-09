@@ -238,7 +238,9 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_announcement_reactions
-          AnnouncementReaction.where(account: account, announcement: announcement, name: name)
+          # The app model is retired; the CLI declares its own class for this
+          # table, so count through it with explicit foreign keys.
+          Mastodon::CLI::Maintenance::AnnouncementReaction.where(account_id: account.id, announcement_id: announcement.id, name: name)
         end
 
         def prepare_duplicate_data
@@ -337,22 +339,37 @@ RSpec.describe Mastodon::CLI::Maintenance do
         let(:domain) { 'example.host' }
 
         it 'runs the deduplication process' do
+          expect(duplicate_domain_allows.count).to eq 2
+
           expect { subject }
             .to output_results(
               'Deduplicating domain_allows',
               'Restoring domain_allows indexes',
               'Finished!'
             )
-            .and change(duplicate_domain_allows, :count).from(2).to(1)
+
+          expect(duplicate_domain_allows.count).to eq 1
         end
 
         def duplicate_domain_allows
-          DomainAllow.where(domain: domain)
+          ActiveRecord::Base.connection.select_values(
+            ActiveRecord::Base.sanitize_sql_array(['SELECT id FROM domain_allows WHERE domain = ?', domain])
+          )
         end
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :domain_allows, :domain
-          duplicate_record(:domain_allow, domain: domain)
+          Fabricate(:domain_allow, domain: domain)
+          # The retired model's fabricator is gone; bypass the unique index with
+          # a raw duplicate insert, as the maintenance task expects.
+          ActiveRecord::Base.connection.execute(
+            ActiveRecord::Base.sanitize_sql_array(
+              [
+                'INSERT INTO domain_allows (domain, created_at, updated_at) VALUES (?, ?, ?)',
+                domain, Time.current, Time.current
+              ]
+            )
+          )
         end
       end
 

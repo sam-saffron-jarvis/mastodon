@@ -7,20 +7,16 @@ class CreateFeaturedTagService < BaseService
     raise ArgumentError unless account.local?
 
     @account = account
+    @featured_tag, created = FeaturedTags.find_or_create!(account, name_or_tag)
 
-    @featured_tag = begin
-      if name_or_tag.is_a?(Tag)
-        account.featured_tags.find_or_initialize_by(tag: name_or_tag)
-      else
-        account.featured_tags.find_or_initialize_by(name: name_or_tag)
-      end
-    end
+    return @featured_tag unless created
 
-    create_method = raise_error ? :save! : :save
-
-    ActivityPub::AccountRawDistributionWorker.perform_async(build_json(@featured_tag), @account.id) if @featured_tag.new_record? && @featured_tag.public_send(create_method)
-
+    ActivityPub::AccountRawDistributionWorker.perform_async(build_json(@featured_tag), @account.id)
     @featured_tag
+  rescue ActiveRecord::RecordInvalid => e
+    raise if raise_error
+
+    e.record
   end
 
   private

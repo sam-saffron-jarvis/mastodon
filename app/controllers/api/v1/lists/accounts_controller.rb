@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 class Api::V1::Lists::AccountsController < Api::BaseController
+  MEMBER_CURSOR_TYPE = ActiveModel::Type::Integer.new(limit: 8)
+  private_constant :MEMBER_CURSOR_TYPE
+
   before_action -> { doorkeeper_authorize! :read, :'read:lists' }, only: [:show]
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:show]
 
@@ -27,15 +30,40 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   private
 
   def set_list
-    @list = List.where(account: current_account).find(params[:list_id])
+    @list = Lists::List.find_owned!(current_user.account_id, params[:list_id])
   end
 
   def load_accounts
-    if unlimited?
-      @list.accounts.without_suspended.includes(:account_stat, :user).all
-    else
-      @list.accounts.without_suspended.includes(:account_stat, :user).paginate_by_max_id(limit_param(DEFAULT_ACCOUNTS_LIMIT), params[:max_id], params[:since_id])
+    rows = unlimited? ? list_members : list_member_page
+    accounts = rows.map { |row| Account.instantiate(row.to_h.transform_keys!(&:name)) }
+    ActiveRecord::Associations::Preloader.new(records: accounts, associations: [:account_stat, :user]).call unless accounts.empty?
+    accounts
+  end
+
+  # Stock limit=0 arm: no order and no limit.
+  def list_members
+    ListQueries.db { |db| ListQueries::Members.call(db, list_id: @list.id) }
+  end
+
+  def list_member_page
+    parts = []
+    binds = { list_id: @list.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT) }
+
+    if (max_id = params[:max_id]).present?
+      parts << :before
+      binds[:max_id] = MEMBER_CURSOR_TYPE.serialize(max_id)
     end
+
+    if (since_id = params[:since_id]).present?
+      parts << :after
+      binds[:since_id] = MEMBER_CURSOR_TYPE.serialize(since_id)
+    end
+
+    # Stock serializes both cursors in order before a NULL comparison can
+    # empty the page. The second cursor can still raise an int8 range error.
+    return [] if binds.value?(nil)
+
+    ListQueries.db { |db| ListQueries::MemberPage.variant(*parts).call(db, **binds) }
   end
 
   def account_ids

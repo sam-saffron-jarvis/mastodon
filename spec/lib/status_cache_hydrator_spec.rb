@@ -19,6 +19,28 @@ RSpec.describe StatusCacheHydrator do
         end
       end
 
+      context 'when the viewer has muted the conversation' do
+        before do
+          create_conversation_mute(account, status.conversation)
+        end
+
+        it 'renders the same attributes as a full render', :aggregate_failures do
+          expect(subject).to eql(compare_to_hash)
+          expect(subject[:muted]).to be true
+        end
+      end
+
+      context 'when another account has muted the conversation' do
+        before do
+          create_conversation_mute(Fabricate(:account), status.conversation)
+        end
+
+        it 'renders the same attributes as a full render', :aggregate_failures do
+          expect(subject).to eql(compare_to_hash)
+          expect(subject[:muted]).to be false
+        end
+      end
+
       context 'when handling a new status with a preview card with unverified account attribution' do
         let(:preview_card) { Fabricate(:preview_card, unverified_author_account: account) }
 
@@ -56,7 +78,7 @@ RSpec.describe StatusCacheHydrator do
         let(:status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
         before do
-          account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'renders the same attributes as a full render' do
@@ -214,7 +236,7 @@ RSpec.describe StatusCacheHydrator do
           let(:quoted_status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
           before do
-            account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+            FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
           end
 
           it 'renders the same attributes as a full render' do
@@ -266,7 +288,7 @@ RSpec.describe StatusCacheHydrator do
             let(:quoted_status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
             before do
-              account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+              FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
             end
 
             it 'renders the same attributes as a full render' do
@@ -314,7 +336,7 @@ RSpec.describe StatusCacheHydrator do
           before do
             reblog.tags << Fabricate(:tag)
             reblog.tags << followed_tag
-            TagFollow.create!(tag: followed_tag, account: account, rate_limit: false)
+            create_tag_follow(account:, tag: followed_tag)
           end
 
           it 'renders the same attributes as a full render' do
@@ -348,7 +370,7 @@ RSpec.describe StatusCacheHydrator do
           let(:reblog) { Fabricate(:status, text: 'this toot is about that banned word') }
 
           before do
-            account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+            FilterRepository.new(account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
           end
 
           it 'renders the same attributes as a full render' do

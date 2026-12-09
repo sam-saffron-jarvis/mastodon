@@ -24,7 +24,7 @@ class FollowMigrationService < FollowService
     migrate_list_accounts!
 
     if @target_account.local?
-      LocalNotificationWorker.perform_async(@target_account.id, follow_request.id, follow_request.class.name, 'follow_request')
+      LocalNotificationWorker.perform_async(@target_account.id, follow_request.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
       UnfollowService.new.call(@source_account, @old_target_account, skip_unmerge: true)
     elsif @target_account.activitypub?
       ActivityPub::MigratedFollowDeliveryWorker.perform_async(build_json(follow_request), @source_account.id, @target_account.inbox_url, @old_target_account.id)
@@ -53,8 +53,8 @@ class FollowMigrationService < FollowService
   end
 
   def migrate_list_accounts!
-    ListAccount.where(follow_id: @original_follow.id).includes(:list).find_each do |list_account|
-      list_account.list.accounts << @target_account
+    Lists::Membership.lists_for_follow_ids([@original_follow.id]).each do |list|
+      list.accounts << @target_account
     rescue ActiveRecord::RecordInvalid
       nil
     end

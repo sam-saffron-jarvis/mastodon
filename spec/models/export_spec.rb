@@ -23,12 +23,11 @@ RSpec.describe Export do
       bookmark_of_soft_deleted.status.discard
     end
 
-    it 'returns a csv of bookmarks' do
-      expect(export)
-        .to contain_exactly(
-          [ActivityPub::TagManager.instance.uri_for(bookmark.status)],
-          [ActivityPub::TagManager.instance.uri_for(second_bookmark.status)]
-        )
+    it 'returns a csv of bookmarks in descending bookmark order' do
+      expect(export).to eq([
+        [ActivityPub::TagManager.instance.uri_for(second_bookmark.status)],
+        [ActivityPub::TagManager.instance.uri_for(bookmark.status)],
+      ])
     end
   end
 

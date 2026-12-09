@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V2::NotificationsController < Api::BaseController
+  include Api::NativePolledRead
+
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, except: [:clear, :dismiss]
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: [:clear, :dismiss]
   before_action :require_user!
@@ -9,16 +11,27 @@ class Api::V2::NotificationsController < Api::BaseController
   DEFAULT_NOTIFICATIONS_LIMIT = 40
   DEFAULT_NOTIFICATIONS_COUNT_LIMIT = 100
   MAX_NOTIFICATIONS_COUNT_LIMIT = 1_000
+  NATIVE_ARRAY_PARAMS = %w(types exclude_types grouped_types supported_types).freeze
+  NATIVE_CURSOR_PARAMS = %w(limit max_id min_id since_id).freeze
+  NATIVE_INDEX_PARAMS = (%w(controller action format expand_accounts include_filtered) + NATIVE_CURSOR_PARAMS + NATIVE_ARRAY_PARAMS).freeze
 
   def index
+    return if show_native_notifications
+
     with_read_replica do
       @notifications = load_notifications
       @grouped_notifications = load_grouped_notifications
-      @relationships = StatusRelationshipsPresenter.new(target_statuses_from_notifications, current_user&.account_id)
+      @relationships = StatusRelationshipsPresenter.new(target_statuses_from_notifications, current_user&.account_id, batch_flags: @notification_page_direct)
       @presenter = GroupedNotificationsPresenter.new(@grouped_notifications, expand_accounts: expand_accounts_param)
 
-      # Preload associations to avoid N+1s
-      ActiveRecord::Associations::Preloader.new(records: @presenter.accounts, associations: [:account_stat, { user: :role }]).call
+      unless @notification_page_direct
+        ActiveRecord::Associations::Preloader.new(records: @presenter.accounts, associations: [:account_stat, { user: :role }]).call
+      end
+    end
+
+    if @notification_page_direct
+      HomeStatusPage.preload_render_quote_accounts(target_statuses_from_notifications)
+      report_collection_ids = GroupedNotificationPage.preload_render_reports(@notifications)
     end
 
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#index rendering') do |span|
@@ -33,15 +46,24 @@ class Api::V2::NotificationsController < Api::BaseController
         'app.notification_grouping.expand_accounts_param' => expand_accounts_param
       )
 
-      render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships, expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types]
+      render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships,
+             expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
+             home_status_page: @notification_page_direct, everyone_role_loader: notification_everyone_role_loader,
+             report_collection_ids:, poll_read_source: (GroupedNotificationPollReads if @notification_page_direct)
     end
   end
 
   def unread_count
     limit = limit_param(DEFAULT_NOTIFICATIONS_COUNT_LIMIT, MAX_NOTIFICATIONS_COUNT_LIMIT)
+    payload = native_polled_read(:v2_unread, %w(include_filtered types exclude_types limit grouped_types)) do
+      options = browserable_params.to_h.symbolize_keys
+      options[:grouped_types] = params[:grouped_types]
+      NativePolledRead.unread(current_user, params: options, limit:, grouped: true, include_filtered: !!truthy_param?(:include_filtered))
+    end
+    return render json: payload if payload
 
     with_read_replica do
-      render json: { count: browserable_account_notifications.paginate_groups_by_min_id(limit, min_id: notification_marker&.last_read_id, grouped_types: params[:grouped_types]).count }
+      render json: { count: browserable_account_notifications.paginate_groups_by_min_id(limit, min_id: NativeMarker.notification_last_read_id(current_user), grouped_types: params[:grouped_types]).count }
     end
   end
 
@@ -63,17 +85,87 @@ class Api::V2::NotificationsController < Api::BaseController
 
   private
 
+  def native_notifications_params?
+    return false unless (params.keys - NATIVE_INDEX_PARAMS).empty?
+    return false unless [nil, 'json'].include?(params[:format]) && [nil, 'full', 'partial_avatars'].include?(params[:expand_accounts])
+    return false unless params[:include_filtered].nil? || params[:include_filtered].is_a?(String)
+    return false unless NATIVE_ARRAY_PARAMS.all? { |key| params[key].nil? || (params[key].is_a?(Array) && params[key].all?(String)) }
+
+    NATIVE_CURSOR_PARAMS.all? do |key|
+      value = params[key]
+      value.nil? || (value.is_a?(String) && value.match?(/\A-?\d{1,19}\z/) && value.to_i.between?(-(2**63), (2**63) - 1))
+    end
+  end
+
+  def show_native_notifications
+    return unless request.headers['X-Qsql-Native'] == '1'
+
+    ActiveSupport::Notifications.instrument('native.web_client_read', endpoint: :notifications) do |event|
+      # qsql's Rails source uses the base connection, not the selected replica.
+      reason = if replica_enabled?
+                 :read_replica
+               elsif !native_notifications_params?
+                 :unsupported_params
+               else
+                 load_native_notifications
+               end
+      event[:path] = reason ? :fallback : :native
+      event[:reason] = reason || :supported
+      reason.nil?
+    end
+  end
+
+  def load_native_notifications
+    page = NativeNotifications.new(
+      current_account.id,
+      limit: limit_param(DEFAULT_NOTIFICATIONS_LIMIT),
+      max_id: params[:max_id]&.to_i,
+      min_id: params[:min_id]&.to_i,
+      since_id: params[:since_id]&.to_i,
+      partial_avatars: expand_accounts_param == 'partial_avatars',
+      include_filtered: truthy_param?(:include_filtered),
+      types: params[:types],
+      exclude_types: params[:exclude_types],
+      grouped_types: params[:grouped_types],
+      supported_types: params[:supported_types]
+    )
+    return page.fallback_reason unless with_read_replica { page.load }
+
+    @notifications = page.notifications
+    render json: page.json
+    nil
+  end
+
+  def notification_everyone_role_loader
+    return unless @notification_page_direct
+
+    -> { @notification_everyone_role ||= NativeApiAuth.everyone_role }
+  end
+
   def load_notifications
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#load_notifications') do
-      notifications = browserable_account_notifications.includes(from_account: [:account_stat, :user]).to_a_grouped_paginated_by_id(
-        limit_param(DEFAULT_NOTIFICATIONS_LIMIT),
-        params.slice(:max_id, :since_id, :min_id, :grouped_types).permit(:max_id, :since_id, :min_id, grouped_types: [])
-      )
+      notifications = load_notification_page
 
-      Notification.preload_cache_collection_target_statuses(notifications) do |target_statuses|
-        preload_collection(target_statuses, Status)
+      unless @notification_page_direct
+        Notification.preload_cache_collection_target_statuses(notifications) do |target_statuses|
+          preload_collection(target_statuses, Status)
+        end
       end
+      notifications
     end
+  end
+
+  def load_notification_page
+    limit = limit_param(DEFAULT_NOTIFICATIONS_LIMIT)
+    cursors = params.slice(:max_id, :since_id, :min_id, :grouped_types).permit(:max_id, :since_id, :min_id, grouped_types: [])
+    filters = browserable_params
+    page = GroupedNotificationPage.new(current_account.id, limit:, filters:, cursors:, include_filtered: truthy_param?(:include_filtered))
+    if page.supported?
+      @notification_page_direct = true
+      return page.load
+    end
+
+    browserable_account_notifications.includes(from_account: [:account_stat, :user]).to_a_grouped_paginated_by_id(limit, cursors)
   end
 
   def load_grouped_notifications
@@ -93,7 +185,7 @@ class Api::V2::NotificationsController < Api::BaseController
         end
       end
 
-      NotificationGroup.from_notifications(@notifications, pagination_range: pagination_range, grouped_types: params[:grouped_types])
+      NotificationGroup.from_notifications(@notifications, pagination_range: pagination_range, grouped_types: params[:grouped_types], direct: true)
     end
   end
 
@@ -111,10 +203,6 @@ class Api::V2::NotificationsController < Api::BaseController
       exclude_types: Array(browserable_params[:exclude_types]),
       include_filtered: truthy_param?(:include_filtered)
     )
-  end
-
-  def notification_marker
-    current_user.markers.find_by(timeline: 'notifications')
   end
 
   def target_statuses_from_notifications

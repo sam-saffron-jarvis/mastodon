@@ -36,29 +36,21 @@ module Account::Mappings
     end
 
     def muting_map(target_account_ids, account_id)
-      Mute.where(target_account_id: target_account_ids, account_id: account_id).to_h do |mute|
-        [mute.target_account_id, {
-          notifications: mute.hide_notifications?,
-          expires_at: mute.expires_at,
-        }]
-      end
+      NativeMute.muting_map(account_id, target_account_ids)
     end
 
     def requested_map(target_account_ids, account_id)
-      FollowRequest.where(target_account_id: target_account_ids, account_id: account_id).to_h do |follow_request|
+      FollowRequests.outgoing(account_id, target_account_ids).to_h do |follow_request|
         [follow_request.target_account_id, {
-          reblogs: follow_request.show_reblogs?,
-          notify: follow_request.notify?,
+          reblogs: follow_request.show_reblogs,
+          notify: follow_request.notify,
           languages: follow_request.languages,
         }]
       end
     end
 
     def requested_by_map(target_account_ids, account_id)
-      build_mapping(
-        FollowRequest.where(account_id: target_account_ids, target_account_id: account_id),
-        :account_id
-      )
+      FollowRequests.incoming(account_id, account_ids: target_account_ids).map(&:account_id).index_with(true)
     end
 
     def endorsed_map(target_account_ids, account_id)
@@ -94,6 +86,10 @@ module Account::Mappings
 
   def preload_relations!(...)
     @preloaded_relations = relations_map(...)
+  end
+
+  def use_preloaded_relations!(relations)
+    @preloaded_relations = relations
   end
 
   private

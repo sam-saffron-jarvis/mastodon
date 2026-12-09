@@ -63,7 +63,7 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
     to_remove = []
     to_add    = names
 
-    FeaturedTag.where(account: @account).map(&:name).each do |name|
+    FeaturedTags.names_for(@account).each do |name|
       if names.include?(name)
         to_add.delete(name)
       else
@@ -71,10 +71,10 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
       end
     end
 
-    FeaturedTag.includes(:tag).where(account: @account, tags: { name: to_remove }).delete_all unless to_remove.empty?
+    FeaturedTags.destroy_for_tag_names(@account, to_remove)
 
     to_add.each do |name|
-      FeaturedTag.create!(account: @account, name: name)
+      FeaturedTags.create!(@account, name)
     end
   end
 

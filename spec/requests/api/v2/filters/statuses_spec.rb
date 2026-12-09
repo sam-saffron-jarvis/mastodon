@@ -54,9 +54,9 @@ RSpec.describe 'API V2 Filters Statuses' do
           status_id: status.id.to_s
         )
 
-      filter = user.account.custom_filters.first
+      filter = FilterRepository.new(user.account).categories.first
       expect(filter).to_not be_nil
-      expect(filter.statuses.pluck(:status_id)).to eq [status.id]
+      expect(filter.statuses.map(&:status_id)).to eq [status.id]
     end
 
     context "when trying to add to another another's user filters" do
@@ -111,7 +111,7 @@ RSpec.describe 'API V2 Filters Statuses' do
       expect(response.content_type)
         .to start_with('application/json')
 
-      expect { status_filter.reload }.to raise_error ActiveRecord::RecordNotFound
+      expect { FilterRepository.new(user.account).status_rule(status_filter.id) }.to raise_error ActiveRecord::RecordNotFound
     end
 
     context "when trying to update another user's filter keyword" do

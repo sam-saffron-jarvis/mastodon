@@ -3,6 +3,7 @@
 class Api::V1::AccountsController < Api::BaseController
   include DeprecationConcern
   include RegistrationHelper
+  include Api::NativeWriteExperiment
 
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }, except: [:create, :follow, :unfollow, :remove_from_followers, :block, :unblock, :mute, :unmute]
   before_action -> { doorkeeper_authorize! :follow, :write, :'write:follows' }, only: [:follow, :unfollow, :remove_from_followers]
@@ -12,10 +13,10 @@ class Api::V1::AccountsController < Api::BaseController
 
   before_action :require_user!, except: [:index, :show, :create]
   before_action :require_client_credentials!, only: [:create]
-  before_action :set_account, except: [:index, :create]
+  before_action :set_account, except: [:index, :create, :show]
   before_action :set_accounts, only: [:index]
-  before_action :check_account_approval, except: [:index, :create]
-  before_action :check_account_confirmation, except: [:index, :create]
+  before_action :check_account_approval, except: [:index, :create, :show]
+  before_action :check_account_confirmation, except: [:index, :create, :show]
   before_action :check_enabled_registrations, only: [:create]
   before_action :check_accounts_limit, only: [:index]
   before_action :check_following_self, only: [:follow]
@@ -31,7 +32,16 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def show
+    payload = native_account_show
+    raise ActiveRecord::RecordNotFound if payload == :missing
+    unless payload
+      set_account
+      check_account_approval
+      check_account_confirmation
+    end
     cache_if_unauthenticated!
+    return render json: payload if payload
+
     render json: @account, serializer: REST::AccountSerializer
   end
 
@@ -48,6 +58,10 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def follow
+    # Keep FollowService's policy and branch ordering (including existing
+    # relationships). Even an open local follow runs counters, rate limiting,
+    # first-follow feed state, notification and merge effects.
+    native_write(:account_follow) { nil }
     follow  = FollowService.new.call(current_user.account, @account, reblogs: params.key?(:reblogs) ? truthy_param?(:reblogs) : nil, notify: params.key?(:notify) ? truthy_param?(:notify) : nil, languages: params.key?(:languages) ? params[:languages] : nil, with_rate_limit: true, ref: params[:ref])
     options = @account.locked? || current_user.account.silenced? ? {} : { following_map: { @account.id => { reblogs: follow.show_reblogs?, notify: follow.notify?, languages: follow.languages } }, requested_map: { @account.id => false } }
 
@@ -65,6 +79,9 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def unfollow
+    # Keep the relationship Redis lock even for a no-op. A removal may need
+    # dependent notification/list cleanup and feed or ActivityPub effects.
+    native_write(:account_unfollow) { nil }
     UnfollowService.new.call(current_user.account, @account)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships
   end
@@ -85,6 +102,32 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   private
+
+  def native_account_show
+    canonical = canonical_account_show_request?
+    direct = canonical && NativeApiAuth.account_show_connection?
+    return unless direct || request.get_header('HTTP_X_QSQL_NATIVE') == '1'
+
+    ActiveSupport::Notifications.instrument('native.polled_read', endpoint: :account_show) do |event|
+      id = canonical ? request.path_parameters[:id] : NativeApiAuth.opt_in_account_show_id(request)
+      if id && !replica_enabled? && native_account_show_params?(id, direct:)
+        source = direct ? HomeTimelineDatabase : Qsql.source
+        payload = NativePolledRead.account(id.to_i, viewer_id: current_account&.id, require_functional_target: true, source:)
+      end
+      event[:path] = payload.nil? ? :fallback : :native
+      payload
+    end
+  end
+
+  def native_account_show_params?(id, direct:)
+    return false unless request.request_parameters.empty? && params[:id] == id
+
+    if direct
+      (params.keys - %w(controller action id)).empty?
+    else
+      (params.keys - %w(controller action id format)).empty? && [nil, 'json'].include?(params[:format])
+    end
+  end
 
   def set_account
     @account = Account.without_requested_deletion.find(params[:id])

@@ -39,6 +39,7 @@ class Status < ApplicationRecord
   include Status::FaspConcern
   include Status::FetchRepliesConcern
   include Status::SafeReblogInsert
+  include Status::NativePlainInsert
   include Status::SearchConcern
   include Status::SnapshotConcern
   include Status::ThreadingConcern
@@ -68,6 +69,7 @@ class Status < ApplicationRecord
   # If `override_timestamps` is set at creation time, Snowflake ID creation
   # will be based on current time instead of `created_at`
   attr_accessor :override_timestamps
+  attr_writer :plain_commit_with_qsql, :standalone_plain_creation
 
   update_index('statuses', :proper)
   update_index('public_statuses', :proper)
@@ -86,8 +88,10 @@ class Status < ApplicationRecord
 
   has_one :owned_conversation, class_name: 'Conversation', foreign_key: 'parent_status_id', inverse_of: :parent_status, dependent: nil
 
-  has_many :favourites, inverse_of: :status, dependent: :destroy
-  has_many :bookmarks, inverse_of: :status, dependent: :destroy
+  # Keep this in the original dependent-destroy slot, before bookmarks and reblogs.
+  set_callback :destroy, :before, :destroy_favourite_entries
+  # Keep this in the original dependent-destroy slot, before reblogs.
+  set_callback :destroy, :before, :destroy_bookmark_entries
   has_many :reblogs, foreign_key: 'reblog_of_id', class_name: 'Status', inverse_of: :reblog, dependent: :destroy
   has_many :reblogged_by_accounts, through: :reblogs, class_name: 'Account', source: :account
   has_many :replies, foreign_key: 'in_reply_to_id', class_name: 'Status', inverse_of: :thread, dependent: nil
@@ -102,9 +106,7 @@ class Status < ApplicationRecord
 
   # Those associations are used for the private search index
   has_many :local_mentioned, -> { merge(Account.local) }, through: :active_mentions, source: :account
-  has_many :local_favorited, -> { merge(Account.local) }, through: :favourites, source: :account
   has_many :local_reblogged, -> { merge(Account.local) }, through: :reblogs, source: :account
-  has_many :local_bookmarked, -> { merge(Account.local) }, through: :bookmarks, source: :account
   has_many :local_replied, -> { merge(Account.local) }, through: :replies, source: :account
 
   has_and_belongs_to_many :tags # rubocop:disable Rails/HasAndBelongsToMany
@@ -275,13 +277,13 @@ class Status < ApplicationRecord
     @reported ||= account.targeted_reports.unresolved.exists?(['? = ANY(status_ids)', id]) || account.strikes.exists?(['? = ANY(status_ids)', id.to_s])
   end
 
-  def emojis
+  def emojis(source: Qsql.source)
     return @emojis if defined?(@emojis)
 
     fields  = [spoiler_text, text]
     fields += preloadable_poll.options unless preloadable_poll.nil?
 
-    @emojis = CustomEmoji.from_text(fields.join(' '), account.domain)
+    @emojis = CustomEmoji.from_text(fields.join(' '), account.domain, source:)
   end
 
   def ordered_media_attachments
@@ -359,11 +361,11 @@ class Status < ApplicationRecord
 
   class << self
     def favourites_map(status_ids, account_id)
-      Favourite.select(:status_id).where(status_id: status_ids).where(account_id: account_id).to_h { |f| [f.status_id, true] }
+      FavouriteRepository.status_ids(account_id, status_ids).index_with(true)
     end
 
     def bookmarks_map(status_ids, account_id)
-      Bookmark.select(:status_id).where(status_id: status_ids).where(account_id: account_id).to_h { |f| [f.status_id, true] }
+      BookmarkRepository.status_ids(account_id, status_ids).index_with(true)
     end
 
     def reblogs_map(status_ids, account_id)
@@ -371,7 +373,7 @@ class Status < ApplicationRecord
     end
 
     def mutes_map(conversation_ids, account_id)
-      ConversationMute.select(:conversation_id).where(conversation_id: conversation_ids).where(account_id: account_id).to_h { |m| [m.conversation_id, true] }
+      NativeConversationMute.mutes_map(conversation_ids, account_id)
     end
 
     def pins_map(status_ids, account_id)
@@ -416,6 +418,14 @@ class Status < ApplicationRecord
 
   private
 
+  def destroy_favourite_entries
+    FavouriteRepository.destroy_for_status(self) unless new_record? && id.nil?
+  end
+
+  def destroy_bookmark_entries
+    BookmarkRepository.destroy_for_status(self) unless new_record? && id.nil?
+  end
+
   def update_status_stat!(attrs)
     return if marked_for_destruction? || destroyed?
 
@@ -423,7 +433,21 @@ class Status < ApplicationRecord
   end
 
   def store_uri
-    update_column(:uri, ActivityPub::TagManager.instance.uri_for(self)) if uri.nil?
+    return unless uri.nil?
+
+    local_uri = ActivityPub::TagManager.instance.uri_for(self)
+    if @plain_commit_with_qsql && persisted? && !readonly? && self.class.current_scope.nil?
+      # Keep the stock post-commit write and its dirty-tracking behavior.
+      # The Rails source preserves the current role and invalidates its query cache.
+      self[:uri] = local_uri
+      clear_attribute_change(:uri)
+      Qsql.source.with(connection_owner: self.class) { |db| NativeStatusCreationQueries::StoreLocalUri.call(db, id:, uri: local_uri) == 1 }
+    else
+      update_column(:uri, local_uri)
+    end
+  rescue PG::UniqueViolation => e
+    # Preserve the API's stock duplicate-record response; never retry the post.
+    raise ActiveRecord::RecordNotUnique.new(e.message)
   end
 
   def prepare_contents
@@ -447,15 +471,20 @@ class Status < ApplicationRecord
     if reply? && !thread.nil?
       self.in_reply_to_account_id = carried_over_reply_to_account_id
       self.conversation_id        = thread.conversation_id if conversation_id.nil?
-    elsif conversation_id.nil?
-      build_conversation
+    elsif conversation_id.nil? && !@standalone_plain_creation
+      root = build_conversation
+      root.native_root_insert = true if @plain_commit_with_qsql && account.local? && !reply? && !reblog?
     end
   end
 
   def update_conversation
-    return if reply?
+    return if reply? || conversation.nil? || !conversation.parent_status.nil?
 
-    conversation.update!(parent_status: self, parent_account: account) if conversation && conversation.parent_status.nil?
+    if conversation.native_root_insert?
+      conversation.link_native_root!(self)
+    else
+      conversation.update!(parent_status: self, parent_account: account)
+    end
   end
 
   def carried_over_reply_to_account_id
@@ -479,7 +508,11 @@ class Status < ApplicationRecord
   def increment_counter_caches
     return if direct_visibility?
 
-    account&.increment_count!(:statuses_count, status_created_at: created_at)
+    if @plain_commit_with_qsql && account
+      account.increment_status_count_with_qsql!(status_created_at: created_at)
+    else
+      account&.increment_count!(:statuses_count, status_created_at: created_at)
+    end
     reblog&.increment_count!(:reblogs_count) if reblog?
     thread&.increment_count!(:replies_count) if in_reply_to_id.present? && distributable?
   end

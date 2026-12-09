@@ -18,7 +18,17 @@ module WellKnown
     private
 
     def set_account
-      @account = WebfingerResource.new(resource_param).account
+      resource = resource_param
+      @account = if NativeFederationRead.enabled?(request, :webfinger, params)
+                   WebfingerResource.new(resource) do |value, username:|
+                     row = NativeFederationRead.instrument(:webfinger) { NativeFederationRead.local_actor(value, username:) }
+                     raise ActiveRecord::RecordNotFound if row == :missing
+
+                     row
+                   end.account
+                 else
+                   WebfingerResource.new(resource).account
+                 end
     end
 
     def resource_param

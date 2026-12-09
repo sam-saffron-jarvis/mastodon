@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class ActivityPub::OutboxesController < ActivityPub::BaseController
+  include NativeFederationAccount
+
   LIMIT = 20
 
   vary_by -> { 'Signature' if authorized_fetch_mode? || page_requested? }
@@ -15,7 +17,8 @@ class ActivityPub::OutboxesController < ActivityPub::BaseController
       expires_in(3.minutes, public: public_fetch_mode?)
     end
 
-    render json: outbox_presenter, serializer: ActivityPub::OutboxSerializer, adapter: ActivityPub::Adapter, content_type: 'application/activity+json'
+    render json: outbox_presenter, serializer: ActivityPub::OutboxSerializer, adapter: ActivityPub::Adapter,
+           content_type: 'application/activity+json', outbox_self_replies: @outbox_self_replies
   end
 
   private
@@ -56,8 +59,17 @@ class ActivityPub::OutboxesController < ActivityPub::BaseController
   def set_statuses
     return unless page_requested?
 
+    viewer = signed_request_account
+    if NativeFederationRead.enabled?(request, :outbox_page, params) && viewer.nil? && request.headers['Signature'].blank? && request.headers['Signature-Input'].blank?
+      page = NativeFederationRead.instrument(:outbox_page) { NativeFederationRead.public_outbox(@account, LIMIT, params) }
+      if page
+        @outbox_self_replies = page.self_replies
+        return @statuses = preload_collection(page.statuses, Status)
+      end
+    end
+
     @statuses = preload_collection_paginated_by_id(
-      AccountStatusesFilter.new(@account, signed_request_account).results,
+      AccountStatusesFilter.new(@account, viewer).results,
       Status,
       LIMIT,
       params_slice(:max_id, :min_id, :since_id)
@@ -73,8 +85,10 @@ class ActivityPub::OutboxesController < ActivityPub::BaseController
   end
 
   def set_account
-    return super if params[:account_username].present? || params[:account_id].present?
-
-    @account = Account.representative
+    if params[:account_username].present? || params[:account_id].present?
+      @account = federation_account(:outbox_actor, username_param, account_id_param) || super
+    else
+      @account = Account.representative
+    end
   end
 end

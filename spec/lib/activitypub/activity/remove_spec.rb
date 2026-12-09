@@ -37,7 +37,7 @@ RSpec.describe ActivityPub::Activity::Remove do
     end
 
     context 'when removing a featured tag' do
-      let(:tag) { Fabricate(:tag) }
+      let(:tag) { Fabricate(:tag, name: 'mixedcase', display_name: 'MixedCase') }
 
       let(:json) do
         {
@@ -55,12 +55,12 @@ RSpec.describe ActivityPub::Activity::Remove do
       end
 
       before do
-        sender.featured_tags.find_or_create_by!(tag: tag)
+        FeaturedTags.find_or_create!(sender, tag)
       end
 
       it 'removes a pin' do
         expect { subject.perform }
-          .to change { sender.featured_tags.exists?(tag: tag) }.to(false)
+          .to change { FeaturedTags.exists?(account_id: sender.id, tag_id: tag.id) }.to(false)
       end
     end
 

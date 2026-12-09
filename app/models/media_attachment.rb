@@ -181,7 +181,6 @@ class MediaAttachment < ApplicationRecord
 
   belongs_to :account,          inverse_of: :media_attachments, optional: true
   belongs_to :status,           inverse_of: :media_attachments, optional: true
-  belongs_to :scheduled_status, inverse_of: :media_attachments, optional: true
 
   has_attached_file :file,
                     styles: ->(f) { file_styles f },
@@ -218,8 +217,12 @@ class MediaAttachment < ApplicationRecord
   scope :unattached, -> { where(status_id: nil, scheduled_status_id: nil) }
   scope :updated_before, ->(value) { where(arel_table[:updated_at].lt(value)) }
   scope :without_local_interaction, lambda {
-    where.not(Favourite.joins(:account).merge(Account.local).where(Favourite.arel_table[:status_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
-      .where.not(Bookmark.where(Bookmark.arel_table[:status_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
+    bookmarks = BookmarkRepository::TABLE
+    favourites = FavouriteRepository::TABLE
+    local_favourites = favourites.project(1).join(Account.arel_table).on(favourites[:account_id].eq(Account.arel_table[:id]))
+      .where(Account.arel_table[:domain].eq(nil)).where(favourites[:status_id].eq(arel_table[:status_id]))
+    where.not(local_favourites.exists)
+      .where.not(bookmarks.project(1).where(bookmarks[:status_id].eq(arel_table[:status_id])).exists)
       .where.not(Status.local.where(Status.arel_table[:in_reply_to_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
       .where.not(Status.local.where(Status.arel_table[:reblog_of_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
       .where.not(Quote.joins(:status).merge(Status.local).where(Quote.arel_table[:quoted_status_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)

@@ -44,6 +44,22 @@ RSpec.describe Mastodon::CLI::Domains do
         expect { account.reload }.to raise_error(ActiveRecord::RecordNotFound)
       end
     end
+
+    context 'with limited federation mode' do
+      let(:options) { { limited_federation_mode: true } }
+      let!(:allowed_account) { Fabricate(:account, domain: 'allowed.example') }
+      let!(:other_account) { Fabricate(:account, domain: 'other.example') }
+
+      it 'removes only accounts from domains that are not allowed' do
+        NativeDomainAllow.create!(domain: 'allowed.example')
+
+        expect { subject }
+          .to output_results('Removed 1 accounts')
+
+        expect { other_account.reload }.to raise_error(ActiveRecord::RecordNotFound)
+        expect { allowed_account.reload }.to_not raise_error
+      end
+    end
   end
 
   describe '#crawl' do

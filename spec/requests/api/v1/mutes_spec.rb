@@ -26,6 +26,21 @@ RSpec.describe 'Mutes' do
       expect(response.parsed_body.pluck(:id)).to match_array(muted_accounts.map { |account| account.id.to_s })
     end
 
+    it 'returns live expiry by target account and hides expired timestamps' do
+      travel_to(Time.utc(2026, 1, 2, 3, 4, 5)) do
+        live = Fabricate(:mute, account: user.account, expires_at: 5.minutes.from_now)
+        expired = Fabricate(:mute, account: user.account, expires_at: 5.seconds.ago)
+
+        subject
+
+        expect(response.parsed_body.pluck(:id, :mute_expires_at)).to eq([
+          [expired.target_account_id.to_s, nil],
+          [live.target_account_id.to_s, '2026-01-02T03:09:05.000Z'],
+          *mutes.reverse.map { |mute| [mute.target_account_id.to_s, nil] },
+        ])
+      end
+    end
+
     context 'with limit param' do
       let(:params) { { limit: 1 } }
 

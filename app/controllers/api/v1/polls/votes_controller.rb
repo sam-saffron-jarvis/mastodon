@@ -8,7 +8,8 @@ class Api::V1::Polls::VotesController < Api::BaseController
   before_action :set_poll
 
   def create
-    VoteService.new.call(current_account, @poll, vote_params)
+    choices = vote_params
+    VoteService.new.call(current_account, @poll, choices)
     render json: @poll, serializer: REST::PollSerializer
   end
 

@@ -35,7 +35,7 @@ RSpec.describe BulkImportService do
 
         stub_resolve_account_and_drain_workers
 
-        expect(FollowRequest.includes(:target_account).where(account: account).map { |follow_request| follow_request.target_account.acct })
+        expect(Account.joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id').where(follow_requests: { account_id: account.id }).map(&:acct))
           .to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
       end
     end
@@ -72,7 +72,7 @@ RSpec.describe BulkImportService do
 
         stub_resolve_account_and_drain_workers
 
-        expect(FollowRequest.includes(:target_account).where(account: account).map { |follow_request| follow_request.target_account.acct })
+        expect(Account.joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id').where(follow_requests: { account_id: account.id }).map(&:acct))
           .to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
       end
     end
@@ -188,7 +188,7 @@ RSpec.describe BulkImportService do
 
       it 'updates the existing mute as expected and unblocks user not on list, and enqueues worker, and requests follow after worker run' do
         expect { subject.call(import) }
-          .to change { Mute.where(account: account, target_account: muted).pick(:hide_notifications) }.from(false).to(true)
+          .to change { hide_notifications_for(account, muted) }.from(false).to(true)
 
         expect(account.muting?(to_be_unmuted)).to be false
 
@@ -275,8 +275,8 @@ RSpec.describe BulkImportService do
       end
 
       before do
-        account.bookmarks.create!(status: already_bookmarked)
-        account.bookmarks.create!(status: bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: already_bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: bookmarked)
       end
 
       it 'enqueues workers for the expected rows and updates bookmarks after worker run' do
@@ -287,7 +287,7 @@ RSpec.describe BulkImportService do
 
         stub_fetch_remote_and_drain_workers
 
-        expect(account.bookmarks.map { |bookmark| bookmark.status.uri })
+        expect(bookmark_uris)
           .to contain_exactly(already_bookmarked.uri, status.uri, bookmarked.uri, 'https://domain.unknown/foo')
       end
     end
@@ -312,8 +312,8 @@ RSpec.describe BulkImportService do
       end
 
       before do
-        account.bookmarks.create!(status: already_bookmarked)
-        account.bookmarks.create!(status: bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: already_bookmarked)
+        BookmarkRepository.create_or_find!(account: account, status: bookmarked)
       end
 
       it 'enqueues workers for the expected rows and updates bookmarks' do
@@ -324,8 +324,30 @@ RSpec.describe BulkImportService do
 
         stub_fetch_remote_and_drain_workers
 
-        expect(account.bookmarks.map { |bookmark| bookmark.status.uri })
+        expect(bookmark_uris)
           .to contain_exactly(status.uri, bookmarked.uri, 'https://domain.unknown/foo')
+      end
+    end
+
+    context 'when overwriting lists with a persisted nil title' do
+      let(:import_type) { 'lists' }
+      let(:overwrite) { true }
+
+      it 'deletes omitted lists before reporting the invalid title', :aggregate_failures do
+        retained = Fabricate(:list, account:, title: 'retained')
+        removed = Fabricate(:list, account:, title: 'removed')
+        retained.accounts << account
+        import.rows.create!(data: { 'list_name' => retained.title, 'acct' => account.acct })
+        import.rows.create!(data: { 'list_name' => nil, 'acct' => account.acct })
+
+        expect { subject.call(import) }
+          .to raise_error(ActiveRecord::RecordInvalid, "Validation failed: Title can't be blank")
+
+        expect(Lists::List.owned(account.id)).to contain_exactly(retained)
+        expect(Lists::List.exists?(id: removed.id)).to be(false)
+        expect(retained.accounts.to_a).to be_empty
+        expect(import.reload.state).to eq('finished')
+        expect(Import::RowWorker.jobs).to be_empty
       end
     end
 
@@ -373,9 +395,9 @@ RSpec.describe BulkImportService do
         subject.call(import)
         expect(row_worker_job_args).to match_array(rows.map(&:id))
         stub_fetch_remote_and_drain_workers
-        expect(account.custom_filters.count).to eq(3)
-        expect(account.custom_filters.order(:phrase).last.statuses.count).to eq(1)
-        expect(account.custom_filters.last.keywords.count).to eq(2)
+        expect(FilterRepository.new(account).count).to eq(3)
+        expect(FilterRepository.new(account).categories(ordered: true).last.statuses.count).to eq(1)
+        expect(FilterRepository.new(account).categories.last.keywords.count).to eq(2)
       end
     end
 
@@ -423,9 +445,9 @@ RSpec.describe BulkImportService do
         subject.call(import)
         expect(row_worker_job_args).to match_array(rows.map(&:id))
         stub_fetch_remote_and_drain_workers
-        expect(account.custom_filters.count).to eq(2)
-        expect(account.custom_filters.order(:phrase).last.statuses.count).to eq(1)
-        expect(account.custom_filters.order(:phrase).last.keywords.count).to eq(2)
+        expect(FilterRepository.new(account).count).to eq(2)
+        expect(FilterRepository.new(account).categories(ordered: true).last.statuses.count).to eq(1)
+        expect(FilterRepository.new(account).categories(ordered: true).last.keywords.count).to eq(2)
       end
     end
 
@@ -434,6 +456,12 @@ RSpec.describe BulkImportService do
         .jobs
         .pluck('args')
         .flatten
+    end
+
+    def bookmark_uris
+      BookmarkRepository.each_account_batch(account.id, with_statuses: true).flat_map do |bookmarks|
+        bookmarks.map { |bookmark| bookmark.status&.uri }
+      end
     end
 
     def stub_resolve_account_and_drain_workers

@@ -18,6 +18,20 @@ RSpec.describe 'API V1 Announcements' do
       end
     end
 
+    it 'queries the grouped reactions once while serializing the list', :aggregate_failures do
+      Fabricate(:announcement_reaction, account: user.account, announcement: announcement, name: '👍')
+      calls = []
+      listener = Qsql.subscribe { |event| calls << event.label if event.label.to_s == 'AnnouncementReactionQueries::GroupedCountsForAccount' }
+
+      get '/api/v1/announcements', headers: headers
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body.sole.fetch('reactions')).to eq([{ 'name' => '👍', 'count' => 1, 'me' => true }])
+      expect(calls.size).to eq(1)
+    ensure
+      Qsql.unsubscribe(listener) if listener
+    end
+
     context 'with token' do
       before do
         get '/api/v1/announcements', headers: headers
@@ -53,7 +67,9 @@ RSpec.describe 'API V1 Announcements' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(announcement.announcement_mutes.find_by(account: user.account)).to_not be_nil
+        # The retired model owned the only association; assert the committed row.
+        rows = ActiveRecord::Base.connection.select_all('SELECT account_id, announcement_id FROM announcement_mutes').to_a
+        expect(rows).to eq([{ 'account_id' => user.account_id, 'announcement_id' => announcement.id }])
       end
     end
   end

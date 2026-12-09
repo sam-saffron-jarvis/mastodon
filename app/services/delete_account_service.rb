@@ -39,13 +39,10 @@ class DeleteAccountService < BaseService
   ASSOCIATIONS_WITHOUT_SIDE_EFFECTS = %w(
     account_notes
     account_pins
-    aliases
     conversation_mutes
     conversations
-    custom_filters
     domain_blocks
     featured_tags
-    follow_requests
     list_accounts
     migrations
     mute_relationships
@@ -64,6 +61,14 @@ class DeleteAccountService < BaseService
     targeted_reports
     severed_relationships
     remote_severed_relationships
+  ).freeze
+
+  # The retired Mute model's two directions keep their entries in the lists
+  # above (order preserved); purge_association maps them to plain statements,
+  # because they were already deleted without callbacks.
+  MUTE_ASSOCIATIONS = %w(
+    mute_relationships
+    muted_by_relationships
   ).freeze
 
   # Suspend or remove an account and remove as much of its data
@@ -198,25 +203,68 @@ class DeleteAccountService < BaseService
   end
 
   def purge_favourites!
-    @account.favourites.in_batches do |favourites|
-      ids = favourites.pluck(:status_id)
+    FavouriteRepository.each_purge_batch(@account.id) do |ids|
       StatusStat.where(status_id: ids).update_all('favourites_count = GREATEST(0, favourites_count - 1)')
       Chewy.strategy.current.update(StatusesIndex, ids) if Chewy.enabled?
       Rails.cache.delete_multi(ids.flat_map { |id| ["v3:statuses/#{id}", "statuses/show:v3:statuses/#{id}"] })
-      favourites.delete_all
     end
   end
 
   def purge_bookmarks!
-    @account.bookmarks.in_batches do |bookmarks|
-      Chewy.strategy.current.update(StatusesIndex, bookmarks.pluck(:status_id)) if Chewy.enabled?
-      bookmarks.delete_all
+    BookmarkRepository.each_account_batch(@account.id) do |bookmarks|
+      Chewy.strategy.current.update(StatusesIndex, bookmarks.map(&:status_id)) if Chewy.enabled?
+      BookmarkRepository.purge_batch(@account.id, bookmarks.map(&:id))
     end
   end
 
   def purge_other_associations!
     associations_for_destruction.each do |association_name|
-      purge_association(association_name)
+      case association_name
+      when 'custom_filters'
+        FilterRepository.new(@account).purge!
+      when 'follow_requests'
+        FollowRequests.purge_outgoing!(@account.id)
+      when 'list_accounts'
+        purge_list_accounts!
+      when 'owned_lists'
+        purge_owned_lists!
+      else
+        purge_association(association_name)
+      end
+    end
+  end
+
+  def purge_list_accounts!
+    purge_list_batches!(ListQueries::PurgeMembershipIds, ListQueries::PurgeMembershipBatch)
+  end
+
+  def purge_owned_lists!
+    # Unlike ordinary list destroy, account purge skips callbacks. Delete the
+    # parents as a batch and let the FK delete their remaining memberships.
+    purge_list_batches!(ListQueries::PurgeOwnedIds, ListQueries::PurgeOwnedBatch)
+  end
+
+  def purge_list_batches!(select_ids, delete_batch)
+    ListQueries.db do |db|
+      # These infrequent teardown queries do not need named prepares. Use
+      # fresh primary-key pages, then delete exactly the selected IDs as stock
+      # in_batches.delete_all does, without a transaction spanning batches.
+      db = db.unprepared
+      account_id = @account.id
+      after_id = nil
+      loop do
+        ids = if after_id
+                select_ids.variant(:after).call(db, account_id:, after_id:)
+              else
+                select_ids.call(db, account_id:)
+              end
+        break if ids.empty?
+
+        delete_batch.call(db, account_id:, ids:)
+        break if ids.size < ListQueries::PURGE_BATCH_SIZE
+
+        after_id = ids.last
+      end
     end
   end
 
@@ -224,7 +272,10 @@ class DeleteAccountService < BaseService
     return unless @account.local?
 
     FeedManager.instance.clean_feeds!(:home, [@account.id])
-    FeedManager.instance.clean_feeds!(:list, @account.owned_lists.pluck(:id))
+    # Match the stock unordered association pluck, not the sorted traversal
+    # used by other Lists callers. This is the sole owned-feed cleanup here.
+    ids = ListQueries.db { |db| ListQueries::PurgeFeedIds.call(db.unprepared, account_id: @account.id) }
+    FeedManager.instance.clean_feeds!(:list, ids)
   end
 
   def purge_profile!
@@ -268,12 +319,38 @@ class DeleteAccountService < BaseService
   end
 
   def purge_association(association_name)
-    association = @account.public_send(association_name)
+    # Alias purge was already callback-free, unlike dependent Account destroy.
+    return AccountAliases.purge(@account.id) if association_name == 'aliases'
 
-    if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)
-      association.in_batches.delete_all
+    # featured_tags is a value record with a repository, not an association.
+    return FeaturedTags.destroy_for_account(@account) if association_name == 'featured_tags'
+    return TagFollows.destroy_for_account(@account) if association_name == 'tag_follows'
+
+    # The ScheduledStatus model and its association are retired, but the purge
+    # step keeps its position in ASSOCIATIONS_ON_PURGE. The replacement is the
+    # same account-scoped batched delete the association issued.
+    return NativeScheduledStatus.delete_all_for_account(@account.id) if association_name == 'scheduled_statuses'
+
+    # Keep both retired model branches in their stock association slots.
+    if association_name == 'conversation_mutes'
+      NativeConversationMute.purge(@account.id)
+    elsif MUTE_ASSOCIATIONS.include?(association_name)
+      purge_mute_association(association_name)
     else
-      association.in_batches.destroy_all
+      association = @account.public_send(association_name)
+      if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)
+        association.in_batches.delete_all
+      else
+        association.in_batches.destroy_all
+      end
+    end
+  end
+
+  def purge_mute_association(association_name)
+    if association_name == 'mute_relationships'
+      NativeMute.purge_owner(@account.id)
+    else
+      NativeMute.purge_target(@account.id)
     end
   end
 

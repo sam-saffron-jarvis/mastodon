@@ -44,7 +44,13 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def try_undo_follow
-    follow = @account.follow_requests.find_by(uri: object_uri) || @account.active_relationships.find_by(uri: object_uri)
+    request = FollowRequests.find_by_uri(object_uri, account_id: @account.id)
+    if request
+      FollowRequests.destroy!(request)
+      return true
+    end
+
+    follow = @account.active_relationships.find_by(uri: object_uri)
 
     if follow.present?
       follow.destroy
@@ -94,7 +100,8 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
     if @account.following?(target_account)
       @account.unfollow!(target_account)
     elsif @account.requested?(target_account)
-      FollowRequest.find_by(account: @account, target_account: target_account)&.destroy
+      request = FollowRequests.find_pair(@account.id, target_account.id)
+      FollowRequests.destroy!(request) if request
     else
       delete_later!(object_uri)
     end
@@ -106,8 +113,8 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
     return if status.nil? || !status.account.local?
 
     if @account.favourited?(status)
-      favourite = status.favourites.where(account: @account).first
-      favourite&.destroy
+      favourite = FavouriteRepository.find(account_id: @account.id, status_id: status.id)
+      FavouriteRepository.destroy(favourite, account: @account, status: status, bang: false) if favourite
     else
       delete_later!(object_uri)
     end

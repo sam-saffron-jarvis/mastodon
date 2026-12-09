@@ -11,6 +11,7 @@ gem 'thor', '~> 1.2'
 gem 'dotenv'
 gem 'haml-rails', '~>3.0'
 gem 'pg', '~> 1.5'
+gem 'qsql', git: 'https://github.com/SamSaffron/qsql', ref: '83ce5bea2912602a0b4b7cc4f237a47c92e96517', require: 'qsql/rails'
 gem 'pghero'
 
 gem 'aws-sdk-core', require: false
@@ -72,7 +73,8 @@ gem 'parslet'
 gem 'premailer-rails'
 gem 'public_suffix', '~> 7.0'
 gem 'pundit', '~> 2.3'
-gem 'rack-attack', '~> 6.6'
+# Kept unloaded while the stock-comparison deck still references Rack::Attack.
+gem 'rack-attack', '~> 6.6', require: false
 gem 'rack-cors', require: 'rack/cors'
 gem 'rack-proxy', require: 'rack/proxy'
 gem 'rails-i18n', '~> 8.0'

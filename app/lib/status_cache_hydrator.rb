@@ -53,11 +53,36 @@ class StatusCacheHydrator
   end
 
   def fill_status_payload(payload, status, account, nested: false, fresh: true)
+    # Build the same exists fragment the retired model produced, including the
+    # bind parameters, so the combined fan-out statement keeps one cached plan
+    # per shape instead of one per viewer/conversation pair.
+    conversation_mutes = Arel::Table.new(:conversation_mutes)
+    mute_account_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('account_id', account.id, ActiveRecord::Type::BigInteger.new)
+    )
+    mute_conversation_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('conversation_id', status.conversation_id, ActiveRecord::Type::BigInteger.new)
+    )
+
+    bookmarks = BookmarkRepository::TABLE
+    favourites = FavouriteRepository::TABLE
+    favourite_account_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('account_id', account.id, ActiveRecord::Type::BigInteger.new)
+    )
+    favourite_status_id = Arel::Nodes::BindParam.new(
+      ActiveRecord::Relation::QueryAttribute.new('status_id', status.id, ActiveRecord::Type::BigInteger.new)
+    )
     queries = [
-      Favourite.where(account_id: account.id, status_id: status.id).arel.exists.as('favourited'),
+      favourites.project(1).where(
+        favourites[:account_id].eq(favourite_account_id).and(favourites[:status_id].eq(favourite_status_id))
+      ).exists.as('favourited'),
       Status.where(account_id: account.id, reblog_of_id: status.id).arel.exists.as('reblogged'),
-      ConversationMute.where(account_id: account.id, conversation_id: status.conversation_id).arel.exists.as('muted'),
-      Bookmark.where(account_id: account.id, status_id: status.id).arel.exists.as('bookmarked'),
+      conversation_mutes.project(conversation_mutes[Arel.star]).where(
+        conversation_mutes[:account_id].eq(mute_account_id).and(
+          conversation_mutes[:conversation_id].eq(mute_conversation_id)
+        )
+      ).exists.as('muted'),
+      bookmarks.project(1).where(bookmarks[:account_id].eq(account.id).and(bookmarks[:status_id].eq(status.id))).exists.as('bookmarked'),
     ]
 
     if status.account_id == account.id
@@ -86,7 +111,7 @@ class StatusCacheHydrator
         payload[:poll][:voted] = true
         payload[:poll][:own_votes] = []
       else
-        own_votes = PollVote.where(poll_id: status.poll_id, account_id: account.id).pluck(:choice)
+        own_votes = PollVoteRepository.choices(status.poll_id, account.id)
         payload[:poll][:voted] = !own_votes.empty?
         payload[:poll][:own_votes] = own_votes
       end
@@ -145,8 +170,8 @@ class StatusCacheHydrator
   end
 
   def mapped_applied_custom_filter(account, status)
-    CustomFilter
-      .apply_cached_filters(CustomFilter.cached_filters_for(account.id), status)
+    FilterCache
+      .apply(FilterCache.for_account(account.id), status)
       .map { |filter| serialized_filter(filter) }
   end
 

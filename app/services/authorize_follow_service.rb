@@ -5,10 +5,10 @@ class AuthorizeFollowService < BaseService
 
   def call(source_account, target_account, **options)
     if options[:skip_follow_request]
-      follow_request = FollowRequest.new(account: source_account, target_account: target_account, uri: options[:follow_request_uri])
+      follow_request = FollowRequests.build(account: source_account, target_account: target_account, uri: options[:follow_request_uri])
     else
-      follow_request = FollowRequest.find_by!(account: source_account, target_account: target_account)
-      follow_request.authorize!
+      follow_request = FollowRequests.find_pair!(source_account, target_account)
+      FollowRequests.authorize!(follow_request)
     end
 
     create_notification(follow_request) if !source_account.local? && source_account.activitypub?

@@ -819,14 +819,14 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         before do
-          sender.featured_tags.create!(name: 'test')
+          FeaturedTags.create!(sender, 'test')
         end
 
         it 'creates status and updates featured tag' do
           expect { subject.perform }
             .to change(sender.statuses, :count).by(1)
-            .and change { sender.featured_tags.first.reload.statuses_count }.by(1)
-            .and change { sender.featured_tags.first.reload.last_status_at }.from(nil).to(be_present)
+            .and change { FeaturedTags.for_account(sender).first.statuses_count }.by(1)
+            .and change { FeaturedTags.for_account(sender).first.last_status_at }.from(nil).to(be_present)
 
           status = sender.statuses.first
 
@@ -1244,11 +1244,10 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'adds a vote to the poll with correct uri' do
-          expect { subject.perform }.to change(poll.votes, :count).by(1)
+          expect { subject.perform }.to change { poll.own_votes(sender) }.from([]).to([0])
 
-          vote = poll.votes.first
-          expect(vote).to_not be_nil
-          expect(vote.uri).to eq object_json[:id]
+          uri = Poll.connection.select_value(Poll.sanitize_sql_array(['SELECT uri FROM poll_votes WHERE poll_id = ?', poll.id]))
+          expect(uri).to eq object_json[:id]
           expect(poll.reload.cached_tallies).to eq [1, 0]
         end
       end
@@ -1269,9 +1268,7 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'does not add a vote to the poll' do
-          expect { subject.perform }.to_not change(poll.votes, :count)
-
-          expect(poll.votes.first).to be_nil
+          expect { subject.perform }.to_not(change { poll.own_votes(sender) })
         end
       end
 

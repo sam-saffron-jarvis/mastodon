@@ -77,7 +77,7 @@ RSpec.describe StatusRelationshipsPresenter do
       let(:options) { {} }
 
       before do
-        Account.find(current_account_id).custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+        FilterRepository.new(Account.find(current_account_id)).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
       end
 
       it 'sets @filters_map to filter top-level status' do
@@ -114,9 +114,9 @@ RSpec.describe StatusRelationshipsPresenter do
       let(:options) { {} }
 
       before do
-        filter = Account.find(current_account_id).custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide)
-        filter.statuses.create!(status_id: statuses[0].id)
-        filter.statuses.create!(status_id: statuses[1].reblog_of_id)
+        filter = FilterRepository.new(Account.find(current_account_id)).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide))
+        FilterRepository.new(Account.find(current_account_id)).create_status_rule!(filter.id, status_id: statuses[0].id)
+        FilterRepository.new(Account.find(current_account_id)).create_status_rule!(filter.id, status_id: statuses[1].reblog_of_id)
       end
 
       it 'sets @filters_map to filter top-level status' do
@@ -146,6 +146,48 @@ RSpec.describe StatusRelationshipsPresenter do
             )
           )
       end
+    end
+  end
+
+  describe 'batched timeline flags' do
+    let(:viewer) { Fabricate(:account) }
+    let(:own_status) { Fabricate(:status, account: viewer) }
+    let(:other_status) { Fabricate(:status) }
+    let(:statuses) { [own_status, other_status] }
+
+    it 'keeps the same reblog, favourite, bookmark, mute, and pin maps', :aggregate_failures do
+      boost = Fabricate(:status, account: viewer, reblog: other_status)
+      boost.discard!
+      Fabricate(:favourite, account: viewer, status: other_status)
+      Fabricate(:bookmark, account: viewer, status: other_status)
+      viewer.mute_conversation!(other_status.conversation)
+      Fabricate(:status_pin, account: viewer, status: own_status)
+      expected = {
+        reblogs_map: { other_status.id => true },
+        favourites_map: { other_status.id => true },
+        bookmarks_map: { other_status.id => true },
+        mutes_map: { other_status.conversation_id => true },
+        pins_map: { own_status.id => true },
+      }
+
+      expect(described_class.new(statuses, viewer.id)).to have_attributes(expected)
+      expect(described_class.new(statuses, viewer.id, batch_flags: true)).to have_attributes(expected)
+    end
+
+    it 'loads quote author blocks and follows once without broadening the author set', :aggregate_failures do
+      author = other_status.account
+      outsider = Fabricate(:account)
+      Fabricate(:follow, account: viewer, target_account: author)
+      Fabricate(:follow, account: viewer, target_account: outsider)
+      Fabricate(:block, account: author, target_account: viewer)
+      presenter = described_class.new(statuses, viewer.id, batch_flags: true)
+
+      events = capture_notifications('sql.qsql') { 2.times { presenter.preload_quote_author_relations!(viewer) } }
+
+      expect(events.map { |event| event.payload[:label] }).to eq(['NativeTimelineRelationshipQueries::QuoteAuthorFlags'])
+      expect(viewer.following?(author)).to be true
+      expect(viewer.blocked_by?(author)).to be true
+      expect(viewer.following?(outsider)).to be false
     end
   end
 end

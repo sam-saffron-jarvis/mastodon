@@ -2,6 +2,7 @@
 
 class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseController
   include Authorization
+  include Api::NativeWriteExperiment
 
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }, only: :index
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, except: :index
@@ -16,13 +17,17 @@ class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseControl
   end
 
   def create
-    AccountPin.find_or_create_by!(account: current_account, target_account: @account)
+    endorsed = native_write(:account_endorse) { NativeGraphWrite.new(current_account).endorse(@account) }
+    AccountPin.find_or_create_by!(account: current_account, target_account: @account) unless endorsed
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 
   def destroy
-    pin = AccountPin.find_by(account: current_account, target_account: @account)
-    pin&.destroy!
+    unendorsed = native_write(:account_unendorse) { NativeGraphWrite.new(current_account).unendorse(@account) }
+    unless unendorsed
+      pin = AccountPin.find_by(account: current_account, target_account: @account)
+      pin&.destroy!
+    end
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 

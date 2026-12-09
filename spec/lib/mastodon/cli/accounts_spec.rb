@@ -1350,8 +1350,8 @@ RSpec.describe Mastodon::CLI::Accounts do
       Fabricate :block, target_account: account_targeted_block
       Fabricate :mute, target_account: account_targeted_mute
       Fabricate :report, target_account: account_targeted_report
-      Fabricate :follow_request, account: account_with_follow_request
-      Fabricate :follow_request, target_account: account_targeted_follow_request
+      fabricate_follow_request account: account_with_follow_request
+      fabricate_follow_request target_account: account_targeted_follow_request
       stub_parallelize_with_progress!
     end
 
@@ -1467,7 +1467,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         before do
           allow(resolve_account_service).to receive(:call).with(source_account.acct, any_args).and_return(source_account)
           allow(resolve_account_service).to receive(:call).with(target_account.acct, any_args).and_return(target_account)
-          target_account.aliases.create!(acct: source_account.acct)
+          AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
           source_account.migrations.create!(acct: target_account.acct)
           source_account.update!(moved_to_account: target_account)
         end
@@ -1514,7 +1514,7 @@ RSpec.describe Mastodon::CLI::Accounts do
 
       context 'when the specified target account exists' do
         before do
-          target_account.aliases.create!(acct: source_account.acct)
+          AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
         end
 
         it 'creates a migration for the specified account with the target account' do
@@ -1552,7 +1552,7 @@ RSpec.describe Mastodon::CLI::Accounts do
 
         before do
           source_account.update(moved_to_account: Fabricate(:account))
-          target_account.aliases.create!(acct: source_account.acct)
+          AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
         end
 
         it_behaves_like 'a successful migration'

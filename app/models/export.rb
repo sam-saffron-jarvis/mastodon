@@ -9,8 +9,8 @@ class Export
 
   def to_bookmarks_csv
     CSV.generate do |csv|
-      account.bookmarks.includes(:status).reorder(id: :desc).each do |bookmark|
-        csv << [ActivityPub::TagManager.instance.uri_for(bookmark.status)] if bookmark.status.present?
+      BookmarkRepository.each_export_status(account.id) do |status|
+        csv << [ActivityPub::TagManager.instance.uri_for(status)]
       end
     end
   end
@@ -21,8 +21,8 @@ class Export
 
   def to_muted_accounts_csv
     CSV.generate(headers: ['Account address', 'Hide notifications'], write_headers: true) do |csv|
-      account.mute_relationships.includes(:target_account).reorder(id: :desc).each do |mute|
-        csv << [acct(mute.target_account), mute.hide_notifications]
+      NativeMute.exported_targets(account.id).each do |target_account, hide_notifications|
+        csv << [acct(target_account), hide_notifications]
       end
     end
   end
@@ -37,9 +37,9 @@ class Export
 
   def to_lists_csv
     CSV.generate do |csv|
-      account.owned_lists.select(:title, :id).each do |list|
-        list.accounts.select(:username, :domain).each do |account|
-          csv << [list.title, acct(account)]
+      Lists::List.owned(account.id).each do |list|
+        Account.where(id: list.member_account_ids).select(:username, :domain).each do |member|
+          csv << [list.title, acct(member)]
         end
       end
     end
@@ -55,7 +55,10 @@ class Export
 
   def to_custom_filters_json
     data_collection = { custom_filters: [] }
-    account.custom_filters.includes(:keywords, :statuses).order(:phrase).each do |filter|
+    repository = FilterRepository.new(account)
+    filters = repository.categories(ordered: true)
+    repository.attach_statuses(filters.flat_map(&:statuses))
+    filters.each do |filter|
       keywords_attributes = filter.keywords.map { |k| { keyword: k.keyword, whole_word: k.whole_word } }
 
       data_collection[:custom_filters] << {

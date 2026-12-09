@@ -72,7 +72,7 @@ class Admin::ModerationSuggestionsController < Admin::BaseController
     # TODO: handle other target types
 
     if Rails.configuration.x.mastodon.limited_federation_mode
-      @current_state_by_target = DomainAllow.where(domain: @moderation_suggestion_targets.filter_map { |type, key| key if type == 'domain' }).pluck(:domain).to_h { |domain| [['domain', domain], 'accept'] }
+      @current_state_by_target = NativeDomainAllow.domains_matching(@moderation_suggestion_targets.filter_map { |type, key| key if type == 'domain' }).to_h { |domain| [['domain', domain], 'accept'] }
       @current_state_by_target.default = 'reject'
     else
       @current_state_by_target = DomainBlock.where(domain: @moderation_suggestion_targets.filter_map { |type, key| key if type == 'domain' }).to_h do |domain_block|

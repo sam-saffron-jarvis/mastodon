@@ -141,15 +141,17 @@ class BulkImportService < BaseService
     rows_by_uri = @import.rows.index_by { |row| row.data['uri'] }
 
     if @import.overwrite?
-      @account.bookmarks.includes(:status).find_each do |bookmark|
-        row = rows_by_uri.delete(ActivityPub::TagManager.instance.uri_for(bookmark.status))
+      BookmarkRepository.each_account_batch(@account.id, with_statuses: true) do |bookmarks|
+        bookmarks.each do |bookmark|
+          row = rows_by_uri.delete(ActivityPub::TagManager.instance.uri_for(bookmark.status))
 
-        if row.nil?
-          bookmark.destroy!
-        else
-          row.destroy
-          @import.processed_items += 1
-          @import.imported_items += 1
+          if row.nil?
+            BookmarkRepository.destroy(bookmark, account: @account)
+          else
+            row.destroy
+            @import.processed_items += 1
+            @import.imported_items += 1
+          end
         end
       end
 
@@ -167,17 +169,19 @@ class BulkImportService < BaseService
     included_lists = rows.map { |row| row.data['list_name'] }.uniq
 
     if @import.overwrite?
-      @account.owned_lists.where.not(title: included_lists).destroy_all
+      Lists::List.owned_ids_except_titles(@account.id, included_lists).each do |list_id|
+        Lists::List.destroy_owned!(@account.id, list_id)
+      end
 
       # As list membership changes do not retroactively change timeline
       # contents, simplify things by just clearing everything
-      @account.owned_lists.find_each do |list|
-        list.list_accounts.destroy_all
+      ListQueries.db do |db|
+        ListQueries::DeleteMembershipsForOwnedLists.call(db, account_id: @account.id)
       end
     end
 
     included_lists.each do |title|
-      @account.owned_lists.find_or_create_by!(title: title)
+      Lists::List.find_or_create_by_title!(@account, title)
     end
 
     Import::RowWorker.push_bulk(rows) do |row|
@@ -188,7 +192,7 @@ class BulkImportService < BaseService
   def import_custom_filters!
     rows = @import.rows.to_a
 
-    @account.custom_filters.destroy_all if @import.overwrite?
+    FilterRepository.new(@account).destroy_all! if @import.overwrite?
 
     Import::RowWorker.push_bulk(rows) do |row|
       [row.id]

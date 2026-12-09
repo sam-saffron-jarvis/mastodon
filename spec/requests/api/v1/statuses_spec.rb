@@ -62,7 +62,7 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
         before do
-          user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -73,7 +73,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -86,8 +86,8 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, text: 'hello world') }
 
         before do
-          filter = user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide)
-          filter.statuses.create!(status_id: status.id)
+          filter = FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide))
+          FilterRepository.new(user.account).create_status_rule!(filter.id, status_id: status.id)
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -98,7 +98,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -111,7 +111,7 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, reblog: Fabricate(:status, text: 'this toot is about that banned word')) }
 
         before do
-          user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -122,7 +122,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:reblog][:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -427,6 +427,26 @@ RSpec.describe '/api/v1/statuses' do
         end
       end
 
+      context 'when replying to a status' do
+        let(:parent) { Fabricate(:status, visibility: :public) }
+        let(:params) { { status: 'Reply', in_reply_to_id: parent.id } }
+
+        it 'loads the reply target through the typed visibility query', :aggregate_failures do
+          events = capture_notifications('sql.qsql') { subject }
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s)
+          expect(events.map { |event| event.payload[:label] }).to include('NativeStatusContextQueries::RootStatus')
+        end
+
+        it 'does not create a reply to a private status the viewer cannot see' do
+          parent.update!(visibility: :private)
+
+          expect { subject }.not_to change(Status, :count)
+          expect(response).to have_http_status(:not_found)
+        end
+      end
+
       context 'with missing thread' do
         let(:params) { { status: 'Hello world', in_reply_to_id: 0 } }
 
@@ -452,7 +472,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'creates a scheduled status' do
-          expect { subject }.to change { account.scheduled_statuses.count }.from(0).to(1)
+          expect { subject }.to change { scheduled_status_count(account) }.from(0).to(1)
         end
 
         context 'when the scheduling time is less than 5 minutes' do
@@ -464,7 +484,25 @@ RSpec.describe '/api/v1/statuses' do
             expect(response).to have_http_status(422)
             expect(response.content_type)
               .to start_with('application/json')
-            expect(account.scheduled_statuses).to be_empty
+            expect(scheduled_status_count(account)).to eq(0)
+          end
+        end
+
+        context 'when antispam silently drops the scheduled status' do
+          let(:params) do
+            { status: 'check https://banned.example now', scheduled_at: 2.hours.from_now,
+              in_reply_to_id: Fabricate(:status).id }
+          end
+
+          before { redis.sadd('antispam:spammy_texts', 'banned.example') }
+
+          it 'SS-WR-03 returns the unsaved scheduled shape without a row', :aggregate_failures do
+            subject
+
+            expect(response).to have_http_status(200)
+            expect(response.parsed_body)
+              .to include('id' => '', 'scheduled_at' => match_api_datetime_format, 'media_attachments' => [])
+            expect(scheduled_status_count(account)).to eq(0)
           end
         end
       end

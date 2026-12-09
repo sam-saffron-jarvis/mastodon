@@ -14,7 +14,7 @@ class InstanceFilter
   end
 
   def results
-    scope = Instance.includes(:domain_block, :domain_allow, :unavailable_domain).order(accounts_count: :desc)
+    scope = Instance.includes(:domain_block, :unavailable_domain).order(accounts_count: :desc)
 
     params.each do |key, value|
       scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
@@ -30,7 +30,7 @@ class InstanceFilter
     when 'limited'
       Instance.joins(:domain_block).reorder(domain_blocks: { id: :desc })
     when 'allowed'
-      Instance.joins(:domain_allow).reorder(domain_allows: { id: :desc })
+      Instance.joins('INNER JOIN domain_allows ON domain_allows.domain = instances.domain').reorder('domain_allows.id DESC')
     when 'by_domain'
       Instance.matches_domain(value)
     when 'availability'

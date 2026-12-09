@@ -157,21 +157,21 @@ RSpec.describe FeedManager do
         expect(subject.filter?(:home, status, alice)).to be false
       end
 
+      # The native store reads the row, so exclusive must be persisted instead
+      # of stubbing the retired List.where scope.
       it 'returns true for post from followee on exclusive list' do
-        list.exclusive = true
+        list.update!(exclusive: true)
         alice.follow!(bob)
         list.accounts << bob
-        allow(List).to receive(:where).and_return(list)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         expect(subject.filter?(:home, status, alice)).to be true
         expect(subject.filter(:home, status, alice)).to be :skip_home
       end
 
       it 'returns true for reblog from followee on exclusive list' do
-        list.exclusive = true
+        list.update!(exclusive: true)
         alice.follow!(jeff)
         list.accounts << jeff
-        allow(List).to receive(:where).and_return(list)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         reblog = Fabricate(:status, reblog: status, account: jeff)
         expect(subject.filter?(:home, reblog, alice)).to be true
@@ -718,7 +718,10 @@ RSpec.describe FeedManager do
     it 'correctly cleans the home timeline' do
       subject.clear_from_home(account, target_account)
 
-      expect(redis.zrange("feed:home:#{account.id}", 0, -1)).to eq [status_from_followed_account_first.id.to_s, status_from_followed_account_next.id.to_s]
+      # Snowflake IDs within the same millisecond need not be monotonic.
+      # Check the original feed order rather than fixture creation order.
+      survivor_ids = [status_from_followed_account_first.id.to_s, status_from_followed_account_next.id.to_s]
+      expect(redis.zrange("feed:home:#{account.id}", 0, -1)).to eq survivor_ids.sort_by(&:to_i)
     end
   end
 end

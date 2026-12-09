@@ -239,8 +239,8 @@ RSpec.describe Tag do
     let!(:games) { Fabricate(:tag, name: 'games') }
 
     before do
-      Fabricate :featured_tag, account: account, name: 'games'
-      Fabricate :featured_tag, name: 'fun'
+      create_featured_tag(account: account, name: 'games')
+      create_featured_tag(name: 'fun')
     end
 
     it 'returns tags not featured by the account' do

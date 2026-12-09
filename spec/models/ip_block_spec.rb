@@ -43,6 +43,30 @@ RSpec.describe IpBlock do
   end
 
   describe '.blocked?' do
+    it 'matches IPv4 and IPv6 subnets without including signup-only blocks', :aggregate_failures do
+      Fabricate(:ip_block, ip: '192.0.2.0/24', severity: :no_access)
+      Fabricate(:ip_block, ip: '2001:db8::/32', severity: :no_access, expires_at: 1.day.ago)
+      Fabricate(:ip_block, ip: '198.51.100.0/24', severity: :sign_up_block)
+
+      expect(described_class.blocked?('192.0.2.231')).to be true
+      expect(described_class.blocked?('2001:db8::123')).to be true
+      expect(described_class.blocked?('198.51.100.231')).to be false
+      expect(described_class.blocked?('2001:db9::123')).to be false
+    end
+
+    it 'only reads networks on a cache miss and reflects committed changes', :aggregate_failures do
+      block = Fabricate(:ip_block, ip: '192.0.2.0/24', severity: :no_access)
+
+      cold = capture_notifications('sql.qsql.ip_blocklist') { expect(described_class.blocked?('192.0.2.31')).to be true }
+      warm = capture_notifications('sql.qsql.ip_blocklist') { expect(described_class.blocked?('192.0.2.31')).to be true }
+      block.update!(severity: :sign_up_block)
+      changed = capture_notifications('sql.qsql.ip_blocklist') { expect(described_class.blocked?('192.0.2.31')).to be false }
+
+      expect(cold.map { |event| event.payload[:label] }).to eq(['IpBlockQueries::Networks'])
+      expect(warm).to be_empty
+      expect(changed.map { |event| event.payload[:label] }).to eq(['IpBlockQueries::Networks'])
+    end
+
     context 'when the IP is blocked' do
       it 'returns true' do
         described_class.create!(ip: '127.0.0.1', severity: :no_access)

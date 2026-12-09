@@ -4,7 +4,7 @@ class AnnualReport::TopStatuses < AnnualReport::Source
   def generate
     {
       top_statuses: {
-        by_reblogs: status_identifier(most_reblogged_status),
+        by_reblogs: most_reblogged_status_id&.to_s,
         by_favourites: nil,
         by_replies: nil,
       },
@@ -17,14 +17,10 @@ class AnnualReport::TopStatuses < AnnualReport::Source
 
   private
 
-  def status_identifier(status)
-    status.id.to_s if status.present?
-  end
-
-  def most_reblogged_status
+  def most_reblogged_status_id
     base_scope
       .order(reblogs_count: :desc)
-      .first
+      .pick(:id)
   end
 
   def base_scope

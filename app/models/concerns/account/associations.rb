@@ -4,6 +4,14 @@ module Account::Associations
   extend ActiveSupport::Concern
 
   included do
+    # Keep retired dependent callbacks in their original slots.
+    destroy_aliases = -> { before_destroy { AccountAliases.destroy_for_account(self) } }
+    destroy_bookmarks = -> { before_destroy { BookmarkRepository.destroy_for_account(self) } }
+    destroy_favourites = -> { before_destroy { FavouriteRepository.destroy_for_account(self) } }
+    # The InstanceModerationNote model is retired; keep its dependent destroy in
+    # the same callback slot the association occupied.
+    destroy_instance_moderation_notes = -> { before_destroy { InstanceModerationNote.delete_for_account(id) } }
+
     # Core associations
     with_options dependent: :destroy do
       # Association where account owns record
@@ -13,29 +21,24 @@ module Account::Associations
         has_many :account_pins
         has_many :account_warnings
         has_many :action_logs, class_name: 'Admin::ActionLog'
-        has_many :aliases, class_name: 'AccountAlias'
-        has_many :bookmarks
+        destroy_aliases.call
+        destroy_bookmarks.call
         has_many :collections
         has_many :collection_items
         has_many :curated_collection_items, through: :collections, class_name: 'CollectionItem', source: :collection_items
         has_many :featured_in_collections, through: :collection_items, class_name: 'Collection', source: :collection
         has_many :conversations, class_name: 'AccountConversation'
-        has_many :custom_filters
-        has_many :favourites
-        has_many :featured_tags, -> { includes(:tag) }
-        has_many :list_accounts
-        has_many :instance_moderation_notes
+        destroy_favourites.call
+        destroy_instance_moderation_notes.call
         has_many :media_attachments
         has_many :mentions
         has_many :migrations, class_name: 'AccountMigration'
         has_many :notification_permissions
         has_many :notification_requests
         has_many :notifications
-        has_many :owned_lists, class_name: 'List'
         has_many :polls
         has_many :report_notes
         has_many :reports
-        has_many :scheduled_statuses
         has_many :status_pins
         has_many :statuses
         has_many :keypairs
@@ -64,9 +67,6 @@ module Account::Associations
     # Account records endorsed (pinned) by the account
     has_many :endorsed_accounts, through: :account_pins, class_name: 'Account', source: :target_account
 
-    # List records the account has been added to (not owned by the account)
-    has_many :lists, through: :list_accounts
-
     # Account record where account has been migrated
     belongs_to :moved_to_account, class_name: 'Account', optional: true
 
@@ -81,5 +81,13 @@ module Account::Associations
 
     # Bloom filter for reach (servers knowing about that actor)
     has_one :reach_filter, class_name: 'AccountReachFilter', inverse_of: :account, dependent: :destroy
+  end
+
+  # Hashtags pinned to the profile, from the FeaturedTags repository. The
+  # association used to `includes(:tag)` and be destroyed with the account;
+  # featured_tags has ON DELETE CASCADE instead, and the repository always
+  # carries the tag.
+  def featured_tags
+    FeaturedTags.for_account(self)
   end
 end

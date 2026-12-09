@@ -71,6 +71,19 @@ RSpec.describe ActivityPub::FetchFeaturedCollectionService do
   end
 
   describe '#call' do
+    it 'removes stale featured hashtags whose stored names have mixed case' do
+      create_featured_tag(account: actor, name: 'MixedCase')
+      collection = {
+        '@context' => 'https://www.w3.org/ns/activitystreams',
+        'type' => 'Collection',
+        'items' => [{ 'type' => 'Hashtag', 'name' => '#Other' }],
+      }
+
+      described_class.new.call(actor, note: false, hashtag: true, collection:)
+
+      expect(actor.featured_tags.map(&:name)).to eq(['other'])
+    end
+
     subject { described_class.new.call(actor, note: true, hashtag: false) }
 
     shared_examples 'sets pinned posts' do

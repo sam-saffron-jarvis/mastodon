@@ -17,12 +17,27 @@ class Instance < ApplicationRecord
 
   with_options foreign_key: :domain, primary_key: :domain, inverse_of: false do
     belongs_to :domain_block
-    belongs_to :domain_allow
     belongs_to :unavailable_domain
 
     has_many :accounts, dependent: nil
-    has_many :moderation_notes, class_name: 'InstanceModerationNote', dependent: :destroy
+    # InstanceModerationNote is retired. The materialised view is read-only, so
+    # its retired `dependent: :destroy` could never run; this reader keeps the
+    # association's call sites (ordered read and blank form) intact.
   end
+
+  def moderation_notes
+    InstanceModerationNote.for_domain(domain)
+  end
+
+  # The materialised view has no domain_allows association any more; the
+  # admin instance pages read the allow row through this cached reader.
+  def domain_allow
+    return @domain_allow if defined?(@domain_allow)
+
+    @domain_allow = NativeDomainAllow.find_by(domain: domain)
+  end
+
+  attr_writer :domain_allow
 
   scope :searchable, -> { where.not(domain: DomainBlock.select(:domain)) }
   scope :matches_domain, ->(value) { where(arel_table[:domain].matches("%#{value}%")) }

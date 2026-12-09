@@ -6,17 +6,17 @@ module Account::Merging
 
   ACCOUNT_MERGING_CLASSES = {
     account_id: [
-      Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, Favourite,
-      Follow, FollowRequest, Block, Mute,
-      AccountModerationNote, AccountPin, AccountStat, ListAccount,
-      PollVote, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
-      Appeal, TagFollow, Quote, Collection, CollectionItem
+      Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, FavouriteRepository,
+      Follow, :follow_requests, Block, NativeMute,
+      AccountModerationNote, AccountPin, AccountStat, :list_accounts,
+      :poll_votes, Mention, AccountDeletionRequest, AccountNote, FollowRecommendationSuppression,
+      Appeal, :tag_follows, Quote, Collection, CollectionItem
     ],
     from_account_id: [
       Notification, NotificationPermission, NotificationRequest
     ],
     target_account_id: [
-      Follow, FollowRequest, Block, Mute, AccountModerationNote, AccountPin, AccountNote,
+      Follow, :follow_requests, Block, NativeMute, AccountModerationNote, AccountPin, AccountNote,
       AccountWarning
     ],
     reference_account_id: [CanonicalEmailBlock],
@@ -24,6 +24,20 @@ module Account::Merging
     remote_account_id: [SeveredRelationship],
     quoted_account_id: [Quote],
   }.freeze
+
+  def merge_list_accounts!(other_account)
+    rows = ListQueries.db do |db|
+      ListQueries::MembershipRowsForAccount.call(db, account_id: other_account.id)
+    end
+
+    rows.each do |row|
+      ListQueries.db do |db|
+        ListQueries::ReassignMembershipAccount.call(db, id: row.id, account_id: id)
+      end
+    rescue ActiveRecord::RecordNotUnique
+      next
+    end
+  end
 
   def merge_with!(other_account)
     # Since it's the same remote resource, the remote resource likely
@@ -35,10 +49,24 @@ module Account::Merging
 
     ACCOUNT_MERGING_CLASSES.each do |attribute, classes|
       classes.each do |klass|
-        klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
-          record.update_attribute(attribute, id)
-        rescue ActiveRecord::RecordNotUnique
-          next
+        if klass == :follow_requests
+          FollowRequests.reassign!(other_account.id, id, attribute == :account_id ? :outgoing : :incoming)
+        elsif klass == :list_accounts
+          merge_list_accounts!(other_account)
+        elsif klass == FavouriteRepository
+          FavouriteRepository.reattribute(other_account.id, id)
+        elsif klass == NativeMute
+          NativeMute.reattribute(attribute, other_account.id, id)
+        elsif klass == :poll_votes
+          PollVoteRepository.reassign_account(other_account.id, id)
+        elsif klass == :tag_follows
+          TagFollows.merge_to!(from: other_account, into: self)
+        else
+          klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
+            record.update_attribute(attribute, id)
+          rescue ActiveRecord::RecordNotUnique
+            next
+          end
         end
       end
     end

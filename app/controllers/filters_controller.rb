@@ -4,46 +4,48 @@ class FiltersController < ApplicationController
   layout 'admin'
 
   before_action :authenticate_user!
-  before_action :set_filter, only: [:edit, :update, :destroy]
+  before_action :set_filter, only: :edit
 
   def index
-    @filters = current_account.custom_filters.includes(:keywords, :statuses).order(:phrase)
+    @filters = filter_repository.categories(ordered: true)
   end
 
   def new
-    @filter = current_account.custom_filters.build(action: :warn)
-    @filter.keywords.build
+    @filter = ::Filters::Category.new
+    @filter.keywords << @filter.build_keyword
   end
 
   def edit; end
 
   def create
-    @filter = current_account.custom_filters.build(resource_params)
-
-    if @filter.save
-      redirect_to filters_path
-    else
-      render :new
-    end
+    @filter = filter_repository.create!(::Filters::Category.new(resource_params))
+    redirect_to filters_path
+  rescue ActiveRecord::RecordInvalid => e
+    @filter = e.record
+    render :new
   end
 
   def update
-    if @filter.update(resource_params)
-      redirect_to filters_path
-    else
-      render :edit
-    end
+    @filter = filter_repository.update!(params[:id], resource_params)
+    redirect_to filters_path
+  rescue ActiveRecord::RecordInvalid => e
+    @filter = e.record
+    render :edit
   end
 
   def destroy
-    @filter.destroy
+    filter_repository.destroy!(params[:id])
     redirect_to filters_path
   end
 
   private
 
   def set_filter
-    @filter = current_account.custom_filters.find(params[:id])
+    @filter = filter_repository.find(params[:id])
+  end
+
+  def filter_repository
+    @filter_repository ||= FilterRepository.new(current_account)
   end
 
   def resource_params

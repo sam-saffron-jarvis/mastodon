@@ -4,6 +4,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
   include Authorization
   include AccountableConcern
   include Admin::PermissionsConcern
+  include Api::NativeCursorRead
 
   LIMIT = 100
 
@@ -102,7 +103,28 @@ class Api::V1::Admin::AccountsController < Api::BaseController
   end
 
   def set_account
-    @account = Account.find(params[:id])
+    @account = native_admin_account || Account.find(params[:id])
+  end
+
+  def native_admin_account
+    return unless request.headers['X-Qsql-Native'] == '1' && action_name == 'show'
+
+    ActiveSupport::Notifications.instrument('native.web_client_read', endpoint: :admin_accounts_show) do |event|
+      reason = native_cursor_fallback(%w(id))
+      reason ||= :unsupported_params unless native_cursor_id?(params[:id])
+      if reason
+        event[:path] = :fallback
+        event[:reason] = reason
+        next
+      end
+
+      row = Qsql.with { |db| NativeAdminAccountQueries::Show.call(db, id: params[:id].to_i) }
+      event[:path] = :native
+      event[:reason] = :supported
+      raise ActiveRecord::RecordNotFound unless row
+
+      NativeAdminAccount.hydrate(row)
+    end
   end
 
   def filtered_accounts

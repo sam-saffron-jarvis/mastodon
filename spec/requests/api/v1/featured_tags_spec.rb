@@ -33,7 +33,7 @@ RSpec.describe 'FeaturedTags' do
     end
 
     context 'when the requesting user has no featured tag' do
-      before { Fabricate(:featured_tag) }
+      before { create_featured_tag }
 
       it 'returns an empty body' do
         get '/api/v1/featured_tags', headers: headers
@@ -43,7 +43,7 @@ RSpec.describe 'FeaturedTags' do
     end
 
     context 'when the requesting user has featured tags' do
-      let!(:user_featured_tags) { Fabricate.times(1, :featured_tag, account: user.account) }
+      let!(:user_featured_tags) { [create_featured_tag(account: user.account, name: 'first')] }
 
       it 'returns only the featured tags belonging to the requesting user' do
         get '/api/v1/featured_tags', headers: headers
@@ -64,7 +64,7 @@ RSpec.describe 'FeaturedTags' do
 
       it 'creates a new tag and returns http success and includes correct tag name' do
         expect { subject }
-          .to change { FeaturedTag.find_by(name: params[:name], account: user.account) }.from(nil).to(be_present)
+          .to change { FeaturedTags.find_by_name(user.account, params[:name]) }.from(nil).to(be_present)
         expect(response)
           .to have_http_status(200)
         expect(response.media_type)
@@ -116,9 +116,30 @@ RSpec.describe 'FeaturedTags' do
       end
     end
 
+    context 'when malformed input also maps to an already featured tag' do
+      it 'preserves all stock validation messages in order' do
+        create_featured_tag(account: user.account, name: 'existing')
+
+        post '/api/v1/featured_tags', headers: headers, params: { name: ['existing'] }, as: :json
+
+        expect(response).to have_http_status(422)
+        expect(response.parsed_body).to eq('error' => 'Validation failed: Name is invalid, Tag has already been taken')
+      end
+    end
+
+    it 'reuses the existing record for a normalized spelling without distributing again' do
+      tag = create_featured_tag(account: user.account, name: 'existing')
+
+      post '/api/v1/featured_tags', headers: headers, params: { name: ' #existing ' }, as: :json
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body.fetch('id')).to eq(tag.id.to_s)
+      expect(ActivityPub::AccountRawDistributionWorker).to_not have_enqueued_sidekiq_job
+    end
+
     context 'when tag name is already taken' do
       before do
-        FeaturedTag.create(name: params[:name], account: user.account)
+        create_featured_tag(account: user.account, name: params[:name])
       end
 
       it 'returns http success' do
@@ -132,7 +153,7 @@ RSpec.describe 'FeaturedTags' do
   end
 
   describe 'DELETE /api/v1/featured_tags' do
-    let!(:featured_tag) { FeaturedTag.create(name: 'tag', account: user.account) }
+    let!(:featured_tag) { create_featured_tag(account: user.account, name: 'tag') }
     let(:id) { featured_tag.id }
 
     it 'returns http success with an empty body and deletes the featured tag', :inline_jobs do
@@ -143,8 +164,7 @@ RSpec.describe 'FeaturedTags' do
         .to start_with('application/json')
       expect(response.parsed_body).to be_empty
 
-      featured_tag = FeaturedTag.find_by(id: id)
-      expect(featured_tag).to be_nil
+      expect(FeaturedTags.find(id)).to be_nil
     end
 
     context 'with wrong scope' do
@@ -175,8 +195,14 @@ RSpec.describe 'FeaturedTags' do
       end
     end
 
+    it 'returns not found for an ID beyond the database bigint range' do
+      delete '/api/v1/featured_tags/9223372036854775808', headers: headers
+
+      expect(response).to have_http_status(404)
+    end
+
     context 'when deleting a featured tag of another user' do
-      let!(:other_user_featured_tag) { Fabricate(:featured_tag) }
+      let!(:other_user_featured_tag) { create_featured_tag }
       let(:id) { other_user_featured_tag.id }
 
       it 'returns http not found' do

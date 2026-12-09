@@ -5,7 +5,7 @@ class Filters::StatusesController < ApplicationController
 
   before_action :authenticate_user!
   before_action :set_filter
-  before_action :set_status_filters
+  before_action :set_status_filters, only: :index
 
   PER_PAGE = 20
 
@@ -25,11 +25,15 @@ class Filters::StatusesController < ApplicationController
   private
 
   def set_filter
-    @filter = current_account.custom_filters.find(params[:filter_id])
+    @filter = filter_repository.find(params[:filter_id], rules: false)
   end
 
   def set_status_filters
-    @status_filters = @filter.statuses.preload(:status).page(params[:page]).per(PER_PAGE)
+    @status_filters = filter_repository.status_page(@filter.id, page: params[:page], per: PER_PAGE)
+  end
+
+  def filter_repository
+    @filter_repository ||= FilterRepository.new(current_account)
   end
 
   def status_filter_batch_action_params

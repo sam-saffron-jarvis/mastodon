@@ -37,8 +37,8 @@ class ActivityPub::Activity::Remove < ActivityPub::Activity
 
     return if name.blank?
 
-    featured_tag = FeaturedTag.by_name(name).find_by(account: @account)
-    featured_tag&.destroy!
+    featured_tag = FeaturedTags.find_by_tag_name(@account, name)
+    FeaturedTags.destroy!(featured_tag) if featured_tag
   end
 
   def remove_collection

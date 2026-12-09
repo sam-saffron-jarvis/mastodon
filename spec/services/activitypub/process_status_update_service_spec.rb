@@ -324,16 +324,16 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       before do
-        status.account.featured_tags.create!(name: 'bar')
-        status.account.featured_tags.create!(name: 'test')
+        FeaturedTags.create!(status.account, 'bar')
+        FeaturedTags.create!(status.account, 'test')
       end
 
       it 'updates tags and featured tags' do
         expect { subject.call(status, json, json) }
           .to change { status.tags.reload.pluck(:name) }.from(contain_exactly('test', 'foo')).to(contain_exactly('foo', 'bar', 'foobar'))
-          .and change { status.account.featured_tags.find_by(name: 'test').statuses_count }.by(-1)
-          .and change { status.account.featured_tags.find_by(name: 'bar').statuses_count }.by(1)
-          .and change { status.account.featured_tags.find_by(name: 'bar').last_status_at }.from(nil).to(be_present)
+          .and change { FeaturedTags.find_by_name(status.account, 'test').statuses_count }.by(-1)
+          .and change { FeaturedTags.find_by_name(status.account, 'bar').statuses_count }.by(1)
+          .and change { FeaturedTags.find_by_name(status.account, 'bar').last_status_at }.from(nil).to(be_present)
       end
     end
 

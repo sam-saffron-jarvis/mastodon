@@ -44,6 +44,6 @@ class AccountSuggestions
   end
 
   def remove(target_account_id)
-    FollowRecommendationMute.create(account_id: @account.id, target_account_id: target_account_id)
+    FollowRecommendationMutes.dismiss(account_id: @account.id, target_account_id: target_account_id)
   end
 end

@@ -16,9 +16,9 @@ module Account::InteractionPolicyConcern
   end
 
   # Returns `:automatic`, `:manual`, `:unknown`, ':missing` or `:denied`
-  def feature_policy_for_account(other_account)
+  def feature_policy_for_account(other_account, follow_source: nil)
     return :denied if other_account.nil? || (local? && !discoverable?)
-    return locked? && !followed_by?(other_account) && self != other_account ? :denied : :automatic if local?
+    return locked? && !followed_by?(other_account, source: follow_source) && self != other_account ? :denied : :automatic if local?
 
     # Post author is always allowed to feature themselves
     return :automatic if self == other_account
@@ -31,12 +31,12 @@ module Account::InteractionPolicyConcern
     return :automatic if automatic_policy.public?
 
     if automatic_policy.followers?
-      following_self = followed_by?(other_account)
+      following_self = followed_by?(other_account, source: follow_source)
       return :automatic if following_self
     end
 
     if automatic_policy.following?
-      followed_by_self = following?(other_account)
+      followed_by_self = following?(other_account, source: follow_source)
       return :automatic if followed_by_self
     end
 
@@ -46,12 +46,12 @@ module Account::InteractionPolicyConcern
     return :manual if manual_policy.public?
 
     if manual_policy.followers?
-      following_self = followed_by?(other_account) if following_self.nil?
+      following_self = followed_by?(other_account, source: follow_source) if following_self.nil?
       return :manual if following_self
     end
 
     if manual_policy.following?
-      followed_by_self = following?(other_account) if followed_by_self.nil?
+      followed_by_self = following?(other_account, source: follow_source) if followed_by_self.nil?
       return :manual if followed_by_self
     end
 

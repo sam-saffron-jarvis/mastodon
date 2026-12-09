@@ -6,7 +6,7 @@ class Api::V1::Accounts::ListsController < Api::V1::Accounts::BaseController
   before_action :set_account
 
   def index
-    @lists = @account.suspended? ? [] : @account.lists.where(account: current_account)
+    @lists = @account.suspended? ? [] : Lists::List.owned_with_member(current_user.account_id, @account.id)
     render json: @lists, each_serializer: REST::ListSerializer
   end
 end

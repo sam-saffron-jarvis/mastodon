@@ -4,7 +4,8 @@ class REST::MutedAccountSerializer < REST::AccountSerializer
   attribute :mute_expires_at
 
   def mute_expires_at
-    mute = current_user.account.mute_relationships.find_by(target_account_id: object.id)
-    mute && !mute.expired? ? mute.expires_at : nil
+    return instance_options[:mute_expires_at][object.id] if instance_options.key?(:mute_expires_at)
+
+    NativeMute.live_expires_at(current_user.account.id, object.id)
   end
 end

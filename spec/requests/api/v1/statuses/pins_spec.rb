@@ -59,6 +59,23 @@ RSpec.describe 'Pins' do
       end
     end
 
+    context 'when the status is already pinned', use_transactional_tests: false, clean_committed_records: true do
+      before { Fabricate(:status_pin, status: status, account: user.account) }
+
+      it 'rejects the duplicate without distributing a second Add' do
+        ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+          events = capture_notifications('native.write_spike') do
+            expect { post "/api/v1/statuses/#{status.id}/pin", headers: headers.merge('X-Qsql-Write' => '1') }
+              .to_not enqueue_sidekiq_job(ActivityPub::RawDistributionWorker)
+          end
+          expect(events.map(&:payload)).to eq([{ endpoint: :status_pin, path: :stock, reason: :unsupported_shape }])
+        end
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq('error' => 'Duplicate record')
+      end
+    end
+
     context 'when the account is already at MAX status pins' do
       before { StatusPinValidator::PIN_LIMIT.times { Fabricate(:status_pin, account: user.account) } }
 
@@ -123,6 +140,26 @@ RSpec.describe 'Pins' do
         expect(ActivityPub::RawDistributionWorker)
           .to have_enqueued_sidekiq_job(match_json_values(type: 'Remove'), user.account.id)
       end
+    end
+
+    it 'rewinds the cleanup cursor before distributing the Remove activity', use_transactional_tests: false, clean_committed_records: true do
+      Fabricate(:status_pin, status: status, account: user.account)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: user.account)
+      policy.record_last_inspected(status.id + 1)
+      allow(ActivityPub::RawDistributionWorker).to receive(:perform_async) do |*|
+        expect(policy.last_inspected).to eq(status.id)
+        expect(StatusPin.exists?(account: user.account, status: status)).to be false
+      end
+
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+        events = capture_notifications('native.write_spike') do
+          post "/api/v1/statuses/#{status.id}/unpin", headers: headers.merge('X-Qsql-Write' => '1')
+        end
+        expect(events.map(&:payload)).to eq([{ endpoint: :status_unpin, path: :stock, reason: :unsupported_shape }])
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(ActivityPub::RawDistributionWorker).to have_received(:perform_async).once
     end
 
     context 'when the status is not pinned' do

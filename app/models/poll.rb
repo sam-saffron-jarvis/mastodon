@@ -28,13 +28,6 @@ class Poll < ApplicationRecord
   belongs_to :account
   belongs_to :status
 
-  has_many :votes, class_name: 'PollVote', inverse_of: :poll, dependent: :delete_all
-
-  with_options class_name: 'Account', source: :account, through: :votes do
-    has_many :voters, -> { group(accounts: [:id]) }
-    has_many :local_voters, -> { group(accounts: [:id]).merge(Account.local) }
-  end
-
   has_many :notifications, as: :activity, dependent: :destroy
 
   validates :options, presence: true
@@ -46,6 +39,10 @@ class Poll < ApplicationRecord
   before_validation :prepare_votes_count
   before_validation :prepare_cached_tallies
 
+  # Keep the explicit delete before dependent notifications; the FK still
+  # cascades for callback-free poll deletion.
+  before_destroy :delete_votes, prepend: true
+
   after_commit :reset_parent_cache, on: :update
 
   def loaded_options
@@ -56,18 +53,29 @@ class Poll < ApplicationRecord
     remote? && last_fetched_before_expiration? && time_passed_since_last_fetch?
   end
 
-  def voted?(account)
-    account.id == account_id || votes.exists?(account: account)
+  def voted?(account, source: nil)
+    account.id == account_id || vote_exists?(account, source:)
   end
 
-  def own_votes(account)
-    votes.where(account: account).pluck(:choice)
+  def own_votes(account, source: nil)
+    PollVoteRepository.choices(id, account.id, source:)
+  end
+
+  def vote_exists?(account, source: nil)
+    PollVoteRepository.voted?(id, account.id, source:)
+  end
+
+  def votes_exist?
+    id.present? && PollVoteRepository.run(PollVoteQueries::Exists, poll_id: id).present?
   end
 
   delegate :local?, :remote?, to: :account
 
-  def emojis
-    @emojis ||= CustomEmoji.from_text(options.join(' '), account.domain)
+  def emojis(source: nil)
+    @emojis ||= begin
+      domain = source.respond_to?(:poll_owner) ? source.poll_owner(self) { account }.domain : emoji_domain
+      CustomEmoji.from_text(options.join(' '), domain, source:)
+    end
   end
 
   class Option < ActiveModelSerializers::Model
@@ -87,10 +95,18 @@ class Poll < ApplicationRecord
     self.cached_tallies = options.map { 0 }
     self.votes_count = 0
     self.voters_count = 0
-    votes.delete_all unless new_record?
+    delete_votes unless new_record?
   end
 
   private
+
+  def emoji_domain
+    account.domain
+  end
+
+  def delete_votes
+    PollVoteRepository.run(PollVoteQueries::DeleteForPoll, poll_id: id)
+  end
 
   def prepare_cached_tallies
     self.cached_tallies = options.map { 0 } if cached_tallies.empty?

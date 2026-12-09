@@ -157,8 +157,7 @@ RSpec.describe UpdateStatusService do
           votes_count: 0,
           cached_tallies: [0, 0, 0]
         )
-      expect(poll.votes.count)
-        .to eq(0)
+      expect(poll.votes_exist?).to be false
 
       expect(status.edits.ordered.pluck(:poll_options))
         .to eq [%w(Foo Bar), %w(Bar Baz Foo)]

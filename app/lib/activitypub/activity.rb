@@ -146,7 +146,7 @@ class ActivityPub::Activity
   end
 
   def follow_request_from_object
-    @follow_request_from_object ||= FollowRequest.find_by(target_account: @account, uri: object_uri) unless object_uri.nil?
+    @follow_request_from_object ||= FollowRequests.find_by_uri(object_uri, target_account_id: @account.id) unless object_uri.nil?
   end
 
   def quote_request_from_object

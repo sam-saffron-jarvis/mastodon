@@ -15,8 +15,8 @@ class Vacuum::FeedsVacuum
   end
 
   def vacuum_inactive_list_feeds!
-    inactive_users_lists.select(:id).in_batches do |lists|
-      feed_manager.clean_feeds!(:list, lists.ids)
+    inactive_list_ids.each_slice(1_000) do |list_ids|
+      feed_manager.clean_feeds!(:list, list_ids)
     end
   end
 
@@ -24,8 +24,10 @@ class Vacuum::FeedsVacuum
     User.confirmed.not_signed_in_recently
   end
 
-  def inactive_users_lists
-    List.where(account_id: inactive_users.select(:account_id))
+  def inactive_list_ids
+    ListQueries.db do |db|
+      ListQueries::InactiveFeedIds.call(db, cutoff: User::ACTIVE_DURATION.ago)
+    end
   end
 
   def feed_manager

@@ -13,22 +13,15 @@ class Api::V1::FavouritesController < Api::BaseController
   private
 
   def load_statuses
-    preloaded_favourites
-  end
-
-  def preloaded_favourites
     preload_collection(results.map(&:status), Status)
   end
 
   def results
-    @results ||= account_favourites.joins(:status).eager_load(:status).to_a_paginated_by_id(
+    @results ||= FavouriteRepository.page(
+      current_account.id,
       limit_param(DEFAULT_STATUSES_LIMIT),
       params_slice(:max_id, :since_id, :min_id)
     )
-  end
-
-  def account_favourites
-    current_account.favourites
   end
 
   def next_path

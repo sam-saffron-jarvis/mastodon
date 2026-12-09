@@ -73,7 +73,7 @@ module Mastodon::CLI
         redis.scan_each(match: 'feed:list:*').each_slice(1000) do |keys|
           ids = keys.map { |key| key.split(':')[2] }.compact_blank
 
-          known_ids = List.where(account_id: User.confirmed.signed_in_recently.select(:account_id)).where(id: ids).pluck(:id)
+          known_ids = known_list_feed_ids(ids)
 
           keys_to_delete = keys.filter { |key| known_ids.exclude?(key.split(':')[2]&.to_i) }
           redis.del(keys_to_delete)
@@ -82,6 +82,15 @@ module Mastodon::CLI
     end
 
     private
+
+    def known_list_feed_ids(ids)
+      numeric_ids = ids.filter_map { |id| Lists::List.cast_id(id) }
+      return [] if numeric_ids.empty?
+
+      ListQueries.db do |db|
+        ListQueries::KnownFeedIds.call(db, ids: numeric_ids, cutoff: User::ACTIVE_DURATION.ago)
+      end
+    end
 
     def active_user_accounts
       Account.joins(:user).merge(User.active)

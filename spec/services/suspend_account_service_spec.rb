@@ -27,7 +27,7 @@ RSpec.describe SuspendAccountService do
         .and enqueue_sidekiq_job(CacheBusterWorker).with(account.media_attachments.first.file.url(:original))
         .and not_change_suspended_flag
       expect(FeedManager.instance).to have_received(:unmerge_from_home).with(account, local_follower)
-      expect(FeedManager.instance).to have_received(:unmerge_from_list).with(account, list)
+      expect(FeedManager.instance).to have_received(:unmerge_from_list).with(account, having_attributes(id: list.id))
     end
 
     def change_file_mode

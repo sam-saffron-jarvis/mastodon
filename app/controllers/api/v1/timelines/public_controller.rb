@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V1::Timelines::PublicController < Api::V1::Timelines::BaseController
+  include Api::NativeStatusRead
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }
   before_action :require_user!, if: :require_auth?
 
@@ -8,28 +9,26 @@ class Api::V1::Timelines::PublicController < Api::V1::Timelines::BaseController
 
   def show
     cache_if_unauthenticated!
-    @statuses = load_statuses
-    render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
+    page = native_status_read(:public, %w(local remote only_media)) { |feed| feed if feed.public_feed }
+    if page
+      @statuses = page.statuses
+      return render json: page.json
+    end
+
+    render_typed_statuses(typed_timeline_members(%w(local remote only_media)) || public_statuses)
   end
 
   private
 
   def require_auth?
     if truthy_param?(:local)
-      Setting.local_live_feed_access != 'public'
+      Setting['local_live_feed_access', source: HomeTimelineDatabase] != 'public'
     elsif truthy_param?(:remote)
-      Setting.remote_live_feed_access != 'public'
+      Setting['remote_live_feed_access', source: HomeTimelineDatabase] != 'public'
     else
-      Setting.local_live_feed_access != 'public' || Setting.remote_live_feed_access != 'public'
+      Setting['local_live_feed_access', source: HomeTimelineDatabase] != 'public' ||
+        Setting['remote_live_feed_access', source: HomeTimelineDatabase] != 'public'
     end
-  end
-
-  def load_statuses
-    preloaded_public_statuses_page
-  end
-
-  def preloaded_public_statuses_page
-    preload_collection(public_statuses, Status)
   end
 
   def public_statuses

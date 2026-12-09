@@ -17,7 +17,7 @@ module Status::InteractionPolicyConcern
   end
 
   # Returns `:automatic`, `:manual`, `:unknown` or `:denied`
-  def quote_policy_for_account(other_account)
+  def quote_policy_for_account(other_account, follow_source: nil)
     return :denied if other_account.nil? || direct_visibility? || reblog?
 
     following_author = nil
@@ -31,12 +31,12 @@ module Status::InteractionPolicyConcern
     return :automatic if automatic_policy.public?
 
     if automatic_policy.followers?
-      following_author = other_account.following?(account) if following_author.nil?
+      following_author = other_account.following?(account, source: follow_source) if following_author.nil?
       return :automatic if following_author
     end
 
     if automatic_policy.following?
-      followed_by_author = account.following?(other_account) if followed_by_author.nil?
+      followed_by_author = account.following?(other_account, source: follow_source) if followed_by_author.nil?
       return :automatic if followed_by_author
     end
 
@@ -46,12 +46,12 @@ module Status::InteractionPolicyConcern
     return :manual if manual_policy.public?
 
     if manual_policy.followers?
-      following_author = other_account.following?(account) if following_author.nil?
+      following_author = other_account.following?(account, source: follow_source) if following_author.nil?
       return :manual if following_author
     end
 
     if manual_policy.following?
-      followed_by_author = account.following?(other_account) if followed_by_author.nil?
+      followed_by_author = account.following?(other_account, source: follow_source) if followed_by_author.nil?
       return :manual if followed_by_author
     end
 

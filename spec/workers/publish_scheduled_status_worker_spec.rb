@@ -5,33 +5,94 @@ require 'rails_helper'
 RSpec.describe PublishScheduledStatusWorker do
   subject { described_class.new }
 
-  let(:scheduled_status) { Fabricate(:scheduled_status, params: { text: 'Hello world, future!' }) }
+  let(:user) { Fabricate(:user) }
+  let(:account) { user.account }
 
   describe 'perform' do
-    before do
-      subject.perform(scheduled_status.id)
-    end
-
     context 'when the account is not disabled' do
-      let(:user) { Fabricate(:user) }
-      let(:scheduled_status) { Fabricate(:scheduled_status, account: user.account, params: { text: 'Hello world, future!', quoted_status_id: Fabricate(:status, account: user.account).id }) }
+      let(:quoted_status) { Fabricate(:status, account: account) }
+      let(:thread) { Fabricate(:status, account: account) }
+      let(:application) { Fabricate(:application) }
+      let(:media) { Fabricate(:media_attachment, account: account) }
+      let!(:scheduled_status) do
+        create_scheduled_status(
+          account: account,
+          scheduled_at: 1.hour.from_now,
+          params: {
+            text: 'Hello world, future!',
+            media_ids: [media.id.to_s],
+            quoted_status_id: quoted_status.id.to_s,
+            in_reply_to_id: thread.id.to_s,
+            application_id: application.id.to_s,
+            visibility: 'public',
+          },
+          media: [media]
+        )
+      end
 
-      it 'creates a status and removes scheduled record' do
-        expect(scheduled_status.account.statuses.first.text).to eq 'Hello world, future!'
-        expect(scheduled_status.account.statuses.first.quote).to_not be_nil
+      it 'SS-WR-06 creates the status and removes the scheduled record and media link' do
+        expect { subject.perform(scheduled_status.id) }
+          .to change { Status.where(account: account, text: 'Hello world, future!').count }.from(0).to(1)
+          .and change { scheduled_status_count(account) }.from(1).to(0)
 
-        expect(ScheduledStatus.find_by(id: scheduled_status.id)).to be_nil
+        status = Status.find_by(account: account, text: 'Hello world, future!')
+
+        expect(status.quote.quoted_status_id).to eq quoted_status.id
+        expect(status.in_reply_to_id).to eq thread.id
+        expect(status.application_id).to eq application.id
+        expect(status.visibility).to eq 'public'
+        expect(status.media_attachments.map(&:id)).to eq [media.id]
+        expect(scheduled_status_row(scheduled_status.id)).to be_nil
+      end
+
+      it 'SS-WR-06 returns true and does nothing twice' do
+        subject.perform(scheduled_status.id)
+
+        expect { subject.perform(scheduled_status.id) }
+          .to(not_change { Status.where(account: account, text: 'Hello world, future!').count })
+      end
+
+      it 'SS-WR-06 swallows an invalid status' do
+        invalid = create_scheduled_status(account: account, scheduled_at: 1.hour.from_now, params: { text: 'x' * 10_000 })
+
+        expect(subject.perform(invalid.id)).to be(true)
+        expect(Status.where(account: account).where('length(text) > 500')).to_not exist
+        expect(scheduled_status_row(invalid.id)).to be_nil
       end
     end
 
     context 'when the account is disabled' do
-      let(:scheduled_status) { Fabricate(:scheduled_status, account: Fabricate(:account, user: Fabricate(:user, disabled: true))) }
-
-      it 'does not create a status and removes scheduled record' do
-        expect(Status.count).to eq 0
-
-        expect(ScheduledStatus.find_by(id: scheduled_status.id)).to be_nil
+      let(:disabled_user) { Fabricate(:user, disabled: true) }
+      let(:disabled_account) { disabled_user.account }
+      let!(:scheduled_status) do
+        create_scheduled_status(account: disabled_account, scheduled_at: 1.hour.from_now, params: { text: 'disabled probe' })
       end
+
+      it 'SS-WR-06 does not create a status but removes the scheduled record' do
+        expect(subject.perform(scheduled_status.id)).to be(true)
+        expect(Status.where(account: disabled_account)).to_not exist
+        expect(scheduled_status_row(scheduled_status.id)).to be_nil
+      end
+    end
+
+    context 'when the row is missing' do
+      it 'SS-WR-06 returns true like the stock rescue' do
+        expect(subject.perform(999_999_999)).to be(true)
+      end
+    end
+  end
+
+  describe '#options_with_objects' do
+    it 'SS-WR-06 replaces the serialized foreign keys with records' do
+      quoted_status = Fabricate(:status)
+      thread = Fabricate(:status)
+
+      options = subject.options_with_objects(
+        { 'quoted_status_id' => quoted_status.id.to_s, 'in_reply_to_id' => thread.id.to_s }.with_indifferent_access
+      )
+
+      expect(options).to include(quoted_status: quoted_status, thread: thread)
+      expect(options.keys).to_not include(:quoted_status_id, :in_reply_to_id)
     end
   end
 end

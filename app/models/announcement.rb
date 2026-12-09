@@ -24,14 +24,16 @@ class Announcement < ApplicationRecord
   scope :chronological, -> { order(coalesced_chronology_timestamps.asc) }
   scope :reverse_chronological, -> { order(coalesced_chronology_timestamps.desc) }
 
-  has_many :announcement_mutes, dependent: :destroy
-  has_many :announcement_reactions, dependent: :destroy
+  before_validation :set_published, on: :create
+
+  # The retired dependent destroys keep their slots: mute rows are deleted
+  # before the reactions, as the association order did.
+  before_destroy :delete_announcement_mutes
+  before_destroy :delete_announcement_reactions
 
   validates :text, presence: true
   validates :starts_at, presence: true, if: :ends_at?
   validates :ends_at, presence: true, if: :starts_at?
-
-  before_validation :set_published, on: :create
 
   class << self
     def coalesced_chronology_timestamps
@@ -88,13 +90,7 @@ class Announcement < ApplicationRecord
   def reactions(account = nil)
     return [] unless reactions_allowed
 
-    grouped_ordered_announcement_reactions.select(
-      [:name, :custom_emoji_id, 'COUNT(*) as count'].tap do |values|
-        values << value_for_reaction_me_column(account)
-      end
-    ).to_a.tap do |records|
-      ActiveRecord::Associations::Preloader.new(records: records, associations: :custom_emoji).call
-    end
+    AnnouncementReactions.counts(announcement_id: id, account_id: account&.id)
   end
 
   def scope_for_notification
@@ -103,28 +99,12 @@ class Announcement < ApplicationRecord
 
   private
 
-  def grouped_ordered_announcement_reactions
-    announcement_reactions
-      .group(:announcement_id, :name, :custom_emoji_id)
-      .order(
-        Arel.sql('MIN(created_at)').asc
-      )
+  def delete_announcement_mutes
+    AnnouncementMutes.delete_for_announcement(id)
   end
 
-  def value_for_reaction_me_column(account)
-    if account.nil?
-      'FALSE AS me'
-    else
-      <<~SQL.squish
-        EXISTS(
-          SELECT 1
-          FROM announcement_reactions inner_reactions
-          WHERE inner_reactions.account_id = #{account.id}
-            AND inner_reactions.announcement_id = announcement_reactions.announcement_id
-            AND inner_reactions.name = announcement_reactions.name
-        ) AS me
-      SQL
-    end
+  def delete_announcement_reactions
+    AnnouncementReactions.delete_for_announcement(id)
   end
 
   def set_published

@@ -1,11 +1,20 @@
 # frozen_string_literal: true
 
 class Api::V1::Accounts::LookupController < Api::BaseController
+  include Api::NativePolledRead
+
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }
-  before_action :set_account
 
   def show
+    payload = native_polled_read(:account_lookup, %w(acct)) do
+      NativePolledRead.lookup(params[:acct], viewer_id: current_account&.id, configuration: self)
+    end
+    raise ActiveRecord::RecordNotFound if payload == :missing
+
+    set_account unless payload
     cache_if_unauthenticated!
+    return render json: payload if payload
+
     render json: @account, serializer: REST::AccountSerializer
   end
 

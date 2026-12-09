@@ -20,17 +20,30 @@ class REST::PollSerializer < ActiveModel::Serializer
     object.expired?
   end
 
+  def emojis
+    source = poll_read_source || instance_options[:emoji_read_source] || instance_options[:home_render_reads]
+    source ? object.emojis(source:) : object.emojis
+  end
+
   def voted
-    object.voted?(current_user.account)
+    source = poll_read_source
+    source ? object.voted?(current_user.account, source:) : object.voted?(current_user.account)
   end
 
   def own_votes
-    object.own_votes(current_user.account)
+    source = poll_read_source
+    # Do not pass nil: the standalone poll response overrides the no-keyword call.
+    source ? object.own_votes(current_user.account, source:) : object.own_votes(current_user.account)
   end
 
   def current_user?
     !current_user.nil?
   end
+
+  def poll_read_source
+    instance_options[:poll_read_source]
+  end
+  private :poll_read_source
 
   class OptionSerializer < ActiveModel::Serializer
     attributes :title, :votes_count

@@ -33,7 +33,7 @@ class ActivityPub::Activity::Add < ActivityPub::Activity
   def add_featured_tags
     name = @object['name']&.delete_prefix('#')
 
-    FeaturedTag.create!(account: @account, name: name) if name.present?
+    FeaturedTags.create!(@account, name) if name.present?
   end
 
   def add_collection

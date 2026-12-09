@@ -108,7 +108,7 @@ RSpec.describe MoveWorker do
       subject.perform(source_account.id, target_account.id)
 
       expect(list.accounts.include?(target_account)).to be true
-      expect(ListAccount.all).to all be_valid
+      expect(Lists::Membership.all).to all(be_valid)
     end
   end
 

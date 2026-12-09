@@ -14,7 +14,7 @@ class FeedInsertWorker
       when :home, :tags
         @follower = Account.find(id)
       when :list
-        @list     = List.find(id)
+        @list     = Lists::List.find!(id)
         @follower = @list.account
       end
     end

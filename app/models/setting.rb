@@ -72,11 +72,24 @@ class Setting < ApplicationRecord
       "rails_settings_cached/#{cache_prefix_by_startup}/#{var_name}"
     end
 
-    def [](key)
+    def [](key, source: Qsql.source)
       Rails.cache.fetch(cache_key(key)) do
-        db_val = find_by(var: key)
-        db_val ? db_val.value : default_settings[key]
+        if key.is_a?(String)
+          # Attribute cache fills separately from the caller's qsql queries.
+          row = Qsql::Rails.with_notification_name('sql.qsql.setting') do
+            source.with(connection_owner: self) { |db| SettingQueries::ByKey.call(db, key:) }
+          end
+          row ? decode_value(row.value) : default_settings[key]
+        else
+          # Non-string callers retain Active Record's predicate coercion.
+          db_val = find_by(var: key)
+          db_val ? db_val.value : default_settings[key]
+        end
       end
+    end
+
+    def decode_value(value)
+      YAML.safe_load(value, permitted_classes: [ActiveSupport::HashWithIndifferentAccess, Symbol]) if value.present?
     end
 
     # set a setting value by [] notation
@@ -97,7 +110,7 @@ class Setting < ApplicationRecord
 
   # get the value field, YAML decoded
   def value
-    YAML.safe_load(self[:value], permitted_classes: [ActiveSupport::HashWithIndifferentAccess, Symbol]) if self[:value].present?
+    self.class.decode_value(self[:value])
   end
 
   # set the value field, YAML encoded

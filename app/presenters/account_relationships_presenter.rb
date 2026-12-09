@@ -10,15 +10,15 @@ class AccountRelationshipsPresenter
     @account_ids        = @accounts.pluck(:id)
     @current_account_id = current_account_id
 
-    @following       = cached[:following].merge(Account.following_map(@uncached_account_ids, @current_account_id))
-    @followed_by     = cached[:followed_by].merge(Account.followed_by_map(@uncached_account_ids, @current_account_id))
-    @blocking        = cached[:blocking].merge(Account.blocking_map(@uncached_account_ids, @current_account_id))
-    @blocked_by      = cached[:blocked_by].merge(Account.blocked_by_map(@uncached_account_ids, @current_account_id))
-    @muting          = cached[:muting].merge(Account.muting_map(@uncached_account_ids, @current_account_id))
-    @requested       = cached[:requested].merge(Account.requested_map(@uncached_account_ids, @current_account_id))
-    @requested_by    = cached[:requested_by].merge(Account.requested_by_map(@uncached_account_ids, @current_account_id))
-    @endorsed        = cached[:endorsed].merge(Account.endorsed_map(@uncached_account_ids, @current_account_id))
-    @account_note    = cached[:account_note].merge(Account.account_note_map(@uncached_account_ids, @current_account_id))
+    @following       = cached[:following].merge(cold_map(:following))
+    @followed_by     = cached[:followed_by].merge(cold_map(:followed_by))
+    @blocking        = cached[:blocking].merge(cold_map(:blocking))
+    @blocked_by      = cached[:blocked_by].merge(cold_map(:blocked_by))
+    @muting          = cached[:muting].merge(cold_map(:muting))
+    @requested       = cached[:requested].merge(cold_map(:requested))
+    @requested_by    = cached[:requested_by].merge(cold_map(:requested_by))
+    @endorsed        = cached[:endorsed].merge(cold_map(:endorsed))
+    @account_note    = cached[:account_note].merge(cold_map(:account_note))
 
     @domain_blocking = domain_blocking_map
 
@@ -38,6 +38,14 @@ class AccountRelationshipsPresenter
 
   private
 
+  def cold_map(kind)
+    Account.public_send(:"#{kind}_map", @uncached_account_ids, @current_account_id)
+  end
+
+  def cold_domain_blocks(domains)
+    AccountDomainBlock.where(account_id: @current_account_id, domain: domains).pluck(:domain)
+  end
+
   def domain_blocking_map
     target_domains = @accounts.pluck(:domain).compact.uniq
     blocks_by_domain = {}
@@ -51,7 +59,7 @@ class AccountRelationshipsPresenter
     uncached_domains = target_domains - blocks_by_domain.keys
 
     # Read uncached values from database
-    AccountDomainBlock.where(account_id: @current_account_id, domain: uncached_domains).pluck(:domain).each do |domain|
+    cold_domain_blocks(uncached_domains).each do |domain|
       blocks_by_domain[domain] = true
     end
 

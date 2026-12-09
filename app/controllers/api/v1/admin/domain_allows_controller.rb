@@ -4,6 +4,7 @@ class Api::V1::Admin::DomainAllowsController < Api::BaseController
   include Authorization
   include AccountableConcern
   include Admin::PermissionsConcern
+  include Api::NativeAdminDomainRead
 
   LIMIT = 100
   MAX_LIMIT = 500
@@ -18,25 +19,28 @@ class Api::V1::Admin::DomainAllowsController < Api::BaseController
 
   def index
     authorize :domain_allow, :index?
-    render json: @domain_allows, each_serializer: REST::Admin::DomainAllowSerializer
+    render json: @domain_allows.map { |row| native_admin_domain_allow_json(row) }
   end
 
   def show
     authorize @domain_allow, :show?
-    render json: @domain_allow, serializer: REST::Admin::DomainAllowSerializer
+    render json: native_admin_domain_allow_json(@domain_allow)
   end
 
   def create
     authorize :domain_allow, :create?
 
-    @domain_allow = DomainAllow.find_by(domain: resource_params[:domain])
+    attributes = resource_params
+    @domain_allow = NativeDomainAllow.find_by(domain: attributes[:domain])
 
     if @domain_allow.nil?
-      @domain_allow = DomainAllow.create!(resource_params)
+      @domain_allow = NativeDomainAllow::Candidate.new(attributes)
+      return render_domain_validation_error unless @domain_allow.save
+
       log_action :create, @domain_allow
     end
 
-    render json: @domain_allow, serializer: REST::Admin::DomainAllowSerializer
+    render json: native_admin_domain_allow_json(@domain_allow)
   end
 
   def destroy
@@ -48,12 +52,18 @@ class Api::V1::Admin::DomainAllowsController < Api::BaseController
 
   private
 
+  def render_domain_validation_error
+    error = ActiveRecord::RecordInvalid.new(@domain_allow)
+    render json: { error: error.message }, status: 422
+  end
+
   def set_domain_allows
-    @domain_allows = DomainAllow.order(id: :desc).to_a_paginated_by_id(limit_param(LIMIT, MAX_LIMIT), params_slice(:max_id, :since_id, :min_id))
+    limit = limit_param(LIMIT, MAX_LIMIT)
+    @domain_allows = NativeDomainAllow.page(limit, params_slice(:max_id, :since_id, :min_id))
   end
 
   def set_domain_allow
-    @domain_allow = DomainAllow.find(params[:id])
+    @domain_allow = NativeDomainAllow.find(params[:id])
   end
 
   def next_path

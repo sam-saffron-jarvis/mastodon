@@ -1,14 +1,25 @@
 # frozen_string_literal: true
 
 class Api::V1::Timelines::ListController < Api::V1::Timelines::BaseController
+  include Api::NativeStatusRead
+
   before_action -> { doorkeeper_authorize! :read, :'read:lists' }
   before_action :require_user!
-  before_action :set_list
-  before_action :set_statuses
 
   PERMITTED_PARAMS = %i(limit).freeze
 
   def show
+    page = native_status_read(:list, %w(id)) do |feed|
+      list_id = native_status_read_id
+      feed if list_id && feed.list(list_id)
+    end
+    if page
+      @statuses = page.statuses
+      return render json: page.json
+    end
+
+    set_list
+    set_statuses
     render json: @statuses,
            each_serializer: REST::StatusSerializer,
            relationships: StatusRelationshipsPresenter.new(@statuses, current_user.account_id)
@@ -17,7 +28,7 @@ class Api::V1::Timelines::ListController < Api::V1::Timelines::BaseController
   private
 
   def set_list
-    @list = List.where(account: current_account).find(params[:id])
+    @list = Lists::List.find_owned!(current_user.account_id, params[:id])
   end
 
   def set_statuses

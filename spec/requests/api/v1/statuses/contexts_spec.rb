@@ -12,6 +12,59 @@ RSpec.describe 'API V1 Statuses Contexts' do
 
       let(:scopes) { 'read:statuses' }
 
+      it 'still filters a blocked quote in the ancestor of a leaf', :aggregate_failures do
+        quote = Fabricate(:quote, state: :accepted)
+        leaf = Fabricate(:status, account: user.account, thread: quote.status)
+        user.account.block!(quote.quoted_account)
+
+        get "/api/v1/statuses/#{leaf.id}/context", headers: headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body[:descendants]).to be_empty
+        expect(response.parsed_body[:ancestors].sole[:quote]).to include(state: 'blocked_account')
+      end
+
+      it 'hydrates a visible reply’s media owner and resolves cold emoji during rendering', :aggregate_failures do
+        root = Fabricate(:status)
+        emoji = Fabricate(:custom_emoji)
+        reply = Fabricate(:status, thread: root, text: "A reply with :#{emoji.shortcode}:")
+        owner = Fabricate(:account, suspended_at: Time.current)
+        media = Fabricate(:media_attachment, status: reply, account: owner)
+        Rails.cache.delete(EntityCache.instance.to_key(:emoji, emoji.shortcode, nil))
+        allow(HomeStatusRenderReads).to receive(:with).and_call_original
+        allow(HomeStatusPage).to receive(:preload).and_wrap_original do |preload, graph, **options|
+          preload.call(graph, **options).tap do |loaded|
+            attachment = loaded.find { |status| status.id == reply.id }.media_attachments.sole
+            expect(attachment.association(:status)).to be_loaded
+            expect(attachment.association(:account)).to be_loaded
+          end
+        end
+
+        get "/api/v1/statuses/#{root.id}/context", headers: headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body[:descendants].sole).to include(
+          id: reply.id.to_s,
+          emojis: [include(shortcode: emoji.shortcode)],
+          media_attachments: [include(id: media.id.to_s, url: a_string_ending_with(media_proxy_path(media.id, :original)))]
+        )
+        expect(HomeStatusRenderReads).to have_received(:with).with(connection_owner: CustomEmoji)
+      end
+
+      it 'leaves the existing renderer in place for a non-default request shape', :aggregate_failures do
+        root = Fabricate(:status)
+        reply = Fabricate(:status, thread: root)
+        allow(HomeStatusPage).to receive(:preload).and_call_original
+        allow(HomeStatusRenderReads).to receive(:with).and_call_original
+
+        get "/api/v1/statuses/#{root.id}/context", headers: headers, params: { format: 'json' }
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body[:descendants].pluck(:id)).to eq([reply.id.to_s])
+        expect(HomeStatusPage).to have_received(:preload).with(anything, render_media: false)
+        expect(HomeStatusRenderReads).not_to have_received(:with)
+      end
+
       context 'with a public status' do
         let(:status) { Fabricate(:status, account: user.account) }
 
@@ -34,6 +87,19 @@ RSpec.describe 'API V1 Statuses Contexts' do
         let(:status) { Fabricate(:status, account: user.account, thread: Fabricate(:status)) }
 
         before { Fabricate(:status, account: user.account, thread: status) }
+
+        it 'walks both tree directions with typed IDs and keeps stock visibility', :aggregate_failures do
+          hidden = Fabricate(:status, thread: status, visibility: :private)
+          kept = Fabricate(:status, thread: hidden)
+          events = capture_notifications('sql.qsql') { get "/api/v1/statuses/#{status.id}/context", headers: headers }
+
+          expect(response).to have_http_status(:ok)
+          expect(events.map { |event| event.payload[:label] }).to include('NativeStatusContextQueries::Ancestors', 'NativeStatusContextQueries::Descendants')
+          expect(response.parsed_body[:ancestors].pluck(:id)).to eq([status.in_reply_to_id.to_s])
+          descendants = response.parsed_body[:descendants].pluck(:id)
+          expect(descendants).to include(kept.id.to_s)
+          expect(descendants).not_to include(hidden.id.to_s)
+        end
 
         it 'returns http success' do
           get "/api/v1/statuses/#{status.id}/context", headers: headers

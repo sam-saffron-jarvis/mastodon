@@ -112,7 +112,6 @@ class Notification < ApplicationRecord
     reblog: [status: :reblog],
     mention: [mention: :status],
     quote: [quote: :status],
-    favourite: [favourite: :status],
     poll: [poll: :status],
     update: :status,
     quoted_update: :status,
@@ -127,8 +126,6 @@ class Notification < ApplicationRecord
     belongs_to :mention, inverse_of: :notification
     belongs_to :status, inverse_of: :notification
     belongs_to :follow, inverse_of: :notification
-    belongs_to :follow_request, inverse_of: :notification
-    belongs_to :favourite, inverse_of: :notification
     belongs_to :poll, inverse_of: false
     belongs_to :report, inverse_of: false
     belongs_to :account_relationship_severance_event, inverse_of: false
@@ -147,7 +144,54 @@ class Notification < ApplicationRecord
     @type ||= (super || LEGACY_TYPE_CLASS_MAP[activity_type]).to_sym
   end
 
+  # Keep the persisted polymorphic discriminator for resident notifications
+  # without resolving it to a retired AR class.
+  def activity
+    return favourite if activity_type == FavouriteEntry::ACTIVITY_TYPE
+    return super unless activity_type == FollowRequests::ACTIVITY_TYPE
+    return @pending_follow_activity if @pending_follow_activity && @pending_follow_activity.id == activity_id
+
+    FollowRequests.find(activity_id)
+  end
+
+  def activity=(record)
+    @pending_follow_activity = nil
+
+    if record.is_a?(FavouriteEntry)
+      self.activity_type = FavouriteEntry::ACTIVITY_TYPE
+      self.activity_id = record.id
+      self.favourite = record
+    elsif record.is_a?(FollowRequests::Request)
+      association(:activity).reset
+      @pending_follow_activity = record
+      self.activity_type = FollowRequests::ACTIVITY_TYPE
+      self.activity_id = record.id
+      self.from_account_id = record.account_id
+    else
+      super
+    end
+  end
+
+  def favourite
+    return @favourite if @favourite_attributes.equal?(@attributes) && @favourite_id == activity_id
+
+    self.favourite = FavouriteRepository.fetch_entry(activity_id)
+  end
+
+  def favourite=(entry)
+    @favourite_attributes = @attributes
+    @favourite_id = activity_id
+    @favourite = entry
+  end
+
+  def reload(...)
+    @pending_follow_activity = nil
+    super
+  end
+
   def target_status
+    return @page_target_status if defined?(@page_target_status)
+
     case type
     when :status, :update, :quoted_update
       status
@@ -162,6 +206,10 @@ class Notification < ApplicationRecord
     when :poll
       poll&.status
     end
+  end
+
+  def preload_page_target_status(status)
+    @page_target_status = status
   end
 
   def target_collection
@@ -192,6 +240,12 @@ class Notification < ApplicationRecord
 
     def preload_cache_collection_target_statuses(notifications, &_block)
       notifications.group_by(&:type).each do |type, grouped_notifications|
+        if type == :favourite
+          favourites = FavouriteRepository.preload_statuses(grouped_notifications.map(&:activity_id))
+          grouped_notifications.each { |notification| notification.favourite = favourites[notification.activity_id] }
+          next
+        end
+
         associations = TARGET_STATUS_INCLUDES_BY_TYPE[type]
         next unless associations
 
@@ -242,7 +296,9 @@ class Notification < ApplicationRecord
     case activity_type
     when 'Status'
       self.from_account_id = type == :quoted_update ? activity&.quote&.quoted_account_id : activity&.account_id
-    when 'Follow', 'Favourite', 'FollowRequest', 'Poll', 'Report', 'Quote', 'Collection'
+    when FollowRequests::ACTIVITY_TYPE
+      self.from_account_id ||= activity&.account_id
+    when 'Follow', 'Favourite', 'Poll', 'Report', 'Quote', 'Collection'
       self.from_account_id = activity&.account_id
     when 'CollectionItem'
       self.from_account_id = activity&.collection&.account_id

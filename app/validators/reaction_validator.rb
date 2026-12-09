@@ -19,10 +19,10 @@ class ReactionValidator < ActiveModel::Validator
   end
 
   def new_reaction?(reaction)
-    !reaction.announcement.announcement_reactions.exists?(name: reaction.name)
+    !AnnouncementReactions.exists?(announcement_id: reaction.announcement_id, name: reaction.name)
   end
 
   def limit_reached?(reaction)
-    reaction.announcement.announcement_reactions.where.not(name: reaction.name).count('distinct name') >= LIMIT
+    AnnouncementReactions.distinct_name_count(announcement_id: reaction.announcement_id, name: reaction.name) >= LIMIT
   end
 end

@@ -6,7 +6,7 @@ class Api::V2::Filters::KeywordsController < Api::BaseController
   before_action :require_user!
 
   before_action :set_keywords, only: :index
-  before_action :set_keyword, only: [:show, :update, :destroy]
+  before_action :set_keyword, only: :show
 
   def index
     render json: @keywords, each_serializer: REST::FilterKeywordSerializer
@@ -17,31 +17,34 @@ class Api::V2::Filters::KeywordsController < Api::BaseController
   end
 
   def create
-    @keyword = current_account.custom_filters.find(params[:filter_id]).keywords.create!(resource_params)
+    @keyword = filter_repository.create_keyword!(params[:filter_id], resource_params)
 
     render json: @keyword, serializer: REST::FilterKeywordSerializer
   end
 
   def update
-    @keyword.update!(resource_params)
+    @keyword = filter_repository.update_keyword!(params[:id], resource_params)
 
     render json: @keyword, serializer: REST::FilterKeywordSerializer
   end
 
   def destroy
-    @keyword.destroy!
+    filter_repository.destroy_keyword!(params[:id])
     render_empty
   end
 
   private
 
   def set_keywords
-    filter = current_account.custom_filters.includes(:keywords).find(params[:filter_id])
-    @keywords = filter.keywords
+    @keywords = filter_repository.keywords(params[:filter_id])
   end
 
   def set_keyword
-    @keyword = CustomFilterKeyword.includes(:custom_filter).where(custom_filter: { account: current_account }).find(params[:id])
+    @keyword = filter_repository.keyword(params[:id])
+  end
+
+  def filter_repository
+    @filter_repository ||= FilterRepository.new(current_account)
   end
 
   def resource_params

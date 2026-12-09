@@ -14,6 +14,20 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
 
   private
 
+  def stored_parent_id
+    # Preserve Active Record's predicate semantics outside the scalar projection.
+    return Status.where(uri: @status_uri).pick(:id) unless @status_uri.is_a?(String) || @status_uri.nil?
+
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      parent = if @status_uri.nil?
+                 ActivityPubFetchRepliesQueries::StoredParentWithoutUri.call(db)
+               else
+                 ActivityPubFetchRepliesQueries::StoredParent.call(db, uri: @status_uri)
+               end
+      parent&.id
+    end
+  end
+
   def filter_replies(items)
     # Find all statuses that we *shouldn't* update the replies for, and use that as a filter.
     # We don't assume that we have the statuses before they're created,
@@ -30,7 +44,7 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
     # - not included in the collection,
     # - that we have locally
     # - but we have no local followers and thus don't get updates/deletes for
-    parent_id = Status.where(uri: @status_uri).pick(:id)
+    parent_id = stored_parent_id
     unless parent_id.nil?
       unsubscribed_replies = Status
         .where.not(uri: uris)

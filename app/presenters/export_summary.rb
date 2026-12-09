@@ -5,10 +5,7 @@ class ExportSummary
 
   delegate(
     :blocking,
-    :bookmarks,
-    :custom_filters,
     :domain_blocks,
-    :owned_lists,
     :media_attachments,
     :muting,
     to: :account,
@@ -25,11 +22,11 @@ class ExportSummary
   end
 
   def total_bookmarks
-    counts[:bookmarks].value
+    counts[:bookmarks]
   end
 
   def total_custom_filters
-    counts[:custom_filters].value
+    counts[:custom_filters]
   end
 
   def total_domain_blocks
@@ -45,7 +42,7 @@ class ExportSummary
   end
 
   def total_lists
-    counts[:owned_lists].value
+    counts[:owned_lists]
   end
 
   def total_mutes
@@ -65,10 +62,10 @@ class ExportSummary
   def populate_counts
     {
       blocks: account_blocking.async_count,
-      bookmarks: account_bookmarks.async_count,
-      custom_filters: account_custom_filters.async_count,
+      bookmarks: BookmarkRepository.count_for_account(account.id),
+      custom_filters: FilterRepository.new(account).count,
       domain_blocks: account_domain_blocks.async_count,
-      owned_lists: account_owned_lists.async_count,
+      owned_lists: Lists::List.owned_count(account.id),
       muting: account_muting.async_count,
       storage: account_media_attachments.async_sum(:file_file_size),
     }

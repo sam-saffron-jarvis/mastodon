@@ -34,6 +34,14 @@ class Admin::ActionLog < ApplicationRecord
 
   scope :latest, -> { order(id: :desc) }
 
+  # DomainAllow history keeps its stored type and identifier for rendering,
+  # but its retired model is no longer a polymorphic preload target.
+  def self.polymorphic_class_for(name)
+    return if name == 'DomainAllow'
+
+    super
+  end
+
   def action
     super.to_sym
   end

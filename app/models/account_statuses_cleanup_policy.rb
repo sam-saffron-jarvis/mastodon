@@ -145,11 +145,15 @@ class AccountStatusesCleanupPolicy < ApplicationRecord
   end
 
   def without_self_fav_scope
-    Status.where.not(self_status_reference_exists(Favourite))
+    favourites = FavouriteRepository::TABLE
+    Status.where.not(favourites.project(1).where(favourites[:account_id].eq(Status.arel_table[:account_id]))
+                               .where(favourites[:status_id].eq(Status.arel_table[:id])).exists)
   end
 
   def without_self_bookmark_scope
-    Status.where.not(self_status_reference_exists(Bookmark))
+    bookmarks = BookmarkRepository::TABLE
+    Status.where.not(bookmarks.project(1).where(bookmarks[:account_id].eq(Status.arel_table[:account_id]))
+                              .where(bookmarks[:status_id].eq(Status.arel_table[:id])).exists)
   end
 
   def without_pinned_scope

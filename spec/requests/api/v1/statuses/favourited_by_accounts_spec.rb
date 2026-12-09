@@ -19,10 +19,8 @@ RSpec.describe 'API V1 Statuses Favourited by Accounts' do
     describe 'GET /api/v1/statuses/:status_id/favourited_by' do
       let(:status) { Fabricate(:status, account: user.account) }
 
-      before do
-        Favourite.create!(account: alice, status: status)
-        Favourite.create!(account: bob, status: status)
-      end
+      let!(:first) { FavouriteRepository.create!(account: alice, status: status) }
+      let!(:last) { FavouriteRepository.create!(account: bob, status: status) }
 
       it 'returns http success and accounts who favourited the status' do
         subject
@@ -30,8 +28,8 @@ RSpec.describe 'API V1 Statuses Favourited by Accounts' do
         expect(response)
           .to have_http_status(200)
           .and include_pagination_headers(
-            prev: api_v1_status_favourited_by_index_url(limit: 2, since_id: Favourite.last.id),
-            next: api_v1_status_favourited_by_index_url(limit: 2, max_id: Favourite.first.id)
+            prev: api_v1_status_favourited_by_index_url(limit: 2, since_id: last.id),
+            next: api_v1_status_favourited_by_index_url(limit: 2, max_id: first.id)
           )
         expect(response.content_type)
           .to start_with('application/json')

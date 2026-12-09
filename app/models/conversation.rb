@@ -13,6 +13,8 @@
 #
 
 class Conversation < ApplicationRecord
+  include Conversation::NativeStatusCreation
+
   validates :uri, uniqueness: true, if: :uri?
 
   has_many :statuses, dependent: nil

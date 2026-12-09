@@ -18,7 +18,7 @@ class UserSettings::Setting
   def value_for(name, original_value)
     value = begin
       if original_value.nil?
-        default_value
+        block_given? ? yield : default_value
       else
         original_value
       end

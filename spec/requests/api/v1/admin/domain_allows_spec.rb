@@ -116,7 +116,7 @@ RSpec.describe 'Domain Allows' do
         expect(response.content_type)
           .to start_with('application/json')
         expect(response.parsed_body[:domain]).to eq 'foo.bar.com'
-        expect(DomainAllow.find_by(domain: 'foo.bar.com')).to be_present
+        expect(NativeDomainAllow.find_by(domain: 'foo.bar.com')).to be_present
       end
     end
 
@@ -146,7 +146,7 @@ RSpec.describe 'Domain Allows' do
 
     context 'when the domain is already allowed' do
       before do
-        DomainAllow.create(params)
+        NativeDomainAllow.create!(params)
       end
 
       it 'returns the existing allowed domain name' do
@@ -175,7 +175,7 @@ RSpec.describe 'Domain Allows' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(DomainAllow.find_by(id: domain_allow.id)).to be_nil
+      expect(NativeDomainAllow.exists?(domain_allow.domain)).to be false
     end
 
     context 'when the allowed domain does not exist' do

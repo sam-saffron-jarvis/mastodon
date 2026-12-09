@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 class Api::V1::NotificationsController < Api::BaseController
+  include Api::NativePolledRead
+  include Api::NativeWriteExperiment
+
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, except: [:clear, :dismiss]
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: [:clear, :dismiss]
   before_action :require_user!
@@ -21,9 +24,14 @@ class Api::V1::NotificationsController < Api::BaseController
 
   def unread_count
     limit = limit_param(DEFAULT_NOTIFICATIONS_COUNT_LIMIT, MAX_NOTIFICATIONS_COUNT_LIMIT)
+    payload = native_polled_read(:v1_unread, %w(include_filtered types exclude_types limit account_id)) do
+      options = browserable_params.to_h.symbolize_keys
+      NativePolledRead.unread(current_user, params: options, limit:, grouped: false, include_filtered: !!truthy_param?(:include_filtered))
+    end
+    return render json: payload if payload
 
     with_read_replica do
-      render json: { count: browserable_account_notifications.paginate_by_min_id(limit, notification_marker&.last_read_id).count }
+      render json: { count: browserable_account_notifications.paginate_by_min_id(limit, NativeMarker.notification_last_read_id(current_user)).count }
     end
   end
 
@@ -33,12 +41,17 @@ class Api::V1::NotificationsController < Api::BaseController
   end
 
   def clear
-    current_account.notifications.delete_all
+    deleted = native_write(:notification_clear) do
+      # Stock uses delete_all here, deliberately without per-row destroy callbacks.
+      Qsql.with { |db| NativeNotificationClearQueries::DeleteAll.call(db, account_id: current_account.id) }
+    end
+    current_account.notifications.delete_all unless deleted
     render_empty
   end
 
   def dismiss
-    current_account.notifications.find(params[:id]).destroy!
+    dismissed = native_write(:notification_dismiss) { NativeNotificationDismiss.call(current_account.id, params[:id]) }
+    current_account.notifications.find(params[:id]).destroy! unless dismissed
     render_empty
   end
 
@@ -62,10 +75,6 @@ class Api::V1::NotificationsController < Api::BaseController
       from_account_id: browserable_params[:account_id],
       include_filtered: truthy_param?(:include_filtered)
     )
-  end
-
-  def notification_marker
-    current_user.markers.find_by(timeline: 'notifications')
   end
 
   def target_statuses_from_notifications

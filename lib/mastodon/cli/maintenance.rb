@@ -15,11 +15,11 @@ module Mastodon::CLI
     class Poll < ApplicationRecord; end
     class Report < ApplicationRecord; end
     class Tombstone < ApplicationRecord; end
-    class Favourite < ApplicationRecord; end
     class Follow < ApplicationRecord; end
     class FollowRequest < ApplicationRecord; end
     class Block < ApplicationRecord; end
     class Mute < ApplicationRecord; end
+    class ConversationMute < ApplicationRecord; end
     class AccountIdentityProof < ApplicationRecord; end
     class AccountModerationNote < ApplicationRecord; end
     class AccountPin < ApplicationRecord; end
@@ -33,7 +33,6 @@ module Mastodon::CLI
     class FeaturedTag < ApplicationRecord; end
     class CustomEmoji < ApplicationRecord; end
     class CustomEmojiCategory < ApplicationRecord; end
-    class Bookmark < ApplicationRecord; end
     class WebauthnCredential < ApplicationRecord; end
     class FollowRecommendationSuppression < ApplicationRecord; end
     class CanonicalEmailBlock < ApplicationRecord; end
@@ -71,6 +70,40 @@ module Mastodon::CLI
       belongs_to :account, inverse_of: :account_stat
     end
 
+    # This CLI operates on historical schemas and intentionally does not run
+    # current application callbacks/queries during deduplication.
+    module InteractionRows
+      BATCH_SIZE = 1000
+
+      def self.move(connection, table_name, column, source, destination)
+        table = Arel::Table.new(table_name)
+        batch = table.project(table[:id]).where(table[column].eq(source)).order(table[:id].asc).take(BATCH_SIZE)
+        loop do
+          ids = connection.select_values(batch)
+          ids.each do |id|
+            update = Arel::UpdateManager.new.table(table)
+            update.set([[table[column], Arel::Nodes.build_quoted(destination)], [table[:updated_at], Arel::Nodes.build_quoted(Time.current)]])
+            update.where(table[:id].eq(id))
+            # Contain a uniqueness conflict in its own savepoint: rows after a
+            # skipped duplicate still need to be moved.
+            connection.transaction(requires_new: true) { connection.update(update) }
+          rescue ActiveRecord::RecordNotUnique
+            next
+          end
+          break if ids.size < BATCH_SIZE
+
+          batch = table.project(table[:id]).where(table[column].eq(source))
+            .where(table[:id].gt(ids.last)).order(table[:id].asc).take(BATCH_SIZE)
+        end
+      end
+    end
+
+    module BookmarkRows
+      def self.move(connection, column, source, destination)
+        InteractionRows.move(connection, :bookmarks, column, source, destination)
+      end
+    end
+
     # Dummy class, to make migration possible across version changes
     class Account < ApplicationRecord
       has_one :user, inverse_of: :account
@@ -101,7 +134,7 @@ module Mastodon::CLI
         # to check for (and skip past) uniqueness errors
 
         owned_classes = [
-          Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, Favourite,
+          Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, :favourites,
           Follow, FollowRequest, Block, Mute,
           AccountModerationNote, AccountPin, AccountStat, ListAccount,
           PollVote, Mention
@@ -115,6 +148,11 @@ module Mastodon::CLI
         owned_classes << TagFollow if db_table_exists?(:tag_follows)
 
         owned_classes.each do |klass|
+          if klass == :favourites
+            self.class.with_connection { |connection| InteractionRows.move(connection, :favourites, :account_id, other_account.id, id) }
+            next
+          end
+
           klass.where(account_id: other_account.id).find_each do |record|
             record.update_attribute(:account_id, id)
           rescue ActiveRecord::RecordNotUnique
@@ -489,7 +527,9 @@ module Mastodon::CLI
 
       say 'Deduplicating domain_allows…'
       duplicate_record_ids(:domain_allows, 'domain').each do |row|
-        DomainAllow.where(id: row['ids'].split(',')).order(id: :desc).to_a.drop(1).each(&:destroy)
+        row['ids'].split(',').map(&:to_i).sort.reverse.drop(1).each do |id|
+          NativeDomainAllow.destroy_id(id)
+        end
       end
     ensure
       say 'Restoring domain_allows indexes…'
@@ -745,8 +785,8 @@ module Mastodon::CLI
     end
 
     def merge_statuses!(main_status, duplicate_status)
-      owned_classes = [Favourite, Mention, Poll]
-      owned_classes << Bookmark if db_table_exists?(:bookmarks)
+      InteractionRows.move(database_connection, :favourites, :status_id, duplicate_status.id, main_status.id)
+      owned_classes = [Mention, Poll]
       owned_classes.each do |klass|
         klass.where(status_id: duplicate_status.id).find_each do |record|
           record.update_attribute(:status_id, main_status.id)
@@ -754,6 +794,8 @@ module Mastodon::CLI
           next
         end
       end
+
+      BookmarkRows.move(database_connection, :status_id, duplicate_status.id, main_status.id) if db_table_exists?(:bookmarks)
 
       StatusPin.where(account_id: main_status.account_id, status_id: duplicate_status.id).find_each do |record|
         record.update_attribute(:status_id, main_status.id)

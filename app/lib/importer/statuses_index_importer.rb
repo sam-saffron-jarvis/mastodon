@@ -6,37 +6,13 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     # and calculating the searchable_by for each of them (majority of which
     # would be empty), we approach the index from the other end
 
-    scopes.each do |scope|
-      # We could be tempted to keep track of status IDs we have already processed
-      # from a different scope to avoid indexing them multiple times, but that
-      # could end up being a very large array
+    import_local_statuses
+    import_scope(local_mentions_scope)
+    FavouriteRepository.each_local_batch(limit: @batch_size) { |rows| index_batch(rows) }
+    PollVoteRepository.each_local_voted_status_batch(limit: @batch_size) { |rows| index_batch(rows) }
 
-      scope.reorder(nil).find_in_batches(batch_size: @batch_size) do |tmp|
-        in_work_unit(tmp.map(&:status_id)) do |status_ids|
-          deleted = 0
-
-          bulk = ActiveRecord::Base.connection_pool.with_connection do
-            to_index = index.adapter.default_scope.where(id: status_ids)
-            crutches = Chewy::Index::Crutch::Crutches.new index, to_index
-            to_index.map do |object|
-              # This is unlikely to happen, but the post may have been
-              # un-interacted with since it was queued for indexing
-              if object.searchable_by.empty?
-                deleted += 1
-                { delete: { _id: object.id } }
-              else
-                { index: { _id: object.id, data: index.compose(object, crutches, fields: []) } }
-              end
-            end
-          end
-
-          indexed = bulk.size - deleted
-
-          Chewy::Index::Import::BulkRequest.new(index).perform(bulk)
-
-          [indexed, deleted]
-        end
-      end
+    BookmarkRepository.each_local_batch(limit: @batch_size) do |rows|
+      index_batch(rows)
     end
 
     wait!
@@ -44,37 +20,64 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
 
   private
 
+  def index_batch(tmp)
+    in_work_unit(tmp.map(&:status_id)) do |status_ids|
+      deleted = 0
+
+      bulk = ActiveRecord::Base.connection_pool.with_connection do
+        to_index = index.adapter.default_scope.where(id: status_ids)
+        crutches = Chewy::Index::Crutch::Crutches.new index, to_index
+        to_index.map do |object|
+          # This is unlikely to happen, but the post may have been
+          # un-interacted with since it was queued for indexing
+          if object.searchable_by.empty?
+            deleted += 1
+            { delete: { _id: object.id } }
+          else
+            { index: { _id: object.id, data: index.compose(object, crutches, fields: []) } }
+          end
+        end
+      end
+
+      indexed = bulk.size - deleted
+
+      Chewy::Index::Import::BulkRequest.new(index).perform(bulk)
+
+      [indexed, deleted]
+    end
+  end
+
   def index
     StatusesIndex
   end
 
-  def scopes
-    [
-      local_statuses_scope,
-      local_mentions_scope,
-      local_favourites_scope,
-      local_votes_scope,
-      local_bookmarks_scope,
-    ]
+  def import_scope(scope)
+    scope.reorder(nil).find_in_batches(batch_size: @batch_size) { |rows| index_batch(rows) }
   end
 
   def local_mentions_scope
     Mention.where(account: Account.local, silent: false).select(:id, :status_id)
   end
 
-  def local_favourites_scope
-    Favourite.where(account: Account.local).select(:id, :status_id)
-  end
+  def import_local_statuses
+    query = PrivateStatusSearchQueries::LocalCandidateRows
+    # Active Record coerces LIMIT, but compares the page size to the original value.
+    limit = @batch_size.to_i
+    after_id = nil
+    loop do
+      rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        if after_id.nil?
+          query.call(db, local: true, limit: limit)
+        else
+          query.variant(:after).call(db, local: true, after_id: after_id, limit: limit)
+        end
+      end
+      break if rows.empty?
 
-  def local_bookmarks_scope
-    Bookmark.select(:id, :status_id)
-  end
-
-  def local_votes_scope
-    Poll.joins(:votes).where(votes: { account: Account.local }).select(polls: [:id, :status_id])
-  end
-
-  def local_statuses_scope
-    Status.local.select('"statuses"."id", COALESCE("statuses"."reblog_of_id", "statuses"."id") AS status_id')
+      # Advance by the source row, not the original status ID of a boost.
+      after_id = rows.last.id
+      index_batch(rows)
+      break unless rows.size == @batch_size
+    end
   end
 end

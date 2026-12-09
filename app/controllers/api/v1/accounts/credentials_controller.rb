@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::Accounts::CredentialsController < Api::BaseController
+  include Api::NativePolledRead
+
   before_action -> { doorkeeper_authorize! :profile, :read, :'read:accounts' }, except: [:update]
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, only: [:update]
 
@@ -9,6 +11,9 @@ class Api::V1::Accounts::CredentialsController < Api::BaseController
   before_action :require_potential_user!, only: [:show]
 
   def show
+    payload = native_polled_read(:credentials, %w(allow_nonfunctional)) { NativePolledRead.credentials(current_user) }
+    return render json: payload if payload
+
     @account = current_account
     render json: @account, serializer: REST::CredentialAccountSerializer
   end

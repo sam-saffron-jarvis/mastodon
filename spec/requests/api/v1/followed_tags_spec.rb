@@ -10,7 +10,7 @@ RSpec.describe 'Followed tags' do
       get '/api/v1/followed_tags', headers: headers, params: params
     end
 
-    let!(:tag_follows) { Fabricate.times(2, :tag_follow, account: user.account) }
+    let!(:tag_follows) { Array.new(2) { create_tag_follow(account: user.account) } }
     let(:params)       { {} }
 
     let(:expected_response) do
@@ -20,7 +20,7 @@ RSpec.describe 'Followed tags' do
     end
 
     before do
-      Fabricate(:tag_follow)
+      create_tag_follow(account: Fabricate(:account))
     end
 
     it_behaves_like 'forbidden for wrong scope', 'write write:follows'

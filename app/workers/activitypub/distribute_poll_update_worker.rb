@@ -30,10 +30,17 @@ class ActivityPub::DistributePollUpdateWorker
   def inboxes
     return @inboxes if defined?(@inboxes)
 
-    @inboxes = [@status.mentions, @status.reblogs, @status.preloadable_poll.votes].flat_map do |relation|
+    @inboxes = [@status.mentions, @status.reblogs].flat_map do |relation|
       relation.includes(:account).map do |record|
         record.account.preferred_inbox_url if !record.account.local? && record.account.activitypub?
       end
+    end
+
+    vote_accounts = PollVoteRepository.run(PollVoteQueries::VoterAccounts, poll_id: @status.preloadable_poll.id)
+    accounts = Account.where(id: vote_accounts.uniq).index_by(&:id)
+    vote_accounts.each do |id|
+      account = accounts[id]
+      @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
     end
 
     @inboxes.concat(@account.followers.inboxes) unless @status.direct_visibility?

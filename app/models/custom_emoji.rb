@@ -38,8 +38,6 @@ class CustomEmoji < ApplicationRecord
 
   IMAGE_MIME_TYPES = %w(image/png image/gif image/webp).freeze
 
-  belongs_to :category, class_name: 'CustomEmojiCategory', optional: true
-
   has_one :local_counterpart, -> { where(domain: nil) }, class_name: 'CustomEmoji', primary_key: :shortcode, foreign_key: :shortcode, inverse_of: false, dependent: nil
 
   has_attached_file :image, styles: { static: { format: 'png', convert_options: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp', file_geometry_parser: FastGeometryParser } }, validate_media_type: false, processors: [:lazy_thumbnail]
@@ -59,6 +57,7 @@ class CustomEmoji < ApplicationRecord
 
   remotable_attachment :image, LIMIT
 
+  before_save :save_pending_category, if: :pending_category?
   after_commit :remove_entity_cache
 
   def local?
@@ -69,8 +68,40 @@ class CustomEmoji < ApplicationRecord
     :emoji
   end
 
+  # As with belongs_to, a cached target (including nil) belongs to one FK.
+  def category
+    foreign_key = category_id
+    return @category if category_loaded? && @loaded_category_id == foreign_key
+
+    @category = foreign_key && CustomEmojiCategory.find_by(id: foreign_key)
+    @loaded_category_id = foreign_key
+    @category
+  end
+
+  def category=(record)
+    self.category_id = record&.id
+    preload_category(record)
+  end
+
+  # Like the stock association's loaded? flag, this stays true for a stale
+  # target; the reader decides whether it needs to fetch the current FK.
+  def category_loaded?
+    defined?(@category) ? true : false
+  end
+
+  def preload_category(record)
+    @loaded_category_id = category_id
+    @category = record
+    self
+  end
+
   def featured?
     category&.featured_emoji_id == id
+  end
+
+  def reload(*)
+    remove_instance_variable(:@category) if defined?(@category)
+    super
   end
 
   def copy!
@@ -84,14 +115,14 @@ class CustomEmoji < ApplicationRecord
   end
 
   class << self
-    def from_text(text, domain = nil)
+    def from_text(text, domain = nil, source: nil)
       return [] if text.blank?
 
       shortcodes = text.scan(SCAN_RE).map(&:first).uniq
 
       return [] if shortcodes.empty?
 
-      EntityCache.instance.emoji(shortcodes, domain)
+      EntityCache.instance.emoji(shortcodes, domain, source:)
     end
 
     def search(shortcode)
@@ -100,6 +131,23 @@ class CustomEmoji < ApplicationRecord
   end
 
   private
+
+  # The retired belongs_to autosaved a new category with the emoji in the same
+  # transaction. A new invalid category made the foreign key nil, matching the
+  # stock association's silent skip.
+  def save_pending_category
+    if @category.valid?
+      @category.save
+      self.category_id = @category.id
+      preload_category(@category)
+    else
+      self.category_id = nil
+    end
+  end
+
+  def pending_category?
+    category_loaded? && @category.is_a?(CustomEmojiCategory) && !@category.persisted? && @loaded_category_id == category_id
+  end
 
   def remove_entity_cache
     Rails.cache.delete(EntityCache.instance.to_key(:emoji, shortcode, domain))

@@ -19,6 +19,12 @@ RSpec.describe DeleteMuteWorker do
 
         expect(service).to have_received(:call).with(mute.account, mute.target_account)
       end
+
+      it 'also accepts a singleton array job argument' do
+        worker.perform([mute.id])
+
+        expect(service).to have_received(:call).with(mute.account, mute.target_account)
+      end
     end
 
     context 'with an unexpired mute' do

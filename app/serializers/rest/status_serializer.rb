@@ -37,6 +37,12 @@ class REST::StatusSerializer < ActiveModel::Serializer
   has_one :preloadable_poll, key: :poll, serializer: REST::PollSerializer
   has_one :quote_approval
 
+  def emojis
+    source = instance_options[:emoji_read_source] || instance_options[:home_render_reads]
+    # With no explicit source, standalone poll creation supplies its own.
+    source ? object.emojis(source:) : object.emojis
+  end
+
   def quote
     object.quote if object.quote&.acceptable?
   end
@@ -131,6 +137,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   def bookmarked
     if relationships
       relationships.bookmarks_map[object.id] || false
+    elsif (flags = instance_options[:bookmark_flags])
+      flags.fetch(object.proper.id) { |id| flags[id] = current_user.account.bookmarked?(object) }
     else
       current_user.account.bookmarked?(object)
     end
@@ -175,7 +183,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     {
       automatic: object.proper.quote_policy_as_keys(:automatic),
       manual: object.proper.quote_policy_as_keys(:manual),
-      current_user: object.proper.quote_policy_for_account(current_user&.account),
+      current_user: object.proper.quote_policy_for_account(current_user&.account, follow_source: instance_options[:follow_read_source] || instance_options[:home_render_reads]),
     }
   end
 

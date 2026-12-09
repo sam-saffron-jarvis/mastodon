@@ -1,4 +1,12 @@
 GIT
+  remote: https://github.com/SamSaffron/qsql
+  revision: 83ce5bea2912602a0b4b7cc4f237a47c92e96517
+  ref: 83ce5bea2912602a0b4b7cc4f237a47c92e96517
+  specs:
+    qsql (0.2.0)
+      pg (>= 1.5)
+
+GIT
   remote: https://github.com/mastodon/webpush.git
   revision: 9631ac63045cfabddacc69fc06e919b4c13eb913
   ref: 9631ac63045cfabddacc69fc06e919b4c13eb913
@@ -1054,6 +1062,7 @@ DEPENDENCIES
   public_suffix (~> 7.0)
   puma
   pundit (~> 2.3)
+  qsql!
   rack-attack (~> 6.6)
   rack-cors
   rack-proxy

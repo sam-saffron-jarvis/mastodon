@@ -49,21 +49,28 @@ class PostStatusService < BaseService
   # @option [Enumerable] :allowed_mentions Optional array of expected mentioned account IDs, raises `UnexpectedMentionsError` if unexpected accounts end up in mentions
   # @return [Status]
   def call(account, options = {})
+    @standalone_status = @standalone_photo = false
     @account     = account
     @options     = options
     @text        = @options[:text] || ''
     @in_reply_to = @options[:thread]
     @quoted_status = @options[:quoted_status]
+    @native_plain_commit = @options[:native_plain_commit] && @in_reply_to.nil?
+    @native_plain_response = @native_plain_commit
+    @media = nil
 
     preprocess_attributes!
 
     with_idempotency do
-      validate_media!
-
-      if scheduled?
-        schedule_status!
+      if (photo = create_standalone_photo)
+        @status = photo
       else
-        process_status!
+        validate_media! unless @media
+        if scheduled?
+          schedule_status!
+        else
+          @status = create_immediate_status
+        end
       end
     end
 
@@ -77,7 +84,79 @@ class PostStatusService < BaseService
     e.status
   end
 
+  def native_plain_response?
+    @native_plain_response
+  end
+
+  def standalone_status?
+    @standalone_status
+  end
+
+  def standalone_photo?
+    @standalone_photo
+  end
+
+  def standalone_poll_created?
+    @standalone_status && @options[:native_poll_commit] && @status&.poll_id.present?
+  end
+
   private
+
+  def create_standalone_photo
+    return unless @options[:native_photo_commit] && @options[:scheduled_at].nil? && !idempotency_given? && @quoted_status.nil? && @options[:allowed_mentions].nil?
+
+    ids = @options[:media_ids]
+    return unless ids.is_a?(Array) && ids.size == 1 && (ids.first.is_a?(String) || ids.first.is_a?(Integer))
+
+    id = ids.first.to_i
+    return unless id.between?(-(2**63), (2**63) - 1)
+
+    attributes = status_attributes(media: [])
+    return unless StandalonePlainCreation.photo_supported?(@account, attributes)
+
+    validate_media!(native_photo_id: id)
+    photo = @media.sole
+    snapshot = photo.attributes_before_type_cast.deep_dup
+    # Draft validation can mutate both objects. If the writer declines before
+    # writing, use the same media snapshot on Rails, not a second eligibility read.
+    attributes[:text] = attributes[:text].dup
+    status = StandalonePlainCreation.new(@account, attributes).call(photo:)
+    if status
+      @standalone_status = @standalone_photo = true
+    else
+      @media = [instantiate_photo(snapshot)]
+    end
+    status
+  end
+
+  def create_immediate_status
+    attributes = status_attributes
+    if standalone_creation_requested?(attributes) && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
+       standalone_reply_options? && StandalonePlainCreation.supported?(@account, attributes)
+      @standalone_status = true
+      @native_plain_commit = true unless attributes.key?(:poll_attributes)
+      StandalonePlainCreation.new(@account, attributes).call
+    else
+      ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
+                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit)
+    end
+  end
+
+  def standalone_creation_requested?(attributes)
+    if attributes.key?(:poll_attributes)
+      @options[:native_poll_commit] && @options[:scheduled_at].nil? && !idempotency_given? &&
+        (@in_reply_to.nil? || @options[:native_plain_commit])
+    else
+      @options[:native_plain_commit] && (!idempotency_given? || @options[:native_keyed_create])
+    end
+  end
+
+  def standalone_reply_options?
+    @in_reply_to.nil? || (
+      @options.values_at(:scheduled_at, :media_ids, :idempotency, :sensitive, :spoiler_text).all?(&:nil?) &&
+        (@options[:poll].nil? || @options[:native_poll_commit])
+    )
+  end
 
   def preprocess_attributes!
     @sensitive    = (@options[:sensitive].nil? ? @account.user&.setting_default_sensitive : @options[:sensitive]) || @options[:spoiler_text].present?
@@ -91,97 +170,135 @@ class PostStatusService < BaseService
     raise ActiveRecord::RecordInvalid
   end
 
-  def process_status!
-    @status = @account.statuses.new(status_attributes)
-    process_mentions_service.call(@status)
-    safeguard_mentions!(@status)
-    safeguard_private_mention_quote!(@status)
-    attach_tagged_objects!(@status)
-    attach_quote!(@status)
-
-    antispam = Antispam.new(@status)
-    antispam.local_preflight_check!
-
-    # The following transaction block is needed to wrap the UPDATEs to
-    # the media attachments when the status is created
-    ApplicationRecord.transaction do
-      @status.save!
-    end
-  end
-
-  def safeguard_private_mention_quote!(status)
-    return if @quoted_status.nil? || @visibility.to_sym != :direct
-
-    # The mentions array test here is awkward because the relationship is not persisted at this time
-    return if @quoted_status.account_id == @account.id || status.mentions.to_a.any? { |mention| mention.account_id == @quoted_status.account_id && !mention.silent }
-
-    status.errors.add(:base, I18n.t('statuses.errors.quoted_user_not_mentioned'))
-    raise ActiveRecord::RecordInvalid, status
-  end
-
-  def attach_quote!(status)
-    return if @quoted_status.nil?
-
-    status.quote = Quote.create(quoted_status: @quoted_status, status: status)
-    status.quote.ensure_quoted_access
-
-    status.quote.accept! if @quoted_status.local? && StatusPolicy.new(@status.account, @quoted_status).quote?
-  end
-
-  def attach_tagged_objects!(status)
-    ProcessLinksService.new.call(status)
-  end
-
-  def safeguard_mentions!(status)
-    return if @options[:allowed_mentions].nil?
-
-    expected_account_ids = @options[:allowed_mentions].map(&:to_i)
-
-    unexpected_accounts = status.mentions.map(&:account).to_a.reject { |mentioned_account| expected_account_ids.include?(mentioned_account.id) }
-    return if unexpected_accounts.empty?
-
-    raise UnexpectedMentionsError.new('Post would be sent to unexpected accounts', unexpected_accounts)
-  end
-
   def schedule_status!
-    status_for_validation = @account.statuses.build(status_attributes)
-    safeguard_private_mention_quote!(status_for_validation)
+    attributes = status_attributes
+    standalone = standalone_schedule?(attributes)
+    status_for_validation = if standalone
+                              StandalonePlainCreation.build_draft(@account, attributes)
+                            else
+                              @account.statuses.build(attributes)
+                            end
+    ImmediateCreation.check_private_mention_quote!(status_for_validation, @quoted_status, @visibility)
+    Antispam.new(status_for_validation).local_preflight_check!
+    raise ActiveRecord::RecordInvalid unless status_for_validation.valid?
 
-    antispam = Antispam.new(status_for_validation)
-    antispam.local_preflight_check!
-
-    if status_for_validation.valid?
-      # Marking the status as destroyed is necessary to prevent the status from being
-      # persisted when the associated media attachments get updated when creating the
-      # scheduled status.
-      status_for_validation.destroy
-
-      # The following transaction block is needed to wrap the UPDATEs to
-      # the media attachments when the scheduled status is created
-
-      ApplicationRecord.transaction do
-        @status = @account.scheduled_statuses.create!(scheduled_status_attributes)
-      end
+    # There is nothing to autosave from the standalone draft. Only the
+    # scheduled row should reach the independent writer.
+    if standalone && plain_validation_draft?(status_for_validation) && HomeTimelineDatabase.scheduled_status_creation_writer_available?
+      @status = NativeScheduledStatus.create_standalone!(account_id: @account.id, scheduled_at: @scheduled_at, params: scheduled_options)
     else
-      raise ActiveRecord::RecordInvalid
+      # Destroy the validation draft so it cannot be persisted when its media
+      # attachments are updated. Keep those updates in the Rails transaction.
+      status_for_validation.destroy
+      ApplicationRecord.transaction do
+        @status = NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
+      end
     end
   rescue Antispam::SilentlyDrop
-    @status = @account.scheduled_statuses.new(scheduled_status_attributes).tap(&:delete)
+    @status = NativeScheduledStatus.unsaved(account_id: @account.id, **scheduled_status_attributes)
+  end
+
+  def standalone_schedule?(attributes)
+    @options[:native_plain_schedule] && !idempotency_given? && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
+      HomeTimelineDatabase.scheduled_status_creation_writer_available? && !Account.current_scope && !Account.default_scopes? &&
+      !attributes.key?(:poll_attributes) && StandalonePlainCreation.supported?(@account, attributes) && Extractor.extract_hashtags(attributes[:text]).empty?
+  end
+
+  def plain_validation_draft?(draft)
+    draft.new_record? && draft.id.nil? && !draft.destroyed? && Status.reflect_on_all_associations.none? do |reflection|
+      name = reflection.name
+      !%i(account application).include?(name) && draft.association_cached?(name) && draft.association(name).target.present?
+    end
   end
 
   def postprocess_status!
-    process_hashtags_service.call(@status)
+    if @native_plain_commit || @standalone_status
+      source = @standalone_status && !Status.connection_pool.active_connection? ? HomeTimelineDatabase : Qsql.source
+      process_hashtags_service.call(@status, empty_tags_source: source)
+    else
+      process_hashtags_service.call(@status)
+    end
     Trends.tags.register(@status)
     LinkCrawlWorker.perform_async(@status.id)
     DistributionWorker.perform_async(@status.id)
     process_email_subscriptions!
     ActivityPub::DistributionWorker.perform_async(@status.id)
-    PollExpirationNotifyWorker.perform_at(@status.poll.expires_at, @status.poll.id) if @status.poll
+    preload_standalone_dispatch_children if @standalone_status
+    poll = poll_for_notification
+    PollExpirationNotifyWorker.perform_at(poll.expires_at, poll.id) if poll
+    preload_standalone_poll_quote if standalone_poll_created?
     ActivityPub::QuoteRequestWorker.perform_async(@status.quote.id) if @status.quote&.quoted_status.present? && !@status.quote&.quoted_status&.local?
   end
 
+  def preload_standalone_poll_quote
+    association = @status.association(:quote)
+    return unless NativeStatusPollRender.unloaded?(association)
+
+    # This is the first stock quote read, after expiry was enqueued. A late
+    # quote (including one attached by a dispatch hook) uses the stock loader.
+    present = HomeTimelineDatabase.read_status_creation(Quote) do |db|
+      NativeStatusCreationQueries::QuotePresent.call(db, status_id: @status.id)
+    end
+    association.target = nil if present == false
+  end
+
+  def preload_standalone_dispatch_children
+    pool = Status.connection_pool
+    return if pool.active_connection? || @status.poll_id || Status.current_role != :writing || Status.current_preventing_writes
+
+    associations = %i(poll quote).to_h { |name| [name, @status.association(name)] }
+    return if associations.values.any? do |association|
+      model = association.klass
+      association.loaded? || association.target || model.current_scope || model.default_scopes? || !model.connection_pool.equal?(pool)
+    end
+
+    result = HomeTimelineDatabase.with(connection_owner: Status) do |db|
+      read_dispatch_children(db)
+    end
+    return unless result
+
+    associations.each { |name, association| association.target = nil unless result.public_send(name) }
+  end
+
+  def read_dispatch_children(db)
+    NativeStatusCreationQueries::DispatchChildren.call(db, status_id: @status.id)
+  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+    pg = db.pg
+    raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+
+    nil
+  end
+
+  def poll_for_notification
+    return @status.poll unless @native_plain_commit && @status.instance_of?(Status) && @status.persisted?
+
+    association = @status.association(:poll)
+    pool = Status.connection_pool
+    return @status.poll if association.loaded? || association.target || @status.poll_id || Poll.current_scope || Poll.default_scopes? || !Poll.connection_pool.equal?(pool)
+
+    poll = if @standalone_status && !pool.active_connection?
+             HomeTimelineDatabase.with(connection_owner: Status) { |db| poll_exists_on_writer?(db) }
+           else
+             pool.with_connection(prevent_permanent_checkout: true) do
+               Qsql.source.with(connection_owner: Status) { |db| poll_exists_on_writer?(db) }
+             end
+           end
+    return @status.poll if poll
+
+    association.target = nil
+  end
+
+  def poll_exists_on_writer?(db)
+    NativeStatusCreationQueries::PollPresent.call(db, status_id: @status.id)
+  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+    pg = db.pg
+    raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+
+    true
+  end
+
   def process_email_subscriptions!
-    return unless Rails.application.config.x.email_subscriptions && Setting.email_subscriptions &&
+    return unless Rails.application.config.x.email_subscriptions && email_subscriptions_enabled? &&
       @status.public_visibility? && (!@status.reply? || @status.in_reply_to_account_id == @status.account_id) &&
       @status.account.user_can?(:manage_email_subscriptions) &&
       @status.account.user_email_subscriptions_enabled?
@@ -194,25 +311,49 @@ class PostStatusService < BaseService
     EmailDistributionWorker.perform_in(EMAIL_DISTRIBUTION_DELAY, @status.account_id)
   end
 
-  def validate_media!
-    if @options[:media_ids].blank? || !@options[:media_ids].is_a?(Enumerable)
+  def email_subscriptions_enabled?
+    if @standalone_status && !Status.connection_pool.active_connection?
+      Setting['email_subscriptions', source: HomeTimelineDatabase]
+    else
+      Setting.email_subscriptions
+    end
+  end
+
+  def validate_media!(native_photo_id: nil)
+    ids = @options[:media_ids]
+    if ids.blank? || !ids.is_a?(Enumerable)
       @media = []
       return
     end
 
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.too_many') if @options[:media_ids].size > Status::MEDIA_ATTACHMENTS_LIMIT
+    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.too_many') if ids.size > Status::MEDIA_ATTACHMENTS_LIMIT
 
-    @media = @account.media_attachments.where(status_id: nil).where(id: @options[:media_ids].take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:to_i))
+    @media = if native_photo_id
+               read_photo_snapshot(native_photo_id)
+             else
+               @account.media_attachments.where(status_id: nil).where(id: ids.take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:to_i))
+             end
 
-    not_found_ids = @options[:media_ids].map(&:to_i) - @media.map(&:id)
+    not_found_ids = ids.map(&:to_i) - @media.map(&:id)
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_found', ids: not_found_ids.join(', ')) if not_found_ids.any?
 
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video') if @media.size > 1 && @media.find(&:audio_or_video?)
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready') if @media.any?(&:not_processed?)
   end
 
-  def process_mentions_service
-    ProcessMentionsService.new
+  def read_photo_snapshot(id)
+    row = HomeTimelineDatabase.with(connection_owner: MediaAttachment) do |db|
+      NativeStatusCreationQueries::FindUnattachedPhoto.call(db, id:, account_id: @account.id)
+    end
+    row ? [instantiate_photo(row.to_h.stringify_keys)] : []
+  end
+
+  def instantiate_photo(attributes)
+    MediaAttachment.instantiate(attributes).tap do |photo|
+      association = @account.association(:media_attachments)
+      association.set_inverse_instance_from_queries(photo)
+      association.set_strict_loading(photo)
+    end
   end
 
   def process_hashtags_service
@@ -232,8 +373,13 @@ class PostStatusService < BaseService
   end
 
   def idempotency_duplicate
+    # A hit must select its response path from the stored status, not the new request.
+    @native_plain_response = false
     if scheduled?
-      @account.scheduled_statuses.find(@idempotency_duplicate)
+      NativeScheduledStatus.find_owned!(@account.id, @idempotency_duplicate)
+    elsif @options[:native_keyed_create] && (status = PlainIdempotencyHit.find(@account, @idempotency_duplicate))
+      @native_plain_response = true
+      status
     else
       @account.statuses.find(@idempotency_duplicate)
     end
@@ -265,11 +411,11 @@ class PostStatusService < BaseService
     ActivityTracker.increment('activity:interactions')
   end
 
-  def status_attributes
+  def status_attributes(media: @media)
     {
       text: @text,
-      media_attachments: @media || [],
-      ordered_media_attachment_ids: (@options[:media_ids] || []).map(&:to_i) & @media.map(&:id),
+      media_attachments: media,
+      ordered_media_attachment_ids: (@options[:media_ids] || []).map(&:to_i) & media.map(&:id),
       thread: @in_reply_to,
       poll_attributes: poll_attributes,
       sensitive: @sensitive,
@@ -298,6 +444,12 @@ class PostStatusService < BaseService
 
   def scheduled_options
     @options.dup.tap do |options_hash|
+      # Execution hints are not persisted in scheduled post parameters.
+      options_hash.delete(:native_plain_commit)
+      options_hash.delete(:native_poll_commit)
+      options_hash.delete(:native_plain_schedule)
+      options_hash.delete(:native_keyed_create)
+      options_hash.delete(:native_photo_commit)
       options_hash[:in_reply_to_id]  = options_hash.delete(:thread)&.id
       options_hash[:application_id]  = options_hash.delete(:application)&.id
       options_hash[:quoted_status_id] = options_hash.delete(:quoted_status)&.id

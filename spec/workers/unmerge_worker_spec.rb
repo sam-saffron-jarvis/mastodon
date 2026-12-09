@@ -44,7 +44,7 @@ RSpec.describe UnmergeWorker do
           subject
 
           expect(manager_service)
-            .to have_received(:unmerge_from_list).with(account, list)
+            .to have_received(:unmerge_from_list).with(account, having_attributes(id: list.id))
         end
       end
     end

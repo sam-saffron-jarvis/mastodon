@@ -5,19 +5,20 @@ class Api::V1::ListsController < Api::BaseController
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:index, :show]
 
   before_action :require_user!
-  before_action :set_list, except: [:index, :create]
+  before_action :set_list, only: :update
 
   def index
-    @lists = List.where(account: current_account).all
+    @lists = ListQueries.db { |db| ListQueries::OwnedSummaries.call(db, account_id: current_user.account_id) }
     render json: @lists, each_serializer: REST::ListSerializer
   end
 
   def show
+    @list = Lists::List.find_owned!(current_user.account_id, params[:id])
     render json: @list, serializer: REST::ListSerializer
   end
 
   def create
-    @list = List.create!(list_params.merge(account: current_account))
+    @list = Lists::List.create!(current_account, list_params)
     render json: @list, serializer: REST::ListSerializer
   end
 
@@ -27,14 +28,15 @@ class Api::V1::ListsController < Api::BaseController
   end
 
   def destroy
-    @list.destroy!
+    Lists::List.destroy_owned!(current_user.account_id, params[:id])
     render_empty
   end
 
   private
 
   def set_list
-    @list = List.where(account: current_account).find(params[:id])
+    @list = Lists::List.find_owned!(current_user.account_id, params[:id])
+    @list.account = current_account
   end
 
   def list_params

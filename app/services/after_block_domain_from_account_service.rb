@@ -44,14 +44,18 @@ class AfterBlockDomainFromAccountService < BaseService
   end
 
   def reject_pending_follow_requests!
-    FollowRequest.where(target_account: @account).where(account: Account.where(domain: @domain)).includes(:account).reorder(nil).find_each do |follow_request|
-      reject_follow!(follow_request)
+    FollowRequests.each_for_domain(@account.id, @domain) do |follow_request|
+      FollowRequests.destroy!(follow_request)
+      deliver_reject(follow_request)
     end
   end
 
   def reject_follow!(follow)
     follow.destroy
+    deliver_reject(follow)
+  end
 
+  def deliver_reject(follow)
     return unless follow.account.activitypub?
 
     ActivityPub::DeliveryWorker.perform_async(serialize_payload(follow, ActivityPub::RejectFollowSerializer).to_json, @account.id, follow.account.inbox_url)

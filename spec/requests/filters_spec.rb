@@ -26,9 +26,10 @@ RSpec.describe 'Filters' do
   end
 
   describe 'PUT /filters/:id' do
-    before { sign_in(filter.account.user) }
+    before { sign_in(user) }
 
-    let(:filter) { Fabricate :custom_filter }
+    let(:user) { Fabricate(:user) }
+    let(:filter) { Fabricate(:custom_filter, account: user.account) }
 
     it 'gracefully handles invalid nested params' do
       put filter_path(filter, custom_filter: 'invalid')

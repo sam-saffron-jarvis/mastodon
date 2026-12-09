@@ -6,6 +6,15 @@ class HomeFeed < Feed
     super(:home, account.id, options)
   end
 
+  def get_kept_page(limit, max_id, since_id, min_id)
+    selection = HomeStatusPage.select_candidates(redis:, account_id: @account.id, limit:, max_id:, since_id:, min_id:, filters: @options)
+    return [] unless selection.read_required?
+
+    rows = HomeTimelineDatabase.with { |db| selection.load(db) }
+    # The existing preloader and REST serializer still consume Status records.
+    rows.map! { |row| Status.instantiate(row.to_h.stringify_keys) }
+  end
+
   def async_refresh
     @async_refresh ||= AsyncRefresh.new(redis_regeneration_key)
   end

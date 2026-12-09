@@ -4,6 +4,8 @@ class ActivityPub::NoteSerializer < ActivityPub::Serializer
   include FormattingHelper
   include JsonLdHelper
 
+  SELF_REPLIES_LIMIT = 5
+
   context_extensions :atom_uri, :conversation, :sensitive, :voters_count, :quotes, :interaction_policies
 
   attributes :id, :type, :summary,
@@ -59,7 +61,7 @@ class ActivityPub::NoteSerializer < ActivityPub::Serializer
   end
 
   def replies
-    replies = object.self_replies(5).pluck(:id, :uri)
+    replies = instance_options.dig(:outbox_self_replies, object.id) || object.self_replies(SELF_REPLIES_LIMIT).pluck(:id, :uri)
     last_id = replies.last&.first
 
     ActivityPub::CollectionPresenter.new(

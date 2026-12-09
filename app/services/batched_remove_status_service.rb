@@ -75,7 +75,7 @@ class BatchedRemoveStatusService < BaseService
   end
 
   def unpush_from_list_timelines(account, statuses)
-    account.lists_for_local_distribution.select(:id, :account_id).includes(account: :user).reorder(nil).find_each do |list|
+    Lists::List.local_distribution(account.id, with_accounts: true).each do |list|
       statuses.each do |status|
         FeedManager.instance.unpush_from_list(list, status)
       end

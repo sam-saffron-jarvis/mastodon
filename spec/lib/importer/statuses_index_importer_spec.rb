@@ -13,4 +13,64 @@ RSpec.describe Importer::StatusesIndexImporter do
       expect { importer.import! }.to update_index(StatusesIndex)
     end
   end
+
+  context 'when importing with different CLI batch sizes' do
+    let(:account) { Fabricate(:account) }
+    let(:voter) { Fabricate(:account) }
+    let(:statuses) { Fabricate.times(4, :status, account:) }
+
+    before do
+      statuses.each do |status|
+        FavouriteRepository.create!(account:, status: status)
+        BookmarkRepository.create_or_find!(account:, status: status)
+        poll = Fabricate(:poll, account:, status: status)
+        Fabricate(:poll_vote, account: voter, poll: poll)
+      end
+    end
+
+    [2, 2.5, 3.0].each do |limit|
+      it "matches stock importer work units for batch size #{limit}" do
+        importer = described_class.new(batch_size: limit, executor: Concurrent::ImmediateExecutor.new)
+        batches = []
+        # Only replace the transport-facing work unit. Exercise all actual scans.
+        allow(importer).to receive(:in_work_unit) { |ids| batches << ids }
+
+        importer.import!
+
+        page_size = limit.to_i
+        expected = statuses.map(&:id).each_slice(page_size).to_a
+        expected = expected.take(1) if page_size < limit
+        # Status, Favourite, PollVote and Bookmark have an identical ID order
+        # in this fixture; there are no mentions. Each source honors the limit.
+        expect(batches).to eq(expected * 4)
+      end
+    end
+  end
+
+  describe 'local rebuild candidates' do
+    let(:large_id) { 9_007_199_254_740_993 }
+    let(:importer) { described_class.new(batch_size: 2, executor: Concurrent::ImmediateExecutor.new) }
+
+    before do
+      account = Fabricate(:account, indexable: false)
+      remote_uri = 'https://remote.example/status'
+      Status.unscoped.insert_all!([
+        { id: -8, local: true, uri: remote_uri, reblog_of_id: nil, deleted_at: nil, visibility: :private },
+        { id: -7, local: true, uri: nil, reblog_of_id: nil, deleted_at: Time.current, visibility: :public },
+        { id: -6, local: false, uri: "#{remote_uri}/original", reblog_of_id: nil, deleted_at: nil, visibility: :public },
+        { id: 0, local: true, uri: nil, reblog_of_id: -6, deleted_at: nil, visibility: :public },
+        { id: large_id, local: nil, uri: nil, reblog_of_id: nil, deleted_at: nil, visibility: :unlisted },
+        { id: large_id + 1, local: false, uri: nil, reblog_of_id: nil, deleted_at: nil, visibility: :direct },
+      ].map { |row| row.merge(account_id: account.id) })
+      allow(importer).to receive(:in_work_unit)
+    end
+
+    it 'uses source ID order and keeps boosts, opted-out authors, and non-public visibility' do
+      importer.import!
+
+      expect(importer).to have_received(:in_work_unit).with([-8, -6]).ordered
+      expect(importer).to have_received(:in_work_unit).with([large_id, large_id + 1]).ordered
+      expect(importer).to have_received(:in_work_unit).exactly(2).times
+    end
+  end
 end

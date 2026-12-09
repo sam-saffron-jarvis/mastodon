@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::DomainBlocksController < Api::BaseController
+  include Api::NativeWriteExperiment
+
   BLOCK_LIMIT = 100
 
   before_action -> { doorkeeper_authorize! :follow, :read, :'read:blocks' }, only: :show
@@ -14,13 +16,17 @@ class Api::V1::DomainBlocksController < Api::BaseController
   end
 
   def create
-    current_account.block_domain!(domain_block_params[:domain])
-    AfterAccountDomainBlockWorker.perform_async(current_account.id, domain_block_params[:domain])
+    domain = domain_block_params[:domain]
+    blocked = native_write(:domain_block) { NativeGraphWrite.new(current_account).block_domain(domain) }
+    current_account.block_domain!(domain) unless blocked
+    AfterAccountDomainBlockWorker.perform_async(current_account.id, domain)
     render_empty
   end
 
   def destroy
-    current_account.unblock_domain!(domain_block_params[:domain])
+    domain = domain_block_params[:domain]
+    unblocked = native_write(:domain_unblock) { NativeGraphWrite.new(current_account).unblock_domain(domain) }
+    current_account.unblock_domain!(domain) unless unblocked
     render_empty
   end
 

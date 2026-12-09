@@ -13,8 +13,8 @@ RSpec.describe 'account featured tags API' do
     end
 
     before do
-      account.featured_tags.create!(name: 'foo')
-      account.featured_tags.create!(name: 'bar')
+      create_featured_tag(account: account, name: 'foo')
+      create_featured_tag(account: account, name: 'bar')
     end
 
     it 'returns the expected tags', :aggregate_failures do

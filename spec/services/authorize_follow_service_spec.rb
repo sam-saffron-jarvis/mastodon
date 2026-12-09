@@ -11,7 +11,7 @@ RSpec.describe AuthorizeFollowService do
     let(:bob) { Fabricate(:account, username: 'bob') }
 
     before do
-      FollowRequest.create(account: bob, target_account: sender)
+      bob.request_follow!(sender)
     end
 
     it 'removes follow request and creates follow relation' do
@@ -28,7 +28,7 @@ RSpec.describe AuthorizeFollowService do
     let(:bob) { Fabricate(:account, username: 'bob', domain: 'example.com', protocol: :activitypub, inbox_url: 'http://example.com/inbox') }
 
     before do
-      FollowRequest.create(account: bob, target_account: sender)
+      bob.request_follow!(sender)
       stub_request(:post, bob.inbox_url).to_return(status: 200)
     end
 

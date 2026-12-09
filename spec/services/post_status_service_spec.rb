@@ -37,7 +37,7 @@ RSpec.describe PostStatusService do
       status = subject.call(account, text: 'Hi future!', media_ids: [media.id.to_s], scheduled_at: future)
 
       expect(status)
-        .to be_a(ScheduledStatus)
+        .to be_a(NativeScheduledStatus::Status)
         .and have_attributes(
           scheduled_at: eq(future),
           params: include(
@@ -47,6 +47,16 @@ RSpec.describe PostStatusService do
         )
       expect(media.reload.status).to be_nil
       expect(Status.where(text: 'Hi future!')).to_not exist
+    end
+
+    it 'does not query persisted favourites or bookmarks when discarding the validation draft' do
+      allow(FavouriteRepository).to receive(:destroy_for_status).and_call_original
+      allow(BookmarkRepository).to receive(:destroy_for_status).and_call_original
+
+      expect(subject.call(account, text: 'Hi future!', scheduled_at: future)).to be_persisted
+
+      expect(FavouriteRepository).not_to have_received(:destroy_for_status)
+      expect(BookmarkRepository).not_to have_received(:destroy_for_status)
     end
 
     it 'does not change statuses_count of account or replies_count of thread previous status' do

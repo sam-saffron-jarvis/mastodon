@@ -13,7 +13,11 @@ module Admin
       authorize :custom_emoji, :index?
 
       @custom_emojis = filtered_custom_emojis.eager_load(:local_counterpart).page(params[:page])
-      @form          = Form::CustomEmojiBatch.new
+      if params[:local] == '1'
+        @custom_emoji_categories = CustomEmojiCategory.alphabetic
+        CustomEmojiCategory.preload(@custom_emojis.to_a, source: @custom_emoji_categories.to_a)
+      end
+      @form = Form::CustomEmojiBatch.new
     end
 
     def new
