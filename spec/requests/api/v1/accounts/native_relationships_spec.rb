@@ -13,17 +13,17 @@ RSpec.describe 'Native account relationships API' do
   let(:deleted) { Fabricate(:account, requested_deletion: true) }
   let(:missing_id) { 9_000_000_000_000_000_000 }
 
-  def read_relationships(params, native:, request_headers: headers)
+  def read_relationships(params, native:, request_headers: headers, request_path: path)
     events = []
     queries = []
     observer = ->(*args) { events << args.last.slice(:endpoint, :path, :reason) }
     sql = ->(*args) { queries << args.last[:label] }
     ActiveSupport::Notifications.subscribed(observer, 'native.polled_read') do
       ActiveSupport::Notifications.subscribed(sql, 'sql.qsql') do
-        get path, params:, headers: native ? request_headers.merge('X-Qsql-Native' => '1') : request_headers
+        get request_path, params:, headers: native ? request_headers.merge('X-Qsql-Native' => '1') : request_headers
       end
     end
-    [[response.status, response.body, response.headers.values_at('Link', 'ETag', 'Cache-Control', 'Vary')],
+    [[response.status, response.body, response.headers.values_at('Link', 'ETag', 'Cache-Control', 'Vary', 'WWW-Authenticate')],
      events, queries.grep(/\ANativePolledReadQueries::/).map { |query| query.delete_prefix('NativePolledReadQueries::') }]
   end
 
@@ -142,6 +142,171 @@ RSpec.describe 'Native account relationships API' do
       sample = ids.sample(random.rand(1..ids.size), random:)
       sample += sample.sample(2, random:) if random.rand(2).zero?
       expect_parity({ id: sample.one? && random.rand(2).zero? ? sample.first : sample, with_suspended: %w(true false 0).sample(random:) })
+    end
+  end
+
+  describe 'default browser batch' do
+    let(:ids) { [allowed.id, suspended.id, missing_id, deleted.id, viewer.id, blocked.id, allowed.id] }
+    let(:query) { browser_query(ids) }
+
+    def browser_query(target_ids, key: 'id[]', flag_last: false)
+      id_params = target_ids.map { |id| "#{key}=#{id}" }.join('&')
+      flag_last ? "#{id_params}&with_suspended=true" : "with_suspended=true&#{id_params}"
+    end
+
+    def read_browser_batch(request_query = query, request_headers: headers, stock: false, opt_in: false)
+      @stock_browser_batch = stock
+      read_relationships(nil, native: opt_in, request_headers:, request_path: "#{path}?#{request_query}")
+    end
+
+    def auth_queries(&block)
+      capture_notifications('sql.qsql', &block).map { |event| event.payload[:label] }.grep(/\ANativeApiAuthQueries::/)
+    end
+
+    def expect_independent_auth_reads(&block)
+      events = capture_notifications(/\Asql\.(active_record|qsql)\z/, &block)
+      expect(events.filter_map { |event| event.payload[:label] if event.name == 'sql.qsql' })
+        .to eq(%w(NativeApiAuthQueries::Discriminator NativeApiAuthQueries::Lookup))
+      expect(events.filter_map { |event| event.payload[:sql] if event.name == 'sql.active_record' })
+        .not_to include(a_string_matching(/\bSELECT\b.*\bFROM\s+"?(?:oauth_access_tokens|users)\b/im))
+    end
+
+    def revoke_in_per_token_throttle
+      bucket = "throttle_per_token_api:#{token.id}"
+      allow(Rack::Attack.cache).to receive(:count).and_wrap_original do |count, key, period|
+        count.call(key, period).tap do
+          token.update_column(:revoked_at, Time.current) if key == bucket && token.revoked_at.nil?
+        end
+      end
+    end
+
+    before do
+      allow(NativeApiAuth).to receive(:account_relationships_request?).and_wrap_original do |predicate, request|
+        !@stock_browser_batch && predicate.call(request)
+      end
+      user.update!(current_sign_in_at: Time.current)
+      token.update!(last_used_at: Time.current)
+    end
+
+    it 'keeps the default on stock in a Rails transaction without changing the render opt-in', :aggregate_failures do
+      ApplicationRecord.transaction(requires_new: true) do
+        expect(ApplicationRecord.connection_pool.active_connection&.transaction_open?).to be(true)
+        stock = read_browser_batch(stock: true)
+        expect(auth_queries { expect(read_browser_batch).to eq(stock) }).to be_empty
+        opt_in = read_browser_batch(opt_in: true)
+        expect_candidate(opt_in)
+        expect(opt_in.first).to eq(stock.first)
+        expect(opt_in.last).to include('RelationshipTargets')
+      end
+    end
+
+    context 'with committed accounts', :clean_committed_records, use_transactional_tests: false do
+      it 'matches complete cold and warm stock responses and cache entries, including after invalidation', :aggregate_failures do
+        viewer.follow!(blocked, reblogs: false, notify: true, languages: %w(en fr))
+        AccountDomainBlock.create!(account: viewer, domain: blocked.domain)
+        query
+        Rails.cache.clear
+        stock = read_browser_batch(stock: true)
+        keys = ids.uniq.map { |id| relationship_key(id) } + [domain_key(allowed.domain), domain_key(blocked.domain)]
+        stock_cache = Rails.cache.read_multi(*keys)
+        Rails.cache.clear
+
+        cold = nil
+        sql = capture_notifications(/\Asql\.(active_record|qsql)\z/) { cold = read_browser_batch }
+        expect_candidate(cold)
+        expect(cold.first).to eq(stock.first)
+        expect(cold.last).to eq(%w(RelationshipTargets Relationships DomainBlocks))
+        expect(sql.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::Discriminator', 'NativeApiAuthQueries::Lookup')
+        ar_queries = sql.filter_map { |event| event.payload[:sql] if event.name == 'sql.active_record' }
+        expect(ar_queries).not_to include(a_string_matching(/\b(?:FROM|JOIN)\s+"?(?:accounts|users|follows|oauth_access_tokens)\b/i))
+        expect(Rails.cache.read_multi(*keys)).to eq(stock_cache)
+
+        warm = read_browser_batch
+        expect(warm.first).to eq(cold.first)
+        expect(warm.last).to eq(['RelationshipTargets'])
+
+        viewer.unfollow!(blocked)
+        refreshed = read_browser_batch
+        expect(expect_candidate(refreshed)).to include(a_hash_including('id' => blocked.id.to_s, 'following' => false, 'domain_blocking' => true))
+        expect(refreshed.last).to eq(%w(RelationshipTargets Relationships))
+        expect(refreshed.first).to eq(read_browser_batch(stock: true).first)
+      end
+
+      it 'supports a 39-ID encoded batch with the flag last and a signed bigint boundary ID', :aggregate_failures do
+        encoded_query = browser_query(ids + [2**63 - 1] * 32, key: 'id%5b%5d', flag_last: true)
+        result = read_browser_batch(encoded_query)
+        expect_candidate(result)
+        expect(result.first).to eq(read_browser_batch(encoded_query, stock: true).first)
+      end
+
+      it 'uses stock auth and rendering for alternative parameters and cookie requests' do
+        [browser_query(ids.take(6)), browser_query(ids * 6), query.sub('true', '1'), "#{query}&with_suspended=true",
+         query.sub("id[]=#{ids.first}", "id[]=0#{ids.first}"), query.sub("id[]=#{missing_id}", "id[]=#{2**63}"),
+         "#{query}&format=json", "#{query}&access_token=#{token.token}"].each do |fallback_query|
+          stock = read_browser_batch(fallback_query, stock: true)
+          expect(auth_queries { expect(read_browser_batch(fallback_query)).to eq(stock) }).to be_empty
+        end
+
+        request_headers = headers.merge('Cookie' => 'relationship-probe=present')
+        stock = read_browser_batch(request_headers:, stock: true)
+        expect(auth_queries { expect(read_browser_batch(request_headers:)).to eq(stock) }).to be_empty
+      end
+
+      it 'keeps prevented-write contexts on stock', :aggregate_failures do
+        stock = read_browser_batch(stock: true)
+        expect_candidate(stock, route: nil)
+
+        # With only a primary, ApplicationRecord inherits the Base connection;
+        # a role block scoped to ApplicationRecord would not prevent writes.
+        ActiveRecord::Base.connected_to(role: :writing, prevent_writes: true) do
+          expect(Account.current_preventing_writes).to be(true)
+          expect(Doorkeeper::AccessToken.current_preventing_writes).to be(true)
+          expect(auth_queries { expect(read_browser_batch).to eq(stock) }).to be_empty
+        end
+      end
+
+      it 'keeps replica configurations on stock in both Rack and the controller', :aggregate_failures do
+        stock = read_browser_batch(stock: true)
+        expect_candidate(stock, route: nil)
+
+        # Exercise the module predicate in Rack and its instance copy in the
+        # controller without switching the test database's boot-time roles.
+        ClimateControl.modify REPLICA_DB_NAME: 'relationship-replica-probe' do
+          expect(auth_queries { expect(read_browser_batch).to eq(stock) }).to be_empty
+          opted_in = read_browser_batch(opt_in: true)
+          expect_candidate(opted_in, route: :fallback, reason: :read_replica)
+          expect(opted_in.first).to eq(stock.first)
+          expect(opted_in.last).to be_empty
+        end
+      end
+
+      it 'uses stock auth and rendering for an unsupported token configuration', :aggregate_failures do
+        allow(Doorkeeper.configuration).to receive(:token_secret_fallback_strategy).and_return(Doorkeeper::SecretStoring::Plain)
+        stock = read_browser_batch(stock: true)
+        expect_candidate(stock, route: nil)
+        expect(auth_queries { expect(read_browser_batch).to eq(stock) }).to be_empty
+      end
+
+      it 'rechecks revocation independently from the Rack throttle classification', :aggregate_failures do
+        browser_batch = query # Fabricate accounts before observing request SQL.
+        revoke_in_per_token_throttle
+
+        expect_independent_auth_reads { expect_candidate(read_browser_batch(browser_batch), route: nil, status: 401) }
+      end
+
+      it 'uses only the independent throttle and controller reads for an ownerless browser batch', :aggregate_failures do
+        token.update!(resource_owner_id: nil)
+        encoded_query = browser_query(1901..1907, key: 'id%5B%5D', flag_last: true)
+        stock = read_browser_batch(encoded_query, stock: true)
+        expect_candidate(stock, route: nil, status: 422)
+        expect_independent_auth_reads { expect(read_browser_batch(encoded_query)).to eq(stock) }
+
+        revoke_in_per_token_throttle
+        revoked = nil
+        expect_independent_auth_reads { revoked = read_browser_batch(encoded_query) }
+        expect_candidate(revoked, route: nil, status: 401)
+        expect(revoked).to eq(read_browser_batch(encoded_query, stock: true))
+      end
     end
   end
 end

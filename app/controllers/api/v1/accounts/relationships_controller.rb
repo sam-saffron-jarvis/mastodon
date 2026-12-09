@@ -5,7 +5,8 @@ class Api::V1::Accounts::RelationshipsController < Api::BaseController
   before_action :require_user!
 
   def index
-    result = native_relationships if request.headers['X-Qsql-Native'] == '1'
+    direct = @direct_api_auth && NativeApiAuth.account_relationships_connection?
+    result = native_relationships(direct:) if direct || request.get_header('HTTP_X_QSQL_NATIVE') == '1'
     accounts, presenter = result || stock_relationships
 
     render json: accounts, each_serializer: REST::RelationshipSerializer, relationships: presenter
@@ -13,21 +14,27 @@ class Api::V1::Accounts::RelationshipsController < Api::BaseController
 
   private
 
+  def canonical_account_relationships_request?
+    return @canonical_account_relationships_request if defined?(@canonical_account_relationships_request)
+
+    @canonical_account_relationships_request = NativeApiAuth.account_relationships_request?(request)
+  end
+
   def stock_relationships
     accounts = Account.without_requested_deletion.where(id: account_ids).select(:id, :domain)
     accounts.merge!(Account.without_suspended) unless truthy_param?(:with_suspended)
     [accounts, AccountRelationshipsPresenter.new(accounts, current_user.account_id)]
   end
 
-  def native_relationships
+  def native_relationships(direct:)
     ActiveSupport::Notifications.instrument('native.polled_read', endpoint: :relationships) do |event|
       reason = relationships_fallback
       event[:path] = reason ? :fallback : :native
       event[:reason] = reason || :supported
       next if reason
 
-      accounts = NativeAccountRelationshipsPresenter.targets(account_ids, with_suspended: truthy_param?(:with_suspended))
-      [accounts, NativeAccountRelationshipsPresenter.new(accounts, current_user.account_id)]
+      accounts = NativeAccountRelationshipsPresenter.targets(account_ids, with_suspended: truthy_param?(:with_suspended), direct:)
+      [accounts, NativeAccountRelationshipsPresenter.new(accounts, current_user.account_id, direct:)]
     end
   end
 

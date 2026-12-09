@@ -2,13 +2,20 @@
 
 module NativeApiAuth
   TOKEN_METHODS = %i(from_bearer_authorization from_access_token_param from_bearer_param).freeze
-  TOKEN_PATTERN = %r{\A[A-Za-z0-9._~+/-]+=*\z}
+  TOKEN_BODY = %r{[A-Za-z0-9._~+/-]+=*}
+  TOKEN_PATTERN = /\A#{TOKEN_BODY}\z/
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
   GROUPED_NOTIFICATIONS_PATH = '/api/v2/notifications'
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
   ACCOUNT_SHOW_PREFIX = '/api/v1/accounts/'
   ACCOUNT_SHOW_PATH = %r{\A/api/v1/accounts/[1-9][0-9]{0,18}\z}
   MAX_ACCOUNT_SHOW_PATH = '/api/v1/accounts/9223372036854775807'
+  ACCOUNT_RELATIONSHIPS_PATH = '/api/v1/accounts/relationships'
+  RELATIONSHIPS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
+  RELATIONSHIP_ID_PARAM = /id(?:\[\]|%5[Bb]%5[Dd])=[1-9][0-9]{0,18}/
+  RELATIONSHIPS_QUERY = /\A(?:#{RELATIONSHIP_ID_PARAM}&)*with_suspended=true(?:&#{RELATIONSHIP_ID_PARAM})*\z/
+  LONG_RELATIONSHIP_ID = /=([1-9][0-9]{18})(?:&|\z)/
+  MAX_RELATIONSHIP_ID = '9223372036854775807'
   ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
   STATUS_CREATION_PATH = '/api/v1/statuses'
@@ -254,6 +261,35 @@ module NativeApiAuth
     ApplicationRecord.connection_pool.equal?(pool) && Doorkeeper::AccessToken.connection_pool.equal?(pool) &&
       !pool.active_connection&.transaction_open? && unscoped_owner_models? &&
       !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
+  end
+
+  def account_relationships_request?(request)
+    path = request.path_info
+    return false unless path == ACCOUNT_RELATIONSHIPS_PATH && request.get?
+
+    query = request.get_header('QUERY_STRING')
+    # Match only the browser batch, without reparsing arbitrary Rack params or
+    # paying for connection/configuration checks on the ordinary fallback.
+    return false unless query && query.bytesize.between?(68, 1_150) && query.ascii_only? && query.count('&').between?(7, 39) && RELATIONSHIPS_QUERY.match?(query)
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization && authorization.bytesize <= 1_031 && authorization.ascii_only? && RELATIONSHIPS_AUTHORIZATION.match?(authorization)
+    return false unless request.get_header('HTTP_COOKIE').to_s.empty?
+    return false if request.get_header('rack.methodoverride.original_method')
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false if original && (original.getbyte(path.bytesize) != '?'.ord || !original.start_with?(path))
+
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless length.nil? || length.empty? || length == '0'
+    return false unless request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
+    return false if request.respond_to?(:request_parameters) && request.request_parameters.any?
+
+    query.scan(LONG_RELATIONSHIP_ID) { return false if Regexp.last_match(1) > MAX_RELATIONSHIP_ID } if LONG_RELATIONSHIP_ID.match?(query)
+    true
+  end
+
+  def account_relationships_connection?
+    Account.current_shard == :default && account_show_connection?
   end
 
   def account_statuses_request?(request)

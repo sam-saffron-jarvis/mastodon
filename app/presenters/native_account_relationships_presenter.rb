@@ -5,12 +5,25 @@ class NativeAccountRelationshipsPresenter < AccountRelationshipsPresenter
   BOOLEAN_KINDS = %i(followed_by blocking blocked_by requested_by endorsed).freeze
   KINDS = (BOOLEAN_KINDS + %i(following muting requested account_note)).freeze
 
-  def self.targets(ids, with_suspended:)
+  def self.targets(ids, with_suspended:, direct: false)
     return [] if ids.empty?
 
     query = with_suspended ? Queries::RelationshipTargets : Queries::RelationshipTargets.variant(:without_suspended)
-    rows = Qsql.with { |db| query.call(db, ids:) }
+    rows = with_database(direct) { |db| query.call(db, ids:) }
     rows.map { |row| Account.instantiate('id' => row.id, 'domain' => row.domain) }
+  end
+
+  def self.with_database(direct, &block)
+    if direct
+      HomeTimelineDatabase.with(connection_owner: Account, &block)
+    else
+      Qsql.with(&block)
+    end
+  end
+
+  def initialize(accounts, current_account_id, direct: false)
+    @direct = direct
+    super(accounts, current_account_id)
   end
 
   private
@@ -49,7 +62,7 @@ class NativeAccountRelationshipsPresenter < AccountRelationshipsPresenter
     return [[], []] if @uncached_account_ids.empty? && @uncached_domains.empty?
 
     viewer_id = @current_account_id
-    relationships, domain_blocks = Qsql.with do |db|
+    relationships, domain_blocks = self.class.with_database(@direct) do |db|
       db.pipeline do |batch|
         rows = batch.call(Queries::Relationships, viewer_id:, ids: @uncached_account_ids) if @uncached_account_ids.any?
         domains = batch.call(Queries::DomainBlocks, viewer_id:, domains: @uncached_domains) if @uncached_domains.any?
