@@ -35,6 +35,21 @@ module HomeStatusPageQueries
     ORDER BY page.id DESC
   SQL
 
+  Authors = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT a.id,
+           to_jsonb(a) - 'private_key' AS attributes,
+           row_to_json(stats) AS stats,
+           row_to_json(author) AS owner,
+           row_to_json(roles) AS role
+    FROM accounts a
+    LEFT JOIN account_stats stats ON stats.account_id = a.id
+    LEFT JOIN LATERAL (
+      SELECT id, account_id, role_id, settings FROM users WHERE account_id = a.id LIMIT 1
+    ) author ON TRUE
+    LEFT JOIN user_roles roles ON roles.id = author.role_id
+    WHERE a.id = ANY(:ids::bigint[])
+  SQL
+
   Payloads = many(<<~SQL).index_by(:status_id)
     SELECT page.status_id,
            GREATEST(stats.replies_count, 0) AS replies_count,

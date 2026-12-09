@@ -72,7 +72,7 @@ RSpec.describe HomeStatusPage do
       page = [Status.find(boost.id)]
       queries = capture_notifications('sql.qsql') { described_class.preload(page) }
 
-      expect(queries.map { |event| event.payload[:label] }).to eq(['HomeStatusPageQueries::Payloads'])
+      expect(queries.map { |event| event.payload[:label] }).to contain_exactly('HomeStatusPageQueries::Payloads', 'HomeStatusPageQueries::Authors')
       expect(page.sole).to have_attributes(replies_count: 0, favourites_count: 0)
       expect(page.sole.reblog).to have_attributes(replies_count: 0, favourites_count: 7)
     end
@@ -91,6 +91,20 @@ RSpec.describe HomeStatusPage do
       expect(status.ordered_media_attachments.map(&:id)).to eq([media.id, first.id, media.id])
       expect(status.ordered_media_attachments.first.file.meta.to_json).to eq(meta.to_json)
       expect(status.preloadable_poll).to have_attributes(options: ['Red, blue', 'Green'], cached_tallies: [3, 9])
+    end
+
+    it 'hydrates an author and explicit role with the counters and application settings', :aggregate_failures do
+      role = Fabricate(:user_role, highlighted: true)
+      user = Fabricate(:user, role: role)
+      user.update!(settings_attributes: { 'show_application' => false })
+      status = Fabricate(:status, account: user.account)
+      user.account.update_count!(:followers_count, 4)
+
+      author = described_class.preload([Status.find(status.id)]).sole.account
+
+      expect(author.followers_count).to eq(4)
+      expect(author.user_shows_application?).to be false
+      expect(author.user.role).to eq(role)
     end
   end
 
