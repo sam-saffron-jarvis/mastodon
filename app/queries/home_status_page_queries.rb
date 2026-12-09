@@ -34,4 +34,13 @@ module HomeStatusPageQueries
     ) page
     ORDER BY page.id DESC
   SQL
+
+  Stats = many(<<~SQL).index_by(:status_id)
+    SELECT status_id, GREATEST(replies_count, 0) AS replies_count,
+           GREATEST(reblogs_count, 0) AS reblogs_count,
+           GREATEST(favourites_count, 0) AS favourites_count,
+           GREATEST(quotes_count, 0) AS quotes_count,
+           untrusted_reblogs_count, untrusted_favourites_count
+    FROM status_stats WHERE status_id = ANY(:ids::bigint[])
+  SQL
 end

@@ -86,7 +86,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   end
 
   def load_statuses
-    preload_collection home_statuses, Status
+    HomeStatusPage.preload(home_statuses)
   end
 
   def home_statuses

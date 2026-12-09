@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
-# Bounded typed status page, using the ordinary HomeFeed's Redis data and a
-# caller-supplied database handle. No role switching, hydration or quote policy.
+# The ordinary HomeFeed's bounded Redis window and qsql status page reads.
 module HomeStatusPage
   SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
-  private_constant :SIGNED_BIGINT
+  ASSOCIATIONS = Status::CACHEABLE_ASSOCIATIONS.excluding(:status_stat).freeze
+  EMPTY_STATS = Data.define(:replies_count, :reblogs_count, :favourites_count, :quotes_count,
+                            :untrusted_reblogs_count, :untrusted_favourites_count).new(0, 0, 0, 0, nil, nil)
+  private_constant :SIGNED_BIGINT, :ASSOCIATIONS, :EMPTY_STATS
 
   Selection = Data.define(:ids, :account_id, :limit, :filters, :oldest_window, :read_required) do
     def read_required? = read_required
@@ -15,6 +17,22 @@ module HomeStatusPage
       query = oldest_window ? HomeStatusPageQueries::OldestWindow : HomeStatusPageQueries::Newest
       query.call(db, ids:, account_id:, limit:, **filters)
     end
+  end
+
+  # Only roots and their reblogs had status stats preloaded on the reader.
+  # Quoted status stats still load on demand in the rendering phase.
+  def self.preload(statuses)
+    return statuses if statuses.empty?
+
+    ActiveRecord::Associations::Preloader.new(records: statuses, associations: [*ASSOCIATIONS, reblog: ASSOCIATIONS, thread: :account]).call
+    occurrences = statuses + statuses.filter_map(&:reblog)
+    stats = Qsql.source.with(connection_owner: Status) do |db|
+      HomeStatusPageQueries::Stats.call(db, ids: occurrences.map(&:id).uniq)
+    end
+    occurrences.each do |status|
+      status.association(:status_stat).target = stats.fetch(status.id, EMPTY_STATS)
+    end
+    statuses
   end
 
   def self.select_candidates(redis:, account_id:, limit:, max_id:, since_id:, min_id:, filters:)

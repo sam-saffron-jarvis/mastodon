@@ -62,6 +62,22 @@ RSpec.describe HomeStatusPage do
     end
   end
 
+  describe '.preload' do
+    let(:original) { Fabricate(:status) }
+    let(:boost) { Fabricate(:status, reblog: original) }
+
+    it 'loads reblog counters in the same batch and defaults missing stats to zero', :aggregate_failures do
+      StatusStat.upsert({ status_id: original.id, replies_count: -1, favourites_count: 7 }, unique_by: :status_id)
+      StatusStat.where(status_id: boost.id).delete_all
+      page = [Status.find(boost.id)]
+      queries = capture_notifications('sql.qsql') { described_class.preload(page) }
+
+      expect(queries.map { |event| event.payload[:label] }).to eq(['HomeStatusPageQueries::Stats'])
+      expect(page.sole).to have_attributes(replies_count: 0, favourites_count: 0)
+      expect(page.sole.reblog).to have_attributes(replies_count: 0, favourites_count: 7)
+    end
+  end
+
   def expect_load(expected_query)
     calls = []
     listener = Qsql.subscribe { |event| calls << [event.label.to_s, event.rows] }
