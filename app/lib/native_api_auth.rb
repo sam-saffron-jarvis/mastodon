@@ -29,9 +29,13 @@ module NativeApiAuth
     end
 
     def owner
-      # Keep User.find's semantics for a nil or absent resource owner: the
-      # controller already handles RecordNotFound (including app-only tokens).
-      return User.find(@token.resource_owner_id) unless @row.user_attributes
+      # Preserve the owner-not-found outcome (including app-only tokens).
+      # The home query already checked for an owner in the controller phase.
+      unless @row.user_attributes
+        raise ActiveRecord::RecordNotFound if @home
+
+        return User.find(@token.resource_owner_id)
+      end
 
       instantiate(User, @row.user_attributes).tap do |user|
         preload(user, :account, instantiate(Account, @row.account_attributes))

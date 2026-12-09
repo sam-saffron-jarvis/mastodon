@@ -158,6 +158,32 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token, native: true)).to eq(stock.first(3) + [[:fallback]])
   end
 
+  describe 'committed home auth effects', :clean_committed_records, use_transactional_tests: false do
+    it 'commits overdue tracking for a revoked token before publishing the disconnect', :aggregate_failures do
+      travel_to(Time.zone.at(1_800_000_000)) do
+        token.update!(revoked_at: 2.days.ago, last_used_at: 24.hours.ago, last_used_ip: '192.0.2.10')
+        channel = "timeline:access_token:#{token.id}"
+        headers = { 'REMOTE_ADDR' => '2001:db8::21' }
+        allow(redis).to receive(:publish).and_call_original
+        allow(redis).to receive(:publish).with(channel, { event: :kill }.to_json) do
+          expect(token.reload.last_used_at).to eq(Time.current)
+          expect(token.last_used_ip.to_s).to eq('2001:db8::21')
+        end
+
+        expect(request_with_auth('/api/v1/timelines/home', token, headers:).first).to eq(401)
+        expect(token.reload.last_used_at).to eq(24.hours.ago)
+        expect(redis).not_to have_received(:publish).with(channel, anything)
+
+        travel(1.second)
+        events = capture_notifications('sql.qsql') do
+          expect(request_with_auth('/api/v1/timelines/home', token, headers:).first).to eq(401)
+        end
+        expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::TrackLastUse')
+        expect(redis).to have_received(:publish).with(channel, { event: :kill }.to_json).once
+      end
+    end
+  end
+
   it 'tracks an expired token only after the strict daily cutoff, even though authorization fails' do
     now = Time.current.change(usec: 0)
     travel_to(now) do
