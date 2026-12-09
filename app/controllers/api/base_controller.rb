@@ -130,8 +130,17 @@ class Api::BaseController < ApplicationController
     return super unless traced || direct
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
-    # Keep session and unsupported mutation paths on stock. The native
-    # controller lookup never uses the earlier Rack throttle snapshot.
+    snapshot = NativeApiAuth.request_snapshot(request) if direct
+    if snapshot
+      if traced
+        return ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_request_snapshot(snapshot, direct:, status_create:) }
+      end
+
+      return load_request_snapshot(snapshot, direct:, status_create:)
+    end
+
+    # Keep existing direct-reader fallbacks for contexts that could not share
+    # the middleware snapshot, including scoped or replica connections.
     if (!request.get? && !status_create) || request.get_header('HTTP_COOKIE').present? || (!direct && replica_enabled?) || !NativeApiAuth.supported_configuration?
       return traced ? fallback_to_doorkeeper(:unsupported_request) { super } : super
     end
@@ -152,6 +161,12 @@ class Api::BaseController < ApplicationController
     else
       load_native_token(credential, load_application:, direct:, status_create:)
     end
+  end
+
+  def load_request_snapshot(snapshot, direct:, status_create:)
+    @native_api_auth_lookup = snapshot.lookup(status_create:)
+    @direct_api_auth = direct
+    @doorkeeper_token = @native_api_auth_lookup.token
   end
 
   def load_native_token(credential, load_application:, direct:, status_create: false)

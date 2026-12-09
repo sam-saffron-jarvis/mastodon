@@ -3,8 +3,18 @@
 module NativeApiAuthQueries
   extend Qsql::Queries
 
-  # Rack::Attack needs bucket keys, not an authorization snapshot. Even a
-  # revoked or expired token retains its original throttle buckets.
+  # Share the token SELECT that stock caches and carry public application
+  # metadata, but never preload policy data or the controller's later app
+  # association from a throttle-time row.
+  RequestToken = one <<~SQL
+    SELECT to_jsonb(t) AS token_attributes,
+           jsonb_build_object('id', app.id, 'name', app.name, 'website', app.website) AS application_attributes
+    FROM oauth_access_tokens t
+    LEFT JOIN oauth_applications app ON app.id = t.application_id
+    WHERE t.token = :token
+  SQL
+
+  # Even a revoked or expired token retains its original throttle buckets.
   Discriminator = one <<~SQL
     SELECT id, resource_owner_id
     FROM oauth_access_tokens

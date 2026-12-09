@@ -130,7 +130,9 @@ class MastodonRequestThrottle
       if native_discriminator_request? && NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         return @authenticated_token = nil if credential.nil?
-        return @authenticated_token = NativeApiAuth.discriminator(credential) if NativeApiAuth.supported_token?(credential)
+        if NativeApiAuth.supported_token?(credential)
+          return @authenticated_token = NativeApiAuth.capture_request_token(self, credential) || NativeApiAuth.discriminator(credential)
+        end
       end
 
       @authenticated_token = Doorkeeper::OAuth::Token.authenticate(request, *Doorkeeper.configuration.access_token_methods)

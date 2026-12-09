@@ -2,6 +2,8 @@
 
 module NativeApiAuth
   TOKEN_METHODS = %i(from_bearer_authorization from_access_token_param from_bearer_param).freeze
+  REQUEST_SNAPSHOT = 'mastodon.native_api_auth.snapshot'
+  private_constant :REQUEST_SNAPSHOT
   TOKEN_BODY = %r{[A-Za-z0-9._~+/-]+=*}
   TOKEN_PATTERN = /\A#{TOKEN_BODY}\z/
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
@@ -41,13 +43,41 @@ module NativeApiAuth
   end
   private_constant :PreloadedEveryoneRole, :StatusCreateEveryoneRole
 
+  # Keep model hydration out of middleware: a rejected request only needs
+  # bucket IDs. A miss is a snapshot too. Do not expose row data in inspect.
+  class Snapshot
+    attr_reader :cache
+
+    def initialize(credential, row, cache)
+      @credential = credential.dup.freeze
+      @row = row
+      @cache = cache
+    end
+
+    def id = @row&.token_attributes&.fetch('id')
+    def resource_owner_id = @row&.token_attributes&.fetch('resource_owner_id')
+    def matches?(credential) = @credential == credential
+    def inspect = '#<NativeApiAuth::Snapshot>'
+    alias to_s inspect
+
+    # The Rack env may be serialized by request/error-reporting tools. Do not
+    # include model attributes, cached data or the credential in that output.
+    def as_json(*) = inspect
+
+    def lookup(status_create:)
+      Lookup.new(@row, load_application: false, direct: true, status_create:, fresh_owner: true)
+    end
+  end
+  private_constant :Snapshot
+
   class Lookup
     attr_reader :token
 
-    def initialize(row, load_application:, direct:, status_create: false)
+    def initialize(row, load_application:, direct:, status_create: false, fresh_owner: false)
       @row = row
       @direct = direct
       @status_create = status_create
+      @fresh_owner = fresh_owner
       return unless row
 
       @token = NativeApiAuth.instantiate(Doorkeeper::AccessToken, row.token_attributes)
@@ -57,9 +87,11 @@ module NativeApiAuth
     end
 
     def owner
+      # Stock caches the token SELECT, not the later owner read. An
+      # interposed account suspension is visible before authorization.
+      return fresh_owner if @fresh_owner
+
       # Preserve the owner-not-found outcome (including app-only tokens).
-      # Direct requests have already looked up the owner in the controller
-      # phase, independently of the Rack throttle lookup.
       unless @row.user_attributes
         raise ActiveRecord::RecordNotFound if @direct
 
@@ -69,6 +101,14 @@ module NativeApiAuth
       return NativeApiAuth.hydrate_status_create_owner(@row) if @status_create
 
       NativeApiAuth.hydrate_owner(@row, direct: @direct)
+    end
+
+    private
+
+    def fresh_owner
+      # A lookup belongs to a single controller token. It may be consulted
+      # more than once across callbacks; retain the first controller read.
+      @owner ||= NativeApiAuth.request_owner(@token, status_create: @status_create)
     end
   end
 
@@ -106,9 +146,25 @@ module NativeApiAuth
   def unscoped_owner_models?
     pool = User.connection_pool
     Account.connection_pool.equal?(pool) && UserRole.connection_pool.equal?(pool) && WebauthnCredential.connection_pool.equal?(pool) &&
-      [User, Account, UserRole, WebauthnCredential].none? { |model| model.current_scope || model.default_scopes? }
+      [User, Account, UserRole, WebauthnCredential].none? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
   end
   private_class_method :unscoped_owner_models?
+
+  def request_owner(token, status_create:)
+    id = token.resource_owner_id
+    raise ActiveRecord::RecordNotFound unless id
+    return User.find(id) unless status_create_owner_connection?
+
+    result = HomeTimelineDatabase.read_status_creation(User) do |db|
+      [NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: id)]
+    end
+    return User.find(id) unless result
+
+    row = result.first
+    raise ActiveRecord::RecordNotFound unless row
+
+    status_create ? hydrate_status_create_owner(row) : hydrate_owner(row, direct: true)
+  end
 
   def status_create_owner(token)
     # Keep ordinary Doorkeeper validation and the current request's token.
@@ -309,6 +365,60 @@ module NativeApiAuth
       request.get_header('HTTP_COOKIE').blank? && status_create_owner_connection? &&
       !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
   end
+
+  def capture_request_token(request, credential)
+    return unless snapshot_available?(request)
+
+    model = Doorkeeper::AccessToken
+    cache = model.connection_pool.query_cache
+    return unless cache.enabled?
+
+    # Keep an unsupported source on the existing path. In particular, a
+    # Rails-owned transaction or populated cache can carry a different snapshot.
+    result = HomeTimelineDatabase.read_status_creation(model) do |db|
+      [NativeApiAuthQueries::RequestToken.call(db, token: credential)]
+    end
+    return unless result
+
+    snapshot = Snapshot.new(credential, result.first, cache)
+    # A private marker in the original store follows the same cache clear,
+    # disable and eviction rules as the stock lookup. It holds no SQL result.
+    cache.compute_if_absent(snapshot) { snapshot }
+    request.set_header(REQUEST_SNAPSHOT, snapshot)
+    snapshot
+  end
+
+  def request_snapshot(request)
+    snapshot = request.get_header(REQUEST_SNAPSHOT)
+    return unless snapshot.instance_of?(Snapshot) && snapshot_available?(request)
+
+    cache = Doorkeeper::AccessToken.connection_pool.query_cache
+    return unless cache.equal?(snapshot.cache) && cache[snapshot].equal?(snapshot)
+
+    # Rack and ActionDispatch don't parse all bodies the same way. Match the
+    # controller's own Doorkeeper extraction (including mixed-source rejection)
+    # before authorizing from the snapshot; the middleware never authenticates.
+    credential = Doorkeeper::OAuth::Token.from_request(request, *TOKEN_METHODS)
+    return unless snapshot.matches?(credential)
+
+    # This guard normally makes the marker the only entry. Discard it after
+    # the controller has claimed the snapshot, without flushing any SQL rows.
+    return unless cache.size == 1
+
+    cache.clear
+    snapshot
+  end
+
+  def snapshot_available?(request)
+    return false if request.get_header('HTTP_COOKIE').present? || DatabaseHelper.replica_enabled?
+    return false unless supported_configuration? && supported_connection?(load_application: true) && unscoped_owner_models?
+
+    [Doorkeeper::AccessToken, Doorkeeper::Application].none? do |model|
+      model.current_scope || model.global_current_scope || model.default_scopes? || model.current_role != :writing ||
+        model.current_shard != :default || model.current_preventing_writes || model.connection_pool.active_connection?
+    end
+  end
+  private_class_method :snapshot_available?
 
   def discriminator(token)
     with_direct_connection { |db| NativeApiAuthQueries::Discriminator.call(db, token:) }
