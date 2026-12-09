@@ -142,6 +142,21 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token).first).to eq(401)
   end
 
+  it 'rechecks public and hashtag timeline credentials after Rack classifies them' do
+    tag = Fabricate(:tag)
+    paths = ['/api/v1/timelines/public', "/api/v1/timelines/tag/#{tag.name}"]
+    paths.each { |path| expect(request_with_auth(path, token).first).to eq(200) }
+
+    allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
+      lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
+    end
+
+    paths.each do |path|
+      token.update_column(:revoked_at, nil)
+      expect(request_with_auth(path, token).first).to eq(401)
+    end
+  end
+
   it 'uses stock context authentication when a read replica is configured', :aggregate_failures do
     status = Fabricate(:status, account: user.account)
     path = "/api/v1/statuses/#{status.id}/context"

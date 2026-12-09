@@ -15,28 +15,20 @@ class Api::V1::Timelines::PublicController < Api::V1::Timelines::BaseController
       return render json: page.json
     end
 
-    @statuses = load_statuses
-    render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
+    render_typed_statuses(typed_timeline_members(%w(local remote only_media)) || public_statuses)
   end
 
   private
 
   def require_auth?
     if truthy_param?(:local)
-      Setting.local_live_feed_access != 'public'
+      Setting['local_live_feed_access', source: HomeTimelineDatabase] != 'public'
     elsif truthy_param?(:remote)
-      Setting.remote_live_feed_access != 'public'
+      Setting['remote_live_feed_access', source: HomeTimelineDatabase] != 'public'
     else
-      Setting.local_live_feed_access != 'public' || Setting.remote_live_feed_access != 'public'
+      Setting['local_live_feed_access', source: HomeTimelineDatabase] != 'public' ||
+        Setting['remote_live_feed_access', source: HomeTimelineDatabase] != 'public'
     end
-  end
-
-  def load_statuses
-    preloaded_public_statuses_page
-  end
-
-  def preloaded_public_statuses_page
-    preload_collection(public_statuses, Status)
   end
 
   def public_statuses

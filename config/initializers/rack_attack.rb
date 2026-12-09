@@ -8,8 +8,7 @@ class Rack::Attack
       return @authenticated_token if defined?(@authenticated_token)
 
       request = Doorkeeper::Grape::AuthorizationDecorator.new(self)
-      if (NativeApiAuth.home_request?(self) || NativeApiAuth.context_request?(self) || NativeApiAuth.account_statuses_request?(self)) &&
-         NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
+      if native_discriminator_request? && NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         return @authenticated_token = nil if credential.nil?
         return @authenticated_token = NativeApiAuth.discriminator(credential) if NativeApiAuth.supported_token?(credential)
@@ -17,6 +16,13 @@ class Rack::Attack
 
       @authenticated_token = Doorkeeper::OAuth::Token.authenticate(request, *Doorkeeper.configuration.access_token_methods)
     end
+
+    def native_discriminator_request?
+      NativeApiAuth.home_request?(self) || NativeApiAuth.context_request?(self) ||
+        NativeApiAuth.account_statuses_request?(self) ||
+        NativeApiAuth.public_timeline_request?(self) || NativeApiAuth.tag_timeline_request?(self)
+    end
+    private :native_discriminator_request?
 
     def remote_ip
       @remote_ip ||= (@env['action_dispatch.remote_ip'] || ip).to_s

@@ -13,15 +13,16 @@ module NativeStatusReadQueries
     AND (a.domain IS NULL OR a.domain <> ALL(:excluded_domains::varchar[]))
   SQL
 
-  PublicPage = column(<<~SQL)
-    SELECT s.id FROM statuses s JOIN accounts a ON a.id = s.account_id
+  fragment :public_page, <<~SQL
+    FROM statuses s JOIN accounts a ON a.id = s.account_id
     WHERE {public_filters}
       AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id) AND s.reblog_of_id IS NULL
       AND (cardinality(:languages::varchar[]) = 0 OR s.language = ANY(:languages))
       /*before*/ /*after*/
     ORDER BY s.id /*descending*/ LIMIT :limit
   SQL
-  PublicPage.optional(:descending, 'DESC').optional(:before, before: 'AND s.id < :before_id').optional(:after, after: 'AND s.id > :after_id')
+  PublicPage = column('SELECT s.id {public_page}')
+  PublicPageRows = many('SELECT s.* {public_page}')
 
   Tags = many(<<~SQL)
     SELECT t.id, input.name, t.name AS tag_name
@@ -34,38 +35,55 @@ module NativeStatusReadQueries
     AND NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:none_tags::bigint[]))
   SQL
 
-  TagPage = column(<<~SQL)
-    SELECT s.id FROM statuses s JOIN accounts a ON a.id = s.account_id
+  fragment :tag_page, <<~SQL
+    FROM statuses s JOIN accounts a ON a.id = s.account_id
     WHERE {public_filters} AND {tag_membership}
       /*before*/ /*after*/
     ORDER BY s.id /*descending*/ LIMIT :limit
   SQL
-  TagPage.optional(:descending, 'DESC').optional(:before, before: 'AND s.id < :before_id').optional(:after, after: 'AND s.id > :after_id')
+  TagPage = column('SELECT s.id {tag_page}')
+  TagPageRows = many('SELECT s.* {tag_page}')
+
+  [PublicPage, PublicPageRows, TagPage, TagPageRows].each do |query|
+    query.optional(:descending, 'DESC').optional(:before, before: 'AND s.id < :before_id').optional(:after, after: 'AND s.id > :after_id')
+  end
 
   # A required tag is a complete, duplicate-free source of candidate IDs. Keep
   # the LATERAL boundary so PostgreSQL checks one candidate at a time instead
   # of flattening the membership tests into a scan of the whole join table.
-  TagPageWithRequired = column(<<~SQL)
-    SELECT tagged.status_id
-    FROM statuses_tags tagged
-    CROSS JOIN LATERAL (
-      SELECT 1 FROM statuses s JOIN accounts a ON a.id = s.account_id
-      WHERE s.id = tagged.status_id AND {public_filters} AND {tag_membership}
-        AND (cardinality(:remaining_tags::bigint[]) = 0 OR (
-          SELECT count(*) FROM statuses_tags st
-          WHERE st.status_id = s.id AND st.tag_id = ANY(:remaining_tags::bigint[])
-        ) = cardinality(:remaining_tags::bigint[]))
-      OFFSET 0
-    ) eligible
+  fragment :required_tag_candidate, <<~SQL
+    FROM statuses s JOIN accounts a ON a.id = s.account_id
+    WHERE s.id = tagged.status_id AND {public_filters} AND {tag_membership}
+      AND (cardinality(:remaining_tags::bigint[]) = 0 OR (
+        SELECT count(*) FROM statuses_tags st
+        WHERE st.status_id = s.id AND st.tag_id = ANY(:remaining_tags::bigint[])
+      ) = cardinality(:remaining_tags::bigint[]))
+    OFFSET 0
+  SQL
+
+  fragment :required_tag_window, <<~SQL
     WHERE tagged.tag_id = :required_tag_id
       AND :required_tag_id <> ALL(:none_tags::bigint[])
       AND NOT (:remaining_tags::bigint[] && :none_tags::bigint[])
       /*before*/ /*after*/
     ORDER BY tagged.status_id /*descending*/ LIMIT :limit
   SQL
-  TagPageWithRequired.optional(:descending, 'DESC')
-                     .optional(:before, before: 'AND tagged.status_id < :before_id')
-                     .optional(:after, after: 'AND tagged.status_id > :after_id')
+
+  TagPageWithRequired = column(<<~SQL)
+    SELECT tagged.status_id FROM statuses_tags tagged
+    CROSS JOIN LATERAL (SELECT 1 {required_tag_candidate}) eligible
+    {required_tag_window}
+  SQL
+  TagPageWithRequiredRows = many(<<~SQL)
+    SELECT eligible.* FROM statuses_tags tagged
+    CROSS JOIN LATERAL (SELECT s.* {required_tag_candidate}) eligible
+    {required_tag_window}
+  SQL
+  [TagPageWithRequired, TagPageWithRequiredRows].each do |query|
+    query.optional(:descending, 'DESC')
+         .optional(:before, before: 'AND tagged.status_id < :before_id')
+         .optional(:after, after: 'AND tagged.status_id > :after_id')
+  end
 
   OwnedList = value('SELECT id FROM lists WHERE id = :id AND account_id = :viewer_id')
 

@@ -6,6 +6,8 @@ module NativeApiAuth
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
   ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
+  PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
+  TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
 
   # User#role reads (and can create) the everyone role when role_id is nil;
   # the ordinary association preloader can't represent that special case.
@@ -98,6 +100,14 @@ module NativeApiAuth
 
   def account_statuses_request?(request)
     request.get? && ACCOUNT_STATUSES_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
+  end
+
+  def public_timeline_request?(request)
+    request.get? && request.path_info == PUBLIC_TIMELINE_PATH && !DatabaseHelper.replica_enabled?
+  end
+
+  def tag_timeline_request?(request)
+    request.get? && TAG_TIMELINE_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
 
   def discriminator(token)

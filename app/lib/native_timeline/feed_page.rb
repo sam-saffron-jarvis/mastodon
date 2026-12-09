@@ -20,24 +20,36 @@ module NativeTimeline
       plan = OngoingFeed.new(@viewer, @params, topic:)
       return empty if plan.incompatible?
 
-      Qsql.with do |db|
-        binds = plan.binds
-        if topic
-          tags = topic_tags(db)
-          next empty unless tags
+      Qsql.with { |db| load(db, select_public_page(db, plan:, topic:)) }
+    end
 
-          anchor, *remaining = tags.delete(:all_tags)
-          ids = if anchor
-                  fetch_page(db, Queries::TagPageWithRequired, **binds, **tags, required_tag_id: anchor, remaining_tags: remaining)
-                else
-                  fetch_page(db, Queries::TagPage, **binds, **tags)
-                end
-          load(db, ids)
-        else
-          load(db, fetch_page(db, Queries::PublicPage, **binds, languages: @viewer&.chosen_languages || []))
-        end
+    def public_status_rows(topic: false)
+      plan = OngoingFeed.new(@viewer, @params, topic:, settings_source: HomeTimelineDatabase)
+      return [] if plan.incompatible?
+
+      HomeTimelineDatabase.with { |db| select_public_page(db, plan:, topic:, direct: true) }
+    end
+
+    def select_public_page(db, plan:, topic:, direct: false)
+      binds = plan.binds(direct ? db : nil)
+      unless topic
+        query = direct ? Queries::PublicPageRows : Queries::PublicPage
+        return fetch_page(db, query, **binds, languages: @viewer&.chosen_languages || [])
+      end
+
+      tags = topic_tags(db)
+      return [] unless tags
+
+      anchor, *remaining = tags.delete(:all_tags)
+      if anchor
+        query = direct ? Queries::TagPageWithRequiredRows : Queries::TagPageWithRequired
+        fetch_page(db, query, **binds, **tags, required_tag_id: anchor, remaining_tags: remaining)
+      else
+        query = direct ? Queries::TagPageRows : Queries::TagPage
+        fetch_page(db, query, **binds, **tags)
       end
     end
+    private :select_public_page
 
     def list(list_id)
       Qsql.with do |db|
@@ -135,25 +147,45 @@ module NativeTimeline
 
     # Keep the stock settings, role checks and viewer exclusion cache policy.
     class OngoingFeed < PublicFeed
-      def initialize(viewer, params, topic:)
+      def initialize(viewer, params, topic:, settings_source: nil)
         cast = ActiveModel::Type::Boolean.new
         super(viewer, %i(local remote only_media).index_with { |key| cast.cast(params[key]) })
         @topic = topic
+        @settings_source = settings_source
       end
 
       def incompatible? = incompatible_feed_settings?
 
-      def binds
+      def binds(db)
         local = !!local_only?
         { local_only: local, remote_only: !!remote_only?, only_media: !!media_only?,
-          excluded_accounts: account&.excluded_from_timeline_account_ids || [],
-          excluded_domains: local ? [] : account&.excluded_from_timeline_domains || [] }
+          excluded_accounts: excluded_accounts(db),
+          excluded_domains: local ? [] : excluded_domains(db) }
       end
 
       private
 
-      def local_feed_setting = @topic ? Setting.local_topic_feed_access : super
-      def remote_feed_setting = @topic ? Setting.remote_topic_feed_access : super
+      def excluded_accounts(db)
+        return [] unless account
+        return account.excluded_from_timeline_account_ids unless db
+
+        Rails.cache.fetch("exclude_account_ids_for:#{account.id}") { NativeAccountStatusQueries::ExcludedAccounts.call(db, viewer_id: account.id) }
+      end
+
+      def excluded_domains(db)
+        return [] unless account
+        return account.excluded_from_timeline_domains unless db
+
+        Rails.cache.fetch("exclude_domains_for:#{account.id}") { NativeAccountStatusQueries::ExcludedDomains.call(db, viewer_id: account.id) }
+      end
+
+      def local_feed_setting = feed_setting('local')
+      def remote_feed_setting = feed_setting('remote')
+
+      def feed_setting(side)
+        key = "#{side}_#{@topic ? 'topic' : 'live'}_feed_access"
+        @settings_source ? Setting[key, source: @settings_source] : Setting[key]
+      end
     end
     private_constant :OngoingFeed
   end

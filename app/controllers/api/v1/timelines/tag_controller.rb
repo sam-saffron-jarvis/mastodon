@@ -17,24 +17,23 @@ class Api::V1::Timelines::TagController < Api::V1::Timelines::TopicController
       return render json: page.json
     end
 
-    load_tag
+    statuses = typed_timeline_members(%w(id local remote only_media any all none), topic: true)
+    unless statuses
+      load_tag
+      statuses = @tag ? tag_timeline_statuses : []
+    end
     cache_if_unauthenticated!
-    @statuses = load_statuses
-    render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
+    render_typed_statuses(statuses)
   end
 
   private
 
+  def topic_settings_source
+    HomeTimelineDatabase
+  end
+
   def load_tag
     @tag = Tag.find_normalized(params[:id])
-  end
-
-  def load_statuses
-    preloaded_tagged_statuses
-  end
-
-  def preloaded_tagged_statuses
-    @tag.nil? ? [] : preload_collection(tag_timeline_statuses, Status)
   end
 
   def tag_timeline_statuses

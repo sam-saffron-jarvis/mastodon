@@ -7,11 +7,19 @@ class Api::V1::Timelines::TopicController < Api::V1::Timelines::BaseController
 
   def require_auth?
     if truthy_param?(:local)
-      Setting.local_topic_feed_access != 'public'
+      topic_feed_setting('local') != 'public'
     elsif truthy_param?(:remote)
-      Setting.remote_topic_feed_access != 'public'
+      topic_feed_setting('remote') != 'public'
     else
-      Setting.local_topic_feed_access != 'public' || Setting.remote_topic_feed_access != 'public'
+      topic_feed_setting('local') != 'public' || topic_feed_setting('remote') != 'public'
     end
+  end
+
+  def topic_feed_setting(side)
+    Setting["#{side}_topic_feed_access", source: topic_settings_source]
+  end
+
+  def topic_settings_source
+    Qsql.source
   end
 end

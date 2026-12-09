@@ -18,8 +18,8 @@ module Api::NativeStatusRead
     end
   end
 
-  def native_status_read_supported?(allowed)
-    return false if replica_enabled? || !(params.keys - (%w(controller action format limit min_id since_id max_id) + allowed)).empty?
+  def native_status_read_supported?(allowed, allow_replica: false)
+    return false if (!allow_replica && replica_enabled?) || !(params.keys - (%w(controller action format limit min_id since_id max_id) + allowed)).empty?
     return false unless params[:format].nil? || params[:format] == 'json'
     return false unless %i(min_id since_id max_id).all? { |key| params[key].nil? || native_status_read_integer?(params[key]) }
     return false unless params[:limit].nil? || (params[:limit].is_a?(String) && params[:limit].match?(/\A-?\d{1,19}\z/))

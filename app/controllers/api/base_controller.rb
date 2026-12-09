@@ -107,6 +107,8 @@ class Api::BaseController < ApplicationController
              when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
              when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
              when 'api/v1/accounts/statuses' then NativeApiAuth.account_statuses_request?(request)
+             when 'api/v1/timelines/public' then NativeApiAuth.public_timeline_request?(request)
+             when 'api/v1/timelines/tag' then NativeApiAuth.tag_timeline_request?(request)
              end
     return super unless traced || direct
     return @doorkeeper_token if defined?(@doorkeeper_token)
