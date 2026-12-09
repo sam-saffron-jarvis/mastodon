@@ -103,16 +103,16 @@ class Api::BaseController < ApplicationController
 
   def doorkeeper_token
     traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
-    home = case controller_path
-           when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
-           when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
-           end
-    return super unless traced || home
+    direct = case controller_path
+             when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
+             when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
+             end
+    return super unless traced || direct
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
     # Keep session and mutation paths on stock. Do not use Rack::Attack's
     # earlier token snapshot for authorization (e.g. after cache invalidation).
-    if !request.get? || request.get_header('HTTP_COOKIE').present? || (!home && replica_enabled?) || !NativeApiAuth.supported_configuration?
+    if !request.get? || request.get_header('HTTP_COOKIE').present? || (!direct && replica_enabled?) || !NativeApiAuth.supported_configuration?
       return traced ? fallback_to_doorkeeper(:unsupported_request) { super } : super
     end
 
@@ -128,15 +128,15 @@ class Api::BaseController < ApplicationController
     end
 
     if traced
-      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, home:) }
+      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, direct:) }
     else
-      load_native_token(credential, load_application:, home:)
+      load_native_token(credential, load_application:, direct:)
     end
   end
 
-  def load_native_token(credential, load_application:, home:)
-    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, home:)
-    @native_home_api_auth = home
+  def load_native_token(credential, load_application:, direct:)
+    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, direct:)
+    @direct_api_auth = direct
     @doorkeeper_token = @native_api_auth_lookup.token
   end
 

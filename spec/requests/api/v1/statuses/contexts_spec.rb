@@ -12,6 +12,18 @@ RSpec.describe 'API V1 Statuses Contexts' do
 
       let(:scopes) { 'read:statuses' }
 
+      it 'still filters a blocked quote in the ancestor of a leaf', :aggregate_failures do
+        quote = Fabricate(:quote, state: :accepted)
+        leaf = Fabricate(:status, account: user.account, thread: quote.status)
+        user.account.block!(quote.quoted_account)
+
+        get "/api/v1/statuses/#{leaf.id}/context", headers: headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body[:descendants]).to be_empty
+        expect(response.parsed_body[:ancestors].sole[:quote]).to include(state: 'blocked_account')
+      end
+
       context 'with a public status' do
         let(:status) { Fabricate(:status, account: user.account) }
 

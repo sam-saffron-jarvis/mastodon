@@ -20,9 +20,9 @@ module NativeApiAuth
   class Lookup
     attr_reader :token
 
-    def initialize(row, load_application:, home:)
+    def initialize(row, load_application:, direct:)
       @row = row
-      @home = home
+      @direct = direct
       return unless row
 
       @token = instantiate(Doorkeeper::AccessToken, row.token_attributes)
@@ -31,9 +31,10 @@ module NativeApiAuth
 
     def owner
       # Preserve the owner-not-found outcome (including app-only tokens).
-      # The home query already checked for an owner in the controller phase.
+      # Direct requests have already looked up the owner in the controller
+      # phase, independently of the Rack throttle lookup.
       unless @row.user_attributes
-        raise ActiveRecord::RecordNotFound if @home
+        raise ActiveRecord::RecordNotFound if @direct
 
         return User.find(@token.resource_owner_id)
       end
@@ -41,7 +42,7 @@ module NativeApiAuth
       instantiate(User, @row.user_attributes).tap do |user|
         preload(user, :account, instantiate(Account, @row.account_attributes))
         role = instantiate(UserRole, @row.role_attributes)
-        if user.role_id.nil? && (role || @home)
+        if user.role_id.nil? && (role || @direct)
           user.instance_variable_set(:@native_api_auth_everyone_role, role)
           user.extend(PreloadedEveryoneRole)
         elsif user.role_id
@@ -91,14 +92,14 @@ module NativeApiAuth
   end
 
   def context_request?(request)
-    request.get? && CONTEXT_PATH.match?(request.path_info)
+    request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
 
   def discriminator(token)
-    with_home_connection { |db| NativeApiAuthQueries::Discriminator.call(db, token:) }
+    with_direct_connection { |db| NativeApiAuthQueries::Discriminator.call(db, token:) }
   end
 
-  def with_home_connection(&block)
+  def with_direct_connection(&block)
     if Doorkeeper::AccessToken.connection_pool.active_connection&.transaction_open?
       Qsql.source.with(connection_owner: Doorkeeper::AccessToken, &block)
     else
@@ -136,14 +137,14 @@ module NativeApiAuth
     UserRole.instantiate(row.to_h.stringify_keys)
   end
 
-  def lookup(token, load_application:, home: false)
-    row = if home
-            with_home_connection { |db| NativeApiAuthQueries::Lookup.call(db, token:, load_application:) }
+  def lookup(token, load_application:, direct: false)
+    row = if direct
+            with_direct_connection { |db| NativeApiAuthQueries::Lookup.call(db, token:, load_application:) }
           else
             Qsql.source.with(connection_owner: ApplicationRecord) do |db|
               NativeApiAuthQueries::Lookup.call(db, token:, load_application:)
             end
           end
-    Lookup.new(row, load_application:, home:)
+    Lookup.new(row, load_application:, direct:)
   end
 end

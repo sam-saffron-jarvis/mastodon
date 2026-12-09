@@ -131,6 +131,28 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token).first).to eq(401)
   end
 
+  it 'uses stock context authentication when a read replica is configured', :aggregate_failures do
+    status = Fabricate(:status, account: user.account)
+    path = "/api/v1/statuses/#{status.id}/context"
+    allow(DatabaseHelper).to receive(:replica_enabled?).and_return(true)
+
+    selects = token_selects { expect(request_with_auth(path, token).first).to eq(200) }
+    expect(selects).to include('sql.active_record')
+    expect(selects).not_to include('sql.qsql')
+  end
+
+  it 'authorizes context client credentials without granting a viewer' do
+    token.update!(resource_owner_id: nil)
+    status = Fabricate(:status, account: user.account)
+    path = "/api/v1/statuses/#{status.id}/context"
+
+    expect(request_with_auth(path, token).first).to eq(200)
+    status.update!(visibility: :private)
+    expect(request_with_auth(path, token).first).to eq(404)
+    token.update!(scopes: 'write:statuses')
+    expect(request_with_auth(path, token).first).to eq(403)
+  end
+
   it 'sees an ownerless token revoked after throttle classification' do
     token.update!(resource_owner_id: nil)
     path = '/api/v1/timelines/home'
