@@ -105,6 +105,7 @@ class Api::BaseController < ApplicationController
     traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
     direct = case controller_path
              when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
+             when 'api/v2/notifications' then NativeApiAuth.grouped_notifications_request?(request)
              when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
              when 'api/v1/accounts/statuses' then NativeApiAuth.account_statuses_request?(request)
              when 'api/v1/timelines/public' then NativeApiAuth.public_timeline_request?(request)

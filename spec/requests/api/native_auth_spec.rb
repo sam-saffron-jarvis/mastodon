@@ -179,6 +179,22 @@ RSpec.describe 'Native API authentication' do
     expect(request_with_auth(path, token).first).to eq(403)
   end
 
+  it 'keeps grouped notification authorization fresh after the throttle read' do
+    token.update!(scopes: 'read:notifications', last_used_at: Time.current)
+    path = '/api/v2/notifications'
+
+    expect(token_selects { expect(request_with_auth(path, token).first).to eq(200) }).to eq(%w(sql.qsql sql.qsql))
+    token.update!(resource_owner_id: nil)
+    expect(request_with_auth(path, token).first).to eq(422)
+
+    allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
+      lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
+    end
+
+    expect(request_with_auth(path, token).first).to eq(401)
+    expect(request_with_auth('/api/v2/notifications/unread_count', token).first).to eq(401)
+  end
+
   it 'sees an ownerless token revoked after throttle classification' do
     token.update!(resource_owner_id: nil)
     path = '/api/v1/timelines/home'

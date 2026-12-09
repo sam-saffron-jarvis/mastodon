@@ -18,7 +18,8 @@ class Rack::Attack
     end
 
     def native_discriminator_request?
-      NativeApiAuth.home_request?(self) || NativeApiAuth.context_request?(self) ||
+      NativeApiAuth.home_request?(self) || NativeApiAuth.grouped_notifications_request?(self) ||
+        NativeApiAuth.context_request?(self) ||
         NativeApiAuth.account_statuses_request?(self) ||
         NativeApiAuth.public_timeline_request?(self) || NativeApiAuth.tag_timeline_request?(self)
     end

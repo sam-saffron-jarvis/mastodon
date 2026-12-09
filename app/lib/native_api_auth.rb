@@ -4,6 +4,7 @@ module NativeApiAuth
   TOKEN_METHODS = %i(from_bearer_authorization from_access_token_param from_bearer_param).freeze
   TOKEN_PATTERN = %r{\A[A-Za-z0-9._~+/-]+=*\z}
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
+  GROUPED_NOTIFICATIONS_PATH = '/api/v2/notifications'
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
   ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
@@ -92,6 +93,10 @@ module NativeApiAuth
 
   def home_request?(request)
     request.get? && request.path_info == HOME_TIMELINE_PATH
+  end
+
+  def grouped_notifications_request?(request)
+    request.get? && request.path_info == GROUPED_NOTIFICATIONS_PATH
   end
 
   def context_request?(request)
