@@ -2,8 +2,8 @@
 
 # Batch the read-only inputs of the standalone stock serializer.
 # The mutation, visibility/policy, filter cache, and bytes produced by AMS stay
-# stock. The controller scopes this to ordinary plain creates; an already
-# serializer-required quote lookup keeps unexpected quote rows stock as well.
+# stock. The controller scopes this to ordinary plain creates and qualifying
+# retries; an unexpected quote on a new post still leaves rendering stock.
 class NativeWriteStatusRelationships
   class ReadError < StandardError; end
 

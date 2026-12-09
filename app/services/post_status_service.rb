@@ -52,6 +52,7 @@ class PostStatusService < BaseService
     @standalone_status = false
     @account     = account
     @options     = options
+    @native_plain_response = @options[:native_plain_commit]
     @text        = @options[:text] || ''
     @in_reply_to = @options[:thread]
     @quoted_status = @options[:quoted_status]
@@ -78,11 +79,15 @@ class PostStatusService < BaseService
     e.status
   end
 
+  def native_plain_response?
+    @native_plain_response
+  end
+
   private
 
   def create_immediate_status
     attributes = status_attributes
-    if @options[:native_plain_commit] && !idempotency_given? && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
+    if @options[:native_plain_commit] && (!idempotency_given? || @options[:native_keyed_create]) && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
        StandalonePlainCreation.supported?(@account, attributes)
       @standalone_status = true
       StandalonePlainCreation.new(@account, attributes).call
@@ -274,8 +279,13 @@ class PostStatusService < BaseService
   end
 
   def idempotency_duplicate
+    # A hit must select its response path from the stored status, not the new request.
+    @native_plain_response = false
     if scheduled?
       NativeScheduledStatus.find_owned!(@account.id, @idempotency_duplicate)
+    elsif @options[:native_keyed_create] && (status = PlainIdempotencyHit.find(@account, @idempotency_duplicate))
+      @native_plain_response = true
+      status
     else
       @account.statuses.find(@idempotency_duplicate)
     end
@@ -343,6 +353,7 @@ class PostStatusService < BaseService
       # Execution hints are not persisted in scheduled post parameters.
       options_hash.delete(:native_plain_commit)
       options_hash.delete(:native_plain_schedule)
+      options_hash.delete(:native_keyed_create)
       options_hash[:in_reply_to_id]  = options_hash.delete(:thread)&.id
       options_hash[:application_id]  = options_hash.delete(:application)&.id
       options_hash[:quoted_status_id] = options_hash.delete(:quoted_status)&.id

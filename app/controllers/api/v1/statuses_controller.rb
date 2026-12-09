@@ -48,9 +48,12 @@ class Api::V1::StatusesController < Api::BaseController
 
   def create
     values = status_params
-    plain = plain_status_write_response?(values)
-    scheduled_plain = plain_scheduled_status_write?(values)
-    @status = PostStatusService.new.call(
+    idempotency = request.headers['Idempotency-Key']
+    native_keyed_create = idempotency.present? && NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
+    plain = (idempotency.blank? || native_keyed_create) && plain_status_write_response?(values)
+    scheduled_plain = idempotency.blank? && plain_scheduled_status_write?(values)
+    service = PostStatusService.new
+    @status = service.call(
       current_user.account,
       text: values[:status],
       thread: @thread,
@@ -62,16 +65,17 @@ class Api::V1::StatusesController < Api::BaseController
       visibility: values[:visibility],
       language: values[:language],
       scheduled_at: values[:scheduled_at],
-      application: status_creation_application(plain || scheduled_plain),
+      application: status_creation_application(plain || scheduled_plain || native_keyed_create),
       poll: values[:poll],
       allowed_mentions: values[:allowed_mentions],
-      idempotency: request.headers['Idempotency-Key'],
+      idempotency:,
       with_rate_limit: true,
       native_plain_commit: plain,
-      native_plain_schedule: scheduled_plain
+      native_plain_schedule: scheduled_plain,
+      native_keyed_create:
     )
 
-    relationships = create_response_relationships(plain)
+    relationships = create_response_relationships(service.native_plain_response?)
     render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
@@ -168,8 +172,6 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def plain_status_write_text?(values)
-    return false if request.headers['Idempotency-Key'].present?
-
     text = values[:status]
     visibility = values[:visibility]
     text.is_a?(String) && !text.match?(%r{[#@:/]}) && (visibility.nil? || visibility == 'public')

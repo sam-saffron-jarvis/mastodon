@@ -142,13 +142,13 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
     expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
   end
 
-  it 'leaves the URI write on the stock path for an idempotent post' do
+  it 'uses the plain URI callback for an eligible idempotent post' do
     allow(NativeStatusCreationQueries::StoreLocalUri).to receive(:call).and_call_original
 
-    post '/api/v1/statuses', headers: headers.merge('Idempotency-Key' => 'plain-retry'), params: { status: 'New plain status' }
+    post '/api/v1/statuses', headers: headers.merge('Idempotency-Key' => 'plain-retry'), params: { status: 'New plain status', visibility: 'public' }
 
     expect(response).to have_http_status(:ok)
-    expect(NativeStatusCreationQueries::StoreLocalUri).not_to have_received(:call)
+    expect(NativeStatusCreationQueries::StoreLocalUri).to have_received(:call).once
     expect(user.account.statuses.sole.uri).to eq(response.parsed_body[:uri])
   end
 

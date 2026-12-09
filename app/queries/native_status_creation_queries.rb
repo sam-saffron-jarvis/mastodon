@@ -36,6 +36,26 @@ module NativeStatusCreationQueries
   LinkRootConversation.optional :timestamp, ', updated_at = :updated_at'
   LinkRootConversation.variant(:timestamp)
 
+  # A retry can point at an older or edited post. Only preload empty render
+  # associations when the stored row and its current children establish that.
+  OwnedPlainRetry = one <<~SQL
+    SELECT to_jsonb(s) AS status, to_jsonb(c) AS conversation, to_jsonb(a) AS application
+    FROM statuses s
+    LEFT JOIN conversations c ON c.id = s.conversation_id
+    LEFT JOIN oauth_applications a ON a.id = s.application_id
+    WHERE s.id = :id AND s.account_id = :account_id AND s.deleted_at IS NULL
+      AND s.local AND s.visibility = :visibility AND NOT s.reply
+      AND s.in_reply_to_id IS NULL AND s.in_reply_to_account_id IS NULL AND s.reblog_of_id IS NULL
+      AND s.spoiler_text = '' AND s.ordered_media_attachment_ids = ARRAY[]::bigint[] AND s.poll_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM polls WHERE status_id = s.id)
+      AND NOT EXISTS (SELECT 1 FROM quotes WHERE status_id = s.id)
+      AND NOT EXISTS (SELECT 1 FROM mentions WHERE status_id = s.id AND NOT silent)
+      AND NOT EXISTS (SELECT 1 FROM statuses_tags WHERE status_id = s.id)
+      AND NOT EXISTS (SELECT 1 FROM tagged_objects WHERE status_id = s.id)
+      AND NOT EXISTS (SELECT 1 FROM preview_cards_statuses WHERE status_id = s.id)
+      AND NOT EXISTS (SELECT 1 FROM media_attachments WHERE status_id = s.id)
+  SQL
+
   # On a new post these are usually absent, but the post and queued workers
   # are already visible. Preserve stock loading if anything has been added.
   ResponseSnapshot = one <<~SQL
