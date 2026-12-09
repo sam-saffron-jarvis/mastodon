@@ -6,10 +6,10 @@ module FilterCache
   ACTIONS = { 0 => 'warn', 1 => 'hide', 2 => 'blur' }.freeze
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
-  def self.for_account(account_id)
+  def self.for_account(account_id, home: false)
     raise ArgumentError unless account_id.is_a?(String) || account_id.is_a?(Integer)
 
-    filters = Rails.cache.fetch("filters:v3:#{account_id}") { load_rules(ID_TYPE.serialize(account_id), Time.now.utc) }
+    filters = Rails.cache.fetch("filters:v3:#{account_id}") { load_rules(ID_TYPE.serialize(account_id), Time.now.utc, home:) }
     now = Time.now.utc
     filters.filter_map do |filter, rules|
       next if filter.expired?(now)
@@ -20,8 +20,9 @@ module FilterCache
     []
   end
 
-  def self.load_rules(account_id, now)
-    grouped = Qsql.source.with(connection_owner: ApplicationRecord) { |db| FilterCacheQueries::Rules.call(db, account_id:, now:) }
+  def self.load_rules(account_id, now, home:)
+    source = home ? HomeTimelineDatabase : Qsql.source
+    grouped = source.with(connection_owner: ApplicationRecord) { |db| FilterCacheQueries::Rules.call(db, account_id:, now:) }
     grouped.values.map do |rows|
       filter = CustomFilter.new(rows.first)
       regexps = rows.filter_map { |rule| keyword_regex(rule.keyword, rule.whole_word) unless rule.keyword.nil? }
