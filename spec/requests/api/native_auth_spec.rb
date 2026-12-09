@@ -179,15 +179,16 @@ RSpec.describe 'Native API authentication' do
 
   describe 'committed home auth effects', :clean_committed_records, use_transactional_tests: false do
     it 'creates a missing everyone role with the stock attributes when first needed', :aggregate_failures do
+      user.update_column(:role_id, nil)
+      credential = token
       id = UserRole::EVERYONE_ROLE_ID
       saved = UserRole.where(id:).take&.attributes
       UserRole.where(id:).delete_all
       stock = UserRole.everyone.attributes.except('created_at', 'updated_at')
       UserRole.where(id:).delete_all
-      user.update_column(:role_id, nil)
 
       events = capture_notifications('sql.qsql') do
-        expect(request_with_auth('/api/v1/timelines/home', token).first).to eq(200)
+        expect(request_with_auth('/api/v1/timelines/home', credential).first).to eq(200)
       end
       expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::InsertEveryone')
       expect(UserRole.find(id).attributes.except('created_at', 'updated_at')).to eq(stock)
