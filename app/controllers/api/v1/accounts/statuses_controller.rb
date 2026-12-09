@@ -17,17 +17,31 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
       return render json: @native_account_statuses.json
     end
 
-    @statuses = @status_page_rows ? load_typed_statuses : load_statuses
+    render_reads = typed_render_reads?
+    @statuses = @status_page_rows ? load_typed_statuses(render_media: render_reads) : load_statuses
     HomeStatusPage.preload_render_quote_accounts(@statuses)
     render json: @statuses, each_serializer: REST::StatusSerializer,
            relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true),
-           home_status_page: true, everyone_role_loader: -> { @account_status_everyone_role ||= NativeApiAuth.everyone_role }
+           home_status_page: true, home_render_media: render_reads,
+           poll_read_source: (GroupedNotificationPollReads if render_reads),
+           emoji_read_source: (HomeStatusRenderReads if render_reads),
+           everyone_role_loader: -> { @account_status_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
   private
 
+  def typed_render_reads?
+    # Do not change reads on the replica-configured or explicit experiment paths,
+    # including when the opt-in renderer declines a page that still has typed rows.
+    !@status_page_rows.nil? && !replica_enabled? && !native_account_statuses_requested? && request.headers['X-Qsql-Native-Auth'] != '1'
+  end
+
+  def native_account_statuses_requested?
+    request.headers['X-Qsql-Native'] == '1'
+  end
+
   def set_account
-    return if request.headers['X-Qsql-Native'] == '1' && load_native_account_statuses
+    return if native_account_statuses_requested? && load_native_account_statuses
 
     if native_account_statuses_fallback_reason(allow_replica: true).nil?
       page = NativeAccountStatuses.new(params[:account_id].to_i, current_account, limit: limit_param(DEFAULT_STATUSES_LIMIT), params: params)
@@ -86,9 +100,9 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
     value.nil? || (value.is_a?(String) && value.match?(/\A-?\d{1,19}\z/) && value.to_i.between?(-(2**63), (2**63) - 1))
   end
 
-  def load_typed_statuses
+  def load_typed_statuses(render_media:)
     statuses = @status_page_rows.map { |row| Status.instantiate(row.to_h.stringify_keys) }
-    HomeStatusPage.preload_quote_targets(HomeStatusPage.preload(statuses))
+    HomeStatusPage.preload_quote_targets(HomeStatusPage.preload(statuses, render_media:))
   end
 
   def load_statuses

@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
-# Only the direct grouped index supplies this source to its poll serializers.
-# The owner, emoji misses and ballots are resolved in the rendering role,
-# not on the connection that selected the page and its poll options.
+# Explicit source for poll serialization on the direct grouped index and
+# ordinary typed account-status pages. The owner, emoji misses and ballots
+# are resolved in the rendering role, not on the connection that selected
+# the page and its poll options.
 module GroupedNotificationPollReads
   MISSING_OWNER = Object.new.freeze
   private_constant :MISSING_OWNER

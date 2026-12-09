@@ -21,17 +21,17 @@ class REST::PollSerializer < ActiveModel::Serializer
   end
 
   def emojis
-    source = grouped_poll_source || instance_options[:home_render_reads]
+    source = poll_read_source || instance_options[:home_render_reads]
     source ? object.emojis(source:) : object.emojis
   end
 
   def voted
-    source = grouped_poll_source
+    source = poll_read_source
     source ? object.voted?(current_user.account, source:) : object.voted?(current_user.account)
   end
 
   def own_votes
-    source = grouped_poll_source
+    source = poll_read_source
     # Do not pass nil: the standalone poll response overrides the no-keyword call.
     source ? object.own_votes(current_user.account, source:) : object.own_votes(current_user.account)
   end
@@ -40,10 +40,10 @@ class REST::PollSerializer < ActiveModel::Serializer
     !current_user.nil?
   end
 
-  def grouped_poll_source
-    instance_options[:grouped_notification_poll_source]
+  def poll_read_source
+    instance_options[:poll_read_source]
   end
-  private :grouped_poll_source
+  private :poll_read_source
 
   class OptionSerializer < ActiveModel::Serializer
     attributes :title, :votes_count

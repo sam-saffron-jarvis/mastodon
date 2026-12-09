@@ -49,7 +49,7 @@ class Api::V2::NotificationsController < Api::BaseController
       render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships,
              expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
              home_status_page: @notification_page_direct, everyone_role_loader: notification_everyone_role_loader,
-             report_collection_ids:, grouped_notification_poll_source: (GroupedNotificationPollReads if @notification_page_direct)
+             report_collection_ids:, poll_read_source: (GroupedNotificationPollReads if @notification_page_direct)
     end
   end
 

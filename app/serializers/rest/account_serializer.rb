@@ -137,7 +137,7 @@ class REST::AccountSerializer < ActiveModel::Serializer
   def emojis
     return [] if object.unavailable?
 
-    source = instance_options[:home_render_reads]
+    source = instance_options[:emoji_read_source] || instance_options[:home_render_reads]
     source ? object.emojis(source:) : object.emojis
   end
 

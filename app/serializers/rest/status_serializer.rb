@@ -38,7 +38,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
   has_one :quote_approval
 
   def emojis
-    source = instance_options[:home_render_reads]
+    source = instance_options[:emoji_read_source] || instance_options[:home_render_reads]
     # With no explicit source, standalone poll creation supplies its own.
     source ? object.emojis(source:) : object.emojis
   end
