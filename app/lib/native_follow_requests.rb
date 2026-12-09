@@ -22,6 +22,60 @@ module NativeFollowRequests
     Page.new(accounts: rows.map { |row| build_account(row) }, request_ids: rows.map(&:id))
   end
 
+  def render_default(viewer_id, limit:)
+    return unless render_connection?
+
+    source = HomeTimelineDatabase
+    rows = source.read_status_creation(Account) do |db|
+      NativeTimelineAccountQueries::FollowRequests.call(db, viewer_id:, limit:)
+    end
+    return unless rows
+    return Page.new(accounts: [], request_ids: []) if rows.empty?
+
+    accounts = NativeTimeline::Accounts.new(nil, [], viewer_id)
+    # Use the stock cached defaults below rather than loading settings as rows.
+    accounts.load_rows(rows.index_by(&:id), {})
+    return unless rows.all? { |row| ordinary_profile?(accounts[row.id], row.multiple_users) }
+    return if Rails.application.config.x.email_subscriptions && Setting['email_subscriptions', source:]
+
+    noindex_default = nil
+    default_loaded = false
+    payload = rows.map do |row|
+      account = accounts[row.id]
+      accounts.render(row.id).tap do |json|
+        if account.local? && account.user_id && account.preference('noindex', nil).nil?
+          unless default_loaded
+            noindex_default = Setting['noindex', source:]
+            default_loaded = true
+          end
+          json[:noindex] = noindex_default
+        end
+      end
+    end
+    Page.new(accounts: payload, request_ids: rows.map(&:request_id))
+  end
+
+  def render_connection?
+    return false unless NativeApiAuth.account_show_connection?
+
+    pool = Account.connection_pool
+    [AccountStat, Follow, Setting].all? do |model|
+      model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
+    end
+  end
+  private_class_method :render_connection?
+
+  def ordinary_profile?(account, multiple_users)
+    # The baseline handles nested moves, ambiguous users, and missing roles.
+    # Leave EntityCache-backed emoji and mention lookups there too.
+    return false if account.moved? || account.invalidated_username? || multiple_users || (account.user_id && account.role_id.nil?)
+    return false if CustomEmoji::SCAN_RE.match?(account.emojifiable_text)
+    return true unless account.local?
+
+    NativeTimeline::Urls::SAFE_USERNAME.match?(account.username) && [account.note, *account.fields.map(&:value)].none? { |text| text.to_s.include?('@') }
+  end
+  private_class_method :ordinary_profile?
+
   def build_account(row)
     Account.instantiate(row.account_attributes).tap do |account|
       account.association(:account_stat).target = row.stat_attributes && AccountStat.instantiate(row.stat_attributes)

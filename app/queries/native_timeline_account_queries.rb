@@ -3,8 +3,8 @@
 module NativeTimelineAccountQueries
   extend Qsql::Queries
 
-  ById = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
-    SELECT a.id, a.username, a.domain, a.display_name, a.note, a.fields,
+  PROFILE_COLUMNS = <<~SQL.freeze
+    a.id, a.username, a.domain, a.display_name, a.note, a.fields,
            a.uri, a.url, a.id_scheme, a.actor_type, a.created_at, a.updated_at,
            a.locked, a.discoverable, a.indexable, a.hide_collections,
            a.show_media, a.show_media_replies, a.show_featured, a.memorial,
@@ -22,7 +22,9 @@ module NativeTimelineAccountQueries
            COALESCE(everyone.permissions, 0) AS everyone_permissions,
            outgoing.account_id IS NOT NULL AS followed_by_viewer,
            incoming.account_id IS NOT NULL AS follows_viewer
-    FROM accounts a
+  SQL
+
+  PROFILE_JOINS = <<~SQL.freeze
     LEFT JOIN account_stats stats ON stats.account_id = a.id
     LEFT JOIN LATERAL (
       SELECT id, role_id, settings, approved, confirmed_at FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
@@ -31,7 +33,32 @@ module NativeTimelineAccountQueries
     LEFT JOIN user_roles role ON role.id = COALESCE(u.role_id, everyone.id)
     LEFT JOIN follows outgoing ON outgoing.account_id = :viewer_id AND outgoing.target_account_id = a.id
     LEFT JOIN follows incoming ON incoming.account_id = a.id AND incoming.target_account_id = :viewer_id
+  SQL
+  private_constant :PROFILE_COLUMNS, :PROFILE_JOINS
+
+  ById = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT #{PROFILE_COLUMNS}
+    FROM accounts a
+    #{PROFILE_JOINS}
     WHERE a.id = ANY(:ids)
+  SQL
+
+  # Select visible requests before limiting, then project their accounts in
+  # one statement snapshot. Only the request ID participates in pagination.
+  FollowRequests = many(<<~SQL)
+    WITH page AS (
+      SELECT r.id, r.account_id
+      FROM follow_requests r JOIN accounts a ON a.id = r.account_id
+      WHERE r.target_account_id = :viewer_id
+        AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
+      ORDER BY r.id DESC LIMIT :limit
+    )
+    SELECT page.id AS request_id,
+           EXISTS (SELECT 1 FROM users other WHERE other.account_id = a.id AND other.id <> u.id) AS multiple_users,
+           #{PROFILE_COLUMNS}
+    FROM page JOIN accounts a ON a.id = page.account_id
+    #{PROFILE_JOINS}
+    ORDER BY page.id DESC
   SQL
 
   ByHandle = many(<<~SQL).skip_if_empty(:usernames)

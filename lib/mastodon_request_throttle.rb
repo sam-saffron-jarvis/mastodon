@@ -127,11 +127,16 @@ class MastodonRequestThrottle
       return @authenticated_token if defined?(@authenticated_token)
 
       request = Doorkeeper::Grape::AuthorizationDecorator.new(self)
-      if native_discriminator_request? && NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
+      follow_requests = NativeApiAuth.follow_requests_request?(self)
+      if (follow_requests || native_discriminator_request?) && NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
-        return @authenticated_token = nil if credential.nil?
+        return @authenticated_token = nil if credential.nil? && !follow_requests
         if NativeApiAuth.supported_token?(credential)
-          return @authenticated_token = NativeApiAuth.capture_request_token(self, credential) || NativeApiAuth.discriminator(credential)
+          snapshot = NativeApiAuth.capture_request_token(self, credential)
+          return @authenticated_token = snapshot if snapshot
+          # When no token snapshot can be shared, preserve the stock cached
+          # bearer lookup on this endpoint rather than adding a separate read.
+          return @authenticated_token = NativeApiAuth.discriminator(credential) unless follow_requests
         end
       end
 

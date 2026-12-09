@@ -7,10 +7,15 @@ class Api::V1::FollowRequestsController < Api::BaseController
   after_action :insert_pagination_headers, only: :index
 
   def index
-    page = NativeFollowRequests.load(current_account.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT), max_id: params[:max_id], since_id: params[:since_id])
-    @accounts = page.accounts
+    limit = limit_param(DEFAULT_ACCOUNTS_LIMIT)
+    if @native_follow_requests_auth && (page = NativeFollowRequests.render_default(current_account.id, limit:))
+      @request_ids = page.request_ids
+      return render json: page.accounts
+    end
+
+    page = NativeFollowRequests.load(current_account.id, limit:, max_id: params[:max_id], since_id: params[:since_id])
     @request_ids = page.request_ids
-    render json: @accounts, each_serializer: REST::AccountSerializer
+    render json: page.accounts, each_serializer: REST::AccountSerializer
   end
 
   def authorize
@@ -26,6 +31,38 @@ class Api::V1::FollowRequestsController < Api::BaseController
 
   private
 
+  def doorkeeper_token
+    return super unless action_name == 'index'
+    return @doorkeeper_token if @native_follow_requests_auth
+    return super if defined?(@native_follow_requests_auth)
+
+    @native_follow_requests_auth = false
+    return super unless NativeApiAuth.follow_requests_request?(request) && (params.keys - %w(controller action)).empty?
+
+    snapshot = NativeApiAuth.request_snapshot(request)
+    return super unless snapshot
+
+    @native_follow_requests_auth = true
+    # Only the token follows the middleware cache. Resolve the owner when
+    # the stock callbacks ask for it, including the lazy Everyone role.
+    if request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_follow_requests_snapshot(snapshot) }
+    else
+      load_follow_requests_snapshot(snapshot)
+    end
+  end
+
+  def load_follow_requests_snapshot(snapshot)
+    @native_api_auth_lookup = snapshot.lookup(lazy_everyone: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_follow_requests_auth
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
+
   def account
     @account ||= Account.find(params[:id])
   end
@@ -39,7 +76,7 @@ class Api::V1::FollowRequestsController < Api::BaseController
   end
 
   def prev_path
-    api_v1_follow_requests_url pagination_params(since_id: pagination_since_id) unless @accounts.empty?
+    api_v1_follow_requests_url pagination_params(since_id: pagination_since_id) unless @request_ids.empty?
   end
 
   def pagination_max_id
@@ -54,6 +91,6 @@ class Api::V1::FollowRequestsController < Api::BaseController
   end
 
   def records_continue?
-    @accounts.size == limit_param(DEFAULT_ACCOUNTS_LIMIT)
+    @request_ids.size == limit_param(DEFAULT_ACCOUNTS_LIMIT)
   end
 end

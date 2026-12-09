@@ -19,6 +19,8 @@ module NativeApiAuth
   LONG_RELATIONSHIP_ID = /=([1-9][0-9]{18})(?:&|\z)/
   MAX_RELATIONSHIP_ID = '9223372036854775807'
   ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
+  FOLLOW_REQUESTS_PATH = '/api/v1/follow_requests'
+  FOLLOW_REQUESTS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
   STATUS_CREATION_PATH = '/api/v1/statuses'
   TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
@@ -64,8 +66,8 @@ module NativeApiAuth
     # include model attributes, cached data or the credential in that output.
     def as_json(*) = inspect
 
-    def lookup(status_create:)
-      Lookup.new(@row, load_application: false, direct: true, status_create:, fresh_owner: true)
+    def lookup(status_create: false, lazy_everyone: status_create)
+      Lookup.new(@row, load_application: false, direct: true, status_create: lazy_everyone, fresh_owner: true)
     end
   end
   private_constant :Snapshot
@@ -348,6 +350,25 @@ module NativeApiAuth
     Account.current_shard == :default && account_show_connection?
   end
 
+  def follow_requests_request?(request)
+    return false unless request.path_info == FOLLOW_REQUESTS_PATH && request.get?
+    return false unless ENV.fetch('QSQL_FOLLOW_REQUESTS_EXPERIMENT', '1') == '1'
+    # Throttle/routing can normalize the path. Admit only the original URL.
+    return false unless request.get_header('ORIGINAL_FULLPATH') == FOLLOW_REQUESTS_PATH && request.script_name.empty?
+    return false if request.get_header('rack.methodoverride.original_method')
+    return false unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_COOKIE').to_s.empty?
+
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless (length.nil? || length.empty? || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
+    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
+
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization && authorization.bytesize <= 1_031 && authorization.ascii_only? && FOLLOW_REQUESTS_AUTHORIZATION.match?(authorization)
+    return false if request.respond_to?(:request_parameters) && (request.request_parameters.any? || request.query_parameters.any?)
+
+    true
+  end
+
   def account_statuses_request?(request)
     request.get? && ACCOUNT_STATUSES_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
@@ -442,15 +463,19 @@ module NativeApiAuth
     apply_last_use(token, request) { |**binds| HomeTimelineDatabase.track_last_use(**binds) }
   end
 
-  def track_status_create_last_use(token, request)
+  def track_status_create_last_use(...)
+    track_guarded_last_use(...)
+  end
+
+  def track_guarded_last_use(token, request)
     model = Doorkeeper::AccessToken
     pool = model.connection_pool
     return token.update_last_used(request) if DatabaseHelper.replica_enabled? || !supported_configuration? || !supported_connection?(load_application: false)
     return token.update_last_used(request) if pool.active_connection&.transaction_open? || model.current_scope || model.default_scopes?
     return token.update_last_used(request) unless token.persisted? && !token.readonly? && !token.has_changes_to_save? && !token.use_refresh_token?
 
-    # The controller has its own stock bearer snapshot. Update it on the
-    # same Rails source so other request reads cannot see a stale query cache.
+    # Invalidate the Rails query cache as the stock write would before later
+    # request reads, even when the update uses the direct writer.
     apply_last_use(token, request, fallback_on_noop: true) do |**binds|
       binds[:last_used_at] = binds.fetch(:last_used_at).getutc.floor(6)
       if status_create_direct_writer?(model)
