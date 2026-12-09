@@ -9,7 +9,9 @@ module NativeApiAuth
   # the ordinary association preloader can't represent that special case.
   module PreloadedEveryoneRole
     def role
-      role_id.nil? ? @native_api_auth_everyone_role : super
+      return super unless role_id.nil?
+
+      @native_api_auth_everyone_role ||= NativeApiAuth.everyone_role
     end
   end
   private_constant :PreloadedEveryoneRole
@@ -17,8 +19,9 @@ module NativeApiAuth
   class Lookup
     attr_reader :token
 
-    def initialize(row, load_application:)
+    def initialize(row, load_application:, home:)
       @row = row
+      @home = home
       return unless row
 
       @token = instantiate(Doorkeeper::AccessToken, row.token_attributes)
@@ -33,7 +36,7 @@ module NativeApiAuth
       instantiate(User, @row.user_attributes).tap do |user|
         preload(user, :account, instantiate(Account, @row.account_attributes))
         role = instantiate(UserRole, @row.role_attributes)
-        if user.role_id.nil? && role
+        if user.role_id.nil? && (role || @home)
           user.instance_variable_set(:@native_api_auth_everyone_role, role)
           user.extend(PreloadedEveryoneRole)
         elsif user.role_id
@@ -115,6 +118,15 @@ module NativeApiAuth
     token.push_to_streaming_api
   end
 
+  def everyone_role
+    return UserRole.everyone if UserRole.connection_pool.active_connection&.transaction_open?
+
+    id = UserRole::EVERYONE_ROLE_ID
+    row = HomeTimelineDatabase.with(connection_owner: UserRole) { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
+    row ||= HomeTimelineDatabase.insert_everyone(id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc)
+    UserRole.instantiate(row.to_h.stringify_keys)
+  end
+
   def lookup(token, load_application:, home: false)
     row = if home
             with_home_connection { |db| NativeApiAuthQueries::Lookup.call(db, token:, load_application:) }
@@ -123,6 +135,6 @@ module NativeApiAuth
               NativeApiAuthQueries::Lookup.call(db, token:, load_application:)
             end
           end
-    Lookup.new(row, load_application:)
+    Lookup.new(row, load_application:, home:)
   end
 end

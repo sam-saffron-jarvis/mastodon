@@ -22,6 +22,16 @@ module NativeApiAuthQueries
     RETURNING target.id
   SQL
 
+  FindEveryone = one <<~SQL
+    SELECT * FROM user_roles WHERE id = :id
+  SQL
+
+  InsertEveryone = one <<~SQL
+    INSERT INTO user_roles (id, permissions, position, created_at, updated_at)
+    VALUES (:id, :permissions, :position, :now, :now)
+    RETURNING *
+  SQL
+
   # Do not filter revoked/expired tokens or scopes here. The stock callbacks
   # still need the row, including for last-use tracking before authorization.
   Lookup = one(<<~SQL)

@@ -13,17 +13,22 @@ module HomeTimelineDatabase
     def translate_error(error) = error
   end
 
-  class TokenTrackingPolicy < ReadOnlyPolicy
+  class HomeWritePolicy < ReadOnlyPolicy
+    def initialize(query)
+      @query = query
+    end
+
     def check_write!(statement)
-      return if statement.label.to_s == 'NativeApiAuthQueries::TrackLastUse' && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+      return if statement.label.to_s == @query && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
 
       super
     end
   end
 
   READ_ONLY = ReadOnlyPolicy.new.freeze
-  TOKEN_TRACKING = TokenTrackingPolicy.new.freeze
-  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :TokenTrackingPolicy, :READ_ONLY, :TOKEN_TRACKING
+  TOKEN_TRACKING = HomeWritePolicy.new('NativeApiAuthQueries::TrackLastUse').freeze
+  EVERYONE_ROLE = HomeWritePolicy.new('NativeApiAuthQueries::InsertEveryone').freeze
+  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE
 
   module_function
 
@@ -46,19 +51,27 @@ module HomeTimelineDatabase
   end
 
   def track_last_use(...)
-    with(connection_owner: Doorkeeper::AccessToken) do |db|
-      if @pools
-        db.policy = TOKEN_TRACKING
-        begin
-          NativeApiAuthQueries::TrackLastUse.call(db, ...)
-        ensure
-          db.policy = READ_ONLY
-        end
-      else
-        NativeApiAuthQueries::TrackLastUse.call(db, ...)
+    with_write(TOKEN_TRACKING, Doorkeeper::AccessToken) { |db| NativeApiAuthQueries::TrackLastUse.call(db, ...) }
+  end
+
+  def insert_everyone(...)
+    with_write(EVERYONE_ROLE, UserRole) { |db| NativeApiAuthQueries::InsertEveryone.call(db, ...) }
+  end
+
+  def with_write(policy, connection_owner)
+    with(connection_owner:) do |db|
+      return yield db unless @pools
+
+      previous = db.policy
+      db.policy = policy
+      begin
+        yield db
+      ensure
+        db.policy = previous
       end
     end
   end
+  private_class_method :with_write
 
   def build_pool(config, qsql)
     options = config.configuration_hash
