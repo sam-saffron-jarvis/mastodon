@@ -15,6 +15,38 @@ RSpec.describe TaggedCollectionResolveWorker do
       end
     end
 
+    context 'with a discarded status' do
+      let(:status_id) { Fabricate(:status).tap { |status| status.update_column(:deleted_at, 1.day.ago) }.id }
+
+      it 'does not resolve the collection', :aggregate_failures do
+        allow(ActivityPub::FetchRemoteFeaturedCollectionService).to receive(:new)
+
+        expect(subject).to be_nil
+        expect(ActivityPub::FetchRemoteFeaturedCollectionService).to_not have_received(:new)
+      end
+    end
+
+    context 'with a status ID outside bigint range' do
+      let(:status_id) { '9223372036854775808' }
+
+      it 'returns nil' do
+        expect(subject).to be_nil
+      end
+    end
+
+    context 'with a decimal string status ID and an existing tag' do
+      let(:status) { Fabricate(:status) }
+      let(:status_id) { status.id.to_s }
+      let(:collection) { Fabricate(:remote_collection, account: Fabricate(:remote_account), uri: uri) }
+
+      it 'updates the matching tag without replacing it', :aggregate_failures do
+        tag = status.tagged_objects.create!(object: collection, ap_type: 'PreviousType', uri: 'https://example.com/legacy-tag')
+
+        expect { subject }.to change { tag.reload.ap_type }.from('PreviousType').to('FeaturedCollection')
+        expect(tag.uri).to eq('https://example.com/legacy-tag')
+      end
+    end
+
     context 'with a valid user' do
       let(:status) { Fabricate(:status) }
       let(:status_id) { status.id }
