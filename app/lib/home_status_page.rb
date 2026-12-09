@@ -3,8 +3,7 @@
 # The ordinary HomeFeed's bounded Redis window and qsql status page reads.
 module HomeStatusPage
   SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
-  PRELOADS = [{ tagged_objects: :object }, { reblog: { tagged_objects: :object } }].freeze
-  private_constant :SIGNED_BIGINT, :PRELOADS
+  private_constant :SIGNED_BIGINT
 
   Selection = Data.define(:ids, :account_id, :limit, :filters, :oldest_window, :read_required) do
     def read_required? = read_required
@@ -23,7 +22,6 @@ module HomeStatusPage
     return statuses if statuses.empty?
 
     attach_related_statuses(statuses)
-    ActiveRecord::Associations::Preloader.new(records: statuses, associations: PRELOADS).call
     occurrences = statuses + statuses.filter_map(&:reblog)
     selected = occurrences.uniq(&:id)
     HomeTimelineDatabase.with do |db|
@@ -37,6 +35,9 @@ module HomeStatusPage
       author_targets.each { |record| record.association(:account).target = authors[record.account_id] }
       cards.each { |card| card.association(:author_account).target = authors[card.author_account_id] }
     end
+    # Other polymorphic targets still use their model's association scope.
+    tagged_objects = occurrences.flat_map(&:tagged_objects).reject { |tagged| tagged.association(:object).loaded? }
+    ActiveRecord::Associations::Preloader.new(records: tagged_objects, associations: :object).call unless tagged_objects.empty?
     statuses
   end
 
@@ -80,11 +81,23 @@ module HomeStatusPage
     status.association(:preloadable_poll).target = row.poll && Poll.instantiate(row.poll)
     status.association(:media_attachments).target = row.attachments ? row.attachments.map { |data| MediaAttachment.instantiate(data) } : []
     status.association(:tags).target = row.tags ? row.tags.map { |data| Tag.instantiate(data) } : []
+    status.association(:tagged_objects).target = row.tagged_objects ? row.tagged_objects.map { |data| build_tagged_object(status, data) } : []
     card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
     card_link.association(:preview_card).target = row.card && PreviewCard.instantiate(row.card) if card_link
     status.association(:preview_cards_status).target = card_link
   end
   private_class_method :attach_payload
+
+  def self.build_tagged_object(status, data)
+    tagged = TaggedObject.instantiate(data.except('collection'))
+    tagged.association(:status).target = status
+    if tagged.object_type == 'Collection'
+      attributes = data['collection']
+      tagged.association(:object).target = attributes && Collection.instantiate(attributes)
+    end
+    tagged
+  end
+  private_class_method :build_tagged_object
 
   def self.select_candidates(redis:, account_id:, limit:, max_id:, since_id:, min_id:, filters:)
     max_id = max_id.presence&.to_i

@@ -69,6 +69,10 @@ module HomeStatusPageQueries
            (SELECT json_agg(media) FROM media_attachments media WHERE media.status_id = page.status_id) AS attachments,
            (SELECT json_agg(mentions) FROM mentions WHERE mentions.status_id = page.status_id AND NOT mentions.silent) AS mentions,
            (SELECT json_agg(tags) FROM statuses_tags edge JOIN tags ON tags.id = edge.tag_id WHERE edge.status_id = page.status_id) AS tags,
+           (SELECT json_agg(to_jsonb(tagged) || jsonb_build_object('collection', to_jsonb(collections)))
+            FROM tagged_objects tagged
+            LEFT JOIN collections ON tagged.object_type = 'Collection' AND collections.id = tagged.object_id
+            WHERE tagged.status_id = page.status_id) AS tagged_objects,
            row_to_json(quotes) AS quote,
            row_to_json(card_link) AS card_link,
            row_to_json(card) AS card

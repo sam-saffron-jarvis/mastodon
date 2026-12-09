@@ -133,6 +133,18 @@ RSpec.describe HomeStatusPage do
       expect(status.preview_card).to eq(card)
       expect(status.preview_card).to have_attributes(author_account: author, original_url: 'https://example.test/original')
     end
+
+    it 'preloads tagged collections and keeps unresolved tags unresolved', :aggregate_failures do
+      collection = Fabricate(:collection)
+      original.tagged_objects.create!(ap_type: 'FeaturedCollection', object: collection)
+      original.tagged_objects.create!(ap_type: 'FeaturedCollection', object_type: 'Collection', object_id: 0)
+
+      status = described_class.preload([Status.find(original.id)]).sole
+      queries = capture_notifications('sql.active_record') do
+        expect(status.tagged_objects.map(&:object)).to contain_exactly(collection, nil)
+      end
+      expect(queries).to be_empty
+    end
   end
 
   def expect_load(expected_query)
