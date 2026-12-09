@@ -7,10 +7,14 @@ class Rack::Attack
     def authenticated_token
       return @authenticated_token if defined?(@authenticated_token)
 
-      @authenticated_token = Doorkeeper::OAuth::Token.authenticate(
-        Doorkeeper::Grape::AuthorizationDecorator.new(self),
-        *Doorkeeper.configuration.access_token_methods
-      )
+      request = Doorkeeper::Grape::AuthorizationDecorator.new(self)
+      if NativeApiAuth.home_request?(self) && NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
+        credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
+        return @authenticated_token = nil if credential.nil?
+        return @authenticated_token = NativeApiAuth.discriminator(credential) if NativeApiAuth.supported_token?(credential)
+      end
+
+      @authenticated_token = Doorkeeper::OAuth::Token.authenticate(request, *Doorkeeper.configuration.access_token_methods)
     end
 
     def remote_ip

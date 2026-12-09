@@ -12,8 +12,18 @@ module HomeTimelineDatabase
 
     def translate_error(error) = error
   end
+
+  class TokenTrackingPolicy < ReadOnlyPolicy
+    def check_write!(statement)
+      return if statement.label.to_s == 'NativeApiAuthQueries::TrackLastUse' && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+
+      super
+    end
+  end
+
   READ_ONLY = ReadOnlyPolicy.new.freeze
-  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :READ_ONLY
+  TOKEN_TRACKING = TokenTrackingPolicy.new.freeze
+  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :TokenTrackingPolicy, :READ_ONLY, :TOKEN_TRACKING
 
   module_function
 
@@ -32,6 +42,21 @@ module HomeTimelineDatabase
     @pools.fetch(ApplicationRecord.current_role).with do |db|
       db.policy ||= READ_ONLY
       yield db
+    end
+  end
+
+  def track_last_use(...)
+    with(connection_owner: Doorkeeper::AccessToken) do |db|
+      if @pools
+        db.policy = TOKEN_TRACKING
+        begin
+          NativeApiAuthQueries::TrackLastUse.call(db, ...)
+        ensure
+          db.policy = READ_ONLY
+        end
+      else
+        NativeApiAuthQueries::TrackLastUse.call(db, ...)
+      end
     end
   end
 

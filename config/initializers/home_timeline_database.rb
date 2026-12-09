@@ -11,9 +11,9 @@ Rails.application.config.after_initialize do |app|
   next if app.config.qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
 
   ApplicationRecord.connection_pool.with_connection(prevent_permanent_checkout: true) do
-    [Account, AccountStat, Collection, Conversation, Doorkeeper::Application,
+    [Account, AccountStat, Collection, Conversation, Doorkeeper::AccessToken, Doorkeeper::Application,
      MediaAttachment, Mention, Poll, PreviewCard, PreviewCardsStatus, Quote,
-     Status, StatusStat, Tag, TaggedObject, User, UserRole].each do |model|
+     Status, StatusStat, Tag, TaggedObject, User, UserRole, WebauthnCredential].each do |model|
       model.load_schema
       model.primary_key
     end

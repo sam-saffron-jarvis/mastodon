@@ -59,19 +59,15 @@ RSpec.describe 'Native API authentication' do
     expect(native).to eq(stock.first(3) + [[:fallback]])
   end
 
-  it 'sends two token SELECTs on the native-auth path, not one' do
+  it 'uses separate qsql token reads for ordinary and traced home requests' do
     path = '/api/v1/timelines/home'
     token.update!(last_used_at: Time.current)
 
-    # Warm statement preparation outside the count. An AR query-cache hit is
-    # not a trip to PostgreSQL; qsql does not use the AR query cache.
-    expect(request_with_auth(path, token, native: true).first).to eq(200)
-
-    Doorkeeper::AccessToken.cache do
-      expect(token_selects { request_with_auth(path, token) }).to eq(['sql.active_record'])
-    end
-    Doorkeeper::AccessToken.cache do
-      expect(token_selects { request_with_auth(path, token, native: true) }).to eq(%w(sql.active_record sql.qsql))
+    # Neither throttle classification nor authorization uses the AR query cache.
+    [false, true].each do |native|
+      Doorkeeper::AccessToken.cache do
+        expect(token_selects { expect(request_with_auth(path, token, native:).first).to eq(200) }).to eq(%w(sql.qsql sql.qsql))
+      end
     end
   end
 

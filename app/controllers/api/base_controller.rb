@@ -102,23 +102,39 @@ class Api::BaseController < ApplicationController
   private
 
   def doorkeeper_token
-    return super unless request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+    traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+    home = controller_path == 'api/v1/timelines/home' && NativeApiAuth.home_request?(request)
+    return super unless traced || home
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
     # Keep session and mutation paths on stock. Do not use Rack::Attack's
     # earlier token snapshot for authorization (e.g. after cache invalidation).
-    return fallback_to_doorkeeper(:unsupported_request) { super } if !request.get? || request.get_header('HTTP_COOKIE').present? || replica_enabled? || !NativeApiAuth.supported_configuration?
+    if !request.get? || request.get_header('HTTP_COOKIE').present? || (!home && replica_enabled?) || !NativeApiAuth.supported_configuration?
+      return traced ? fallback_to_doorkeeper(:unsupported_request) { super } : super
+    end
 
     credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
-    return fallback_to_doorkeeper(:unsupported_credential) { super } unless NativeApiAuth.supported_token?(credential)
+    return @doorkeeper_token = nil if credential.nil? && !traced
+    unless NativeApiAuth.supported_token?(credential)
+      return traced ? fallback_to_doorkeeper(:unsupported_credential) { super } : super
+    end
 
     load_application = controller_path == 'api/v1/apps/credentials'
-    return fallback_to_doorkeeper(:unsupported_connection) { super } unless NativeApiAuth.supported_connection?(load_application:)
-
-    ActiveSupport::Notifications.instrument('native.api_auth', path: :native) do
-      @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:)
-      @doorkeeper_token = @native_api_auth_lookup.token
+    unless NativeApiAuth.supported_connection?(load_application:)
+      return traced ? fallback_to_doorkeeper(:unsupported_connection) { super } : super
     end
+
+    if traced
+      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, home:) }
+    else
+      load_native_token(credential, load_application:, home:)
+    end
+  end
+
+  def load_native_token(credential, load_application:, home:)
+    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, home:)
+    @native_home_api_auth = home
+    @doorkeeper_token = @native_api_auth_lookup.token
   end
 
   def fallback_to_doorkeeper(reason, &block)

@@ -3,6 +3,7 @@
 module NativeApiAuth
   TOKEN_METHODS = %i(from_bearer_authorization from_access_token_param from_bearer_param).freeze
   TOKEN_PATTERN = %r{\A[A-Za-z0-9._~+/-]+=*\z}
+  HOME_TIMELINE_PATH = '/api/v1/timelines/home'
 
   # User#role reads (and can create) the everyone role when role_id is nil;
   # the ordinary association preloader can't represent that special case.
@@ -77,10 +78,51 @@ module NativeApiAuth
     token.is_a?(String) && token.ascii_only? && token.bytesize <= 1024 && TOKEN_PATTERN.match?(token)
   end
 
-  def lookup(token, load_application:)
-    row = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NativeApiAuthQueries::Lookup.call(db, token:, load_application:)
+  def home_request?(request)
+    request.get? && request.path_info == HOME_TIMELINE_PATH
+  end
+
+  def discriminator(token)
+    with_home_connection { |db| NativeApiAuthQueries::Discriminator.call(db, token:) }
+  end
+
+  def with_home_connection(&block)
+    if Doorkeeper::AccessToken.connection_pool.active_connection&.transaction_open?
+      Qsql.source.with(connection_owner: Doorkeeper::AccessToken, &block)
+    else
+      HomeTimelineDatabase.with(connection_owner: Doorkeeper::AccessToken, &block)
     end
+  end
+
+  def track_last_use(token, request)
+    # A separately checked-out production handle cannot join a Rails-owned
+    # transaction. Tests and any caller already inside one keep stock effects.
+    if Doorkeeper::AccessToken.connection_pool.active_connection&.transaction_open?
+      return token.update_last_used(request)
+    end
+
+    token.assign_attributes(last_used_at: Time.now.utc, last_used_ip: request.remote_ip)
+    time_changed = token.will_save_change_to_last_used_at?
+    ip_changed = token.will_save_change_to_last_used_ip?
+    return unless time_changed || ip_changed
+
+    ip = token.last_used_ip
+    row = HomeTimelineDatabase.track_last_use(id: token.id, token: token.token, last_used_at: token.last_used_at,
+                                              last_used_ip: ip && "#{ip}/#{ip.prefix}", time_changed:, ip_changed:)
+    return unless row
+
+    token.changes_applied
+    token.push_to_streaming_api
+  end
+
+  def lookup(token, load_application:, home: false)
+    row = if home
+            with_home_connection { |db| NativeApiAuthQueries::Lookup.call(db, token:, load_application:) }
+          else
+            Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+              NativeApiAuthQueries::Lookup.call(db, token:, load_application:)
+            end
+          end
     Lookup.new(row, load_application:)
   end
 end
