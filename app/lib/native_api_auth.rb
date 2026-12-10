@@ -636,6 +636,22 @@ module NativeApiAuth
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
   end
 
+  def lists_index_request?(request)
+    canonical_empty_get?(request, '/api/v1/lists')
+  end
+
+  def canonical_empty_get?(request, path)
+    return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    uri = request.get_header('REQUEST_URI')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_read_bearer?(request)
+    return true unless request.respond_to?(:request_parameters)
+
+    request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
+  end
+
   def canonical_read_bearer?(request)
     return false unless request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request)
     return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')

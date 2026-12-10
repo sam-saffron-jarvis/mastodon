@@ -8,7 +8,10 @@ class Api::V1::ListsController < Api::BaseController
   before_action :set_list, only: :update
 
   def index
-    @lists = ListQueries.db { |db| ListQueries::OwnedSummaries.call(db, account_id: current_user.account_id) }
+    account_id = current_user.account_id
+    load = ->(db) { ListQueries::OwnedSummaries.call(db, account_id:) }
+    @lists = HomeTimelineDatabase.read_status_creation(ApplicationRecord, &load) if @native_list_index_auth
+    @lists ||= ListQueries.db(&load)
     render json: @lists, each_serializer: REST::ListSerializer
   end
 
@@ -33,6 +36,25 @@ class Api::V1::ListsController < Api::BaseController
   end
 
   private
+
+  def doorkeeper_token
+    return @doorkeeper_token if @native_list_index_auth
+    return super unless action_name == 'index' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+    return super unless NativeApiAuth.lists_index_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_list_index_auth = true
+    @native_api_auth_lookup = snapshot.lookup
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_list_index_auth && @current_user&.account
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
 
   def set_list
     @list = Lists::List.find_owned!(current_user.account_id, params[:id])
