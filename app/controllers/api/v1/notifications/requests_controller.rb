@@ -52,6 +52,27 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
 
   private
 
+  def doorkeeper_token
+    return @doorkeeper_token if @native_notification_request_id
+    return super if defined?(@doorkeeper_token) || action_name != 'accept' || !NativeApiAuth.request_snapshot_present?(request)
+
+    id = NativeNotificationRequest.accept_request_id(request)
+    return super unless id
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_notification_request_id = id
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_notification_request_id && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
+
   def load_requests
     requests = NotificationRequest.where(account: current_account).without_suspended.includes(:last_status, from_account: [:account_stat, :user]).to_a_paginated_by_id(
       limit_param(DEFAULT_ACCOUNTS_LIMIT),
@@ -68,6 +89,11 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
   end
 
   def set_request
+    if @native_notification_request_id && (selected = NativeNotificationRequest.find(current_account, @native_notification_request_id))
+      @request = selected.first || raise(ActiveRecord::RecordNotFound)
+      return
+    end
+
     @request = NotificationRequest.where(account: current_account).find(params[:id])
   end
 
