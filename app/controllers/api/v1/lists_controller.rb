@@ -45,6 +45,13 @@ class Api::V1::ListsController < Api::BaseController
       return super
     end
 
+    if action_name == 'create'
+      load_creation_snapshot
+      return @doorkeeper_token if @native_list_creation_auth
+
+      return super
+    end
+
     return @doorkeeper_token if @native_list_index_auth
     return super unless action_name == 'index' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
     return super unless NativeApiAuth.lists_index_request?(request)
@@ -69,8 +76,20 @@ class Api::V1::ListsController < Api::BaseController
     @doorkeeper_token = @native_api_auth_lookup.token
   end
 
+  def load_creation_snapshot
+    return if defined?(@doorkeeper_token)
+    return unless NativeApiAuth.request_snapshot_present?(request) && NativeListCreation.request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return unless snapshot
+
+    @native_list_creation_auth = true
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
   def track_access_token_last_use(token)
-    return super unless (@native_list_index_auth && @current_user&.account) || (@native_list_member_auth && token.resource_owner_id)
+    return super unless (@native_list_index_auth && @current_user&.account) || ((@native_list_member_auth || @native_list_creation_auth) && token.resource_owner_id)
 
     NativeApiAuth.track_guarded_last_use(token, request)
   end
