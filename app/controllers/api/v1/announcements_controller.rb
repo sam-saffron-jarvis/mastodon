@@ -24,6 +24,12 @@ class Api::V1::AnnouncementsController < Api::BaseController
 
   def doorkeeper_token
     return @doorkeeper_token if @native_announcements_auth
+    if action_name == 'dismiss'
+      load_dismiss_snapshot
+      return @doorkeeper_token if @native_announcements_auth
+
+      return super
+    end
     return super if action_name != 'index' || defined?(@doorkeeper_token)
     return super unless NativeApiAuth.announcements_request?(request) && request.path_parameters.except(:controller, :action).empty?
 
@@ -34,6 +40,18 @@ class Api::V1::AnnouncementsController < Api::BaseController
     # The token follows the Rack query cache; the owner is read on demand.
     # Index intentionally never calls doorkeeper_authorize!.
     @native_api_auth_lookup = snapshot.lookup(lazy_everyone: true)
+    @native_announcements_auth = true
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def load_dismiss_snapshot
+    return if defined?(@doorkeeper_token)
+    return unless NativeApiAuth.request_snapshot_present?(request) && NativeApiAuth.announcement_dismiss_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return unless snapshot
+
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
     @native_announcements_auth = true
     @doorkeeper_token = @native_api_auth_lookup.token
   end
