@@ -47,13 +47,20 @@ class Quote < ApplicationRecord
   after_destroy_commit :decrement_counter_caches!
   after_update_commit :update_counter_caches!
 
+  # Only the callbacks declared by this model (and its stock ancestors) may
+  # participate in a save without a Rails transaction.
+  STANDALONE_ACCEPTANCE_CALLBACKS = %i(validation validate save update before_commit commit rollback).index_with do |event|
+    get_callbacks(event).to_a.freeze
+  end.freeze
+  private_constant :STANDALONE_ACCEPTANCE_CALLBACKS
+
   def accept!(approval_uri: nil, native_sql: false)
     previous_native_acceptance = @native_quote_acceptance
     marked = native_sql && approval_uri.nil? && native_quote_acceptance_available?
     @native_quote_acceptance = marked if marked || previous_native_acceptance
     if approval_uri.present?
       update!(state: :accepted, approval_uri:)
-    else
+    elsif !marked || !try_standalone_quote_acceptance
       update!(state: :accepted)
     end
 
@@ -103,6 +110,10 @@ class Quote < ApplicationRecord
   end
 
   private
+
+  def stock_acceptance_callbacks?
+    STANDALONE_ACCEPTANCE_CALLBACKS.all? { |event, callbacks| self.class.__callbacks[event].to_a == callbacks }
+  end
 
   def reset_parent_cache!
     return if status_id.nil?

@@ -3,29 +3,40 @@
 module Quote::NativeAcceptance
   extend ActiveSupport::Concern
 
+  AR_VERSION = Gem::Version.new('8.1.4.1')
+
   module AcceptanceValues; end
-  private_constant :AcceptanceValues
+  private_constant :AR_VERSION, :AcceptanceValues
+
+  def self.acceptance_statement(values, constraints)
+    return unless constraints.keys == ['id'] && constraints['id'].is_a?(Integer)
+    return unless [%w(state), %w(state updated_at)].include?(values.keys.sort) && values['state'].value_for_database == 1
+
+    query = NativeStatusCreationQueries::AcceptPendingQuote
+    binds = { id: constraints['id'] }
+    if values.key?('updated_at')
+      time = values['updated_at'].value_for_database
+      return unless time.is_a?(Time)
+
+      binds[:updated_at] = time.getutc.floor(6)
+      query = query.variant(:updated_at)
+    else
+      query = query.variant
+    end
+    [query, binds]
+  end
 
   class_methods do
     def _update_record(values, constraints)
-      return super unless values.is_a?(AcceptanceValues) && constraints.keys == ['id'] && constraints['id'].is_a?(Integer)
-      return super unless [%w(state), %w(state updated_at)].include?(values.keys.sort) && values['state'].value_for_database == 1
+      return super unless values.is_a?(AcceptanceValues)
       return super unless table_name == 'quotes' && !current_scope && !global_current_scope && !default_scopes?(all_queries: true)
 
       connection = connection_pool.active_connection
       return super unless connection&.open_transactions == 1 && connection.connected?
 
-      query = NativeStatusCreationQueries::AcceptPendingQuote
-      binds = { id: constraints['id'] }
-      if values.key?('updated_at')
-        time = values['updated_at'].value_for_database
-        return super unless time.is_a?(Time)
+      query, binds = Quote::NativeAcceptance.acceptance_statement(values, constraints)
+      return super unless query
 
-        binds[:updated_at] = time.getutc.floor(6)
-        query = query.variant(:updated_at)
-      else
-        query = query.variant
-      end
       execute_quote_acceptance(connection, query, binds)
     end
 
@@ -42,7 +53,126 @@ module Quote::NativeAcceptance
     end
   end
 
+  # update! and save! both pass through this wrapper. Keep their validation,
+  # assignment and save callbacks, but do not lease a Rails adapter for them.
+  def with_transaction_returning_status
+    return super unless @standalone_quote_acceptance_db
+
+    @_last_transaction_return_status = yield
+  end
+
   private
+
+  def try_standalone_quote_acceptance
+    return false unless standalone_quote_acceptance_available?
+
+    source = Qsql.direct_source
+    grants = Rails.application.config.x.qsql_direct_write_grants.fetch(:quote_acceptance)
+    pool = Quote.connection_pool
+    saved = source.with(connection_owner: Quote, allowed_writes: grants) do |db|
+      pg = db.pg
+      next false if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || db.pipeline? || pool.active_connection?
+
+      save_standalone_quote_acceptance!(db)
+      true
+    end
+    return false unless saved
+
+    # The original callback observes a committed quote and an idle Rails
+    # lease. In particular, its target stat read/write is not a sidecar write
+    # and must not run before COMMIT or within the sidecar lease.
+    if trigger_transactional_callbacks?
+      Quote.with_connection { committed! }
+    else
+      committed!(should_run_callbacks: false)
+    end
+    true
+  end
+
+  def save_standalone_quote_acceptance!(db)
+    remember_transaction_record_state
+    @standalone_quote_acceptance_db = db
+    update!(state: :accepted)
+  rescue Exception
+    rolledback!(force_restore_state: true, should_run_callbacks: false)
+    raise
+  ensure
+    @standalone_quote_acceptance_db = nil
+  end
+
+  def standalone_quote_acceptance_available?
+    return false unless ENV['QSQL_QUOTE_STANDALONE_ACCEPTANCE_EXPERIMENT'] == '1' && HomeTimelineDatabase.direct_available?
+    return false unless Qsql.source.instance_of?(Qsql::Rails::Source) && Qsql.direct_source.instance_of?(Qsql::Rails::DirectSource) && Qsql.direct_source.writes_validated?
+    return false if Rails.application.config.qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
+    return false unless ActiveRecord.gem_version == AR_VERSION && ActiveRecord.query_transformers.empty? && ActiveRecord.default_transaction_isolation_level.nil?
+    return false unless Quote.table_name == 'quotes' && Quote.primary_key == 'id' && Quote.partial_updates? && id.is_a?(Integer)
+    return false if Quote.locking_enabled? || Quote.has_query_constraints? || Quote.readonly_attributes.intersect?(%w(state updated_at))
+    return false if ActiveRecord::Suppressor.registry[Quote.name] || @_start_transaction_state || @standalone_quote_acceptance_db
+    return false unless singleton_methods.empty? && stock_acceptance_callbacks? && !association_cached?(:notification)
+    return false unless %i(status_id quoted_status_id account_id quoted_account_id updated_at).all? { |name| has_attribute?(name) }
+
+    pool = Quote.connection_pool
+    return false unless pool.equal?(ActiveRecord::Base.connection_pool) && pool.equal?(Account.connection_pool) && pool.db_config.name == 'primary' && pool.db_config.adapter == 'postgresql'
+    return false if pool.active_connection? || pool.db_config.replica? || pool.connection_descriptor.current_preventing_writes || pool.pool_transaction_isolation_level
+    return false if pool.db_config.configuration_hash.values_at(:default_timezone, :schema_search_path, :schema_order, :variables, :options, :service).any?(&:present?)
+
+    standalone_quote_status?(:status, status_id, account_id) && standalone_quote_status?(:quoted_status, quoted_status_id, quoted_account_id)
+  end
+
+  def standalone_quote_status?(name, status_id, owner_id)
+    target = standalone_quote_loaded_target(self, name)
+    return false unless target.instance_of?(Status) && target.persisted? && target.id == status_id && target.has_attribute?(:account_id)
+
+    owner = standalone_quote_loaded_target(target, :account)
+    owner.instance_of?(Account) && owner.persisted? && owner.has_attribute?(:domain) && owner.local? && owner.id == owner_id && owner.id == target.account_id
+  end
+
+  def standalone_quote_loaded_target(record, name)
+    return unless record.association_cached?(name)
+
+    association = record.association(name)
+    association.target if association.loaded? && !association.stale_target?
+  end
+
+  # The stock validations have finished by this point. Keep the real Rails
+  # save/update stack inside the row transaction, including changes_applied
+  # before COMMIT. There are no other admitted writes in those callbacks.
+  def create_or_update(**)
+    db = @standalone_quote_acceptance_db
+    return super unless db
+
+    ready_to_commit = false
+    db.transaction do
+      super.tap do |saved|
+        raise ActiveRecord::RecordNotSaved.new('Failed to save the record', self) unless saved
+
+        ready_to_commit = true
+      end
+    end
+  rescue ActiveRecord::ConnectionFailed
+    # Rails also leaves the saved attributes alone when COMMIT loses its
+    # connection. Propagate the error without replay or any commit effects.
+    clear_transaction_record_state if ready_to_commit
+    raise
+  end
+
+  def current_time_from_proper_timezone
+    # The admitted pool uses UTC, just as in Rails' timestamp hook. Do not
+    # borrow its adapter merely to ask for the timezone.
+    @standalone_quote_acceptance_db ? Time.now.utc : super
+  end
+
+  def _update_row(attribute_names, attempted_action = 'update')
+    db = @standalone_quote_acceptance_db
+    return super unless db
+
+    query, binds = Quote::NativeAcceptance.acceptance_statement(attributes_with_values(attribute_names), _query_constraints_hash)
+    pool = Quote.connection_pool
+    raise Qsql::Error, 'Unexpected standalone quote acceptance write shape' unless query && !pool.active_connection?
+
+    ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+    query.call(db, **binds)
+  end
 
   def native_quote_acceptance_available?
     return false unless instance_of?(Quote) && persisted? && !readonly? && !frozen? && pending? && !legacy? && activity_uri.nil? && approval_uri.nil? && !has_changes_to_save?

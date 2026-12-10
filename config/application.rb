@@ -95,6 +95,10 @@ module Mastodon
         NativeStatusCreationQueries::IncrementAccountStatusCount
         NativeStatusCreationQueries::StoreLocalUri
       ).freeze,
+      quote_acceptance: %w(
+        NativeStatusCreationQueries::AcceptPendingQuote
+        NativeStatusCreationQueries::AcceptPendingQuote[updated_at]
+      ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
       bookmark_creation: %w(BookmarkQueries::Insert).freeze,
       favourite_creation: %w(FavouriteQueries::Insert FavouriteQueries::ChangeStat).freeze,
