@@ -95,6 +95,7 @@ module Mastodon
         NativeStatusCreationQueries::IncrementAccountStatusCount
         NativeStatusCreationQueries::StoreLocalUri
       ).freeze,
+      quote_silent_access: %w(NativeStatusCreationQueries::InsertQuoteSilentMention).freeze,
       quote_acceptance: %w(
         NativeStatusCreationQueries::AcceptPendingQuote
         NativeStatusCreationQueries::AcceptPendingQuote[updated_at]

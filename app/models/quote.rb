@@ -86,6 +86,11 @@ class Quote < ApplicationRecord
     mentions = status.mentions
     quotee = quoted_account
     if native_sql && pending? && persisted? && !legacy? && quotee.instance_of?(Account) && quotee.persisted? && quotee.local? && Mention.native_quote_access_available?
+      if instance_of?(Quote) && !Quote.current_scope && !Quote.global_current_scope && !Quote.default_scopes?
+        standalone = Mention::NativeQuoteAccess.create_standalone(mentions, quotee, status_id:, quoted_account_id:)
+        return standalone if standalone
+      end
+
       mentions.create!(account: quotee, silent: true) do |mention|
         marked_mention = mention
         mention.native_quote_silent_access = true
