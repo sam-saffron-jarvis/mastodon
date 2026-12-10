@@ -18,6 +18,8 @@
 #
 class Quote < ApplicationRecord
   include Paginable
+  include Quote::NativePendingInsert
+  include Quote::NativeAcceptance
 
   has_one :notification, as: :activity, dependent: :destroy
 
@@ -45,7 +47,10 @@ class Quote < ApplicationRecord
   after_destroy_commit :decrement_counter_caches!
   after_update_commit :update_counter_caches!
 
-  def accept!(approval_uri: nil)
+  def accept!(approval_uri: nil, native_sql: false)
+    previous_native_acceptance = @native_quote_acceptance
+    marked = native_sql && approval_uri.nil? && native_quote_acceptance_available?
+    @native_quote_acceptance = marked if marked || previous_native_acceptance
     if approval_uri.present?
       update!(state: :accepted, approval_uri:)
     else
@@ -53,6 +58,8 @@ class Quote < ApplicationRecord
     end
 
     reset_parent_cache! if attribute_previously_changed?(:state)
+  ensure
+    @native_quote_acceptance = previous_native_acceptance if marked || previous_native_acceptance
   end
 
   def reject!
@@ -67,10 +74,22 @@ class Quote < ApplicationRecord
     accepted? || !legacy?
   end
 
-  def ensure_quoted_access
-    status.mentions.create!(account: quoted_account, silent: true)
+  def ensure_quoted_access(native_sql: false)
+    marked_mention = nil
+    mentions = status.mentions
+    quotee = quoted_account
+    if native_sql && pending? && persisted? && !legacy? && quotee.instance_of?(Account) && quotee.persisted? && quotee.local? && Mention.native_quote_access_available?
+      mentions.create!(account: quotee, silent: true) do |mention|
+        marked_mention = mention
+        mention.native_quote_silent_access = true
+      end
+    else
+      mentions.create!(account: quotee, silent: true)
+    end
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
     nil
+  ensure
+    marked_mention.native_quote_silent_access = false if marked_mention
   end
 
   def schedule_refresh_if_stale!
@@ -129,7 +148,12 @@ class Quote < ApplicationRecord
     return if legacy? || !state_previously_changed?
 
     if accepted?
-      quoted_status&.increment_count!(:quotes_count)
+      target = quoted_status
+      if @native_quote_acceptance && state_before_last_save == 'pending' && target.instance_of?(Status) && !target.frozen?
+        target.increment_quote_count_with_native_sql!
+      else
+        target&.increment_count!(:quotes_count)
+      end
     else
       # TODO: are there cases where this would not be correct?
       quoted_status&.decrement_count!(:quotes_count)

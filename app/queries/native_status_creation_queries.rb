@@ -3,6 +3,21 @@
 module NativeStatusCreationQueries
   extend Qsql::Queries
 
+  # Only the requested kept row, before Status#proper or either quote policy check.
+  RequestedQuoteStatus = one 'SELECT * FROM statuses WHERE id = :id AND deleted_at IS NULL'
+
+  # StatusPolicy first reads the author through Status#account. Do not join it
+  # to the requested status: the two stock reads can observe different commits.
+  QuoteTargetAccount = value <<~SQL
+    SELECT to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
+                                                            'attribution_domains', a.attribution_domains::text) AS attributes
+    FROM accounts a WHERE a.id = :id
+  SQL
+
+  # One directed check at its stock policy call site, not a batch of facts
+  # for future predicates. The reader matches Rails' parameterized existence SQL.
+  QuoteBlockingPair = tuples 'SELECT 1 AS one FROM "blocks" WHERE "blocks"."account_id" = :account_id AND "blocks"."target_account_id" = :target_account_id LIMIT :limit'
+
   # Match the existing after-commit update_column: use the committed primary
   # key, without touching updated_at or moving this write into the insert.
   StoreLocalUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
@@ -74,6 +89,50 @@ module NativeStatusCreationQueries
   SQL
   LinkRootConversation.optional :timestamp, ', updated_at = :updated_at'
   LinkRootConversation.variant(:timestamp)
+
+  # Use only for Rails' full local pending-row INSERT, never for acceptance.
+  InsertPendingQuote = value <<~SQL
+    INSERT INTO quotes (account_id, activity_uri, approval_uri, created_at, legacy,
+                        quoted_account_id, quoted_status_id, state, status_id, updated_at)
+    VALUES (:account_id, NULL, NULL, :created_at, FALSE, :quoted_account_id, :quoted_status_id, 0, :status_id, :updated_at)
+    RETURNING id
+  SQL
+
+  # Keep the stock uniqueness probe independent of the INSERT. A competing
+  # active mention must deny the silent one without being replaced.
+  QuoteSilentMentionExists = tuples 'SELECT 1 AS one FROM "mentions" WHERE "mentions"."account_id" = :account_id AND "mentions"."status_id" = :status_id LIMIT :limit'
+
+  InsertQuoteSilentMention = value <<~SQL
+    INSERT INTO mentions (account_id, status_id, silent, created_at, updated_at)
+    VALUES (:account_id, :status_id, TRUE, :created_at, :updated_at)
+    RETURNING id
+  SQL
+
+  # Use the loaded primary key, like update!. Do not add a state predicate:
+  # Rails observes the affected row count and owns its commit callbacks.
+  AcceptPendingQuote = exec <<~SQL
+    UPDATE quotes SET state = 1 /*updated_at*/ WHERE id = :id
+  SQL
+  AcceptPendingQuote.optional(:updated_at, ', updated_at = :updated_at')
+  AcceptPendingQuote.variant(:updated_at)
+
+  # Keep the first insert separate from the unlocked sampled-row update.
+  # In particular an insert conflict must not become an upsert.
+  InsertQuoteTargetStat = value <<~SQL
+    INSERT INTO status_stats (
+      status_id, replies_count, favourites_count, reblogs_count, quotes_count,
+      untrusted_favourites_count, untrusted_reblogs_count, created_at, updated_at
+    ) VALUES (
+      :status_id, :replies_count, :favourites_count, :reblogs_count, :quotes_count,
+      :untrusted_favourites_count, :untrusted_reblogs_count, :created_at, :updated_at
+    ) RETURNING id
+  SQL
+
+  UpdateQuoteTargetStat = exec <<~SQL
+    UPDATE status_stats SET quotes_count = :quotes_count /*updated_at*/ WHERE id = :id
+  SQL
+  UpdateQuoteTargetStat.optional(:updated_at, ', updated_at = :updated_at')
+  UpdateQuoteTargetStat.variant(:updated_at)
 
   # A retry can point at an older or edited post. Only preload empty render
   # associations when the stored row and its current children establish that.

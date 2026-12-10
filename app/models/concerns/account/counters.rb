@@ -27,8 +27,7 @@ module Account::Counters
   def increment_status_count_with_qsql!(status_created_at:)
     return increment_count!(:statuses_count, status_created_at:) if association(:account_stat).loaded? || AccountStat.current_scope
 
-    now = Time.now.utc
-    status_created_at = now if status_created_at.nil? || status_created_at > now
+    status_created_at = normalized_status_created_at(status_created_at)
     # Rails truncates timestamps to microseconds; PostgreSQL rounds text binds.
     status_created_at = status_created_at.getutc.floor(6)
     Qsql.source.with(connection_owner: AccountStat) do |db|
@@ -72,8 +71,14 @@ module Account::Counters
 
   private
 
+  def normalized_status_created_at(status_created_at)
+    return Time.now.utc if status_created_at.nil? || status_created_at > Time.now.utc
+
+    status_created_at
+  end
+
   def updated_account_stat(key, value, status_created_at: nil)
-    status_created_at = Time.now.utc if status_created_at.nil? || status_created_at > Time.now.utc
+    status_created_at = normalized_status_created_at(status_created_at)
 
     AccountStat.upsert(
       initial_values(key, value, status_created_at:),

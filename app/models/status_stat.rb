@@ -17,6 +17,8 @@
 #
 
 class StatusStat < ApplicationRecord
+  include StatusStat::NativeQuoteCounter
+
   belongs_to :status, inverse_of: :status_stat
 
   before_validation :clamp_untrusted_counts

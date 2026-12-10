@@ -44,6 +44,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def quote
+    quote_render&.load(object, :quote)
     object.quote if object.quote&.acceptable?
   end
 
@@ -64,7 +65,9 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def show_application?
-    object.account.user_shows_application? || (current_user? && current_user.account_id == object.account_id)
+    account = object.account
+    quote_render&.load(account, :user)
+    account.user_shows_application? || (current_user? && current_user.account_id == object.account_id)
   end
 
   def visibility
@@ -98,6 +101,11 @@ class REST::StatusSerializer < ActiveModel::Serializer
     ActivityPub::TagManager.instance.url_for(object)
   end
 
+  def replies_count
+    quote_render&.load(object, :status_stat)
+    object.replies_count
+  end
+
   def reblogs_count
     object.untrusted_reblogs_count || relationships&.attributes_map&.dig(object.id, :reblogs_count) || object.reblogs_count
   end
@@ -122,7 +130,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.reblogs_map[object.id] || false
     else
-      current_user.account.reblogged?(object)
+      viewer = current_user.account
+      quote_render ? quote_render.reblogged(object, viewer) { viewer.reblogged?(object) } : viewer.reblogged?(object)
     end
   end
 
@@ -130,7 +139,9 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.mutes_map[object.conversation_id] || false
     else
-      current_user.account.muting_conversation?(object.conversation)
+      viewer = current_user.account
+      quote_render&.load(object, :conversation)
+      viewer.muting_conversation?(object.conversation)
     end
   end
 
@@ -148,7 +159,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.pins_map[object.id] || false
     else
-      current_user.account.pinned?(object)
+      viewer = current_user.account
+      quote_render ? quote_render.pinned(object, viewer) { viewer.pinned?(object) } : viewer.pinned?(object)
     end
   end
 
@@ -171,11 +183,33 @@ class REST::StatusSerializer < ActiveModel::Serializer
     instance_options[:source_requested]
   end
 
+  def application
+    quote_render&.load(object, :application)
+    object.application
+  end
+
+  def ordered_media_attachments
+    quote_render&.load(object, :media_attachments)
+    object.ordered_media_attachments
+  end
+
+  def tags
+    quote_render&.load(object, :tags)
+    object.tags
+  end
+
+  def preview_card
+    quote_render&.load(object, :preview_cards_status)
+    object.preview_card
+  end
+
   def ordered_mentions
+    quote_render&.load(object, :active_mentions)
     object.active_mentions.to_a.sort_by(&:id)
   end
 
   def tagged_collections
+    quote_render&.load(object, :tagged_objects)
     object.tagged_objects.filter_map { |tagged_object| tagged_object.object if tagged_object.ap_type == 'FeaturedCollection' }
   end
 
@@ -188,6 +222,10 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   private
+
+  def quote_render
+    instance_options[:quote_render]
+  end
 
   def relationships
     instance_options && instance_options[:relationships]

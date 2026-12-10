@@ -14,7 +14,11 @@ class StatusPolicy < ApplicationPolicy
   end
 
   def quote?
+    previous_source = @quote_block_read_source
+    @quote_block_read_source = record.quote_block_read_source if record.respond_to?(:quote_block_read_source)
     show? && !blocking_author? && record.quote_policy_for_account(current_account) != :denied
+  ensure
+    @quote_block_read_source = previous_source
   end
 
   def reblog?
@@ -68,13 +72,21 @@ class StatusPolicy < ApplicationPolicy
   def blocking_author?
     return false if current_account.nil?
 
-    current_account.blocking?(author)
+    if @quote_block_read_source
+      current_account.blocking?(author, source: @quote_block_read_source)
+    else
+      current_account.blocking?(author)
+    end
   end
 
   def author_blocking?
     return false if current_account.nil?
 
-    current_account.blocked_by?(author)
+    if @quote_block_read_source
+      current_account.blocked_by?(author, source: @quote_block_read_source)
+    else
+      current_account.blocked_by?(author)
+    end
   end
 
   def following_author?

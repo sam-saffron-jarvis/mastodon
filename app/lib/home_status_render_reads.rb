@@ -22,6 +22,13 @@ module HomeStatusRenderReads
   def self.everyone_role
     return UserRole.everyone if UserRole.current_scope || UserRole.global_current_scope || UserRole.default_scopes?
 
+    if block_given?
+      row = yield
+      return UserRole.instantiate(row.to_h.stringify_keys) if row
+
+      return
+    end
+
     row = cached(UserRole, EVERYONE_KEY) do
       with(connection_owner: UserRole) do |db|
         NativeApiAuthQueries::FindEveryone.call(db, id: UserRole::EVERYONE_ROLE_ID) || MISSING
@@ -33,6 +40,44 @@ module HomeStatusRenderReads
 
     UserRole.instantiate(row.to_h.stringify_keys)
   end
+
+  # A create may still hold its Rails writer lease after dispatch. Keep that
+  # lease, rather than selecting a Home reader on a different connection.
+  def self.quote_create_connection?(model)
+    return false unless ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
+    return false unless model.current_role == :writing && !model.current_preventing_writes && model.current_shard == :default
+
+    pool = model.connection_pool
+    pool.equal?(ApplicationRecord.connection_pool) && !pool.active_connection&.transaction_open?
+  end
+
+  def self.read_quote_create(model)
+    return unless quote_create_connection?(model)
+
+    # The exact Rails query-cache caller already selected the lease. Don't
+    # reconnect or borrow a separate Home session to execute its miss.
+    connection = model.connection_pool.active_connection
+    return unless connection && !connection.instance_variable_get(:@raw_connection)&.finished?
+
+    Qsql.source.with(connection_owner: model) do |db|
+      next unless idle?(db.pg)
+
+      begin
+        yield db
+      rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+        raise unless idle?(db.pg)
+
+        nil
+      end
+    end
+  rescue PG::Error => e
+    raise connection.send(:translate_exception_class, e, nil, [])
+  end
+
+  def self.idle?(pg)
+    !pg.finished? && pg.status == PG::CONNECTION_OK && pg.transaction_status == PG::PQTRANS_IDLE && pg.pipeline_status == PG::PQ_PIPELINE_OFF
+  end
+  private_class_method :idle?
 
   def self.with(connection_owner:, &block)
     pool = connection_owner.connection_pool

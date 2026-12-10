@@ -3,9 +3,10 @@
 class StatusFilter
   attr_reader :status, :account
 
-  def initialize(status, account)
+  def initialize(status, account, quote_render: nil)
     @status              = status
     @account             = account
+    @quote_render        = quote_render
   end
 
   def filtered?
@@ -39,10 +40,14 @@ class StatusFilter
   end
 
   def blocking_account?
+    return @quote_render.blocking?(account, status) if @quote_render
+
     account.blocking?(status.account_id)
   end
 
   def blocking_domain?
+    return @quote_render.domain_blocking?(account, status.account_domain) if @quote_render
+
     account.domain_blocking?(status.account_domain)
   end
 
@@ -67,6 +72,8 @@ class StatusFilter
   end
 
   def policy_allows_show?
+    return @quote_render.policy_allows_show?(account, status) if @quote_render
+
     StatusPolicy.new(account, status).show?
   end
 end

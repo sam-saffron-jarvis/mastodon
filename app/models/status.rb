@@ -333,6 +333,14 @@ class Status < ApplicationRecord
     end
   end
 
+  def increment_quote_count_with_native_sql!
+    previous = @native_quote_count_write
+    @native_quote_count_write = true
+    increment_count!(:quotes_count)
+  ensure
+    @native_quote_count_write = previous
+  end
+
   def decrement_count!(key)
     if key == :favourites_count && !untrusted_favourites_count.nil?
       update_status_stat!(favourites_count: [favourites_count - 1, 0].max, untrusted_favourites_count: [untrusted_favourites_count - 1, 0].max)
@@ -429,7 +437,12 @@ class Status < ApplicationRecord
   def update_status_stat!(attrs)
     return if marked_for_destruction? || destroyed?
 
-    status_stat.update(attrs)
+    stat = status_stat
+    if @native_quote_count_write && attrs.keys == [:quotes_count] && stat.instance_of?(StatusStat) && !stat.frozen? && !stat.readonly? && StatusStat.native_quote_counter_available?
+      stat.update_quote_counter_with_native_sql(attrs)
+    else
+      stat.update(attrs)
+    end
   end
 
   def store_uri
@@ -437,17 +450,48 @@ class Status < ApplicationRecord
 
     local_uri = ActivityPub::TagManager.instance.uri_for(self)
     if @plain_commit_with_qsql && persisted? && !readonly? && self.class.current_scope.nil?
-      # Keep the stock post-commit write and its dirty-tracking behavior.
-      # The Rails source preserves the current role and invalidates its query cache.
-      self[:uri] = local_uri
-      clear_attribute_change(:uri)
-      Qsql.source.with(connection_owner: self.class) { |db| NativeStatusCreationQueries::StoreLocalUri.call(db, id:, uri: local_uri) == 1 }
+      store_native_uri(local_uri)
+    elsif native_quote_uri_write?
+      with_native_quote_commit_lease(Status) { store_native_uri(local_uri) }
     else
       update_column(:uri, local_uri)
     end
   rescue PG::UniqueViolation => e
     # Preserve the API's stock duplicate-record response; never retry the post.
     raise ActiveRecord::RecordNotUnique.new(e.message)
+  end
+
+  def store_native_uri(local_uri)
+    # Keep the stock post-commit write and its dirty-tracking behavior.
+    # The Rails source preserves the current role and invalidates its query cache.
+    self[:uri] = local_uri
+    clear_attribute_change(:uri)
+    Qsql.source.with(connection_owner: self.class) { |db| NativeStatusCreationQueries::StoreLocalUri.call(db, id:, uri: local_uri) == 1 }
+  end
+
+  def native_quote_uri_write?
+    native_quote_commit_write? && Status.table_name == 'statuses' && Status.composite_query_constraints_list == %w(id) &&
+      id.is_a?(Integer) && id == id_in_database && !Status.locking_enabled? && !Status.readonly_attributes.include?('uri') && !Status.default_scopes?(all_queries: true)
+  end
+
+  def native_quote_commit_write?
+    return false unless native_quote_status_insert? && instance_of?(Status) && persisted? && !readonly? && local? && public_visibility? && !reply? && !reblog? && !sensitive?
+    return false unless ActiveRecord.default_timezone == :utc && Status.current_role == :writing && !Status.current_preventing_writes && Status.current_shard == :default
+    return false if DatabaseHelper.replica_enabled? || Status.current_scope || Status.global_current_scope
+
+    # Quote.create is still on the stack, but the Rails transaction must have
+    # committed. Do not borrow a new lease or move these writes into the save.
+    pool = Status.connection_pool
+    connection = pool.active_connection
+    pool.equal?(Quote.connection_pool) && connection && !connection.transaction_open?
+  end
+
+  def with_native_quote_commit_lease(model)
+    model.with_connection(prevent_permanent_checkout: true) do |connection|
+      yield
+    rescue PG::Error => e
+      raise connection.send(:translate_exception_class, e, nil, [])
+    end
   end
 
   def prepare_contents
@@ -473,8 +517,13 @@ class Status < ApplicationRecord
       self.conversation_id        = thread.conversation_id if conversation_id.nil?
     elsif conversation_id.nil? && !@standalone_plain_creation
       root = build_conversation
-      root.native_root_insert = true if @plain_commit_with_qsql && account.local? && !reply? && !reblog?
+      root.native_root_insert = true if (@plain_commit_with_qsql || native_quote_root_conversation?) && account.local? && !reply? && !reblog?
     end
+  end
+
+  def native_quote_root_conversation?
+    native_quote_status_insert? && instance_of?(Status) && Conversation.connection_pool.equal?(Status.connection_pool) &&
+      Conversation.table_name == 'conversations' && !Conversation.current_scope && !Conversation.global_current_scope && !Conversation.default_scopes?
   end
 
   def update_conversation
@@ -508,13 +557,22 @@ class Status < ApplicationRecord
   def increment_counter_caches
     return if direct_visibility?
 
-    if @plain_commit_with_qsql && account
-      account.increment_status_count_with_qsql!(status_created_at: created_at)
+    owner = account
+    if @plain_commit_with_qsql && owner
+      owner.increment_status_count_with_qsql!(status_created_at: created_at)
+    elsif native_quote_account_count?(owner)
+      with_native_quote_commit_lease(AccountStat) { owner.increment_status_count_with_qsql!(status_created_at: created_at) }
     else
-      account&.increment_count!(:statuses_count, status_created_at: created_at)
+      owner&.increment_count!(:statuses_count, status_created_at: created_at)
     end
     reblog&.increment_count!(:reblogs_count) if reblog?
     thread&.increment_count!(:replies_count) if in_reply_to_id.present? && distributable?
+  end
+
+  def native_quote_account_count?(owner)
+    native_quote_commit_write? && owner.instance_of?(Account) && owner.persisted? && !owner.association(:account_stat).loaded? &&
+      AccountStat.connection_pool.equal?(Status.connection_pool) && AccountStat.table_name == 'account_stats' && AccountStat.record_timestamps &&
+      !AccountStat.current_scope && !AccountStat.global_current_scope && !AccountStat.default_scopes?
   end
 
   def decrement_counter_caches

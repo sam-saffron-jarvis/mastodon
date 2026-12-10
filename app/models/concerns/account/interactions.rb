@@ -151,11 +151,11 @@ module Account::Interactions
     end
   end
 
-  def blocked_by?(other_account)
+  def blocked_by?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
 
     preloaded_relation(:blocked_by, other_id) do
-      other_account.block_relationships.exists?(target_account: self)
+      source ? source.exists?(other_account.block_relationships, self) : other_account.block_relationships.exists?(target_account: self)
     end
   end
 

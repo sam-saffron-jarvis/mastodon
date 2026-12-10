@@ -21,6 +21,12 @@ module NativeTimelineRelationshipQueries
     FROM status_pins WHERE account_id = :viewer_id AND status_id = ANY(:pinnable_status_ids)
   SQL
 
+  # A create response gets these at separate fields, not as a page-wide map.
+  RenderReblogged = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM statuses WHERE account_id = :viewer_id AND reblog_of_id = :status_id AND deleted_at IS NULL)
+  SQL
+  RenderPinned = value 'SELECT EXISTS (SELECT 1 FROM status_pins WHERE account_id = :viewer_id AND status_id = :status_id)'
+
   fragment :active_filter, 'custom_filters.account_id = :viewer_id AND (custom_filters.expires_at IS NULL OR custom_filters.expires_at > :now)'
 
   Filters = many <<~SQL

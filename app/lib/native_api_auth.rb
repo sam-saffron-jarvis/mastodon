@@ -273,6 +273,24 @@ module NativeApiAuth
     preload(token, :application, row && instantiate(model, row.to_h.stringify_keys))
   end
 
+  def quote_create_application(token)
+    association = token.association(:application)
+    model = Doorkeeper::Application
+    return token.application if association.loaded? || association.klass != model || association.reflection.scope
+    return token.application if model.current_scope || model.global_current_scope || model.default_scopes?
+    return token.application unless supported_configuration? && supported_connection?(load_application: true) && token.application_id
+
+    # Resolve the application after quote authorization, not from the token's
+    # throttle-time row. A populated cache may already hold the stock result.
+    result = HomeTimelineDatabase.read_status_creation(model) do |db|
+      [NativeApiAuthQueries::FindApplication.call(db, id: token.application_id)]
+    end
+    return token.application unless result
+
+    row = result.first
+    preload(token, :application, row && instantiate(model, row.to_h.stringify_keys))
+  end
+
   def with_status_create_read(model, &block)
     pool = model.connection_pool
     if status_create_direct_writer?(model)

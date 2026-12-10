@@ -21,7 +21,10 @@ class REST::BaseQuoteSerializer < ActiveModel::Serializer
   def status_filter
     @status_filter ||= begin
       instance_options[:relationships]&.preload_quote_author_relations!(current_user.account) if current_user
-      StatusFilter.new(object.quoted_status, current_user&.account)
+      target = object.quoted_status
+      viewer = current_user&.account
+      quote_render = instance_options[:quote_render]&.filter(object, viewer)
+      quote_render ? StatusFilter.new(target, viewer, quote_render:) : StatusFilter.new(target, viewer)
     end
   end
 end

@@ -106,6 +106,11 @@ class REST::AccountSerializer < ActiveModel::Serializer
     object.created_at.midnight.as_json
   end
 
+  def followers_count
+    instance_options[:quote_render]&.load(object, :account_stat)
+    object.followers_count
+  end
+
   def last_status_at
     object.last_status_at&.to_date&.iso8601
   end
@@ -167,13 +172,17 @@ class REST::AccountSerializer < ActiveModel::Serializer
   alias invalid_handle? invalid_handle
 
   def roles
-    user = object.user unless object.unavailable?
+    unless object.unavailable?
+      instance_options[:quote_render]&.load(object, :user)
+      user = object.user
+    end
     return [] unless user
 
     [displayed_role(user)].compact.filter(&:highlighted?)
   end
 
   def noindex
+    instance_options[:quote_render]&.load(object, :user)
     source = instance_options[:home_render_reads]
     if source || instance_options[:everyone_role_loader] || instance_options[:native_status_writer]
       object.user&.settings&.[]('noindex') { Setting['noindex', source: source || HomeTimelineDatabase] }
@@ -224,6 +233,10 @@ class REST::AccountSerializer < ActiveModel::Serializer
 
       loader = instance_options[:everyone_role_loader]
       return loader.call if loader
+
+      if (render = instance_options[:quote_render])
+        return render.everyone_role(object, user) { user.role }
+      end
     end
 
     user&.role

@@ -13,6 +13,18 @@
 #
 
 class Mention < ApplicationRecord
+  include Mention::NativeQuoteAccess
+
+  # Keep Rails' validator and decorate only the marked record's final query.
+  class UniquenessValidator < ActiveRecord::Validations::UniquenessValidator
+    private
+
+    def scope_relation(record, relation)
+      relation = super
+      record.native_quote_silent_access? ? Mention::NativeQuoteAccess.validation_relation(relation) : relation
+    end
+  end
+
   belongs_to :account, inverse_of: :mentions
   belongs_to :status
 

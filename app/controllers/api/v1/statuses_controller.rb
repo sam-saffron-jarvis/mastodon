@@ -59,13 +59,14 @@ class Api::V1::StatusesController < Api::BaseController
       visibility: values[:visibility],
       language: values[:language],
       scheduled_at: values[:scheduled_at],
-      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate || photo || poll),
+      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate || photo || poll, quote_values: values),
       poll: values[:poll],
       allowed_mentions: values[:allowed_mentions],
       idempotency:,
       with_rate_limit: true,
       native_plain_commit: plain || @standalone_reply_candidate,
       native_plain_schedule: scheduled_plain,
+      native_quote_status_insert: native_quote_status_insert?(values),
       native_keyed_create:,
       native_photo_commit: photo,
       native_poll_commit: poll
@@ -75,7 +76,8 @@ class Api::V1::StatusesController < Api::BaseController
     standalone_reply = @standalone_reply_candidate && service.standalone_status?
     relationships = create_response_relationships(service.native_plain_response? || service.standalone_photo? || standalone_reply || standalone_poll)
     NativeStatusPollRender.attach(@status) if standalone_poll && relationships&.direct?
-    render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?
+    quote_render = NativeQuoteRender.for(@status, @quoted_status, current_account) if native_quote_status_insert?(values)
+    render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?, quote_render:
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
   end
@@ -159,8 +161,9 @@ class Api::V1::StatusesController < Api::BaseController
     NativeApiAuth.track_status_create_last_use(token, request)
   end
 
-  def status_creation_application(native_lookup)
+  def status_creation_application(native_lookup, quote_values:)
     token = doorkeeper_token
+    return NativeApiAuth.quote_create_application(token) if !native_lookup && native_quote_status_insert?(quote_values)
     return token.application unless native_lookup && native_status_creation_request?(token)
 
     NativeApiAuth.status_create_application(token)
@@ -180,6 +183,26 @@ class Api::V1::StatusesController < Api::BaseController
     # The post and its jobs already committed; only fall back to stock rendering.
     ActiveSupport::Notifications.instrument('native.write_spike', endpoint: :status_create, path: :stock, reason: :read_error) if native_write_enabled?
     nil
+  end
+
+  def native_quote_status_insert?(values)
+    return false unless @quoted_status && native_write_enabled?
+    return false unless NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
+    return false unless plain_local_quote_request?(values, @quoted_status)
+    return false unless ActiveRecord.default_timezone == :utc && Status.current_role == :writing && !Status.current_preventing_writes
+
+    pool = Status.connection_pool
+    pool.equal?(Quote.connection_pool) && !pool.active_connection&.transaction_open?
+  end
+
+  def plain_local_quote_request?(values, target)
+    return false if request.get_header('HTTP_IDEMPOTENCY_KEY')
+    return false unless (params.keys - %w(controller action status language visibility quoted_status_id)).empty?
+    return false unless values[:language].nil? || values[:language].is_a?(String)
+    return false unless values[:visibility].nil? || values[:visibility] == 'public'
+    return false unless PostStatusService::StandalonePlainCreation.plain_reply_text?(values[:status])
+
+    values[:quoted_status_id].to_s == target.id.to_s && target.local? && target.public_visibility? && !target.reply?
   end
 
   def plain_status_write_response?(values)
@@ -279,7 +302,7 @@ class Api::V1::StatusesController < Api::BaseController
     id = status_params[:in_reply_to_id]
     return if id.blank?
 
-    if canonical_reply_id?(id)
+    if canonical_status_id?(id)
       if standalone_reply_request?
         row = direct_reply_parent(id)
         if row != :stock
@@ -335,16 +358,47 @@ class Api::V1::StatusesController < Api::BaseController
     Status.instantiate(row.to_h.stringify_keys.except('allowed'))
   end
 
-  def canonical_reply_id?(id)
+  def canonical_status_id?(id)
     (id.is_a?(String) || id.is_a?(Integer)) && id.to_s.match?(/\A[1-9]\d{0,18}\z/) && id.to_i < (2**63)
   end
 
   def set_quoted_status
-    @quoted_status = Status.find(status_params[:quoted_status_id])&.proper if status_params[:quoted_status_id].present?
+    id = status_params[:quoted_status_id]
+    return if id.blank?
+
+    # Keep the boost's association read and Pundit in their stock positions.
+    # Do not attach policy facts to the target used for post-commit acceptance.
+    @quoted_status = requested_quote_status(id).proper
     authorize(@quoted_status, :quote?) if @quoted_status.present?
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     # TODO: distinguish between non-existing and non-quotable posts
     render json: { error: I18n.t('statuses.errors.quoted_status_not_found') }, status: 404
+  end
+
+  def requested_quote_status(id)
+    return Status.find(id) unless native_quote_target_read?(id)
+
+    # Distinguish a successful miss from an unavailable or recoverably failed read.
+    result = HomeTimelineDatabase.read_status_creation(Status) do |db|
+      [NativeStatusCreationQueries::RequestedQuoteStatus.call(db, id: id.to_i)]
+    end
+    return Status.find(id) unless result
+
+    row = result.first
+    raise ActiveRecord::RecordNotFound unless row
+
+    Status.instantiate(row.to_h.stringify_keys).tap do |status|
+      next if status.reblog? || status.account_id == current_account.id
+      next unless plain_local_quote_request?(status_params, status)
+
+      NativeQuoteCreationReads.attach_target(status)
+    end
+  end
+
+  def native_quote_target_read?(id)
+    ENV['QSQL_QUOTE_TARGET_EXPERIMENT'] == '1' && request.headers['X-Qsql-Quote-Target'] == '1' &&
+      canonical_status_id?(id) && NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token) &&
+      !Status.current_scope && !Status.global_current_scope
   end
 
   def check_statuses_limit

@@ -138,7 +138,8 @@ class PostStatusService < BaseService
       StandalonePlainCreation.new(@account, attributes).call
     else
       ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
-                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit)
+                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit,
+                             native_quote_status_insert: @options[:native_quote_status_insert] && @visibility.to_s == 'public' && !@sensitive && @account.local?)
     end
   end
 
@@ -446,6 +447,7 @@ class PostStatusService < BaseService
       options_hash.delete(:native_plain_commit)
       options_hash.delete(:native_poll_commit)
       options_hash.delete(:native_plain_schedule)
+      options_hash.delete(:native_quote_status_insert)
       options_hash.delete(:native_keyed_create)
       options_hash.delete(:native_photo_commit)
       options_hash[:in_reply_to_id]  = options_hash.delete(:thread)&.id
