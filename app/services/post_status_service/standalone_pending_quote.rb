@@ -209,6 +209,12 @@ class PostStatusService::StandalonePendingQuote
     methods = case filter
               when Symbol then [model.instance_method(filter)]
               when Proc then [filter]
+              when ActiveSupport::Callbacks::Conditionals::Value
+                # ActiveModel adds this guard to stock after-create/save
+                # callbacks. Check the wrapped block, not just its Rails class.
+                predicate = filter.instance_variable_get(:@block)
+                stock_path = ActiveModel::Callbacks.instance_method(:_define_after_model_callback).source_location&.first
+                [predicate] if filter.instance_of?(ActiveSupport::Callbacks::Conditionals::Value) && predicate.is_a?(Proc) && predicate.source_location&.first == stock_path
               when ActiveModel::EachValidator then [filter.method(:validate), filter.method(:validate_each)]
               when ActiveModel::Validator then [filter.method(:validate)]
               end
