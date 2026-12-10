@@ -13,7 +13,18 @@ class Api::V2::SuggestionsController < Api::BaseController
   def index
     return if show_native_suggestions
 
-    render json: @suggestions.get(limit_param(DEFAULT_ACCOUNTS_LIMIT), params[:offset].to_i), each_serializer: REST::SuggestionSerializer
+    limit = limit_param(DEFAULT_ACCOUNTS_LIMIT)
+    offset = params[:offset].to_i
+    if @native_suggestions_auth && request.headers['X-Qsql-Native'] != '1'
+      suggestions = @suggestions.get(limit, offset, native: true) do |page|
+        payload = NativeSuggestionPage.render(page, viewer_id: current_account.id)
+        return render json: payload if payload
+      end
+    else
+      suggestions = @suggestions.get(limit, offset)
+    end
+
+    render json: suggestions, each_serializer: REST::SuggestionSerializer
   end
 
   def destroy
@@ -22,6 +33,38 @@ class Api::V2::SuggestionsController < Api::BaseController
   end
 
   private
+
+  def doorkeeper_token
+    return @doorkeeper_token if @native_suggestions_auth
+    return super if defined?(@native_suggestions_auth)
+
+    @native_suggestions_auth = false
+    return super unless action_name == 'index' && NativeApiAuth.suggestions_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: NativeApiAuth::SUGGESTIONS_PATH, preserve_cached_rows: true)
+    return super unless snapshot
+
+    @native_suggestions_auth = true
+    if request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { @doorkeeper_token = snapshot.lookup.token }
+    else
+      @doorkeeper_token = snapshot.lookup.token
+    end
+  end
+
+  def find_bearer_owner(token)
+    # Limited federation adds a second functional-user check before OAuth
+    # security callbacks. Keep its existing cached policy reads together.
+    return super unless @native_suggestions_auth && !limited_federation_mode?
+
+    NativeSuggestionsAuth.owner(token.resource_owner_id) || super
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_suggestions_auth && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
 
   def show_native_suggestions
     return false unless request.headers['X-Qsql-Native'] == '1'

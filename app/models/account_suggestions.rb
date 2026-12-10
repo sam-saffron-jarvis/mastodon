@@ -17,10 +17,12 @@ class AccountSuggestions
     @account = account
   end
 
-  def get(limit, offset = 0)
+  def get(limit, offset = 0, native: false)
     with_read_replica do
       account_ids_with_sources = Rails.cache.fetch("follow_recommendations/#{@account.id}", expires_in: 15.minutes) do
-        SOURCES.flat_map { |klass| klass.new.get(@account, limit: BATCH_SIZE) }.each_with_object({}) do |(account_id, source), h|
+        rows = (NativeSuggestionRanking.load(@account.id, limit: BATCH_SIZE) if native)
+        rows ||= SOURCES.flat_map { |klass| klass.new.get(@account, limit: BATCH_SIZE) }
+        rows.each_with_object({}) do |(account_id, source), h|
           (h[account_id] ||= []).concat(Array(source).map(&:to_sym))
         end.to_a.shuffle
       end
@@ -29,7 +31,8 @@ class AccountSuggestions
       # and so on. Since we reset the cache on follows, blocks, and so on, we don't need
       # a complicated query on this end.
 
-      account_ids  = account_ids_with_sources[offset, limit]
+      account_ids = account_ids_with_sources[offset, limit]
+      yield account_ids if block_given? && account_ids.present?
       accounts_map = Account.where(id: account_ids.map(&:first)).includes(:account_stat, :user).index_by(&:id)
 
       account_ids.filter_map do |(account_id, sources)|

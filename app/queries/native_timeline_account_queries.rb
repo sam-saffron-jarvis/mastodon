@@ -64,6 +64,16 @@ module NativeTimelineAccountQueries
     ORDER BY page.id DESC
   SQL
 
+  # The input is the stock, already-ranked page. Excluding any row here is
+  # an admission signal for the whole page, not a recommendation filter.
+  SuggestionProfiles = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT {profile_columns}
+    FROM accounts a
+    {profile_joins}
+    WHERE a.id = ANY(:ids) AND a.domain IS NULL
+      AND NOT EXISTS (SELECT 1 FROM users other WHERE other.account_id = a.id AND other.id <> u.id)
+  SQL
+
   ByHandle = many(<<~SQL).skip_if_empty(:usernames)
     SELECT a.id, a.username, a.domain, a.url, a.uri, a.id_scheme,
            request.username AS lookup_username, request.domain AS lookup_domain

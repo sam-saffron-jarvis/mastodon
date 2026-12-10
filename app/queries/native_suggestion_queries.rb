@@ -68,6 +68,10 @@ module NativeSuggestionQueries
     LIMIT :limit
   SQL
 
+  RecentFollows = column(<<~SQL)
+    SELECT target_account_id FROM follows WHERE account_id = :account_id ORDER BY id DESC LIMIT 5
+  SQL
+
   Global = many(<<~SQL)
     SELECT a.id, r.reason, r.rank, CASE WHEN s.language = :locale THEN 1 ELSE 2 END AS locale_order
     FROM global_follow_recommendations r

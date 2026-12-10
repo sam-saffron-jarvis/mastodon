@@ -4,8 +4,12 @@ module NativeApiAuth
   TOKEN_METHODS = %i(from_bearer_authorization from_access_token_param from_bearer_param).freeze
   REQUEST_SNAPSHOT = 'mastodon.native_api_auth.snapshot'
   private_constant :REQUEST_SNAPSHOT
+  SUGGESTIONS_PATH = '/api/v2/suggestions'
+  SUGGESTIONS_QUERY = 'limit=20'
+  SUGGESTIONS_TARGET = "#{SUGGESTIONS_PATH}?#{SUGGESTIONS_QUERY}".freeze
   TOKEN_BODY = %r{[A-Za-z0-9._~+/-]+=*}
   TOKEN_PATTERN = /\A#{TOKEN_BODY}\z/
+  SUGGESTIONS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
   GROUPED_NOTIFICATIONS_PATH = '/api/v2/notifications'
   ANNOUNCEMENTS_PATH = '/api/v1/announcements'
@@ -527,6 +531,28 @@ module NativeApiAuth
   end
   private_class_method :default_follow_options?
 
+  def suggestions_request?(request)
+    return false unless request.path_info == SUGGESTIONS_PATH && request.get? && request.script_name.empty?
+    return false unless request.get_header('QUERY_STRING') == SUGGESTIONS_QUERY
+
+    # Throttle and routing can normalize PATH_INFO. Require an exact raw
+    # target, including on servers that expose it only as ORIGINAL_FULLPATH.
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == SUGGESTIONS_TARGET
+    return false if original && original != SUGGESTIONS_TARGET
+    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
+    return false unless request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request)
+    return false if request.get_header('rack.request.form_hash').present?
+    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
+
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && SUGGESTIONS_AUTHORIZATION.match?(authorization)
+    return false if request.respond_to?(:request_parameters) && (request.request_parameters.any? || request.query_parameters != { 'limit' => '20' })
+    return false if Rails.application.config.qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
+
+    !Mastodon::Feature.fasp_enabled?
+  end
+
   def account_statuses_request?(request)
     request.get? && ACCOUNT_STATUSES_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
@@ -657,9 +683,9 @@ module NativeApiAuth
     snapshot
   end
 
-  def request_snapshot(request, path: nil)
+  def request_snapshot(request, path: nil, preserve_cached_rows: false)
     snapshot = request.get_header(REQUEST_SNAPSHOT)
-    return unless snapshot.instance_of?(Snapshot) && snapshot.matches_path?(path) && snapshot_available?(request)
+    return unless snapshot.instance_of?(Snapshot) && snapshot.matches_path?(path) && snapshot_available?(request, allow_idle_lease: preserve_cached_rows)
 
     cache = Doorkeeper::AccessToken.connection_pool.query_cache
     return unless cache.equal?(snapshot.cache) && cache[snapshot].equal?(snapshot)
@@ -670,21 +696,25 @@ module NativeApiAuth
     credential = Doorkeeper::OAuth::Token.from_request(request, *TOKEN_METHODS)
     return unless snapshot.matches?(credential)
 
-    # This guard normally makes the marker the only entry. Discard it after
-    # the controller has claimed the snapshot, without flushing any SQL rows.
-    return unless cache.size == 1
-
-    cache.clear
+    # With no other entries we can discard the marker so later independent
+    # reads may use the direct pool. If there are other cached SELECTs, leave
+    # them intact: suggestions must keep stock's cache view for both lookups.
+    if cache.size == 1
+      cache.clear
+    elsif !preserve_cached_rows
+      return
+    end
     snapshot
   end
 
-  def snapshot_available?(request)
+  def snapshot_available?(request, allow_idle_lease: false)
     return false if request.get_header('HTTP_COOKIE').present? || DatabaseHelper.replica_enabled?
     return false unless supported_configuration? && supported_connection?(load_application: true) && unscoped_owner_models?
 
     [Doorkeeper::AccessToken, Doorkeeper::Application].none? do |model|
       model.current_scope || model.global_current_scope || model.default_scopes? || model.current_role != :writing ||
-        model.current_shard != :default || model.current_preventing_writes || model.connection_pool.active_connection?
+        model.current_shard != :default || model.current_preventing_writes ||
+        (allow_idle_lease ? model.connection_pool.active_connection&.transaction_open? : model.connection_pool.active_connection?)
     end
   end
   private_class_method :snapshot_available?

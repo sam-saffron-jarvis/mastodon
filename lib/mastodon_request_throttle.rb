@@ -159,6 +159,11 @@ class MastodonRequestThrottle
           snapshot = NativeApiAuth.capture_request_token(self, credential)
           return @authenticated_token = snapshot if snapshot
         end
+      elsif !defined?(@path_was_normalized) && NativeApiAuth.suggestions_request?(self)
+        credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
+        if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
+          return @authenticated_token = snapshot
+        end
       elsif !defined?(@path_was_normalized) && NativeApiAuth.favourite_creation_request?(self)
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
