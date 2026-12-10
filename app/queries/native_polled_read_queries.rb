@@ -35,6 +35,24 @@ module NativePolledReadQueries
     SELECT count(*) FROM page
   SQL
 
+  DefaultGroupedUnread = value(<<~SQL)
+    WITH RECURSIVE eligible AS NOT MATERIALIZED (
+      SELECT n.id, COALESCE(n.group_key, 'ungrouped-' || n.id) AS key
+      FROM notifications n JOIN accounts a ON a.id = n.from_account_id
+      WHERE n.account_id = :account_id AND NOT n.filtered
+        AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
+        AND (:marker::bigint IS NULL OR n.id > :marker)
+    ), page AS (
+      (SELECT id, ARRAY[key] AS seen FROM eligible ORDER BY id LIMIT 1)
+      UNION ALL
+      SELECT next.id, array_append(page.seen, next.key)
+      FROM page CROSS JOIN LATERAL (
+        SELECT id, key FROM eligible WHERE id > page.id AND key <> ALL(page.seen) ORDER BY id LIMIT 1
+      ) next WHERE cardinality(page.seen) < :limit::integer
+    )
+    SELECT count(*) FROM page
+  SQL
+
   # Match the unordered stock target scan, rather than sorting or joining the
   # input IDs. Plan using their actual values as for a literal IN expression.
   # rubocop:disable-next Rails/SquishedSQLHeredocs

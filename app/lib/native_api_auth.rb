@@ -695,6 +695,14 @@ module NativeApiAuth
       canonical_empty_get?(request, '/api/v1/instance/translation_languages')
   end
 
+  def grouped_unread_request?(request)
+    return false unless request.get_header('PATH_INFO') == '/api/v2/notifications/unread_count'
+    return false unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION')
+    return false if request.get_header('HTTP_CONTENT_ENCODING') || request.get_header('CONTENT_ENCODING')
+
+    canonical_empty_get?(request, '/api/v2/notifications/unread_count')
+  end
+
   def instance_request?(request)
     return false unless request.get_header('PATH_INFO') == '/api/v2/instance'
     return false unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION')

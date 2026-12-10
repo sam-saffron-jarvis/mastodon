@@ -5,6 +5,28 @@ module NativePolledRead
 
   module_function
 
+  def grouped_unread_connection?(account)
+    return false unless account.instance_of?(Account) && account.persisted? && account.local? && ActiveRecord.query_transformers.empty?
+    return false if account.association_cached?(:notifications)
+
+    pool = ApplicationRecord.connection_pool
+    [Notification, Account].all? do |model|
+      model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
+    end
+  end
+
+  def grouped_unread_marker(user_id)
+    HomeTimelineDatabase.read_status_creation(ApplicationRecord) { |db| [NativeMarkerQueries::Notification.call(db, user_id:)] }
+  end
+
+  def grouped_unread(account_id, marker, limit:)
+    return unless limit.positive? && (marker.nil? || marker.is_a?(Integer))
+
+    HomeTimelineDatabase.read_status_creation(Notification) do |db|
+      Queries::DefaultGroupedUnread.call(db, account_id:, marker:, limit:)
+    end
+  end
+
   def unread(user, params:, limit:, grouped:, include_filtered:)
     grouped_types = params[:grouped_types] if grouped
     return if grouped_types.present? && !(grouped_types.is_a?(Array) && grouped_types.all?(String))
