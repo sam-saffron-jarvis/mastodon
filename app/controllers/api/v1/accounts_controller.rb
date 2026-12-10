@@ -121,8 +121,10 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def doorkeeper_token
-    return @doorkeeper_token if @default_follow_snapshot
-    return super if defined?(@doorkeeper_token) || action_name != 'follow' || !NativeApiAuth.default_follow_request?(request)
+    return @doorkeeper_token if @default_follow_snapshot || @native_account_mute_auth
+    return super if defined?(@doorkeeper_token)
+    return mute_request_token { super } if action_name == 'mute'
+    return super unless action_name == 'follow' && NativeApiAuth.default_follow_request?(request)
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
     return super unless snapshot
@@ -133,7 +135,20 @@ class Api::V1::AccountsController < Api::BaseController
     load_request_snapshot(snapshot, direct: true, status_create: false, account_follow: true)
   end
 
+  def mute_request_token
+    return yield unless NativeApiAuth.request_snapshot_present?(request) && NativeAccountMuteAuth.request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return yield unless snapshot
+
+    @native_account_mute_auth = true
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
   def track_access_token_last_use(token)
+    return NativeApiAuth.track_guarded_last_use(token, request) if @native_account_mute_auth && token.resource_owner_id
+
     if action_name == 'follow' && @direct_api_auth
       if standalone_follow_boundaries? && @native_api_auth_lookup.token.equal?(token) &&
          !Doorkeeper::AccessToken.global_current_scope && HomeTimelineDatabase.status_creation_reader_available?(Doorkeeper::AccessToken)
