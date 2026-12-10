@@ -33,6 +33,29 @@ class NativeQuoteRender
   end
   private_constant :ASSOCIATIONS, :AR_VERSION, :REBLOG_SQL, :PIN_SQL, :DOMAIN_SQL, :INTEGER_RESULT, :VISIBILITY_NEUTRAL_OPTIONS, :RenderPolicy
 
+  def self.prepare_direct_reads
+    return unless ActiveRecord.gem_version == AR_VERSION
+
+    # Store only the stock PostgreSQL codecs, never an adapter or a result.
+    pool = Status.connection_pool
+    pool.with_connection(prevent_permanent_checkout: true) do |connection|
+      models = ASSOCIATIONS.values.map { |entry| entry.call.first }.push(UserRole).uniq
+      next unless models.all? { |model| model.connection_pool.equal?(pool) }
+
+      types = models.index_with do |model|
+        model.columns.to_h do |column|
+          [column.name, [column, connection.send(:get_oid_type, column.oid, column.fmod, column.name)].freeze]
+        end.freeze
+      end.freeze
+      @direct_read_codecs = [pool, connection.raw_connection.type_map_for_results, types].freeze
+    end
+  end
+
+  def self.direct_read_codecs(model)
+    pool, raw_map, types = @direct_read_codecs
+    [raw_map, types[model]] if pool && pool.equal?(model.connection_pool) && types.key?(model)
+  end
+
   def self.for(status, target, viewer)
     return unless ordinary_status?(status) && ordinary_status?(target) && ordinary_account?(viewer)
     return unless target.quote_interaction_policy.automatic.public?
@@ -85,25 +108,19 @@ class NativeQuoteRender
     id = association.reflection.belongs_to? ? owner[association.reflection.foreign_key] : owner.id
     return unless id.is_a?(Integer)
 
-    result = association_result(association, query, key, id)
+    result = direct_association_result(association, query, key, id)
+    result ||= association_result(association, query, key, id)
     return unless result
 
-    if %i(status_stat account_stat user application conversation).include?(name)
-      attributes = result.first
-      if attributes
-        record = model.instantiate(attributes.to_h.except(*model.ignored_columns))
-        association.set_inverse_instance(record)
-      end
-      association.target = record
-    else
-      # Keep the stock loader and inverse handling for nonempty payloads. In
-      # particular, we don't prefetch a nested quote target or card author.
-      records = model.send(:_load_from_sql, result) do |record|
+    # All returned columns have the verified model types. Use the same
+    # persisted-record builder and association callbacks without a Rails load.
+    records = result.indexed_rows.map do |row|
+      model.instantiate(row) do |record|
         association.set_inverse_instance(record)
         association.set_strict_loading(record)
       end
-      association.target = association.reflection.collection? ? records : records.first
     end
+    association.target = association.reflection.collection? ? records : records.first
   end
 
   def everyone_role(account, user)
@@ -143,6 +160,15 @@ class NativeQuoteRender
 
     result = read_flag(viewer.status_pins, { status: }, PIN_SQL, [viewer.id, status.id, 1], &read)
     result.nil? ? yield : result
+  end
+
+  def filtered(status, viewer)
+    return yield unless status_viewer?(status, viewer) && status.proper.equal?(status)
+
+    FilterCache.apply(FilterCache.for_account(viewer.id, home: direct_reader?(Status)), status) do |target|
+      load(target, :media_attachments)
+      target.searchable_text
+    end
   end
 
   def filter(quote, viewer)
@@ -189,6 +215,64 @@ class NativeQuoteRender
 
   def status_viewer?(status, viewer)
     viewer.equal?(@accounts.first) && @statuses.any? { |record| record.equal?(status) }
+  end
+
+  def direct_association_result(association, query, key, id)
+    model = association.klass
+    return unless direct_reader?(model) && (codecs = self.class.direct_read_codecs(model))
+
+    name = association.reflection.name
+    binds = if name == :tags
+              edge = association.reflection.through_reflection.klass
+              return unless edge.table_name == 'statuses_tags' && edge.send(:schema_loaded?) &&
+                            association.reflection.source_reflection.foreign_key == 'tag_id' && association.reflection.through_reflection.foreign_key == 'status_id'
+
+              sql = 'SELECT "tags".* FROM "tags" INNER JOIN "statuses_tags" ON "tags"."id" = "statuses_tags"."tag_id" WHERE "statuses_tags"."status_id" = $1'
+              [ActiveRecord::Relation::QueryAttribute.new('status_id', id, edge.type_for_attribute('status_id'))]
+            elsif simple_association?(association) || stock_active_mentions_scope?(association)
+              reflection = association.reflection
+              return unless reflection.join_primary_key == key && reflection.join_foreign_key == (reflection.belongs_to? ? reflection.foreign_key : 'id')
+
+              scope = model.where(key => id)
+              scope = scope.where(silent: false) if name == :active_mentions
+              scope = scope.limit(1) unless reflection.collection?
+              sql, attributes = unleased_sql(scope)
+              attributes
+            end
+    return unless binds && stock_association_sql?(association, key, id, sql, binds.map(&:value_for_database))
+
+    model.connection_pool.query_cache.compute_if_absent([sql, binds]) do
+      result = read_direct(model) { |db| raw_association_result(nil, db, query, id, codecs:) }
+      return unless result
+
+      result
+    end
+  end
+
+  def stock_active_mentions_scope?(association)
+    reflection = association.reflection
+    reflection.name == :active_mentions && reflection.klass == Mention && !reflection.through_reflection? &&
+      reflection.scope && Mention.instance_exec(&reflection.scope).values == Mention.where(silent: false).values
+  end
+
+  def unleased_sql(scope)
+    collector = Arel::Collectors::Composite.new(Arel::Collectors::SQLString.new, Arel::Collectors::Bind.new)
+    collector.retryable = collector.preparable = true
+    Arel::Visitors::PostgreSQL.new(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter).compile(scope.arel.ast, collector)
+  end
+
+  def read_direct(model)
+    HomeTimelineDatabase.with(connection_owner: model) do |db|
+      pg = db.pg
+      next if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || db.pipeline?
+      next unless pg.parameter_status('DateStyle')&.start_with?('ISO,')
+
+      yield db
+    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+      raise unless QsqlReadFallback.recoverable?(e, db)
+
+      nil
+    end
   end
 
   def association_result(association, query, key, id)
@@ -287,7 +371,7 @@ class NativeQuoteRender
     association.reflection.collection? ? sql == expected && values == [id] : sql == "#{expected} LIMIT $2" && values == [id, 1]
   end
 
-  def raw_association_result(connection, db, query, id)
+  def raw_association_result(connection, db, query, id, codecs: nil)
     statement = query.variant.compile!(db)
     return unless statement.format == 0
 
@@ -305,8 +389,21 @@ class NativeQuoteRender
     end
 
     # Use the same PG conversions as Rails before installing its cache value.
-    result.type_map = db.pg.type_map_for_results
-    types = fields.each_with_index.map { |name, i| connection.send(:get_oid_type, result.ftype(i), result.fmod(i), name) }
+    if codecs
+      raw_map, metadata = codecs
+      return unless fields == metadata.keys
+
+      types = fields.each_with_index.map do |name, index|
+        column, type = metadata.fetch(name)
+        return unless result.ftype(index) == column.oid && result.fmod(index) == column.fmod
+
+        type
+      end
+      result.type_map = raw_map
+    else
+      result.type_map = db.pg.type_map_for_results
+      types = fields.each_with_index.map { |name, i| connection.send(:get_oid_type, result.ftype(i), result.fmod(i), name) }
+    end
     rows = result.values
     rows.each(&:pop) # Drop the text-format marker, retaining the stock values.
     ActiveRecord::Result.new(fields, rows, types.freeze, affected_rows: result.cmd_tuples)

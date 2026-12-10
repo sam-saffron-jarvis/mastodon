@@ -29,8 +29,8 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
         ApplicationRecord.uncached { action.call }
       end
     end
-    allow_any_instance_of(NativeQuoteRender).to receive(:raw_association_result).and_wrap_original do |read, connection, db, query, id|
-      read.call(connection, db, query, id).tap do |result|
+    allow_any_instance_of(NativeQuoteRender).to receive(:raw_association_result).and_wrap_original do |read, connection, db, query, id, **options|
+      read.call(connection, db, query, id, **options).tap do |result|
         next unless result
 
         typed_format_reads << [query, id] if [NativeQuoteRenderQueries::Quote, NativeQuoteRenderQueries::Mentions].include?(query)

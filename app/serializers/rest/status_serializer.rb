@@ -170,6 +170,9 @@ class REST::StatusSerializer < ActiveModel::Serializer
   def filtered
     if relationships
       relationships.filters_map[object.id] || []
+    elsif quote_render
+      viewer = current_user.account
+      quote_render.filtered(object, viewer) { viewer.status_matches_filters(object) }
     else
       current_user.account.status_matches_filters(object)
     end

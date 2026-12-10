@@ -35,9 +35,9 @@ module FilterCache
   end
   private_class_method :load_rules
 
-  def self.apply(cached_filters, status)
+  def self.apply(cached_filters, status, &searchable_text)
     cached_filters.filter_map do |filter, rules|
-      match = rules[:keywords].match(status.proper.searchable_text) if rules[:keywords]
+      match = rules[:keywords].match(searchable_text ? searchable_text.call(status.proper) : status.proper.searchable_text) if rules[:keywords]
       keyword_matches = [match.to_s] unless match.nil?
       status_matches = [status.id, status.reblog_of_id].compact & rules[:status_ids] if rules[:status_ids].present?
 
