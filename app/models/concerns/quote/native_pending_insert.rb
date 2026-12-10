@@ -15,16 +15,30 @@ module Quote::NativePendingInsert
     def _insert_record(connection, values, returning)
       return super unless values.is_a?(PendingValues) && returning == ['id'] && table_name == 'quotes'
       return super unless connection.transaction_open? && connection_pool.equal?(Status.connection_pool) && connection_pool.active_connection.equal?(connection)
-      return super unless values.keys.sort == COLUMNS && FIXED_COLUMNS.all? { |name, value| values[name].value_for_database == value }
+      binds = pending_quote_insert_binds(values)
+      return super unless binds
 
-      binds = (ID_COLUMNS + TIME_COLUMNS).to_h { |name| [name.to_sym, values[name].value_for_database] }
-      return super unless ID_COLUMNS.all? { |name| binds[name.to_sym].is_a?(Integer) } && TIME_COLUMNS.all? { |name| binds[name.to_sym].is_a?(Time) }
-
-      TIME_COLUMNS.each { |name| binds[name.to_sym] = binds[name.to_sym].getutc.floor(6) }
       insert_pending_quote(connection, binds)
     end
 
+    def native_pending_insert_schema?
+      column_names.sort == (COLUMNS + ['id']).sort
+    end
+
     private
+
+    # Default belongs-to autosave can leave a new, invalid status without an
+    # id. The sidecar must surface the same NOT NULL error as Quote.create.
+    def pending_quote_insert_binds(values, allow_missing_status: false)
+      return unless values.keys.sort == COLUMNS && FIXED_COLUMNS.all? { |name, value| values[name].value_for_database == value }
+
+      binds = (ID_COLUMNS + TIME_COLUMNS).to_h { |name| [name.to_sym, values[name].value_for_database] }
+      return unless ID_COLUMNS.all? { |name| binds[name.to_sym].is_a?(Integer) || (allow_missing_status && name == 'status_id' && binds[:status_id].nil?) }
+      return unless TIME_COLUMNS.all? { |name| binds[name.to_sym].is_a?(Time) }
+
+      TIME_COLUMNS.each { |name| binds[name.to_sym] = binds[name.to_sym].getutc.floor(6) }
+      binds
+    end
 
     def insert_pending_quote(connection, binds)
       # Quote.create still owns validation, status autosave and the commit.

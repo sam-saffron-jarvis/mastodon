@@ -101,6 +101,10 @@ class PostStatusService::ImmediateCreation
     end
 
     def create_pending_quote(status, quoted_status, native_status_insert)
+      if native_status_insert && (quote = StandalonePendingQuote.try_create(status, quoted_status))
+        return quote
+      end
+
       # Select the typed leaves only inside Quote.create's own transaction.
       # Never carry the hint into the later save or retry a failed write.
       status.native_quote_status_insert = true if native_status_insert
