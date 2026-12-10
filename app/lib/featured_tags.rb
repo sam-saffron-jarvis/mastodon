@@ -98,10 +98,11 @@ module FeaturedTags
     Qsql.with { |db| Queries::TagIdsForAccount.call(db, account_id: account.id) }
   end
 
-  def tag_ids_for_tags(account_id:, tag_ids:)
+  def tag_ids_for_tags(account_id:, tag_ids:, db: nil)
     return [] if tag_ids.empty?
+    return Queries::TagIdsForTags.call(db, account_id: account_id.to_i, tag_ids: tag_ids.map(&:to_i)) if db
 
-    Qsql.with { |db| Queries::TagIdsForTags.call(db, account_id: account_id.to_i, tag_ids: tag_ids.map(&:to_i)) }
+    Qsql.with { |connection| Queries::TagIdsForTags.call(connection, account_id: account_id.to_i, tag_ids: tag_ids.map(&:to_i)) }
   end
 
   def names_for(account)

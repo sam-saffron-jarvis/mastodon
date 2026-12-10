@@ -27,11 +27,12 @@ module TagFollows
   # max_id/since_id. A present malformed cursor binds NULL (an empty page),
   # rather than being omitted or cast to zero. Serialize only bounds used by
   # the chosen branch, in the same order as Paginable.
-  def page_for(account, limit:, max_id: nil, since_id: nil, min_id: nil)
+  def page_for(account, limit:, max_id: nil, since_id: nil, min_id: nil, db: nil)
     parts = []
     binds = { account_id: account.id, limit: }
+    forward = min_id.present?
 
-    if min_id.present?
+    if forward
       if cursor_present?(min_id)
         parts << :after
         binds[:min_id] = CURSOR_TYPE.serialize(min_id)
@@ -40,7 +41,7 @@ module TagFollows
         parts << :before
         binds[:max_id] = CURSOR_TYPE.serialize(max_id)
       end
-      rows = Qsql.with { |db| Queries::PageForward.variant(*parts).call(db.unprepared, **binds) }.reverse
+      query = Queries::PageForward.variant(*parts)
     else
       if cursor_present?(max_id)
         parts << :before
@@ -50,9 +51,15 @@ module TagFollows
         parts << :since
         binds[:since_id] = CURSOR_TYPE.serialize(since_id)
       end
-      rows = Qsql.with { |db| Queries::Page.variant(*parts).call(db.unprepared, **binds) }
+      query = Queries::Page.variant(*parts)
     end
 
+    rows = if db
+             query.call(db.unprepared, **binds)
+           else
+             Qsql.with { |connection| query.call(connection.unprepared, **binds) }
+           end
+    rows = rows.reverse if forward
     rows.map { |row| build(row, account:) }
   end
 
@@ -73,11 +80,12 @@ module TagFollows
   end
 
   # TagRelationshipsPresenter: the subset of the given tags this account follows.
-  def tag_ids_for_tags(account_id:, tag_ids:)
+  def tag_ids_for_tags(account_id:, tag_ids:, db: nil)
     tag_ids = Array(tag_ids).map(&:to_i)
     return [] if tag_ids.empty?
+    return Queries::TagIdsForTags.call(db.unprepared, account_id: account_id.to_i, tag_ids:) if db
 
-    Qsql.with { |db| Queries::TagIdsForTags.call(db.unprepared, account_id: account_id.to_i, tag_ids:) }
+    Qsql.with { |connection| Queries::TagIdsForTags.call(connection.unprepared, account_id: account_id.to_i, tag_ids:) }
   end
 
   # --------------------------------------------------------------- writes
