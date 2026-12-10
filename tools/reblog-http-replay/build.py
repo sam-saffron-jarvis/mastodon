@@ -56,10 +56,11 @@ def derive(tooling):
     Guard.check!((arm == 'd' && flag == '1' && [nil, '1'].include?(header)) ||
                  (arm != 'd' && flag.nil? && header.nil?), 'wrong reblog opt-in for fixture arm')
 ''' + anchor)
-    worker = replace(worker, '      result = nil\n', '      result = witness = nil\n')
+    worker = replace(worker, '        verify_runtime!\n', '        verify_runtime!\n        ReblogHttpWitness.install!\n')
+    worker = replace(worker, '      result = nil\n', '      result = witness = ar_counts = nil\n')
     worker = replace(worker, '        result = session ? session.capture(ordinal, &action) : action.call',
-                     '        result, witness = ReblogHttpWitness.capture(&action)')
-    worker = replace(worker, "'result' => result, 'effects' =>", "'result' => result, 'witness' => witness, 'effects' =>")
+                     '        result, witness, ar_counts = ReblogHttpWitness.capture(&action)')
+    worker = replace(worker, "'result' => result, 'effects' =>", "'result' => result, 'witness' => witness, 'ar_counts' => ar_counts, 'effects' =>")
 
     # The legacy audit used a permanent Rails lease just for identity checks.
     # Keep the independent observer for the entire replay instead. Release
@@ -103,7 +104,11 @@ def derive(tooling):
     anchor = 'def transcript(path, arm, steps, redis_socket=None, *, redis_window=None, evidence=None):'
     run = replace(run, anchor, anchor.replace('evidence=None', 'evidence=None, db_wall=None, opt_in=False'))
     anchor = '    for row, step in zip(entries, steps, strict=True):\n'
-    run = replace(run, anchor, '    state, reblog_witness = {}, {}\n' + anchor + "        witness = row.pop('witness', None)\n")
+    run = replace(run, anchor, '    state, reblog_witness, reblog_ar = {}, {}, {}\n' + anchor +
+                  "        witness = row.pop('witness', None)\n"
+                  "        counts = row.pop('ar_counts')\n"
+                  "        check(set(counts) == {'sql', 'instantiation', 'checkout'} and all(type(n) is int and n >= 0 for n in counts.values()), 'invalid AR counts')\n"
+                  "        reblog_ar[step['index']] = counts\n")
     anchor = "            row['result'] = response(result)\n"
     run = replace(run, anchor, '''            try:
                 reblog.verify(row, opt_in, witness, state, db_wall)
@@ -112,7 +117,7 @@ def derive(tooling):
             reblog_witness[step['index']] = witness
 ''' + anchor)
     anchor = '    return [boot, *entries, complete]'
-    run = replace(run, anchor, "    if evidence is not None:\n        evidence['reblog_witness'] = reblog_witness\n" + anchor)
+    run = replace(run, anchor, "    if evidence is not None:\n        evidence['reblog_witness'] = reblog_witness\n        evidence['reblog_ar'] = reblog_ar\n" + anchor)
     anchor = "                command = [sys.executable, str(PROJECT / GUARD), 'ruby', str(HERE / 'worker.rb'), arm,"
     run = replace(run, anchor, "                env.update(ES_ENABLED='false', ALLOW_NOPAM='true')\n"
                   "                opt_in = arm == 'd' and not args.no_header\n"
@@ -124,8 +129,9 @@ def derive(tooling):
     run = replace(run, 'redis_window=(run_id, first, last), evidence=proof)',
                   'redis_window=(run_id, first, last), evidence=proof, db_wall=(started, finished), opt_in=opt_in)')
     anchor = "                bundles[arm] = proof['bundle']\n"
-    run = replace(run, anchor, anchor + "                check(reblog.bundle_matches(arm, bundles[arm], bundles['a']), 'wrong canonical qsql or changed common bundle identity')\n")
-    run = replace(run, "'db_role': proof['role'], 'redis_run_id'", "'db_role': proof['role'], 'reblog_witness': proof['reblog_witness'],\n"
+    run = replace(run, anchor, anchor + "                check(reblog.bundle_matches(arm, bundles[arm], bundles['a']), 'wrong canonical qsql or changed common bundle identity')\n"
+                  "                print(f\"Reblog ActiveRecord {arm}: {json.dumps(proof['reblog_ar'], sort_keys=True)}\", flush=True)\n")
+    run = replace(run, "'db_role': proof['role'], 'redis_run_id'", "'db_role': proof['role'], 'reblog_witness': proof['reblog_witness'], 'reblog_ar': proof['reblog_ar'],\n"
                   "                    'db_wall_window': [started.isoformat(), finished.isoformat()], 'redis_run_id'")
     run = replace(run, "'observer': arm in traced", "'observer': arm in traced, 'reblog_env': arm == 'd',\n                       'reblog_header': arm == 'd' and not args.no_header")
     run = replace(run, 'normalizer=VERSION,', "normalizer=VERSION + '+reblog-http-v2',")
