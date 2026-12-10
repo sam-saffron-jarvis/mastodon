@@ -23,7 +23,7 @@ class Api::V1::Statuses::MutesController < Api::V1::Statuses::BaseController
 
   def doorkeeper_token
     return @doorkeeper_token if @native_status_mute_id
-    return super unless action_name == 'create' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
 
     id = NativeStatusMute.request_id(request)
     return super unless id

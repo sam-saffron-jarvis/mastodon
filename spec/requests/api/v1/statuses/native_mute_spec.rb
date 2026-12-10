@@ -29,14 +29,17 @@ RSpec.describe 'Typed status mute read boundary', :clean_committed_records, use_
     expect(response).to have_http_status(:not_found)
   end
 
-  it 'keeps unmute on its existing read path', :aggregate_failures do
+  it 'uses the same visible status boundary to unmute only the acting account', :aggregate_failures do
     status = Fabricate(:status, account: user.account)
-    expect(NativeStatusCreationQueries::RequestedQuoteStatus).not_to receive(:call)
+    other_mute = create_conversation_mute(Fabricate(:account), status.conversation)
+    user.account.mute_conversation!(status.conversation)
+    expect(NativeStatusCreationQueries::RequestedQuoteStatus).to receive(:call).with(anything, id: status.id).once.and_call_original
 
     post_action(status, action: 'unmute')
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(muted: false)
+    expect(conversation_mute_ids(nil, status.conversation)).to eq([other_mute])
   end
 
   def post_action(status, action: 'mute')
