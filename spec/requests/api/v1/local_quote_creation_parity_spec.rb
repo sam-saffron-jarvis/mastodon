@@ -392,9 +392,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
         end
         next unless reads.one?
 
-        Thread.new do
-          Block.with_connection { Block.create!(account_id: actor_id, target_account_id: author_id) }
-        end.value
+        on_separate_database_connection(Block) { Block.create!(account_id: actor_id, target_account_id: author_id) }
       end
 
       ActiveSupport::Notifications.subscribed(observe, /\Asql\.(active_record|qsql)\z/) { post_quote }

@@ -17,6 +17,9 @@ RSpec.describe VoteService, :clean_committed_records, use_transactional_tests: f
           start.pop
           described_class.new.call(account, stale_polls.fetch(choice), [choice])
         end
+      ensure
+        RedisConnection.pool.checkin if Thread.current[:redis]
+        Thread.current[:redis] = nil
       end
     end
 

@@ -66,9 +66,7 @@ RSpec.describe 'Cookie custom emoji session reads', :clean_committed_records, us
     account_id = user.account_id
     allow(query).to receive(:call).and_wrap_original do |read, db, **binds|
       read.call(db, **binds).tap do
-        Thread.new do
-          Account.with_connection { Account.where(id: account_id).update_all(suspended_at: Time.current) }
-        end.value
+        on_separate_database_connection(Account) { Account.where(id: account_id).update_all(suspended_at: Time.current) }
       end
     end
   end
