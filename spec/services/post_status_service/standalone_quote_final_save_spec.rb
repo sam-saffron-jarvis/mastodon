@@ -31,6 +31,19 @@ RSpec.describe PostStatusService::StandaloneQuoteFinalSave, :clean_committed_rec
     observe_final_connections
   end
 
+  it 'admits the stock final save after all earlier quote phases', :aggregate_failures do
+    events = []
+    create_quote do |draft|
+      phase = described_class.new(draft, described_class.instance_variable_get(:@poll_codecs))
+      watch = TracePoint.new(:return) do |call|
+        if call.self.equal?(phase) && call.path.end_with?('standalone_quote_final_save.rb')
+          events << [call.method_id, call.lineno, !call.return_value.nil? && call.return_value != false]
+        end
+      end
+      expect(watch.enable { phase.send(:supported?) }).to be(true), events.inspect
+    end
+  end
+
   it 'uses the exact stock autosave poll projection and typed cache binds when disabled', :aggregate_failures do
     status = nil
     ClimateControl.modify(QSQL_QUOTE_STANDALONE_FINAL_SAVE_EXPERIMENT: nil) { status = create_quote }
