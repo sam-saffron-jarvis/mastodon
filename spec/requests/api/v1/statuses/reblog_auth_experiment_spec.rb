@@ -96,6 +96,17 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
     expect(user.account.statuses.where(reblog_of_id: target.id).count).to eq(1)
   end
 
+  it 'reads the same bookmark only once when rendering a duplicate boost', :aggregate_failures do
+    boost = ReblogService.new.call(user.account, target)
+    BookmarkRepository.create_or_find!(account: user.account, status: target)
+    expect(BookmarkRepository).to receive(:exists?).with(account_id: user.account.id, status_id: target.id).once.and_call_original
+
+    request_status_action('reblog')
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(id: boost.id.to_s, bookmarked: true, reblog: a_hash_including(bookmarked: true))
+  end
+
   it 'tracks last use in the stock callback order for a revoked bearer', :aggregate_failures do
     token.update!(revoked_at: Time.current)
 

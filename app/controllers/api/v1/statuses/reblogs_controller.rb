@@ -21,7 +21,9 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
       @status = service.call(current_account, @reblog, reblog_params)
     end
 
-    render json: @status, serializer: REST::StatusSerializer
+    # The boost and its nested original read the same bookmark after the write.
+    # The typed repository does not share the stock Rails query-cache entry.
+    render json: @status, serializer: REST::StatusSerializer, bookmark_flags: (@native_reblog_reads ? {} : nil)
   end
 
   def destroy
