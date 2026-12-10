@@ -1,9 +1,14 @@
 # frozen_string_literal: true
 
 module NativeProfileConnections
-  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/(?:followers|following)\z}
+  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/(followers|following|endorsements)\z}
   PAGE_QUERY = /\A(?:limit|max_id|since_id)=[1-9][0-9]{0,18}(?:&(?:limit|max_id|since_id)=[1-9][0-9]{0,18}){0,2}\z/
-  private_constant :PATH, :PAGE_QUERY
+  CONTROLLERS = {
+    'followers' => 'api/v1/accounts/follower_accounts',
+    'following' => 'api/v1/accounts/following_accounts',
+    'endorsements' => 'api/v1/accounts/endorsements',
+  }.freeze
+  private_constant :PATH, :PAGE_QUERY, :CONTROLLERS
 
   module_function
 
@@ -14,8 +19,11 @@ module NativeProfileConnections
     query = request.get_header('QUERY_STRING').to_s
     return false unless query.empty? || (query.bytesize <= 80 && query.ascii_only? && PAGE_QUERY.match?(query))
 
-    id = path[PATH, 1]
-    return false unless id && id.to_i < 2**63
+    match = PATH.match(path)
+    return false unless match
+
+    id = match[1]
+    return false unless id.to_i < 2**63
 
     return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
 
@@ -36,7 +44,7 @@ module NativeProfileConnections
     end
     return true unless request.respond_to?(:path_parameters)
 
-    controller = path.end_with?('/followers') ? 'api/v1/accounts/follower_accounts' : 'api/v1/accounts/following_accounts'
+    controller = CONTROLLERS.fetch(match[2])
     request.path_parameters == { controller:, action: 'index', account_id: id } &&
       request.request_parameters.empty? && request.query_parameters == options && options.all? { |key, value| request.parameters[key] == value }
   end
