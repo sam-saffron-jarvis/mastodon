@@ -71,6 +71,35 @@ RSpec.describe 'Native notification policy' do
     end
   end
 
+  context 'with committed browser fixtures', :clean_committed_records, use_transactional_tests: false do
+    before do
+      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+      user.update!(current_sign_in_at: Time.current)
+      token.update!(last_used_at: Time.current)
+    end
+
+    it 'keeps the stock defaults, saved enums and sender visibility with no Rails reads', :aggregate_failures do
+      add_request(user.account, Fabricate(:remote_account), 7)
+      add_request(user.account, Fabricate(:remote_account, suspended: true), 42)
+      add_request(user.account, Fabricate(:remote_account, requested_deletion: true), 100)
+      [nil, :drop].each do |policy|
+        NotificationPolicy.create!(account: user.account, for_not_following: policy) if policy
+        stock, = read_policy(path, request_headers: headers.merge('Cookie' => 'other=1'))
+        expect(stock.first).to eq(200)
+        expect(JSON.parse(stock[1])).to include('for_not_following' => (policy || :accept).to_s, 'summary' => { 'pending_requests_count' => 1, 'pending_notifications_count' => 7 })
+        ApplicationRecord.connection_pool.release_connection
+
+        reads = capture_notifications(/\A(?:sql\.(?:active_record|qsql)|instantiation\.active_record)\z/) do
+          expect(read_policy(path).first).to eq(stock)
+        end
+        expect(reads.map(&:name).uniq).to eq(['sql.qsql'])
+        expect(reads.filter_map { |query| query.payload[:label] }).to include(
+          'NativeApiAuthQueries::RequestToken', 'NativeNotificationPolicyQueries::Policy', 'NativeNotificationPolicyQueries::Summary'
+        )
+      end
+    end
+  end
+
   it 'keeps nonexact query/formats and HEAD on stock' do
     add_request(user.account, Fabricate(:remote_account), 10)
     %w(?limit=20 ?flag=x ?offset[]=4).each do |suffix|

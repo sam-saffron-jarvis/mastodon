@@ -16,7 +16,7 @@ Rails.application.configure do
   config.qsql.preload_model_metadata = %w(
     Account AccountDomainBlock AccountStat AccountSummary Block Collection Conversation CustomEmoji
     Doorkeeper::AccessToken Doorkeeper::Application FollowRecommendation FollowRecommendationSuppression
-    MediaAttachment Mention Notification Poll PreviewCard PreviewCardsStatus Quote Report
+    MediaAttachment Mention Notification NotificationPolicy NotificationRequest Poll PreviewCard PreviewCardsStatus Quote Report
     StatusPin StatusStat Tag TaggedObject User UserRole WebauthnCredential
   ).freeze
 
