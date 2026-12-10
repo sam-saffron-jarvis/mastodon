@@ -20,7 +20,7 @@ module NativeQuoteCreationReads
     install_association(association, result.first) if result
   end
 
-  def self.load_target_stat(status)
+  def self.load_target_stat(status, direct_db: nil)
     return unless status.persisted? && !status.marked_for_destruction? && ActiveRecord.default_timezone == :utc
     return if DatabaseHelper.replica_enabled? || StatusStat.current_role != :writing || StatusStat.current_preventing_writes || StatusStat.current_shard != :default
 
@@ -32,35 +32,44 @@ module NativeQuoteCreationReads
     pool = StatusStat.connection_pool
     return unless pool.equal?(Status.connection_pool) && pool.equal?(Quote.connection_pool)
 
-    # The stock Quote after-update-commit callback still owns this lease.
-    # Do not start a new lease or bypass a transaction or a cached read.
+    # On the original path the Quote callback owns an idle Rails lease. The
+    # standalone path owns a different connection and must not join Rails.
     connection = pool.active_connection
-    return unless connection && !connection.transaction_open?
-    return if pool.query_cache_enabled && (!pool.dirties_query_cache || !pool.query_cache.empty?)
+    return if direct_db ? connection : (!connection || connection.transaction_open?)
 
-    result = read_target_stat(pool, status.id)
-    install_association(association, result.first&.to_h&.stringify_keys) if result
+    return unless target_stat_query_cache_safe?(pool)
+
+    result = direct_db ? sample_target_stat(direct_db, status.id) : read_target_stat(pool, status.id)
+    return unless result
+
+    install_association(association, result.first&.to_h&.stringify_keys)
+    true
+  end
+
+  def self.target_stat_query_cache_safe?(pool)
+    # A nonempty Rails cache may already hold the stock association snapshot.
+    # Let Rails resolve it rather than replacing that snapshot with a new read.
+    !pool.query_cache_enabled || (pool.dirties_query_cache && pool.query_cache.empty?)
   end
 
   def self.read_target_stat(pool, status_id)
-    query = NativeStatusCreationQueries::ParentStatusStat
     pool.with_connection(prevent_permanent_checkout: true) do |connection|
-      Qsql.source.with(connection_owner: StatusStat) do |db|
-        next unless idle?(db.pg)
-
-        begin
-          [query.call(db, status_id:)]
-        rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
-          error = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : e
-          raise unless error.is_a?(Qsql::SchemaMismatch) || error.is_a?(PG::InvalidSqlStatementName) || error.is_a?(PG::DuplicatePstatement)
-          raise unless idle?(db.pg)
-
-          nil
-        end
-      end
+      Qsql.source.with(connection_owner: StatusStat) { |db| sample_target_stat(db, status_id) }
     rescue PG::Error => e
-      raise connection.send(:translate_exception_class, e, query.variant.sql, [])
+      raise connection.send(:translate_exception_class, e, NativeStatusCreationQueries::ParentStatusStat.variant.sql, [])
     end
+  end
+
+  def self.sample_target_stat(db, status_id)
+    return unless idle?(db.pg)
+
+    [NativeStatusCreationQueries::ParentStatusStat.call(db, status_id:)]
+  rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    error = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : e
+    raise unless error.is_a?(Qsql::SchemaMismatch) || error.is_a?(PG::InvalidSqlStatementName) || error.is_a?(PG::DuplicatePstatement)
+    raise unless idle?(db.pg)
+
+    nil
   end
 
   def self.idle?(pg)
@@ -76,7 +85,7 @@ module NativeQuoteCreationReads
     end
     association.target = record
   end
-  private_class_method :read_target_stat, :idle?, :install_association
+  private_class_method :read_target_stat, :sample_target_stat, :idle?, :install_association
 
   module TargetReads
     def account

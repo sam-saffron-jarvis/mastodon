@@ -78,11 +78,16 @@ module Quote::NativeAcceptance
     end
     return false unless saved
 
-    # The original callback observes a committed quote and an idle Rails
-    # lease. In particular, its target stat read/write is not a sidecar write
-    # and must not run before COMMIT or within the sidecar lease.
+    # The counter belongs to the original update-commit callback. Run it only
+    # after COMMIT and after releasing the acceptance writer lease.
     if trigger_transactional_callbacks?
-      Quote.with_connection { committed! }
+      # With the separate counter opt-in, the callback owns any Rails
+      # fallback; do not acquire an adapter just to enter the callback.
+      if StatusStat.standalone_quote_counter_enabled?
+        committed!
+      else
+        Quote.with_connection { committed! }
+      end
     else
       committed!(should_run_callbacks: false)
     end

@@ -100,6 +100,11 @@ module Mastodon
         NativeStatusCreationQueries::AcceptPendingQuote
         NativeStatusCreationQueries::AcceptPendingQuote[updated_at]
       ).freeze,
+      quote_counter: %w(
+        NativeStatusCreationQueries::InsertQuoteTargetStat
+        NativeStatusCreationQueries::UpdateQuoteTargetStat
+        NativeStatusCreationQueries::UpdateQuoteTargetStat[updated_at]
+      ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
       bookmark_creation: %w(BookmarkQueries::Insert).freeze,
       favourite_creation: %w(FavouriteQueries::Insert FavouriteQueries::ChangeStat).freeze,

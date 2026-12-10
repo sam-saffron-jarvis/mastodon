@@ -335,6 +335,15 @@ class Status < ApplicationRecord
 
   def increment_quote_count_with_native_sql!
     previous = @native_quote_count_write
+    if StatusStat.standalone_quote_counter_enabled? && !Quote.connection_pool.active_connection?
+      result = StatusStat.try_standalone_quote_counter(self)
+      return result.first if result
+
+      # The standalone phase declined before writing. Use the stock counter,
+      # including its association snapshot and Rails transaction.
+      return increment_count!(:quotes_count)
+    end
+
     @native_quote_count_write = true
     increment_count!(:quotes_count)
   ensure
