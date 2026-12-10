@@ -74,9 +74,10 @@ class Api::V1::StatusesController < Api::BaseController
 
     standalone_poll = service.standalone_poll_created?
     standalone_reply = @standalone_reply_candidate && service.standalone_status?
-    relationships = create_response_relationships(service.native_plain_response? || service.standalone_photo? || standalone_reply || standalone_poll)
+    quote_response = native_quote_status_insert?(values)
+    relationships = create_response_relationships(service.native_plain_response? || service.standalone_photo? || standalone_reply || standalone_poll, lease_connection: !quote_response)
     NativeStatusPollRender.attach(@status) if standalone_poll && relationships&.direct?
-    quote_render = NativeQuoteRender.for(@status, @quoted_status, current_account) if native_quote_status_insert?(values)
+    quote_render = NativeQuoteRender.for(@status, @quoted_status, current_account) if quote_response
     render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?, quote_render:
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
@@ -173,9 +174,9 @@ class Api::V1::StatusesController < Api::BaseController
     request.post? && request.path_info == '/api/v1/statuses' && request.get_header('HTTP_COOKIE').blank? && token.instance_of?(Doorkeeper::AccessToken)
   end
 
-  def create_response_relationships(plain)
+  def create_response_relationships(plain, lease_connection: true)
     if native_write_enabled?
-      native_write(:status_create) { NativeWriteStatusRelationships.for(@status, current_account) if plain }
+      native_write(:status_create, lease_connection:) { NativeWriteStatusRelationships.for(@status, current_account) if plain }
     elsif plain
       NativeWriteStatusRelationships.for(@status, current_account)
     end

@@ -49,7 +49,7 @@ class ProcessHashtagsService < BaseService
   end
 
   def preload_quote_tags(association)
-    return false unless HomeTimelineDatabase.status_creation_reader_available?(Tag)
+    return false unless HomeTimelineDatabase.quote_tag_reader_available?
     return false unless ActiveRecord.query_transformers.empty? && !Tag.enumerate_columns_in_select_statements && Tag.ignored_columns.empty? && Tag.only_columns.empty?
     return false unless @status.method(:tags).owner.equal?(Status.send(:generated_association_methods))
 
@@ -64,11 +64,12 @@ class ProcessHashtagsService < BaseService
     return false unless edge.schema_cache.cached?(edge.table_name)
 
     # Same cache entry as the stock HABTM select, including cached absence.
-    # If an intervening hook populated the request cache, leave it on Rails.
     bind = ActiveRecord::Relation::QueryAttribute.new('status_id', @status.id, edge.type_for_attribute('status_id'))
     result = pool.query_cache.compute_if_absent([QUOTE_TAG_SQL, [bind]]) do
-      rows = HomeTimelineDatabase.read_status_creation(Tag) do |db|
+      rows = HomeTimelineDatabase.with(connection_owner: Tag) do |db|
         NativeStatusCreationQueries::QuoteReconciliationTags.call(db, status_id: @status.id)
+      rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+        raise unless QsqlReadFallback.recoverable?(e, db)
       end
       return false unless rows
 

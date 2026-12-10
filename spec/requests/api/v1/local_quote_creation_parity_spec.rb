@@ -720,6 +720,14 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       expect(ActivityPub::DistributionWorker).not_to have_enqueued_sidekiq_job(status.id)
     end
 
+    it 'does not lease Rails solely to classify the quote response write diagnostic' do
+      expect_any_instance_of(Api::V1::StatusesController).to receive(:native_write_rejection).with(lease_connection: false).and_call_original
+
+      post_quote
+
+      expect(response).to have_http_status(:ok)
+    end
+
     it 'skips empty text scans only on the opted-in plain quote draft', :aggregate_failures do
       expect(ProcessMentionsService).not_to receive(:new)
       expect(ProcessLinksService).not_to receive(:new)

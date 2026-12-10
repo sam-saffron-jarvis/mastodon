@@ -283,11 +283,15 @@ module NativeApiAuth
     result = NativeQuoteApplicationRead.call(association)
     return token.application unless result
 
-    records = Doorkeeper::Application._load_from_sql(result.dup) do |record|
-      association.set_inverse_instance(record)
-      association.set_strict_loading(record)
-    end
-    association.target = records.first
+    application = if (row = result.indexed_rows.first)
+                    model = Doorkeeper::Application
+                    types = result.column_types.reject { |key, _| model.attribute_types.key?(key) }
+                    model.instantiate(row, types) do |record|
+                      association.set_inverse_instance(record)
+                      association.set_strict_loading(record)
+                    end
+                  end
+    association.target = application
   end
 
   def with_status_create_read(model, &block)

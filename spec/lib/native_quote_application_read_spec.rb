@@ -47,7 +47,10 @@ RSpec.describe NativeApiAuth, :clean_committed_records, use_transactional_tests:
         allow(pool).to receive(:checkout).and_call_original
 
         owner = fresh_token
-        expect(described_class.quote_create_application(owner).attributes).to eq(stock_application.attributes)
+        events = capture_notifications('instantiation.active_record') do
+          expect(described_class.quote_create_application(owner).attributes).to eq(stock_application.attributes)
+        end
+        expect(events).to be_empty
         expect(owner.association(:application)).to be_loaded
         expect(pool).not_to have_received(:checkout)
         expect(pool.query_cache[key]).to have_attributes(columns: stock_result.columns, rows: stock_result.rows,

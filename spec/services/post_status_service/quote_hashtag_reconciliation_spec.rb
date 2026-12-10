@@ -34,6 +34,7 @@ RSpec.describe 'Direct hashtag-free quote reconciliation', :clean_committed_reco
     expect(NativeStatusCreationQueries::QuoteReconciliationTags).to receive(:call).once.and_call_original
 
     Tag.cache do
+      pool.query_cache.compute_if_absent([:unrelated_quote_predicate, []]) { ActiveRecord::Result.empty }
       ProcessHashtagsService.new.call(status, quote_reconciliation: true)
       Thread.new { Status.with_connection { Status.find(other_copy.id).tags << tag } }.value
       events = capture_notifications('sql.active_record') { expect(other_copy.tags.to_a).to be_empty }

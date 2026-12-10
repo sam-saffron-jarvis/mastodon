@@ -59,6 +59,11 @@ module HomeTimelineDatabase
     unleased_status_creation_reader_available?(Doorkeeper::Application)
   end
 
+  def quote_tag_reader_available?
+    # The exact HABTM cache key is checked by the quote reconciler.
+    unleased_status_creation_reader_available?(Tag)
+  end
+
   def quote_setting_reader_available?
     # String-key Setting already uses a named qsql SELECT, not the Rails
     # SQL cache. An unrelated cached quote predicate cannot affect its result.
