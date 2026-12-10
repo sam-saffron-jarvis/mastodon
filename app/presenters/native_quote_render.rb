@@ -136,7 +136,17 @@ class NativeQuoteRender
     result = HomeStatusRenderReads.everyone_role do
       id = UserRole::EVERYONE_ROLE_ID
       sql = 'SELECT "user_roles".* FROM "user_roles" WHERE "user_roles"."id" = $1 LIMIT $2'
-      typed_result(UserRole.where(id:).limit(1), NativeQuoteRenderQueries::EveryoneRole, id) do |actual, values|
+      scope = UserRole.where(id:).limit(1)
+      if direct_reader?(UserRole) && (codecs = self.class.direct_read_codecs(UserRole)) && stock_projection(UserRole) == '"user_roles".*'
+        actual, binds = unleased_sql(scope)
+        if actual == sql && binds.map(&:value_for_database) == [id, 1]
+          read = UserRole.connection_pool.query_cache.compute_if_absent([sql, binds]) do
+            read_direct(UserRole) { |db| raw_association_result(nil, db, NativeQuoteRenderQueries::EveryoneRole, id, codecs:) }
+          end
+          next read.indexed_rows.first&.to_h if read
+        end
+      end
+      typed_result(scope, NativeQuoteRenderQueries::EveryoneRole, id) do |actual, values|
         actual == sql && values == [id, 1]
       end&.first&.to_h
     end

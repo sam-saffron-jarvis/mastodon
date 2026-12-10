@@ -52,6 +52,20 @@ RSpec.describe NativeQuoteRender, :clean_committed_records, use_transactional_te
     end
   end
 
+  it 'reads the stock Everyone role without a Rails checkout', :aggregate_failures do
+    user = viewer.user
+    expected = UserRole.everyone
+    described_class.prepare_direct_reads
+    pool.release_connection
+    pool.clear_query_cache
+    expect(pool).not_to receive(:checkout)
+
+    role = render.everyone_role(viewer, user) { raise 'stock role lookup' }
+
+    expect(role).to eq(expected)
+    expect(role.attributes).to eq(expected.attributes)
+  end
+
   it 'builds the stock unsaved stat with its inverse on an exact direct miss', :aggregate_failures do
     described_class.prepare_direct_reads
     pool.release_connection
