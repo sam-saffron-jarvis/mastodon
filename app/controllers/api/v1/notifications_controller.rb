@@ -63,22 +63,30 @@ class Api::V1::NotificationsController < Api::BaseController
   private
 
   def doorkeeper_token
-    return @doorkeeper_token if @native_notification_dismiss_id
-    return super unless action_name == 'dismiss' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+    return @doorkeeper_token if @native_notification_dismiss_id || @native_notification_clear_auth
+    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
 
-    id = NativeNotificationDismiss.request_id(request)
-    return super unless id
+    case action_name
+    when 'dismiss'
+      id = NativeNotificationDismiss.request_id(request)
+      return super unless id
+    when 'clear'
+      return super unless NativeApiAuth.notification_clear_request?(request)
+    else
+      return super
+    end
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
     return super unless snapshot
 
     @native_notification_dismiss_id = id
+    @native_notification_clear_auth = id.nil?
     @native_api_auth_lookup = snapshot.lookup(status_create: true)
     @doorkeeper_token = @native_api_auth_lookup.token
   end
 
   def track_access_token_last_use(token)
-    return super unless @native_notification_dismiss_id && token.resource_owner_id
+    return super unless (@native_notification_dismiss_id || @native_notification_clear_auth) && token.resource_owner_id
 
     NativeApiAuth.track_guarded_last_use(token, request)
   end

@@ -9,6 +9,28 @@ RSpec.describe 'Notification clear write', use_transactional_tests: false, clean
 
   let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
 
+  it 'uses typed bearer authorization but retains callback-free clear by default', :aggregate_failures do
+    sender = Fabricate(:remote_account)
+    status = Fabricate(:status, account: sender)
+    Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
+    foreign = Fabricate(:notification)
+    pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+    UserRole.everyone
+    auth_headers = headers
+    path = '/api/v1/notifications/clear'
+    ApplicationRecord.connection_pool.release_connection
+
+    events = capture_notifications('sql.qsql') { post path, headers: auth_headers, env: { 'REQUEST_URI' => path } }
+
+    expect(events.filter_map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::RequestToken')
+    expect(events.filter_map { |event| event.payload[:label] }).not_to include('NativeNotificationClearQueries::DeleteAll')
+    expect(response).to have_http_status(:ok)
+    expect(user.account.notifications).to be_empty
+    expect(Notification.exists?(foreign.id)).to be(true)
+    expect(pending.reload.notifications_count).to eq(1)
+  end
+
   [false, true].each do |native|
     it "clears only owned notifications without reconciling requests with native=#{native}", :aggregate_failures do
       sender = Fabricate(:remote_account, suspended: true)

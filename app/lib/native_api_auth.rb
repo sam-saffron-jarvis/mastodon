@@ -710,6 +710,22 @@ module NativeApiAuth
     canonical_empty_get?(request, '/api/v2/instance') && !Rails.configuration.x.mastodon.limited_federation_mode
   end
 
+  def notification_clear_request?(request)
+    path = '/api/v1/notifications/clear'
+    return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION') && request.post?
+    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+    return false if request.get_header('HTTP_X_QSQL_WRITE') == '1'
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    uri = request.get_header('REQUEST_URI')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/notifications', action: 'clear' } &&
+      request.request_parameters.empty? && request.query_parameters.empty?
+  end
+
   def canonical_empty_get?(request, path, route_keys: [])
     return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
 
