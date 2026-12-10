@@ -717,8 +717,8 @@ module NativeApiAuth
     path = request.get_header('PATH_INFO')
     return false unless path&.ascii_only?
 
-    id = path[%r{\A/api/v1/statuses/([1-9][0-9]{0,18})/pin\z}, 1]
-    return false unless id && id.to_i < 2**63
+    match = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/(un)?pin\z}.match(path)
+    return false unless match && match[1].to_i < 2**63
     return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
 
     original = request.get_header('ORIGINAL_FULLPATH')
@@ -727,7 +727,9 @@ module NativeApiAuth
     return false unless canonical_bodyless_bearer?(request)
     return true unless request.respond_to?(:path_parameters)
 
-    request.path_parameters.values_at(:status_id, :action) == [id, 'create'] &&
+    id = match[1]
+    action = match[2] ? 'destroy' : 'create'
+    request.path_parameters.values_at(:status_id, :action) == [id, action] &&
       request.request_parameters.empty? && request.query_parameters.empty? && request.parameters['status_id'] == id
   end
 

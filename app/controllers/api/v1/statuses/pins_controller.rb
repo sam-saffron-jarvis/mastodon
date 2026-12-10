@@ -32,7 +32,7 @@ class Api::V1::Statuses::PinsController < Api::V1::Statuses::BaseController
 
   def doorkeeper_token
     return @doorkeeper_token if @native_pin_auth
-    return super unless action_name == 'create' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
     return super unless NativeApiAuth.status_pin_request?(request)
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
