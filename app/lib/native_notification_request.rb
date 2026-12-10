@@ -2,7 +2,8 @@
 
 module NativeNotificationRequest
   WRITE_PATH = %r{\A/api/v1/notifications/requests/([1-9][0-9]{0,18})/(accept|dismiss)\z}
-  private_constant :WRITE_PATH
+  SHOW_PATH = %r{\A/api/v1/notifications/requests/([1-9][0-9]{0,18})\z}
+  private_constant :WRITE_PATH, :SHOW_PATH
 
   module_function
 
@@ -27,6 +28,19 @@ module NativeNotificationRequest
       return unless request.path_parameters == { controller: 'api/v1/notifications/requests', action: match[2], id: } &&
                     request.request_parameters.empty? && request.query_parameters.empty?
     end
+
+    id.to_i
+  end
+
+  def show_request_id(request)
+    path = request.get_header('PATH_INFO')
+    return unless path&.start_with?('/api/v1/notifications/requests/') && request.get? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return unless request.get_header('QUERY_STRING').to_s.empty?
+    return unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    id = path[SHOW_PATH, 1]
+    return unless id && id.to_i < 2**63 && NativeApiAuth.canonical_empty_get?(request, path, route_keys: [:id])
+    return if request.respond_to?(:path_parameters) && request.path_parameters != { controller: 'api/v1/notifications/requests', action: 'show', id: }
 
     id.to_i
   end

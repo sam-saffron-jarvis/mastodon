@@ -56,7 +56,11 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
     return @doorkeeper_token if @native_notification_request_id
     return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
 
-    id = NativeNotificationRequest.write_request_id(request)
+    id = if action_name == 'show'
+           NativeNotificationRequest.show_request_id(request)
+         else
+           NativeNotificationRequest.write_request_id(request)
+         end
     return super unless id
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
