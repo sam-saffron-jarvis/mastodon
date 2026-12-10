@@ -33,9 +33,10 @@ class Api::V1::Lists::AccountsController < Api::BaseController
     return @doorkeeper_token if @native_list_accounts_id
     return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
 
-    return super unless action_name == 'show'
-
-    id = NativeListAccounts.request_id(request)
+    id = case action_name
+         when 'show' then NativeListAccounts.request_id(request)
+         when 'create' then NativeListAccounts.add_request_id(request)
+         end
     return super unless id
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)

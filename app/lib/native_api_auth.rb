@@ -771,7 +771,18 @@ module NativeApiAuth
   end
 
   def canonical_bodyless_bearer?(request)
-    return false unless request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request)
+    request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request) && canonical_bearer_headers?(request)
+  end
+
+  def canonical_json_bearer?(request)
+    return false if request.get_header('CONTENT_LENGTH').to_i.zero? || request.get_header('HTTP_TRANSFER_ENCODING').present?
+    # Action Dispatch caches the raw body when wrapping decoded parameters.
+    return false if !request.respond_to?(:path_parameters) && request.get_header('RAW_POST_DATA').present?
+
+    request.get_header('HTTP_COOKIE').to_s.empty? && default_follow_body?(request) && canonical_bearer_headers?(request)
+  end
+
+  def canonical_bearer_headers?(request)
     return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
     return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
     return false if request.get_header('HTTP_X_QSQL_NATIVE') == '1' || request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
@@ -779,6 +790,7 @@ module NativeApiAuth
     authorization = request.get_header('HTTP_AUTHORIZATION')
     authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
   end
+  private_class_method :canonical_bearer_headers?
 
   def reblog_auth_request?(request)
     return false unless request.post?
