@@ -64,7 +64,7 @@ RSpec.describe 'Native unbookmark', :clean_committed_records, use_transactional_
       end
     end
 
-    expect { unbookmark }.to raise_error(ActiveRecord::ConnectionFailed) do |error|
+    expect { unbookmark }.to raise_error(ActiveRecord::ConnectionNotEstablished) do |error|
       expect(error.cause).to be_a(PG::ConnectionBad)
     end
     expect(BookmarkRepository.find_entry(bookmark.id)).to be_nil
