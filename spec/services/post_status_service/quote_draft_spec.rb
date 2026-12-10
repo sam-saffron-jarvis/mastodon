@@ -7,7 +7,7 @@ RSpec.describe PostStatusService::ImmediateCreation, :clean_committed_records, u
   let(:attributes) { { text: 'A plain quote', visibility: :public, media_attachments: [], ordered_media_attachment_ids: [] } }
 
   before do
-    allow(HomeTimelineDatabase).to receive(:status_creation_reader_available?).with(Status).and_return(true)
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
   it 'builds the same status and inverse as the unscoped account collection without a checkout', :aggregate_failures do
@@ -33,6 +33,7 @@ RSpec.describe PostStatusService::ImmediateCreation, :clean_committed_records, u
     Status.where(text: 'a custom default').scoping do
       expect(described_class.send(:ordinary_quote_build?, account, attributes)).to be(false)
     end
+    expect(described_class.send(:ordinary_quote_build?, account, attributes.merge(deleted_at: Time.current))).to be(false)
     account.statuses.build(text: 'a pending draft')
     expect(described_class.send(:ordinary_quote_build?, account, attributes)).to be(false)
   end

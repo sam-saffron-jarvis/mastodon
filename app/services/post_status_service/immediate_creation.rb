@@ -45,10 +45,10 @@ class PostStatusService::ImmediateCreation
 
     def ordinary_quote_build?(account, attributes)
       return false unless ActiveRecord.gem_version == AR_VERSION && ActiveRecord.query_transformers.empty?
-      return false unless HomeTimelineDatabase.status_creation_reader_available?(Status)
+      return false unless HomeTimelineDatabase.direct_available? && !Status.connection_pool.active_connection?
       return false unless account.instance_of?(Account) && account.persisted? && !account.strict_loading? && !account.association_cached?(:statuses)
       return false unless account.method(:statuses).owner.equal?(Account.send(:generated_association_methods))
-      return false unless attributes[:media_attachments] == [] && attributes[:ordered_media_attachment_ids] == [] && !attributes.key?(:poll_attributes)
+      return false unless attributes[:media_attachments] == [] && attributes[:ordered_media_attachment_ids] == [] && !attributes.key?(:poll_attributes) && !attributes.key?(:deleted_at)
       return false if Status.current_scope || Status.global_current_scope
       return false unless Status.scope_for_association.values == Status.unscoped.recent.kept.values
 
