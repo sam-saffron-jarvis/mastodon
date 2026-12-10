@@ -33,6 +33,21 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
   context 'when using the direct source' do
     before { allow(described_class).to receive(:direct_available?).and_return(true) }
 
+    it 'allows a string-key quote setting read with unrelated Rails cache entries', :aggregate_failures do
+      pool = Setting.connection_pool
+      pool.release_connection
+
+      Setting.cache do
+        pool.query_cache.compute_if_absent([:unrelated_quote_predicate, []]) { ActiveRecord::Result.empty }
+        expect(described_class).not_to be_status_creation_reader_available(Setting)
+        expect(described_class).to be_quote_setting_reader_available
+
+        Setting.with_connection do
+          expect(described_class).not_to be_quote_setting_reader_available
+        end
+      end
+    end
+
     it 'permits the scoped write on the primary and translates insert races', :aggregate_failures do
       expect(Qsql.source).not_to receive(:with)
       allow(Status.connection_pool).to receive(:checkout).and_call_original

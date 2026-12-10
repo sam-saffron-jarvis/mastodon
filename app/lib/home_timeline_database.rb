@@ -59,6 +59,12 @@ module HomeTimelineDatabase
     unleased_status_creation_reader_available?(Doorkeeper::Application)
   end
 
+  def quote_setting_reader_available?
+    # String-key Setting already uses a named qsql SELECT, not the Rails
+    # SQL cache. An unrelated cached quote predicate cannot affect its result.
+    unleased_status_creation_reader_available?(Setting)
+  end
+
   def unleased_status_creation_reader_available?(model)
     return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
     return false unless model.current_role == :writing && !model.current_preventing_writes && model.current_shard == :default
