@@ -18,14 +18,18 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
 
   def destroy
     # The API predicts the result; the worker owns the removal transaction.
-    fav = FavouriteRepository.find(account_id: current_account.id, status_id: params[:status_id])
+    native_id = native_unfavourite_status_id
+    entry = NativeUnfavouriteReads.find_entry(current_account.id, native_id) if native_id
+    fav = entry ? entry.first : FavouriteRepository.find(account_id: current_account.id, status_id: params[:status_id])
 
     if fav
-      @status = fav.status
+      status = NativeUnfavouriteReads.load_status(fav.status_id) if native_id
+      @status = status || fav.status
       count = [@status.favourites_count - 1, 0].max
       UnfavouriteWorker.perform_async(current_account.id, @status.id)
     else
-      @status = Status.find(params[:status_id])
+      status = NativeUnfavouriteReads.load_status(native_id) if native_id
+      @status = status || Status.find(params[:status_id])
       count = @status.favourites_count
       authorize @status, :show?
     end
@@ -37,6 +41,14 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
   end
 
   private
+
+  def native_unfavourite_status_id
+    id = NativeUnfavouriteReads.request_id(request)
+    return unless id && current_account.instance_of?(Account) && current_account.persisted? && current_account.local?
+    return unless doorkeeper_token&.resource_owner_id == current_user.id
+
+    id
+  end
 
   def doorkeeper_token
     return @doorkeeper_token if defined?(@native_favourite_auth)
