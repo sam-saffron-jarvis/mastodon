@@ -623,6 +623,16 @@ module NativeApiAuth
   end
   private_class_method :bodyless_request?
 
+  def canonical_read_bearer?(request)
+    return false unless request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request)
+    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
+    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
+    return false if request.get_header('HTTP_X_QSQL_NATIVE') == '1' || request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
+  end
+
   def favourite_creation_request?(request)
     # Decline anonymous requests before any route parsing or DB checks.
     authorization = request.get_header('HTTP_AUTHORIZATION')
