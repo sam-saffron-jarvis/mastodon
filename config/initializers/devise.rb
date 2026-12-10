@@ -416,6 +416,13 @@ Warden::SessionSerializer.prepend(Module.new do
   def fetch(scope)
     return super unless scope == :user && env[NativeCookieEmojiSession::KEY] == :ready
 
+    # Devise normally registers user_deserialize in configure_warden!.
+    # A replacement callback or model override still owns deserialization.
+    return super unless respond_to?(:user_deserialize) &&
+                        method(:user_deserialize).source_location&.first == Devise.method(:configure_warden!).source_location&.first &&
+                        Devise.mappings[:user]&.to.equal?(User) &&
+                        User.method(:serialize_from_session).owner == Devise::Models::Authenticatable::ClassMethods
+
     data = session[key_for(scope)]
     return unless data
 

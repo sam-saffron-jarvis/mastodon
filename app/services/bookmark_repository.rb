@@ -168,7 +168,7 @@ class BookmarkRepository
     def destroy_standalone(bookmark, status)
       # The stock transaction owns Chewy and the self-bookmark cleanup callback.
       return false unless status.instance_of?(Status) && status.id == bookmark.status_id && status.account_id != bookmark.account_id && !Chewy.enabled?
-      return false unless HomeTimelineDatabase.status_creation_reader_available?(ApplicationRecord) && Qsql.direct_source.writes_validated?
+      return false unless HomeTimelineDatabase.unbookmark_writer_available?
 
       id = bigint(bookmark.id)
       HomeTimelineDatabase.with_unbookmark_writer do |db|

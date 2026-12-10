@@ -214,6 +214,11 @@ module HomeTimelineDatabase
     with_write(:bookmark_creation, ApplicationRecord, &block)
   end
 
+  def unbookmark_writer_available?
+    standalone_primary_writer_available? &&
+      status_creation_reader_available?(ApplicationRecord) && Qsql.direct_source.writes_validated?
+  end
+
   def with_unbookmark_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'unbookmark requires the direct writer' unless standalone_primary_writer_available?
 

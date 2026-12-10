@@ -50,6 +50,24 @@ RSpec.describe 'Native unbookmark', :clean_committed_records, use_transactional_
     expect(policy.reload.last_inspected).to eq(own_status.id)
   end
 
+  it 'uses the Rails transaction when a connection is leased after the typed status read', :aggregate_failures do
+    bookmark = Fabricate(:bookmark, account: user.account, status: status)
+    expect(NativeUnbookmarkReads).to receive(:preload_status).and_wrap_original do |preload, entry|
+      preload.call(entry).tap do
+        ApplicationRecord.lease_connection
+      end
+    end
+    expect(HomeTimelineDatabase).not_to receive(:with_unbookmark_writer)
+    expect(BookmarkQueries::Delete).to receive(:call).with(anything, id: bookmark.id).once.and_call_original
+
+    unbookmark
+
+    expect(response).to have_http_status(:ok)
+    expect(BookmarkRepository.find_entry(bookmark.id)).to be_nil
+  ensure
+    ApplicationRecord.connection_pool.release_connection
+  end
+
   it 'does not retry an unbookmark after losing the commit acknowledgement', :aggregate_failures do
     bookmark = Fabricate(:bookmark, account: user.account, status: status)
     expect(BookmarkQueries::Delete).to receive(:call).with(anything, id: bookmark.id).once.and_call_original

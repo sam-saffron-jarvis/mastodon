@@ -29,6 +29,14 @@ RSpec.describe 'Cookie custom emoji session reads', :clean_committed_records, us
     expect(response.body).to eq(native)
   end
 
+  it 'defers to a custom Warden deserializer' do
+    serializer = Warden::SessionSerializer.new(NativeCookieEmojiSession::KEY => :ready, 'rack.session' => { 'warden.user.user.key' => :custom_key })
+    serializer.define_singleton_method(:user_deserialize) { |key| key }
+    expect(NativeCookieEmojiSession).not_to receive(:deserialize)
+
+    expect(serializer.fetch(:user)).to eq(:custom_key)
+  end
+
   it 'sees an account suspension committed before the activation account read', :aggregate_failures do
     interpose_suspension(NativeSuggestionsAuthQueries::Owner)
 

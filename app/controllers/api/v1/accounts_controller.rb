@@ -81,8 +81,7 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def unfollow
-    # Keep the relationship Redis lock even for a no-op. A removal may need
-    # dependent notification/list cleanup and feed or ActivityPub effects.
+    # The service owns the lock and callbacks for both delete paths, even for no-ops.
     typed_delete = native_unfollow_delete?
     native_write(:account_unfollow) { nil } unless typed_delete
     UnfollowService.new.call(current_user.account, @account, native_delete: typed_delete)
@@ -108,6 +107,7 @@ class Api::V1::AccountsController < Api::BaseController
 
   def native_unfollow_delete?
     return false unless HomeTimelineDatabase.direct_available? && ENV.fetch('QSQL_UNFOLLOW_NATIVE_DELETE', '1') == '1'
+    return false if request.get_header('HTTP_X_QSQL_WRITE') == '1' && native_write_enabled?
     return false unless NativeApiAuth.canonical_bodyless_bearer?(request)
     return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
     return false unless request.post? && request.path_info.ascii_only?

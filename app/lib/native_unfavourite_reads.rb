@@ -34,7 +34,8 @@ module NativeUnfavouriteReads
   end
 
   def find_entry(account_id, status_id)
-    # A successful miss is not a reason to ask the repository again.
+    # An admitted entry miss does not repeat the favourite lookup. The kept
+    # status read and its stock fallback are separate checkpoints.
     HomeTimelineDatabase.read_status_creation(ApplicationRecord) do |db|
       row = FavouriteQueries::Find.call(db, account_id:, status_id:)
       [row && FavouriteEntry.new(row)]

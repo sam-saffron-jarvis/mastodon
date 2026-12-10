@@ -2,6 +2,9 @@
 
 module Follow::NativeDelete
   extend ActiveSupport::Concern
+  # The Rails row-delete hook and raw-connection contract are private APIs.
+  AR_VERSION = Gem::Version.new('8.1.4.1')
+  private_constant :AR_VERSION
 
   def destroy_with_native_delete!
     previous = @native_delete
@@ -15,7 +18,7 @@ module Follow::NativeDelete
 
   def _delete_row
     return super unless @native_delete && Follow.table_name == 'follows' && Follow.primary_key == 'id' && !Follow.locking_enabled?
-    return super unless ActiveRecord.query_transformers.empty? && ActiveRecord.db_warnings_action.nil?
+    return super unless ActiveRecord.gem_version == AR_VERSION && ActiveRecord.query_transformers.empty? && ActiveRecord.db_warnings_action.nil?
     return super unless Follow.columns_hash['id']&.sql_type == 'bigint'
     return super if Follow.current_scope || Follow.global_current_scope || Follow.default_scopes?
     return super unless Follow.current_role == :writing && Follow.current_shard == :default && !Follow.current_preventing_writes
