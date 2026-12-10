@@ -696,8 +696,9 @@ module NativeApiAuth
   end
 
   def instance_request?(request)
-    request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION') &&
-      canonical_empty_get?(request, '/api/v2/instance') && !Rails.configuration.x.mastodon.limited_federation_mode
+    return false unless request.get_header('PATH_INFO') == '/api/v2/instance'
+
+    canonical_empty_get?(request, '/api/v2/instance') && !Rails.configuration.x.mastodon.limited_federation_mode
   end
 
   def canonical_empty_get?(request, path, route_keys: [])
