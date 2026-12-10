@@ -21,6 +21,7 @@ class Follow < ApplicationRecord
   include RateLimitable
   include FollowLimitable
   include Follow::NativeInsert
+  include Follow::NativeDelete
 
   rate_limit by: :account, family: :follows
 

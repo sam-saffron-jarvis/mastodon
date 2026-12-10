@@ -10,6 +10,7 @@ class UnfollowService < BaseService
   # @param [Account] followee Which to unfollow
   # @param [Hash] options
   # @option [Boolean] :skip_unmerge
+  # @option [Boolean] :native_delete Opt in to the typed row delete for an existing local follow
   def call(follower, followee, options = {})
     @follower = follower
     @followee = followee
@@ -30,7 +31,11 @@ class UnfollowService < BaseService
     # so we need to fetch the list IDs first
     list_ids = Lists::List.owned_ids_with_member(@follower.id, @followee.id) unless @options[:skip_unmerge]
 
-    follow.destroy!
+    if native_delete?
+      follow.destroy_with_native_delete!
+    else
+      follow.destroy!
+    end
 
     if @followee.local? && @follower.remote? && @follower.activitypub?
       send_reject_follow(follow)
@@ -46,6 +51,11 @@ class UnfollowService < BaseService
     end
 
     follow
+  end
+
+  def native_delete?
+    @options[:native_delete] == true && !@options[:skip_unmerge] &&
+      @follower.persisted? && @followee.persisted? && @follower.local? && @followee.local? && @follower.id != @followee.id
   end
 
   def undo_follow_request!
