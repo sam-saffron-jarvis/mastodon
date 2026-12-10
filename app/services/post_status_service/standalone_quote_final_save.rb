@@ -10,7 +10,7 @@ class PostStatusService::StandaloneQuoteFinalSave
   private_constant :AR_VERSION, :POLL_SQL, :VISIBILITY_NEUTRAL_OPTIONS, :CACHEABLE_ASSOCIATIONS
 
   def self.enabled?
-    ENV['QSQL_QUOTE_STANDALONE_FINAL_SAVE_EXPERIMENT'] == '1'
+    ENV['QSQL_QUOTE_STANDALONE_FINAL_SAVE_EXPERIMENT'] == '1' || HomeTimelineDatabase.default_quote_creation_enabled?
   end
 
   # Save the stock PostgreSQL result codecs, not a connection. Do this at boot
