@@ -37,6 +37,9 @@ module NativeApiAuth
   TRENDING_LINKS_PATH = '/api/v1/trends/links'
   TRENDING_LINKS_QUERY = /\A(?:limit=[1-9][0-9]?(?:&offset=[1-9][0-9]{0,8})?|offset=[1-9][0-9]{0,8})\z/
   private_constant :TRENDING_LINKS_PATH, :TRENDING_LINKS_QUERY
+  DIRECTORY_PATH = '/api/v1/directory'
+  DIRECTORY_QUERY = /\Aorder=(?:active|new)&local=(?:true|false)(?:&offset=(?:0|[1-9][0-9]{0,8}))?&limit=20\z/
+  private_constant :DIRECTORY_PATH, :DIRECTORY_QUERY
   SEARCH_PATH = '/api/v2/search'
   SEARCH_TERM = /[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}/
   SEARCH_TYPE = /(?:accounts|statuses|hashtags)/
@@ -876,6 +879,26 @@ module NativeApiAuth
     return true unless request.respond_to?(:path_parameters)
 
     request.path_parameters == { controller: 'api/v1/trends/links', action: 'index' } &&
+      request.request_parameters.empty? && request.query_parameters == options
+  end
+
+  def directory_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path == DIRECTORY_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+
+    query = request.get_header('QUERY_STRING').to_s
+    return false unless query.bytesize <= 48 && query.ascii_only? && DIRECTORY_QUERY.match?(query)
+
+    target = "#{path}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
+    return false unless canonical_bodyless_bearer?(request)
+
+    options = query.split('&').to_h { |pair| pair.split('=', 2) }
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/directories', action: 'show' } &&
       request.request_parameters.empty? && request.query_parameters == options
   end
 
