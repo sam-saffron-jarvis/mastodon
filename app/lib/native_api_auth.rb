@@ -22,6 +22,9 @@ module NativeApiAuth
   ACCOUNT_SHOW_PREFIX = '/api/v1/accounts/'
   ACCOUNT_SHOW_PATH = %r{\A/api/v1/accounts/[1-9][0-9]{0,18}\z}
   MAX_ACCOUNT_SHOW_PATH = '/api/v1/accounts/9223372036854775807'
+  ACCOUNT_LOOKUP_PATH = '/api/v1/accounts/lookup'
+  ACCOUNT_LOOKUP_QUERY = /\Aacct=((?:@|%40)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:(?:@|%40)[A-Za-z0-9][A-Za-z0-9.-]*)?)\z/
+  private_constant :ACCOUNT_LOOKUP_PATH, :ACCOUNT_LOOKUP_QUERY
   ACCOUNT_RELATIONSHIPS_PATH = '/api/v1/accounts/relationships'
   ACCOUNT_FOLLOW_PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/follow\z}
   BEARER_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
@@ -750,6 +753,24 @@ module NativeApiAuth
     return true unless request.respond_to?(:request_parameters)
 
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
+  end
+
+  def account_lookup_request?(request)
+    return false unless request.get_header('PATH_INFO') == ACCOUNT_LOOKUP_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless request.get_header('SCRIPT_NAME').to_s.empty?
+    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    query = request.get_header('QUERY_STRING')
+    return false unless query && query.bytesize <= 512 && query.ascii_only? && ACCOUNT_LOOKUP_QUERY.match?(query)
+
+    target = "#{ACCOUNT_LOOKUP_PATH}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/accounts/lookup', action: 'show' } &&
+      request.request_parameters.empty? && request.query_parameters == { 'acct' => query.delete_prefix('acct=').gsub('%40', '@') }
   end
 
   def status_detail_request?(request)
