@@ -36,6 +36,8 @@ module NativeApiAuth
   FOLLOW_REQUESTS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
   STATUS_CREATION_PATH = '/api/v1/statuses'
+  STATUS_DETAIL_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/(source|history)\z}
+  private_constant :STATUS_DETAIL_PATH
   BOOKMARK_CREATION_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/bookmark\z}
   BOOKMARK_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   FAVOURITE_CREATION_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/favourite\z}
@@ -731,17 +733,23 @@ module NativeApiAuth
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
   end
 
-  def status_source_request?(request)
+  def status_detail_request?(request)
     path = request.get_header('PATH_INFO')
-    return false unless path&.start_with?('/api/v1/statuses/') && path.end_with?('/source') && request.get? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless path&.start_with?('/api/v1/statuses/') && path.end_with?('/source', '/history') && request.get? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
     return false unless request.get_header('QUERY_STRING').to_s.empty?
     return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
 
-    id = path[%r{\A/api/v1/statuses/([1-9][0-9]{0,18})/source\z}, 1]
-    return false unless id && (id.size < MAX_RELATIONSHIP_ID.size || id <= MAX_RELATIONSHIP_ID)
+    match = STATUS_DETAIL_PATH.match(path)
+    return false unless match
+
+    id = match[1]
+    return false if id.size == MAX_RELATIONSHIP_ID.size && id > MAX_RELATIONSHIP_ID
     return false unless canonical_empty_get?(request, path, route_keys: [:status_id])
 
-    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/statuses/sources', action: 'show', status_id: id }
+    return true unless request.respond_to?(:path_parameters)
+
+    controller = match[2] == 'source' ? 'api/v1/statuses/sources' : 'api/v1/statuses/histories'
+    request.path_parameters == { controller:, action: 'show', status_id: id }
   end
 
   def poll_show_request?(request)

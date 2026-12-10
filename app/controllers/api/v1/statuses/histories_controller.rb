@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::Statuses::HistoriesController < Api::V1::Statuses::BaseController
+  include Api::StatusDetailAuth
+
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }
 
   def show
