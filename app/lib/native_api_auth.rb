@@ -365,6 +365,25 @@ module NativeApiAuth
     NativeAnnouncements.unscoped?
   end
 
+  def suggestion_dismiss_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path&.start_with?('/api/v1/suggestions/') && request.delete? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless request.get_header('QUERY_STRING').to_s.empty?
+    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    id = path[%r{\A/api/v1/suggestions/([1-9][0-9]{0,18})\z}, 1]
+    return false unless id && (id.size < MAX_RELATIONSHIP_ID.size || id <= MAX_RELATIONSHIP_ID)
+
+    uri = request.get_header('REQUEST_URI')
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/suggestions', action: 'destroy', id: } &&
+      request.request_parameters.empty? && request.query_parameters.empty?
+  end
+
   def announcement_dismiss_request?(request)
     path = request.get_header('PATH_INFO')
     return false unless path&.start_with?('/api/v1/announcements/') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
