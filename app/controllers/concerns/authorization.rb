@@ -15,8 +15,8 @@ module Authorization
     raise Mastodon::NotPermittedError
   end
 
-  def authorize_with(user, record, query)
-    Pundit.authorize(user, record, query)
+  def authorize_with(user, record, query, **options)
+    Pundit.authorize(user, record, query, **options)
   rescue Pundit::NotAuthorizedError
     raise Mastodon::NotPermittedError
   end

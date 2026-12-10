@@ -17,14 +17,16 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
     native_write(:status_reblog) { nil } unless @native_reblog_auth
 
     with_redis_lock("reblog:#{current_account.id}:#{@reblog.id}") do
-      @status = ReblogService.new.call(current_account, @reblog, reblog_params)
+      service = @native_reblog_reads ? ReblogService.new(native_reads: true) : ReblogService.new
+      @status = service.call(current_account, @reblog, reblog_params)
     end
 
     render json: @status, serializer: REST::StatusSerializer
   end
 
   def destroy
-    @status = current_account.statuses.find_by(reblog_of_id: params[:status_id])
+    owned = NativeReblogReads.find_owned(current_account, params[:status_id]) if @native_reblog_auth
+    @status = owned ? owned.first : current_account.statuses.find_by(reblog_of_id: params[:status_id])
 
     if @status
       authorize @status, :unreblog?
@@ -74,8 +76,14 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
   end
 
   def set_reblog
-    @reblog = Status.find(params[:status_id])
-    authorize @reblog, :show?
+    @reblog = NativeReblogReads.load(params[:status_id]) if @native_reblog_auth
+    if @reblog
+      @native_reblog_reads = true
+      authorize @reblog, :show?, policy_class: NativeReblogReads::Policy
+    else
+      @reblog = Status.find(params[:status_id])
+      authorize @reblog, :show?
+    end
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end

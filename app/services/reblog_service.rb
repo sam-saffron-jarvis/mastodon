@@ -4,6 +4,11 @@ class ReblogService < BaseService
   include Authorization
   include Payloadable
 
+  def initialize(native_reads: false)
+    super()
+    @native_reads = native_reads
+  end
+
   # Reblog a status and notify its remote author
   # @param [Account] account Account to reblog from
   # @param [Status] reblogged_status Status to be reblogged
@@ -12,9 +17,14 @@ class ReblogService < BaseService
   # @option [Boolean] :with_rate_limit
   # @return [Status]
   def call(account, reblogged_status, options = {})
+    native = @native_reads && !reblogged_status.reblog?
     reblogged_status = reblogged_status.reblog if reblogged_status.reblog?
 
-    authorize_with account, reblogged_status, :reblog?
+    if native
+      authorize_with account, reblogged_status, :reblog?, policy_class: NativeReblogReads::Policy
+    else
+      authorize_with account, reblogged_status, :reblog?
+    end
 
     reblog = account.statuses.find_by(reblog: reblogged_status)
 
@@ -26,7 +36,13 @@ class ReblogService < BaseService
                    options[:visibility] || account.user&.setting_default_privacy
                  end
 
-    reblog = account.statuses.create!(reblog: reblogged_status, text: '', visibility: visibility, rate_limit: options[:with_rate_limit])
+    if native && options.empty?
+      reblog = account.statuses.create!(reblog: reblogged_status, text: '', visibility: visibility, rate_limit: options[:with_rate_limit]) do |draft|
+        draft.native_guarded_reblog_insert = true
+      end
+    else
+      reblog = account.statuses.create!(reblog: reblogged_status, text: '', visibility: visibility, rate_limit: options[:with_rate_limit])
+    end
 
     Trends.register!(reblog)
     DistributionWorker.perform_async(reblog.id)
