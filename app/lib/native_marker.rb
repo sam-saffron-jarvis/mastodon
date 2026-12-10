@@ -122,7 +122,7 @@ module NativeMarker
       end
 
       [row, insert_now]
-    rescue PG::UniqueViolation
+    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
       locked = Queries::LockedOwned.call(db, user_id:, timeline:)
       raise ActiveRecord::RecordNotFound, 'marker row disappeared after a unique violation' unless locked
 

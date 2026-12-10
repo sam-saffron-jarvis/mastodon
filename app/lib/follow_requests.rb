@@ -315,7 +315,7 @@ module FollowRequests
         direction == :outgoing ? request.account_id = new_id : request.target_account_id = new_id
         enroll(request)
       end
-    rescue PG::UniqueViolation
+    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
       next
     end
   end

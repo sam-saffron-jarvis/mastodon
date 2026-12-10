@@ -123,7 +123,7 @@ module TagFollows
     each_account_id_batch(from.id) do |db, ids|
       ids.each do |id|
         reassign(db, id, into.id)
-      rescue PG::UniqueViolation
+      rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
         next
       end
     end

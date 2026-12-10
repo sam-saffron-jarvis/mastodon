@@ -38,7 +38,7 @@ class BookmarkRepository
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
         insert!(db, account, original) { update_index(original) }
       end
-    rescue PG::UniqueViolation
+    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
       raise if standalone # The standalone path certifies its own rollback.
 
       # Rails retries by the raw relation attributes, not the normalized key.

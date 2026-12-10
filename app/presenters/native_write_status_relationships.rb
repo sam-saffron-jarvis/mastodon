@@ -110,7 +110,9 @@ class NativeWriteStatusRelationships
 
   def read_for_render(db)
     yield
-  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled => e
+  rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    raise unless QsqlReadFallback.eligible_error?(e)
+
     # Rails shares this libpq session and cannot transparently reconnect after
     # qsql has used it. Fall back only from an error confined to the read.
     pg = db.pg

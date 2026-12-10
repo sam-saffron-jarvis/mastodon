@@ -182,7 +182,7 @@ class FavouriteRepository
 
             update_index(Status.find_by(id: row.status_id))
           end
-        rescue PG::UniqueViolation
+        rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
           next
         end
       end

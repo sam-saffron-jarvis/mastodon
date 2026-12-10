@@ -36,7 +36,9 @@ class ProcessHashtagsService < BaseService
 
   def unattached?(db)
     !NativeStatusCreationQueries::HasAttachedTags.call(db, status_id: @status.id)
-  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
+  rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    raise unless QsqlReadFallback.eligible_error?(e)
+
     pg = db.pg
     raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
 

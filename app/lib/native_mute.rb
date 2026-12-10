@@ -277,7 +277,7 @@ module NativeMute
         else
           invalidate(row.account_id, account_id)
         end
-      rescue PG::UniqueViolation
+      rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
         next
       end
     end
