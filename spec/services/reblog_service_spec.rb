@@ -37,23 +37,15 @@ RSpec.describe ReblogService do
   context 'when the reblogged status is discarded in the meantime' do
     let(:status) { Fabricate(:status, account: alice, visibility: :public, text: 'discard-status-text') }
 
-    # Add a callback to discard the status being reblogged after the
-    # validations pass but before the database commit is executed.
-    before do
-      Status.class_eval do
-        before_save :discard_status
-        def discard_status
-          Status
-            .where(id: reblog_of_id)
-            .where(text: 'discard-status-text')
-            .touch_all(:deleted_at)
-        end
+    # Discard the original after validation but before the guarded INSERT.
+    around do |example|
+      discard_original = lambda do |draft|
+        Status.where(id: draft.reblog_of_id, text: 'discard-status-text').touch_all(:deleted_at)
       end
-    end
-
-    # Remove race condition simulating `discard_status` callback.
-    after do
-      Status._save_callbacks.delete(:discard_status)
+      Status.set_callback(:save, :before, discard_original)
+      example.run
+    ensure
+      Status.skip_callback(:save, :before, discard_original)
     end
 
     it 'raises an exception' do
