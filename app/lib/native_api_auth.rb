@@ -959,6 +959,15 @@ module NativeApiAuth
     !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v2/filters', action: 'index' }
   end
 
+  def profile_read_request?(request)
+    path = '/api/v1/profile'
+    return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION')
+    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+    return false unless canonical_empty_get?(request, path)
+
+    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/profiles', action: 'show' }
+  end
+
   def lists_index_request?(request)
     canonical_empty_get?(request, '/api/v1/lists')
   end
