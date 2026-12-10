@@ -3,6 +3,26 @@
 module Status::SafeReblogInsert
   extend ActiveSupport::Concern
 
+  module NativeValues; end
+
+  ID_COLUMNS = %w(account_id conversation_id reblog_of_id).freeze
+  TIME_COLUMNS = %w(created_at updated_at).freeze
+  BIND_COLUMNS = (ID_COLUMNS + TIME_COLUMNS + ['visibility']).freeze
+  FIXED_COLUMNS = {
+    'application_id' => nil, 'deleted_at' => nil, 'edited_at' => nil, 'fetched_replies_at' => nil,
+    'in_reply_to_account_id' => nil, 'in_reply_to_id' => nil, 'language' => nil, 'local' => true,
+    'ordered_media_attachment_ids' => nil, 'poll_id' => nil, 'quote_approval_policy' => 0,
+    'reply' => false, 'sensitive' => false, 'spoiler_text' => '', 'text' => '',
+    'trendable' => nil, 'uri' => nil, 'url' => nil,
+  }.freeze
+  INSERT_COLUMNS = (BIND_COLUMNS + FIXED_COLUMNS.keys).sort.freeze
+  SCHEMA_COLUMNS = (INSERT_COLUMNS + ['id']).sort.freeze
+  private_constant :NativeValues, :ID_COLUMNS, :TIME_COLUMNS, :BIND_COLUMNS, :FIXED_COLUMNS, :INSERT_COLUMNS, :SCHEMA_COLUMNS
+
+  # Set on the new boost, not its target. Rails still owns the save and all
+  # callbacks; only its next eligible INSERT can use the typed statement.
+  attr_writer :native_guarded_reblog_insert
+
   class_methods do
     # This patch overwrites the built-in ActiveRecord `_insert_record` method to
     # ensure that no reblogs of discarded statuses are created, as this cannot be
@@ -20,30 +40,16 @@ module Status::SafeReblogInsert
     def _insert_record(connection, values, returning)
       return super unless values.is_a?(Hash) && values['reblog_of_id']&.value.present?
 
-      primary_key = self.primary_key
-      primary_key_value = nil
+      result = if (binds = native_reblog_insert_binds(connection, values, returning))
+                 insert_native_reblog(connection, binds)
+               else
+                 insert_stock_reblog(connection, values, returning)
+               end
 
-      if prefetch_primary_key? && primary_key
-        values[primary_key] ||= begin
-          primary_key_value = next_sequence_value
-          _default_attributes[primary_key].with_cast_value(primary_key_value)
-        end
-      end
+      # Neither INSERT returns a row if its target is missing or discarded.
+      raise ActiveRecord::InvalidForeignKey, "(reblog_of_id)=(#{values['reblog_of_id'].value}) is not present in table \"statuses\"" if result.nil?
 
-      # The following line departs from stock ActiveRecord
-      # Original code was:
-      # im = Arel::InsertManager.new(arel_table)
-      # Instead, we use a custom builder when a reblog is happening:
-      im = _compile_reblog_insert(values)
-
-      connection.insert(
-        im, "#{self} Create", primary_key || false, primary_key_value,
-        returning: returning
-      ).tap do |result|
-        # Since we are using SELECT instead of VALUES, a non-error `nil` return is possible.
-        # For our purposes, it's equivalent to a foreign key constraint violation
-        raise ActiveRecord::InvalidForeignKey, "(reblog_of_id)=(#{values['reblog_of_id'].value}) is not present in table \"statuses\"" if result.nil?
-      end
+      result
     end
 
     def _compile_reblog_insert(values)
@@ -72,6 +78,83 @@ module Status::SafeReblogInsert
       im.select(arel_table.where(arel_table[:id].eq(reblog_bind)).where(arel_table[:deleted_at].eq(nil)).project(*binds))
 
       im
+    end
+
+    private
+
+    def native_reblog_insert_binds(connection, values, returning)
+      return unless values.is_a?(NativeValues) && returning == ['id']
+      return unless connection.is_a?(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter) && connection.use_insert_returning?
+      return unless connection_pool.active_connection.equal?(connection) && connection.open_transactions == 1
+      return unless Conversation.connection_pool.equal?(connection_pool) && !connection.preventing_writes?
+      return unless ActiveRecord.default_timezone == :utc && connection.default_timezone == :utc
+      return unless ActiveRecord.query_transformers.empty? && ActiveRecord.db_warnings_action.nil?
+      return unless Qsql.source.is_a?(Qsql::Rails::Source) && NativeReblogWriteQueries::InsertGuarded.compiled?
+      return unless native_reblog_insert_schema? && !prefetch_primary_key?
+
+      # Explicit IDs (including backdated Snowflakes), partial inserts and
+      # unexpected callback-provided attributes stay on the stock guard.
+      return unless values.keys.sort == INSERT_COLUMNS && FIXED_COLUMNS.all? { |name, expected| values.fetch(name).value_for_database == expected }
+
+      binds = BIND_COLUMNS.to_h { |name| [name.to_sym, values.fetch(name).value_for_database] }
+      return unless ID_COLUMNS.all? { |name| binds[name.to_sym].is_a?(Integer) } && binds[:visibility].is_a?(Integer)
+      return unless TIME_COLUMNS.all? { |name| binds[name.to_sym].is_a?(Time) }
+
+      # Match Rails' microsecond truncation rather than rounding the SQL bind.
+      TIME_COLUMNS.each { |name| binds[name.to_sym] = binds[name.to_sym].getutc.floor(6) }
+      binds
+    end
+
+    def native_reblog_insert_schema?
+      table_name == 'statuses' && primary_key == 'id' && column_names.sort == SCHEMA_COLUMNS &&
+        columns_hash.fetch('id').default_function == "timestamp_id('statuses'::text)" &&
+        (ID_COLUMNS + ['id']).all? { |name| columns_hash.fetch(name).sql_type == 'bigint' } &&
+        columns_hash.fetch('visibility').sql_type == 'integer' &&
+        TIME_COLUMNS.all? { |name| columns_hash.fetch(name).sql_type == 'timestamp without time zone' }
+    end
+
+    def insert_native_reblog(connection, binds)
+      # Use the existing Rails lease and transaction, never the direct pool.
+      # The Rails source invalidates query caches; mirror the adapter's write
+      # bookkeeping and exception handling without allowing retries.
+      connection.mark_transaction_written
+      id = connection_pool.with_connection(prevent_permanent_checkout: true) do
+        connection.send(:with_raw_connection, allow_retry: false) do
+          Qsql.source.with(connection_owner: self) do |db|
+            NativeReblogWriteQueries::InsertGuarded.call(db.unprepared, **binds).tap { connection.send(:verified!) }
+          end
+        rescue ActiveRecord::ReadOnlyError => e
+          # Preserve Rails' SQLSTATE mapping for server-side read-only errors.
+          raise e.cause, cause: nil if e.cause.is_a?(PG::ReadOnlySqlTransaction)
+
+          raise
+        end
+      end
+      [id] unless id.nil?
+    end
+
+    def insert_stock_reblog(connection, values, returning)
+      key = primary_key
+      key_value = nil
+      if prefetch_primary_key? && key
+        values[key] ||= begin
+          key_value = next_sequence_value
+          _default_attributes[key].with_cast_value(key_value)
+        end
+      end
+
+      connection.insert(_compile_reblog_insert(values), "#{self} Create", key || false, key_value, returning: returning)
+    end
+  end
+
+  private
+
+  def attributes_with_values(attribute_names)
+    super.tap do |values|
+      next unless @native_guarded_reblog_insert == true && instance_of?(Status) && new_record?
+
+      @native_guarded_reblog_insert = false
+      values.extend(NativeValues)
     end
   end
 end
