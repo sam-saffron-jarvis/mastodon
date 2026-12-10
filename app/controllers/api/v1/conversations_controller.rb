@@ -32,7 +32,34 @@ class Api::V1::ConversationsController < Api::BaseController
   private
 
   def set_conversation
+    if @native_conversation_read_auth
+      selected = NativeConversationRead.find(current_account, params[:id].to_i)
+      if selected
+        @conversation = selected.first || raise(ActiveRecord::RecordNotFound)
+        return
+      end
+    end
+
     @conversation = AccountConversation.where(account: current_account).find(params[:id])
+  end
+
+  def doorkeeper_token
+    return @doorkeeper_token if @native_conversation_read_auth
+    return super unless action_name == 'read' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+    return super unless NativeConversationRead.request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_conversation_read_auth = true
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_conversation_read_auth && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
   end
 
   def paginated_conversations
