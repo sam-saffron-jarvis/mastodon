@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::BlocksController < Api::BaseController
+  include Api::AccountSafetyIndexAuth
+
   before_action -> { doorkeeper_authorize! :follow, :read, :'read:blocks' }
   before_action :require_user!
   after_action :insert_pagination_headers

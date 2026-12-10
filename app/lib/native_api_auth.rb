@@ -25,9 +25,9 @@ module NativeApiAuth
   ACCOUNT_LOOKUP_PATH = '/api/v1/accounts/lookup'
   ACCOUNT_LOOKUP_QUERY = /\Aacct=((?:@|%40)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:(?:@|%40)[A-Za-z0-9][A-Za-z0-9.-]*)?)\z/
   private_constant :ACCOUNT_LOOKUP_PATH, :ACCOUNT_LOOKUP_QUERY
-  MUTES_INDEX_PATH = '/api/v1/mutes'
-  MUTES_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|since_id)=[1-9][0-9]{0,18})\z/
-  private_constant :MUTES_INDEX_PATH, :MUTES_INDEX_QUERY
+  ACCOUNT_SAFETY_INDEX_PATHS = { '/api/v1/mutes' => 'api/v1/mutes', '/api/v1/blocks' => 'api/v1/blocks' }.freeze
+  ACCOUNT_SAFETY_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|since_id)=[1-9][0-9]{0,18})\z/
+  private_constant :ACCOUNT_SAFETY_INDEX_PATHS, :ACCOUNT_SAFETY_INDEX_QUERY
   SEARCH_PATH = '/api/v2/search'
   SEARCH_TERM = /[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}/
   SEARCH_TYPE = /(?:accounts|statuses|hashtags)/
@@ -787,14 +787,16 @@ module NativeApiAuth
       request.request_parameters.empty? && request.query_parameters == { 'acct' => query.delete_prefix('acct=').gsub('%40', '@') }
   end
 
-  def mutes_index_request?(request)
-    return false unless request.get_header('PATH_INFO') == MUTES_INDEX_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
+  def account_safety_index_request?(request)
+    path = request.get_header('PATH_INFO')
+    controller = ACCOUNT_SAFETY_INDEX_PATHS[path]
+    return false unless controller && request.get_header('HTTP_AUTHORIZATION') && request.get?
     return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
 
     query = request.get_header('QUERY_STRING').to_s
-    return false unless query.empty? || (query.bytesize <= 38 && query.ascii_only? && MUTES_INDEX_QUERY.match?(query))
+    return false unless query.empty? || (query.bytesize <= 38 && query.ascii_only? && ACCOUNT_SAFETY_INDEX_QUERY.match?(query))
 
-    target = query.empty? ? MUTES_INDEX_PATH : "#{MUTES_INDEX_PATH}?#{query}"
+    target = query.empty? ? path : "#{path}?#{query}"
     original = request.get_header('ORIGINAL_FULLPATH')
     return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
     return false unless canonical_bodyless_bearer?(request)
@@ -803,7 +805,7 @@ module NativeApiAuth
     return false if options.values.any? { |value| value.to_i >= 2**63 }
     return true unless request.respond_to?(:path_parameters)
 
-    request.path_parameters == { controller: 'api/v1/mutes', action: 'index' } &&
+    request.path_parameters == { controller:, action: 'index' } &&
       request.request_parameters.empty? && request.query_parameters == options
   end
 
