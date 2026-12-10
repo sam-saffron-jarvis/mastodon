@@ -19,13 +19,8 @@ module NativeUnfavouriteReads
 
     original = request.get_header('ORIGINAL_FULLPATH')
     return if original && original != path
-    return unless %w(SCRIPT_NAME QUERY_STRING HTTP_COOKIE HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
-    return if %w(rack.methodoverride.original_method HTTP_X_HTTP_METHOD_OVERRIDE X-HTTP_AUTHORIZATION X_HTTP_AUTHORIZATION REDIRECT_X_HTTP_AUTHORIZATION).any? { |header| request.get_header(header) }
-    return if request.get_header('HTTP_X_QSQL_NATIVE') == '1' || request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
-
-    authorization = request.get_header('HTTP_AUTHORIZATION')
-    return unless authorization.is_a?(String) && authorization.start_with?('Bearer ') && NativeApiAuth.supported_token?(authorization.delete_prefix('Bearer '))
-    return unless bodyless?(request)
+    return unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
+    return unless NativeApiAuth.canonical_bodyless_bearer?(request)
 
     if request.respond_to?(:path_parameters)
       return unless request.path_parameters.values_at(:status_id, :action) == [id, 'destroy']
@@ -34,16 +29,6 @@ module NativeUnfavouriteReads
 
     id.to_i
   end
-
-  def bodyless?(request)
-    return false unless [nil, '', '0'].include?(request.get_header('CONTENT_LENGTH')) && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
-    return false unless request.get_header('RAW_POST_DATA').to_s.empty?
-
-    # Do not read or rewind an unknown body; Puma can strip Transfer-Encoding.
-    input = request.get_header('rack.input')
-    input.nil? || (input.instance_of?(StringIO) && input.size.zero?) || (defined?(Puma::NullIO) && input.instance_of?(Puma::NullIO))
-  end
-  private_class_method :bodyless?
 
   def find_entry(account_id, status_id)
     # A successful miss is not a reason to ask the repository again.

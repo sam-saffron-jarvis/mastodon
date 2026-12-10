@@ -52,7 +52,11 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
 
   def doorkeeper_token
     return @doorkeeper_token if defined?(@native_favourite_auth)
-    return super unless action_name == 'create' && NativeApiAuth.favourite_creation_request?(request)
+    if action_name == 'destroy'
+      return super unless NativeApiAuth.request_snapshot_present?(request) && NativeUnfavouriteReads.request_id(request)
+    else
+      return super unless action_name == 'create' && NativeApiAuth.favourite_creation_request?(request)
+    end
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
     return super unless snapshot
