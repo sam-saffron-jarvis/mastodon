@@ -182,8 +182,9 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def noindex
-    instance_options[:quote_render]&.load(object, :user)
-    source = instance_options[:home_render_reads]
+    render = instance_options[:quote_render]
+    render&.load(object, :user)
+    source = instance_options[:home_render_reads] || render&.settings_read_source(object)
     if source || instance_options[:everyone_role_loader] || instance_options[:native_status_writer]
       object.user&.settings&.[]('noindex') { Setting['noindex', source: source || HomeTimelineDatabase] }
     else
@@ -208,7 +209,7 @@ class REST::AccountSerializer < ActiveModel::Serializer
   def email_subscriptions_available?
     return false unless Rails.application.config.x.email_subscriptions
 
-    source = instance_options[:home_status_page] ? HomeTimelineDatabase : instance_options[:settings_read_source]
+    source = instance_options[:home_status_page] ? HomeTimelineDatabase : instance_options[:settings_read_source] || instance_options[:quote_render]&.settings_read_source(object)
     source ? Setting['email_subscriptions', source:] : Setting.email_subscriptions
   end
 

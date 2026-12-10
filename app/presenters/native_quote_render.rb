@@ -109,6 +109,10 @@ class NativeQuoteRender
     return unless id.is_a?(Integer)
 
     result = direct_association_result(association, query, key, id)
+    if result && result.rows.empty? && name == :status_stat && stock_empty_stat_build?(association)
+      association.target = StatusStat.new(status_id: id) { |record| association.set_inverse_instance(record) }
+      return
+    end
     result ||= association_result(association, query, key, id)
     return unless result
 
@@ -120,6 +124,10 @@ class NativeQuoteRender
       end
     end
     association.target = association.reflection.collection? ? records : records.first
+  end
+
+  def settings_read_source(account)
+    HomeTimelineDatabase if covers?(account) && HomeTimelineDatabase.quote_setting_reader_available?
   end
 
   def everyone_role(account, user)
@@ -279,6 +287,18 @@ class NativeQuoteRender
 
       result
     end
+  end
+
+  def stock_empty_stat_build?(association)
+    # Status#status_stat builds an unsaved default on a real miss. Set the
+    # same foreign key and inverse before after_initialize without compiling
+    # the has-one scope solely to build that unscoped record.
+    reflection = association.reflection
+    association.instance_of?(ActiveRecord::Associations::HasOneAssociation) &&
+      reflection.options == { inverse_of: :status, dependent: nil } &&
+      StatusStat._reflect_on_association(:status)&.options == { inverse_of: :status_stat } &&
+      association.owner.method(:status_stat).owner == Status &&
+      association.owner.method(:build_status_stat).owner == Status.send(:generated_association_methods)
   end
 
   def stock_active_mentions_scope?(association)

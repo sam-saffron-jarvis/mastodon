@@ -52,6 +52,20 @@ RSpec.describe NativeQuoteRender, :clean_committed_records, use_transactional_te
     end
   end
 
+  it 'builds the stock unsaved stat with its inverse on an exact direct miss', :aggregate_failures do
+    described_class.prepare_direct_reads
+    pool.release_connection
+    pool.clear_query_cache
+    expect(pool).not_to receive(:checkout)
+
+    render.load(status, :status_stat)
+    stat = status.status_stat
+
+    expect(stat).to be_new_record
+    expect(stat.status).to equal(status)
+    expect(stat).to have_attributes(status_id: status.id, replies_count: 0, reblogs_count: 0, favourites_count: 0, quotes_count: 0)
+  end
+
   it 'shares the stock pin SELECT cache without hiding a subsequent uncached read', :aggregate_failures do
     StatusPin.cache do
       expect(render.pinned(status, viewer) { raise 'stock pin' }).to be(false)
