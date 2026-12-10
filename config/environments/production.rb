@@ -11,9 +11,14 @@ Rails.application.configure do
   # Eager load code on boot for better performance and memory savings (ignored by Rake tasks).
   config.eager_load = true
 
-  # A typed suggestions cache fill no longer warms these models indirectly.
-  # Keep a later stock cursor/search request from paying for schema discovery.
-  config.qsql.preload_model_metadata = %w(AccountDomainBlock AccountSummary Block FollowRecommendation FollowRecommendationSuppression StatusPin)
+  # Keep fallback cursor and serializer reads from discovering schemas on demand.
+  # Status is warmed by FavouriteQueries::ViewerlessStatus.
+  config.qsql.preload_model_metadata = %w(
+    Account AccountDomainBlock AccountStat AccountSummary Block Collection Conversation CustomEmoji
+    Doorkeeper::AccessToken Doorkeeper::Application FollowRecommendation FollowRecommendationSuppression
+    MediaAttachment Mention Notification Poll PreviewCard PreviewCardsStatus Quote Report
+    StatusPin StatusStat Tag TaggedObject User UserRole WebauthnCredential
+  ).freeze
 
   # Full error reports are disabled.
   config.consider_all_requests_local = false
