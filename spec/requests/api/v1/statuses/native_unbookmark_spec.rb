@@ -38,12 +38,35 @@ RSpec.describe 'Native unbookmark', :clean_committed_records, use_transactional_
   it 'keeps the self-unbookmark cleanup callback on the stock writer', :aggregate_failures do
     own_status = Fabricate(:status, account: user.account)
     bookmark = Fabricate(:bookmark, account: user.account, status: own_status)
+    policy = Fabricate(:account_statuses_cleanup_policy, account: user.account)
+    policy.record_last_inspected(own_status.id + 1)
     expect(HomeTimelineDatabase).not_to receive(:with_unbookmark_writer)
 
     unbookmark(own_status)
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(bookmarked: false)
+    expect(BookmarkRepository.find_entry(bookmark.id)).to be_nil
+    expect(policy.reload.last_inspected).to eq(own_status.id)
+  end
+
+  it 'does not retry an unbookmark after losing the commit acknowledgement', :aggregate_failures do
+    bookmark = Fabricate(:bookmark, account: user.account, status: status)
+    expect(BookmarkQueries::Delete).to receive(:call).with(anything, id: bookmark.id).once.and_call_original
+    allow(HomeTimelineDatabase).to receive(:with_unbookmark_writer).and_wrap_original do |writer, &write|
+      writer.call do |db|
+        allow(db.pg).to receive(:exec).and_wrap_original do |exec, sql, *args, &result|
+          exec.call(sql, *args, &result).tap do
+            raise PG::ConnectionBad, 'lost commit acknowledgement' if sql == 'COMMIT'
+          end
+        end
+        write.call(db)
+      end
+    end
+
+    expect { unbookmark }.to raise_error(ActiveRecord::ConnectionFailed) do |error|
+      expect(error.cause).to be_a(PG::ConnectionBad)
+    end
     expect(BookmarkRepository.find_entry(bookmark.id)).to be_nil
   end
 
