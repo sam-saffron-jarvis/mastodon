@@ -20,7 +20,8 @@ RSpec.describe Status::SafeReblogInsert, :clean_committed_records, use_transacti
 
   it 'uses the Rails save lease and keeps discard callbacks, timestamps, dirty tracking and the update webhook', :aggregate_failures do
     discarded_states = []
-    callback = ->(status) { discarded_states << status.discarded? if status.equal?(boost) }
+    observed_boost = boost
+    callback = ->(status) { discarded_states << status.discarded? if status.equal?(observed_boost) }
     Status.set_callback(:discard, :before, callback)
     Status.set_callback(:discard, :after, callback)
     allow(statement).to receive(:call).and_wrap_original do |execute, db, **binds|
@@ -52,7 +53,7 @@ RSpec.describe Status::SafeReblogInsert, :clean_committed_records, use_transacti
     Status.with_connection(prevent_permanent_checkout: true) do
       Qsql.source.with(connection_owner: Status) { |db| unchanged.compile!(db) }
     end
-    expect(unchanged).to receive(:call).with(anything, id: boost.id, deleted_at: boost.updated_at.getutc).once.and_call_original
+    expect(unchanged).to receive(:call).with(anything, id: boost.id, deleted_at: boost.updated_at.getutc.floor(6)).once.and_call_original
 
     travel_to(boost.updated_at, with_usec: true) { expect(discard_natively).to be(true) }
 
@@ -80,7 +81,8 @@ RSpec.describe Status::SafeReblogInsert, :clean_committed_records, use_transacti
   end
 
   it 'saves additional changes made by discard callbacks through the stock update' do
-    callback = ->(status) { status.text = 'also changed' if status.equal?(boost) }
+    observed_boost = boost
+    callback = ->(status) { status.text = 'also changed' if status.equal?(observed_boost) }
     Status.set_callback(:discard, :before, callback)
 
     expect(discard_natively).to be(true)
