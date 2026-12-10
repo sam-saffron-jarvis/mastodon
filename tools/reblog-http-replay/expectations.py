@@ -74,15 +74,20 @@ def urls(boost_id):
 
 
 def expect_dispatch(index, opt_in, witness):
+    auth = 'NativeApiAuthQueries::'
+    reads = 'NativeReblogReadQueries::'
     expected = []
-    if opt_in and index <= 2:
-        expected += [[f'NativeApiAuthQueries::{name}'] for name in ('Discriminator', 'Lookup')]
-        expected += [[f'NativeReblogReadQueries::{name}'] for name in ('Target', 'Author', 'Blocked', 'Blocked', 'Blocked')]
-        if index == 1:
-            expected += [['NativeReblogWriteQueries::InsertGuarded', False, 1, None]]
+    if opt_in:
+        expected += [[auth + 'RequestToken'], [auth + 'StatusCreateOwner']]
+        if index <= 2:
+            expected += [[reads + name] for name in ('Target', 'Author', 'Blocked', 'Blocked', 'Blocked')]
+            if index == 1:
+                expected += [['NativeReblogWriteQueries::InsertGuarded', False, 1, None]]
+        else:
+            expected += [[reads + 'OwnedBoost']]
     elif index == 1:
         expected += [['rails-status-insert']]
-    require(witness == expected, 'missing, extra, or misordered guarded dispatch')
+    require(witness == expected, f'missing, extra, or misordered guarded dispatch: {witness!r}')
 
 
 def committed_rows(raw, index, state, window):
