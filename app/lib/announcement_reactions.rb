@@ -12,8 +12,8 @@ module AnnouncementReactions
 
   # `Announcement#reactions`: the count read with the custom emoji records the
   # retired `Preloader` loaded in a second statement.
-  def counts(announcement_id:, account_id: nil)
-    rows = Queries.db do |db|
+  def counts(announcement_id:, account_id: nil, source: nil)
+    rows = Queries.db(source: source || Qsql.source) do |db|
       if account_id
         Queries::GroupedCountsForAccount.call(db, announcement_id:, account_id:)
       else

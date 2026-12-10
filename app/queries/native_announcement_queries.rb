@@ -3,6 +3,15 @@
 module NativeAnnouncementQueries
   extend Qsql::Queries
 
+  # The stock projection and chronology, including the absence of a tiebreaker.
+  DirectPublished = many(<<~SQL)
+    SELECT "announcements".* FROM "announcements"
+    WHERE "announcements"."published" = :published
+    ORDER BY COALESCE(announcements.starts_at, announcements.scheduled_at, announcements.published_at, announcements.created_at) ASC
+  SQL
+
+  PublishedRecords = Qsql::Rails.hydrate(DirectPublished, 'Announcement')
+
   Published = many(<<~SQL)
     SELECT to_jsonb(a) || jsonb_build_object('status_ids', a.status_ids::text) AS attributes,
            cardinality(a.status_ids) > 0 AS has_statuses,

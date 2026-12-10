@@ -87,10 +87,10 @@ class Announcement < ApplicationRecord
     !Rails.configuration.x.mastodon.disable_announcement_reactions
   end
 
-  def reactions(account = nil)
+  def reactions(account = nil, source: nil)
     return [] unless reactions_allowed
 
-    AnnouncementReactions.counts(announcement_id: id, account_id: account&.id)
+    AnnouncementReactions.counts(announcement_id: id, account_id: account&.id, source:)
   end
 
   def scope_for_notification

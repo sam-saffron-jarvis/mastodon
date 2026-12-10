@@ -80,9 +80,9 @@ module AnnouncementReactionQueries
   # Same unsorted scan as the dependent association; only the IDs are needed.
   IdsForAnnouncement = column 'SELECT id FROM announcement_reactions WHERE announcement_id = :announcement_id'
 
-  def self.db(&block)
+  def self.db(source: Qsql.source, &block)
     translate_errors do
-      Qsql.source.with(connection_owner: ApplicationRecord, &block)
+      source.with(connection_owner: ApplicationRecord, &block)
     end
   end
 

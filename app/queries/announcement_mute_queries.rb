@@ -46,9 +46,9 @@ module AnnouncementMuteQueries
     DELETE FROM announcement_mutes WHERE announcement_id = :announcement_id
   SQL
 
-  def self.db(&block)
+  def self.db(source: Qsql.source, &block)
     translate_errors do
-      Qsql.source.with(connection_owner: ApplicationRecord, &block)
+      source.with(connection_owner: ApplicationRecord, &block)
     end
   end
 
