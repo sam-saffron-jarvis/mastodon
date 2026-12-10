@@ -29,6 +29,24 @@ class Api::V2::Filters::StatusesController < Api::BaseController
 
   private
 
+  def doorkeeper_token
+    return @doorkeeper_token if @native_filter_status_auth
+    return super if action_name != 'create' || defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request) || !NativeFilterStatus.request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_filter_status_auth = true
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_filter_status_auth && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
+
   def set_status_filters
     @status_filters = filter_repository.status_rules(params[:filter_id])
   end

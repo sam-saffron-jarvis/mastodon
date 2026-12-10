@@ -164,7 +164,7 @@ class MastodonRequestThrottle
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
           return @authenticated_token = snapshot
         end
-      elsif !defined?(@path_was_normalized) && (native_status_write_request? || NativeConversationRead.request?(self) || NativeNotificationDismiss.request_id(self) || NativeNotificationRequest.write_request_id(self) || NativeNotificationRequest.show_request_id(self) || NativeGroupNotificationDismiss.request_key(self) || NativeListAccounts.add_request_id(self) || NativeListAccounts.remove_request_id(self) || NativePollVote.request?(self) || NativeApiAuth.notification_clear_request?(self))
+      elsif !defined?(@path_was_normalized) && (native_status_write_request? || NativeConversationRead.request?(self) || NativeNotificationDismiss.request_id(self) || NativeNotificationRequest.write_request_id(self) || NativeNotificationRequest.show_request_id(self) || NativeGroupNotificationDismiss.request_key(self) || NativeListAccounts.add_request_id(self) || NativeListAccounts.remove_request_id(self) || NativePollVote.request?(self) || NativeFilterStatus.request?(self) || NativeApiAuth.notification_clear_request?(self))
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
           return @authenticated_token = snapshot
