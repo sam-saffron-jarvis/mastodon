@@ -1,19 +1,22 @@
 # frozen_string_literal: true
 
 module NativeNotificationRequest
-  ACCEPT_PATH = %r{\A/api/v1/notifications/requests/([1-9][0-9]{0,18})/accept\z}
-  private_constant :ACCEPT_PATH
+  WRITE_PATH = %r{\A/api/v1/notifications/requests/([1-9][0-9]{0,18})/(accept|dismiss)\z}
+  private_constant :WRITE_PATH
 
   module_function
 
-  def accept_request_id(request)
+  def write_request_id(request)
     path = request.get_header('PATH_INFO')
     return unless path&.start_with?('/api/v1/notifications/requests/') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
     return unless request.get_header('QUERY_STRING').to_s.empty?
     return unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
 
-    id = path[ACCEPT_PATH, 1]
-    return unless id && id.to_i < 2**63
+    match = WRITE_PATH.match(path)
+    return unless match
+
+    id = match[1]
+    return unless id.to_i < 2**63
 
     original = request.get_header('ORIGINAL_FULLPATH')
     uri = request.get_header('REQUEST_URI')
@@ -21,7 +24,7 @@ module NativeNotificationRequest
     return unless NativeApiAuth.canonical_bodyless_bearer?(request)
 
     if request.respond_to?(:path_parameters)
-      return unless request.path_parameters == { controller: 'api/v1/notifications/requests', action: 'accept', id: } &&
+      return unless request.path_parameters == { controller: 'api/v1/notifications/requests', action: match[2], id: } &&
                     request.request_parameters.empty? && request.query_parameters.empty?
     end
 
