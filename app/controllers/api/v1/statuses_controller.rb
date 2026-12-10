@@ -408,10 +408,10 @@ class Api::V1::StatusesController < Api::BaseController
     return false unless request.script_name.empty? && request.query_string.empty? && request.media_type == 'application/json'
     return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
     authorization = request.get_header('HTTP_AUTHORIZATION')
-    return false unless authorization.start_with?('Bearer ') && NativeApiAuth.supported_token?(authorization.delete_prefix('Bearer '))
+    return false unless authorization.is_a?(String) && authorization.start_with?('Bearer ') && NativeApiAuth.supported_token?(authorization.delete_prefix('Bearer '))
     return false unless HomeTimelineDatabase.default_quote_creation_available? && current_account.local?
 
-    !Status.current_scope && !Status.global_current_scope && Status.scope_for_association.values == Status.unscoped.recent.kept.values
+    ActiveRecord.query_transformers.empty? && !Status.current_scope && !Status.global_current_scope && Status.scope_for_association.values == Status.unscoped.recent.kept.values
   end
 
   def native_quote_target_read?(id)

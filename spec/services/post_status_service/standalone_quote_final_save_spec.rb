@@ -150,6 +150,19 @@ RSpec.describe PostStatusService::StandaloneQuoteFinalSave, :clean_committed_rec
     expect(stored.mentions.sole).to have_attributes(account_id: target.account_id, silent: true)
   end
 
+  it 'retries only the final save on Rails when the poll projection changes', :aggregate_failures do
+    @mismatched_poll_projection = true
+    expect(NativeStatusCreationQueries::InsertPendingQuote).to receive(:call).once.and_call_original
+
+    status = create_quote
+
+    expect(pg_sql).to eq([['BEGIN'], [poll_sql, [status.id, 1]], ['ROLLBACK']])
+    expect(rails_sql.pluck(:sql)).to eq(['BEGIN', poll_sql, 'COMMIT'])
+    expect(Quote.where(status_id: status.id).count).to eq(1)
+    expect(status.quote).to be_accepted
+    expect_final_webhook(status, PG::PQTRANS_IDLE)
+  end
+
   it 'does not retry the save or enqueue an update when the final COMMIT acknowledgement is lost', :aggregate_failures do
     @lose_commit = true
     status_id = nil
@@ -245,7 +258,9 @@ RSpec.describe PostStatusService::StandaloneQuoteFinalSave, :clean_committed_rec
     end
     allow(pg).to receive(:exec_params).and_wrap_original do |exec, sql, binds, *args|
       pg_sql << [sql, binds] if @final_save
-      exec.call(sql, binds, *args)
+      exec.call(sql, binds, *args).tap do |result|
+        allow(result).to receive(:fields).and_return(['different_projection']) if @final_save && @mismatched_poll_projection && sql == poll_sql
+      end
     end
   end
 

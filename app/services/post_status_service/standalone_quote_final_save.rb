@@ -43,12 +43,27 @@ class PostStatusService::StandaloneQuoteFinalSave
   def try_save
     return false unless supported?
 
-    Qsql.direct_source.with(connection_owner: Status) do |db|
+    entered = false
+    saved = Qsql.direct_source.with(connection_owner: Status) do |db|
+      entered = true
       next false unless idle?(db) && !@pool.active_connection? && db.pg.parameter_status('DateStyle')&.start_with?('ISO,')
       next false if db.pooler&.pool_mode == 'statement'
 
-      save(db)
+      @db = db
+      persist_with_hooks
     end
+    return false unless saved
+
+    # A clean save still runs the stock update webhook, after releasing the
+    # direct lease just as other standalone update phases do.
+    if saved == :committed
+      @status.committed!(should_run_callbacks: @status.trigger_transactional_callbacks?)
+    end
+    true
+  rescue Qsql::Pool::CheckoutTimeout
+    raise if entered
+
+    false
   end
 
   def find_poll(association)
@@ -156,16 +171,6 @@ class PostStatusService::StandaloneQuoteFinalSave
     [sql, binds] if sql == POLL_SQL && binds.map(&:value_for_database) == [@status.id, 1]
   end
 
-  def save(db)
-    @db = db
-    return true unless persist_with_hooks
-
-    # With the scoped hooks removed, run the real commit callbacks. Rails
-    # fires update-commit callbacks even when it did not issue an UPDATE.
-    @status.committed!(should_run_callbacks: @status.trigger_transactional_callbacks?)
-    true
-  end
-
   def persist_with_hooks
     @status.extend(StatusSave)
     @poll.extend(PollRead)
@@ -182,13 +187,16 @@ class PostStatusService::StandaloneQuoteFinalSave
       committed = @db.pg.exec('COMMIT') { |result| result.cmd_status == 'COMMIT' }
       raise Qsql::TransactionRolledBack, 'PostgreSQL rolled back the final quote save' unless committed
     end
-    true
+    :committed
   rescue Exception => error
     pg_error = error.is_a?(PG::Error) ? error : error.cause
     known_rollback = error.is_a?(Qsql::TransactionRolledBack) || (pg_error.is_a?(PG::Error) && pg_error.result && idle?(@db))
     if !@committing || known_rollback
       rollback
-      return false if error.is_a?(ActiveRecord::Rollback)
+      return :rolled_back if error.is_a?(ActiveRecord::Rollback)
+      # The poll read precedes any save or commit effects. If a deployed
+      # schema no longer matches the boot codecs, resume the final save only.
+      return false if !@committing && error.is_a?(Qsql::SchemaMismatch)
     else
       # Lost COMMIT: no callback, retry, or fabricated rollback. Do not
       # return a frontend with an unknown transaction state to the pool.
