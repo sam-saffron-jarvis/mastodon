@@ -17,4 +17,12 @@ module NativeReblogWriteQueries
     FROM statuses WHERE id = :reblog_of_id AND deleted_at IS NULL
     RETURNING id
   SQL
+
+  # As with the stock save, match only the original primary key. Do not add
+  # a kept predicate: a concurrent discard still counts as an updated row.
+  DiscardBoost = exec <<~SQL.squish
+    UPDATE statuses
+    SET deleted_at = :deleted_at::timestamp, updated_at = :updated_at::timestamp
+    WHERE id = :id::bigint
+  SQL
 end

@@ -4,6 +4,7 @@ module Status::SafeReblogInsert
   extend ActiveSupport::Concern
 
   module NativeValues; end
+  module NativeDiscardValues; end
 
   ID_COLUMNS = %w(account_id conversation_id reblog_of_id).freeze
   TIME_COLUMNS = %w(created_at updated_at).freeze
@@ -17,11 +18,33 @@ module Status::SafeReblogInsert
   }.freeze
   INSERT_COLUMNS = (BIND_COLUMNS + FIXED_COLUMNS.keys).sort.freeze
   SCHEMA_COLUMNS = (INSERT_COLUMNS + ['id']).sort.freeze
-  private_constant :NativeValues, :ID_COLUMNS, :TIME_COLUMNS, :BIND_COLUMNS, :FIXED_COLUMNS, :INSERT_COLUMNS, :SCHEMA_COLUMNS
+  DISCARD_COLUMNS = %w(deleted_at updated_at).freeze
+  private_constant :NativeValues, :NativeDiscardValues, :ID_COLUMNS, :TIME_COLUMNS, :BIND_COLUMNS,
+                   :FIXED_COLUMNS, :INSERT_COLUMNS, :SCHEMA_COLUMNS, :DISCARD_COLUMNS
 
   # Set on the new boost, not its target. Rails still owns the save and all
   # callbacks; only its next eligible INSERT can use the typed statement.
   attr_writer :native_guarded_reblog_insert
+
+  # Set on the persisted boost before calling discard. Discard::Model still
+  # runs the callbacks and save (including its timestamps and dirty tracking).
+  attr_writer :native_reblog_discard
+
+  def discard
+    return super unless @native_reblog_discard == true
+
+    @native_reblog_discard = false
+    return super unless instance_of?(Status) && persisted? && !has_changes_to_save?
+    return super unless has_attribute?(:reblog_of_id) && reblog? && has_attribute?(:local) && local?
+    return super unless self.class.discard_column.to_s == 'deleted_at'
+
+    @native_reblog_discard_pending = true
+    begin
+      super
+    ensure
+      @native_reblog_discard_pending = false
+    end
+  end
 
   class_methods do
     # This patch overwrites the built-in ActiveRecord `_insert_record` method to
@@ -80,6 +103,31 @@ module Status::SafeReblogInsert
       im
     end
 
+    def _update_record(values, constraints)
+      return super unless values.is_a?(NativeDiscardValues)
+      return super unless table_name == 'statuses' && primary_key == 'id' && !locking_enabled?
+      return super if current_scope || global_current_scope || default_scopes?(all_queries: true)
+      return super unless constraints.keys == ['id'] && constraints['id'].is_a?(Integer)
+      return super unless values.keys.sort == DISCARD_COLUMNS && columns_hash['id']&.sql_type == 'bigint'
+      return super unless DISCARD_COLUMNS.all? { |name| columns_hash[name]&.sql_type == 'timestamp without time zone' }
+      return super unless ActiveRecord.default_timezone == :utc && ActiveRecord.query_transformers.empty? && ActiveRecord.db_warnings_action.nil?
+
+      connection = connection_pool.active_connection
+      return super unless connection.is_a?(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter) && connection.open_transactions == 1
+      return super unless connection.default_timezone == :utc && !connection.preventing_writes?
+
+      statement = NativeReblogWriteQueries::DiscardBoost
+      return super unless Qsql.source.is_a?(Qsql::Rails::Source) && statement.compiled?
+
+      binds = DISCARD_COLUMNS.to_h { |name| [name.to_sym, values.fetch(name).value_for_database] }
+      return super unless binds.values.all? { |time| time.is_a?(Time) }
+
+      # Return the affected-row count, including zero. Rails uses it to decide
+      # whether to fire after_update_commit, not whether discard returns true.
+      binds.transform_values! { |time| time.getutc.floor(6) }
+      execute_native_reblog_write(connection, statement, binds.merge(id: constraints['id']))
+    end
+
     private
 
     def native_reblog_insert_binds(connection, values, returning)
@@ -114,14 +162,19 @@ module Status::SafeReblogInsert
     end
 
     def insert_native_reblog(connection, binds)
+      id = execute_native_reblog_write(connection, NativeReblogWriteQueries::InsertGuarded, binds)
+      [id] unless id.nil?
+    end
+
+    def execute_native_reblog_write(connection, statement, binds)
       # Use the existing Rails lease and transaction, never the direct pool.
       # The Rails source invalidates query caches; mirror the adapter's write
       # bookkeeping and exception handling without allowing retries.
       connection.mark_transaction_written
-      id = connection_pool.with_connection(prevent_permanent_checkout: true) do
+      connection_pool.with_connection(prevent_permanent_checkout: true) do
         connection.send(:with_raw_connection, allow_retry: false) do
           Qsql.source.with(connection_owner: self) do |db|
-            NativeReblogWriteQueries::InsertGuarded.call(db.unprepared, **binds).tap { connection.send(:verified!) }
+            statement.call(db.unprepared, **binds).tap { connection.send(:verified!) }
           end
         rescue ActiveRecord::ReadOnlyError => e
           # Preserve Rails' SQLSTATE mapping for server-side read-only errors.
@@ -130,7 +183,6 @@ module Status::SafeReblogInsert
           raise
         end
       end
-      [id] unless id.nil?
     end
 
     def insert_stock_reblog(connection, values, returning)
@@ -151,10 +203,13 @@ module Status::SafeReblogInsert
 
   def attributes_with_values(attribute_names)
     super.tap do |values|
-      next unless @native_guarded_reblog_insert == true && instance_of?(Status) && new_record?
-
-      @native_guarded_reblog_insert = false
-      values.extend(NativeValues)
+      if @native_guarded_reblog_insert == true && instance_of?(Status) && new_record?
+        @native_guarded_reblog_insert = false
+        values.extend(NativeValues)
+      elsif @native_reblog_discard_pending && values.key?('deleted_at')
+        @native_reblog_discard_pending = false
+        values.extend(NativeDiscardValues)
+      end
     end
   end
 end
