@@ -123,7 +123,7 @@ class Api::V1::AccountsController < Api::BaseController
   def doorkeeper_token
     return @doorkeeper_token if @default_follow_snapshot || @native_account_mute_auth
     return super if defined?(@doorkeeper_token)
-    return mute_request_token { super } if action_name == 'mute'
+    return mute_request_token { super } if action_name.in?(%w(mute unmute))
     return super unless action_name == 'follow' && NativeApiAuth.default_follow_request?(request)
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
