@@ -707,6 +707,10 @@ module NativeApiAuth
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - (%i(controller action) + route_keys)).empty?
   end
 
+  def canonical_read_bearer?(request)
+    canonical_bodyless_bearer?(request)
+  end
+
   def canonical_bodyless_bearer?(request)
     return false unless request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request)
     return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
