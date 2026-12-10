@@ -22,6 +22,7 @@ class Api::V1::CustomEmojisController < Api::BaseController
   private
 
   def prepare_cookie_emoji_reads
+    return unless ENV.fetch('QSQL_COOKIE_EMOJI_DIRECT', '1') == '1'
     return if self_destruct? || limited_federation_mode? || !NativeCookieEmojiSession.request?(request)
 
     header = request.get_header('HTTP_COOKIE')

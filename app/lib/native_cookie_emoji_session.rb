@@ -25,6 +25,7 @@ module NativeCookieEmojiSession
   def request?(request)
     return false unless request.get? && request.path_info == PATH && request.script_name.empty?
     return false unless request.authorization.nil? && request.get_header('QUERY_STRING').to_s.empty?
+    return false unless %w(HTTP_CONTENT_ENCODING CONTENT_ENCODING X-HTTP_AUTHORIZATION X_HTTP_AUTHORIZATION REDIRECT_X_HTTP_AUTHORIZATION).all? { |header| !request.has_header?(header) }
     return false if request.has_header?('rack.methodoverride.original_method') || request.has_header?('HTTP_X_HTTP_METHOD_OVERRIDE')
     return false if request.get_header('HTTP_X_QSQL_NATIVE') == '1' || request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
     return false unless [nil, PATH].include?(request.get_header('ORIGINAL_FULLPATH')) && [nil, PATH].include?(request.get_header('REQUEST_URI'))
@@ -75,6 +76,7 @@ module NativeCookieEmojiSession
   end
 
   def read(model, query, **binds)
+    return unless ActiveRecord.query_transformers.empty?
     return if model.current_scope || model.global_current_scope || model.default_scopes?
 
     HomeTimelineDatabase.read_status_creation(model) { |db| [query.call(db, **binds)] }
