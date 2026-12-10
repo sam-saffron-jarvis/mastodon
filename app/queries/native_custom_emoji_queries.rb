@@ -10,6 +10,20 @@ module NativeCustomEmojiQueries
     SELECT e.* FROM custom_emojis e WHERE {listed}
   SQL
 
+  OwnedActivation = one <<~SQL
+    SELECT to_jsonb(s) AS attributes
+    FROM session_activations s
+    WHERE s.user_id = :user_id AND s.session_id = :session_id
+    LIMIT 1
+  SQL
+
+  TrackingActivation = one <<~SQL
+    SELECT to_jsonb(s) AS attributes
+    FROM session_activations s
+    WHERE s.session_id = :session_id
+    LIMIT 1
+  SQL
+
   Categories = many(<<~SQL.squish)
     SELECT c.*
     FROM custom_emoji_categories c

@@ -17,7 +17,12 @@ end
 Warden::Manager.after_fetch do |user, warden|
   session_id = warden.cookies.signed['_session_id'] || warden.raw_session['auth_id']
 
-  if session_id && (session = user.session_activations.find_by(session_id: session_id))
+  if session_id
+    typed = NativeCookieEmojiSession.owned(warden.env, user, session_id) if warden.env.key?(NativeCookieEmojiSession::KEY)
+    session = typed ? typed.first : user.session_activations.find_by(session_id: session_id)
+  end
+
+  if session
     session.update(ip: warden.request.remote_ip) if session.ip != warden.request.remote_ip
 
     warden.cookies.signed['_session_id'] = {
@@ -404,3 +409,12 @@ Devise.setup do |config|
     config.ldap_uid_conversion_replace  = ENV.fetch('LDAP_UID_CONVERSION_REPLACE', '_')
   end
 end
+
+# Warden verifies and refreshes the owned activation in its ordinary callbacks.
+# Replace only the stored-user SELECT, not Warden's fetch or logout behavior.
+Warden::SessionSerializer.prepend(Module.new do
+  def user_deserialize(data)
+    typed = NativeCookieEmojiSession.deserialize(env, data) if env.key?(NativeCookieEmojiSession::KEY)
+    typed ? typed.first : super
+  end
+end)

@@ -7,6 +7,8 @@ class Api::V1::CustomEmojisController < Api::BaseController
   # GET. This read-only controller has no model parameters to wrap.
   wrap_parameters false
 
+  prepend_before_action :prepare_cookie_emoji_reads, only: :index
+
   vary_by '', unless: :disallow_unauthenticated_api_access?
 
   def index
@@ -19,7 +21,30 @@ class Api::V1::CustomEmojisController < Api::BaseController
 
   private
 
+  def prepare_cookie_emoji_reads
+    return if self_destruct? || limited_federation_mode? || !NativeCookieEmojiSession.request?(request)
+
+    header = request.get_header('HTTP_COOKIE')
+    return unless header&.include?('_mastodon_session=') && header.include?('_session_id=')
+    return unless HomeTimelineDatabase.status_creation_reader_available?(User)
+    return unless cookies.signed['_session_id'].present?
+
+    request.set_header(NativeCookieEmojiSession::KEY, :ready)
+  end
+
+  def current_session
+    return super unless request.get_header(NativeCookieEmojiSession::KEY) == :owned
+    return @current_session if defined?(@current_session)
+
+    typed = NativeCookieEmojiSession.tracking(cookies.signed['_session_id'])
+    typed ? @current_session = typed.first : super
+  end
+
   def custom_emojis_for_api
+    if request.get_header(NativeCookieEmojiSession::KEY) == :owned && (catalog = NativeCustomEmojis.load(direct: true))
+      return catalog
+    end
+
     CustomEmojiCategory.preload(CustomEmoji.listed.to_a)
   end
 
