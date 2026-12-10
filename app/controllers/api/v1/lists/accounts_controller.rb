@@ -36,6 +36,7 @@ class Api::V1::Lists::AccountsController < Api::BaseController
     id = case action_name
          when 'show' then NativeListAccounts.request_id(request)
          when 'create' then NativeListAccounts.add_request_id(request)
+         when 'destroy' then NativeListAccounts.remove_request_id(request)
          end
     return super unless id
 

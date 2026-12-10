@@ -3,7 +3,8 @@
 module NativeListAccounts
   PATH = %r{\A/api/v1/lists/([1-9][0-9]{0,18})/accounts\z}
   MEMBERSHIP_BODY = /\A\{"account_ids":\[(?:"[1-9][0-9]{0,17}"(?:,"[1-9][0-9]{0,17}"){0,49})?\]\}\z/
-  private_constant :PATH, :MEMBERSHIP_BODY
+  REMOVAL_QUERY = /\Aaccount_ids(?:%5B%5D|\[\])=([1-9][0-9]{0,17})\z/
+  private_constant :PATH, :MEMBERSHIP_BODY, :REMOVAL_QUERY
 
   module_function
 
@@ -49,6 +50,35 @@ module NativeListAccounts
     id.to_i
   end
 
+  def remove_request_id(request)
+    path = request.get_header('PATH_INFO')
+    return unless path&.start_with?('/api/v1/lists/') && request.delete? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+
+    id = path[PATH, 1]
+    return unless id && id.to_i < 2**63
+
+    query = request.get_header('QUERY_STRING')
+    return unless query && query.bytesize <= 36 && query.ascii_only?
+
+    member_id = query[REMOVAL_QUERY, 1]
+    return unless member_id
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    uri = request.get_header('REQUEST_URI')
+    target = "#{path}?#{query}"
+    return unless (uri || original) == target && (original.nil? || original == target)
+    return unless NativeApiAuth.canonical_bodyless_bearer?(request)
+
+    if request.respond_to?(:path_parameters)
+      expected = { controller: 'api/v1/lists/accounts', action: 'destroy', list_id: id }
+      return unless request.path_parameters == expected && request.request_parameters.empty?
+      return unless request.query_parameters == { 'account_ids' => [member_id] }
+    end
+
+    id.to_i
+  end
+
   def membership_params?(params)
     ids = params['account_ids']
     return false unless ids.is_a?(Array) && ids.length <= 50 && ids.all? { |id| id.is_a?(String) && /\A[1-9][0-9]{0,17}\z/.match?(id) }
@@ -58,5 +88,4 @@ module NativeListAccounts
     params == { 'account_ids' => ids } || params == { 'account_ids' => ids, 'account' => {} }
   end
   private_class_method :membership_params?
-
 end
