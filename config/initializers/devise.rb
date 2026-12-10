@@ -413,8 +413,17 @@ end
 # Warden verifies and refreshes the owned activation in its ordinary callbacks.
 # Replace only the stored-user SELECT, not Warden's fetch or logout behavior.
 Warden::SessionSerializer.prepend(Module.new do
-  def user_deserialize(data)
-    typed = NativeCookieEmojiSession.deserialize(env, data) if env.key?(NativeCookieEmojiSession::KEY)
-    typed ? typed.first : super
+  def fetch(scope)
+    return super unless scope == :user && env[NativeCookieEmojiSession::KEY] == :ready
+
+    data = session[key_for(scope)]
+    return unless data
+
+    typed = NativeCookieEmojiSession.deserialize(env, data)
+    return super unless typed
+
+    user = typed.first
+    delete(scope) unless user
+    user
   end
 end)
