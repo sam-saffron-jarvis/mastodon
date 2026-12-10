@@ -34,6 +34,25 @@ RSpec.describe PostStatusService::ImmediateCreation, :clean_committed_records, u
     pool.release_connection
   end
 
+  it 'admits the ordinary local quote draft to the pending sidecar' do
+    phase = PostStatusService::StandalonePendingQuote.new(draft, target)
+    declines = []
+    trace = TracePoint.new(:return, :b_return) do |event|
+      next unless event.self.equal?(phase) && !event.return_value && event.path.end_with?('/standalone_pending_quote.rb')
+
+      detail = %i[model table filter].filter_map do |name|
+        next unless event.binding.local_variable_defined?(name)
+
+        value = event.binding.local_variable_get(name)
+        "#{name}=#{value.is_a?(Module) ? value.name : value.inspect}"
+      end
+      declines << "#{event.method_id}:#{event.lineno} #{detail.join(' ')}"
+    end
+    admitted = trace.enable { phase.send(:supported?) }
+
+    expect(admitted).to be(true), "Pending admission declined:\n#{declines.join("\n")}"
+  end
+
   it 'commits the pending quote with its status and linked conversation before the webhook or post-commit writes', :aggregate_failures do
     remaining = remaining_rate
     observing_commit = false
@@ -204,6 +223,6 @@ RSpec.describe PostStatusService::ImmediateCreation, :clean_committed_records, u
   end
 
   def remaining_rate
-    limiter.to_headers.fetch('X-RateLimit-Remaining')
+    Integer(limiter.to_headers.fetch('X-RateLimit-Remaining'))
   end
 end
