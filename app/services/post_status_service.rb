@@ -315,7 +315,8 @@ class PostStatusService < BaseService
   end
 
   def email_subscriptions_enabled?
-    if @standalone_status && !Status.connection_pool.active_connection?
+    native_quote_read = @native_quote_immediate && HomeTimelineDatabase.status_creation_reader_available?(Setting)
+    if native_quote_read || (@standalone_status && !Status.connection_pool.active_connection?)
       Setting['email_subscriptions', source: HomeTimelineDatabase]
     else
       Setting.email_subscriptions
