@@ -35,6 +35,42 @@ RSpec.describe 'Translation Languages' do
       end
     end
 
+    context 'with committed browser bearer fixtures', :clean_committed_records, use_transactional_tests: false do
+      include_context 'with API authentication', oauth_scopes: 'read'
+      include_context 'with direct browser index reads'
+
+      let(:browser_path) { '/api/v1/instance/translation_languages' }
+      let(:browser_gate) { :translation_languages_request? }
+
+      it 'keeps the public response and only reads the owner at the controller checkpoints', :aggregate_failures do
+        stock = browser_read(stock: true)
+        events, checkouts = observe_browser_read { expect(browser_read).to eq(stock) }
+
+        expect(response.parsed_body).to eq({})
+        expect(qsql_labels(events)).to eq(%w(NativeApiAuthQueries::RequestToken NativeSuggestionsAuthQueries::Owner NativeSuggestionsAuthQueries::OwnerAccount))
+        expect(events.map(&:name).uniq).to eq(['sql.qsql'])
+        expect(checkouts).to be_empty
+      end
+
+      it 'still denies an owner suspended after the stock token tracking checkpoint', :aggregate_failures do
+        token.update_column(:last_used_at, nil)
+        observer = lambda do |event|
+          next unless event.payload[:label] == 'NativeApiAuthQueries::TrackLastUse'
+
+          account_id = user.account_id
+          Thread.new do
+            Account.with_connection(prevent_permanent_checkout: true) do
+              Account.where(id: account_id).update_all(suspended_at: Time.current)
+            end
+          end.value
+        end
+
+        ActiveSupport::Notifications.subscribed(observer, 'sql.qsql') { browser_read }
+        expect(response).to have_http_status(:forbidden)
+        expect(token.reload.last_used_at).to be_present
+      end
+    end
+
     context 'when a translation service is configured' do
       before { configure_translation_service }
 

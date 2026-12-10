@@ -689,6 +689,11 @@ module NativeApiAuth
     !request.respond_to?(:path_parameters) || request.path_parameters[:id] == name
   end
 
+  def translation_languages_request?(request)
+    request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION') &&
+      canonical_empty_get?(request, '/api/v1/instance/translation_languages')
+  end
+
   def canonical_empty_get?(request, path, route_keys: [])
     return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
 
