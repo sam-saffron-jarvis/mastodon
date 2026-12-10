@@ -27,6 +27,8 @@ module NativeApiAuth
   MAX_RELATIONSHIP_ID = '9223372036854775807'
   ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
   FOLLOW_REQUESTS_PATH = '/api/v1/follow_requests'
+  FOLLOW_REQUEST_WRITE_PATH = %r{\A/api/v1/follow_requests/([1-9][0-9]{0,18})/(authorize|reject)\z}
+  private_constant :FOLLOW_REQUEST_WRITE_PATH
   FOLLOW_REQUESTS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
   STATUS_CREATION_PATH = '/api/v1/statuses'
@@ -451,14 +453,17 @@ module NativeApiAuth
     Account.current_shard == :default && account_show_connection?
   end
 
-  def follow_request_authorize_request?(request)
+  def follow_request_write_request?(request)
     path = request.get_header('PATH_INFO')
     return false unless path&.start_with?('/api/v1/follow_requests/') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
     return false unless request.get_header('QUERY_STRING').to_s.empty?
     return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
 
-    id = path[%r{\A/api/v1/follow_requests/([1-9][0-9]{0,18})/authorize\z}, 1]
-    return false unless id && id.to_i < 2**63
+    match = FOLLOW_REQUEST_WRITE_PATH.match(path)
+    return false unless match
+
+    id = match[1]
+    return false if id.length == 19 && id > '9223372036854775807'
 
     uri = request.get_header('REQUEST_URI')
     original = request.get_header('ORIGINAL_FULLPATH')
@@ -466,7 +471,7 @@ module NativeApiAuth
     return false unless canonical_bodyless_bearer?(request)
     return true unless request.respond_to?(:path_parameters)
 
-    request.path_parameters == { controller: 'api/v1/follow_requests', action: 'authorize', id: } &&
+    request.path_parameters == { controller: 'api/v1/follow_requests', action: match[2], id: } &&
       request.request_parameters.empty? && request.query_parameters.empty?
   end
 
