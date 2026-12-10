@@ -8,6 +8,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
   let(:author) { Fabricate(:user).account }
   let(:typed_tagged_statuses) { [] }
   let(:typed_format_reads) { [] }
+  let(:typed_user_reads) { [] }
   let(:fail_tagged_read) { false }
   let(:render_query_cache) { false }
   let(:target) { Fabricate(:status, account: author, text: 'Original target body', visibility: :public, quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:public] << 16) }
@@ -33,6 +34,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
         next unless result
 
         typed_format_reads << [query, id] if [NativeQuoteRenderQueries::Quote, NativeQuoteRenderQueries::Mentions].include?(query)
+        typed_user_reads << [id, result.columns] if query.equal?(NativeQuoteRenderQueries::User)
         next unless query.equal?(NativeQuoteRenderQueries::TaggedObjects)
 
         typed_tagged_statuses << id
@@ -76,6 +78,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
       rendered_id = response.parsed_body.fetch(:id)
       expect(response.body.gsub(rendered_id, '<new status id>')).to eq(stock)
       expect(typed_tagged_statuses).to include(target.id)
+      expect(typed_user_reads).to include([author.id, User.column_names])
       expect(typed_format_reads).to include([NativeQuoteRenderQueries::Mentions, rendered_id.to_i])
       expect(typed_format_reads.select { |_, id| id == target.id }).to eq([
         [NativeQuoteRenderQueries::Quote, target.id], [NativeQuoteRenderQueries::Mentions, target.id],

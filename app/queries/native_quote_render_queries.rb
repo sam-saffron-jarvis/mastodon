@@ -10,7 +10,17 @@ module NativeQuoteRenderQueries
 
   StatusStat = tuples 'SELECT status_stats.*, {text_result} FROM status_stats WHERE status_id = :id LIMIT 1'
   AccountStat = tuples 'SELECT account_stats.*, {text_result} FROM account_stats WHERE account_id = :id LIMIT 1'
-  User = tuples 'SELECT users.*, {text_result} FROM users WHERE account_id = :id LIMIT 1'
+  User = tuples <<~SQL
+    SELECT users.id, users.account_id, users.age_verified_at, users.approved, users.chosen_languages,
+           users.confirmation_sent_at, users.confirmation_token, users.confirmed_at, users.consumed_timestep,
+           users.created_at, users.created_by_application_id, users.current_sign_in_at, users.disabled, users.email,
+           users.encrypted_password, users.invite_id, users.last_emailed_at, users.last_sign_in_at, users.locale,
+           users.otp_backup_codes, users.otp_required_for_login, users.otp_secret, users.require_tos_interstitial,
+           users.reset_password_sent_at, users.reset_password_token, users.role_id, users.settings, users.sign_in_count,
+           users.sign_in_token, users.sign_in_token_sent_at, users.sign_up_ip, users.time_zone, users.unconfirmed_email,
+           users.updated_at, users.webauthn_id, {text_result}
+    FROM users WHERE account_id = :id LIMIT 1
+  SQL
   Application = tuples 'SELECT oauth_applications.*, {text_result} FROM oauth_applications WHERE id = :id LIMIT 1'
   Conversation = tuples 'SELECT conversations.*, {text_result} FROM conversations WHERE id = :id LIMIT 1'
 

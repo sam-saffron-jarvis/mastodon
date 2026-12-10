@@ -77,9 +77,7 @@ class NativeQuoteRender
 
     model, query, key = ASSOCIATIONS.fetch(name).call
     return unless stock_association?(association, model, name)
-    # The guarded SQL only accepts a wildcard projection. User in particular
-    # normally enumerates columns to exclude ignored credentials/legacy fields.
-    return if model.ignored_columns.any? || model.enumerate_columns_in_select_statements || model.only_columns.any?
+    return unless stock_projection(model)
 
     id = association.reflection.belongs_to? ? owner[association.reflection.foreign_key] : owner.id
     return unless id.is_a?(Integer)
@@ -244,9 +242,23 @@ class NativeQuoteRender
     connection.query_cache_enabled ? connection.send(:cache_sql, sql, name, binds, &read) : read.call
   end
 
+  def stock_projection(model)
+    return if model.only_columns.any? || model.enumerate_columns_in_select_statements
+    table = model.quoted_table_name
+    return "#{table}.*" if model.ignored_columns.empty? && model != User
+    return unless model == User && model.ignored_columns.sort == %w(encrypted_otp_secret encrypted_otp_secret_iv encrypted_otp_secret_salt skip_sign_in_token)
+
+    # Rails enumerates visible columns for User, even when the default is
+    # wildcard. The explicit qsql query omits the same legacy columns.
+    model.column_names.map { |column| %(#{table}."#{column}") }.join(', ')
+  end
+
   def stock_association_sql?(association, key, id, sql, values)
     table = association.klass.quoted_table_name
-    prefix = "SELECT #{table}.* FROM #{table} WHERE "
+    projection = stock_projection(association.klass)
+    return false unless projection
+
+    prefix = "SELECT #{projection} FROM #{table} WHERE "
     if association.reflection.name == :active_mentions
       return (sql == %(#{prefix}#{table}."status_id" = $1 AND #{table}."silent" = $2) && values == [id, false]) ||
              (sql == %(#{prefix}#{table}."silent" = $1 AND #{table}."status_id" = $2) && values == [false, id])
@@ -268,6 +280,7 @@ class NativeQuoteRender
     result = db.exec(statement, [id])
     fields = result.fields
     return unless fields.pop == 'qsql_text_result'
+    return if query.equal?(NativeQuoteRenderQueries::User) && fields != User.column_names
 
     # The qsql-safe alias must not leak into the Rails result or its cache.
     if query.equal?(NativeQuoteRenderQueries::TaggedObjects)
