@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module NativeAccountActionAuth
-  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/(mute|unmute|block)\z}
+  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/(mute|unmute|block|unblock)\z}
   DURATIONS = [0, 21_600, 86_400, 604_800, 2_592_000].freeze
   BODY = /\A\{"notifications":(?:true|false),"duration":(?:#{DURATIONS.join('|')})\}\z/
   private_constant :PATH, :DURATIONS, :BODY
@@ -10,7 +10,7 @@ module NativeAccountActionAuth
 
   def request?(request)
     path = request.get_header('PATH_INFO')
-    return false unless path&.start_with?('/api/v1/accounts/') && path.end_with?('/mute', '/unmute', '/block') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless path&.start_with?('/api/v1/accounts/') && path.end_with?('/mute', '/unmute', '/block', '/unblock') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
 
     match = PATH.match(path)
     return false unless match && match[1].to_i < 2**63
