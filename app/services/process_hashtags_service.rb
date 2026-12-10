@@ -1,20 +1,45 @@
 # frozen_string_literal: true
 
 class ProcessHashtagsService < BaseService
-  def call(status, raw_tags = [], empty_tags_source: nil)
+  QUOTE_RECONCILIATION_AR = Gem::Version.new('8.1.4.1')
+  private_constant :QUOTE_RECONCILIATION_AR
+
+  def call(status, raw_tags = [], empty_tags_source: nil, quote_reconciliation: false)
     @status        = status
     @account       = status.account
     @raw_tags      = status.local? ? Extractor.extract_hashtags(status.text) : raw_tags
     return if empty_tags_source && preload_empty_tags(empty_tags_source)
 
-    @previous_tags = status.tags.to_a
+    association = stock_quote_tag_association if quote_reconciliation
+    # The HABTM scope, statement compilation, and load can each borrow a
+    # connection. Use one lease for that same stock read, not a second probe.
+    @previous_tags = association ? Tag.with_connection { status.tags.to_a } : status.tags.to_a
     @current_tags  = []
+    return if association && @previous_tags.empty? && association.loaded? && association.target.empty? && !association.stale_target?
 
     assign_tags!
     update_featured_tags!
   end
 
   private
+
+  def stock_quote_tag_association
+    return unless @raw_tags.empty? && @status.instance_of?(Status) && @status.persisted? && @status.local? && @status.public_visibility?
+    return if @status.strict_loading? || @status.reblog? || @status.reply? || @status.sensitive?
+    return if ActiveRecord.gem_version != QUOTE_RECONCILIATION_AR || DatabaseHelper.replica_enabled? || Tag.current_role != :writing
+
+    association = @status.association(:tags)
+    reflection = association.reflection
+    return if association.loaded? || association.target.present? || reflection.strict_loading? || reflection.has_scope?
+    return unless reflection.klass == Tag && reflection.parent_reflection&.macro == :has_and_belongs_to_many
+
+    edge = reflection.through_reflection.klass
+    pool = Tag.connection_pool
+    return unless pool.equal?(Status.connection_pool) && pool.equal?(edge.connection_pool) && !pool.active_connection&.transaction_open?
+    return if [Tag, edge].any? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
+
+    association
+  end
 
   def preload_empty_tags(source)
     return false unless @raw_tags.empty? && @status.instance_of?(Status) && @status.local? && @status.persisted?

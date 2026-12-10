@@ -7,6 +7,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
 
   let(:author) { Fabricate(:user).account }
   let(:typed_tagged_statuses) { [] }
+  let(:typed_format_reads) { [] }
   let(:fail_tagged_read) { false }
   let(:render_query_cache) { false }
   let(:target) { Fabricate(:status, account: author, text: 'Original target body', visibility: :public, quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:public] << 16) }
@@ -29,7 +30,10 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
     end
     allow_any_instance_of(NativeQuoteRender).to receive(:raw_association_result).and_wrap_original do |read, connection, db, query, id|
       read.call(connection, db, query, id).tap do |result|
-        next unless result && query.equal?(NativeQuoteRenderQueries::TaggedObjects)
+        next unless result
+
+        typed_format_reads << [query, id] if [NativeQuoteRenderQueries::Quote, NativeQuoteRenderQueries::Mentions].include?(query)
+        next unless query.equal?(NativeQuoteRenderQueries::TaggedObjects)
 
         typed_tagged_statuses << id
         raise PG::QueryCanceled, 'recoverable read failure after typed render SELECT' if fail_tagged_read && id == target.id
@@ -72,6 +76,10 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
       rendered_id = response.parsed_body.fetch(:id)
       expect(response.body.gsub(rendered_id, '<new status id>')).to eq(stock)
       expect(typed_tagged_statuses).to include(target.id)
+      expect(typed_format_reads).to include([NativeQuoteRenderQueries::Mentions, rendered_id.to_i])
+      expect(typed_format_reads.select { |_, id| id == target.id }).to eq([
+        [NativeQuoteRenderQueries::Quote, target.id], [NativeQuoteRenderQueries::Mentions, target.id],
+      ])
     end
   end
 
@@ -131,6 +139,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
         expect(response.parsed_body[:quote]).to eq('state' => 'unauthorized', 'quoted_status' => nil)
         expect(Quote.find_by!(quoted_status_id: target_id, account_id: user.account_id)).to be_accepted
         expect(typed_tagged_statuses).not_to include(target_id)
+        expect(typed_format_reads.map(&:last)).not_to include(target_id)
       end
     end
   end
@@ -155,7 +164,29 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
       expect(response.parsed_body.dig(:quote, :quoted_status, :account, :followers_count)).to eq(4)
       expect(AccountStat.uncached { AccountStat.find_by!(account_id: author_id).followers_count }).to eq(9)
       expect(typed_tagged_statuses).to include(target.id)
+
+      # The statement template is now warm, but the result must not carry
+      # over to a new request after the old request's query cache is gone.
+      allow(ActivityPub::DistributionWorker).to receive(:perform_async).and_call_original
+      post_quote(typed: true)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.dig(:quote, :quoted_status, :account, :followers_count)).to eq(9)
     end
+  end
+
+  it 'leaves a scoped, locking tagged-object read on Rails', :aggregate_failures do
+    typed_target = target.id
+    allow_any_instance_of(REST::ShallowStatusSerializer).to receive(:tagged_collections).and_wrap_original do |read|
+      TaggedObject.lock.scoping(all_queries: true) { read.call }
+    end
+
+    events = capture_notifications('sql.active_record') { post_quote(typed: true) }
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig(:quote, :quoted_status, :tagged_collections)).to eq([])
+    expect(typed_tagged_statuses).not_to include(typed_target)
+    expect(events.map { |event| event.payload[:sql] }).to include(a_string_matching(/FROM "tagged_objects".*FOR UPDATE/))
   end
 
   it 'keeps rich create responses on the stock renderer', :aggregate_failures do

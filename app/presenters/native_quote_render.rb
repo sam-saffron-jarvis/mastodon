@@ -73,8 +73,13 @@ class NativeQuoteRender
     return unless covers?(owner) && !owner.strict_loading?
 
     association = owner.association(name)
+    return if association.loaded? || association.target.present? || association.reflection.strict_loading?
+
     model, query, key = ASSOCIATIONS.fetch(name).call
-    return unless unloaded?(association, model, name)
+    return unless stock_association?(association, model, name)
+    # The guarded SQL only accepts a wildcard projection. User in particular
+    # normally enumerates columns to exclude ignored credentials/legacy fields.
+    return if model.ignored_columns.any? || model.enumerate_columns_in_select_statements || model.only_columns.any?
 
     id = association.reflection.belongs_to? ? owner[association.reflection.foreign_key] : owner.id
     return unless id.is_a?(Integer)
@@ -114,7 +119,7 @@ class NativeQuoteRender
   end
 
   def reblogged(status, viewer)
-    return yield unless status_viewer?(status, viewer) && stock_status_scope?
+    return yield unless status_viewer?(status, viewer) && !Status.current_scope && !Status.global_current_scope
 
     result = read_flag(status.reblogs, { account: viewer }, REBLOG_SQL, [status.id, viewer.id, 1]) do |db|
       NativeTimelineRelationshipQueries::RenderReblogged.call(db, viewer_id: viewer.id, status_id: status.id)
@@ -175,9 +180,44 @@ class NativeQuoteRender
   end
 
   def association_result(association, query, key, id)
-    typed_result(association.scope, query, id) do |sql, values|
-      stock_association_sql?(association, key, id, sql, values)
+    unless simple_association?(association)
+      return typed_result(association.scope, query, id) do |sql, values|
+        stock_association_sql?(association, key, id, sql, values)
+      end
     end
+
+    model = association.klass
+    return unless exact_reader?(model)
+
+    model.with_connection(prevent_permanent_checkout: true) do |connection|
+      next unless connection.prepared_statements
+
+      # Reuse Rails' schema-reset-aware statement cache for SQL and bind types
+      # only. Never cache rows or take the stock reflection's own cache slot.
+      reflection = association.reflection
+      template = model.cached_find_by_statement(connection, [:native_quote_render, reflection]) do |params|
+        scope = ActiveRecord::Associations::AssociationScope.create { params.bind }.scope(association)
+        association.send(:target_scope).merge!(scope)
+      end
+      # Match StatementCache#execute on the pinned Rails version, but leave
+      # execution and row hydration at this serializer's original checkpoint.
+      bind_map = template.instance_variable_get(:@bind_map)
+      builder = template.instance_variable_get(:@query_builder)
+      binds = bind_map.bind(ActiveRecord::Associations::AssociationScope.get_bind_values(association.owner, reflection.chain))
+      sql = builder.sql_for(binds, connection)
+      next unless stock_association_sql?(association, key, id, sql, binds.map(&:value_for_database))
+
+      read_association_sql(model, connection, query, id, sql, binds, prepare: true, allow_retry: builder.retryable)
+    end
+  end
+
+  def simple_association?(association)
+    reflection = association.reflection
+    return false if association.disable_joins || reflection.has_scope? || reflection.through_reflection? || reflection.polymorphic?
+    return false if reflection.type || !reflection.extensions.empty? || association.instance_variable_get(:@association_scope)
+
+    scope_owner = association.method(:scope).owner
+    scope_owner == ActiveRecord::Associations::Association || scope_owner == ActiveRecord::Associations::CollectionAssociation
   end
 
   def typed_result(scope, query, id)
@@ -191,13 +231,17 @@ class NativeQuoteRender
       values = binds.map(&:value_for_database)
       next unless yield(sql, values)
 
-      name = "#{model.name} Load"
-      read = lambda do
-        HomeStatusRenderReads.read_quote_create(model) { |db| raw_association_result(connection, db, query, id) } ||
-          connection.send(:select, sql, name, binds, prepare: preparable, allow_retry:)
-      end
-      connection.query_cache_enabled ? connection.send(:cache_sql, sql, name, binds, &read) : read.call
+      read_association_sql(model, connection, query, id, sql, binds, prepare: preparable, allow_retry:)
     end
+  end
+
+  def read_association_sql(model, connection, query, id, sql, binds, prepare:, allow_retry:)
+    name = "#{model.name} Load"
+    read = lambda do
+      HomeStatusRenderReads.read_quote_create(model) { |db| raw_association_result(connection, db, query, id) } ||
+        connection.send(:select, sql, name, binds, prepare:, allow_retry:)
+    end
+    connection.query_cache_enabled ? connection.send(:cache_sql, sql, name, binds, &read) : read.call
   end
 
   def stock_association_sql?(association, key, id, sql, values)
@@ -236,7 +280,9 @@ class NativeQuoteRender
     # Use the same PG conversions as Rails before installing its cache value.
     result.type_map = db.pg.type_map_for_results
     types = fields.each_with_index.map { |name, i| connection.send(:get_oid_type, result.ftype(i), result.fmod(i), name) }
-    ActiveRecord::Result.new(fields, result.values.map { |row| row.take(fields.size) }, types.freeze, affected_rows: result.cmd_tuples)
+    rows = result.values
+    rows.each(&:pop) # Drop the text-format marker, retaining the stock values.
+    ActiveRecord::Result.new(fields, rows, types.freeze, affected_rows: result.cmd_tuples)
   ensure
     result&.clear
   end
@@ -248,7 +294,7 @@ class NativeQuoteRender
   def read_flag(relation, conditions, expected_sql, expected_binds)
     model = relation.klass
     return unless exact_reader?(model)
-    return if relation.skip_query_cache_value || relation.eager_loading? || relation.limit_value == 0
+    return if relation.skip_query_cache_value || relation.eager_loading? || relation.lock_value || relation.limit_value == 0
 
     # Reuse the actual Rails key, as with the directed block predicate. Do
     # not skip a hit or place a result in a separate presenter cache.
@@ -258,10 +304,10 @@ class NativeQuoteRender
       next unless sql == expected_sql && binds.map(&:value_for_database) == expected_binds
 
       read = lambda do
-        sample = HomeStatusRenderReads.read_quote_create(model) { |db| [yield(db)] }
-        next connection.send(:select, sql, "#{model.name} Exists?", binds, prepare: preparable, allow_retry:) unless sample
+        exists = HomeStatusRenderReads.read_quote_create(model) { |db| yield db }
+        next connection.send(:select, sql, "#{model.name} Exists?", binds, prepare: preparable, allow_retry:) if exists.nil?
 
-        rows = sample.first ? [[1]] : []
+        rows = exists ? [[1]] : []
         type = connection.send(:get_oid_type, 23, -1, 'one')
         ActiveRecord::Result.new(['one'], rows, [type].freeze, affected_rows: rows.size)
       end
@@ -270,8 +316,7 @@ class NativeQuoteRender
     end
   end
 
-  def unloaded?(association, model, name)
-    return false if association.loaded? || association.target.present? || association.reflection.strict_loading?
+  def stock_association?(association, model, name)
     return false unless association.klass == model && unscoped?(model)
     return false if association.reflection.has_scope? && name != :active_mentions
 
@@ -285,9 +330,5 @@ class NativeQuoteRender
 
   def unscoped?(model)
     !model.current_scope && !model.global_current_scope && !model.default_scopes?
-  end
-
-  def stock_status_scope?
-    !Status.current_scope && !Status.global_current_scope && Status.scope_for_association.values == Status.unscoped.recent.kept.values
   end
 end

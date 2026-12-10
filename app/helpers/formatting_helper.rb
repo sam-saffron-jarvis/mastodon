@@ -26,10 +26,21 @@ module FormattingHelper
   end
   module_function :extract_status_plain_text
 
-  def status_content_format(status)
-    quoted_status = status.quote&.quoted_status if status.local?
+  def status_content_format(status, quote_render: nil)
+    if status.local?
+      quote_render&.load(status, :quote)
+      quoted_status = status.quote&.quoted_status
+    end
 
-    html_aware_format(status.text, status.local?, preloaded_accounts: [status.account] + (status.respond_to?(:active_mentions) ? status.active_mentions.map(&:account) : []), quoted_status: quoted_status)
+    text = status.text
+    local = status.local?
+    accounts = [status.account]
+    if status.respond_to?(:active_mentions)
+      quote_render&.load(status, :active_mentions)
+      accounts.concat(status.active_mentions.map(&:account))
+    end
+
+    html_aware_format(text, local, preloaded_accounts: accounts, quoted_status: quoted_status)
   end
 
   def rss_status_content_format(status)

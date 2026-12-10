@@ -50,7 +50,9 @@ module NativeQuoteCreationReads
 
         begin
           [query.call(db, status_id:)]
-        rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement
+        rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+          error = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : e
+          raise unless error.is_a?(Qsql::SchemaMismatch) || error.is_a?(PG::InvalidSqlStatementName) || error.is_a?(PG::DuplicatePstatement)
           raise unless idle?(db.pg)
 
           nil

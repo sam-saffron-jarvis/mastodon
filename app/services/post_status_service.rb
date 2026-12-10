@@ -49,7 +49,7 @@ class PostStatusService < BaseService
   # @option [Enumerable] :allowed_mentions Optional array of expected mentioned account IDs, raises `UnexpectedMentionsError` if unexpected accounts end up in mentions
   # @return [Status]
   def call(account, options = {})
-    @standalone_status = @standalone_photo = false
+    @standalone_status = @standalone_photo = @native_quote_immediate = false
     @account     = account
     @options     = options
     @text        = @options[:text] || ''
@@ -137,9 +137,11 @@ class PostStatusService < BaseService
       @native_plain_commit = true unless attributes.key?(:poll_attributes)
       StandalonePlainCreation.new(@account, attributes).call
     else
+      native_quote_insert = @options[:native_quote_status_insert] && @visibility.to_s == 'public' && !@sensitive && @account.local?
+      @native_quote_immediate = native_quote_insert && !@quoted_status.nil?
       ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
                              quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit,
-                             native_quote_status_insert: @options[:native_quote_status_insert] && @visibility.to_s == 'public' && !@sensitive && @account.local?)
+                             native_quote_status_insert: native_quote_insert)
     end
   end
 
@@ -216,6 +218,8 @@ class PostStatusService < BaseService
     if @native_plain_commit || @standalone_status
       source = @standalone_status && !Status.connection_pool.active_connection? ? HomeTimelineDatabase : Qsql.source
       process_hashtags_service.call(@status, empty_tags_source: source)
+    elsif @native_quote_immediate
+      process_hashtags_service.call(@status, quote_reconciliation: true)
     else
       process_hashtags_service.call(@status)
     end

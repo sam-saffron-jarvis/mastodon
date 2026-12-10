@@ -94,7 +94,10 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def content
-    status_content_format(object)
+    render = quote_render
+    return status_content_format(object) unless render
+
+    status_content_format(object, quote_render: render)
   end
 
   def url

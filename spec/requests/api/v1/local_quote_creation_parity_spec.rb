@@ -460,6 +460,58 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     end
   end
 
+  shared_examples 'quote hashtag reconciliation' do
+    it 'removes a tag attached after the pending quote commit and decrements its featured count', :aggregate_failures do
+      headers
+      quoted_status # Create the target before observing the new quote's webhook.
+      tag = Fabricate(:tag, name: 'lateedge')
+      featured = FeaturedTags.create!(user.account, tag)
+      allow(TriggerWebhookWorker).to receive(:perform_async).and_call_original
+      expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).once.and_wrap_original do |enqueue, event, model, id|
+        expect(Quote.find_by!(status_id: id)).to be_pending
+        status = Status.find(id)
+        status.tags << tag
+        expect(FeaturedTags.increment_for(user.account, [tag.id], status.created_at)).to eq(1)
+        enqueue.call(event, model, id)
+      end
+
+      post_quote
+
+      expect(response).to have_http_status(:ok)
+      status = user.account.statuses.sole
+      expect(status.quote).to be_accepted
+      expect(status.tags).to be_empty
+      expect(FeaturedTags.find!(user.account, featured.id)).to have_attributes(statuses_count: 0, last_status_at: nil)
+      expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status.id)
+    end
+
+    it 'honors a cached empty tag load when another connection attaches a tag later', :aggregate_failures do
+      headers
+      tag_id = Fabricate(:tag, name: 'afterload').id
+      service = ProcessHashtagsService.new
+      allow(ProcessHashtagsService).to receive(:new).and_return(service)
+      expect(service).to receive(:call).once.and_wrap_original do |reconcile, status, **options|
+        status_id = status.id
+        Tag.cache do
+          expect(Status.find(status_id).tags.to_a).to be_empty
+          Thread.new do
+            Status.with_connection { Status.find(status_id).tags << Tag.find(tag_id) }
+          end.value
+
+          events = capture_notifications('sql.active_record') { reconcile.call(status, **options) }
+          expect(events).to include(have_attributes(payload: a_hash_including(name: 'Tag Load', cached: true)))
+          expect(status.association(:tags)).to be_loaded
+          expect(status.association(:tags).target).to be_empty
+        end
+      end
+
+      post_quote
+
+      expect(response).to have_http_status(:ok)
+      expect(Tag.uncached { user.account.statuses.sole.tags.map(&:id) }).to eq([tag_id])
+    end
+  end
+
   context 'with the experiments disabled' do
     around do |example|
       ClimateControl.modify(QSQL_WRITE_EXPERIMENT: nil, QSQL_QUOTE_TARGET_EXPERIMENT: nil) { example.run }
@@ -472,6 +524,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     include_examples 'quote acceptance after a concurrent delete', false
     include_examples 'quote policy pair reads', false
     include_examples 'a preexisting active mention at silent access', false
+    include_examples 'quote hashtag reconciliation'
 
     it 'keeps the stock target lookup even with the request header alone' do
       post_quote(request_headers: headers.merge('X-Qsql-Quote-Target' => '1'))
@@ -490,6 +543,45 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     include_examples 'a preexisting active mention at silent access', true
     include_examples 'quote acceptance counter snapshot', false, true
     include_examples 'quote acceptance after a concurrent delete', true
+    include_examples 'quote hashtag reconciliation'
+
+    it 'keeps the stock tag load and skips only empty-to-empty reconciliation', :aggregate_failures do
+      headers
+      quoted_status
+      service = ProcessHashtagsService.new
+      allow(ProcessHashtagsService).to receive(:new).and_return(service)
+      allow(Tag).to receive(:find_or_create_by_names).and_call_original
+      checkouts = 0
+      observing = false
+      allow(Tag.connection_pool).to receive(:checkout).and_wrap_original do |checkout, *args|
+        checkouts += 1 if observing
+        checkout.call(*args)
+      end
+      expect(service).to receive(:call).with(kind_of(Status), quote_reconciliation: true).once.and_wrap_original do |reconcile, status, **options|
+        observing = true
+        events = capture_notifications('sql.active_record') { reconcile.call(status, **options) }
+        expect(events.count { |event| event.payload[:name] == 'Tag Load' && event.payload[:sql].include?('statuses_tags') }).to eq(1)
+        expect(status.association(:tags)).to be_loaded
+        expect(status.association(:tags).target).to be_empty
+      ensure
+        observing = false
+      end
+
+      post_quote
+
+      expect(response).to have_http_status(:ok)
+      expect(checkouts).to be <= 1
+      expect(Tag).not_to have_received(:find_or_create_by_names).with([])
+      expect(response.parsed_body[:tags]).to be_empty
+    end
+
+    it 'keeps stock hashtag reconciliation for quote requests with hashtags', :aggregate_failures do
+      post_quote(status: 'Fixture permitted quote #quotednote')
+
+      expect(response).to have_http_status(:ok)
+      expect(NativeStatusCreationQueries::InsertPendingQuote).not_to have_received(:call)
+      expect(user.account.statuses.sole.tags.map(&:name)).to eq(['quotednote'])
+    end
 
     it 'rolls back acceptance alone when the typed acceptance update result is lost', :aggregate_failures do
       headers
