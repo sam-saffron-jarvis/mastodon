@@ -48,11 +48,9 @@ class NativeFavouriteCreation
     return unless kept_status_scope?
     return unless show_author_connection?
 
-    result = HomeTimelineDatabase.read_status_creation(Status) { |db| [Queries::ViewerlessShow.call(db, id: id.to_i)] }
-    return unless result
-
-    row = result.first
-    row ? NativeApiAuth.instantiate(Status, row.to_h.stringify_keys) : :missing
+    HomeTimelineDatabase.read_status_creation(Status) do |db|
+      Queries::ViewerlessStatus.call(db, id: id.to_i) || :missing
+    end
   end
 
   def self.load_author(id)

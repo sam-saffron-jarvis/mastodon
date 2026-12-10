@@ -70,6 +70,7 @@ module FavouriteQueries
   SQL
 
   ViewerlessShow = one 'SELECT * FROM statuses WHERE id = :id AND deleted_at IS NULL'
+  ViewerlessStatus = Qsql::Rails.hydrate(ViewerlessShow, 'Status')
 
   ShowAuthor = one <<~SQL.squish
     SELECT to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
