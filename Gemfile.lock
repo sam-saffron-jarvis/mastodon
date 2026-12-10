@@ -1,7 +1,7 @@
 GIT
   remote: https://github.com/SamSaffron/qsql
-  revision: 83ce5bea2912602a0b4b7cc4f237a47c92e96517
-  ref: 83ce5bea2912602a0b4b7cc4f237a47c92e96517
+  revision: 1a53fc054fee0f8de55513cc8b3eefa87334bef1
+  ref: 1a53fc054fee0f8de55513cc8b3eefa87334bef1
   specs:
     qsql (0.2.0)
       pg (>= 1.5)
