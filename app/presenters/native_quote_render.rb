@@ -112,10 +112,9 @@ class NativeQuoteRender
     result ||= association_result(association, query, key, id)
     return unless result
 
-    # All returned columns have the verified model types. Use the same
-    # persisted-record builder and association callbacks without a Rails load.
+    columns = result.column_types.reject { |column, _| model.attribute_types.key?(column) }
     records = result.indexed_rows.map do |row|
-      model.instantiate(row) do |record|
+      model.instantiate(row, columns) do |record|
         association.set_inverse_instance(record)
         association.set_strict_loading(record)
       end
@@ -160,6 +159,32 @@ class NativeQuoteRender
 
     result = read_flag(viewer.status_pins, { status: }, PIN_SQL, [viewer.id, status.id, 1], &read)
     result.nil? ? yield : result
+  end
+
+  def favourited?(status, viewer)
+    render_predicate(status, viewer, FavouriteQueries::Exists) { yield }
+  end
+
+  def bookmarked?(status, viewer)
+    render_predicate(status, viewer, BookmarkQueries::Exists) { yield }
+  end
+
+  def muting_conversation?(status, viewer)
+    return yield unless status_viewer?(status, viewer) && direct_reader?(Status)
+
+    conversation = status.conversation
+    result = read_direct(Status) do |db|
+      [!NativeConversationMuteQueries::Exists.call(db, account_id: viewer.id, conversation_id: conversation&.id).nil?]
+    end
+    result ? result.first : yield
+  end
+
+  def muting?(viewer, status)
+    return yield unless status_viewer?(status, viewer) && direct_reader?(Status)
+
+    viewer.send(:preloaded_relation, :muting, status.account_id) do
+      render_predicate(status, viewer, MuteQueries::Muting, key: :target_account_id, id: status.account_id) { yield }
+    end
   end
 
   def filtered(status, viewer)
@@ -215,6 +240,13 @@ class NativeQuoteRender
 
   def status_viewer?(status, viewer)
     viewer.equal?(@accounts.first) && @statuses.any? { |record| record.equal?(status) }
+  end
+
+  def render_predicate(status, viewer, query, key: :status_id, id: status.id)
+    return yield unless status_viewer?(status, viewer) && status.proper.equal?(status) && direct_reader?(Status)
+
+    result = read_direct(Status) { |db| [query.call(db, account_id: viewer.id, key => id)] }
+    result ? result.first : yield
   end
 
   def direct_association_result(association, query, key, id)

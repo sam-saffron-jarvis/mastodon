@@ -52,6 +52,8 @@ class StatusFilter
   end
 
   def muting_account?
+    return @quote_render.muting?(account, status) { account.muting?(status.account_id) } if @quote_render
+
     account.muting?(status.account_id)
   end
 

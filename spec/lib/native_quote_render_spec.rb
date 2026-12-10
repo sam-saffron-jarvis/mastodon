@@ -33,6 +33,8 @@ RSpec.describe NativeQuoteRender, :clean_committed_records, use_transactional_te
 
   it 'fills a missing target attachment with the same row, order and cache key as Rails', :aggregate_failures do
     attachment = Fabricate(:media_attachment, account_id: target.account_id, status_id: target.id)
+    other_copy = Status.find(target.id)
+    presenter = described_class.new(status, other_copy, viewer, target.account, nil)
     described_class.prepare_direct_reads
     pool.release_connection
     pool.clear_query_cache
@@ -40,8 +42,8 @@ RSpec.describe NativeQuoteRender, :clean_committed_records, use_transactional_te
     expect(NativeQuoteRenderQueries::Media.variant).to receive(:compile!).once.and_call_original
 
     Status.cache do
-      render.load(target, :media_attachments)
-      expect(target.association(:media_attachments).target.map(&:id)).to eq([attachment.id])
+      presenter.load(other_copy, :media_attachments)
+      expect(other_copy.association(:media_attachments).target.map(&:id)).to eq([attachment.id])
       expect(pool).not_to have_received(:checkout)
       cached = capture_notifications('sql.active_record') do
         expect(Status.find(target.id).media_attachments.map(&:id)).to eq([attachment.id])

@@ -125,7 +125,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.favourites_map[object.id] || false
     else
-      current_user.account.favourited?(object)
+      viewer = current_user.account
+      quote_render ? quote_render.favourited?(object, viewer) { viewer.favourited?(object) } : viewer.favourited?(object)
     end
   end
 
@@ -144,7 +145,11 @@ class REST::StatusSerializer < ActiveModel::Serializer
     else
       viewer = current_user.account
       quote_render&.load(object, :conversation)
-      viewer.muting_conversation?(object.conversation)
+      if quote_render
+        quote_render.muting_conversation?(object, viewer) { viewer.muting_conversation?(object.conversation) }
+      else
+        viewer.muting_conversation?(object.conversation)
+      end
     end
   end
 
@@ -154,7 +159,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
     elsif (flags = instance_options[:bookmark_flags])
       flags.fetch(object.proper.id) { |id| flags[id] = current_user.account.bookmarked?(object) }
     else
-      current_user.account.bookmarked?(object)
+      viewer = current_user.account
+      quote_render ? quote_render.bookmarked?(object, viewer) { viewer.bookmarked?(object) } : viewer.bookmarked?(object)
     end
   end
 
