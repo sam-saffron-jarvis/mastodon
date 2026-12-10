@@ -17,7 +17,7 @@ class PostStatusService::StandalonePendingQuote
   private_constant :Queries, :AR_VERSION, :EVENTS, :MODEL_CALLBACK_FILES, :ROOT_COLUMNS
 
   def self.try_create(status, target)
-    return unless ENV['QSQL_QUOTE_STANDALONE_PENDING_EXPERIMENT'] == '1'
+    return unless ENV['QSQL_QUOTE_STANDALONE_PENDING_EXPERIMENT'] == '1' || HomeTimelineDatabase.default_quote_creation_enabled?
 
     new(status, target).try_create
   end

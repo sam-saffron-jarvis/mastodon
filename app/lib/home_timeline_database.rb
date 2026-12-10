@@ -54,6 +54,15 @@ module HomeTimelineDatabase
     !pool.query_cache_enabled || pool.query_cache.empty?
   end
 
+  def default_quote_creation_enabled?
+    Rails.env.production? && ENV.fetch('QSQL_QUOTE_DEFAULT_WRITE', '1') == '1' &&
+      !Rails.application.config.qsql.skip_boot && ENV['QSQL_SKIP_BOOT'] != '1'
+  end
+
+  def default_quote_creation_available?
+    default_quote_creation_enabled? && standalone_primary_writer_available? && Qsql.direct_source.writes_validated?
+  end
+
   def quote_application_reader_available?
     # This read uses the stock association's query-cache key and result.
     unleased_status_creation_reader_available?(Doorkeeper::Application)
@@ -153,7 +162,7 @@ module HomeTimelineDatabase
   end
 
   def warm_quote_tag_metadata(qsql)
-    return unless Rails.env.production? && ENV['QSQL_WRITE_EXPERIMENT'] == '1'
+    return unless Rails.env.production? && (ENV['QSQL_WRITE_EXPERIMENT'] == '1' || default_quote_creation_enabled?)
     return if qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
 
     model = Status._reflect_on_association(:tags).through_reflection.klass

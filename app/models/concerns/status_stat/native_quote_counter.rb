@@ -60,7 +60,7 @@ module StatusStat::NativeQuoteCounter
     end
 
     def standalone_quote_counter_enabled?
-      ENV['QSQL_QUOTE_STANDALONE_COUNTER_EXPERIMENT'] == '1'
+      ENV['QSQL_QUOTE_STANDALONE_COUNTER_EXPERIMENT'] == '1' || HomeTimelineDatabase.default_quote_creation_enabled?
     end
 
     def try_standalone_quote_counter(status)

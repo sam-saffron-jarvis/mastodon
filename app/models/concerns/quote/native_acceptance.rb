@@ -106,7 +106,8 @@ module Quote::NativeAcceptance
   end
 
   def standalone_quote_acceptance_available?
-    return false unless ENV['QSQL_QUOTE_STANDALONE_ACCEPTANCE_EXPERIMENT'] == '1' && HomeTimelineDatabase.direct_available?
+    return false unless ENV['QSQL_QUOTE_STANDALONE_ACCEPTANCE_EXPERIMENT'] == '1' || HomeTimelineDatabase.default_quote_creation_enabled?
+    return false unless HomeTimelineDatabase.direct_available?
     return false unless Qsql.source.instance_of?(Qsql::Rails::Source) && Qsql.direct_source.instance_of?(Qsql::Rails::DirectSource) && Qsql.direct_source.writes_validated?
     return false if Rails.application.config.qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
     return false unless ActiveRecord.gem_version == AR_VERSION && ActiveRecord.query_transformers.empty? && ActiveRecord.default_transaction_isolation_level.nil?

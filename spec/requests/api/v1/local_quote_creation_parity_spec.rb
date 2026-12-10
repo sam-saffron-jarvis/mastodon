@@ -936,6 +936,32 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     end
   end
 
+  context 'with ordinary quote creation enabled by default' do
+    before do
+      allow(HomeTimelineDatabase).to receive_messages(default_quote_creation_available?: true, status_creation_reader_available?: true)
+    end
+
+    it 'uses the typed target and stock authorization without experiment headers', :aggregate_failures do
+      checks = []
+      observe_target_quote_checks { |_, allowed| checks << allowed }
+
+      post_quote(request_headers: headers)
+
+      expect(response).to have_http_status(:ok)
+      expect(checks).to eq([true, true])
+      expect(NativeStatusCreationQueries::RequestedQuoteStatus).to have_received(:call).with(anything, id: quoted_status.id).once
+      expect(user.account.statuses.sole.quote).to be_accepted
+    end
+
+    it 'leaves extra parameters on the stock quote path', :aggregate_failures do
+      post_quote(request_headers: headers, spoiler_text: 'Content warning')
+
+      expect(response).to have_http_status(:ok)
+      expect(NativeStatusCreationQueries::RequestedQuoteStatus).not_to have_received(:call)
+      expect(user.account.statuses.sole).to have_attributes(spoiler_text: 'Content warning')
+    end
+  end
+
   context 'with only the typed quote target enabled' do
     let(:quote_request_headers) { headers.merge('X-Qsql-Quote-Target' => '1') }
 
