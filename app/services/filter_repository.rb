@@ -10,12 +10,14 @@ class FilterRepository
     @account_id = account.id
   end
 
-  def categories(ordered: false)
-    read do |db|
+  def categories(ordered: false, direct: false)
+    load = lambda do |db|
       query = ordered ? Queries::Categories.variant(:order) : Queries::Categories
       categories = query.call(db, account_id: @account_id).map { |row| category_from(row) }
       load_rules(db, categories)
     end
+    categories = HomeTimelineDatabase.read_status_creation(ApplicationRecord, &load) if direct
+    categories || read(&load)
   end
 
   def count

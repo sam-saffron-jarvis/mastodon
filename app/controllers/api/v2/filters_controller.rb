@@ -34,8 +34,27 @@ class Api::V2::FiltersController < Api::BaseController
 
   private
 
+  def doorkeeper_token
+    return @doorkeeper_token if @native_filter_index_auth
+    return super if defined?(@doorkeeper_token) || action_name != 'index' || !NativeApiAuth.request_snapshot_present?(request)
+    return super unless NativeApiAuth.filters_index_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_filter_index_auth = true
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_filter_index_auth && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
+
   def set_filters
-    @filters = filter_repository.categories
+    @filters = filter_repository.categories(direct: @native_filter_index_auth)
   end
 
   def set_filter
