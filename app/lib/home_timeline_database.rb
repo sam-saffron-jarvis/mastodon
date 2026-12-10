@@ -59,6 +59,10 @@ module HomeTimelineDatabase
     unleased_status_creation_reader_available?(Doorkeeper::Application)
   end
 
+  def quote_render_reader_available?(model)
+    unleased_status_creation_reader_available?(model)
+  end
+
   def quote_tag_reader_available?
     # The exact HABTM cache key is checked by the quote reconciler.
     unleased_status_creation_reader_available?(Tag)

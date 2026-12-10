@@ -20,6 +20,9 @@ class NativeQuoteRender
   AR_VERSION = Gem::Version.new('8.1.4.1')
   REBLOG_SQL = 'SELECT 1 AS one FROM "statuses" WHERE "statuses"."deleted_at" IS NULL AND "statuses"."reblog_of_id" = $1 AND "statuses"."account_id" = $2 LIMIT $3'
   PIN_SQL = 'SELECT 1 AS one FROM "status_pins" WHERE "status_pins"."account_id" = $1 AND "status_pins"."status_id" = $2 LIMIT $3'
+  DOMAIN_SQL = 'SELECT 1 AS one FROM "account_domain_blocks" WHERE "account_domain_blocks"."account_id" = $1 AND "account_domain_blocks"."domain" IS NULL LIMIT $2'
+  INTEGER_RESULT = [ActiveRecord::Type::Integer.new(limit: 4)].freeze
+  VISIBILITY_NEUTRAL_OPTIONS = /\A(?:-c (?:lock_timeout=\d+|statement_timeout=\d+|jit=(?:on|off))(?:\s+|\z))*\z/
 
   class RenderPolicy < StatusPolicy
     private
@@ -28,7 +31,7 @@ class NativeQuoteRender
       current_account.blocked_by?(author, source: NativeQuoteBlockReads)
     end
   end
-  private_constant :ASSOCIATIONS, :AR_VERSION, :REBLOG_SQL, :PIN_SQL, :RenderPolicy
+  private_constant :ASSOCIATIONS, :AR_VERSION, :REBLOG_SQL, :PIN_SQL, :DOMAIN_SQL, :INTEGER_RESULT, :VISIBILITY_NEUTRAL_OPTIONS, :RenderPolicy
 
   def self.for(status, target, viewer)
     return unless ordinary_status?(status) && ordinary_status?(target) && ordinary_account?(viewer)
@@ -119,18 +122,26 @@ class NativeQuoteRender
   def reblogged(status, viewer)
     return yield unless status_viewer?(status, viewer) && !Status.current_scope && !Status.global_current_scope
 
-    result = read_flag(status.reblogs, { account: viewer }, REBLOG_SQL, [status.id, viewer.id, 1]) do |db|
-      NativeTimelineRelationshipQueries::RenderReblogged.call(db, viewer_id: viewer.id, status_id: status.id)
+    read = ->(db) { NativeTimelineRelationshipQueries::RenderReblogged.call(db, viewer_id: viewer.id, status_id: status.id) }
+    if direct_reflection?(status, :reblogs, Status, 'reblog_of_id') && Status.scope_for_association.values == Status.unscoped.recent.kept.values
+      result = read_direct_flag(Status.where(reblog_of_id: status.id), { account_id: viewer.id }, REBLOG_SQL, [status.id, viewer.id, 1], &read)
+      return result unless result.nil?
     end
+
+    result = read_flag(status.reblogs, { account: viewer }, REBLOG_SQL, [status.id, viewer.id, 1], &read)
     result.nil? ? yield : result
   end
 
   def pinned(status, viewer)
     return yield unless status_viewer?(status, viewer) && unscoped?(StatusPin)
 
-    result = read_flag(viewer.status_pins, { status: }, PIN_SQL, [viewer.id, status.id, 1]) do |db|
-      NativeTimelineRelationshipQueries::RenderPinned.call(db, viewer_id: viewer.id, status_id: status.id)
+    read = ->(db) { NativeTimelineRelationshipQueries::RenderPinned.call(db, viewer_id: viewer.id, status_id: status.id) }
+    if direct_reflection?(viewer, :status_pins, StatusPin, 'account_id')
+      result = read_direct_flag(StatusPin.where(account_id: viewer.id), { status_id: status.id }, PIN_SQL, [viewer.id, status.id, 1], &read)
+      return result unless result.nil?
     end
+
+    result = read_flag(viewer.status_pins, { status: }, PIN_SQL, [viewer.id, status.id, 1], &read)
     result.nil? ? yield : result
   end
 
@@ -155,10 +166,13 @@ class NativeQuoteRender
     # Don't overwrite an account's existing relationship map or read a
     # directed fact early for a later visibility predicate.
     viewer.send(:preloaded_relation, :domain_blocking_by_domain, domain) do
-      sql = 'SELECT 1 AS one FROM "account_domain_blocks" WHERE "account_domain_blocks"."account_id" = $1 AND "account_domain_blocks"."domain" IS NULL LIMIT $2'
-      result = read_flag(viewer.domain_blocks, { domain: }, sql, [viewer.id, 1]) do |db|
-        NativeQuoteRenderQueries::DomainBlock.call(db, account_id: viewer.id)
-      end
+      conditions = { domain: }
+      binds = [viewer.id, 1]
+      read = ->(db) { NativeQuoteRenderQueries::DomainBlock.call(db, account_id: viewer.id) }
+      result = if direct_reflection?(viewer, :domain_blocks, AccountDomainBlock, 'account_id')
+                 read_direct_flag(AccountDomainBlock.where(account_id: viewer.id), conditions, DOMAIN_SQL, binds, &read)
+               end
+      result = read_flag(viewer.domain_blocks, conditions, DOMAIN_SQL, binds, &read) if result.nil?
       result.nil? ? viewer.domain_blocking?(domain) : result
     end
   end
@@ -302,6 +316,50 @@ class NativeQuoteRender
 
   def exact_reader?(model)
     ActiveRecord.gem_version == AR_VERSION && ActiveRecord.query_transformers.empty? && HomeStatusRenderReads.quote_create_connection?(model)
+  end
+
+  def direct_reflection?(owner, name, model, foreign_key)
+    return false unless direct_reader?(model) && !owner.association_cached?(name)
+    return false unless owner.method(name).owner.equal?(owner.class.send(:generated_association_methods))
+
+    return false unless model == Status || unscoped?(model)
+
+    reflection = owner.class._reflect_on_association(name)
+    reflection&.klass == model && reflection.macro == :has_many && !reflection.has_scope? && !reflection.through_reflection? &&
+      !reflection.type && !reflection.options[:disable_joins] && reflection.foreign_key == foreign_key && reflection.active_record_primary_key == 'id'
+  end
+
+  def direct_reader?(model)
+    return false unless exact_reader?(model) && HomeTimelineDatabase.quote_render_reader_available?(model)
+    return false if ActiveRecord.disable_prepared_statements || ActiveSupport::IsolatedExecutionState[:active_record_prepared_statements_disabled_cache].present?
+    return false unless model.send(:schema_loaded?) && ENV['PGSERVICE'].blank? && VISIBILITY_NEUTRAL_OPTIONS.match?(ENV['PGOPTIONS'].to_s)
+
+    config = model.connection_pool.db_config.configuration_hash
+    config[:prepared_statements].to_s != 'false' && config.values_at(:schema_search_path, :schema_order, :variables, :options, :service, :default_timezone).all?(&:blank?)
+  end
+
+  def read_direct_flag(relation, conditions, expected_sql, expected_binds)
+    query = relation.send(:construct_relation_for_exists, conditions)
+    collector = Arel::Collectors::Composite.new(Arel::Collectors::SQLString.new, Arel::Collectors::Bind.new)
+    collector.retryable = collector.preparable = true
+    sql, binds = Arel::Visitors::PostgreSQL.new(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter).compile(query.arel.ast, collector)
+    return unless sql == expected_sql && binds.map(&:value_for_database) == expected_binds
+
+    model = relation.klass
+    result = model.connection_pool.query_cache.compute_if_absent([sql, binds]) do
+      exists = HomeTimelineDatabase.with(connection_owner: model) do |db|
+        yield db
+      rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+        raise unless QsqlReadFallback.recoverable?(e, db)
+
+        nil
+      end
+      return if exists.nil?
+
+      rows = exists ? [[1]] : []
+      ActiveRecord::Result.new(['one'], rows, INTEGER_RESULT, affected_rows: rows.size)
+    end
+    !result.empty?
   end
 
   def read_flag(relation, conditions, expected_sql, expected_binds)
