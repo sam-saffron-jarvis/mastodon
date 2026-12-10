@@ -7,7 +7,7 @@ RSpec.describe 'Direct hashtag-free quote reconciliation', :clean_committed_reco
 
   before do
     allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    Status.reflect_on_association(:tags).through_reflection.klass.load_schema
+    Status._reflect_on_association(:tags).through_reflection.klass.load_schema
   end
 
   it 'installs the sampled empty association without a Rails checkout', :aggregate_failures do

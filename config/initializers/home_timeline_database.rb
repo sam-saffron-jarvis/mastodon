@@ -14,4 +14,5 @@ Rails.application.config.after_initialize do |app|
   end
 
   HomeTimelineDatabase.warm_follow_metadata(app.config.qsql)
+  HomeTimelineDatabase.warm_quote_tag_metadata(app.config.qsql)
 end

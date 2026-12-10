@@ -126,6 +126,16 @@ module HomeTimelineDatabase
     Rails.logger.warn("Standalone follow metadata warmup skipped (#{e.class})")
   end
 
+  def warm_quote_tag_metadata(qsql)
+    return unless Rails.env.production? && ENV['QSQL_WRITE_EXPERIMENT'] == '1'
+    return if qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
+
+    model = Status._reflect_on_association(:tags).through_reflection.klass
+    model.connection_pool.with_connection(prevent_permanent_checkout: true) { model.load_schema }
+  rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid => e
+    Rails.logger.warn("Quote tag metadata warmup skipped (#{e.class})")
+  end
+
   def default_follow_write_enabled?
     ENV.fetch('QSQL_FOLLOW_DEFAULT_WRITE', '1') == '1'
   end
