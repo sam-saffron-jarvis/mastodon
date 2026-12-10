@@ -58,6 +58,31 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
     expect(RemovalWorker).to have_enqueued_sidekiq_job(boost.id).once
   end
 
+  it 'keeps the authorization cache when an incoming block commits between policy checks', :aggregate_failures do
+    actor_id = user.account_id
+    author_id = target.account_id
+    reads = 0
+    allow(NativeStatusCreationQueries::QuoteBlockingPair).to receive(:call).and_wrap_original do |read, db, **binds|
+      result = read.call(db, **binds)
+      if binds.values_at(:account_id, :target_account_id) == [author_id, actor_id]
+        reads += 1
+        if reads == 1
+          Thread.new do
+            Block.with_connection { Block.create!(account_id: author_id, target_account_id: actor_id) }
+          end.value
+        end
+      end
+      result
+    end
+
+    request_status_action('reblog')
+
+    expect(reads).to eq(1)
+    expect(response).to have_http_status(:ok)
+    expect(Block.uncached { Block.exists?(account_id: author_id, target_account_id: actor_id) }).to be(true)
+    expect(user.account.statuses.where(reblog_of_id: target.id).count).to eq(1)
+  end
+
   it 'keeps the guarded insert once under the existing reblog lock', :aggregate_failures do
     expect(NativeReblogWriteQueries::InsertGuarded).to receive(:call).once.and_call_original
 
