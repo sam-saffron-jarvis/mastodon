@@ -86,6 +86,8 @@ def expect_dispatch(index, opt_in, witness):
                 expected += [['NativeReblogWriteQueries::InsertGuarded', False, 1, None]]
         else:
             expected += [[reads + 'OwnedBoost']]
+            if index == 3:
+                expected += [['NativeReblogWriteQueries::DiscardBoost', False, 1, None]]
     elif index == 1:
         expected += [['rails-status-insert']]
     require(witness == expected, f'missing, extra, or misordered guarded dispatch: {witness!r}')

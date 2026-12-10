@@ -22,7 +22,9 @@ module NativeReblogWriteQueries
   # a kept predicate: a concurrent discard still counts as an updated row.
   DiscardBoost = exec <<~SQL.squish
     UPDATE statuses
-    SET deleted_at = :deleted_at::timestamp, updated_at = :updated_at::timestamp
+    SET deleted_at = :deleted_at::timestamp /*updated_at*/
     WHERE id = :id::bigint
   SQL
+  DiscardBoost.optional(:updated_at, ', updated_at = :updated_at::timestamp')
+  DiscardBoost.variant(:updated_at)
 end

@@ -108,18 +108,23 @@ module Status::SafeReblogInsert
       return super unless table_name == 'statuses' && primary_key == 'id' && !locking_enabled?
       return super if current_scope || global_current_scope || default_scopes?(all_queries: true)
       return super unless constraints.keys == ['id'] && constraints['id'].is_a?(Integer)
-      return super unless values.keys.sort == DISCARD_COLUMNS && columns_hash['id']&.sql_type == 'bigint'
-      return super unless DISCARD_COLUMNS.all? { |name| columns_hash[name]&.sql_type == 'timestamp without time zone' }
+      columns = values.keys.sort
+      return super unless (columns == ['deleted_at'] || columns == DISCARD_COLUMNS) && columns_hash['id']&.sql_type == 'bigint'
+      return super unless columns.all? { |name| columns_hash[name]&.sql_type == 'timestamp without time zone' }
       return super unless ActiveRecord.default_timezone == :utc && ActiveRecord.query_transformers.empty? && ActiveRecord.db_warnings_action.nil?
 
       connection = connection_pool.active_connection
       return super unless connection.is_a?(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter) && connection.open_transactions == 1
       return super unless connection.default_timezone == :utc && !connection.preventing_writes?
 
-      statement = NativeReblogWriteQueries::DiscardBoost
+      statement = if columns.size == 2
+                    NativeReblogWriteQueries::DiscardBoost.variant(:updated_at)
+                  else
+                    NativeReblogWriteQueries::DiscardBoost.variant
+                  end
       return super unless Qsql.source.is_a?(Qsql::Rails::Source) && statement.compiled?
 
-      binds = DISCARD_COLUMNS.to_h { |name| [name.to_sym, values.fetch(name).value_for_database] }
+      binds = columns.to_h { |name| [name.to_sym, values.fetch(name).value_for_database] }
       return super unless binds.values.all? { |time| time.is_a?(Time) }
 
       # Return the affected-row count, including zero. Rails uses it to decide

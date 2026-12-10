@@ -6,7 +6,7 @@ RSpec.describe Status::SafeReblogInsert, :clean_committed_records, use_transacti
   subject(:boost) { Fabricate(:account).statuses.create!(reblog: target, text: '', visibility: :public) }
 
   let(:target) { Fabricate(:status) }
-  let(:statement) { NativeReblogWriteQueries::DiscardBoost }
+  let(:statement) { NativeReblogWriteQueries::DiscardBoost.variant(:updated_at) }
   let(:stored_boost) { Status.unscoped.where(id: boost.id) }
 
   before do
@@ -45,6 +45,19 @@ RSpec.describe Status::SafeReblogInsert, :clean_committed_records, use_transacti
   ensure
     Status.skip_callback(:discard, :before, callback)
     Status.skip_callback(:discard, :after, callback)
+  end
+
+  it 'touches only deleted_at when stock timestamps have not changed' do
+    unchanged = NativeReblogWriteQueries::DiscardBoost.variant
+    Status.with_connection(prevent_permanent_checkout: true) do
+      Qsql.source.with(connection_owner: Status) { |db| unchanged.compile!(db) }
+    end
+    expect(unchanged).to receive(:call).with(anything, id: boost.id, deleted_at: boost.updated_at.getutc).once.and_call_original
+
+    travel_to(boost.updated_at, with_usec: true) { expect(discard_natively).to be(true) }
+
+    expect(boost.saved_changes.keys).to eq(['deleted_at'])
+    expect(TriggerWebhookWorker).to have_received(:perform_async).with('status.updated', 'Status', boost.id).once
   end
 
   it 'still reports a successful discard of a deleted row without an update webhook' do

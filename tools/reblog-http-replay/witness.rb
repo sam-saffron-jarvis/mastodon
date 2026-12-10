@@ -26,7 +26,7 @@ module ReblogHttpWitness
         observations << ['rails-status-insert'] if payload[:sql].to_s.start_with?('INSERT INTO "statuses"')
       elsif event == 'instantiation.active_record'
         counts[:instantiation] += 1
-      elsif label == 'NativeReblogWriteQueries::InsertGuarded'
+      elsif label == 'NativeReblogWriteQueries::InsertGuarded' || label.start_with?('NativeReblogWriteQueries::DiscardBoost')
         observations << [label, payload[:prepared], payload[:rows], payload[:error]&.class_name]
       elsif label.start_with?('NativeApiAuthQueries::', 'NativeReblogReadQueries::', 'NativeReblogWriteQueries::') || label == 'NativeStatusCreationQueries::QuoteBlockingPair'
         observations << [label]

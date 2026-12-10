@@ -33,6 +33,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
       native_write(:status_unreblog) { nil } unless @native_reblog_auth
       @reblog = @status.reblog
       count = [@reblog.reblogs_count - 1, 0].max
+      @status.native_reblog_discard = true if owned
       @status.discard
       RemovalWorker.perform_async(@status.id)
     else
