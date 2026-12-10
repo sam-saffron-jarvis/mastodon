@@ -1,12 +1,19 @@
 # frozen_string_literal: true
 
 class PostStatusService::ImmediateCreation
+  AR_VERSION = Gem::Version.new('8.1.4.1')
+  private_constant :AR_VERSION
+
   class << self
     # Interim AR adapter. Keep the association builder: it applies attributes
     # in order and installs the account inverse before preflight observes it.
     # The caller owns idempotency and dispatch, not this transaction.
     def call(account, attributes, allowed_mentions:, quoted_status:, visibility:, native_plain_commit: false, native_quote_status_insert: false)
-      status = account.statuses.new(attributes)
+      status = if native_quote_status_insert && ordinary_quote_build?(account, attributes)
+                 build_quote_draft(account, attributes)
+               else
+                 account.statuses.new(attributes)
+               end
       status.plain_commit_with_qsql = native_plain_commit
       # An empty scan on a fresh plain draft has no prior rows to reconcile.
       omit_empty_scan = native_plain_commit || (native_quote_status_insert && empty_quote_draft?(status))
@@ -35,6 +42,34 @@ class PostStatusService::ImmediateCreation
     end
 
     private
+
+    def ordinary_quote_build?(account, attributes)
+      return false unless ActiveRecord.gem_version == AR_VERSION && ActiveRecord.query_transformers.empty?
+      return false unless HomeTimelineDatabase.status_creation_reader_available?(Status)
+      return false unless account.instance_of?(Account) && account.persisted? && !account.strict_loading? && !account.association_cached?(:statuses)
+      return false unless account.method(:statuses).owner.equal?(Account.send(:generated_association_methods))
+      return false unless attributes[:media_attachments] == [] && attributes[:ordered_media_attachment_ids] == [] && !attributes.key?(:poll_attributes)
+      return false if Status.current_scope || Status.global_current_scope
+      return false unless Status.scope_for_association.values == Status.unscoped.recent.kept.values
+
+      reflection = Account.reflect_on_association(:statuses)
+      reflection&.macro == :has_many && reflection.klass == Status && !reflection.through_reflection? && !reflection.has_scope? &&
+        reflection.foreign_key == 'account_id' && reflection.active_record_primary_key == 'id' && reflection.inverse_of&.name == :account &&
+        reflection.options[:as].nil? && !reflection.options[:disable_joins]
+    end
+
+    def build_quote_draft(account, attributes)
+      association = account.association(:statuses)
+      # The checked has-many scope adds only the owner and the kept predicate.
+      # Supply those before after_initialize, with the real inverse and the
+      # same add callbacks, without compiling an alias-tracked Rails scope.
+      draft = Status.new(attributes) do |status|
+        status.account_id = account.id
+        status.deleted_at = nil
+        association.set_inverse_instance(status)
+      end
+      association.add_to_target(draft, replace: true)
+    end
 
     def empty_quote_draft?(status)
       status.instance_of?(Status) && status.local? && status.new_record? && status.id.nil? && !status.strict_loading? &&
