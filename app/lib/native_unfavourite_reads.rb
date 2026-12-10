@@ -10,6 +10,7 @@ module NativeUnfavouriteReads
   # a token or owner. The controller also checks the validated bearer owner.
   def request_id(request)
     return unless request.post?
+    return unless request.get_header('HTTP_AUTHORIZATION')
 
     path = request.path_info
     return unless path.ascii_only? && request.get_header('REQUEST_URI') == path

@@ -723,6 +723,7 @@ module NativeApiAuth
 
   def reblog_auth_request?(request)
     return false unless request.post?
+    return false unless request.get_header('HTTP_AUTHORIZATION')
 
     path = request.path_info
     return false unless path.ascii_only? && request.get_header('REQUEST_URI') == path
