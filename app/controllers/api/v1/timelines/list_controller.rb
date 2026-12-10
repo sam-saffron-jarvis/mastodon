@@ -27,8 +27,40 @@ class Api::V1::Timelines::ListController < Api::V1::Timelines::BaseController
 
   private
 
+  def doorkeeper_token
+    return @doorkeeper_token if @native_list_timeline_id
+    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
+
+    id = NativeListTimeline.request_id(request)
+    return super unless id
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_list_timeline_id = id
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_list_timeline_id && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
+
   def set_list
-    @list = Lists::List.find_owned!(current_user.account_id, params[:id])
+    account_id = current_user.account_id
+    if @native_list_timeline_id
+      owner_lookup = HomeTimelineDatabase.read_status_creation(ApplicationRecord) do |db|
+        [ListQueries::OwnedById.call(db, account_id:, id: @native_list_timeline_id)]
+      end
+      if owner_lookup
+        @list = Lists::List.from_row(owner_lookup.first) || raise(ActiveRecord::RecordNotFound)
+        return
+      end
+    end
+
+    @list = Lists::List.find_owned!(account_id, params[:id])
   end
 
   def set_statuses
