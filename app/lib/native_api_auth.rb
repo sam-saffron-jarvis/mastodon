@@ -658,6 +658,18 @@ module NativeApiAuth
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
   end
 
+  def poll_show_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path&.start_with?('/api/v1/polls/') && request.get? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless request.get_header('QUERY_STRING').to_s.empty?
+    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    id = path[%r{\A/api/v1/polls/([1-9][0-9]{0,18})\z}, 1]
+    return false unless id && id.to_i < 2**63 && canonical_empty_get?(request, path, route_keys: [:id])
+
+    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/polls', action: 'show', id: }
+  end
+
   def filters_index_request?(request)
     path = '/api/v2/filters'
     return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION')
