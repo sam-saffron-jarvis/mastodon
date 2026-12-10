@@ -40,7 +40,8 @@ RSpec.describe PostStatusService::StandaloneQuoteFinalSave, :clean_committed_rec
           events << [call.method_id, call.lineno, !call.return_value.nil? && call.return_value != false]
         end
       end
-      expect(watch.enable { phase.send(:supported?) }).to be(true), events.inspect
+      cached = Status.reflect_on_all_associations.select { |reflection| draft.association_cached?(reflection.name) }.map(&:name)
+      expect(watch.enable { phase.send(:supported?) }).to be(true), [cached, events].inspect
     end
   end
 
