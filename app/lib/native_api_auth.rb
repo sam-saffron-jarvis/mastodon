@@ -28,6 +28,9 @@ module NativeApiAuth
   ACCOUNT_SAFETY_INDEX_PATHS = { '/api/v1/mutes' => 'api/v1/mutes', '/api/v1/blocks' => 'api/v1/blocks' }.freeze
   ACCOUNT_SAFETY_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|since_id)=[1-9][0-9]{0,18})\z/
   private_constant :ACCOUNT_SAFETY_INDEX_PATHS, :ACCOUNT_SAFETY_INDEX_QUERY
+  FAVOURITES_INDEX_PATH = '/api/v1/favourites'
+  FAVOURITES_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})\z/
+  private_constant :FAVOURITES_INDEX_PATH, :FAVOURITES_INDEX_QUERY
   SEARCH_PATH = '/api/v2/search'
   SEARCH_TERM = /[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}/
   SEARCH_TYPE = /(?:accounts|statuses|hashtags)/
@@ -806,6 +809,27 @@ module NativeApiAuth
     return true unless request.respond_to?(:path_parameters)
 
     request.path_parameters == { controller:, action: 'index' } &&
+      request.request_parameters.empty? && request.query_parameters == options
+  end
+
+  def favourites_index_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path == FAVOURITES_INDEX_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+
+    query = request.get_header('QUERY_STRING').to_s
+    return false unless query.empty? || (query.bytesize <= 38 && query.ascii_only? && FAVOURITES_INDEX_QUERY.match?(query))
+
+    target = query.empty? ? path : "#{path}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
+    return false unless canonical_bodyless_bearer?(request)
+
+    options = query.split('&').to_h { |pair| pair.split('=', 2) }
+    return false if options.values.any? { |value| value.to_i >= 2**63 }
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/favourites', action: 'index' } &&
       request.request_parameters.empty? && request.query_parameters == options
   end
 
