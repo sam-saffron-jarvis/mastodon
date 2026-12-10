@@ -12,13 +12,14 @@ module NativeStatusShow
       return unless authorization.nil?
       return if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
     else
-      return unless authorization&.start_with?('Bearer ') && NativeApiAuth.supported_token?(authorization.delete_prefix('Bearer '))
+      return unless authorization&.start_with?('Bearer ')
     end
     return unless request.get?
 
     path = request.path_info
     id = path[PATH, 1] if path.ascii_only?
     return unless id && id.to_i < 2**63 && request.script_name.empty?
+    return unless anonymous || NativeApiAuth.supported_token?(authorization.delete_prefix('Bearer '))
     return if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
     return if request.get_header('HTTP_X_QSQL_NATIVE') == '1' || request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
     return unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_COOKIE').to_s.empty?

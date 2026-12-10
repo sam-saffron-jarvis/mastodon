@@ -656,7 +656,7 @@ module NativeApiAuth
     request.request_parameters.empty? && request.query_parameters == { 'timeline' => ['notifications'] }
   end
 
-  def canonical_empty_get?(request, path)
+  def canonical_empty_get?(request, path, route_keys: [])
     return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
 
     original = request.get_header('ORIGINAL_FULLPATH')
@@ -665,7 +665,7 @@ module NativeApiAuth
     return false unless canonical_read_bearer?(request)
     return true unless request.respond_to?(:request_parameters)
 
-    request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
+    request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - (%i(controller action) + route_keys)).empty?
   end
 
   def canonical_read_bearer?(request)

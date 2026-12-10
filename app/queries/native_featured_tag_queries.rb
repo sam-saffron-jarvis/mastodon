@@ -13,6 +13,12 @@
 module NativeFeaturedTagQueries
   extend Qsql::Queries
 
+  # Account lookup for the public featured-tags action (not account show).
+  ApiAccount = one <<~SQL
+    SELECT id, username, domain, suspended_at, requested_deletion_at
+    FROM accounts WHERE id = :account_id AND requested_deletion_at IS NULL
+  SQL
+
   # Rows for one account, optionally narrowed to tag ids. Tag attributes come
   # along in the same statement, like the stock `includes(:tag)` association.
   ForAccount = many(<<~SQL)
