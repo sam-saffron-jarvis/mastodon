@@ -184,9 +184,17 @@ class PostStatusService::StandalonePendingQuote
   end
 
   def stock_callbacks?
-    root = Rails.root.to_s
+    # Bundler can expose an installation through a symlink while Ruby records
+    # the callback's source under the real (or another symlinked) path.
+    root = Rails.root.realpath.to_s
     app_files = MODEL_CALLBACK_FILES.map { |path| File.join(root, path) }
-    framework = %w(activerecord activemodel).map { |name| "#{Gem.loaded_specs.fetch(name).full_gem_path}/lib/" }
+    framework = %w(activerecord activemodel).map { |name| "#{File.realpath('lib', Gem.loaded_specs.fetch(name).full_gem_path)}/" }
+    checked_files = Hash.new do |results, file|
+      canonical = File.realpath(file, root) if file
+      results[file] = canonical && (app_files.include?(canonical) || canonical.start_with?(*framework))
+    rescue SystemCallError
+      results[file] = false
+    end
     [Status, Conversation, Quote].all? do |model|
       # Schema metadata was checked above. Resolve generated predicates such
       # as Conversation#uri? without requiring a prior request to that model.
@@ -198,7 +206,8 @@ class PostStatusService::StandalonePendingQuote
           filters.all? do |filter|
             next true if event == :create && filter.equal?(Mastodon::Snowflake::Callbacks)
 
-            callback_files(model, filter).all? { |file| file && (app_files.include?(file) || file.start_with?(*framework)) }
+            files = callback_files(model, filter)
+            files.all? { |file| checked_files[file] }
           end
         end
       end

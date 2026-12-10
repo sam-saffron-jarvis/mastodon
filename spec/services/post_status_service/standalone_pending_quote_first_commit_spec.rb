@@ -40,7 +40,9 @@ RSpec.describe PostStatusService::ImmediateCreation, :clean_committed_records, u
     trace = TracePoint.new(:return, :b_return) do |event|
       next unless event.self.equal?(phase) && !event.return_value && event.path.end_with?('/standalone_pending_quote.rb')
 
-      detail = %i[model table filter].filter_map do |name|
+      next if event.event == :b_return && !(event.method_id == :stock_callbacks? && event.binding.local_variable_defined?(:filter))
+
+      detail = %i[model table filter files].filter_map do |name|
         next unless event.binding.local_variable_defined?(name)
 
         value = event.binding.local_variable_get(name)
