@@ -22,7 +22,7 @@ class Api::V1::Announcements::ReactionsController < Api::BaseController
 
   def doorkeeper_token
     return @doorkeeper_token if @native_announcement_reaction_auth
-    return super if action_name != 'update' || defined?(@doorkeeper_token)
+    return super if defined?(@doorkeeper_token)
     return super unless NativeApiAuth.request_snapshot_present?(request) && NativeApiAuth.announcement_reaction_request?(request)
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)

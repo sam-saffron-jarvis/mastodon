@@ -384,7 +384,7 @@ module NativeApiAuth
 
   def announcement_reaction_request?(request)
     path = request.get_header('PATH_INFO')
-    return false unless request.put? && path&.start_with?('/api/v1/announcements/') && request.get_header('HTTP_AUTHORIZATION')
+    return false unless (request.put? || request.delete?) && path&.start_with?('/api/v1/announcements/') && request.get_header('HTTP_AUTHORIZATION')
     return false unless path.bytesize <= 440 && path.ascii_only? && request.get_header('QUERY_STRING').to_s.empty?
     return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
 
@@ -403,7 +403,8 @@ module NativeApiAuth
     return false unless name.valid_encoding?
     return true unless request.respond_to?(:path_parameters)
 
-    request.path_parameters == { controller: 'api/v1/announcements/reactions', action: 'update', announcement_id:, id: name } &&
+    action = request.put? ? 'update' : 'destroy'
+    request.path_parameters == { controller: 'api/v1/announcements/reactions', action:, announcement_id:, id: name } &&
       request.request_parameters.empty? && request.query_parameters.empty?
   end
 
