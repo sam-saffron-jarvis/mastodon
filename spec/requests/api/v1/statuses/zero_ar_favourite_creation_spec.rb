@@ -573,7 +573,10 @@ RSpec.describe 'Zero-AR favourite creation diagnostic', :clean_committed_records
     post "#{path}?access_token=another-credential", headers: headers_with_opt_in
     post path, params: { access_token: 'another-credential' }, headers: headers_with_opt_in
     post path, headers: headers_with_opt_in.merge('HTTP_COOKIE' => 'unrelated=1')
-    post path.sub('/favourite', '/unfavourite'), headers: headers_with_opt_in
+    # Isolate the favourite route selector from unfavourite's own token snapshot.
+    ClimateControl.modify(QSQL_UNFAVOURITE_AUTH_EXPERIMENT: '0') do
+      post path.sub('/favourite', '/unfavourite'), headers: headers_with_opt_in
+    end
 
     expect(FavouriteRepository.count_for(status.id)).to eq(0)
   end
