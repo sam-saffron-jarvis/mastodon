@@ -219,16 +219,17 @@ class FavouriteRepository
         change_counter(status, 1, db: db)
         FavouriteEntry.new(row, account: account, status: status)
       end
-    rescue PG::UniqueViolation => e
-      # Keep the repository's conflict error; don't turn it into a second lookup
-      # or another write, even if it arose at COMMIT.
-      raise ActiveRecord::RecordNotUnique, e.message
-    rescue PG::ReadOnlySqlTransaction => e
-      raise ActiveRecord::ReadOnlyError, e.message
     end
 
     def insert_row!(account, status, db: nil)
-      row = run(Queries::Insert, db: db, account_id: account.id, status_id: status.id, now: Time.current.floor(6))
+      account_id = account.id
+      status_id = status.id
+      now = Time.current.floor(6)
+      row = if db
+              Queries::Insert.call(db, account_id:, status_id:, now:)
+            else
+              run(Queries::Insert, account_id:, status_id:, now:)
+            end
       return row if row
 
       entry = FavouriteEntry.new(account: account, status: status)

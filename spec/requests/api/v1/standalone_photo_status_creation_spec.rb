@@ -14,18 +14,8 @@ RSpec.describe 'Standalone photo status creation', :clean_committed_records, use
   end
   let(:payload) { { status: 'Local photo', media_ids: [photo.id.to_s] } }
 
-  around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
-    example.run
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    pool&.disconnect!
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
   before { headers }
@@ -216,7 +206,7 @@ RSpec.describe 'Standalone photo status creation', :clean_committed_records, use
       db.pg.exec('SELECT 1 / 0')
     end
 
-    expect { create_status(params) }.to raise_error(PG::DivisionByZero)
+    expect { create_status(params) }.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
 
     expect(user.account.statuses).not_to exist
     expect(Conversation.where(parent_account_id: user.account_id)).not_to exist
@@ -232,15 +222,18 @@ RSpec.describe 'Standalone photo status creation', :clean_committed_records, use
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     allow(HomeTimelineDatabase).to receive(:with_status_photo_creation_writer).and_wrap_original do |writer, &write|
       writer.call do |db|
-        allow(db).to receive(:transaction).and_wrap_original do |transaction, &block|
-          transaction.call(&block)
-          raise PG::ConnectionBad, 'lost COMMIT acknowledgement'
+        allow(db.pg).to receive(:exec).and_wrap_original do |exec, sql, *args, &result|
+          value = exec.call(sql, *args, &result)
+          raise PG::ConnectionBad, "lost COMMIT acknowledgement
+" if sql == 'COMMIT'
+
+          value
         end
         write.call(db)
       end
     end
 
-    expect { create_status(params) }.to raise_error(PG::ConnectionBad, 'lost COMMIT acknowledgement')
+    expect { create_status(params) }.to raise_error(ActiveRecord::ConnectionFailed, /lost COMMIT acknowledgement/)
 
     expect(photo.reload.status_id).to eq(user.account.statuses.sole.id)
     expect(rate.to_headers['X-RateLimit-Remaining'].to_i).to eq(remaining - 1)

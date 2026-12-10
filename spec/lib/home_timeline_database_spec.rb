@@ -2,50 +2,104 @@
 
 require 'rails_helper'
 
-RSpec.describe HomeTimelineDatabase do
+RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
   module HomeTimelineDatabaseSpecQueries
     extend Qsql::Queries
 
     Database = value('SELECT current_database()::text')
-    Write = exec('UPDATE settings SET value = value WHERE false')
   end
 
-  let(:config) { ApplicationRecord.connection_db_config }
-  let(:qsql) { Rails.application.config.qsql }
-  let(:configs) { instance_double(ActiveRecord::DatabaseConfigurations) }
+  let(:attributes) { { id: -901, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.current } }
 
-  before do
-    allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new('production'))
-    allow(configs).to receive(:configs_for).with(env_name: 'production', name: 'primary', include_hidden: true).and_return(config)
-    allow(configs).to receive(:configs_for).with(env_name: 'production', name: 'replica', include_hidden: true).and_return(config)
-    described_class.configure(configs, qsql, replica: true)
+  it 'keeps the default Rails source and validates exact parent-stat labels', :aggregate_failures do
+    settings = Rails.configuration.qsql
+    query = NativeStatusCreationQueries::UpdateParentStatusStat
+    labels = query.combinations(8).map { |parts| query.variant(*parts).label }
+
+    expect(Qsql.source).to be_a(Qsql::Rails::Source)
+    expect(Qsql.direct_source).to be_a(Qsql::Rails::DirectSource)
+    expect(settings.direct_pool_size).to eq(2)
+    expect(settings.allowed_writes.grep(/\A#{Regexp.escape(query.name)}/)).to match_array(labels)
+    expect(Rails.configuration.x.qsql_direct_write_grants.fetch(:status_creation)).to include(*labels)
   end
 
-  after do
-    described_class.remove_instance_variable(:@pools).values.uniq.each(&:disconnect!)
+  it 'uses the default Rails source outside production' do
+    expect(Qsql.source).to receive(:with).with(connection_owner: Status).and_call_original
+    expect(Qsql.direct_source).not_to receive(:with)
+
+    described_class.with { |db| HomeTimelineDatabaseSpecQueries::Database.call(db) }
   end
 
-  it 'routes to distinct direct pools without checking out a Rails connection', :aggregate_failures do
-    expect(Qsql.source).not_to receive(:with)
-    readers = [:writing, :reading].map do |role|
-      allow(ApplicationRecord).to receive(:current_role).and_return(role)
+  context 'when using the direct source' do
+    before { allow(described_class).to receive(:direct_available?).and_return(true) }
+
+    it 'permits the scoped write on the primary and translates insert races', :aggregate_failures do
+      expect(Qsql.source).not_to receive(:with)
+      allow(Status.connection_pool).to receive(:checkout).and_call_original
+
+      ActiveRecord::Base.while_preventing_writes do
+        expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::ReadOnlyError)
+      end
+
+      expect(described_class.insert_everyone(**attributes).id).to eq(attributes[:id])
+      expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::RecordNotUnique) do |error|
+        expect(error.cause).to be_a(PG::UniqueViolation)
+      end
+
       described_class.with do |db|
-        expect(HomeTimelineDatabaseSpecQueries::Database.call(db)).to eq(config.database)
-        db.pg.backend_pid
+        expect { NativeApiAuthQueries::InsertEveryone.call(db, **attributes) }.to raise_error(ActiveRecord::ReadOnlyError, /not permitted by this sidecar lease/)
+      end
+      expect(Status.connection_pool).not_to have_received(:checkout)
+    ensure
+      UserRole.where(id: attributes[:id]).delete_all
+    end
+
+    context 'with a replica role' do
+      around do |example|
+        handler = ApplicationRecord.connection_handler
+        owner = ApplicationRecord.connection_specification_name
+        existing = handler.retrieve_connection_pool(owner, role: :reading)
+        connection_class = ApplicationRecord.connection_class?
+        unless existing
+          replica = ActiveRecord::Base.configurations.configs_for(env_name: Rails.env, name: 'replica', include_hidden: true)
+          handler.establish_connection(replica, owner_name: ApplicationRecord, role: :reading)
+        end
+        ApplicationRecord.connection_class = true
+        example.run
+      ensure
+        handler.remove_connection_pool(owner, role: :reading) unless existing
+        ApplicationRecord.connection_class = connection_class
+      end
+
+      it 'uses a distinct reader, preserves explicit primary reads, and refuses reader writes', :aggregate_failures do
+        expect(Qsql.source).not_to receive(:with)
+        primary_pool = ActiveRecord::Base.connection_pool
+        writer = described_class.with { |db| db.pg.backend_pid }
+
+        ApplicationRecord.connected_to(role: :reading) do
+          replica_pool = Status.connection_pool
+          expect(replica_pool.db_config).to be_replica
+          reader = described_class.with do |db|
+            expect(HomeTimelineDatabaseSpecQueries::Database.call(db)).to eq(replica_pool.db_config.database)
+            db.pg.backend_pid
+          end
+          primary = described_class.with(connection_owner: ActiveRecord::Base) { |db| db.pg.backend_pid }
+          expect(reader).not_to eq(writer)
+          expect(primary).to eq(writer)
+          expect(replica_pool).not_to be_active_connection
+          expect(primary_pool).not_to be_active_connection
+
+          allowed_writes = Rails.configuration.x.qsql_direct_write_grants.fetch(:everyone_role)
+          Qsql.direct_source.with(connection_owner: UserRole, allowed_writes:) do |db|
+            expect { NativeApiAuthQueries::InsertEveryone.call(db, **attributes) }.to raise_error(ActiveRecord::ReadOnlyError, /selected pool's role is :reading/)
+          end
+        end
       end
     end
-    expect(readers.uniq.size).to eq(2)
-  end
-
-  it 'keeps the primary connection for an explicit Active Record base read inside the page reader' do
-    allow(ApplicationRecord).to receive(:current_role).and_return(:reading)
-    reader = described_class.with { |db| db.pg.backend_pid }
-    primary = described_class.with(connection_owner: ActiveRecord::Base) { |db| db.pg.backend_pid }
-
-    expect(primary).not_to eq(reader)
   end
 
   describe '.warm_follow_metadata' do
+    let(:qsql) { Rails.configuration.qsql }
     let(:pool) { Follow.connection_pool }
 
     around do |example|
@@ -53,6 +107,7 @@ RSpec.describe HomeTimelineDatabase do
     end
 
     before do
+      allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new('production'))
       allow(qsql).to receive(:skip_boot).and_return(false)
       allow(described_class).to receive(:follow_creation_writer_available?).and_return(true)
       allow(pool).to receive(:with_connection).and_call_original
@@ -121,37 +176,6 @@ RSpec.describe HomeTimelineDatabase do
       expect(Rails.logger).to receive(:warn).with('Standalone follow metadata warmup skipped (ActiveRecord::StatementInvalid)')
 
       described_class.warm_follow_metadata(qsql)
-    end
-  end
-
-  describe '.insert_everyone', use_transactional_tests: false do
-    let(:attributes) { { id: -901, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.current } }
-
-    after { UserRole.where(id: attributes[:id]).delete_all }
-
-    it 'permits the named write only in a writable writer context and translates insert races', :aggregate_failures do
-      allow(ApplicationRecord).to receive(:current_preventing_writes).and_return(true)
-      expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::ReadOnlyError)
-
-      allow(ApplicationRecord).to receive(:current_preventing_writes).and_return(false)
-      allow(ApplicationRecord).to receive(:current_role).and_return(:reading)
-      expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::ReadOnlyError)
-
-      allow(ApplicationRecord).to receive(:current_role).and_return(:writing)
-      expect(described_class.insert_everyone(**attributes).id).to eq(attributes[:id])
-      expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::RecordNotUnique)
-
-      described_class.with do |db|
-        expect { HomeTimelineDatabaseSpecQueries::Write.call(db) }.to raise_error(ActiveRecord::ReadOnlyError)
-      end
-    end
-  end
-
-  it 'rejects writes on the reader without mutating the server session' do
-    allow(ApplicationRecord).to receive(:current_role).and_return(:reading)
-
-    described_class.with do |db|
-      expect { HomeTimelineDatabaseSpecQueries::Write.call(db) }.to raise_error(ActiveRecord::ReadOnlyError)
     end
   end
 end

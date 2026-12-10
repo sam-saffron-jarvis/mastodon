@@ -142,10 +142,16 @@ module NativeFollowPairValidation
     throw FALLBACK, false unless missed
 
     result.rows.size == 1
-  rescue Qsql::SchemaMismatch, PG::UndefinedTable, PG::UndefinedColumn, PG::InsufficientPrivilege, PG::InvalidSqlStatementName, PG::DuplicatePstatement
-    raise unless idle_direct_session?(db)
+  rescue PG::Error, Qsql::SchemaMismatch, ActiveRecord::StatementInvalid => e
+    error = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : e
+    case error
+    when Qsql::SchemaMismatch, PG::UndefinedTable, PG::UndefinedColumn, PG::InsufficientPrivilege, PG::InvalidSqlStatementName, PG::DuplicatePstatement
+      raise unless idle_direct_session?(db)
 
-    throw FALLBACK, false
+      throw FALLBACK, false
+    else
+      raise
+    end
   end
 
   def self.compile_key(query)

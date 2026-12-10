@@ -9,18 +9,12 @@ RSpec.describe 'Standalone bookmark creation', :clean_committed_records, use_tra
   let(:status) { Fabricate(:status, account: user.account, text: 'Plain & filtered') }
   let(:path) { "/api/v1/statuses/#{status.id}/bookmark" }
 
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+  end
+
   around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
     ClimateControl.modify(QSQL_WRITE_EXPERIMENT: nil) { example.run }
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    pool&.disconnect!
   end
 
   before do
@@ -44,6 +38,57 @@ RSpec.describe 'Standalone bookmark creation', :clean_committed_records, use_tra
     expect(response).to have_http_status(:ok)
     expect(response.body).to eq(body)
     expect(BookmarkRepository.find(account_id: user.account.id, status_id: status.id)).to have_attributes(id: original.id, updated_at: original.updated_at)
+    expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
+  end
+
+  it 'finds the winning row only after the translated insert conflict rolls back', :aggregate_failures do
+    expect(BookmarkQueries::Find).to receive(:call).twice.and_wrap_original do |find, db, **binds|
+      expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
+      find.call(db, **binds)
+    end
+    expect(BookmarkQueries::Insert).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+      commit_change do
+        ApplicationRecord.with_connection do |connection|
+          connection.raw_connection.exec_params(<<~SQL, [binds[:account_id], binds[:status_id]]).clear
+            INSERT INTO bookmarks (account_id, status_id, created_at, updated_at) VALUES ($1, $2, NOW(), NOW())
+          SQL
+        end
+      end
+      insert.call(db, **binds)
+    end
+
+    request_bookmark
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(bookmarked: true)
+    expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
+  end
+
+  it 'does not look up or reinsert a bookmark after a unique violation at COMMIT', :aggregate_failures do
+    expect(BookmarkQueries::Find).to receive(:call).once.and_call_original
+    expect(BookmarkQueries::Insert).to receive(:call).once.and_call_original
+    intercept_bookmark_commit do |exec, _sql, &result|
+      exec.call('DO $$ BEGIN RAISE unique_violation; END $$', &result)
+    end
+
+    request_bookmark
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body).to include(error: 'Duplicate record')
+    expect(BookmarkRepository.count_for_account(user.account.id)).to eq(0)
+  end
+
+  it 'does not repeat a committed insert when the COMMIT acknowledgement is lost', :aggregate_failures do
+    expect(BookmarkQueries::Find).to receive(:call).once.and_call_original
+    expect(BookmarkQueries::Insert).to receive(:call).once.and_call_original
+    intercept_bookmark_commit do |exec, sql, &result|
+      exec.call(sql, &result)
+      raise PG::ConnectionBad, "lost commit acknowledgement\n"
+    end
+
+    expect { request_bookmark }.to raise_error(ActiveRecord::ConnectionFailed) do |error|
+      expect(error.cause).to be_a(PG::ConnectionBad)
+    end
     expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
   end
 
@@ -192,6 +237,21 @@ RSpec.describe 'Standalone bookmark creation', :clean_committed_records, use_tra
       expect(response_signature).to eq(stock)
       expect(reads).to eq(%w(NativeBookmarkCreationQueries::Root NativeBookmarkCreationQueries::ShowAuthor NativeBookmarkCreationQueries::ShowBlocked))
       expect(BookmarkRepository.count_for_account(user.account.id)).to eq(0)
+    end
+  end
+
+  def intercept_bookmark_commit(&on_commit)
+    allow(HomeTimelineDatabase).to receive(:with_bookmark_creation_writer).and_wrap_original do |writer, &write|
+      writer.call do |db|
+        allow(db.pg).to receive(:exec).and_wrap_original do |exec, sql, *args, &result|
+          if sql == 'COMMIT'
+            on_commit.call(exec, sql, &result)
+          else
+            exec.call(sql, *args, &result)
+          end
+        end
+        write.call(db)
+      end
     end
   end
 

@@ -121,12 +121,17 @@ class StandaloneFollowWrite
   rescue Qsql::TransactionRolledBack
     commit_pending = false # COMMIT replied with ROLLBACK.
     raise
-  rescue PG::Error => e
-    commit_pending = false if commit_pending && rejected_commit?(db, e)
-    return :conflict if write_started && !commit_pending && e.is_a?(PG::UniqueViolation) && e.result
+  rescue PG::Error, ActiveRecord::ActiveRecordError => e
+    pg_error = e.is_a?(PG::Error) ? e : e.cause
+    raise unless pg_error.is_a?(PG::Error)
 
-    # Match the Rails API's persistence errors, without using its writer.
-    raise Follow.with_connection { |connection| connection.send(:translate_exception_class, e, nil, []) }
+    commit_pending = false if commit_pending && rejected_commit?(db, pg_error)
+    return :conflict if write_started && !commit_pending && pg_error.is_a?(PG::UniqueViolation) && pg_error.result
+    raise unless e.equal?(pg_error)
+
+    # Raw PG failures outside qsql's statement/transaction boundary still
+    # need the Rails API's persistence error.
+    raise Follow.with_connection { |connection| connection.send(:translate_exception_class, pg_error, nil, []) }
   ensure
     clear_query_cache if write_started
     # Before COMMIT is sent the transaction cannot commit. After an unknown

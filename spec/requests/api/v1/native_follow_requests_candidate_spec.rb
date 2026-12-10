@@ -11,18 +11,8 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
   let(:owner_read) { 'NativeApiAuthQueries::StatusCreateOwner' }
   let(:page_read) { 'NativeTimelineAccountQueries::FollowRequests' }
 
-  around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    direct = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: direct, reading: direct }.freeze)
-    example.run
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    direct&.disconnect!
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
   it 'matches the baseline full page, filtering before limiting and linking by request IDs', :aggregate_failures do

@@ -11,15 +11,8 @@ RSpec.describe PostStatusService::StandalonePlainCreation, :clean_committed_reco
       ordered_media_attachment_ids: [], media_attachments: [], quote_approval_policy: 0, rate_limit: true }
   end
 
-  around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
-    example.run
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    pool&.disconnect!
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
   it 'selects the standalone writer only when there is no Rails lease' do
@@ -137,8 +130,8 @@ RSpec.describe PostStatusService::StandalonePlainCreation, :clean_committed_reco
   end
 
   it 'rejects other writes and restores the default read-only policy' do
-    operation = ->(db) { NativeScheduledStatusQueries::Delete.call(db, id: 42) }
-    expect { HomeTimelineDatabase.with_status_creation_writer(&operation) }.to raise_error(ActiveRecord::ReadOnlyError)
+    operation = ->(db) { BookmarkQueries::Insert.call(db, account_id: 42, status_id: 42, now: Time.current) }
+    expect { HomeTimelineDatabase.with_status_creation_writer(&operation) }.to raise_error(ActiveRecord::ReadOnlyError, /not permitted by this sidecar lease/)
 
     expect do
       HomeTimelineDatabase.with do |db|
@@ -175,7 +168,7 @@ RSpec.describe PostStatusService::StandalonePlainCreation, :clean_committed_reco
     limiter = RateLimiter.new(account, family: :statuses)
 
     expect do
-      expect { creation.call }.to raise_error(PG::DivisionByZero)
+      expect { creation.call }.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
     end.to not_change(Status, :count).and not_change(Conversation, :count)
       .and not_change { limiter.to_headers['X-RateLimit-Remaining'] }
     expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.created', 'Status', anything)

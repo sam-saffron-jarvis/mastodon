@@ -12,18 +12,8 @@ RSpec.describe 'Standalone scheduled status creation', :clean_committed_records,
   let(:scheduled_at) { 2.hours.from_now.change(usec: 123_456).iso8601(6) }
   let(:params) { { status: text, scheduled_at: scheduled_at, visibility: 'public', language: 'en' } }
 
-  around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
-    example.run
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    pool&.disconnect!
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
   before do
@@ -88,7 +78,7 @@ RSpec.describe 'Standalone scheduled status creation', :clean_committed_records,
 
     expect do
       post '/api/v1/statuses', headers: headers, params: params
-    end.to raise_error(PG::DivisionByZero)
+    end.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
     expect(scheduled_status_count(user.account)).to eq(0)
   end
 

@@ -358,14 +358,8 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
   end
 
   context 'with the standalone reply writer available' do
-    around do |example|
-      pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-      pool = HomeTimelineDatabase.send(:build_pool, ApplicationRecord.connection_pool.db_config, Rails.application.config.qsql)
-      HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
-      example.run
-    ensure
-      HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-      pool&.disconnect!
+    before do
+      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
     end
 
     def post_reply(id, text: 'A plain reply')
@@ -390,6 +384,19 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
                                               mentions: [], tags: [], media_attachments: [], poll: nil, card: nil, quote: nil)
       expect(NativeStatusContextQueries::RootStatus).to have_received(:call).once
       expect(NativeStatusCreationQueries::ResponseConversationId).to have_received(:call).with(anything, id: original.conversation_id).once
+    end
+
+    it 'falls back to the stock parent read after a translated cancellation', :aggregate_failures do
+      expect(NativeStatusContextQueries::RootStatus).to receive(:call).once do
+        raise ActiveRecord::QueryCanceled, cause: PG::QueryCanceled.new
+      end
+      allow(Status).to receive(:find).and_call_original
+
+      post_reply(original.id)
+
+      expect(Status).to have_received(:find).with(original.id.to_s)
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(in_reply_to_id: original.id.to_s)
     end
 
     it 'does not use a dangling conversation ID for response flags', :aggregate_failures do

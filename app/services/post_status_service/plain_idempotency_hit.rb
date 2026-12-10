@@ -39,9 +39,8 @@ class PostStatusService::PlainIdempotencyHit
 
     def read(db, account_id, id)
       NativeStatusCreationQueries::OwnedPlainRetry.call(db, id:, account_id:, visibility: Status.visibilities.fetch('public'))
-    rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
-      pg = db.pg
-      raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+      raise unless QsqlReadFallback.recoverable?(e, db)
 
       nil
     end

@@ -10,18 +10,12 @@ RSpec.describe 'Standalone favourite creation', :clean_committed_records, use_tr
   let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
   let(:opt_in_headers) { headers.merge('X-Qsql-Write' => '1') }
 
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+  end
+
   around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
     ClimateControl.modify(QSQL_FAVOURITE_CREATE_EXPERIMENT: '1', QSQL_FAVOURITE_CREATE_ZERO_AR_EXPERIMENT: '0') { example.run }
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    pool&.disconnect!
   end
 
   before do
@@ -193,7 +187,7 @@ RSpec.describe 'Standalone favourite creation', :clean_committed_records, use_tr
       db.pg.exec('SELECT 1 / 0')
     end
 
-    expect { post path, headers: opt_in_headers }.to raise_error(PG::DivisionByZero)
+    expect { post path, headers: opt_in_headers }.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
     expect(FavouriteRepository.count_for(status.id)).to eq(0)
     expect(status.reload.favourites_count).to eq(0)
     expect(FavouriteRepository).to_not have_received(:create!)
@@ -206,7 +200,7 @@ RSpec.describe 'Standalone favourite creation', :clean_committed_records, use_tr
     allow(FavouriteRepository).to receive(:create!).and_call_original
     simulate_lost_commit_acknowledgement
 
-    expect { post path, headers: opt_in_headers }.to raise_error(PG::ConnectionBad, 'lost commit acknowledgement')
+    expect { post path, headers: opt_in_headers }.to raise_error(ActiveRecord::ConnectionFailed, /lost commit acknowledgement/)
     expect(FavouriteRepository.count_for(status.id)).to eq(1)
 
     post path, headers: opt_in_headers
@@ -252,9 +246,12 @@ RSpec.describe 'Standalone favourite creation', :clean_committed_records, use_tr
   def simulate_lost_commit_acknowledgement
     allow(HomeTimelineDatabase).to receive(:with_favourite_creation_writer).and_wrap_original do |writer, &write|
       writer.call do |db|
-        allow(db).to receive(:transaction).and_wrap_original do |transaction, &operation|
-          transaction.call(&operation)
-          raise PG::ConnectionBad, 'lost commit acknowledgement'
+        allow(db.pg).to receive(:exec).and_wrap_original do |exec, sql, *args, &result|
+          value = exec.call(sql, *args, &result)
+          raise PG::ConnectionBad, "lost commit acknowledgement
+" if sql == 'COMMIT'
+
+          value
         end
         write.call(db)
       end

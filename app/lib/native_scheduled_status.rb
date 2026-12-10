@@ -181,9 +181,6 @@ module NativeScheduledStatus
       HomeTimelineDatabase.with_scheduled_status_creation_writer do |db|
         db.transaction { insert_draft!(db, draft) }
       end
-    rescue PG::ReadOnlySqlTransaction => e
-      # Match the error translation of Qsql's Rails writer without a retry.
-      raise ActiveRecord::ReadOnlyError, e.message
     end
 
     # `@status.update!(scheduled_status_params)`. Only a changed cast value

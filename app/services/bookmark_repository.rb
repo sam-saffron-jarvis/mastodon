@@ -166,32 +166,36 @@ class BookmarkRepository
       raise ArgumentError, 'unsupported standalone bookmark' if status.reblog? || Chewy.enabled? || Mastodon::Feature.fasp_enabled?
 
       HomeTimelineDatabase.with_bookmark_creation_writer do |db|
-        raw_key = { account_id: bigint(account.id), status_id: bigint(status.id) }
-        stored = Queries::Find.call(db, **raw_key)
+        account_id = bigint(account.id)
+        status_id = bigint(status.id)
+        stored = Queries::Find.call(db, account_id:, status_id:)
         next entry(stored) if stored
 
         original = original_status!(account, status)
-        insert_standalone!(db, account, original, raw_key)
+        insert_standalone!(db, account, original, account_id, status_id)
       end
     end
 
-    def insert_standalone!(db, account, status, raw_key)
+    def insert_standalone!(db, account, status, account_id, status_id)
       unique_error = nil
       db.transaction do
         insert!(db, account, status, standalone: true)
-      rescue PG::UniqueViolation => e
-        unique_error = e if db.pg.transaction_status == PG::PQTRANS_INERROR
+      rescue PG::UniqueViolation, ActiveRecord::StatementInvalid => e
+        if db.pg.transaction_status == PG::PQTRANS_INERROR
+          error = e.is_a?(PG::UniqueViolation) ? e : e.cause
+          unique_error = error if error.is_a?(PG::UniqueViolation)
+        end
         raise
       end
-    rescue PG::UniqueViolation => e
-      # Only recover a statement failure whose transaction qsql rolled back.
-      # A failure at COMMIT or on a lost connection must never trigger a retry.
+    rescue PG::UniqueViolation, ActiveRecord::StatementInvalid => e
+      # The source can translate a statement or transaction failure. Only
+      # recover the same PG statement error after a confirmed rollback, never
+      # a failure at COMMIT or an unknown outcome on a lost connection.
+      error = e.is_a?(PG::UniqueViolation) ? e : e.cause
       pg = db.pg
-      raise unless e.equal?(unique_error) && !pg.finished? && pg.status == PG::CONNECTION_OK && pg.transaction_status == PG::PQTRANS_IDLE
+      raise unless unique_error && error.equal?(unique_error) && !pg.finished? && pg.status == PG::CONNECTION_OK && pg.transaction_status == PG::PQTRANS_IDLE && pg.pipeline_status == PG::PQ_PIPELINE_OFF
 
-      concurrent_entry!(Queries::Find.call(db, **raw_key), account, status)
-    rescue PG::ReadOnlySqlTransaction => e
-      raise ActiveRecord::ReadOnlyError, e.message
+      concurrent_entry!(Queries::Find.call(db, account_id:, status_id:), account, status)
     end
 
     def original_status!(account, status)

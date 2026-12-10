@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 Rails.application.config.after_initialize do |app|
-  HomeTimelineDatabase.configure(ActiveRecord::Base.configurations, app.config.qsql, replica: DatabaseHelper.replica_enabled?)
+  HomeTimelineDatabase.configure_sidecar!(app) if Qsql.direct_source
 
   # The gem's ViewerlessStatus projection warms Status on the boot pool.
   # Warm remaining qsql serializer metadata to avoid a first-request checkout.

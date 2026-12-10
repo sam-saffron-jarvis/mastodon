@@ -262,9 +262,8 @@ class PostStatusService < BaseService
 
   def read_dispatch_children(db)
     NativeStatusCreationQueries::DispatchChildren.call(db, status_id: @status.id)
-  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
-    pg = db.pg
-    raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+  rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    raise unless QsqlReadFallback.recoverable?(e, db)
 
     nil
   end
@@ -291,10 +290,7 @@ class PostStatusService < BaseService
   def poll_exists_on_writer?(db)
     NativeStatusCreationQueries::PollPresent.call(db, status_id: @status.id)
   rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
-    raise unless QsqlReadFallback.eligible_error?(e)
-
-    pg = db.pg
-    raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+    raise unless QsqlReadFallback.recoverable?(e, db)
 
     true
   end

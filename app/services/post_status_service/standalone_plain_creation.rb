@@ -123,8 +123,6 @@ class PostStatusService::StandalonePlainCreation
       after_commit(db, status)
       status
     end
-  rescue PG::UniqueViolation => e
-    raise ActiveRecord::RecordNotUnique, e.message
   end
 
   private
@@ -211,10 +209,11 @@ class PostStatusService::StandalonePlainCreation
   rescue Qsql::TransactionRolledBack
     commit_pending = false
     raise
-  rescue PG::Error => e
+  rescue PG::Error, ActiveRecord::ActiveRecordError => e
     # An explicit server rejection of COMMIT means rollback. A lost outcome
     # does not: neither replay the post nor undo its possibly committed rate.
-    commit_pending = false if commit_pending && e.result && !db.pg.finished? && db.pg.status == PG::CONNECTION_OK && db.pg.transaction_status == PG::PQTRANS_IDLE
+    error = e.is_a?(PG::Error) ? e : e.cause
+    commit_pending = false if commit_pending && error.is_a?(PG::Error) && error.result && !db.pg.finished? && db.pg.status == PG::CONNECTION_OK && db.pg.transaction_status == PG::PQTRANS_IDLE
     raise
   ensure
     clear_query_cache if photo_write_started && !committed && !commit_pending

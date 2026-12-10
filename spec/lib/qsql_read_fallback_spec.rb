@@ -20,4 +20,35 @@ RSpec.describe QsqlReadFallback do
       end.to raise_error(ActiveRecord::RecordNotUnique) { |error| expect(described_class.eligible_error?(error)).to be(false) }
     end
   end
+
+  describe '.recoverable?' do
+    let(:pg) { instance_double(PG::Connection, finished?: false, status: PG::CONNECTION_OK, transaction_status: PG::PQTRANS_IDLE, pipeline_status: PG::PQ_PIPELINE_OFF) }
+    let(:db) { instance_double(Qsql::DB, pg:) }
+
+    it 'allows a translated read cancellation on an idle connection' do
+      error = begin
+        raise ActiveRecord::QueryCanceled, cause: PG::QueryCanceled.new
+      rescue ActiveRecord::QueryCanceled => e
+        e
+      end
+
+      expect(described_class.recoverable?(error, db)).to be(true)
+    end
+
+    it 'does not allow even eligible errors on a failed transaction or active pipeline', :aggregate_failures do
+      error = PG::InvalidSqlStatementName.new
+      allow(pg).to receive(:transaction_status).and_return(PG::PQTRANS_INERROR)
+      expect(described_class.recoverable?(error, db)).to be(false)
+
+      allow(pg).to receive(:transaction_status).and_return(PG::PQTRANS_IDLE)
+      allow(pg).to receive(:pipeline_status).and_return(PG::PQ_PIPELINE_ON)
+      expect(described_class.recoverable?(error, db)).to be(false)
+    end
+
+    it 'does not allow an eligible error on a finished connection' do
+      allow(pg).to receive(:finished?).and_return(true)
+
+      expect(described_class.recoverable?(PG::DuplicatePstatement.new, db)).to be(false)
+    end
+  end
 end

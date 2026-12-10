@@ -11,22 +11,8 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
   let(:application) { Fabricate(:application) }
   let(:clock) { Time.zone.parse('2026-12-08 00:00:12') }
 
-  around do |example|
-    if defined?(HomeTimelineDatabase)
-      pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-      writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-      config = ApplicationRecord.connection_pool.db_config
-      direct = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-      HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-      HomeTimelineDatabase.instance_variable_set(:@pools, { writing: direct, reading: direct }.freeze)
-    end
-    example.run
-  ensure
-    if direct
-      HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-      HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-      direct.disconnect!
-    end
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true) if defined?(HomeTimelineDatabase)
   end
 
   after do

@@ -3,115 +3,45 @@
 # The home timeline's typed production reads do not need a Rails adapter.
 # Tests and development retain the usual transaction and reload behavior.
 module HomeTimelineDatabase
-  LIBPQ_OPTIONS = PG::Connection.conndefaults.map { |option| option.fetch(:keyword).to_sym }.freeze
-  DEFAULT_POOL_SIZE = 2
-  class ReadOnlyPolicy
-    def check_transaction! = nil
-
-    def check_write!(statement)
-      raise ActiveRecord::ReadOnlyError, "#{statement.label}: home timeline reads cannot write"
-    end
-
-    def check_write_allowed!(statement) = check_write!(statement)
-
-    # The standalone writers classify the original PG failure, including an
-    # unknown COMMIT outcome; keep raw errors for this source.
-    def translate_pg_error(error, *) = error
-    def translate_error(error) = error
-  end
-
-  class HomeWritePolicy < ReadOnlyPolicy
-    def initialize(*queries, variants: [])
-      @queries = queries.freeze
-      @variants = variants.freeze
-    end
-
-    def check_write!(statement)
-      if ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
-        return if @queries.include?(statement.label.to_s) || (!@variants.empty? && @variants.include?(statement.query.name))
-      end
-
-      super
-    end
-  end
-
-  READ_ONLY = ReadOnlyPolicy.new.freeze
-  TOKEN_TRACKING = HomeWritePolicy.new('NativeApiAuthQueries::TrackLastUse').freeze
-  EVERYONE_ROLE = HomeWritePolicy.new('NativeApiAuthQueries::InsertEveryone').freeze
-  STATUS_CREATION = HomeWritePolicy.new(
-    'NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::InsertStandalonePlainStatus',
-    'NativeStatusCreationQueries::InsertStandalonePoll', 'NativeStatusCreationQueries::LinkStandalonePoll',
-    'NativeStatusCreationQueries::LinkRootConversation[timestamp]', 'NativeStatusCreationQueries::IncrementAccountStatusCount',
-    'NativeStatusCreationQueries::StoreLocalUri', 'NativeStatusCreationQueries::InsertStandalonePlainReply',
-    'NativeStatusCreationQueries::InsertParentStatusStat', variants: ['NativeStatusCreationQueries::UpdateParentStatusStat']
-  ).freeze
-  STATUS_PHOTO_CREATION = HomeWritePolicy.new(
-    'NativeStatusCreationQueries::AttachPhoto', 'NativeStatusCreationQueries::AttachPhoto[timestamp]',
-    'NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::InsertStandalonePlainStatus[photo]',
-    'NativeStatusCreationQueries::LinkRootConversation[timestamp]', 'NativeStatusCreationQueries::IncrementAccountStatusCount',
-    'NativeStatusCreationQueries::StoreLocalUri'
-  ).freeze
-  SCHEDULED_STATUS_CREATION = HomeWritePolicy.new('NativeScheduledStatusQueries::Insert').freeze
-  BOOKMARK_CREATION = HomeWritePolicy.new('BookmarkQueries::Insert').freeze
-  FAVOURITE_CREATION = HomeWritePolicy.new('FavouriteQueries::Insert', 'FavouriteQueries::ChangeStat').freeze
-  FOLLOW_CREATION = HomeWritePolicy.new('NativeGraphWriteQueries::InsertFollow', 'NativeGraphWriteQueries::IncrementFollowingCount', 'NativeGraphWriteQueries::IncrementFollowersCount').freeze
-  private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE,
-                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION, :FOLLOW_CREATION, :BOOKMARK_CREATION, :FAVOURITE_CREATION
-
   module_function
 
-  def configure(configs, qsql, replica:)
-    return unless Rails.env.production?
-
-    primary = configs.configs_for(env_name: Rails.env, name: 'primary', include_hidden: true)
-    reader = configs.configs_for(env_name: Rails.env, name: 'replica', include_hidden: true) if replica
-    writer = build_pool(primary, qsql)
-    @writer_config = primary
-    @pools = { writing: writer, reading: reader ? build_pool(reader, qsql) : writer }.freeze
-  end
-
   def direct_available?
-    !@pools.nil?
+    Rails.env.production? && !Qsql.direct_source.nil?
   end
 
-  def with(connection_owner: Status)
-    return Qsql.source.with(connection_owner:) { |db| yield db } unless @pools
+  def configure_sidecar!(app)
+    @primary_config = ActiveRecord::Base.configurations.configs_for(env_name: Rails.env, name: 'primary', include_hidden: true)
+    @write_grants = app.config.x.qsql_direct_write_grants
+  end
 
-    @pools.fetch(connection_owner.current_role).with do |db|
-      db.policy ||= READ_ONLY
-      yield db
-    end
+  def with(connection_owner: Status, &block)
+    source = direct_available? ? Qsql.direct_source : Qsql.source
+    source.with(connection_owner:, &block)
   end
 
   def track_last_use(...)
-    with_write(TOKEN_TRACKING, Doorkeeper::AccessToken) { |db| NativeApiAuthQueries::TrackLastUse.call(db, ...) }
+    with_write(:token_tracking, Doorkeeper::AccessToken) { |db| NativeApiAuthQueries::TrackLastUse.call(db, ...) }
   end
 
   def insert_everyone(...)
-    with_write(EVERYONE_ROLE, UserRole) { |db| NativeApiAuthQueries::InsertEveryone.call(db, ...) }
-  rescue PG::UniqueViolation => e
-    # Match the stock create! error when another request creates the row first.
-    raise ActiveRecord::RecordNotUnique.new(e.message)
+    with_write(:everyone_role, UserRole) { |db| NativeApiAuthQueries::InsertEveryone.call(db, ...) }
   end
 
   def with_status_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'status creation requires the direct writer' unless direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
 
-    with_write(STATUS_CREATION, Status, &block)
+    with_write(:status_creation, Status, &block)
   end
 
   def read_status_creation(model)
     return unless status_creation_reader_available?(model)
 
     with(connection_owner: model) do |db|
-      begin
-        yield db
-      rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
-        pg = db.pg
-        raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+      yield db
+    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+      raise unless QsqlReadFallback.recoverable?(e, db)
 
-        nil
-      end
+      nil
     end
   end
 
@@ -120,7 +50,7 @@ module HomeTimelineDatabase
     return false unless model.current_role == :writing && !model.current_preventing_writes && model.current_shard == :default
 
     pool = model.connection_pool
-    return false unless pool.equal?(ApplicationRecord.connection_pool) && pool.db_config == @writer_config && !pool.active_connection?
+    return false unless pool.equal?(ApplicationRecord.connection_pool) && primary_config?(pool.db_config) && !pool.active_connection?
 
     # A dispatch hook can borrow and return a Rails lease before rendering. If
     # it populated the request's query cache, do not bypass Rails' snapshot.
@@ -134,7 +64,7 @@ module HomeTimelineDatabase
   def with_status_photo_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'photo status creation requires the direct writer' unless status_photo_creation_writer_available?
 
-    with_write(STATUS_PHOTO_CREATION, Status, &block)
+    with_write(:status_photo_creation, Status, &block)
   end
 
   def scheduled_status_creation_writer_available?
@@ -156,7 +86,7 @@ module HomeTimelineDatabase
     return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
 
     pool = ApplicationRecord.connection_pool
-    return false unless pool.db_config == @writer_config && pool.equal?(ActiveRecord::Base.connection_pool)
+    return false unless primary_config?(pool.db_config) && pool.equal?(ActiveRecord::Base.connection_pool)
     return false unless [Account, Follow, AccountStat].all? { |model| model.connection_pool.equal?(pool) }
 
     # These requests can already have a Rails lease for auth and policy reads.
@@ -167,7 +97,7 @@ module HomeTimelineDatabase
   def with_favourite_creation_writer
     raise ActiveRecord::ReadOnlyError, 'favourite creation requires the direct writer' unless favourite_creation_writer_available?
 
-    with_write(FAVOURITE_CREATION, ApplicationRecord) do |db|
+    with_write(:favourite_creation, ApplicationRecord) do |db|
       raise Qsql::Error, 'favourite creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
 
       yield db
@@ -212,7 +142,7 @@ module HomeTimelineDatabase
   def with_follow_creation_writer
     raise ActiveRecord::ReadOnlyError, 'follow creation requires the direct writer' unless follow_creation_writer_available?
 
-    with_write(FOLLOW_CREATION, Follow) do |db|
+    with_write(:follow_creation, Follow) do |db|
       raise Qsql::Error, 'follow creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
 
       yield db
@@ -229,14 +159,14 @@ module HomeTimelineDatabase
     return unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
 
     pool = ApplicationRecord.connection_pool
-    pool if pool.db_config == @writer_config
+    pool if primary_config?(pool.db_config)
   end
   private_class_method :standalone_primary_writer_available?, :standalone_primary_pool
 
   def with_bookmark_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'bookmark creation requires the direct writer' unless standalone_primary_writer_available?
 
-    with_write(BOOKMARK_CREATION, ApplicationRecord, &block)
+    with_write(:bookmark_creation, ApplicationRecord, &block)
   end
 
   def with_scheduled_status_creation_writer(&block)
@@ -244,55 +174,21 @@ module HomeTimelineDatabase
 
     pool = ApplicationRecord.connection_pool
     ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
-    with_write(SCHEDULED_STATUS_CREATION, ApplicationRecord, &block)
+    with_write(:scheduled_status_creation, ApplicationRecord, &block)
   end
 
-  def with_write(policy, connection_owner)
-    with(connection_owner:) do |db|
-      return yield db unless @pools
+  def with_write(operation, connection_owner, &block)
+    return Qsql.source.with(connection_owner:, &block) unless direct_available?
 
-      previous = db.policy
-      db.policy = policy
-      begin
-        yield db
-      ensure
-        db.policy = previous
-      end
+    unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+      raise ActiveRecord::ReadOnlyError, 'direct writes require the Rails writing role'
     end
-  end
-  private_class_method :with_write
 
-  def build_pool(config, qsql)
-    options = config.configuration_hash
-    params = options.slice(*LIBPQ_OPTIONS).compact
-    params[:dbname] = options[:database] if options[:database].present?
-    params[:user] = options[:username] if options[:username].present?
-    prepare = qsql.prepare && ActiveModel::Type::Boolean.new.cast(options[:prepared_statements]) != false
-    # These connections are in addition to the web process's existing Rails pool.
-    size = [config.pool, DEFAULT_POOL_SIZE].min
-    Qsql::Pool.new(size:, checkout_timeout: config.checkout_timeout, prepare:,
-                   max_prepared: qsql.max_prepared, pooler: qsql.pooler) do
-      connect(params, options)
-    end
+    Qsql.direct_source.with(connection_owner:, allowed_writes: @write_grants.fetch(operation), &block)
   end
-  private_class_method :build_pool
 
-  def connect(params, options)
-    pg = PG.connect(**params)
-    pg.set_client_encoding(options[:encoding]) if options[:encoding]
-    # Do not set default_transaction_read_only: transaction pooling could
-    # return the same server connection to the writer. Guard qsql statements
-    # in the caller instead.
-    settings = (options[:variables] || {}).except(:timezone).transform_keys(&:to_s)
-    settings['TimeZone'] = 'UTC'
-    settings['search_path'] = options[:schema_search_path] if options[:schema_search_path]
-    settings.each do |key, value|
-      pg.exec_params('SELECT set_config($1, $2, false)', [key, value.to_s]).clear unless value == :default || value.nil?
-    end
-    pg
-  rescue Exception
-    pg&.finish
-    raise
+  def primary_config?(config)
+    config == @primary_config
   end
-  private_class_method :connect
+  private_class_method :with_write, :primary_config?
 end

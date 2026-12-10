@@ -11,18 +11,12 @@ RSpec.describe 'Zero-AR favourite creation diagnostic', :clean_committed_records
   let(:activity_key) { "activity:interactions:#{Time.now.utc.beginning_of_day.to_i}" }
   let(:trend_key) { "trending_statuses:used:#{Time.now.utc.beginning_of_day.to_i}" }
 
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+  end
+
   around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
     ClimateControl.modify(QSQL_FAVOURITE_CREATE_ZERO_AR_EXPERIMENT: '1', QSQL_FAVOURITE_CREATE_EXPERIMENT: nil) { example.run }
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    pool&.disconnect!
   end
 
   before do
@@ -610,15 +604,18 @@ RSpec.describe 'Zero-AR favourite creation diagnostic', :clean_committed_records
     allow(FavouriteQueries::WriteRenderInputs).to receive(:call).and_call_original
     expect(HomeTimelineDatabase).to receive(:with_favourite_creation_writer).twice.and_wrap_original do |writer, &write|
       writer.call do |db|
-        allow(db).to receive(:transaction).and_wrap_original do |transaction, &operation|
-          transaction.call(&operation)
-          raise PG::ConnectionBad, 'lost commit acknowledgement'
+        allow(db.pg).to receive(:exec).and_wrap_original do |exec, sql, *args, &result|
+          value = exec.call(sql, *args, &result)
+          raise PG::ConnectionBad, "lost commit acknowledgement
+" if sql == 'COMMIT'
+
+          value
         end
         write.call(db)
       end
     end
 
-    expect { request_favourite }.to raise_error(PG::ConnectionBad, 'lost commit acknowledgement')
+    expect { request_favourite }.to raise_error(ActiveRecord::ConnectionFailed, /lost commit acknowledgement/)
     expect(FavouriteRepository.count_for(status.id)).to eq(1)
     expect(FavouriteQueries::WriteRenderInputs).not_to have_received(:call)
     request_favourite

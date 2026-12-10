@@ -256,9 +256,8 @@ class Api::V1::StatusesController < Api::BaseController
   def direct_reply_parent(id)
     HomeTimelineDatabase.with(connection_owner: Status) do |db|
       reply_parent_row(db, id)
-    rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
-      pg = db.pg
-      raise if pg.finished? || pg.status != PG::CONNECTION_OK || pg.transaction_status != PG::PQTRANS_IDLE || pg.pipeline_status != PG::PQ_PIPELINE_OFF
+    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+      raise unless QsqlReadFallback.recoverable?(e, db)
 
       :stock
     end

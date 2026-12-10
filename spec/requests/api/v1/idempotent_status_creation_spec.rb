@@ -11,15 +11,8 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
   let(:keyed_headers) { headers.merge('Idempotency-Key' => 'retry-plain') }
   let(:redis_key) { "idempotency:status:#{user.account_id}:retry-plain" }
 
-  around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
-    example.run
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    pool&.disconnect!
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
   it 'inserts once and renders the persisted post without Rails SQL on either request', :aggregate_failures do

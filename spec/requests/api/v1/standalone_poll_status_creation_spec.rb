@@ -12,18 +12,8 @@ RSpec.describe 'Standalone poll status creation', :clean_committed_records, use_
       poll: { options: [" #{poll_options.first} ", ' ', " #{poll_options.last}\t"], expires_in: '3600', multiple: 'true', hide_totals: 'true' } }
   end
 
-  around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
-    example.run
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    pool&.disconnect!
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
   before do
@@ -272,7 +262,7 @@ RSpec.describe 'Standalone poll status creation', :clean_committed_records, use_
 
     expect do
       post '/api/v1/statuses', headers: headers, params: params, as: :json
-    end.to raise_error(PG::DivisionByZero)
+    end.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
 
     expect(counts.call).to eq(before)
     expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')

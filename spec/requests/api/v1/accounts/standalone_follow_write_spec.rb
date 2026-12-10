@@ -9,18 +9,12 @@ RSpec.describe 'Standalone follow persistence', :clean_committed_records, use_tr
   let!(:target) { Fabricate(:account) }
   let(:actor) { user.account }
 
+  before do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+  end
+
   around do |example|
-    pools = HomeTimelineDatabase.instance_variable_get(:@pools)
-    writer_config = HomeTimelineDatabase.instance_variable_get(:@writer_config)
-    config = ApplicationRecord.connection_pool.db_config
-    pool = HomeTimelineDatabase.send(:build_pool, config, Rails.application.config.qsql)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, config)
-    HomeTimelineDatabase.instance_variable_set(:@pools, { writing: pool, reading: pool }.freeze)
     ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1', QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT: '1', QSQL_FOLLOW_READ_EXPERIMENT: nil) { example.run }
-  ensure
-    HomeTimelineDatabase.instance_variable_set(:@pools, pools)
-    HomeTimelineDatabase.instance_variable_set(:@writer_config, writer_config)
-    pool&.disconnect!
   end
 
   before do
