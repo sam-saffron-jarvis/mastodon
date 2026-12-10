@@ -14,9 +14,14 @@ module Follow::NativeDelete
   private
 
   def _delete_row
-    return super unless @native_delete && Follow.table_name == 'follows'
+    return super unless @native_delete && Follow.table_name == 'follows' && Follow.primary_key == 'id' && !Follow.locking_enabled?
+    return super unless ActiveRecord.query_transformers.empty? && ActiveRecord.db_warnings_action.nil?
+    return super unless Follow.columns_hash['id']&.sql_type == 'bigint'
     return super if Follow.current_scope || Follow.global_current_scope || Follow.default_scopes?
-    return super unless Follow.current_role == :writing && Follow.current_shard == :default
+    return super unless Follow.current_role == :writing && Follow.current_shard == :default && !Follow.current_preventing_writes
+
+    statement = NativeUnfollowQueries::DeleteFollow.variant
+    return super unless statement.compiled?
 
     pool = Follow.connection_pool
     connection = pool.active_connection
@@ -31,7 +36,15 @@ module Follow::NativeDelete
     # count, including zero, and never fall back after handing off to qsql.
     connection.mark_transaction_written
     pool.with_connection(prevent_permanent_checkout: true) do
-      source.with(connection_owner: Follow) { |db| NativeUnfollowQueries::DeleteFollow.call(db, id: constraints.fetch('id')) }
+      connection.send(:with_raw_connection, allow_retry: false) do
+        source.with(connection_owner: Follow) do |db|
+          statement.call(db.unprepared, id: constraints.fetch('id')).tap { connection.send(:verified!) }
+        end
+      rescue ActiveRecord::ReadOnlyError => e
+        raise e.cause, cause: nil if e.cause.is_a?(PG::ReadOnlySqlTransaction)
+
+        raise
+      end
     end
   end
 end

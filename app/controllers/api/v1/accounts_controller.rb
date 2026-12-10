@@ -23,6 +23,9 @@ class Api::V1::AccountsController < Api::BaseController
 
   skip_before_action :require_authenticated_user!, only: :create
 
+  UNFOLLOW_PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/unfollow\z}
+  private_constant :UNFOLLOW_PATH
+
   override_rate_limit_headers :follow, family: :follows
 
   deprecate_api '2026-10-01', only: :create
@@ -80,8 +83,9 @@ class Api::V1::AccountsController < Api::BaseController
   def unfollow
     # Keep the relationship Redis lock even for a no-op. A removal may need
     # dependent notification/list cleanup and feed or ActivityPub effects.
-    native_write(:account_unfollow) { nil }
-    UnfollowService.new.call(current_user.account, @account)
+    typed_delete = native_unfollow_delete?
+    native_write(:account_unfollow) { nil } unless typed_delete
+    UnfollowService.new.call(current_user.account, @account, native_delete: typed_delete)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships
   end
 
@@ -101,6 +105,20 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   private
+
+  def native_unfollow_delete?
+    return false unless HomeTimelineDatabase.direct_available? && ENV.fetch('QSQL_UNFOLLOW_NATIVE_DELETE', '1') == '1'
+    return false unless NativeApiAuth.canonical_bodyless_bearer?(request)
+    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
+    return false unless request.post? && request.path_info.ascii_only?
+
+    path = request.path_info
+    return false unless request.get_header('REQUEST_URI') == path && [nil, path].include?(request.get_header('ORIGINAL_FULLPATH'))
+
+    id = path[UNFOLLOW_PATH, 1]
+    id && request.path_parameters[:id] == id && request.parameters['id'] == id &&
+      request.request_parameters.empty? && doorkeeper_token&.resource_owner_id == current_user.id
+  end
 
   def doorkeeper_token
     return @doorkeeper_token if @default_follow_snapshot

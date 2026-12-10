@@ -55,7 +55,8 @@ class UnfollowService < BaseService
 
   def native_delete?
     @options[:native_delete] == true && !@options[:skip_unmerge] &&
-      @follower.persisted? && @followee.persisted? && @follower.local? && @followee.local? && @follower.id != @followee.id
+      [@follower, @followee].all? { |account| account.instance_of?(Account) && account.persisted? && account.local? } &&
+      @follower.id != @followee.id
   end
 
   def undo_follow_request!

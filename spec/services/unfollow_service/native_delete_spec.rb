@@ -20,7 +20,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
     expect(RedisLock).to receive(:acquire).with(hash_including(key: "lock:relationship:#{[follower.id, followee.id].sort.join(':')}")).ordered.and_call_original
     expect(Lists::List).to receive(:owned_ids_with_member).with(follower.id, followee.id).ordered.and_call_original
-    expect(NativeUnfollowQueries::DeleteFollow).to receive(:call).with(anything, id: follow.id).once.ordered.and_wrap_original do |delete, db, **binds|
+    expect(NativeUnfollowQueries::DeleteFollow.variant).to receive(:call).with(anything, id: follow.id).once.ordered.and_wrap_original do |delete, db, **binds|
       expect(Follow.current_transaction).to be_open
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
       expect(Notification.exists?(notification.id)).to be(false)
@@ -48,7 +48,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     notification = Notification.create!(account: followee, activity: follow, type: :follow)
     membership = list.list_accounts.create!(account: followee)
     expect(FollowRequests).to_not receive(:find_pair)
-    expect(NativeUnfollowQueries::DeleteFollow).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+    expect(NativeUnfollowQueries::DeleteFollow.variant).to receive(:call).once.and_wrap_original do |delete, db, **binds|
       delete.call(db, **binds)
       raise 'delete acknowledgement failure'
     end
@@ -67,7 +67,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
       lookup.call(*args)
     end
     expect(FollowRequests).to_not receive(:find_pair)
-    expect(NativeUnfollowQueries::DeleteFollow).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+    expect(NativeUnfollowQueries::DeleteFollow.variant).to receive(:call).once.and_wrap_original do |delete, db, **binds|
       delete.call(db, **binds).tap { |rows| expect(rows).to eq(0) }
     end
     allow(Rails.cache).to receive(:delete).and_call_original
@@ -79,7 +79,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
   it 'uses the stock pending-request checkpoint when there is no follow', :aggregate_failures do
     request = fabricate_follow_request(account: follower, target_account: followee)
-    expect(NativeUnfollowQueries::DeleteFollow).to_not receive(:call)
+    expect(NativeUnfollowQueries::DeleteFollow.variant).to_not receive(:call)
     expect(Lists::List).to_not receive(:owned_ids_with_member)
 
     expect(native_unfollow).to have_attributes(id: request.id)
@@ -88,7 +88,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
   end
 
   it 'keeps a normal service call on the stock delete' do
-    expect(NativeUnfollowQueries::DeleteFollow).to_not receive(:call)
+    expect(NativeUnfollowQueries::DeleteFollow.variant).to_not receive(:call)
 
     expect { service.call(follow.account, followee) }
       .to change { Follow.exists?(follow.id) }.from(true).to(false)
@@ -96,7 +96,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
   it 'keeps skip_unmerge on the stock delete without looking up list IDs', :aggregate_failures do
     follow_id = follow.id
-    expect(NativeUnfollowQueries::DeleteFollow).to_not receive(:call)
+    expect(NativeUnfollowQueries::DeleteFollow.variant).to_not receive(:call)
     expect(Lists::List).to_not receive(:owned_ids_with_member)
 
     expect(native_unfollow(skip_unmerge: true)).to have_attributes(id: follow_id, destroyed?: true)
@@ -105,7 +105,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
   it 'leaves an enclosing Rails transaction on the stock delete' do
     follow_id = follow.id
-    expect(NativeUnfollowQueries::DeleteFollow).to_not receive(:call)
+    expect(NativeUnfollowQueries::DeleteFollow.variant).to_not receive(:call)
 
     Follow.transaction do
       expect(native_unfollow).to have_attributes(id: follow_id, destroyed?: true)
@@ -120,7 +120,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
     it 'uses the stock delete and sends the Undo' do
       follow_id = follow.id
-      expect(NativeUnfollowQueries::DeleteFollow).to_not receive(:call)
+      expect(NativeUnfollowQueries::DeleteFollow.variant).to_not receive(:call)
 
       expect { expect(native_unfollow).to have_attributes(id: follow_id, destroyed?: true) }
         .to enqueue_sidekiq_job(ActivityPub::DeliveryWorker).with(match_json_values(type: 'Undo'), follower.id, followee.inbox_url)
