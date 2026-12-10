@@ -112,9 +112,13 @@ RSpec.describe 'Opt-in unfavourite reads', inline_jobs: false do
     end
   end
 
-  it 'uses the native reads on an ordinary bearer request without experiment headers', :aggregate_failures do
+  it 'uses the native entry and status reads on an ordinary bearer request', :aggregate_failures, :clean_committed_records, use_transactional_tests: false do
+    # The direct reader observes committed rows, not the Rails test transaction.
     allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    Fabricate(:favourite, account: user.account, status: status)
+    favourite = Fabricate(:favourite, account: user.account, status: status)
+    status.account.block!(user.account)
+    expect(FavouriteRepository).not_to receive(:find)
+    expect(FavouriteQueries::Find).to receive(:call).with(anything, account_id: user.account_id, status_id: status.id).once.and_call_original
     expect(NativeUnfavouriteReadQueries::KeptStatus).to receive(:call).with(anything, id: status.id).once.and_call_original
 
     ClimateControl.modify(QSQL_UNFAVOURITE_AUTH_EXPERIMENT: nil) do
@@ -122,7 +126,9 @@ RSpec.describe 'Opt-in unfavourite reads', inline_jobs: false do
     end
 
     expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(favourited: false, favourites_count: 0)
     expect(UnfavouriteWorker).to have_enqueued_sidekiq_job(user.account.id, status.id).once
+    expect(FavouriteRepository.fetch_entry(favourite.id)).not_to be_nil
     expect(status.reload.favourites_count).to eq(1)
   end
 
