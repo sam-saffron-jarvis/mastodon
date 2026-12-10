@@ -4,9 +4,41 @@
 # A falsey result means no write or callback effects have happened.
 class NativeGraphWrite
   Queries = NativeGraphWriteQueries
+  FOLLOW_OPTIONS = %w(show_reblogs notify languages).freeze
+  private_constant :FOLLOW_OPTIONS
 
   def initialize(account)
     @account = account
+  end
+
+  # FollowService admits only existing open-local edits after its policy checks.
+  # Account#follow! has already applied the supplied options with AR's casting.
+  def update_follow_options(follow, target)
+    changes = follow.changes_to_save.transform_values(&:last)
+    return if changes.empty? || (changes.keys - FOLLOW_OPTIONS).any? || follow.readonly? || Follow.current_scope
+    return unless follow.record_timestamps && follow.partial_updates?
+    return unless follow.languages.nil? || follow.languages.all? { |language| sql_text?(language) }
+
+    binds = changes.symbolize_keys
+    updated = Qsql.source.transaction(connection_owner: Follow) do |db|
+      raise ActiveRecord::RecordInvalid, follow unless follow.valid?
+
+      # Rails truncates sub-microsecond precision; PostgreSQL rounds text binds.
+      follow.updated_at = Follow.current_time_from_proper_timezone.floor(6)
+      Queries::UpdateFollowOptions.variant(*binds.keys).call(db, id: follow.id, now: follow.updated_at, **binds)
+    end
+
+    follow.changes_applied
+    if updated
+      # The outer-transaction guard makes this the commit boundary. Match
+      # Follow's local after_commit order; there is no local followers hash delete.
+      invalidate_relationship(target)
+      Rails.cache.delete("follow_recommendations/#{@account.id}")
+    end
+
+    # Zero rows is a successful no-op (e.g. concurrent removal after the
+    # finder), like AR's UPDATE by id. Do not go back through find-or-create.
+    follow
   end
 
   def note(target, comment)

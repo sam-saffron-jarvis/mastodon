@@ -57,7 +57,16 @@ module Account::Counters
     end
   end
 
+  def with_account_stat_reader(reader)
+    previous_reader = @account_stat_reader
+    @account_stat_reader = reader
+    yield
+  ensure
+    @account_stat_reader = previous_reader
+  end
+
   def account_stat
+    @account_stat_reader&.call(self)
     super || build_account_stat
   end
 

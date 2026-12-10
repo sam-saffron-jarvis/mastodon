@@ -16,5 +16,6 @@ Rails.application.config.after_initialize do |app|
       model.load_schema
       model.primary_key
     end
+    HomeTimelineDatabase.warm_follow_metadata(app.config.qsql)
   end
 end

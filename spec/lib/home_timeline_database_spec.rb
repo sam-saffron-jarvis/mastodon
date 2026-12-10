@@ -45,6 +45,85 @@ RSpec.describe HomeTimelineDatabase do
     expect(primary).not_to eq(reader)
   end
 
+  describe '.warm_follow_metadata' do
+    let(:pool) { Follow.connection_pool }
+
+    around do |example|
+      ClimateControl.modify(QSQL_FOLLOW_DEFAULT_WRITE: '0', QSQL_WRITE_EXPERIMENT: '1', QSQL_FOLLOW_READ_EXPERIMENT: '1', QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT: '1', QSQL_SKIP_BOOT: nil) { example.run }
+    end
+
+    before do
+      allow(qsql).to receive(:skip_boot).and_return(false)
+      allow(described_class).to receive(:follow_creation_writer_available?).and_return(true)
+      allow(pool).to receive(:with_connection).and_call_original
+    end
+
+    it 'loads real model metadata and proves the key under the temporary writer lease' do
+      connection = instance_double(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter)
+      expect(pool).to receive(:with_connection).with(prevent_permanent_checkout: true).once.ordered.and_yield(connection)
+      expect(Follow).to receive(:table_exists?).once.ordered.and_return(true)
+      expect(Follow).to receive(:load_schema).once.ordered
+      expect(Follow).to receive(:primary_key).once.ordered.and_return('id')
+      expect(NativeFollowPairValidation).to receive(:prepare_unleased).with(connection).once.ordered
+
+      described_class.warm_follow_metadata(qsql)
+    end
+
+    it 'warms real metadata for the default lane without enabling any legacy write opt-in' do
+      connection = instance_double(ActiveRecord::ConnectionAdapters::PostgreSQLAdapter)
+      expect(pool).to receive(:with_connection).with(prevent_permanent_checkout: true).once.ordered.and_yield(connection)
+      expect(Follow).to receive(:table_exists?).once.ordered.and_return(true)
+      expect(Follow).to receive(:load_schema).once.ordered
+      expect(Follow).to receive(:primary_key).once.ordered.and_return('id')
+      expect(NativeFollowPairValidation).to receive(:prepare_unleased).with(connection).once.ordered
+
+      ClimateControl.modify(QSQL_FOLLOW_DEFAULT_WRITE: nil, QSQL_WRITE_EXPERIMENT: nil, QSQL_FOLLOW_READ_EXPERIMENT: nil, QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT: nil) do
+        described_class.warm_follow_metadata(qsql)
+      end
+    end
+
+    it 'does not borrow for a non-production or disabled follow lane' do
+      expect(pool).not_to receive(:with_connection).with(prevent_permanent_checkout: true)
+      ClimateControl.modify(QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT: nil) { described_class.warm_follow_metadata(qsql) }
+
+      allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new('development'))
+      described_class.warm_follow_metadata(qsql)
+    end
+
+    it 'respects both existing skip-boot controls' do
+      expect(pool).not_to receive(:with_connection).with(prevent_permanent_checkout: true)
+      ClimateControl.modify(QSQL_SKIP_BOOT: '1') { described_class.warm_follow_metadata(qsql) }
+
+      allow(qsql).to receive(:skip_boot).and_return(true)
+      described_class.warm_follow_metadata(qsql)
+    end
+
+    it 'does not borrow for an unsupported writer' do
+      allow(described_class).to receive(:follow_creation_writer_available?).and_return(false)
+      expect(pool).not_to receive(:with_connection).with(prevent_permanent_checkout: true)
+
+      described_class.warm_follow_metadata(qsql)
+    end
+
+    it 'leaves a missing table on normal lazy discovery' do
+      allow(pool).to receive(:with_connection).with(prevent_permanent_checkout: true).and_yield(nil)
+      allow(Follow).to receive(:table_exists?).and_return(false)
+      expect(Follow).not_to receive(:load_schema)
+      expect(Follow).not_to receive(:primary_key)
+
+      described_class.warm_follow_metadata(qsql)
+    end
+
+    it 'does not fail boot if the optional metadata load fails' do
+      allow(pool).to receive(:with_connection).with(prevent_permanent_checkout: true).and_yield(nil)
+      allow(Follow).to receive(:table_exists?).and_return(true)
+      allow(Follow).to receive(:load_schema).and_raise(ActiveRecord::StatementInvalid)
+      expect(Rails.logger).to receive(:warn).with('Standalone follow metadata warmup skipped (ActiveRecord::StatementInvalid)')
+
+      described_class.warm_follow_metadata(qsql)
+    end
+  end
+
   describe '.insert_everyone', use_transactional_tests: false do
     let(:attributes) { { id: -901, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.current } }
 

@@ -21,6 +21,18 @@ class NativeAccountRelationshipsPresenter < AccountRelationshipsPresenter
     end
   end
 
+  def self.maps(rows)
+    KINDS.index_with { {} }.tap do |results|
+      rows.each do |row|
+        BOOLEAN_KINDS.each { |kind| results[kind][row.id] = true if row.public_send(kind) }
+        results[:following][row.id] = { reblogs: row.show_reblogs, notify: row.notify, languages: row.languages } if row.following
+        results[:muting][row.id] = { notifications: row.hide_notifications, expires_at: row.expires_at&.in_time_zone } if row.muting
+        results[:requested][row.id] = { reblogs: row.requested_reblogs, notify: row.requested_notify, languages: row.requested_languages } if row.requested
+        results[:account_note][row.id] = { comment: row.comment } if row.comment
+      end
+    end
+  end
+
   def initialize(accounts, current_account_id, direct: false)
     @direct = direct
     super(accounts, current_account_id)
@@ -73,16 +85,10 @@ class NativeAccountRelationshipsPresenter < AccountRelationshipsPresenter
   end
 
   def cold_relationships
-    @cold_relationships ||= KINDS.index_with { {} }.tap do |results|
+    @cold_relationships ||= begin
       rows, blocked_domains = cold_reads
       blocked_domains.each { |domain| @blocks_by_domain[domain] = true }
-      rows.each do |row|
-        BOOLEAN_KINDS.each { |kind| results[kind][row.id] = true if row.public_send(kind) }
-        results[:following][row.id] = { reblogs: row.show_reblogs, notify: row.notify, languages: row.languages } if row.following
-        results[:muting][row.id] = { notifications: row.hide_notifications, expires_at: row.expires_at&.in_time_zone } if row.muting
-        results[:requested][row.id] = { reblogs: row.requested_reblogs, notify: row.requested_notify, languages: row.requested_languages } if row.requested
-        results[:account_note][row.id] = { comment: row.comment } if row.comment
-      end
+      self.class.maps(rows)
     end
   end
 end

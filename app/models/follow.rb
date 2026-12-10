@@ -20,6 +20,7 @@ class Follow < ApplicationRecord
   include RelationshipCacheable
   include RateLimitable
   include FollowLimitable
+  include Follow::NativeInsert
 
   rate_limit by: :account, family: :follows
 
@@ -28,10 +29,47 @@ class Follow < ApplicationRecord
 
   has_one :notification, as: :activity, dependent: :destroy
 
+  class UniquenessValidator < ActiveRecord::Validations::UniquenessValidator
+    def validate_each(record, attribute, value)
+      return super unless record.standalone_pair_validation
+      if record.standalone_pair_validation == :typed && NativeFollowPairValidation.validate_without_lease(record, attribute, value, options)
+        return
+      end
+
+      # Rails borrows once to construct the comparison and again for exists?.
+      # Keep both on one temporary lease without changing its relation or cache.
+      record.class.with_connection { super }
+    end
+
+    private
+
+    def scope_relation(record, relation)
+      relation = super
+      return relation unless record.standalone_pair_validation == :typed && record.instance_of?(Follow) && record.new_record?
+      return relation unless options == { scope: :target_account_id }
+
+      NativeFollowPairValidation.validation_relation(relation)
+    end
+  end
+  private_constant :UniquenessValidator
+
   validates :account_id, uniqueness: { scope: :target_account_id }
   validates :languages, language: true
 
+  attr_reader :standalone_pair_validation, :standalone_pair_read_db
+
   scope :recent, -> { reorder(id: :desc) }
+
+  def valid_for_standalone_write?(typed_pair: false, pair_read_db: nil)
+    previous = @standalone_pair_validation
+    previous_db = @standalone_pair_read_db
+    @standalone_pair_validation = typed_pair ? :typed : :stock
+    @standalone_pair_read_db = pair_read_db
+    valid?
+  ensure
+    @standalone_pair_validation = previous
+    @standalone_pair_read_db = previous_db
+  end
 
   def local?
     false # Force uri_for to use uri attribute

@@ -13,7 +13,8 @@ module NativeApiAuth
   ACCOUNT_SHOW_PATH = %r{\A/api/v1/accounts/[1-9][0-9]{0,18}\z}
   MAX_ACCOUNT_SHOW_PATH = '/api/v1/accounts/9223372036854775807'
   ACCOUNT_RELATIONSHIPS_PATH = '/api/v1/accounts/relationships'
-  RELATIONSHIPS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
+  ACCOUNT_FOLLOW_PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/follow\z}
+  BEARER_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   RELATIONSHIP_ID_PARAM = /id(?:\[\]|%5[Bb]%5[Dd])=[1-9][0-9]{0,18}/
   RELATIONSHIPS_QUERY = /\A(?:#{RELATIONSHIP_ID_PARAM}&)*with_suspended=true(?:&#{RELATIONSHIP_ID_PARAM})*\z/
   LONG_RELATIONSHIP_ID = /=([1-9][0-9]{18})(?:&|\z)/
@@ -64,6 +65,7 @@ module NativeApiAuth
 
     def id = @row&.token_attributes&.fetch('id')
     def resource_owner_id = @row&.token_attributes&.fetch('resource_owner_id')
+    def missing? = @row.nil?
     def matches?(credential) = @credential == credential
     def matches_path?(path) = @path == path
     def inspect = '#<NativeApiAuth::Snapshot>'
@@ -73,8 +75,8 @@ module NativeApiAuth
     # include model attributes, cached data or the credential in that output.
     def as_json(*) = inspect
 
-    def lookup(status_create: false, lazy_everyone: status_create)
-      Lookup.new(@row, load_application: false, direct: true, status_create: lazy_everyone, fresh_owner: true)
+    def lookup(status_create: false, lazy_everyone: status_create, stock_everyone_fallback: false)
+      Lookup.new(@row, load_application: false, direct: true, status_create: lazy_everyone, stock_everyone_fallback:, fresh_owner: true)
     end
   end
   private_constant :Snapshot
@@ -82,10 +84,11 @@ module NativeApiAuth
   class Lookup
     attr_reader :token
 
-    def initialize(row, load_application:, direct:, status_create: false, fresh_owner: false)
+    def initialize(row, load_application:, direct:, status_create: false, stock_everyone_fallback: false, fresh_owner: false)
       @row = row
       @direct = direct
       @status_create = status_create
+      @stock_everyone_fallback = stock_everyone_fallback
       @fresh_owner = fresh_owner
       return unless row
 
@@ -93,6 +96,18 @@ module NativeApiAuth
       if load_application
         NativeApiAuth.preload(@token, :application, NativeApiAuth.instantiate(Doorkeeper::Application, row.application_attributes))
       end
+    end
+
+    def complete_local_follow_owner?
+      # The follow adapter deliberately leaves Everyone bootstrap on stock.
+      # A missing role row therefore isn't a complete owner for this boundary.
+      return false unless @direct && @stock_everyone_fallback
+
+      # Do not start an owner read just to choose the last-use implementation.
+      row = @fresh_owner ? @follow_owner_row : @row
+      return false unless row&.user_attributes && row.account_attributes && row.role_attributes
+
+      row.account_attributes.values_at('domain', 'silenced_at', 'requested_deletion_at', 'suspended_at').all?(&:nil?)
     end
 
     def owner
@@ -109,7 +124,7 @@ module NativeApiAuth
 
       return NativeApiAuth.hydrate_status_create_owner(@row) if @status_create
 
-      NativeApiAuth.hydrate_owner(@row, direct: @direct)
+      NativeApiAuth.hydrate_owner(@row, direct: @direct && !@stock_everyone_fallback)
     end
 
     private
@@ -117,7 +132,11 @@ module NativeApiAuth
     def fresh_owner
       # A lookup belongs to a single controller token. It may be consulted
       # more than once across callbacks; retain the first controller read.
-      @owner ||= NativeApiAuth.request_owner(@token, status_create: @status_create)
+      @owner ||= if @stock_everyone_fallback
+                   NativeApiAuth.request_owner(@token, status_create: false, stock_everyone_fallback: true) { |row| @follow_owner_row = row }
+                 else
+                   NativeApiAuth.request_owner(@token, status_create: @status_create)
+                 end
     end
   end
 
@@ -159,7 +178,7 @@ module NativeApiAuth
   end
   private_class_method :unscoped_owner_models?
 
-  def request_owner(token, status_create:)
+  def request_owner(token, status_create:, stock_everyone_fallback: false)
     id = token.resource_owner_id
     raise ActiveRecord::RecordNotFound unless id
     result = read_request_owner(id)
@@ -168,7 +187,8 @@ module NativeApiAuth
     row = result.first
     raise ActiveRecord::RecordNotFound unless row
 
-    status_create ? hydrate_status_create_owner(row) : hydrate_owner(row, direct: true)
+    yield row if block_given?
+    status_create ? hydrate_status_create_owner(row) : hydrate_owner(row, direct: !stock_everyone_fallback)
   end
 
   def bookmark_owner(token)
@@ -351,7 +371,7 @@ module NativeApiAuth
     # paying for connection/configuration checks on the ordinary fallback.
     return false unless query && query.bytesize.between?(68, 1_150) && query.ascii_only? && query.count('&').between?(7, 39) && RELATIONSHIPS_QUERY.match?(query)
     authorization = request.get_header('HTTP_AUTHORIZATION')
-    return false unless authorization && authorization.bytesize <= 1_031 && authorization.ascii_only? && RELATIONSHIPS_AUTHORIZATION.match?(authorization)
+    return false unless authorization && authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
     return false unless request.get_header('HTTP_COOKIE').to_s.empty?
     return false if request.get_header('rack.methodoverride.original_method')
 
@@ -389,6 +409,89 @@ module NativeApiAuth
 
     true
   end
+
+  def account_follow_request?(request)
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization.is_a?(String) && authorization.start_with?('Bearer ')
+    return false unless ENV['QSQL_FOLLOW_READ_EXPERIMENT'] == '1' && ENV['QSQL_WRITE_EXPERIMENT'] == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1'
+    return false unless authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
+    return false unless request.post? && !request.get_header('rack.methodoverride.original_method')
+
+    path = request.path_info
+    return false unless path.ascii_only?
+
+    id = path[ACCOUNT_FOLLOW_PATH, 1]
+    return false unless id
+    return false if id.size == MAX_RELATIONSHIP_ID.size && id > MAX_RELATIONSHIP_ID
+    return false unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_COOKIE').to_s.empty?
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false if original && original != path
+    return false if request.respond_to?(:path_parameters) && request.path_parameters[:id] != id
+
+    account_relationships_connection? && Account.connection_pool.equal?(ActiveRecord::Base.connection_pool)
+  end
+
+  def default_follow_request?(request)
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization.is_a?(String) && authorization.start_with?('Bearer ')
+    return false unless request.get_header('REQUEST_METHOD') == 'POST' && request.path_info.end_with?('/follow')
+    # Explicit diagnostics keep their old admission and fallback rules.
+    return false if request.get_header('HTTP_X_QSQL_WRITE') || request.get_header('HTTP_X_QSQL_NATIVE_AUTH')
+    return false unless authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
+    return false unless default_follow_transport?(request)
+
+    HomeTimelineDatabase.default_follow_write_available?
+  end
+
+  def default_follow_transport?(request)
+    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
+    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
+    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_COOKIE HTTP_TRANSFER_ENCODING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
+
+    path = request.path_info
+    return false unless path.ascii_only? && request.get_header('REQUEST_URI') == path
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false if original && original != path
+
+    id = path[ACCOUNT_FOLLOW_PATH, 1]
+    return false unless id && (id.size < MAX_RELATIONSHIP_ID.size || id <= MAX_RELATIONSHIP_ID)
+    return false unless default_follow_body?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters[:id] == id && default_follow_options?(request.request_parameters)
+  end
+  private_class_method :default_follow_transport?
+
+  def default_follow_body?(request)
+    length = request.get_header('CONTENT_LENGTH')
+    return bodyless_request?(request) if length.nil? || length == '' || length == '0'
+
+    # The browser sends small JSON options. Puma uses a file for decoded
+    # chunked bodies, even after replacing their transfer encoding with a length.
+    # Inspect only the buffered size; Action Dispatch still owns decoding.
+    return false unless length.match?(/\A[1-9][0-9]{0,3}\z/) && length.to_i <= 4096
+    input = request.get_header('rack.input')
+    input.instance_of?(StringIO) && input.size == length.to_i &&
+      request.get_header('CONTENT_TYPE').to_s.match?(/\Aapplication\/json(?:;\s*charset=utf-8)?\z/i)
+  end
+  private_class_method :default_follow_body?
+
+  def default_follow_options?(options)
+    options.all? do |key, value|
+      case key
+      when 'reblogs', 'notify' then value == true || value == false
+      when 'languages' then value.is_a?(Array) && value.all?(String)
+      when 'ref' then value.is_a?(String)
+      # ParamsWrapper adds an empty account object before the callbacks;
+      # actual nested account attributes are not part of this lane.
+      when 'account' then value.is_a?(Hash) && value.empty?
+      else false
+      end
+    end
+  end
+  private_class_method :default_follow_options?
 
   def account_statuses_request?(request)
     request.get? && ACCOUNT_STATUSES_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
@@ -439,7 +542,7 @@ module NativeApiAuth
     return false if original && original != path
 
     id = path[BOOKMARK_CREATION_PATH, 1]
-    return false unless id && id.to_i < (2**63) && bookmark_creation_bodyless?(request)
+    return false unless id && id.to_i < (2**63) && bodyless_request?(request)
 
     return true unless request.respond_to?(:path_parameters)
 
@@ -447,7 +550,7 @@ module NativeApiAuth
   end
   private_class_method :bookmark_creation_transport?
 
-  def bookmark_creation_bodyless?(request)
+  def bodyless_request?(request)
     length = request.get_header('CONTENT_LENGTH')
     return false unless (length.nil? || length == '' || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
     return false unless request.get_header('RAW_POST_DATA').to_s.empty?
@@ -458,7 +561,7 @@ module NativeApiAuth
     input = request.get_header('rack.input')
     input.nil? || (input.instance_of?(StringIO) && input.size.zero?) || (defined?(Puma::NullIO) && input.instance_of?(Puma::NullIO))
   end
-  private_class_method :bookmark_creation_bodyless?
+  private_class_method :bodyless_request?
 
   def favourite_creation_request?(request)
     # Decline anonymous requests before any route parsing or DB checks.
@@ -626,7 +729,7 @@ module NativeApiAuth
     UserRole.instantiate(row.to_h.stringify_keys)
   end
 
-  def lookup(token, load_application:, direct: false, status_create: false)
+  def lookup(token, load_application:, direct: false, status_create: false, stock_everyone_fallback: false)
     row = if direct
             with_direct_connection { |db| NativeApiAuthQueries::Lookup.call(db, token:, load_application:) }
           else
@@ -634,6 +737,6 @@ module NativeApiAuth
               NativeApiAuthQueries::Lookup.call(db, token:, load_application:)
             end
           end
-    Lookup.new(row, load_application:, direct:, status_create:)
+    Lookup.new(row, load_application:, direct:, status_create:, stock_everyone_fallback:)
   end
 end

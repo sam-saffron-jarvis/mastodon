@@ -54,8 +54,9 @@ module HomeTimelineDatabase
   SCHEDULED_STATUS_CREATION = HomeWritePolicy.new('NativeScheduledStatusQueries::Insert').freeze
   BOOKMARK_CREATION = HomeWritePolicy.new('BookmarkQueries::Insert').freeze
   FAVOURITE_CREATION = HomeWritePolicy.new('FavouriteQueries::Insert', 'FavouriteQueries::ChangeStat').freeze
+  FOLLOW_CREATION = HomeWritePolicy.new('NativeGraphWriteQueries::InsertFollow', 'NativeGraphWriteQueries::IncrementFollowingCount', 'NativeGraphWriteQueries::IncrementFollowersCount').freeze
   private_constant :LIBPQ_OPTIONS, :DEFAULT_POOL_SIZE, :ReadOnlyPolicy, :HomeWritePolicy, :READ_ONLY, :TOKEN_TRACKING, :EVERYONE_ROLE,
-                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION, :BOOKMARK_CREATION, :FAVOURITE_CREATION
+                   :STATUS_CREATION, :STATUS_PHOTO_CREATION, :SCHEDULED_STATUS_CREATION, :FOLLOW_CREATION, :BOOKMARK_CREATION, :FAVOURITE_CREATION
 
   module_function
 
@@ -150,11 +151,69 @@ module HomeTimelineDatabase
     !connection&.transaction_open? && !connection&.preventing_writes?
   end
 
+  def follow_creation_writer_available?
+    return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
+    return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
+
+    pool = ApplicationRecord.connection_pool
+    return false unless pool.db_config == @writer_config && pool.equal?(ActiveRecord::Base.connection_pool)
+    return false unless [Account, Follow, AccountStat].all? { |model| model.connection_pool.equal?(pool) }
+
+    # These requests can already have a Rails lease for auth and policy reads.
+    connection = pool.active_connection
+    !connection&.transaction_open? && !connection&.preventing_writes?
+  end
+
   def with_favourite_creation_writer
     raise ActiveRecord::ReadOnlyError, 'favourite creation requires the direct writer' unless favourite_creation_writer_available?
 
     with_write(FAVOURITE_CREATION, ApplicationRecord) do |db|
       raise Qsql::Error, 'favourite creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
+
+      yield db
+    end
+  end
+
+  def warm_follow_metadata(qsql)
+    @follow_metadata_warmed = false
+    return unless Rails.env.production?
+    return if qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
+    return unless default_follow_write_enabled? || (ENV['QSQL_WRITE_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_READ_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT'] == '1')
+    return unless follow_creation_writer_available? && Follow.table_name == 'follows'
+    return if Follow.current_scope || Follow.global_current_scope || Follow.default_scopes?
+
+    # Same real Rails metadata as Home, on its boot writer lease when called
+    # by the initializer. No association targets or request rows are loaded.
+    Follow.connection_pool.with_connection(prevent_permanent_checkout: true) do |connection|
+      next unless Follow.table_exists?
+
+      Follow.load_schema
+      @follow_metadata_warmed = Follow.primary_key == 'id'
+      NativeFollowPairValidation.prepare_unleased(connection) if @follow_metadata_warmed
+    end
+  rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid => e
+    # Optional warmup only. Leave normal lazy Rails discovery available.
+    Rails.logger.warn("Standalone follow metadata warmup skipped (#{e.class})")
+  end
+
+  def default_follow_write_enabled?
+    ENV.fetch('QSQL_FOLLOW_DEFAULT_WRITE', '1') == '1'
+  end
+
+  def default_follow_write_available?
+    default_follow_write_enabled? && !Rails.application.config.qsql.skip_boot && ENV['QSQL_SKIP_BOOT'] != '1' &&
+      follow_metadata_warmed? && NativeFollowPairValidation.unleased_ready?
+  end
+
+  def follow_metadata_warmed?
+    @follow_metadata_warmed == true && Follow.send(:schema_loaded?) && Follow.primary_key == 'id'
+  end
+
+  def with_follow_creation_writer
+    raise ActiveRecord::ReadOnlyError, 'follow creation requires the direct writer' unless follow_creation_writer_available?
+
+    with_write(FOLLOW_CREATION, Follow) do |db|
+      raise Qsql::Error, 'follow creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
 
       yield db
     end

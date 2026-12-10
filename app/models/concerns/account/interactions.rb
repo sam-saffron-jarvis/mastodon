@@ -39,15 +39,32 @@ module Account::Interactions
     before_destroy -> { AnnouncementMutes.delete_for_account(id) }
   end
 
-  def follow!(other_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false)
-    rel = active_relationships.create_with(show_reblogs: reblogs.nil? || reblogs, notify: notify.nil? ? false : notify, languages: languages, uri: uri, rate_limit: rate_limit, bypass_follow_limit: bypass_limit)
-      .find_or_create_by!(target_account: other_account)
+  def follow!(other_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false, on_native_insert: nil, persist_follow: nil, persist_direct_follow: nil)
+    mark_insert = ->(follow) { follow.on_native_insert = on_native_insert } if on_native_insert
+    create_options = { show_reblogs: reblogs.nil? || reblogs, notify: notify.nil? ? false : notify, languages: languages, uri: uri, rate_limit: rate_limit, bypass_follow_limit: bypass_limit }
+    stock_scope = -> { active_relationships.create_with(create_options) } if persist_direct_follow || persist_follow
+    rel = persist_direct_follow&.call(create_options, stock_scope)
+    unless rel
+      scope = if persist_follow
+                # Coalesce the stock scope's alias and metadata checkouts.
+                Follow.with_connection(prevent_permanent_checkout: true) { stock_scope.call }
+              else
+                active_relationships.create_with(create_options)
+              end
+      pair = { target_account: other_account }
+      rel = persist_follow&.call(scope, pair) || scope.find_or_create_by!(pair, &mark_insert)
+    end
 
     rel.show_reblogs = reblogs   unless reblogs.nil?
     rel.notify       = notify    unless notify.nil?
     rel.languages    = languages unless languages.nil?
 
-    rel.save! if rel.changed?
+    if rel.changed?
+      # The optional writer is only for an edit. A missing row after the service's
+      # following? check may have just been created here by the stock finder.
+      written = yield rel if block_given? && !rel.previously_new_record?
+      rel.save! unless written
+    end
 
     rel
   end
@@ -96,35 +113,41 @@ module Account::Interactions
     block&.destroy
   end
 
-  def following?(other_account, source: nil)
+  def following?(other_account, source: nil, **read_options)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
 
     preloaded_relation(:following, other_id) do
       if source
-        source.following?(self, other_account) { active_relationships.exists?(target_account: other_account) }
+        source.following?(self, other_account, **read_options) { active_relationships.exists?(target_account: other_account) }
       else
         active_relationships.exists?(target_account: other_account)
       end
     end
   end
 
-  def following_anyone?
+  def following_anyone?(source: nil)
+    return source.following_anyone?(self) { active_relationships.exists? } if source
+
     active_relationships.exists?
   end
 
-  def not_following_anyone?
-    !following_anyone?
+  def not_following_anyone?(**options)
+    !following_anyone?(**options)
   end
 
   def followed_by?(other_account, source: nil)
     other_account.following?(self, source:)
   end
 
-  def blocking?(other_account)
+  def blocking?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
 
     preloaded_relation(:blocking, other_id) do
-      block_relationships.exists?(target_account: other_account)
+      if source
+        source.blocking?(self, other_account) { block_relationships.exists?(target_account: other_account) }
+      else
+        block_relationships.exists?(target_account: other_account)
+      end
     end
   end
 
@@ -136,9 +159,13 @@ module Account::Interactions
     end
   end
 
-  def domain_blocking?(other_domain)
+  def domain_blocking?(other_domain, source: nil)
     preloaded_relation(:domain_blocking_by_domain, other_domain) do
-      domain_blocks.exists?(domain: other_domain)
+      if source
+        source.domain_blocking?(self, other_domain) { domain_blocks.exists?(domain: other_domain) }
+      else
+        domain_blocks.exists?(domain: other_domain)
+      end
     end
   end
 
@@ -179,7 +206,9 @@ module Account::Interactions
     active_relationships.exists?(target_account: other_account, show_reblogs: false)
   end
 
-  def requested?(other_account)
+  def requested?(other_account, source: nil)
+    return source.requested?(self, other_account) { requested?(other_account) } if source
+
     FollowRequests.requested?(id, other_account.is_a?(Account) ? other_account.id : other_account)
   end
 

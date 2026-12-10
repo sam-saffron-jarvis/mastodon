@@ -58,14 +58,13 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def follow
-    # Keep FollowService's policy and branch ordering (including existing
-    # relationships). Even an open local follow runs counters, rate limiting,
-    # first-follow feed state, notification and merge effects.
-    native_write(:account_follow) { nil }
-    follow  = FollowService.new.call(current_user.account, @account, reblogs: params.key?(:reblogs) ? truthy_param?(:reblogs) : nil, notify: params.key?(:notify) ? truthy_param?(:notify) : nil, languages: params.key?(:languages) ? params[:languages] : nil, with_rate_limit: true, ref: params[:ref])
+    follow  = follow_account
     options = @account.locked? || current_user.account.silenced? ? {} : { following_map: { @account.id => { reblogs: follow.show_reblogs?, notify: follow.notify?, languages: follow.languages } }, requested_map: { @account.id => false } }
 
-    render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships(**options)
+    if @native_follow_inserted
+      presenter = NativeFollowReads.relationships(@account, current_user.account_id, standalone: @standalone_follow_target_read, **options)
+    end
+    render json: @account, serializer: REST::RelationshipSerializer, relationships: presenter || relationships(**options)
   end
 
   def block
@@ -103,6 +102,110 @@ class Api::V1::AccountsController < Api::BaseController
 
   private
 
+  def doorkeeper_token
+    return @doorkeeper_token if @default_follow_snapshot
+    return super if defined?(@doorkeeper_token) || action_name != 'follow' || !NativeApiAuth.default_follow_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    # Rack supplies only the stock token snapshot. Owner resolution still
+    # happens lazily at current_resource_owner, and target lookup at set_account.
+    @default_follow_snapshot = true
+    load_request_snapshot(snapshot, direct: true, status_create: false, account_follow: true)
+  end
+
+  def track_access_token_last_use(token)
+    if action_name == 'follow' && @direct_api_auth
+      if standalone_follow_boundaries? && @native_api_auth_lookup.token.equal?(token) &&
+         !Doorkeeper::AccessToken.global_current_scope && HomeTimelineDatabase.status_creation_reader_available?(Doorkeeper::AccessToken)
+        return NativeApiAuth.track_status_create_last_use(token, request)
+      end
+
+      return token.update_last_used(request)
+    end
+
+    super
+  end
+
+  def standalone_follow_boundaries?
+    return false unless action_name == 'follow' && @direct_api_auth
+
+    if @default_follow_snapshot
+      return @native_api_auth_lookup.complete_local_follow_owner? && HomeTimelineDatabase.default_follow_write_available?
+    end
+
+    ENV['QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT'] == '1' && NativeApiAuth.account_follow_request?(request) &&
+      @native_api_auth_lookup.complete_local_follow_owner? && HomeTimelineDatabase.follow_creation_writer_available?
+  end
+
+  def follow_account
+    actor = current_user.account
+    service = FollowService.new
+    options = {
+      reblogs: params.key?(:reblogs) ? truthy_param?(:reblogs) : nil,
+      notify: params.key?(:notify) ? truthy_param?(:notify) : nil,
+      languages: params[:languages],
+      with_rate_limit: true,
+      ref: params[:ref],
+    }
+    if @default_follow_snapshot && @standalone_follow_target_read && standalone_follow_boundaries?
+      return service.call(actor, @account, options.merge(following_source: NativeFollowReads, policy_source: NativeFollowReads)) do |operation, value|
+        follow_with_standalone_writer(actor, value, default_follow: true) if operation == :create
+      end
+    end
+    return service.call(actor, @account, options) unless native_write_enabled?
+
+    options[:following_source] = NativeFollowReads if @direct_api_auth
+    options[:policy_source] = NativeFollowReads if @standalone_follow_target_read && standalone_follow_boundaries?
+    dispatched = false
+    follow = service.call(actor, @account, options) do |operation, value|
+      dispatched = true
+      if operation == :create
+        if ENV['QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT'] == '1' && request.post? && !request.get_header('rack.methodoverride.original_method')
+          follow_with_standalone_writer(actor, value)
+        else
+          follow_with_native_insert(actor, value)
+        end
+      else
+        native_write(:account_follow) { NativeGraphWrite.new(actor).update_follow_options(value, @account) }
+      end
+    end
+    native_write(:account_follow) { nil } unless dispatched
+    follow
+  end
+
+  def follow_with_standalone_writer(actor, options, default_follow: false)
+    follow = nil
+    enabled = default_follow ? HomeTimelineDatabase.default_follow_write_available? : native_write_enabled?
+    written = native_write(:account_follow, lease_connection: false, enabled:) do
+      read_source = NativeFollowReads if @standalone_follow_target_read
+      writer = StandaloneFollowWrite.new(actor, @account, read_source:)
+      next unless writer.supported?
+
+      # Account#follow! still owns option application on a finder hit or a
+      # recovered conflict. Neither is a standalone insert for read dispatch.
+      persist_direct_follow = writer.method(:find_or_create_without_scope!) if read_source && HomeTimelineDatabase.follow_metadata_warmed?
+      follow = actor.follow!(@account, **options, persist_follow: writer.method(:find_or_create!), persist_direct_follow:)
+      writer.inserted?
+    end
+    @native_follow_inserted = written && @direct_api_auth
+    follow
+  end
+
+  def follow_with_native_insert(actor, options)
+    follow = nil
+    written = native_write(:account_follow) do
+      inserted = false
+      follow = actor.follow!(@account, **options, on_native_insert: -> { inserted = true })
+      inserted && follow.previously_new_record?
+    end
+    @native_follow_inserted = written && @direct_api_auth
+    # A rejected guard leaves this nil. A stock save or conflict lookup inside
+    # the admitted branch still returns the follow; the service must not replay it.
+    follow
+  end
+
   def native_account_show
     canonical = canonical_account_show_request?
     direct = canonical && NativeApiAuth.account_show_connection?
@@ -130,7 +233,12 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def set_account
-    @account = Account.without_requested_deletion.find(params[:id])
+    id = params[:id]
+    target = NativeFollowReads.target(current_user.account_id, id.to_i) if standalone_follow_boundaries? && id == request.path_parameters[:id]
+    # Only identify the diagnostic path here. Do not carry a pair, block, or
+    # pending result forward to any of the service's decision points.
+    @standalone_follow_target_read = !target.nil?
+    @account = target || Account.without_requested_deletion.find(id)
   end
 
   def set_accounts

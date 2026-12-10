@@ -114,14 +114,17 @@ class Api::BaseController < ApplicationController
   end
 
   def doorkeeper_token
+    return @doorkeeper_token if @memoized_follow_bearer_miss
+
     traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
     status_create = controller_path == 'api/v1/statuses' && action_name == 'create' && NativeApiAuth.status_creation_request?(request)
+    account_follow = controller_path == 'api/v1/accounts' && action_name == 'follow' && NativeApiAuth.account_follow_request?(request)
     direct = case controller_path
              when 'api/v1/statuses' then status_create
              when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
              when 'api/v2/notifications' then NativeApiAuth.grouped_notifications_request?(request)
              when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
-             when 'api/v1/accounts' then action_name == 'show' && canonical_account_show_request? && NativeApiAuth.account_show_connection?
+             when 'api/v1/accounts' then account_follow || (action_name == 'show' && canonical_account_show_request? && NativeApiAuth.account_show_connection?)
              when 'api/v1/accounts/relationships' then canonical_account_relationships_request? && NativeApiAuth.account_relationships_connection?
              when 'api/v1/accounts/statuses' then NativeApiAuth.account_statuses_request?(request)
              when 'api/v1/timelines/public' then NativeApiAuth.public_timeline_request?(request)
@@ -133,15 +136,15 @@ class Api::BaseController < ApplicationController
     snapshot = NativeApiAuth.request_snapshot(request) if direct
     if snapshot
       if traced
-        return ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_request_snapshot(snapshot, direct:, status_create:) }
+        return ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_request_snapshot(snapshot, direct:, status_create:, account_follow:) }
       end
 
-      return load_request_snapshot(snapshot, direct:, status_create:)
+      return load_request_snapshot(snapshot, direct:, status_create:, account_follow:)
     end
 
     # Keep existing direct-reader fallbacks for contexts that could not share
     # the middleware snapshot, including scoped or replica connections.
-    if (!request.get? && !status_create) || request.get_header('HTTP_COOKIE').present? || (!direct && replica_enabled?) || !NativeApiAuth.supported_configuration?
+    if (!request.get? && !status_create && !account_follow) || request.get_header('HTTP_COOKIE').present? || (!direct && replica_enabled?) || !NativeApiAuth.supported_configuration?
       return traced ? fallback_to_doorkeeper(:unsupported_request) { super } : super
     end
 
@@ -157,20 +160,27 @@ class Api::BaseController < ApplicationController
     end
 
     if traced
-      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, direct:, status_create:) }
+      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, direct:, status_create:, account_follow:) }
     else
-      load_native_token(credential, load_application:, direct:, status_create:)
+      load_native_token(credential, load_application:, direct:, status_create:, account_follow:)
     end
   end
 
-  def load_request_snapshot(snapshot, direct:, status_create:)
-    @native_api_auth_lookup = snapshot.lookup(status_create:)
+  def load_request_snapshot(snapshot, direct:, status_create:, account_follow:)
+    if account_follow && snapshot.missing?
+      # The cache and credential checks already accepted this miss. Like
+      # Doorkeeper, memoize nil for this request; there is no owner to load.
+      @memoized_follow_bearer_miss = true
+      return @doorkeeper_token = nil
+    end
+
+    @native_api_auth_lookup = snapshot.lookup(status_create:, stock_everyone_fallback: account_follow)
     @direct_api_auth = direct
     @doorkeeper_token = @native_api_auth_lookup.token
   end
 
-  def load_native_token(credential, load_application:, direct:, status_create: false)
-    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, direct:, status_create:)
+  def load_native_token(credential, load_application:, direct:, status_create:, account_follow:)
+    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, direct:, status_create:, stock_everyone_fallback: account_follow)
     @direct_api_auth = direct
     @doorkeeper_token = @native_api_auth_lookup.token
   end
