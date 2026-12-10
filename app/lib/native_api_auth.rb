@@ -34,6 +34,7 @@ module NativeApiAuth
   BOOKMARK_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   FAVOURITE_CREATION_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/favourite\z}
   FAVOURITE_BEARER = /\ABearer #{TOKEN_BODY}\z/
+  REBLOG_AUTH_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/(reblog|unreblog)\z}
   MAX_FAVOURITE_STATUS_ID = '9223372036854775807'
   TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
 
@@ -651,7 +652,7 @@ module NativeApiAuth
     original = request.get_header('ORIGINAL_FULLPATH')
     uri = request.get_header('REQUEST_URI')
     return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_read_bearer?(request)
+    return false unless canonical_bodyless_bearer?(request)
     return true unless request.respond_to?(:request_parameters)
 
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
@@ -671,7 +672,7 @@ module NativeApiAuth
     original = request.get_header('ORIGINAL_FULLPATH')
     uri = request.get_header('REQUEST_URI')
     return false unless (uri || original) == target && (original.nil? || original == target)
-    return false unless canonical_read_bearer?(request)
+    return false unless canonical_bodyless_bearer?(request)
     return true unless request.respond_to?(:request_parameters)
 
     request.request_parameters.empty? && request.query_parameters == { 'timeline' => ['notifications'] }
@@ -700,13 +701,13 @@ module NativeApiAuth
     original = request.get_header('ORIGINAL_FULLPATH')
     uri = request.get_header('REQUEST_URI')
     return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_read_bearer?(request)
+    return false unless canonical_bodyless_bearer?(request)
     return true unless request.respond_to?(:request_parameters)
 
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - (%i(controller action) + route_keys)).empty?
   end
 
-  def canonical_read_bearer?(request)
+  def canonical_bodyless_bearer?(request)
     return false unless request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request)
     return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
     return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
@@ -714,6 +715,26 @@ module NativeApiAuth
 
     authorization = request.get_header('HTTP_AUTHORIZATION')
     authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
+  end
+
+  def reblog_auth_request?(request)
+    return false unless ENV['QSQL_REBLOG_AUTH_EXPERIMENT'] == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1'
+    return false unless request.post?
+
+    path = request.path_info
+    return false unless path.ascii_only? && request.get_header('REQUEST_URI') == path
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false if original && original != path
+
+    match = REBLOG_AUTH_PATH.match(path)
+    return false unless match && match[1].to_i < (2**63)
+    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    action = match[2] == 'reblog' ? 'create' : 'destroy'
+    request.path_parameters.values_at(:status_id, :action) == [match[1], action] && request.request_parameters.empty? && request.query_parameters.empty?
   end
 
   def favourite_creation_request?(request)

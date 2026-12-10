@@ -13,8 +13,8 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
   override_rate_limit_headers :create, family: :statuses
 
   def create
-    # Keep the stock lock and guarded reblog INSERT inside the model lifecycle.
-    native_write(:status_reblog) { nil }
+    # The legacy diagnostic has no alternate writer and leases a connection.
+    native_write(:status_reblog) { nil } unless @native_reblog_auth
 
     with_redis_lock("reblog:#{current_account.id}:#{@reblog.id}") do
       @status = ReblogService.new.call(current_account, @reblog, reblog_params)
@@ -28,7 +28,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
 
     if @status
       authorize @status, :unreblog?
-      native_write(:status_unreblog) { nil }
+      native_write(:status_unreblog) { nil } unless @native_reblog_auth
       @reblog = @status.reblog
       count = [@reblog.reblogs_count - 1, 0].max
       @status.discard
@@ -37,7 +37,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
       @reblog = Status.find(params[:status_id])
       count = @reblog.reblogs_count
       authorize @reblog, :show?
-      native_write(:status_unreblog) { nil }
+      native_write(:status_unreblog) { nil } unless @native_reblog_auth
     end
 
     relationships = StatusRelationshipsPresenter.new([@status], current_account.id, reblogs_map: { @reblog.id => false }, attributes_map: { @reblog.id => { reblogs_count: count } })
@@ -47,6 +47,31 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
   end
 
   private
+
+  def doorkeeper_token
+    return @doorkeeper_token if defined?(@native_reblog_auth)
+    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
+    return super unless NativeApiAuth.reblog_auth_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    # Share only the token SELECT. Doorkeeper still validates the token;
+    # last-use tracking and owner lookup run at their usual callbacks.
+    @native_reblog_auth = !snapshot.resource_owner_id.nil?
+    return @doorkeeper_token = nil if snapshot.missing?
+
+    lookup = snapshot.lookup(stock_everyone_fallback: true)
+    # App-only tokens reuse the row but retain stock owner and tracking logic.
+    @native_api_auth_lookup = lookup if @native_reblog_auth
+    @doorkeeper_token = lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_reblog_auth
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
 
   def set_reblog
     @reblog = Status.find(params[:status_id])
