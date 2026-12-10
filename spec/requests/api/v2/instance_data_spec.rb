@@ -114,6 +114,72 @@ RSpec.describe 'Instance metadata reads' do
     expect(response).to have_http_status(304)
   end
 
+  context 'with committed browser fixtures', :clean_committed_records, use_transactional_tests: false do
+    before do
+      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+      token.update!(last_used_at: Time.current)
+      ApplicationRecord.connection_pool.release_connection
+    end
+
+    it 'preserves cold settings, translated rules, terms, campaign, and active users with default assets' do
+      travel_to(Time.utc(2026, 12, 10, 12)) do
+        token.update!(last_used_at: Time.current)
+        Setting.site_title = 'Browser instance'
+        Setting.site_contact_email = 'admin@example.com'
+        Setting.registrations_mode = 'none'
+        Setting.closed_registrations_message = 'Try **another** server.'
+        Setting.wrapstodon = true
+        Fabricate(:rule, priority: 1, text: 'Keep the peace').translations.create!(language: 'fr', text: 'Pas de conflit')
+        Fabricate(:rule, priority: 0, deleted_at: Time.current)
+        Fabricate(:terms_of_service, effective_date: 1.week.from_now.to_date)
+
+        Rails.cache.clear
+        Rails.cache.write('active_user_count/4', 17)
+        stock, = read_instance(request_headers: headers.merge('Cookie' => 'other=1'))
+        Rails.cache.clear
+        Rails.cache.write('active_user_count/4', 17)
+
+        ApplicationRecord.connection_pool.release_connection
+        expect(Rule).not_to receive(:instantiate)
+        expect(RuleTranslation).not_to receive(:instantiate)
+        cold, dispatch, queries = read_instance(request_headers: headers)
+        expect(cold).to eq(stock)
+        expect(dispatch).to eq([{ endpoint: :instance, path: :native, reason: :supported }])
+        expect(queries).to include('NativeApiAuthQueries::RequestToken', 'NativeInstanceQueries::Rules', 'NativeInstanceQueries::TermsPresent', 'NativeInstanceQueries::Settings', 'NativeInstanceQueries::Uploads')
+        expect(response.parsed_body).to include(title: 'Browser instance', wrapstodon: 2026, usage: { users: { active_month: 17 } })
+
+        warm, dispatch, queries = read_instance(request_headers: headers)
+        expect(warm).to eq(stock)
+        expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :response_cache_hit }])
+        expect(queries.grep(/\ANativeInstanceQueries::/)).to be_empty
+      end
+    end
+
+    it 'renders a configured contact with the stock serializer on a response cache miss' do
+      contact = Fabricate(:account, username: 'browser_contact', statuses_count: 23)
+      Setting.site_contact_username = 'browser_contact'
+      Rails.cache.clear
+      Rails.cache.write('active_user_count/4', 17)
+      stock, = read_instance(request_headers: headers.merge('Cookie' => 'other=1'))
+      Rails.cache.clear
+      Rails.cache.write('active_user_count/4', 17)
+
+      ApplicationRecord.connection_pool.release_connection
+      candidate, dispatch, queries = read_instance(request_headers: headers)
+      expect(candidate).to eq(stock)
+      expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :unsupported_instance_snapshot }])
+      expect(queries).not_to include('NativeInstanceQueries::Contact')
+      expect(response.parsed_body.dig(:contact, :account)).to include(id: contact.id.to_s, statuses_count: 23)
+
+      clear_instance_response_cache
+      ApplicationRecord.connection_pool.release_connection
+      cached, dispatch, queries = read_instance(request_headers: headers)
+      expect(cached).to eq(stock)
+      expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :unsupported_instance_snapshot }])
+      expect(queries.grep(/\ANativeInstanceQueries::/)).to be_empty
+    end
+  end
+
   it 'keeps unsupported request variants on stock without issuing qsql' do
     Fabricate(:rule)
     path = "#{api_v2_instance_path}?unused=1"

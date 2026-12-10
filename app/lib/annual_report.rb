@@ -16,8 +16,8 @@ class AnnualReport
     'annual_report_'
   end
 
-  def self.current_campaign
-    return unless Setting.wrapstodon
+  def self.current_campaign(enabled: Setting.wrapstodon)
+    return unless enabled
 
     datetime = Time.now.utc
     datetime.year if datetime.month == 12 && (10..31).cover?(datetime.day)

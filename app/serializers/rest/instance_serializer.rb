@@ -151,7 +151,7 @@ class REST::InstanceSerializer < ActiveModel::Serializer
   end
 
   def wrapstodon
-    AnnualReport.current_campaign
+    object.wrapstodon
   end
 
   private

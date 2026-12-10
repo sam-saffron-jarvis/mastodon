@@ -59,6 +59,10 @@ class InstancePresenter < ActiveModelSerializers::Model
     [I18n.default_locale]
   end
 
+  def wrapstodon
+    AnnualReport.current_campaign
+  end
+
   def rules
     Rule.ordered.includes(:translations)
   end
