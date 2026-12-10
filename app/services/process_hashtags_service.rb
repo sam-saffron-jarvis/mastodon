@@ -2,7 +2,8 @@
 
 class ProcessHashtagsService < BaseService
   QUOTE_RECONCILIATION_AR = Gem::Version.new('8.1.4.1')
-  private_constant :QUOTE_RECONCILIATION_AR
+  QUOTE_TAG_SQL = 'SELECT "tags".* FROM "tags" INNER JOIN "statuses_tags" ON "tags"."id" = "statuses_tags"."tag_id" WHERE "statuses_tags"."status_id" = $1'
+  private_constant :QUOTE_RECONCILIATION_AR, :QUOTE_TAG_SQL
 
   def call(status, raw_tags = [], empty_tags_source: nil, quote_reconciliation: false)
     @status        = status
@@ -48,22 +49,37 @@ class ProcessHashtagsService < BaseService
   end
 
   def preload_quote_tags(association)
+    return false unless HomeTimelineDatabase.status_creation_reader_available?(Tag)
     return false unless ActiveRecord.query_transformers.empty? && !Tag.enumerate_columns_in_select_statements && Tag.ignored_columns.empty? && Tag.only_columns.empty?
     return false unless @status.method(:tags).owner.equal?(Status.send(:generated_association_methods))
 
-    # An existing Rails cache may hold either an empty or a populated tag
-    # snapshot. Leave it on stock. Never issue a presence probe before the
-    # real tag load: its result could race a later read.
-    rows = HomeTimelineDatabase.read_status_creation(Tag) do |db|
-      NativeStatusCreationQueries::QuoteReconciliationTags.call(db, status_id: @status.id)
-    end
-    return false unless rows
+    reflection = association.reflection
+    edge = reflection.through_reflection.klass
+    return false unless Tag.table_name == 'tags' && Tag.primary_key == 'id' && edge.table_name == 'statuses_tags'
+    return false unless reflection.source_reflection.foreign_key == 'tag_id' && reflection.through_reflection.foreign_key == 'status_id'
 
-    association.target = rows.map do |row|
-      Tag.instantiate(row.to_h.stringify_keys).tap do |record|
-        association.set_inverse_instance(record)
-        association.set_strict_loading(record)
+    pool = Tag.connection_pool
+    return false if pool.db_config.configuration_hash[:prepared_statements].to_s == 'false'
+    return false if ActiveSupport::IsolatedExecutionState[:active_record_prepared_statements_disabled_cache].present?
+    return false unless edge.schema_cache.cached?(edge.table_name)
+
+    # Same cache entry as the stock HABTM select, including cached absence.
+    # If an intervening hook populated the request cache, leave it on Rails.
+    bind = ActiveRecord::Relation::QueryAttribute.new('status_id', @status.id, edge.type_for_attribute('status_id'))
+    result = pool.query_cache.compute_if_absent([QUOTE_TAG_SQL, [bind]]) do
+      rows = HomeTimelineDatabase.read_status_creation(Tag) do |db|
+        NativeStatusCreationQueries::QuoteReconciliationTags.call(db, status_id: @status.id)
       end
+      return false unless rows
+
+      columns = Tag.column_names
+      names = columns.map(&:to_sym)
+      values = rows.map { |row| row.to_h.values_at(*names) }
+      ActiveRecord::Result.new(columns, values, affected_rows: values.size)
+    end
+    association.target = Tag.send(:_load_from_sql, result) do |record|
+      association.set_inverse_instance(record)
+      association.set_strict_loading(record)
     end
     true
   end

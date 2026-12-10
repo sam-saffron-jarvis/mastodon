@@ -17,7 +17,7 @@ Rails.application.configure do
     Account AccountDomainBlock AccountStat AccountSummary Block Collection Conversation CustomEmoji
     Doorkeeper::AccessToken Doorkeeper::Application FollowRecommendation FollowRecommendationSuppression
     MediaAttachment Mention Notification NotificationPolicy NotificationRequest Poll PreviewCard PreviewCardsStatus Quote Report
-    StatusPin StatusStat Tag TaggedObject User UserRole WebauthnCredential
+    StatusPin StatusStat Status::HABTM_Tags Tag TaggedObject User UserRole WebauthnCredential
   ).freeze
 
   # Full error reports are disabled.
