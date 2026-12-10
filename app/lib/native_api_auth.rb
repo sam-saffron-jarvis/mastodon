@@ -677,6 +677,18 @@ module NativeApiAuth
     request.request_parameters.empty? && request.query_parameters == { 'timeline' => ['notifications'] }
   end
 
+  def tag_show_request?(request)
+    path = request.path_info
+    return false unless request.get? && path.start_with?('/api/v1/tags/')
+    return false unless request.get_header('HTTP_AUTHORIZATION')
+
+    name = path[%r{\A/api/v1/tags/([A-Za-z0-9_]{1,100})\z}, 1]
+    return false unless name && Tag::HASHTAG_NAME_RE.match?(name)
+    return false unless canonical_empty_get?(request, path, route_keys: [:id])
+
+    !request.respond_to?(:path_parameters) || request.path_parameters[:id] == name
+  end
+
   def canonical_empty_get?(request, path, route_keys: [])
     return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
 

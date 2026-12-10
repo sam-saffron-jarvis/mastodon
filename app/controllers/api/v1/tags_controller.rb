@@ -13,6 +13,11 @@ class Api::V1::TagsController < Api::BaseController
   def show
     return if native_web_client_metadata_read(:tag_show, %w(id)) { render_native_tag }
 
+    if @native_tag_show_auth && NativeTagShow.direct_connection? && (result = NativeTagShow.load(params[:id], current_user&.account_id, direct: true))
+      cache_if_unauthenticated!
+      return render json: result.tag, serializer: REST::TagSerializer, relationships: result.relationships
+    end
+
     set_or_create_tag
     return if performed?
 
@@ -42,6 +47,30 @@ class Api::V1::TagsController < Api::BaseController
   end
 
   private
+
+  def doorkeeper_token
+    return @doorkeeper_token if @native_tag_show_auth
+    return super unless action_name == 'show' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+    return super unless NativeApiAuth.tag_show_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info, preserve_cached_rows: true)
+    return super unless snapshot
+
+    @native_tag_show_auth = true
+    @doorkeeper_token = snapshot.lookup.token
+  end
+
+  def find_bearer_owner(token)
+    return super unless @native_tag_show_auth && !limited_federation_mode?
+
+    NativeSuggestionsAuth.owner(token.resource_owner_id) || super
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_tag_show_auth && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
 
   def render_native_tag
     id = params[:id]

@@ -66,6 +66,60 @@ RSpec.describe 'Native tag show' do
     expect_parity(status: 403, route: nil)
   end
 
+  context 'with committed fixtures', :clean_committed_records, use_transactional_tests: false do
+    before do
+      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+      token.update!(last_used_at: Time.current)
+    end
+
+    it 'uses one bearer read and preserves the full nonempty tag without hydrating it' do
+      travel_to(Time.utc(2026, 12, 10, 12)) do
+        token.update!(last_used_at: Time.current)
+        create_tag_follow(tag:, account: user.account)
+        create_featured_tag(tag:, account: user.account)
+        tag.history.add(user.account_id)
+        tag.history.add(user.account_id)
+
+        stock, stock_events = read_tag(path, headers.merge('Cookie' => 'other=1'))
+        expect(stock_events).to be_empty
+        ApplicationRecord.connection_pool.release_connection
+        expect(Tag).not_to receive(:instantiate)
+
+        candidate = nil
+        queries = capture_notifications('sql.qsql') { candidate = read_tag(path, headers) }
+        expect(candidate).to eq([stock, []])
+        expect(queries.map { |query| query.payload[:label] }).to include('NativeApiAuthQueries::RequestToken', 'NativeTagShowQueries::ByName')
+        expect(response.parsed_body).to include(following: true, featuring: true, history: a_collection_including(a_hash_including(accounts: '1', uses: '2')))
+      end
+    end
+
+    it 'uses the requested display name and normalized URL for a missing tag' do
+      url = '/api/v1/tags/MissingCaturday'
+      stock, = read_tag(url, headers.merge('Cookie' => 'other=1'))
+
+      ApplicationRecord.connection_pool.release_connection
+      expect { expect(read_tag(url, headers)).to eq([stock, []]) }.not_to change(Tag, :count)
+      expect(response.parsed_body).to include(id: '', name: 'MissingCaturday', url: tag_url('missingcaturday'), following: false, featuring: false)
+    end
+
+    it 'falls back to stock after a recoverable direct lookup failure' do
+      tag
+      stock, = read_tag(path, headers.merge('Cookie' => 'other=1'))
+      ApplicationRecord.connection_pool.release_connection
+      expect(NativeTagShowQueries::ByName).to receive(:call).and_raise(PG::QueryCanceled)
+
+      expect(read_tag(path, headers)).to eq([stock, []])
+    end
+
+    it 'keeps alternatives on stock without using the tag lookup' do
+      tag
+      ["#{path}?limit=1", '/api/v1/tags/not-a-tag'].each do |url|
+        queries = capture_notifications('sql.qsql') { expect(read_tag(url, headers).last).to be_empty }
+        expect(queries.map { |query| query.payload[:label] }).not_to include('NativeApiAuthQueries::RequestToken', 'NativeTagShowQueries::ByName')
+      end
+    end
+  end
+
   it 'uses stock for invalid names and unsupported queries' do
     tag
 
