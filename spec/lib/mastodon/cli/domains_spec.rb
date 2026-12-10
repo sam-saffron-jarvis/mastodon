@@ -32,7 +32,8 @@ RSpec.describe Mastodon::CLI::Domains do
       end
     end
 
-    context 'with accounts from the domain' do
+    # Purge opens its own Rails connection on a worker thread.
+    context 'with accounts from the domain', :clean_committed_records, use_transactional_tests: false do
       let(:domain) { 'host.example' }
       let!(:account) { Fabricate(:account, domain: domain) }
       let(:arguments) { [domain] }
@@ -45,7 +46,7 @@ RSpec.describe Mastodon::CLI::Domains do
       end
     end
 
-    context 'with limited federation mode' do
+    context 'with limited federation mode', :clean_committed_records, use_transactional_tests: false do
       let(:options) { { limited_federation_mode: true } }
       let!(:allowed_account) { Fabricate(:account, domain: 'allowed.example') }
       let!(:other_account) { Fabricate(:account, domain: 'other.example') }
