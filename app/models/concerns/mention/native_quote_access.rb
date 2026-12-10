@@ -91,7 +91,7 @@ module Mention::NativeQuoteAccess
     end
     return false unless association.reflection.equal?(Status.reflect_on_association(:mentions)) && association.reflection.options == { dependent: :destroy, inverse_of: :status }
     return false unless Mention.reflect_on_association(:status).options.empty? && Mention.reflect_on_association(:account).options == { inverse_of: :mentions }
-    return false unless Account.reflect_on_association(:mentions)&.options == {}
+    return false unless Account.reflect_on_association(:mentions)&.options == { dependent: :destroy, inverse_of: :account }
 
     [[Status, 'status_id'], [Account, 'account_id']].all? do |model, foreign_key|
       reflection = model.reflect_on_association(:mentions)
