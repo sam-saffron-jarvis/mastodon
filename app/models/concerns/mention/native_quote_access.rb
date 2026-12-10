@@ -62,7 +62,7 @@ module Mention::NativeQuoteAccess
   end
 
   def self.stock_create_callbacks?
-    return false unless Mention.send(:schema_loaded?) && Mention.primary_key == 'id' && Mention.record_timestamps && Mention.partial_inserts?
+    return false unless Mention.send(:schema_loaded?) && Mention.primary_key == 'id' && Mention.record_timestamps && !Mention.partial_inserts?
     return false unless Mention.column_names.sort == (INSERT_COLUMNS + ['id']).sort && Mention.readonly_attributes.empty?
     return false if Mention.has_query_constraints? || ActiveRecord::Suppressor.registry[Mention.name]
 
