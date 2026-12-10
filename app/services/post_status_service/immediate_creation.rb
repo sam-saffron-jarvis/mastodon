@@ -101,7 +101,7 @@ class PostStatusService::ImmediateCreation
     end
 
     def create_pending_quote(status, quoted_status, native_status_insert)
-      if native_status_insert && (quote = StandalonePendingQuote.try_create(status, quoted_status))
+      if native_status_insert && (quote = PostStatusService::StandalonePendingQuote.try_create(status, quoted_status))
         return quote
       end
 
