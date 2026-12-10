@@ -19,7 +19,7 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
 
   def destroy
     account = current_account
-    native = @native_bookmark_auth && NativeUnbookmarkReads.request?(request)
+    native = @native_bookmark_auth && account.instance_of?(Account) && account.local? && NativeUnbookmarkReads.request?(request)
     lookup = NativeUnbookmarkReads.find_bookmark(account.id, params[:status_id]) if native
     bookmark = lookup ? lookup.first : BookmarkRepository.find(account_id: account.id, status_id: params[:status_id])
 

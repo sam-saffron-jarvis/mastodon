@@ -214,6 +214,12 @@ module HomeTimelineDatabase
     with_write(:bookmark_creation, ApplicationRecord, &block)
   end
 
+  def with_unbookmark_writer(&block)
+    raise ActiveRecord::ReadOnlyError, 'unbookmark requires the direct writer' unless standalone_primary_writer_available?
+
+    with_write(:unbookmark, ApplicationRecord, &block)
+  end
+
   def with_scheduled_status_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?
 

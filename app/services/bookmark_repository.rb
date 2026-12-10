@@ -171,7 +171,8 @@ class BookmarkRepository
       return false unless HomeTimelineDatabase.status_creation_reader_available?(ApplicationRecord) && Qsql.direct_source.writes_validated?
 
       id = bigint(bookmark.id)
-      HomeTimelineDatabase.with_write(:unbookmark, ApplicationRecord) do |db|
+      HomeTimelineDatabase.with_unbookmark_writer do |db|
+        next false if db.pg.finished? || db.pg.status != PG::CONNECTION_OK
         next false unless db.pg.transaction_status == PG::PQTRANS_IDLE && db.pg.pipeline_status == PG::PQ_PIPELINE_OFF
 
         # Match the Rails-owned write's invalidation, and delete only the row
