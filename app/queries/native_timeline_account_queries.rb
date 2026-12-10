@@ -44,6 +44,16 @@ module NativeTimelineAccountQueries
     WHERE a.id = ANY(:ids)
   SQL
 
+  # A single account show needs only one profile and two scalar settings.
+  SingleProfile = one(<<~SQL)
+    SELECT {profile_columns},
+           (SELECT jsonb_object_agg(var, value) FROM settings
+            WHERE var = 'noindex' OR (:include_email_subscriptions::boolean AND var = 'email_subscriptions')) AS profile_settings
+    FROM accounts a
+    {profile_joins}
+    WHERE a.id = :id
+  SQL
+
   # Select visible requests before limiting, then project their accounts in
   # one statement snapshot. Only the request ID participates in pagination.
   FollowRequests = many(<<~SQL)

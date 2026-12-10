@@ -59,7 +59,9 @@ RSpec.describe 'Native account show API' do
         expect(read_account(request_headers: headers)).to eq(stock)
       end
       expect(show_paths).to eq([[:account_show, :native]])
-      expect(sql.map { |event| event.payload[:label] }).to include('NativeTimelineAccountQueries::ById')
+      labels = sql.map { |event| event.payload[:label] }
+      expect(labels).to include('NativeTimelineAccountQueries::SingleProfile')
+      expect(labels).not_to include('NativeTimelineAccountQueries::Settings')
       ar_queries = sql.filter_map { |event| event.payload[:sql] if event.name == 'sql.active_record' }
       expect(ar_queries).not_to include(a_string_matching(/\b(?:FROM|JOIN)\s+"?(?:accounts|users|user_roles|oauth_access_tokens)\b/i))
     end

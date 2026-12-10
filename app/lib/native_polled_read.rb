@@ -54,7 +54,14 @@ module NativePolledRead
   def account(id, viewer_id:, require_functional_target:, source: Qsql.source)
     use_noindex_default = false
     payload = source.with(connection_owner: Account) do |db|
-      accounts = NativeTimeline::Accounts.new(db, [id], viewer_id)
+      if source.equal?(HomeTimelineDatabase)
+        profile = NativeTimelineAccountQueries::SingleProfile.call(db, id:, viewer_id:, include_email_subscriptions: Rails.application.config.x.email_subscriptions)
+        next :missing unless profile
+
+        accounts = NativeTimeline::Accounts.from_single_profile(profile, viewer_id)
+      else
+        accounts = NativeTimeline::Accounts.new(db, [id], viewer_id)
+      end
       row = accounts[id]
       next :missing if !row || row.requested_deletion_at || (require_functional_target && row.local? && (row.user_approved == false || row.user_confirmed_at.nil?))
 

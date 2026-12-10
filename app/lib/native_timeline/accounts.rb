@@ -117,6 +117,17 @@ module NativeTimeline
       new(nil, [], viewer_id, html:, content_cache:).tap { |accounts| accounts.load_rows(rows, nil) }
     end
 
+    def self.from_single_profile(row, viewer_id)
+      new(nil, EMPTY, viewer_id).tap do |accounts|
+        accounts.load_rows({ row.id => row }, nil)
+        accounts.use_profile_settings(row.profile_settings || {})
+      end
+    end
+
+    def use_profile_settings(settings)
+      @profile_settings = settings
+    end
+
     def self.enqueue_rows(batch, ids, viewer_id)
       keys = ['noindex']
       keys << 'email_subscriptions' if Rails.application.config.x.email_subscriptions
@@ -392,8 +403,12 @@ module NativeTimeline
     def global_setting(key, default)
       @global_settings ||= {}
       @global_settings.fetch(key) do
-        row = @settings[key]
-        @global_settings[key] = row ? YAML.safe_load(row.value.to_s) : default
+        if @profile_settings
+          @global_settings[key] = @profile_settings.key?(key) ? YAML.safe_load(@profile_settings[key].to_s) : default
+        else
+          row = @settings[key]
+          @global_settings[key] = row ? YAML.safe_load(row.value.to_s) : default
+        end
       end
     end
 
