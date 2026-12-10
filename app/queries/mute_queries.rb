@@ -121,14 +121,15 @@ module MuteQueries
   ReattributeTarget = exec 'UPDATE mutes SET target_account_id = :target_account_id, updated_at = :now WHERE id = :id'
 
   PURGE_BATCH_SIZE = 1_000
+  fragment :purge_batch_size, PURGE_BATCH_SIZE.to_s
 
   PurgeOwnerIds = column(<<~SQL.squish)
-    SELECT id FROM mutes WHERE account_id = :account_id /*after*/ ORDER BY id ASC LIMIT #{PURGE_BATCH_SIZE}
+    SELECT id FROM mutes WHERE account_id = :account_id /*after*/ ORDER BY id ASC LIMIT {purge_batch_size}
   SQL
   PurgeOwnerIds.optional(:after, 'AND id > :after_id')
 
   PurgeTargetIds = column(<<~SQL.squish)
-    SELECT id FROM mutes WHERE target_account_id = :account_id /*after*/ ORDER BY id ASC LIMIT #{PURGE_BATCH_SIZE}
+    SELECT id FROM mutes WHERE target_account_id = :account_id /*after*/ ORDER BY id ASC LIMIT {purge_batch_size}
   SQL
   PurgeTargetIds.optional(:after, 'AND id > :after_id')
 

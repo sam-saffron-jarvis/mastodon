@@ -3,7 +3,7 @@
 module NativeTimelineAccountQueries
   extend Qsql::Queries
 
-  PROFILE_COLUMNS = <<~SQL.freeze
+  fragment :profile_columns, <<~SQL
     a.id, a.username, a.domain, a.display_name, a.note, a.fields,
            a.uri, a.url, a.id_scheme, a.actor_type, a.created_at, a.updated_at,
            a.locked, a.discoverable, a.indexable, a.hide_collections,
@@ -24,7 +24,7 @@ module NativeTimelineAccountQueries
            incoming.account_id IS NOT NULL AS follows_viewer
   SQL
 
-  PROFILE_JOINS = <<~SQL.freeze
+  fragment :profile_joins, <<~SQL
     LEFT JOIN account_stats stats ON stats.account_id = a.id
     LEFT JOIN LATERAL (
       SELECT id, role_id, settings, approved, confirmed_at FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
@@ -34,12 +34,13 @@ module NativeTimelineAccountQueries
     LEFT JOIN follows outgoing ON outgoing.account_id = :viewer_id AND outgoing.target_account_id = a.id
     LEFT JOIN follows incoming ON incoming.account_id = a.id AND incoming.target_account_id = :viewer_id
   SQL
-  private_constant :PROFILE_COLUMNS, :PROFILE_JOINS
 
   ById = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
-    SELECT #{PROFILE_COLUMNS}
+    SELECT {profile_columns}
+
     FROM accounts a
-    #{PROFILE_JOINS}
+    {profile_joins}
+
     WHERE a.id = ANY(:ids)
   SQL
 
@@ -55,9 +56,11 @@ module NativeTimelineAccountQueries
     )
     SELECT page.id AS request_id,
            EXISTS (SELECT 1 FROM users other WHERE other.account_id = a.id AND other.id <> u.id) AS multiple_users,
-           #{PROFILE_COLUMNS}
+           {profile_columns}
+
     FROM page JOIN accounts a ON a.id = page.account_id
-    #{PROFILE_JOINS}
+    {profile_joins}
+
     ORDER BY page.id DESC
   SQL
 

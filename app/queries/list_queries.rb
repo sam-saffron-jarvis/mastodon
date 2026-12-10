@@ -187,9 +187,10 @@ module ListQueries
   SQL
 
   PURGE_BATCH_SIZE = 1_000
+  fragment :purge_batch_size, PURGE_BATCH_SIZE.to_s
 
   PurgeMembershipIds = column(<<~SQL.squish)
-    SELECT id FROM list_accounts WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT #{PURGE_BATCH_SIZE}
+    SELECT id FROM list_accounts WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT {purge_batch_size}
   SQL
   PurgeMembershipIds.optional(:after, 'AND id > :after_id')
 
@@ -198,7 +199,7 @@ module ListQueries
   SQL
 
   PurgeOwnedIds = column(<<~SQL.squish)
-    SELECT id FROM lists WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT #{PURGE_BATCH_SIZE}
+    SELECT id FROM lists WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT {purge_batch_size}
   SQL
   PurgeOwnedIds.optional(:after, 'AND id > :after_id')
 

@@ -140,16 +140,18 @@ module FilterQueries
 
   # As with UPDATE above, the parent lock is taken before the DELETE; the
   # target scan cannot delete a rule that disappeared while the lock waited.
-  delete_owned_rule = lambda do |table|
-    exec <<~SQL.squish
-      WITH locked AS MATERIALIZED (
-        SELECT f.id FROM #{table} r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id FOR UPDATE OF f
-      )
-      DELETE FROM #{table} r USING locked WHERE r.custom_filter_id = locked.id AND r.id = :id
-    SQL
-  end
-  DeleteOwnedKeyword = delete_owned_rule.call('custom_filter_keywords')
-  DeleteOwnedStatusRule = delete_owned_rule.call('custom_filter_statuses')
+  DeleteOwnedKeyword = exec <<~SQL.squish
+    WITH locked AS MATERIALIZED (
+      SELECT f.id FROM custom_filter_keywords r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id FOR UPDATE OF f
+    )
+    DELETE FROM custom_filter_keywords r USING locked WHERE r.custom_filter_id = locked.id AND r.id = :id
+  SQL
+  DeleteOwnedStatusRule = exec <<~SQL.squish
+    WITH locked AS MATERIALIZED (
+      SELECT f.id FROM custom_filter_statuses r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id FOR UPDATE OF f
+    )
+    DELETE FROM custom_filter_statuses r USING locked WHERE r.custom_filter_id = locked.id AND r.id = :id
+  SQL
 
   DuplicateStatusRule = value <<~SQL.squish
     SELECT EXISTS (SELECT 1 FROM custom_filter_statuses WHERE status_id = :status_id AND custom_filter_id = :category_id)
