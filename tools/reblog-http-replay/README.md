@@ -30,12 +30,15 @@ federation deliveries, or undo implementation changes. A worker deck would
 need a real queue and controlled consumer to verify hard deletion, exactly-once
 counter decrement, and repeated removal.
 
-The default candidate arm (`d`) has `QSQL_REBLOG_AUTH_EXPERIMENT=1` and
-`X-Qsql-Write: 1`. Fresh B must witness the shared Rack bearer snapshot,
+The ordinary candidate arm (`d`) uses `--default` to require native dispatch
+without either an environment flag or a request header. Without that runner
+option, `d` sets `QSQL_REBLOG_AUTH_EXPERIMENT=1` and `X-Qsql-Write: 1`.
+Fresh B must witness the shared Rack bearer snapshot,
 fresh controller owner, typed reads, and exactly one successful unprepared `InsertGuarded`
 returning one row, with no Rails status INSERT. Duplicate B may read but must
-not insert. Both unreblog steps witness the kept boost lookup; stock callbacks
-still own the discard and worker enqueue. For an explicit negative
+not insert. A kept boost is discarded by one typed update (no synthesized
+counter change); stock still owns the discard transaction, callbacks and
+worker enqueue. For an explicit negative
 witness, `--no-header` keeps the flag on in `d` but omits the header and requires
 the Rails INSERT on fresh creation and no native reblog dispatch. Run that
 variant in a separate fresh fixture. Both variants compare A/A and the
@@ -101,6 +104,7 @@ run_reblog() {
 run_reblog aa a,b --aa-only
 : "${PORT_ROOT:?}" "${PORT_SHA:?exact candidate commit}"
 [[ $PORT_SHA =~ ^[a-f0-9]{40}$ ]]
+run_reblog default a,b,c,d --port-root "$PORT_ROOT" --port-sha "$PORT_SHA" --default
 run_reblog opt-in a,b,c,d --port-root "$PORT_ROOT" --port-sha "$PORT_SHA"
 run_reblog no-header a,b,c,d --port-root "$PORT_ROOT" --port-sha "$PORT_SHA" --no-header
 ```

@@ -187,11 +187,21 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
   end
 
   it 'keeps the legacy probe when the auth experiment is disabled', :aggregate_failures do
-    events = ClimateControl.modify(QSQL_REBLOG_AUTH_EXPERIMENT: nil) { request_status_action('reblog') }
+    events = ClimateControl.modify(QSQL_REBLOG_AUTH_EXPERIMENT: '0') { request_status_action('reblog') }
 
     expect(response).to have_http_status(:ok)
     expect(auth_labels(events)).to be_empty
     expect(events.map(&:name)).to include('native.write_spike')
+  end
+
+  it 'admits a canonical bearer request by default without experiment headers', :aggregate_failures do
+    events = ClimateControl.modify(QSQL_REBLOG_AUTH_EXPERIMENT: nil, QSQL_WRITE_EXPERIMENT: nil) do
+      request_status_action('reblog', request_headers: headers.except('X-Qsql-Write'))
+    end
+
+    expect(response).to have_http_status(:ok)
+    expect_shared_auth(events, %w(RequestToken StatusCreateOwner TrackLastUse))
+    expect(events.filter_map { |event| event.payload[:label] }).to include('NativeReblogWriteQueries::InsertGuarded')
   end
 
   it 'leaves absent markers and unsupported transports on stock auth', :aggregate_failures do

@@ -53,8 +53,8 @@ def derive(tooling):
     worker = replace(worker, anchor, anchor + "    opts['REQUEST_URI'] = path\n    opts['HTTP_X_QSQL_WRITE'] = '1' if ENV['V2_REBLOG_HEADER'] == '1'\n")
     anchor = "    database = ENV.fetch('V2_DB_ACTUAL')\n"
     worker = replace(worker, anchor, '''    flag, header = ENV.values_at('QSQL_REBLOG_AUTH_EXPERIMENT', 'V2_REBLOG_HEADER')
-    Guard.check!((arm == 'd' && flag == '1' && [nil, '1'].include?(header)) ||
-                 (arm != 'd' && flag.nil? && header.nil?), 'wrong reblog opt-in for fixture arm')
+    Guard.check!((arm == 'd' && [[nil, nil], ['1', '1'], ['1', nil]].include?([flag, header])) ||
+                 (arm != 'd' && flag.nil? && header.nil?), 'wrong reblog mode for fixture arm')
 ''' + anchor)
     worker = replace(worker, '        verify_runtime!\n', '        verify_runtime!\n        ReblogHttpWitness.install!\n')
     worker = replace(worker, '      result = nil\n', '      result = witness = ar_counts = nil\n')
@@ -88,7 +88,7 @@ def derive(tooling):
     run = replace(run, anchor, f'''    check(args.stock_sha == reblog.STOCK and (PROJECT / {BUNDLE + 'stock-sha'!r}).read_text() == args.stock_sha + '\\n',
           'requires the exact true-stock SHA staged for schema load')
     check(args.aa_only or reblog.EXACT_SHA.fullmatch(args.port_sha), 'supply the candidate full commit SHA')
-    check(not args.aa_only or not args.no_header, '--no-header requires a candidate arm')
+    check(not args.aa_only or not (args.no_header or args.default), '--no-header or --default requires a candidate arm')
     check(args.clock == reblog.CLOCK and not args.allow_worker and not args.stock_trace_summary,
           'requires the pinned reblog clock and HTTP-only mode')
 ''' + anchor + '''    check(all(lane['DB_HOST'] == str(fixture_root / 'pg') and lane['DB_USER'] == 'mqv2_fixture_app' for lane in lanes.values()),
@@ -121,8 +121,8 @@ def derive(tooling):
     anchor = "                command = [sys.executable, str(PROJECT / GUARD), 'ruby', str(HERE / 'worker.rb'), arm,"
     run = replace(run, anchor, "                env.update(ES_ENABLED='false', ALLOW_NOPAM='true')\n"
                   "                opt_in = arm == 'd' and not args.no_header\n"
-                  "                if arm == 'd':\n                    env['QSQL_REBLOG_AUTH_EXPERIMENT'] = '1'\n"
-                  "                if opt_in:\n                    env['V2_REBLOG_HEADER'] = '1'\n"
+                  "                if arm == 'd' and not args.default:\n                    env['QSQL_REBLOG_AUTH_EXPERIMENT'] = '1'\n"
+                  "                if opt_in and not args.default:\n                    env['V2_REBLOG_HEADER'] = '1'\n"
                   "                started = datetime.now(timezone.utc)\n" + anchor.replace('worker.rb', 'worker_reblog.rb'))
     anchor = '                check(proc.returncode == 0,'
     run = replace(run, anchor, '                finished = datetime.now(timezone.utc)\n' + anchor)
@@ -133,10 +133,12 @@ def derive(tooling):
                   "                print(f\"Reblog ActiveRecord {arm}: {json.dumps(proof['reblog_ar'], sort_keys=True)}\", flush=True)\n")
     run = replace(run, "'db_role': proof['role'], 'redis_run_id'", "'db_role': proof['role'], 'reblog_witness': proof['reblog_witness'], 'reblog_ar': proof['reblog_ar'],\n"
                   "                    'db_wall_window': [started.isoformat(), finished.isoformat()], 'redis_run_id'")
-    run = replace(run, "'observer': arm in traced", "'observer': arm in traced, 'reblog_env': arm == 'd',\n                       'reblog_header': arm == 'd' and not args.no_header")
+    run = replace(run, "'observer': arm in traced", "'observer': arm in traced, 'reblog_env': arm == 'd' and not args.default,\n                       'reblog_header': arm == 'd' and not args.no_header and not args.default")
     run = replace(run, 'normalizer=VERSION,', "normalizer=VERSION + '+reblog-http-v2',")
     anchor = "    parser.add_argument('--aa-only', action='store_true')\n"
-    run = replace(run, anchor, anchor + "    parser.add_argument('--no-header', action='store_true', help='arm d enables the environment flag but omits X-Qsql-Write; require stock dispatch')\n")
+    run = replace(run, anchor, anchor + "    reblog_mode = parser.add_mutually_exclusive_group()\n"
+                  "    reblog_mode.add_argument('--no-header', action='store_true', help='force opt-in mode without its header; require stock dispatch')\n"
+                  "    reblog_mode.add_argument('--default', action='store_true', help='require native dispatch without environment flags or headers')\n")
     run = replace(run, "('run.py', 'worker.rb', 'effects.rb', 'normalize.py')",
                   "('run.py', 'run_reblog.py', 'worker.rb', 'worker_reblog.rb', 'effects.rb', 'normalize.py')")
     anchor = '    seed = hashlib.sha512('

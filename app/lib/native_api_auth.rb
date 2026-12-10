@@ -718,7 +718,9 @@ module NativeApiAuth
   end
 
   def reblog_auth_request?(request)
-    return false unless ENV['QSQL_REBLOG_AUTH_EXPERIMENT'] == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1'
+    mode = ENV['QSQL_REBLOG_AUTH_EXPERIMENT']
+    return false if mode == '0' || (mode.nil? && !HomeTimelineDatabase.direct_available?)
+    return false if mode == '1' && request.get_header('HTTP_X_QSQL_WRITE') != '1'
     return false unless request.post?
 
     path = request.path_info
