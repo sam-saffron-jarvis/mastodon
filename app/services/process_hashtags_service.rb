@@ -11,9 +11,15 @@ class ProcessHashtagsService < BaseService
     return if empty_tags_source && preload_empty_tags(empty_tags_source)
 
     association = stock_quote_tag_association if quote_reconciliation
-    # The HABTM scope, statement compilation, and load can each borrow a
-    # connection. Use one lease for that same stock read, not a second probe.
-    @previous_tags = association ? Tag.with_connection { status.tags.to_a } : status.tags.to_a
+    # The direct read runs at the same checkpoint. On a hit, keep its sampled
+    # rows for stock reconciliation rather than loading the association again.
+    @previous_tags = if association && preload_quote_tags(association)
+                       association.target
+                     elsif association
+                       Tag.with_connection { status.tags.to_a }
+                     else
+                       status.tags.to_a
+                     end
     @current_tags  = []
     return if association && @previous_tags.empty? && association.loaded? && association.target.empty? && !association.stale_target?
 
@@ -39,6 +45,27 @@ class ProcessHashtagsService < BaseService
     return if [Tag, edge].any? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
 
     association
+  end
+
+  def preload_quote_tags(association)
+    return false unless ActiveRecord.query_transformers.empty? && !Tag.enumerate_columns_in_select_statements && Tag.ignored_columns.empty? && Tag.only_columns.empty?
+    return false unless @status.method(:tags).owner.equal?(Status.send(:generated_association_methods))
+
+    # An existing Rails cache may hold either an empty or a populated tag
+    # snapshot. Leave it on stock. Never issue a presence probe before the
+    # real tag load: its result could race a later read.
+    rows = HomeTimelineDatabase.read_status_creation(Tag) do |db|
+      NativeStatusCreationQueries::QuoteReconciliationTags.call(db, status_id: @status.id)
+    end
+    return false unless rows
+
+    association.target = rows.map do |row|
+      Tag.instantiate(row.to_h.stringify_keys).tap do |record|
+        association.set_inverse_instance(record)
+        association.set_strict_loading(record)
+      end
+    end
+    true
   end
 
   def preload_empty_tags(source)

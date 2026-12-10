@@ -203,6 +203,11 @@ module NativeStatusCreationQueries
     SELECT EXISTS (SELECT 1 FROM polls WHERE status_id = :status_id)
   SQL
 
+  QuoteReconciliationTags = many <<~SQL
+    SELECT tags.* FROM tags INNER JOIN statuses_tags ON tags.id = statuses_tags.tag_id
+    WHERE statuses_tags.status_id = :status_id
+  SQL
+
   HasAttachedTags = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM statuses_tags WHERE status_id = :status_id)
   SQL
