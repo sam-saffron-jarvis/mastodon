@@ -50,12 +50,38 @@ class Api::V1::NotificationsController < Api::BaseController
   end
 
   def dismiss
-    dismissed = native_write(:notification_dismiss) { NativeNotificationDismiss.call(current_account.id, params[:id]) }
-    current_account.notifications.find(params[:id]).destroy! unless dismissed
+    if @native_notification_dismiss_id && (selected = NativeNotificationDismiss.find(current_account, @native_notification_dismiss_id))
+      notification = selected.first || raise(ActiveRecord::RecordNotFound)
+      notification.destroy!
+    else
+      dismissed = native_write(:notification_dismiss) { NativeNotificationDismiss.call(current_account.id, params[:id]) }
+      current_account.notifications.find(params[:id]).destroy! unless dismissed
+    end
     render_empty
   end
 
   private
+
+  def doorkeeper_token
+    return @doorkeeper_token if @native_notification_dismiss_id
+    return super unless action_name == 'dismiss' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+
+    id = NativeNotificationDismiss.request_id(request)
+    return super unless id
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_notification_dismiss_id = id
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return super unless @native_notification_dismiss_id && token.resource_owner_id
+
+    NativeApiAuth.track_guarded_last_use(token, request)
+  end
 
   def load_notifications
     notifications = browserable_account_notifications.includes(from_account: [:account_stat, :user]).to_a_paginated_by_id(

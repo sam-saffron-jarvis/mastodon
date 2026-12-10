@@ -35,6 +35,26 @@ RSpec.describe 'Notification dismiss write', use_transactional_tests: false, cle
     end
   end
 
+  it 'reconciles the sender on the default bearer path without diagnostic headers', :aggregate_failures do
+    sender = Fabricate(:remote_account)
+    status = Fabricate(:status, account: sender)
+    notification = Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
+    pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+    UserRole.everyone
+    auth_headers = headers
+    path = "/api/v1/notifications/#{notification.id}/dismiss"
+    ApplicationRecord.connection_pool.release_connection
+    expect(NativeNotificationDismissQueries::OwnedNotification).to receive(:call).with(anything, account_id: user.account_id, id: notification.id).once.and_call_original
+
+    post path, headers: auth_headers, env: { 'REQUEST_URI' => path }
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to eq({})
+    expect(Notification.exists?(notification.id)).to be(false)
+    expect(NotificationRequest.exists?(pending.id)).to be(false)
+  end
+
   it 'returns the same 404 for another account’s notification as for a missing one', :aggregate_failures do
     foreign = Fabricate(:notification)
     events = dismiss(foreign.id, native: true)
