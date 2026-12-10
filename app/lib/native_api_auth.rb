@@ -683,6 +683,11 @@ module NativeApiAuth
     snapshot
   end
 
+  # A cheap admission check, not a claim on the underlying cache entry.
+  def request_snapshot_present?(request)
+    request.get_header(REQUEST_SNAPSHOT).instance_of?(Snapshot)
+  end
+
   def request_snapshot(request, path: nil, preserve_cached_rows: false)
     snapshot = request.get_header(REQUEST_SNAPSHOT)
     return unless snapshot.instance_of?(Snapshot) && snapshot.matches_path?(path) && snapshot_available?(request, allow_idle_lease: preserve_cached_rows)

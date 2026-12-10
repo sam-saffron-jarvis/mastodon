@@ -13,7 +13,7 @@ Rails.application.configure do
 
   # A typed suggestions cache fill no longer warms these models indirectly.
   # Keep a later stock cursor/search request from paying for schema discovery.
-  config.qsql.preload_model_metadata = %w(AccountDomainBlock AccountSummary Block FollowRecommendation FollowRecommendationSuppression)
+  config.qsql.preload_model_metadata = %w(AccountDomainBlock AccountSummary Block FollowRecommendation FollowRecommendationSuppression StatusPin)
 
   # Full error reports are disabled.
   config.consider_all_requests_local = false

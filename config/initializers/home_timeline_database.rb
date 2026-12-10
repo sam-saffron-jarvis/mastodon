@@ -16,6 +16,11 @@ Rails.application.config.after_initialize do |app|
       model.load_schema
       model.primary_key
     end
+    # The typed first bookmark page no longer warms the generated HABTM
+    # join model; Rails still uses it for cursor pages on the same pool.
+    join = Status.reflect_on_association(:tags).join_table
+    Status.schema_cache.columns_hash(join)
+    Status.schema_cache.primary_keys(join)
     HomeTimelineDatabase.warm_follow_metadata(app.config.qsql)
   end
 end
