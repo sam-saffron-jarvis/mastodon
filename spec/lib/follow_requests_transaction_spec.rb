@@ -33,7 +33,12 @@ RSpec.describe FollowRequests, :clean_committed_records, use_transactional_tests
         threads << Thread.new do
           request_id(source.id, target.id, outer_transaction:)
         ensure
-          ActiveRecord::Base.connection_handler.clear_active_connections!
+          begin
+            RedisConnection.pool.checkin if Thread.current[:redis]
+          ensure
+            Thread.current[:redis] = nil
+            ActiveRecord::Base.connection_handler.clear_active_connections!
+          end
         end
       end
 

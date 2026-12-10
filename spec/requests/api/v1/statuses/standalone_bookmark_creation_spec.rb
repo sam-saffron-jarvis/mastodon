@@ -277,9 +277,7 @@ RSpec.describe 'Standalone bookmark creation', :clean_committed_records, use_tra
   def commit_change(&mutation)
     # A separate connection commits before the next read without clearing the
     # request thread's query cache, as in the bearer snapshot parity spec.
-    Thread.new do
-      ApplicationRecord.with_connection(prevent_permanent_checkout: true) { mutation.call }
-    end.value
+    on_separate_database_connection(ApplicationRecord, &mutation)
   end
 
   def policy_reads(&block)

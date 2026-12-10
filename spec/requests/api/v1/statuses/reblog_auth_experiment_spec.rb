@@ -67,9 +67,7 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
       if binds.values_at(:account_id, :target_account_id) == [author_id, actor_id]
         reads += 1
         if reads == 1
-          Thread.new do
-            Block.with_connection { Block.create!(account_id: author_id, target_account_id: actor_id) }
-          end.value
+          on_separate_database_connection(Block) { Block.create!(account_id: author_id, target_account_id: actor_id) }
         end
       end
       result

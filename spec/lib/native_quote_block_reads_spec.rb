@@ -22,7 +22,7 @@ RSpec.describe NativeQuoteBlockReads, :clean_committed_records, use_transactiona
       expect(described_class.blocking?(actor, target)).to be(false)
       expect(pool).not_to have_received(:checkout)
 
-      Thread.new { Block.with_connection { Block.create!(account: actor, target_account: target) } }.value
+      on_separate_database_connection(Block) { Block.create!(account: actor, target_account: target) }
       events = capture_notifications('sql.active_record') { expect(actor.blocking?(target)).to be(false) }
       expect(events).to include(have_attributes(payload: a_hash_including(name: 'Block Exists?', cached: true)))
     end
@@ -38,7 +38,7 @@ RSpec.describe NativeQuoteBlockReads, :clean_committed_records, use_transactiona
     Block.cache do
       expect(stock_actor.blocking?(target)).to be(false)
       pool.release_connection
-      Thread.new { Block.with_connection { Block.create!(account: actor, target_account: target) } }.value
+      on_separate_database_connection(Block) { Block.create!(account: actor, target_account: target) }
       expect(described_class.blocking?(actor, target)).to be(false)
     end
   end

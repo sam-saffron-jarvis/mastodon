@@ -411,9 +411,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
         checks << allowed
         next unless checks.one?
 
-        Thread.new do
-          Block.with_connection { Block.create!(account_id: author_id, target_account_id: actor_id) }
-        end.value
+        on_separate_database_connection(Block) { Block.create!(account_id: author_id, target_account_id: actor_id) }
 
         # A stock predicate in this same request must still see the cached
         # negative result. The pending write invalidates it before acceptance.
