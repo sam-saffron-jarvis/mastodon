@@ -16,7 +16,7 @@ class Api::V1::Accounts::FollowerAccountsController < Api::V1::Accounts::BaseCon
   def doorkeeper_token
     return @doorkeeper_token if @native_profile_followers_auth
     return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
-    return super unless NativeProfileFollowers.request?(request)
+    return super unless NativeProfileConnections.request?(request)
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
     return super unless snapshot

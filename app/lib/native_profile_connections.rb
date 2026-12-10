@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-module NativeProfileFollowers
-  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/followers\z}
+module NativeProfileConnections
+  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/(?:followers|following)\z}
   PAGE_QUERY = /\A(?:limit|max_id|since_id)=[1-9][0-9]{0,18}(?:&(?:limit|max_id|since_id)=[1-9][0-9]{0,18}){0,2}\z/
   private_constant :PATH, :PAGE_QUERY
 
@@ -36,7 +36,8 @@ module NativeProfileFollowers
     end
     return true unless request.respond_to?(:path_parameters)
 
-    request.path_parameters == { controller: 'api/v1/accounts/follower_accounts', action: 'index', account_id: id } &&
+    controller = path.end_with?('/followers') ? 'api/v1/accounts/follower_accounts' : 'api/v1/accounts/following_accounts'
+    request.path_parameters == { controller:, action: 'index', account_id: id } &&
       request.request_parameters.empty? && request.query_parameters == options && options.all? { |key, value| request.parameters[key] == value }
   end
 end
