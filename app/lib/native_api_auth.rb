@@ -31,6 +31,9 @@ module NativeApiAuth
   FAVOURITES_INDEX_PATH = '/api/v1/favourites'
   FAVOURITES_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})\z/
   private_constant :FAVOURITES_INDEX_PATH, :FAVOURITES_INDEX_QUERY
+  TRENDING_TAGS_PATH = '/api/v1/trends/tags'
+  TRENDING_TAGS_QUERY = /\A(?:limit=[1-9][0-9]?(?:&offset=[1-9][0-9]{0,8})?|offset=[1-9][0-9]{0,8})\z/
+  private_constant :TRENDING_TAGS_PATH, :TRENDING_TAGS_QUERY
   SEARCH_PATH = '/api/v2/search'
   SEARCH_TERM = /[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}/
   SEARCH_TYPE = /(?:accounts|statuses|hashtags)/
@@ -830,6 +833,26 @@ module NativeApiAuth
     return true unless request.respond_to?(:path_parameters)
 
     request.path_parameters == { controller: 'api/v1/favourites', action: 'index' } &&
+      request.request_parameters.empty? && request.query_parameters == options
+  end
+
+  def trending_tags_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path == TRENDING_TAGS_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+
+    query = request.get_header('QUERY_STRING').to_s
+    return false unless query.empty? || (query.bytesize <= 25 && query.ascii_only? && TRENDING_TAGS_QUERY.match?(query))
+
+    target = query.empty? ? path : "#{path}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
+    return false unless canonical_bodyless_bearer?(request)
+
+    options = query.split('&').to_h { |pair| pair.split('=', 2) }
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/trends/tags', action: 'index' } &&
       request.request_parameters.empty? && request.query_parameters == options
   end
 
