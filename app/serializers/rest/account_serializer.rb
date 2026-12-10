@@ -199,11 +199,8 @@ class REST::AccountSerializer < ActiveModel::Serializer
   def email_subscriptions_available?
     return false unless Rails.application.config.x.email_subscriptions
 
-    if instance_options[:home_status_page]
-      Setting['email_subscriptions', source: HomeTimelineDatabase]
-    else
-      Setting.email_subscriptions
-    end
+    source = instance_options[:home_status_page] ? HomeTimelineDatabase : instance_options[:settings_read_source]
+    source ? Setting['email_subscriptions', source:] : Setting.email_subscriptions
   end
 
   def email_subscriptions

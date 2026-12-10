@@ -23,25 +23,17 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def show
-    native_result = native_status_read(:status, %w(id)) do |feed|
-      status_id = native_status_read_id
-      if status_id
-        case feed.show(status_id)
-        when :loaded then feed
-        when :missing then :missing
-        end
-      end
-    end
-    return not_found if native_result == :missing
-    if native_result
-      cache_if_unauthenticated!
-      return render json: native_result.json(single: true)
-    end
-
-    set_status
+    set_status_for_show
     return if performed?
 
     cache_if_unauthenticated!
+    return render json: @native_status_show.json(single: true) if @native_status_show
+
+    if @typed_status_show
+      return render json: @status, serializer: REST::StatusSerializer, relationships: @status_show_relationships,
+                    home_render_reads: HomeStatusRenderReads, poll_read_source: GroupedNotificationPollReads, settings_read_source: HomeStatusRenderReads
+    end
+
     @status = preload_collection([@status], Status).first
     render json: @status, serializer: REST::StatusSerializer
   end
@@ -130,6 +122,26 @@ class Api::V1::StatusesController < Api::BaseController
 
   private
 
+  def doorkeeper_token
+    return super unless action_name == 'show'
+    return @doorkeeper_token if @native_status_show_id
+    return super if defined?(@doorkeeper_token) || defined?(@native_status_show_id)
+
+    @native_status_show_id = nil
+    id = NativeStatusShow.request_id(request)
+    return super unless id
+
+    # Claim the same token SELECT that stock Doorkeeper would read from the
+    # Rails request cache. With no valid marker, let Doorkeeper read normally.
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return super unless snapshot
+
+    @native_status_show_id = id
+    @native_api_auth_lookup = snapshot.lookup
+    @doorkeeper_token = @native_api_auth_lookup.token
+    @doorkeeper_token
+  end
+
   def find_bearer_owner(token)
     return super unless action_name == 'create' && native_status_creation_request?(token) && token.resource_owner_id
     return super unless NativeApiAuth.status_create_owner_connection?
@@ -138,6 +150,10 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def track_access_token_last_use(token)
+    if @native_status_show_id && token.resource_owner_id && @current_user&.account
+      return NativeApiAuth.track_guarded_last_use(token, request)
+    end
+
     return super unless action_name == 'create' && native_status_creation_request?(token) && token.resource_owner_id
 
     NativeApiAuth.track_status_create_last_use(token, request)
@@ -205,6 +221,50 @@ class Api::V1::StatusesController < Api::BaseController
 
   def set_statuses
     @statuses = Status.permitted_statuses_from_ids(status_ids, current_account)
+  end
+
+  def typed_status_show
+    if @native_status_show_id
+      return unless @doorkeeper_token&.resource_owner_id && (viewer = current_account)
+
+      id = @native_status_show_id
+    else
+      id = NativeStatusShow.request_id(request, anonymous: true)
+      return unless id && doorkeeper_token.nil? && current_user.nil?
+    end
+    return unless NativeStatusShow.connection?
+
+    ActiveSupport::Notifications.instrument('native.status_show', path: :fallback) do |event|
+      NativeStatusShow.load(id, viewer).tap { |result| event[:path] = :typed if result }
+    end
+  end
+
+  def explicit_status_show
+    native_status_read(:status, %w(id)) do |feed|
+      status_id = native_status_read_id
+      if status_id
+        case feed.show(status_id)
+        when :loaded then feed
+        when :missing then :missing
+        end
+      end
+    end
+  end
+
+  def set_status_for_show
+    @native_status_show = explicit_status_show
+    return not_found if @native_status_show == :missing
+    return if @native_status_show
+
+    typed = typed_status_show
+    return not_found if typed == :missing
+    if typed
+      @typed_status_show = true
+      @status, @status_show_relationships = typed
+      return
+    end
+
+    set_status
   end
 
   def set_status

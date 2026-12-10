@@ -58,12 +58,19 @@ module HomeStatusPage
     end
   end
 
+  def self.preload_singleton(status, &supported)
+    preload_payloads([status], [], render_media: true, &supported)
+  end
+
   def self.preload_payloads(occurrences, related, render_media:, nested_quotes: false)
     selected = occurrences.uniq(&:id)
     media = []
-    HomeTimelineDatabase.with do |db|
+    preload_source = block_given? ? method(:read_singleton) : HomeTimelineDatabase.method(:with)
+    loaded = preload_source.call do |db|
       payloads = HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
                                                          conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id), render_media:)
+      next false if block_given? && !yield(payloads.fetch(selected.first.id))
+
       occurrences.each do |status|
         row = payloads.fetch(status.id)
         attachments = attach_payload(status, row)
@@ -84,7 +91,10 @@ module HomeStatusPage
       author_targets.each { |record| record.association(:account).target = authors[record.account_id] }
       cards.each { |card| card.association(:author_account).target = authors[card.author_account_id] }
       attach_media_targets(media, authors) if typed_media
+      true
     end
+    return false unless loaded
+
     # Home can select media on the replica, but lazy status/owner reads used
     # to happen on the rendering connection. Do not cache replica targets.
     if !media.empty? && (nested_quotes || !DatabaseHelper.replica_enabled?)
@@ -93,8 +103,14 @@ module HomeStatusPage
     # Other polymorphic targets still use their model's association scope.
     tagged_objects = occurrences.flat_map(&:tagged_objects).reject { |tagged| tagged.association(:object).loaded? }
     ActiveRecord::Associations::Preloader.new(records: tagged_objects, associations: :object).call unless tagged_objects.empty?
+    true
   end
   private_class_method :preload_payloads
+
+  def self.read_singleton(&)
+    HomeTimelineDatabase.read_status_creation(Status, &)
+  end
+  private_class_method :read_singleton
 
   def self.attach_media_targets(media, authors)
     media.each do |attachment, status, kept|
