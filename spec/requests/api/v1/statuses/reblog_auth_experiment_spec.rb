@@ -19,16 +19,16 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
     headers
   end
 
-  it 'shares one bearer SELECT and tracks last use before reading the owner and reblog target', :aggregate_failures do
+  it 'shares one bearer SELECT and reads the owner and tracks last use before the reblog target', :aggregate_failures do
     freeze_time do
       events = request_status_action('reblog')
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(reblog: a_hash_including(id: target.id.to_s, reblogged: true))
-      expect_shared_auth(events, %w(RequestToken TrackLastUse StatusCreateOwner))
+      expect_shared_auth(events, %w(RequestToken StatusCreateOwner TrackLastUse))
       trace = events.filter_map { |event| event.payload[:label] || event.payload[:name] }
-      expect(trace & ['NativeApiAuthQueries::TrackLastUse', 'NativeApiAuthQueries::StatusCreateOwner', 'NativeReblogReadQueries::Target']).to eq(
-        ['NativeApiAuthQueries::TrackLastUse', 'NativeApiAuthQueries::StatusCreateOwner', 'NativeReblogReadQueries::Target']
+      expect(trace & ['NativeApiAuthQueries::StatusCreateOwner', 'NativeApiAuthQueries::TrackLastUse', 'NativeReblogReadQueries::Target']).to eq(
+        ['NativeApiAuthQueries::StatusCreateOwner', 'NativeApiAuthQueries::TrackLastUse', 'NativeReblogReadQueries::Target']
       )
       expect(events.map(&:name)).not_to include('native.write_spike')
       expect(token.reload).to have_attributes(last_used_at: Time.current, last_used_ip: IPAddr.new('203.0.113.10'))
@@ -43,7 +43,7 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: target.id.to_s, reblogged: false, reblogs_count: 0)
     expect(events.filter_map { |event| event.payload[:label] }).to include('NativeReblogReadQueries::OwnedBoost')
-    expect_shared_auth(events, %w(RequestToken TrackLastUse StatusCreateOwner))
+    expect_shared_auth(events, %w(RequestToken StatusCreateOwner TrackLastUse))
     expect(events.map(&:name)).not_to include('native.write_spike')
     expect(Status.with_discarded.find(boost.id)).to be_discarded
     expect(RemovalWorker).to have_enqueued_sidekiq_job(boost.id).once
@@ -71,13 +71,13 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
     expect(user.account.statuses.where(reblog_of_id: target.id).count).to eq(1)
   end
 
-  it 'tracks the token before stock Doorkeeper rejects a revoked bearer', :aggregate_failures do
+  it 'tracks last use in the stock callback order for a revoked bearer', :aggregate_failures do
     token.update!(revoked_at: Time.current)
 
     events = request_status_action('reblog')
 
     expect(response).to have_http_status(:unauthorized)
-    expect_shared_auth(events, %w(RequestToken TrackLastUse StatusCreateOwner))
+    expect_shared_auth(events, %w(RequestToken StatusCreateOwner TrackLastUse))
     expect(token.reload.last_used_at).to be_present
     expect(user.account.statuses).to be_empty
   end
@@ -89,7 +89,7 @@ RSpec.describe 'Opt-in reblog and unreblog authentication', :clean_committed_rec
     events = request_status_action('unreblog')
 
     expect(response).to have_http_status(:forbidden)
-    expect_shared_auth(events, %w(RequestToken TrackLastUse StatusCreateOwner))
+    expect_shared_auth(events, %w(RequestToken StatusCreateOwner TrackLastUse))
     expect(boost.reload).not_to be_discarded
     expect(RemovalWorker).not_to have_enqueued_sidekiq_job(boost.id)
   end
