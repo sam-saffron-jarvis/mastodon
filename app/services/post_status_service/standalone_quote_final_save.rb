@@ -6,7 +6,7 @@ class PostStatusService::StandaloneQuoteFinalSave
   AR_VERSION = Gem::Version.new('8.1.4.1')
   POLL_SQL = 'SELECT "polls".* FROM "polls" WHERE "polls"."status_id" = $1 LIMIT $2'
   VISIBILITY_NEUTRAL_OPTIONS = /\A(?:-c (?:lock_timeout=\d+|statement_timeout=\d+|jit=(?:on|off))(?:\s+|\z))*\z/
-  CACHEABLE_ASSOCIATIONS = %i(account application conversation media_attachments mentions poll quote reblog thread).freeze
+  CACHEABLE_ASSOCIATIONS = %i(account application conversation media_attachments mentions owned_conversation poll quote reblog thread).freeze
   private_constant :AR_VERSION, :POLL_SQL, :VISIBILITY_NEUTRAL_OPTIONS, :CACHEABLE_ASSOCIATIONS
 
   def self.enabled?
