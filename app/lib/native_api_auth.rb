@@ -710,6 +710,27 @@ module NativeApiAuth
     canonical_empty_get?(request, '/api/v2/instance') && !Rails.configuration.x.mastodon.limited_federation_mode
   end
 
+  def status_pin_request?(request)
+    return false unless request.get_header('HTTP_AUTHORIZATION') && request.post?
+    return false if request.get_header('HTTP_X_QSQL_WRITE') == '1'
+
+    path = request.get_header('PATH_INFO')
+    return false unless path&.ascii_only?
+
+    id = path[%r{\A/api/v1/statuses/([1-9][0-9]{0,18})/pin\z}, 1]
+    return false unless id && id.to_i < 2**63
+    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    uri = request.get_header('REQUEST_URI')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters.values_at(:status_id, :action) == [id, 'create'] &&
+      request.request_parameters.empty? && request.query_parameters.empty? && request.parameters['status_id'] == id
+  end
+
   def notification_clear_request?(request)
     path = request.get_header('PATH_INFO')
     case path
