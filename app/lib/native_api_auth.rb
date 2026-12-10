@@ -796,17 +796,25 @@ module NativeApiAuth
     canonical_empty_get?(request, '/api/v1/lists')
   end
 
-  def list_show_request?(request)
+  def list_member_request?(request)
     path = request.get_header('PATH_INFO')
-    return false unless path&.start_with?('/api/v1/lists/') && request.get? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless path&.start_with?('/api/v1/lists/') && (request.get? || request.delete?) && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
     return false unless request.get_header('QUERY_STRING').to_s.empty?
     return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
 
     id = path[%r{\A/api/v1/lists/([1-9][0-9]{0,18})\z}, 1]
     return false unless id && (id.size < MAX_RELATIONSHIP_ID.size || id <= MAX_RELATIONSHIP_ID)
-    return false unless canonical_empty_get?(request, path, route_keys: [:id])
+    return false unless request.get_header('SCRIPT_NAME').to_s.empty?
 
-    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/lists', action: 'show', id: }
+    uri = request.get_header('REQUEST_URI')
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    action = request.get? ? 'show' : 'destroy'
+    request.path_parameters == { controller: 'api/v1/lists', action:, id: } &&
+      request.request_parameters.empty? && request.query_parameters.empty?
   end
 
   def notifications_marker_request?(request)
