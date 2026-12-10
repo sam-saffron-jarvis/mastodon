@@ -711,8 +711,13 @@ module NativeApiAuth
   end
 
   def notification_clear_request?(request)
-    path = '/api/v1/notifications/clear'
-    return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION') && request.post?
+    path = request.get_header('PATH_INFO')
+    case path
+    when '/api/v1/notifications/clear' then controller = 'api/v1/notifications'
+    when '/api/v2/notifications/clear' then controller = 'api/v2/notifications'
+    else return false
+    end
+    return false unless request.get_header('HTTP_AUTHORIZATION') && request.post?
     return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
     return false if request.get_header('HTTP_X_QSQL_WRITE') == '1'
 
@@ -722,7 +727,7 @@ module NativeApiAuth
     return false unless canonical_bodyless_bearer?(request)
     return true unless request.respond_to?(:path_parameters)
 
-    request.path_parameters == { controller: 'api/v1/notifications', action: 'clear' } &&
+    request.path_parameters == { controller:, action: 'clear' } &&
       request.request_parameters.empty? && request.query_parameters.empty?
   end
 

@@ -110,7 +110,7 @@ class Api::V2::NotificationsController < Api::BaseController
   end
 
   def doorkeeper_token
-    return @doorkeeper_token if @native_unread_auth || @native_group_dismiss_key
+    return @doorkeeper_token if @native_unread_auth || @native_group_dismiss_key || @native_clear_auth
     return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
 
     case action_name
@@ -119,6 +119,8 @@ class Api::V2::NotificationsController < Api::BaseController
     when 'dismiss'
       key = NativeGroupNotificationDismiss.request_key(request)
       return super unless key
+    when 'clear'
+      return super unless NativeApiAuth.notification_clear_request?(request)
     else
       return super
     end
@@ -127,13 +129,14 @@ class Api::V2::NotificationsController < Api::BaseController
     return super unless snapshot
 
     @native_group_dismiss_key = key
-    @native_unread_auth = key.nil?
+    @native_unread_auth = action_name == 'unread_count'
+    @native_clear_auth = action_name == 'clear'
     @native_api_auth_lookup = snapshot.lookup(status_create: true)
     @doorkeeper_token = @native_api_auth_lookup.token
   end
 
   def track_access_token_last_use(token)
-    return super unless (@native_unread_auth || @native_group_dismiss_key) && token.resource_owner_id
+    return super unless (@native_unread_auth || @native_group_dismiss_key || @native_clear_auth) && token.resource_owner_id
 
     NativeApiAuth.track_guarded_last_use(token, request)
   end
