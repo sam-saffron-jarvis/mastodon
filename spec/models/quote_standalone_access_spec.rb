@@ -36,8 +36,9 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
       exec.call(sql, &block)
     end
 
-    mention = travel_to(time, with_usec: true) { quote.ensure_quoted_access(native_sql: true) }
+    mention = travel_to(time, with_usec: true) { trace_silent_access { quote.ensure_quoted_access(native_sql: true) } }
 
+    expect(@silent_access_trace).to include([:create_standalone, 50, true])
     expect(pool).not_to have_received(:checkout)
     expect(quote).to be_pending
     expect(status.mentions).to be_loaded
@@ -168,6 +169,15 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
     Mention.where(silent: true).scoping do
       expect(quote.ensure_quoted_access(native_sql: true)).to be_silent
     end
+  end
+
+  def trace_silent_access
+    trace = TracePoint.new(:return) do |event|
+      if event.path.end_with?('native_quote_access.rb') && %i(create_standalone standalone_pool? stock_create_callbacks? stock_collections? validation_key).include?(event.method_id)
+        (@silent_access_trace ||= []) << [event.method_id, event.lineno, !event.return_value.nil? && event.return_value != false]
+      end
+    end
+    trace.enable { yield }
   end
 
   def watch_commit
