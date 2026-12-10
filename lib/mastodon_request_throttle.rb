@@ -183,7 +183,7 @@ class MastodonRequestThrottle
       return false unless post? && @env['PATH_INFO']&.start_with?('/api/v1/statuses/')
 
       NativeApiAuth.favourite_creation_request?(self) || NativeApiAuth.reblog_auth_request?(self) ||
-        NativeUnfavouriteReads.request_id(self) || NativeUnbookmarkReads.request?(self)
+        NativeUnfavouriteReads.request_id(self) || NativeUnbookmarkReads.request?(self) || NativeStatusMute.request_id(self)
     end
     private :native_status_write_request?
 
