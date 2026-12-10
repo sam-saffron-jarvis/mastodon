@@ -155,7 +155,11 @@ module Account::Interactions
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
 
     preloaded_relation(:blocked_by, other_id) do
-      source ? source.exists?(other_account.block_relationships, self) : other_account.block_relationships.exists?(target_account: self)
+      if source
+        source.blocking?(other_account, self) { other_account.block_relationships.exists?(target_account: self) }
+      else
+        other_account.block_relationships.exists?(target_account: self)
+      end
     end
   end
 
