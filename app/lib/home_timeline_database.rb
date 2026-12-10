@@ -6,10 +6,17 @@ module HomeTimelineDatabase
   LIBPQ_OPTIONS = PG::Connection.conndefaults.map { |option| option.fetch(:keyword).to_sym }.freeze
   DEFAULT_POOL_SIZE = 2
   class ReadOnlyPolicy
+    def check_transaction! = nil
+
     def check_write!(statement)
       raise ActiveRecord::ReadOnlyError, "#{statement.label}: home timeline reads cannot write"
     end
 
+    def check_write_allowed!(statement) = check_write!(statement)
+
+    # The standalone writers classify the original PG failure, including an
+    # unknown COMMIT outcome; keep raw errors for this source.
+    def translate_pg_error(error, *) = error
     def translate_error(error) = error
   end
 
