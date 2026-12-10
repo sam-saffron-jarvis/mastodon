@@ -747,8 +747,11 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     it 'reads the application after quote authorization, not from the throttle snapshot', :aggregate_failures do
       application = Fabricate(:application)
       token.update!(application:)
-      allow(HomeTimelineDatabase).to receive(:status_creation_reader_available?).and_call_original
-      allow(HomeTimelineDatabase).to receive(:status_creation_reader_available?).with(Doorkeeper::Application).and_return(true)
+      allow(HomeTimelineDatabase).to receive(:quote_application_reader_available?).and_return(true)
+      allow(HomeTimelineDatabase).to receive(:with).and_call_original
+      allow(HomeTimelineDatabase).to receive(:with).with(connection_owner: Doorkeeper::Application) do |**options, &block|
+        Qsql.direct_source.with(**options, &block)
+      end
       changed = false
       observe_target_quote_checks do |_, allowed|
         next if changed || !allowed
@@ -759,7 +762,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
           end
         end.value
       end
-      expect(NativeApiAuthQueries::FindApplication).to receive(:call).with(anything, id: application.id).once.and_call_original
+      expect(NativeApiAuthQueries::FindApplication.variant).to receive(:compile!).once.and_call_original
 
       post_quote
 
@@ -771,9 +774,8 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     it 'keeps the stock application read when the direct reader is unavailable', :aggregate_failures do
       token.update!(application: Fabricate(:application))
-      allow(HomeTimelineDatabase).to receive(:status_creation_reader_available?).and_call_original
-      allow(HomeTimelineDatabase).to receive(:status_creation_reader_available?).with(Doorkeeper::Application).and_return(false)
-      expect(NativeApiAuthQueries::FindApplication).not_to receive(:call)
+      allow(HomeTimelineDatabase).to receive(:quote_application_reader_available?).and_return(false)
+      expect(NativeApiAuthQueries::FindApplication.variant).not_to receive(:compile!)
 
       post_quote
 
