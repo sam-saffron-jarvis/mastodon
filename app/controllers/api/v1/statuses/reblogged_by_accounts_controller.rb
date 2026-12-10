@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::Statuses::RebloggedByAccountsController < Api::V1::Statuses::BaseController
+  include Api::StatusInteractionAuth
+
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }
   after_action :insert_pagination_headers
 
