@@ -25,9 +25,11 @@ class PostStatusService::ImmediateCreation
       attach_quote!(status, quoted_status, native_status_insert: native_quote_status_insert)
       Antispam.new(status).local_preflight_check!
 
-      # Join any caller transaction. The save includes associated media updates
-      # and nested children; do not run validation or create a savepoint early.
-      ApplicationRecord.transaction { status.save! }
+      # Only the guarded, already committed quote can use the standalone phase.
+      # Otherwise join the caller transaction for validation and child saves.
+      unless native_quote_status_insert && quoted_status && PostStatusService::StandaloneQuoteFinalSave.try_save(status)
+        ApplicationRecord.transaction { status.save! }
+      end
       status
     end
 

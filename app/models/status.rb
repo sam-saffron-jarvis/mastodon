@@ -179,6 +179,11 @@ class Status < ApplicationRecord
   # the `dependent: destroy` callbacks remove relevant records
   before_destroy :unlink_from_conversations!, prepend: true
 
+  QUOTE_FINAL_SAVE_CALLBACKS = %i(validation validate save update before_commit commit rollback).index_with do |event|
+    get_callbacks(event).to_a.freeze
+  end.freeze
+  private_constant :QUOTE_FINAL_SAVE_CALLBACKS
+
   cache_associated(
     *CACHEABLE_ASSOCIATIONS,
     reblog: [*CACHEABLE_ASSOCIATIONS],
@@ -434,6 +439,10 @@ class Status < ApplicationRecord
   end
 
   private
+
+  def stock_quote_final_save_callbacks?
+    QUOTE_FINAL_SAVE_CALLBACKS.all? { |event, callbacks| self.class.__callbacks[event].to_a == callbacks }
+  end
 
   def destroy_favourite_entries
     FavouriteRepository.destroy_for_status(self) unless new_record? && id.nil?

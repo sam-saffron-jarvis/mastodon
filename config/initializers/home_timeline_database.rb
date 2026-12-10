@@ -15,6 +15,7 @@ Rails.application.config.after_initialize do |app|
 
   HomeTimelineDatabase.warm_follow_metadata(app.config.qsql)
   HomeTimelineDatabase.warm_quote_tag_metadata(app.config.qsql)
+  PostStatusService::StandaloneQuoteFinalSave.prepare! if Rails.env.production?
   if (HomeTimelineDatabase.default_quote_creation_enabled? || (Rails.env.production? && ENV['QSQL_WRITE_EXPERIMENT'] == '1')) &&
      !app.config.qsql.skip_boot && ENV['QSQL_SKIP_BOOT'] != '1'
     NativeQuoteRender.prepare_direct_reads
