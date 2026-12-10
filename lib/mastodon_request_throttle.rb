@@ -164,7 +164,7 @@ class MastodonRequestThrottle
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
           return @authenticated_token = snapshot
         end
-      elsif !defined?(@path_was_normalized) && (NativeApiAuth.favourite_creation_request?(self) || NativeApiAuth.reblog_auth_request?(self) || NativeUnfavouriteReads.request_id(self) || NativeUnbookmarkReads.request?(self))
+      elsif !defined?(@path_was_normalized) && native_status_write_request?
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
           return @authenticated_token = snapshot
@@ -178,6 +178,14 @@ class MastodonRequestThrottle
 
       @authenticated_token = Doorkeeper::OAuth::Token.authenticate(request, *Doorkeeper.configuration.access_token_methods)
     end
+
+    def native_status_write_request?
+      return false unless post? && @env['PATH_INFO']&.start_with?('/api/v1/statuses/')
+
+      NativeApiAuth.favourite_creation_request?(self) || NativeApiAuth.reblog_auth_request?(self) ||
+        NativeUnfavouriteReads.request_id(self) || NativeUnbookmarkReads.request?(self)
+    end
+    private :native_status_write_request?
 
     def native_discriminator_request?
       NativeApiAuth.home_request?(self) || NativeApiAuth.grouped_notifications_request?(self) ||
