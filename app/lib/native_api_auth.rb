@@ -451,6 +451,25 @@ module NativeApiAuth
     Account.current_shard == :default && account_show_connection?
   end
 
+  def follow_request_authorize_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path&.start_with?('/api/v1/follow_requests/') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless request.get_header('QUERY_STRING').to_s.empty?
+    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    id = path[%r{\A/api/v1/follow_requests/([1-9][0-9]{0,18})/authorize\z}, 1]
+    return false unless id && id.to_i < 2**63
+
+    uri = request.get_header('REQUEST_URI')
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/follow_requests', action: 'authorize', id: } &&
+      request.request_parameters.empty? && request.query_parameters.empty?
+  end
+
   def follow_requests_request?(request)
     return false unless request.path_info == FOLLOW_REQUESTS_PATH && request.get?
     return false unless ENV.fetch('QSQL_FOLLOW_REQUESTS_EXPERIMENT', '1') == '1'

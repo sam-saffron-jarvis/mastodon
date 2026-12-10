@@ -32,6 +32,12 @@ class Api::V1::FollowRequestsController < Api::BaseController
   private
 
   def doorkeeper_token
+    if action_name == 'authorize'
+      authorize_request_token
+      return @doorkeeper_token if @native_follow_request_authorize_auth
+
+      return super
+    end
     return super unless action_name == 'index'
     return @doorkeeper_token if @native_follow_requests_auth
     return super if defined?(@native_follow_requests_auth)
@@ -52,13 +58,25 @@ class Api::V1::FollowRequestsController < Api::BaseController
     end
   end
 
+  def authorize_request_token
+    return @doorkeeper_token if defined?(@doorkeeper_token)
+    return unless NativeApiAuth.request_snapshot_present?(request) && NativeApiAuth.follow_request_authorize_request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return unless snapshot
+
+    @native_follow_request_authorize_auth = true
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
   def load_follow_requests_snapshot(snapshot)
     @native_api_auth_lookup = snapshot.lookup(lazy_everyone: true)
     @doorkeeper_token = @native_api_auth_lookup.token
   end
 
   def track_access_token_last_use(token)
-    return super unless @native_follow_requests_auth
+    return super unless @native_follow_requests_auth || (@native_follow_request_authorize_auth && token.resource_owner_id)
 
     NativeApiAuth.track_guarded_last_use(token, request)
   end
