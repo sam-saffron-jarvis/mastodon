@@ -640,6 +640,22 @@ module NativeApiAuth
     canonical_empty_get?(request, '/api/v1/lists')
   end
 
+  def notifications_marker_request?(request)
+    path = '/api/v1/markers'
+    query = request.query_string
+    return false unless request.path_info == path && request.get? && request.script_name.empty?
+    return false unless query == 'timeline%5B%5D=notifications' || query == 'timeline[]=notifications'
+
+    target = "#{path}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    uri = request.get_header('REQUEST_URI')
+    return false unless (uri || original) == target && (original.nil? || original == target)
+    return false unless canonical_read_bearer?(request)
+    return true unless request.respond_to?(:request_parameters)
+
+    request.request_parameters.empty? && request.query_parameters == { 'timeline' => ['notifications'] }
+  end
+
   def canonical_empty_get?(request, path)
     return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
 

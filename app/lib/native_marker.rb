@@ -56,13 +56,13 @@ module NativeMarker
     # Stock accepted scalars in the timeline list and raised TypeError while
     # quoting a nested structure; both shapes are reproduced here. An empty
     # bind list never reached SQL (`where(timeline: [])` is a false relation).
-    def index(user, timelines)
+    def index(user, timelines, direct: false)
       binds = timelines.map { |value| timeline_bind(value) }
       return {} if binds.empty?
 
-      rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-        Queries::Index.call(db, user_id: user.id, timelines: binds)
-      end
+      read = ->(db) { Queries::Index.call(db, user_id: user.id, timelines: binds) }
+      rows = HomeTimelineDatabase.read_status_creation(ApplicationRecord, &read) if direct
+      rows ||= Qsql.source.with(connection_owner: ApplicationRecord, &read)
 
       rows.to_h { |row| [row.timeline, record(row)] }
     end
