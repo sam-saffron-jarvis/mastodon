@@ -9,8 +9,9 @@ class BookmarkRepository
   DEFAULT_BATCH_SIZE = 1000
 
   class << self
-    def find(account_id:, status_id:)
-      row = run(Queries::Find, account_id: bigint(account_id), status_id: bigint(status_id))
+    def find(account_id:, status_id:, db: nil)
+      binds = { account_id: bigint(account_id), status_id: bigint(status_id) }
+      row = db ? Queries::Find.call(db, **binds) : run(Queries::Find, **binds)
       entry(row) if row
     end
 
@@ -46,7 +47,9 @@ class BookmarkRepository
       concurrent_entry!(row, account, status)
     end
 
-    def destroy(bookmark, account: nil, status: nil)
+    def destroy(bookmark, account: nil, status: nil, standalone: false)
+      return bookmark if standalone && destroy_standalone(bookmark, status)
+
       ApplicationRecord.transaction do
         run(Queries::Delete, id: bigint(bookmark.id))
         status ||= bookmark.status
@@ -161,6 +164,24 @@ class BookmarkRepository
     end
 
     private
+
+    def destroy_standalone(bookmark, status)
+      # The stock transaction owns Chewy and the self-bookmark cleanup callback.
+      return false unless status.instance_of?(Status) && status.id == bookmark.status_id && status.account_id != bookmark.account_id && !Chewy.enabled?
+      return false unless HomeTimelineDatabase.status_creation_reader_available?(ApplicationRecord) && Qsql.direct_source.writes_validated?
+
+      id = bigint(bookmark.id)
+      HomeTimelineDatabase.with_write(:unbookmark, ApplicationRecord) do |db|
+        next false unless db.pg.transaction_status == PG::PQTRANS_IDLE && db.pg.pipeline_status == PG::PQ_PIPELINE_OFF
+
+        # Match the Rails-owned write's invalidation, and delete only the row
+        # selected before the status read, even if it has since been replaced.
+        ActiveRecord::Base.clear_query_caches_for_current_thread if ApplicationRecord.connection_pool.dirties_query_cache
+        # Do not rescue and replay once the direct transaction is attempted.
+        db.transaction { Queries::Delete.call(db, id:) }
+        true
+      end
+    end
 
     def create_or_find_standalone!(account, status)
       raise ArgumentError, 'unsupported standalone bookmark' if status.reblog? || Chewy.enabled? || Mastodon::Feature.fasp_enabled?

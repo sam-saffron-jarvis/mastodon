@@ -116,6 +116,7 @@ module Mastodon
       ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
       bookmark_creation: %w(BookmarkQueries::Insert).freeze,
+      unbookmark: %w(BookmarkQueries::Delete).freeze,
       favourite_creation: %w(FavouriteQueries::Insert FavouriteQueries::ChangeStat).freeze,
       follow_creation: %w(
         NativeGraphWriteQueries::InsertFollow

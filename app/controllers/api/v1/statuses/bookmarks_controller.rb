@@ -18,18 +18,22 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
   end
 
   def destroy
-    bookmark = BookmarkRepository.find(account_id: current_account.id, status_id: params[:status_id])
+    account = current_account
+    native = @native_bookmark_auth && NativeUnbookmarkReads.request?(request)
+    lookup = NativeUnbookmarkReads.find_bookmark(account.id, params[:status_id]) if native
+    bookmark = lookup ? lookup.first : BookmarkRepository.find(account_id: account.id, status_id: params[:status_id])
 
     if bookmark
+      NativeUnbookmarkReads.preload_status(bookmark) if native
       @status = bookmark.status
     else
       @status = Status.find(params[:status_id])
       authorize @status, :show?
     end
 
-    BookmarkRepository.destroy(bookmark, account: current_account) if bookmark
+    BookmarkRepository.destroy(bookmark, account:, status: @status, standalone: native) if bookmark
 
-    render json: @status, serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new([@status], current_account.id, bookmarks_map: { @status.id => false })
+    render json: @status, serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new([@status], account.id, bookmarks_map: { @status.id => false })
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
@@ -38,12 +42,21 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
 
   def doorkeeper_token
     return @doorkeeper_token if @bookmark_request_snapshot
-    return super if defined?(@bookmark_request_snapshot) || action_name != 'create'
+    return super if defined?(@bookmark_request_snapshot)
 
     @bookmark_request_snapshot = false
-    return super unless NativeApiAuth.bookmark_creation_request?(request)
+    case action_name
+    when 'create'
+      return super unless NativeApiAuth.bookmark_creation_request?(request)
+    when 'destroy'
+      return super unless NativeApiAuth.request_snapshot_present?(request) && NativeUnbookmarkReads.request?(request)
 
-    snapshot = NativeApiAuth.request_snapshot(request)
+      path = request.path_info
+    else
+      return super
+    end
+
+    snapshot = NativeApiAuth.request_snapshot(request, path:)
     return super unless snapshot
 
     # A verified cache hit can also mean a missing bearer. Preserve its nil
