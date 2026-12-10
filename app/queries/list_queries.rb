@@ -60,6 +60,10 @@ module ListQueries
     ORDER BY l.id
   SQL
 
+  MembershipTarget = one <<~SQL
+    SELECT id, suspended_at FROM accounts WHERE id = :id AND requested_deletion_at IS NULL
+  SQL
+
   # The stock account-lists endpoint: lists containing the target account, owned
   # by the viewer. No sort and no follow filter (pending memberships count too).
   OwnedWithMember = many(<<~SQL.squish)
