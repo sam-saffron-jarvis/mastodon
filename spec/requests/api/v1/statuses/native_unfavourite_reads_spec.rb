@@ -112,6 +112,20 @@ RSpec.describe 'Opt-in unfavourite reads', inline_jobs: false do
     end
   end
 
+  it 'uses the native reads on an ordinary bearer request without experiment headers', :aggregate_failures do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
+    Fabricate(:favourite, account: user.account, status: status)
+    expect(NativeUnfavouriteReadQueries::KeptStatus).to receive(:call).with(anything, id: status.id).once.and_call_original
+
+    ClimateControl.modify(QSQL_UNFAVOURITE_AUTH_EXPERIMENT: nil) do
+      post path, headers: headers.except('X-Qsql-Write'), env: { 'REQUEST_URI' => path }
+    end
+
+    expect(response).to have_http_status(:ok)
+    expect(UnfavouriteWorker).to have_enqueued_sidekiq_job(user.account.id, status.id).once
+    expect(status.reload.favourites_count).to eq(1)
+  end
+
   context 'without the opt-in marker' do
     let(:headers) { super().except('X-Qsql-Write') }
 

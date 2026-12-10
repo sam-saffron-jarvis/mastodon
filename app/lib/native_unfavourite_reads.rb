@@ -9,13 +9,15 @@ module NativeUnfavouriteReads
   # Shared-auth admission seam: Rack can check the transport without looking up
   # a token or owner. The controller also checks the validated bearer owner.
   def request_id(request)
-    return unless ENV['QSQL_UNFAVOURITE_AUTH_EXPERIMENT'] == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1' && request.post?
+    return unless request.post?
 
     path = request.path_info
     return unless path.ascii_only? && request.get_header('REQUEST_URI') == path
 
     id = path[PATH, 1]
     return unless id && id.to_i < 2**63
+    mode = ENV['QSQL_UNFAVOURITE_AUTH_EXPERIMENT']
+    return unless (mode.nil? && HomeTimelineDatabase.direct_available?) || (mode == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1')
 
     original = request.get_header('ORIGINAL_FULLPATH')
     return if original && original != path
