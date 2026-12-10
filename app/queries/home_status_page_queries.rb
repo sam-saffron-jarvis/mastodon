@@ -41,6 +41,8 @@ module HomeStatusPageQueries
     WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
   SQL
 
+  RelatedStatuses = Qsql::Rails.project(Related, 'Status')
+
   Authors = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
     SELECT a.id,
            to_jsonb(a) - 'private_key' AS attributes,

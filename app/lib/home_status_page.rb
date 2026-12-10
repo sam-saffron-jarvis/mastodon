@@ -221,7 +221,11 @@ module HomeStatusPage
   end
 
   def self.fetch_related(db, ids)
-    HomeStatusPageQueries::Related.call(db, ids:).transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
+    rows = HomeStatusPageQueries::Related.call(db, ids:)
+    projector = HomeStatusPageQueries::RelatedStatuses
+    return projector.transform_values!(rows) if rows.empty? || projector.prepared?
+
+    rows.transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
   end
   private_class_method :fetch_related
 
