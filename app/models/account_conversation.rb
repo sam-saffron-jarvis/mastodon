@@ -46,7 +46,10 @@ class AccountConversation < ApplicationRecord
         end
       end
 
-      # Preload participants
+      preload_participants(array)
+    end
+
+    def preload_participants(array)
       participant_ids = array.flat_map(&:participant_account_ids)
       accounts_by_id = Account.where(id: participant_ids).index_by(&:id)
 
