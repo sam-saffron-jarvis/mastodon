@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-module NativeAccountMuteAuth
-  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/(mute|unmute)\z}
+module NativeAccountActionAuth
+  PATH = %r{\A/api/v1/accounts/([1-9][0-9]{0,18})/(mute|unmute|block)\z}
   DURATIONS = [0, 21_600, 86_400, 604_800, 2_592_000].freeze
   BODY = /\A\{"notifications":(?:true|false),"duration":(?:#{DURATIONS.join('|')})\}\z/
   private_constant :PATH, :DURATIONS, :BODY
@@ -10,7 +10,7 @@ module NativeAccountMuteAuth
 
   def request?(request)
     path = request.get_header('PATH_INFO')
-    return false unless path&.start_with?('/api/v1/accounts/') && path.end_with?('/mute', '/unmute') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless path&.start_with?('/api/v1/accounts/') && path.end_with?('/mute', '/unmute', '/block') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
 
     match = PATH.match(path)
     return false unless match && match[1].to_i < 2**63
@@ -20,7 +20,7 @@ module NativeAccountMuteAuth
 
     original = request.get_header('ORIGINAL_FULLPATH')
     return false unless (request.get_header('REQUEST_URI') || original) == path && (original.nil? || original == path)
-    return bodyless_unmute?(request, id) if action == 'unmute'
+    return bodyless_action?(request, id, action) unless action == 'mute'
     return false unless NativeApiAuth.canonical_json_bearer?(request)
     return false if request.get_header('rack.request.form_hash').present?
 
@@ -33,15 +33,15 @@ module NativeAccountMuteAuth
     end
   end
 
-  def bodyless_unmute?(request, id)
+  def bodyless_action?(request, id, action)
     return false unless NativeApiAuth.canonical_bodyless_bearer?(request)
     return false if request.get_header('rack.request.form_hash').present?
     return true unless request.respond_to?(:path_parameters)
 
-    request.path_parameters == { controller: 'api/v1/accounts', action: 'unmute', id: } && request.query_parameters.empty? &&
+    request.path_parameters == { controller: 'api/v1/accounts', action:, id: } && request.query_parameters.empty? &&
       request.request_parameters.empty? && request.parameters['id'] == id
   end
-  private_class_method :bodyless_unmute?
+  private_class_method :bodyless_action?
 
   def mute_params?(params)
     notifications = params['notifications']
