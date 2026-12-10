@@ -10,6 +10,8 @@ module NativeReblogReads
       association = record.association(:account)
       unless association.loaded? || association.target
         account = NativeReblogReads.load_author(record.account_id)
+        # This is a display/policy account without its private signing key.
+        # Distribution and notification workers still reload their own rows.
         NativeApiAuth.preload(record, :account, account) if account
       end
       super

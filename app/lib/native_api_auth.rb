@@ -722,9 +722,6 @@ module NativeApiAuth
   end
 
   def reblog_auth_request?(request)
-    mode = ENV['QSQL_REBLOG_AUTH_EXPERIMENT']
-    return false if mode == '0' || (mode.nil? && !HomeTimelineDatabase.direct_available?)
-    return false if mode == '1' && request.get_header('HTTP_X_QSQL_WRITE') != '1'
     return false unless request.post?
 
     path = request.path_info
@@ -735,6 +732,8 @@ module NativeApiAuth
 
     match = REBLOG_AUTH_PATH.match(path)
     return false unless match && match[1].to_i < (2**63)
+    mode = ENV['QSQL_REBLOG_AUTH_EXPERIMENT']
+    return false unless (mode.nil? && HomeTimelineDatabase.direct_available?) || (mode == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1')
     return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
     return false unless canonical_bodyless_bearer?(request)
     return true unless request.respond_to?(:path_parameters)
