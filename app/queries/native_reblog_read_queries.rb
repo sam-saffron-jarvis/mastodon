@@ -32,8 +32,4 @@ module NativeReblogReadQueries
         'attribution_domains', a.attribution_domains::text) AS attributes
     FROM accounts a WHERE a.id = :id AND a.domain IS NULL
   SQL
-
-  Blocked = value <<~SQL.squish
-    SELECT EXISTS (SELECT 1 FROM blocks WHERE account_id = :account_id AND target_account_id = :target_account_id)
-  SQL
 end

@@ -31,10 +31,11 @@ need a real queue and controlled consumer to verify hard deletion, exactly-once
 counter decrement, and repeated removal.
 
 The default candidate arm (`d`) has `QSQL_REBLOG_AUTH_EXPERIMENT=1` and
-`X-Qsql-Write: 1`. Fresh B must witness the discriminator, independent controller
-lookup, typed reads, and exactly one successful unprepared `InsertGuarded`
+`X-Qsql-Write: 1`. Fresh B must witness the shared Rack bearer snapshot,
+fresh controller owner, typed reads, and exactly one successful unprepared `InsertGuarded`
 returning one row, with no Rails status INSERT. Duplicate B may read but must
-not insert. Both unreblog steps must stay stock. For an explicit negative
+not insert. Both unreblog steps witness the kept boost lookup; stock callbacks
+still own the discard and worker enqueue. For an explicit negative
 witness, `--no-header` keeps the flag on in `d` but omits the header and requires
 the Rails INSERT on fresh creation and no native reblog dispatch. Run that
 variant in a separate fresh fixture. Both variants compare A/A and the

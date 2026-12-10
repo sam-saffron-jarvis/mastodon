@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# Read substitutions only. The author is loaded lazily as in stock, and block
-# results are never cached across policy checkpoints.
+# Match stock policy checkpoints, including the Rails query-cache snapshot
+# shared by the controller's show check and the service's reblog check.
 module NativeReblogReads
   class Policy < StatusPolicy
     private
@@ -16,22 +16,15 @@ module NativeReblogReads
     end
 
     def author_blocking?
-      native_blocked?(author, current_account) { super }
+      return super unless author.local? && current_account&.local?
+
+      current_account.blocked_by?(author, source: NativeQuoteBlockReads)
     end
 
     def blocking_author?
-      native_blocked?(current_account, author) { super }
-    end
+      return super unless current_account&.local? && author.local?
 
-    def native_blocked?(blocker, blocked)
-      # Respect any relationship maps supplied by stock callers. The normal
-      # bearer owner has none at either of these authorization checkpoints.
-      if blocker&.local? && blocked&.local? && !current_account.instance_variable_get(:@preloaded_relations)
-        result = NativeReblogReads.blocked?(blocker, blocked)
-        return result unless result.nil?
-      end
-
-      yield
+      current_account.blocking?(author, source: NativeQuoteBlockReads)
     end
   end
 
@@ -67,14 +60,6 @@ module NativeReblogReads
 
     row = HomeTimelineDatabase.read_status_creation(Account) { |db| NativeReblogReadQueries::Author.call(db, id:) }
     NativeApiAuth.instantiate(Account, row.attributes) if row
-  end
-
-  def blocked?(blocker, blocked)
-    return unless matching_models?(Block) && !Block.default_scopes?
-    return unless [blocker, blocked].all? { |account| account.instance_of?(Account) && account.persisted? && !account.strict_loading? }
-    return if blocker.association_cached?(:block_relationships)
-
-    HomeTimelineDatabase.read_status_creation(Block) { |db| NativeReblogReadQueries::Blocked.call(db, account_id: blocker.id, target_account_id: blocked.id) }
   end
 
   def kept_status_scope?

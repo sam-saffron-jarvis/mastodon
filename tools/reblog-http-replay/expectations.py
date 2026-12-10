@@ -80,7 +80,8 @@ def expect_dispatch(index, opt_in, witness):
     if opt_in:
         expected += [[auth + 'RequestToken'], [auth + 'StatusCreateOwner']]
         if index <= 2:
-            expected += [[reads + name] for name in ('Target', 'Author', 'Blocked', 'Blocked', 'Blocked')]
+            expected += [[reads + 'Target'], [reads + 'Author']]
+            expected += [['NativeStatusCreationQueries::QuoteBlockingPair']] * 2
             if index == 1:
                 expected += [['NativeReblogWriteQueries::InsertGuarded', False, 1, None]]
         else:
