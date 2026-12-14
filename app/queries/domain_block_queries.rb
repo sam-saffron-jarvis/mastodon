@@ -34,7 +34,7 @@ module DomainBlockQueries
   Rows = many <<~SQL
     SELECT {columns} FROM domain_blocks
     WHERE TRUE
-      /*domain_match*/
+      /*domains*/
       /*not_domains*/
       /*severities*/
       /*reject_media*/
@@ -44,10 +44,9 @@ module DomainBlockQueries
     ORDER BY /*order*/ id ASC
   SQL
 
-  Rows.optional(:domain_match,
-                domains: 'AND domain = ANY(:domains::varchar[])',
-                domain_patterns: 'AND domain LIKE ANY(:domain_patterns::varchar[])',
-                domains_or_patterns: 'AND (domain = ANY(:domains::varchar[]) OR domain LIKE ANY(:domain_patterns::varchar[]))')
+  Rows.optional(:domains, 'AND domain = ANY(:domains::varchar[])')
+    .optional(:domain_patterns, 'AND domain LIKE ANY(:domain_patterns::varchar[])')
+    .optional(:domains_or_patterns, 'AND (domain = ANY(:domains::varchar[]) OR domain LIKE ANY(:domain_patterns::varchar[]))')
     .optional(:not_domains, 'AND domain <> ALL(:not_domains::varchar[])')
     .optional(:severities, 'AND severity = ANY(:severities::int[])')
     .optional(:reject_media, 'AND reject_media = true')
