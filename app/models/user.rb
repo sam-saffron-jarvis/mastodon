@@ -1360,7 +1360,7 @@ class User
     end
 
     self.updated_at = Time.current.floor(6)
-    binds = attributes_for_database.merge(id: id, updated_at: updated_at&.floor(6))
+    binds = attributes_for_database.except(:created_at).merge(id: id, updated_at: updated_at&.floor(6))
     row = self.class.write { |db| UserQueries::UpdateAll.call(db, **binds) }
     self.updated_at = row&.updated_at || updated_at
     @previously_new_record = false
