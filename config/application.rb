@@ -447,6 +447,21 @@ module Mastodon
         "NotificationQueries::DeleteWhere[account_id,from_account_id]"
         "NotificationQueries::DeleteWhere[account_id,from_account_ids]"
       ).freeze,
+      fasp_push_write: %w(
+        FaspProviderQueries::Insert
+        FaspProviderQueries::Update
+        FaspProviderQueries::Delete
+        FaspCapabilityQueries::Insert
+        FaspCapabilityQueries::Update
+        FaspCapabilityQueries::UpdateEnabledWhere
+        FaspCapabilityQueries::Delete
+        FaspCapabilityQueries::DeleteForProvider
+        FaspCapabilityQueries::DeleteForProviderExceptNames
+        WebPushSubscriptionQueries::Insert
+        WebPushSubscriptionQueries::Update
+        WebPushSubscriptionQueries::Delete
+        WebPushSubscriptionQueries::DeleteWhere
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 

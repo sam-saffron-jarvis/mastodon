@@ -629,6 +629,8 @@ class Notification
 
   def stored_type = @stored_type
 
+  def filtered? = !!filtered
+
   def association(name)
     @preloaded ||= {}
     @preloaded[name.to_sym] ||= PreloadedAssociation.new(name)
