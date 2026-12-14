@@ -193,6 +193,11 @@ class UserRole
       update_all(names.each_with_object({}) { |name, out| out[name.to_sym] = timestamp }.merge(attrs))
     end
 
+    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+    alias eql? ==
+    def hash = to_a.hash
+    def inspect = to_a.inspect
+
     protected
 
     attr_reader :loader

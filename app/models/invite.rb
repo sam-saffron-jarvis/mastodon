@@ -43,6 +43,10 @@ class Invite
     def size = @rows.size
     alias length size
     def count = @rows.size
+    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+    alias eql? ==
+    def hash = to_a.hash
+    def inspect = to_a.inspect
     def order(*) = self
     def in_batches(*)
       yield self
@@ -142,6 +146,7 @@ class Invite
   end
 
   validates :comment, length: { maximum: COMMENT_SIZE_LIMIT }
+  validates :user, presence: { message: :required }
 
   def initialize(attributes = nil)
     @new_record = true
@@ -320,12 +325,19 @@ end
 
 class Invite
   def self.reflect_on_association(name)
-    return nil unless name.to_sym == :user
-
-    User::AssociationReflection.new(
-      name: :user,
-      macro: :belongs_to,
-      options: { class_name: 'User', inverse_of: :invites, active_record: self }
-    )
+    case name.to_sym
+    when :user
+      User::AssociationReflection.new(
+        name: :user,
+        macro: :belongs_to,
+        options: { class_name: 'User', inverse_of: :invites, active_record: self, required: true, optional: false }
+      )
+    when :users
+      User::AssociationReflection.new(
+        name: :users,
+        macro: :has_many,
+        options: { class_name: 'User', inverse_of: :invite, active_record: self }
+      )
+    end
   end
 end

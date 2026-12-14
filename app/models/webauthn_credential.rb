@@ -69,6 +69,8 @@ class WebauthnCredential
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential with 'id'=#{id.inspect}"
     end
 
+    def all = where
+
     def find_by(attributes)
       attrs = attributes.transform_keys(&:to_sym)
       row = if attrs.key?(:id)
@@ -93,6 +95,9 @@ class WebauthnCredential
         when :external_id
           parts << :external_id
           binds[:external_id] = value
+        when :nickname
+          parts << :nickname
+          binds[:nickname] = value
         else
           raise NotImplementedError, "unsupported WebauthnCredential filter #{key}"
         end
@@ -180,7 +185,7 @@ class WebauthnCredential
       errors.add(:nickname, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsNickname.variant(:except_id).call(db, nickname: nickname, user_id: user_id.to_i, id: id) }
     else
       errors.add(:external_id, :taken) if self.class.find_by(external_id: external_id)
-      errors.add(:nickname, :taken) if self.class.where(user_id: user_id, external_id: external_id).any? && self.class.where(user_id: user_id).pluck(:nickname).include?(nickname)
+      errors.add(:nickname, :taken) if self.class.where(user_id: user_id, nickname: nickname).any?
     end
   end
 

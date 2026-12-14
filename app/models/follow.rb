@@ -214,6 +214,11 @@ class Follow
     def unscoped = self
     def current_scope = nil
 
+    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+    alias eql? ==
+    def hash = to_a.hash
+    def inspect = to_a.inspect
+
     protected
 
     attr_reader :loader
@@ -322,6 +327,15 @@ class Follow
     def global_current_scope = nil
     def default_scopes? = false
 
+    def reflect_on_association(name)
+      case name.to_sym
+      when :account
+        User::AssociationReflection.new(name: :account, macro: :belongs_to, options: { class_name: 'Account', active_record: self, required: true, optional: false })
+      when :target_account
+        User::AssociationReflection.new(name: :target_account, macro: :belongs_to, options: { class_name: 'Account', active_record: self, required: true, optional: false })
+      end
+    end
+
     def instantiate(attributes)
       return if attributes.nil?
 
@@ -417,8 +431,8 @@ class Follow
     end
   end
 
-  validates :account_id, presence: true
-  validates :target_account_id, presence: true
+  validates :account, presence: { message: :required }
+  validates :target_account, presence: { message: :required }
   validates :languages, language: true
   validate :validate_uniqueness
   validates_with FollowLimitValidator, on: :create, unless: :bypass_follow_limit?

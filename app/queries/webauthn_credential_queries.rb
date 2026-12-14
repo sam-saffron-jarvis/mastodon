@@ -5,10 +5,11 @@ module WebauthnCredentialQueries
   FindByExternalId = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.external_id = :external_id LIMIT 1'
   Collection = many <<~SQL
     SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w
-    WHERE TRUE /*user_id*/ /*external_id*/ /*order*/ /*limit*/ /*offset*/
+    WHERE TRUE /*user_id*/ /*external_id*/ /*nickname*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:user_id, 'AND w.user_id = :user_id')
     .optional(:external_id, 'AND w.external_id = :external_id')
+    .optional(:nickname, 'AND w.nickname = :nickname')
     .optional(:by_id, order: 'ORDER BY w.id ASC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
