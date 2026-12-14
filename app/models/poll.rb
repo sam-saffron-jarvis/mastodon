@@ -58,11 +58,13 @@ class Poll
     attrs = {}
     (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
     kwargs.each { |key, value| attrs[key.to_s] = value }
+    expires_in = attrs.delete('expires_in')
     attrs['account_id'] ||= account.id if account&.id
     attrs['status_id'] ||= status.id if status&.id
     @account = account if account
     @status = status if status
     super(attrs)
+    self.expires_in = expires_in unless expires_in.nil?
   end
 
   def account
