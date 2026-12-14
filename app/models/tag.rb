@@ -59,8 +59,11 @@ class Tag
   alias_method :name_value, :name
   alias_method :name_value=, :name=
   alias_method :listable_value, :listable
+  alias_method :listable_value=, :listable=
   alias_method :trendable_value, :trendable
+  alias_method :trendable_value=, :trendable=
   alias_method :usable_value, :usable
+  alias_method :usable_value=, :usable=
 
   def name
     name_value
