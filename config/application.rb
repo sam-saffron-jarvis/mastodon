@@ -585,6 +585,8 @@ module Mastodon
         DoorkeeperQueries::AccessTokenQueries::Insert
         DoorkeeperQueries::AccessTokenQueries::InsertWithId
         DoorkeeperQueries::AccessTokenQueries::UpdateAll
+        DoorkeeperQueries::AccessTokenQueries::FindForUpdate
+        DoorkeeperQueries::AccessTokenQueries::FindByApplicationForUpdate
         DoorkeeperQueries::AccessTokenQueries::Delete
         DoorkeeperQueries::AccessTokenQueries::DeleteByIds
         DoorkeeperQueries::AccessTokenQueries::DeleteByApplicationId
@@ -598,6 +600,7 @@ module Mastodon
         DoorkeeperQueries::AccessGrantQueries::Insert
         DoorkeeperQueries::AccessGrantQueries::InsertWithId
         DoorkeeperQueries::AccessGrantQueries::UpdateAll
+        DoorkeeperQueries::AccessGrantQueries::FindForUpdate
         DoorkeeperQueries::AccessGrantQueries::Delete
         DoorkeeperQueries::AccessGrantQueries::DeleteByIds
         DoorkeeperQueries::AccessGrantQueries::DeleteByApplicationId
