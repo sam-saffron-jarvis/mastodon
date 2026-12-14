@@ -1326,7 +1326,7 @@ module NativeApiAuth
   private_class_method :apply_last_use
 
   def everyone_role
-    return UserRole.everyone if UserRole.connection_pool.active_connection&.transaction_open?
+    return UserRole.everyone if UserRole.connection_pool&.active_connection&.transaction_open?
 
     id = UserRole::EVERYONE_ROLE_ID
     row = HomeTimelineDatabase.with(connection_owner: UserRole) { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
