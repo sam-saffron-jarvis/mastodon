@@ -9,6 +9,12 @@ if Mastodon::QsqlRuntime.ar_free?
 
     class << self
       def update_index(_type_name, *_args, &_block); end
+
+      # AR-free runtime transaction helper used by existing admin/form/service
+      # code: delegates to the standalone qsql source (yields db, transaction).
+      def transaction(requires_new: false, isolation: nil, &block)
+        Qsql.source.transaction(connection_owner: self, requires_new:, isolation:, &block)
+      end
     end
 
     def boolean_with_default(key, default_value)
