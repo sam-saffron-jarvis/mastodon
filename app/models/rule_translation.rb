@@ -28,8 +28,8 @@ class RuleTranslation
   attribute :language, :string
   attribute :text, :string, default: ''
   attribute :hint, :string, default: ''
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :language, presence: true
   validates :text, presence: true, length: { maximum: Rule::TEXT_SIZE_LIMIT }

@@ -44,9 +44,9 @@ class Admin::ServerCheck
   attribute :severity, :integer, default: 0
   attribute :ignored, :boolean, default: false
   attribute :data, :string
-  attribute :checked_at, ActiveRecord::Type::DateTime.new
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :checked_at, ActiveModel::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   delegate :async?, :sync?, :authorized?, to: :runner
 

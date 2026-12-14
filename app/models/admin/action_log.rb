@@ -42,8 +42,8 @@ module Admin
     attribute :target_type, :string
     attribute :target_id, :integer, limit: 8
     attribute :moderation_subscription_id, :integer, limit: 8
-    attribute :created_at, ActiveRecord::Type::DateTime.new
-    attribute :updated_at, ActiveRecord::Type::DateTime.new
+    attribute :created_at, ActiveModel::Type::DateTime.new
+    attribute :updated_at, ActiveModel::Type::DateTime.new
 
     validates :account_id, presence: true
 

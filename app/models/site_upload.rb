@@ -69,11 +69,11 @@ class SiteUpload
   attribute :file_content_type, :string
   attribute :file_file_name, :string
   attribute :file_file_size, :integer
-  attribute :file_updated_at, ActiveRecord::Type::DateTime.new
+  attribute :file_updated_at, ActiveModel::Type::DateTime.new
   attribute :meta
   attribute :var, :string, default: ''
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :var, presence: true
   validate :validate_var_uniqueness

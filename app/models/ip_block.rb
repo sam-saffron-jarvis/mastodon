@@ -37,12 +37,12 @@ class IpBlock
 
   attribute :id, :integer, limit: 8
   attribute :comment, :string, default: ''
-  attribute :expires_at, ActiveRecord::Type::DateTime.new
+  attribute :expires_at, ActiveModel::Type::DateTime.new
   attribute :ip, :string
   attribute :prefix, :integer
   attribute :severity, :integer, default: 0
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :ip, presence: true
   validate :validate_ip_format

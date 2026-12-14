@@ -41,8 +41,8 @@ class UsernameBlock
   attribute :exact, :boolean, default: false
   attribute :normalized_username, :string
   attribute :username, :string
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :username, presence: true
   validate :validate_username_uniqueness

@@ -35,13 +35,13 @@ class Appeal
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
   attribute :account_warning_id, :integer, limit: 8
-  attribute :approved_at, ActiveRecord::Type::DateTime.new
+  attribute :approved_at, ActiveModel::Type::DateTime.new
   attribute :approved_by_account_id, :integer, limit: 8
-  attribute :rejected_at, ActiveRecord::Type::DateTime.new
+  attribute :rejected_at, ActiveModel::Type::DateTime.new
   attribute :rejected_by_account_id, :integer, limit: 8
   attribute :text, :string, default: ''
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :text, presence: true, length: { maximum: TEXT_LENGTH_LIMIT }
   validates :account_warning_id, :account_id, presence: true

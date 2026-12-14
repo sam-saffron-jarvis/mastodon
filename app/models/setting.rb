@@ -47,8 +47,8 @@ class Setting
   attribute :id, :integer, limit: 8
   attribute :var, :string
   attribute :value, :string
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :var, presence: true
 

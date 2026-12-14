@@ -32,10 +32,10 @@ class SoftwareDeprecation
 
   attribute :id, :integer, limit: 8
   attribute :branch, :string
-  attribute :end_of_support, ActiveRecord::Type::Date.new
+  attribute :end_of_support, ActiveModel::Type::Date.new
   attribute :warning_issued, :integer, default: 0
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   class Collection
     include Enumerable

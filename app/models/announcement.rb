@@ -29,16 +29,16 @@ class Announcement
 
   attribute :id, :integer, limit: 8
   attribute :all_day, :boolean, default: false
-  attribute :ends_at, ActiveRecord::Type::DateTime.new
-  attribute :notification_sent_at, ActiveRecord::Type::DateTime.new
+  attribute :ends_at, ActiveModel::Type::DateTime.new
+  attribute :notification_sent_at, ActiveModel::Type::DateTime.new
   attribute :published, :boolean, default: false
-  attribute :published_at, ActiveRecord::Type::DateTime.new
-  attribute :scheduled_at, ActiveRecord::Type::DateTime.new
-  attribute :starts_at, ActiveRecord::Type::DateTime.new
+  attribute :published_at, ActiveModel::Type::DateTime.new
+  attribute :scheduled_at, ActiveModel::Type::DateTime.new
+  attribute :starts_at, ActiveModel::Type::DateTime.new
   attribute :status_ids
   attribute :text, :string, default: ''
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :text, presence: true
   validates :starts_at, presence: true, if: :ends_at?

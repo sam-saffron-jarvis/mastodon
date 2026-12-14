@@ -32,10 +32,10 @@ class GeneratedAnnualReport
   attribute :data, :string
   attribute :schema_version, :integer
   attribute :share_key, :string
-  attribute :viewed_at, ActiveRecord::Type::DateTime.new
+  attribute :viewed_at, ActiveModel::Type::DateTime.new
   attribute :year, :integer
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   attr_writer :account
 

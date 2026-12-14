@@ -62,15 +62,15 @@ class Report
   end
 
   attribute :id, :integer, limit: 8
-  attribute :action_taken_at, ActiveRecord::Type::DateTime.new
+  attribute :action_taken_at, ActiveModel::Type::DateTime.new
   attribute :category, :integer, default: 0
   attribute :comment, :string, default: ''
   attribute :forwarded, :boolean
   attribute :rule_ids, ArrayType.new
   attribute :status_ids, ArrayType.new, default: -> { [] }
   attribute :uri, :string
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
   attribute :account_id, :integer, limit: 8
   attribute :action_taken_by_account_id, :integer, limit: 8
   attribute :application_id, :integer, limit: 8

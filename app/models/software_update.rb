@@ -28,13 +28,13 @@ class SoftwareUpdate
   DELETE_LABEL = 'SoftwareUpdateQueries::Delete'.freeze
 
   attribute :id, :integer, limit: 8
-  attribute :end_of_support, ActiveRecord::Type::Date.new
+  attribute :end_of_support, ActiveModel::Type::Date.new
   attribute :release_notes, :string, default: ''
   attribute :type, :integer, default: 0
   attribute :urgent, :boolean, default: false
   attribute :version, :string
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   class Collection
     include Enumerable

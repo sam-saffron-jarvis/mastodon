@@ -25,12 +25,12 @@ class Rule
   DELETE_LABEL = 'RuleQueries::Delete'.freeze
 
   attribute :id, :integer, limit: 8
-  attribute :deleted_at, ActiveRecord::Type::DateTime.new
+  attribute :deleted_at, ActiveModel::Type::DateTime.new
   attribute :hint, :string, default: ''
   attribute :priority, :integer, default: 0
   attribute :text, :string, default: ''
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :text, presence: true, length: { maximum: TEXT_SIZE_LIMIT }
 

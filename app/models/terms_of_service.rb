@@ -27,12 +27,12 @@ class TermsOfService
 
   attribute :id, :integer, limit: 8
   attribute :changelog, :string, default: ''
-  attribute :effective_date, ActiveRecord::Type::Date.new
-  attribute :notification_sent_at, ActiveRecord::Type::DateTime.new
-  attribute :published_at, ActiveRecord::Type::DateTime.new
+  attribute :effective_date, ActiveModel::Type::Date.new
+  attribute :notification_sent_at, ActiveModel::Type::DateTime.new
+  attribute :published_at, ActiveModel::Type::DateTime.new
   attribute :text, :string, default: ''
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :text, presence: true
   validates :changelog, :effective_date, presence: true, if: :published?

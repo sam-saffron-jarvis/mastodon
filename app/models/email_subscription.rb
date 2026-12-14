@@ -29,11 +29,11 @@ class EmailSubscription
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
   attribute :confirmation_token, :string
-  attribute :confirmed_at, ActiveRecord::Type::DateTime.new
+  attribute :confirmed_at, ActiveModel::Type::DateTime.new
   attribute :email, :string
   attribute :locale, :string
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :email, presence: true, email_address: true, length: { maximum: 320 }
   validate :validate_email_uniqueness

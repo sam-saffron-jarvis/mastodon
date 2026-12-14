@@ -23,8 +23,8 @@ class AccountDeletionRequest
 
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :account_id, presence: true
 

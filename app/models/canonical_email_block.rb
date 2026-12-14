@@ -26,8 +26,8 @@ class CanonicalEmailBlock
   attribute :id, :integer, limit: 8
   attribute :canonical_email_hash, :string
   attribute :reference_account_id, :integer, limit: 8
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :canonical_email_hash, presence: true
   validate :validate_hash_uniqueness
