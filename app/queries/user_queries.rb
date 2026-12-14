@@ -33,14 +33,15 @@ module UserQueries
 
   Collection = many <<~SQL.squish
     SELECT {user_json} FROM users u
-    WHERE TRUE /*ids*/ /*id*/ /*email*/ /*email_prefix*/ /*account_id*/ /*account_ids*/ /*role_ids*/
+    WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*email*/ /*email_prefix*/ /*account_id*/ /*account_ids*/ /*role_ids*/
       /*approved*/ /*pending*/ /*disabled*/ /*enabled*/ /*confirmed*/ /*unconfirmed*/
-      /*confirmation_sent_null*/ /*signed_recently*/ /*not_signed_recently*/
+      /*confirmation_sent_null*/ /*unconfirmed_email*/ /*signed_recently*/ /*not_signed_recently*/
       /*current_sign_in_lt*/ /*current_sign_in_gte*/ /*created_at_gt*/ /*created_at_gte*/ /*created_at_lt*/ /*created_at_lte*/
       /*account_available*/ /*except_ids*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:ids, 'AND u.id = ANY(:ids::bigint[])')
     .optional(:id, 'AND u.id = :id')
+    .optional(:id_null, 'AND FALSE')
     .optional(:email, 'AND lower(u.email) = lower(:email)')
     .optional(:email_prefix, 'AND lower(u.email) LIKE lower(:email_prefix) || \'%\'')
     .optional(:account_id, 'AND u.account_id = :account_id')
@@ -53,6 +54,7 @@ module UserQueries
     .optional(:confirmed, 'AND u.confirmed_at IS NOT NULL')
     .optional(:unconfirmed, 'AND u.confirmed_at IS NULL')
     .optional(:confirmation_sent_null, 'AND u.confirmation_sent_at IS NULL')
+    .optional(:unconfirmed_email, 'AND lower(u.unconfirmed_email) = lower(:unconfirmed_email)')
     .optional(:signed_recently, 'AND u.current_sign_in_at >= :signed_cutoff')
     .optional(:not_signed_recently, 'AND u.current_sign_in_at < :signed_cutoff')
     .optional(:current_sign_in_lt, 'AND u.current_sign_in_at < :before_time')

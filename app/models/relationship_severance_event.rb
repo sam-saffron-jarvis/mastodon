@@ -136,9 +136,12 @@ class RelationshipSeveranceEvent
   end
   private :init_from_row
 
-  def [](attribute) = super(attribute.to_s)
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
   def []=(attribute, value)
-    super(attribute.to_s, value)
+    @attributes.write_from_user(attribute.to_s, value)
   end
   def current_attributes = COLUMN_NAMES.index_with { |n| n == 'type' ? self[:type] : self[n] }
   def attributes = COLUMN_NAMES.index_with { |n| n == 'type' ? self[:type] : self[n] }

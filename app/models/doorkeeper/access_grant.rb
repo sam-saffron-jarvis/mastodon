@@ -1,0 +1,878 @@
+# frozen_string_literal: true
+
+module Doorkeeper
+  # Plain ActiveModel value object replacing Doorkeeper's ActiveRecord
+  # AccessGrant model. All SQL lives in DoorkeeperQueries::AccessGrantQueries.
+  class AccessGrant
+    include ActiveModel::Model
+    include ActiveModel::Attributes
+    include ActiveModel::Validations::Callbacks
+
+    COLUMN_NAMES = %w(
+      id application_id code_challenge code_challenge_method created_at expires_in
+      redirect_uri resource_owner_id revoked_at scopes token
+    ).freeze
+
+    SCOPE_ORDER_PARTS = %i(by_id_asc by_id_desc by_created_at_asc by_created_at_desc).freeze
+
+    class PreloadedAssociation
+      attr_reader :name
+
+      def initialize(name)
+        @name = name
+        @loaded = false
+        @target = nil
+      end
+
+      def target = @target
+      def target=(value)
+        @loaded = true
+        @target = value
+      end
+      def loaded? = @loaded
+      def loaded! = @loaded = true
+      def set_inverse_instance(record) = record
+      def set_strict_loading(record) = record
+      def klass = nil
+      def reflection = nil
+      def mark_unloaded
+        @loaded = false
+        @target = nil
+      end
+    end
+
+    class BatchEnumerator
+      include Enumerable
+
+      def initialize(collection, batch_size)
+        @collection = collection
+        @batch_size = batch_size
+      end
+
+      def each
+        return enum_for(:each) unless block_given?
+
+        @collection.to_a.each_slice(@batch_size) { |slice| yield Collection.new(rows: slice) }
+      end
+
+      def find_each(&block) = each(&block)
+      def delete_all = each.sum(&:delete_all)
+      def touch_all(*names) = each.sum { |batch| batch.touch_all(*names) }
+      def ids = @collection.to_a.map(&:id)
+    end
+
+    class Collection
+      include Enumerable
+
+      attr_reader :conditions
+
+      def initialize(parts: [], binds: {}, conditions: {}, rows: nil)
+        @parts = parts.dup
+        @binds = binds.dup
+        @conditions = conditions.dup
+        @rows = rows
+      end
+
+      def self.from_rows(rows)
+        new(rows: rows)
+      end
+
+      def where(conditions = nil)
+        return self if conditions.nil? || conditions.empty?
+
+        dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
+      end
+
+      def not(conditions = nil)
+        dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions || {}) }
+      end
+
+      def order(ordering)
+        dup_collection.tap do |c|
+          h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
+          raise NotImplementedError, 'multi-column AccessGrant order is not supported' unless h.size == 1
+
+          column, direction = h.first
+          part = case [column.to_sym, direction.to_s.downcase]
+                 when [:id, 'asc'] then :by_id_asc
+                 when [:id, 'desc'] then :by_id_desc
+                 when [:created_at, 'asc'] then :by_created_at_asc
+                 when [:created_at, 'desc'] then :by_created_at_desc
+                 else raise NotImplementedError, "unsupported AccessGrant order #{ordering.inspect}"
+                 end
+          c.parts.reject! { |p| SCOPE_ORDER_PARTS.include?(p) }
+          c.parts << part
+        end
+      end
+
+      def ordered_by(attribute, direction = :asc) = order(attribute => direction)
+      def limit(value)
+        dup_collection.tap do |c|
+          c.parts << :limit
+          c.binds[:limit] = value.to_i
+        end
+      end
+
+      def offset(value)
+        dup_collection.tap do |c|
+          c.parts << :offset
+          c.binds[:offset] = value.to_i
+        end
+      end
+
+      def includes(*_args) = self
+      def preload(*_args) = self
+
+      def not_revoked = where(revoked_at: nil)
+      def revoked
+        dup_collection.tap { |c| c.parts << :revoked }
+      end
+      def expired
+        dup_collection.tap { |c| c.parts << :expired }
+      end
+
+      def each(&block)
+        return to_a.each unless block
+
+        to_a.each(&block)
+      end
+
+      def to_a
+        @rows ||= self.class.load_rows(@parts, @binds)
+      end
+      alias to_ary to_a
+      alias all to_a
+      alias load to_a
+
+      def empty? = to_a.empty?
+      def any?(*args, &block) = to_a.any?(*args, &block)
+      def size = to_a.size
+      alias length size
+      def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+      def first(*) = to_a.first(*)
+      def last(*) = to_a.last(*)
+      def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
+      def ids = pluck(:id)
+      def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
+
+      def find(id)
+        cast = cast_id(id)
+        record = cast && to_a.find { |r| r.id == cast }
+        return record if record
+
+        raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}"
+      end
+
+      def find_by(conditions)
+        where(conditions).first
+      end
+
+      def find_by!(conditions)
+        find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant")
+      end
+
+      def find_each(&block) = to_a.each(&block)
+
+      def find_in_batches(batch_size: 1000)
+        to_a.each_slice(batch_size.to_i) { |batch| yield batch }
+      end
+
+      def in_batches(of: 1000, &block)
+        return BatchEnumerator.new(self, of.to_i) unless block
+
+        to_a.each_slice(of.to_i) { |slice| yield Collection.new(rows: slice) }
+        self
+      end
+
+      def delete_all
+        ids = to_a.map(&:id)
+        return 0 if ids.empty?
+
+        AccessGrant.write { |db| AccessGrantQueries::DeleteByIds.call(db, ids: ids) }
+        ids.size
+      end
+
+      def update_all(attributes)
+        attrs = attributes.transform_keys(&:to_sym)
+        ids = to_a.map(&:id)
+        return 0 if ids.empty?
+
+        if attrs.keys == [:revoked_at]
+          now = attrs[:revoked_at] || Time.now.utc
+          AccessGrant.write { |db| AccessGrantQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
+        else
+          raise NotImplementedError, "unsupported AccessGrant update_all #{attrs.keys.inspect}"
+        end
+        ids.size
+      end
+
+      def touch_all(*names, **attrs)
+        updates = attrs.transform_keys(&:to_sym)
+        names.each { |name| updates[name.to_sym] = Time.now.utc }
+        raise NotImplementedError, 'AccessGrant#touch_all requires revoked_at' unless updates.keys == [:revoked_at]
+
+        ids = to_a.map(&:id)
+        return 0 if ids.empty?
+
+        now = updates[:revoked_at] || Time.now.utc
+        AccessGrant.write { |db| AccessGrantQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
+        ids.size
+      end
+
+      def ==(other)
+        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+      end
+      alias eql? ==
+      def hash = to_a.hash
+      def inspect = to_a.inspect
+
+      def self.load_rows(parts, binds)
+        binds = binds.dup
+        binds[:now] ||= Time.now.utc if parts.any? { |p| %i(revoked expired).include?(p) }
+        rows = AccessGrant.read do |db|
+          AccessGrantQueries::Collection.variant(*parts.uniq).call(db, **binds)
+        end
+        rows.map { |row| AccessGrant.instantiate(row.attributes) }
+      end
+
+      protected
+
+      attr_reader :parts, :binds
+
+      private
+
+      def dup_collection
+        self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
+      end
+
+      def apply_conditions(conditions)
+        conditions.each do |key, value|
+          key = key.to_sym
+          case key
+          when :id
+            if value.nil?
+              parts << :id_null
+            elsif value.is_a?(Array)
+              ids = value.map { |v| cast_id(v) }.compact
+              if ids.empty?
+                parts << :id_null
+              else
+                parts << :ids
+                binds[:ids] = ids
+              end
+            else
+              cast = cast_id(value)
+              if cast
+                parts << :id
+                binds[:id] = cast
+              else
+                parts << :id_null
+              end
+            end
+          when :token
+            raise NotImplementedError, 'AccessGrant token nil filter is not supported' if value.nil?
+
+            parts << :token
+            binds[:token] = value
+          when :application_id
+            if value.nil?
+              parts << :application_id_null
+            else
+              parts << :application_id
+              binds[:application_id] = cast_id(value)
+            end
+          when :resource_owner_id
+            if value.nil?
+              parts << :resource_owner_id_null
+            elsif value.is_a?(Array)
+              parts << :resource_owner_ids
+              binds[:resource_owner_ids] = value.map { |v| cast_id(v) }.compact
+            else
+              parts << :resource_owner_id
+              binds[:resource_owner_id] = resource_owner_id_for(value)
+            end
+          when :revoked_at
+            raise NotImplementedError, 'AccessGrant revoked_at supports only nil here' unless value.nil?
+
+            parts << :revoked_null
+          else
+            raise NotImplementedError, "unsupported AccessGrant filter #{key}"
+          end
+        end
+        @conditions.merge!(conditions.transform_keys(&:to_sym))
+        @rows = nil
+      end
+
+      def apply_negated_conditions(conditions)
+        conditions.each do |key, value|
+          case key.to_sym
+          when :revoked_at
+            raise NotImplementedError, 'unsupported negated AccessGrant revoked_at filter' unless value.nil?
+
+            parts << :revoked_present
+          else
+            raise NotImplementedError, "unsupported negated AccessGrant filter #{key}"
+          end
+        end
+        @rows = nil
+      end
+
+      def cast_id(value)
+        return value if value.is_a?(Integer)
+        return nil if value.nil?
+
+        Integer(value.to_s, 10)
+      rescue ArgumentError, TypeError
+        nil
+      end
+
+      def resource_owner_id_for(value)
+        if value.respond_to?(:to_key)
+          value.id
+        else
+          cast_id(value)
+        end
+      end
+    end
+
+    attribute :id, :integer, limit: 8
+    attribute :application_id, :integer, limit: 8
+    attribute :code_challenge, :string
+    attribute :code_challenge_method, :string
+    attribute :created_at, :datetime
+    attribute :expires_in, :integer
+    attribute :redirect_uri, :string
+    attribute :resource_owner_id, :integer, limit: 8
+    attribute :revoked_at, :datetime
+    attribute :scopes, :string, default: ''
+    attribute :token, :string
+
+    class << self
+      def table_name = 'oauth_access_grants'
+      def i18n_scope = :activerecord
+      def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Doorkeeper::AccessGrant')
+      def column_names = COLUMN_NAMES
+      def ignored_columns = []
+      def primary_key = 'id'
+
+      def connection_pool = nil
+      def current_scope = nil
+      def global_current_scope = nil
+      def default_scopes? = false
+      def scope_attributes? = false
+      def current_role = nil
+      def current_shard = nil
+      def current_preventing_writes = true
+
+      def instantiate(attributes)
+        return if attributes.nil?
+
+        attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+        record = allocate
+        record.send(:init_from_row, attrs.transform_keys(&:to_s))
+        record
+      end
+
+      def read(&block)
+        translate_errors { Qsql.source.with(connection_owner: self, &block) }
+      end
+
+      def write(&block)
+        translate_errors { Qsql.source.with(connection_owner: self, &block) }
+      end
+
+      def transaction(&block)
+        Qsql.source.transaction(connection_owner: self, &block)
+      end
+
+      def with_primary_role
+        yield
+      end
+
+      def translate_errors
+        yield
+      rescue PG::Error => e
+        target = Account::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+        raise unless target
+
+        raise target, "#{e.class}: #{e.message}"
+      end
+
+      def find(*ids)
+        expects_array = ids.first.is_a?(Array)
+        ids = ids.first if expects_array
+        return [] if expects_array && ids.empty?
+
+        results = ids.map { |id| find_one(id) }
+        expects_array ? results : results.first
+      end
+
+      def find_one(id)
+        cast = cast_id(id)
+        raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}" unless cast
+
+        row = read { |db| AccessGrantQueries::Find.call(db, id: cast) }
+        return instantiate(row.attributes) if row
+
+        raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}"
+      end
+
+      def find_by(attributes)
+        return nil if attributes.nil?
+
+        attrs = attributes.transform_keys(&:to_sym)
+        if attrs.size == 1
+          key, value = attrs.first
+          case key
+          when :id
+            return nil if value.nil?
+
+            cast = cast_id(value)
+            return nil unless cast
+
+            row = read { |db| AccessGrantQueries::Find.call(db, id: cast) }
+            return row && instantiate(row.attributes)
+          when :token
+            return nil if value.nil?
+
+            return find_by_stored(:token, secret_strategy.transform_secret(value.to_s))
+          end
+        end
+        where(attrs).first
+      rescue ActiveRecord::RecordNotFound
+        nil
+      end
+
+      def find_by!(attributes)
+        find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant")
+      end
+
+      def where(conditions = nil)
+        Collection.new.where(conditions)
+      end
+
+      def all = Collection.new
+      def order(ordering) = Collection.new.order(ordering)
+      def ordered_by(attribute, direction = :asc) = Collection.new.order(attribute => direction)
+      def not_revoked = Collection.new.not_revoked
+      def revoked = Collection.new.revoked
+      def expired = Collection.new.expired
+      def find_each(&block) = Collection.new.find_each(&block)
+
+      def count(conditions = nil)
+        return where(conditions).count unless conditions.nil?
+
+        read { |db| AccessGrantQueries::CountAll.call(db) }
+      end
+
+      def create(attributes = nil)
+        record = new(attributes)
+        record.save
+        record
+      end
+
+      def create!(attributes = nil)
+        record = new(attributes)
+        record.save!
+        record
+      end
+
+      def by_token(token)
+        return nil if token.nil?
+
+        find_by_plaintext_token(token)
+      end
+
+      def by_resource_owner(resource_owner)
+        where(resource_owner_id: resource_owner_id_for(resource_owner))
+      end
+
+      def revoke_all_for(application_id, resource_owner, clock = Time)
+        owner_id = resource_owner_id_for(resource_owner)
+        write do |db|
+          AccessGrantQueries::RevokeForApplicationOwner.call(
+            db,
+            application_id: application_id,
+            resource_owner_id: owner_id,
+            now: clock.now.utc
+          )
+        end
+      end
+
+      def pkce_supported?
+        COLUMN_NAMES.include?('code_challenge')
+      end
+
+      def generate_code_challenge(code_verifier)
+        Base64.urlsafe_encode64(Digest::SHA256.digest(code_verifier), padding: false)
+      end
+
+      def secret_strategy
+        Doorkeeper.config.token_secret_strategy
+      end
+
+      def fallback_secret_strategy
+        Doorkeeper.config.token_secret_fallback_strategy
+      end
+
+      def secret_matches?(input, stored)
+        secret_strategy.secret_matches?(input, stored)
+      end
+
+      private
+
+      def find_by_plaintext_token(token)
+        token = token.to_s
+        record = find_by_stored(:token, secret_strategy.transform_secret(token))
+        return record if record
+        return nil unless fallback_secret_strategy
+
+        stored = fallback_secret_strategy.transform_secret(token)
+        record = find_by_stored(:token, stored)
+        return nil unless record
+
+        upgraded = secret_strategy.transform_secret(token)
+        record.update_attribute(:token, upgraded) unless upgraded == stored
+        record
+      end
+
+      def find_by_stored(attr, stored)
+        raise ArgumentError, "unsupported grant attribute #{attr.inspect}" unless attr == :token
+
+        row = read { |db| AccessGrantQueries::FindByToken.call(db, token: stored) }
+        row && instantiate(row.attributes)
+      end
+
+      def cast_id(value)
+        return value if value.is_a?(Integer)
+        return nil if value.nil?
+
+        Integer(value.to_s, 10)
+      rescue ArgumentError, TypeError
+        nil
+      end
+
+      def resource_owner_id_for(resource_owner)
+        if resource_owner.respond_to?(:to_key)
+          resource_owner.id
+        else
+          cast_id(resource_owner)
+        end
+      end
+    end
+
+    validates :application_id, :token, :expires_in, :redirect_uri, presence: true
+    validates :resource_owner_id, presence: true
+    validate :validate_token_uniqueness
+
+    before_validation :generate_token, on: :create
+
+    def initialize(attributes = nil)
+      @new_record = true
+      @destroyed = false
+      @preloaded = {}
+      @saved_changes = {}
+      super()
+      @original_attributes = current_attributes
+      assign_attributes(attributes) if attributes
+    end
+
+    def init_from_row(attributes)
+      @new_record = false
+      @destroyed = false
+      @preloaded = {}
+      @saved_changes = {}
+      super()
+      attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
+      @original_attributes = current_attributes
+      self
+    end
+    private :init_from_row
+
+    def [](attribute)
+      @attributes.fetch_value(attribute.to_s)
+    end
+
+    def []=(attribute, value)
+      @attributes.write_from_user(attribute.to_s, value)
+    end
+
+    def attributes
+      COLUMN_NAMES.index_with { |name| self[name] }
+    end
+
+    def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+    def new_record? = @new_record
+    def persisted? = !(@new_record || @destroyed)
+    def destroyed? = @destroyed
+    def readonly? = false
+    def strict_loading? = false
+    def marked_for_destruction? = false
+
+    def current_attributes
+      COLUMN_NAMES.index_with { |name| self[name] }
+    end
+
+    def changes
+      baseline = @original_attributes || {}
+      current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+    end
+
+    def changed? = changes.any?
+    def has_changes_to_save? = changed?
+    def saved_changes = @saved_changes || {}
+    def saved_change_to_attribute?(name) = saved_changes.key?(name.to_s)
+
+    def association(name)
+      raise ArgumentError, "unsupported AccessGrant association #{name}" unless name.to_sym == :application
+
+      @preloaded ||= {}
+      @preloaded[:application] ||= PreloadedAssociation.new(:application)
+    end
+
+    def application
+      assoc = association(:application)
+      return assoc.target if assoc.loaded?
+
+      record = application_id ? Doorkeeper::Application.find_by(id: application_id) : nil
+      assoc.target = record
+      record
+    end
+
+    def application=(record)
+      self.application_id = record&.id
+      association(:application).target = record
+    end
+
+    def application_id? = !application_id.nil?
+
+    def scopes
+      Doorkeeper::OAuth::Scopes.from_string(self[:scopes])
+    end
+
+    def scopes=(value)
+      normalized = if value.is_a?(Array)
+                     Doorkeeper::OAuth::Scopes.from_array(value).to_s
+                   elsif value.is_a?(Doorkeeper::OAuth::Scopes)
+                     value.to_s
+                   else
+                     Doorkeeper::OAuth::Scopes.from_string(value.to_s).to_s
+                   end
+      self[:scopes] = normalized
+    end
+
+    def scopes_string = self[:scopes]
+
+    def includes_scope?(*required_scopes)
+      required_scopes.blank? || required_scopes.any? { |scope| scopes.exists?(scope.to_s) }
+    end
+
+    def uses_pkce?
+      self.class.pkce_supported? && code_challenge.present?
+    end
+
+    def expires_at
+      expires_in && created_at && created_at + expires_in.seconds
+    end
+
+    def expired?
+      !!(expires_in && expires_at && Time.now.utc > expires_at)
+    end
+
+    def expires_in_seconds
+      return nil if expires_in.nil?
+      return 0 unless expires_at
+
+      expires = expires_at - Time.now.utc
+      expires_sec = expires.seconds.round(0)
+      expires_sec.positive? ? expires_sec : 0
+    end
+
+    def revoked?
+      !!(revoked_at && revoked_at <= Time.now.utc)
+    end
+
+    def accessible?
+      !expired? && !revoked?
+    end
+
+    def revoke(clock = Time)
+      return if revoked?
+
+      update_attribute(:revoked_at, clock.now.utc)
+    end
+
+    def plaintext_token
+      if self.class.secret_strategy.allows_restoring_secrets?
+        self.class.secret_strategy.restore_secret(self, :token)
+      else
+        @raw_token
+      end
+    end
+
+    def as_json(_options = {})
+      {
+        resource_owner_id: resource_owner_id,
+        scope: scopes.to_s,
+        expires_in_seconds: expires_in_seconds,
+        created_at: created_at.to_i,
+      }
+    end
+
+    def read_attribute_for_serialization(key)
+      public_send(key)
+    end
+
+    def save(**options)
+      return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+      @new_record ? insert_record : update_record
+    end
+
+    def save!(**options)
+      raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+      true
+    end
+
+    def update(attributes = {})
+      assign_attributes(attributes)
+      save
+    end
+
+    def update!(attributes = {})
+      assign_attributes(attributes)
+      save!
+    end
+
+    def update_attribute(name, value)
+      public_send(:"#{name}=", value)
+      save(validate: false)
+    end
+
+    def transaction(&block)
+      self.class.transaction(&block)
+    end
+
+    def lock!
+      return self if new_record?
+
+      row = self.class.read { |db| AccessGrantQueries::FindForUpdate.call(db, id: id) }
+      raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}" unless row
+
+      fresh = self.class.instantiate(row.attributes)
+      COLUMN_NAMES.each { |name| self[name] = fresh[name] }
+      @original_attributes = current_attributes
+      self
+    end
+
+    def reload
+      return self if new_record?
+
+      row = self.class.read { |db| AccessGrantQueries::Find.call(db, id: id) }
+      raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}" unless row
+
+      init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+      self
+    end
+
+    def destroy
+      return false if @destroyed
+
+      self.class.write { |db| AccessGrantQueries::Delete.call(db, id: id) }
+      @destroyed = true
+      true
+    end
+    alias destroy! destroy
+
+    def ==(other)
+      other.instance_of?(self.class) && id.present? && other.id == id
+    end
+    alias eql? ==
+
+    def hash
+      id.nil? ? object_id.hash : [self.class, id].hash
+    end
+
+    private
+
+    def insert_record
+      self.created_at ||= Time.current.floor(6)
+      if token.blank?
+        @raw_token = Doorkeeper::OAuth::Helpers::UniqueToken.generate
+        self.class.secret_strategy.store_secret(self, :token, @raw_token)
+      end
+      binds = insert_binds
+      row = self.class.write do |db|
+        if id.present?
+          AccessGrantQueries::InsertWithId.call(db, **binds.merge(id: id))
+        else
+          AccessGrantQueries::Insert.call(db, **binds)
+        end
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+      @original_attributes = current_attributes
+      @new_record = false
+      @destroyed = false
+      true
+    end
+
+    def update_record
+      binds = update_binds.merge(id: id)
+      row = self.class.write { |db| AccessGrantQueries::UpdateAll.call(db, **binds) }
+      self.created_at = row&.created_at || created_at
+      @original_attributes = current_attributes
+      @new_record = false
+      true
+    end
+
+    def insert_binds
+      {
+        application_id: application_id,
+        code_challenge: code_challenge,
+        code_challenge_method: code_challenge_method,
+        created_at: created_at,
+        expires_in: expires_in,
+        redirect_uri: redirect_uri,
+        resource_owner_id: resource_owner_id,
+        revoked_at: revoked_at,
+        scopes: self[:scopes].to_s,
+        token: token,
+      }
+    end
+
+    def update_binds
+      {
+        application_id: application_id,
+        code_challenge: code_challenge,
+        code_challenge_method: code_challenge_method,
+        expires_in: expires_in,
+        redirect_uri: redirect_uri,
+        resource_owner_id: resource_owner_id,
+        revoked_at: revoked_at,
+        scopes: self[:scopes].to_s,
+        token: token,
+      }
+    end
+
+    def generate_token
+      self.created_at ||= Time.current.floor(6)
+      @raw_token = Doorkeeper::OAuth::Helpers::UniqueToken.generate
+      self.class.secret_strategy.store_secret(self, :token, @raw_token)
+    end
+
+    def validate_token_uniqueness
+      return if token.blank?
+
+      exists = self.class.read do |db|
+        if persisted? && id
+          AccessGrantQueries::ExistsToken.variant(:except_id).call(db, token: token, id: id)
+        else
+          AccessGrantQueries::ExistsToken.call(db, token: token)
+        end
+      end
+      errors.add(:token, :taken) if exists
+    end
+  end
+end

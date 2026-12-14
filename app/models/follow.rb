@@ -270,6 +270,8 @@ class Follow
     def primary_key = 'id'
 
     def connection_pool
+      return nil if Mastodon::QsqlRuntime.ar_free?
+
       ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
     end
 
@@ -396,9 +398,12 @@ class Follow
   end
   private :init_from_row
 
-  def [](attribute) = super(attribute.to_s)
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
   def []=(attribute, value)
-    super(attribute.to_s, value)
+    @attributes.write_from_user(attribute.to_s, value)
   end
   def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
   def attributes = current_attributes

@@ -212,6 +212,8 @@ module NativeApiAuth
   end
 
   def status_create_owner_connection?
+    return false if Mastodon::QsqlRuntime.ar_free?
+
     !DatabaseHelper.replica_enabled? && supported_configuration? && unscoped_owner_models?
   end
 
@@ -356,6 +358,8 @@ module NativeApiAuth
   end
 
   def supported_connection?(load_application:)
+    return false if Mastodon::QsqlRuntime.ar_free?
+
     pool = ApplicationRecord.connection_pool
     Doorkeeper::AccessToken.connection_pool.equal?(pool) &&
       (!load_application || Doorkeeper::Application.connection_pool.equal?(pool))
@@ -515,6 +519,7 @@ module NativeApiAuth
   end
 
   def account_show_connection?
+    return false if Mastodon::QsqlRuntime.ar_free?
     return false if DatabaseHelper.replica_enabled? || Account.current_role != :writing || Account.current_preventing_writes
 
     pool = Account.connection_pool

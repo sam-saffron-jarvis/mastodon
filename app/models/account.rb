@@ -386,13 +386,25 @@ class Account
         when :id
           if value.is_a?(Array)
             raise ArgumentError if value.any? { |v| v.respond_to?(:to_sql) }
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
+            ids = value.map { |v| ActiveModel::Type::Integer.new(limit: 8).cast(v) }.compact
+            if ids.empty?
+              parts << :id_null
+            else
+              parts << :ids
+              binds[:ids] = ids
+            end
           elsif value.respond_to?(:to_sql)
             raise NotImplementedError, 'subquery values require an explicit named query'
+          elsif value.nil?
+            parts << :id_null
           else
-            parts << :id
-            binds[:id] = value.to_i
+            cast = ActiveModel::Type::Integer.new(limit: 8).cast(value)
+            if cast.nil?
+              parts << :id_null
+            else
+              parts << :id
+              binds[:id] = cast
+            end
           end
         when :domain
           if value.nil?
@@ -535,6 +547,8 @@ class Account
     # Compatibility for the native read guards until the shared boot layer
     # replaces them; Account's own SQL never checks out a Rails connection.
     def connection_pool
+      return nil if Mastodon::QsqlRuntime.ar_free?
+
       ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
     end
 
@@ -576,33 +590,31 @@ class Account
     def find_by(attributes)
       case attributes
       when Hash
-        if attributes.key?(:id) || attributes.key?('id')
-          id = attributes[:id] || attributes['id']
-          return nil if id.nil?
+        attrs = attributes.transform_keys(&:to_sym)
+        if attrs.size == 1
+          key, value = attrs.first
+          case key
+          when :id
+            return nil if value.nil?
 
-          return find_by_id(id)
-        end
-        if attributes.key?(:uri) || attributes.key?('uri')
-          uri = attributes[:uri] || attributes['uri']
-          return nil if uri.nil?
+            return find_by_id(value)
+          when :uri
+            return nil if value.nil?
 
-          row = Account.read { |db| AccountQueries::FindByUri.call(db, uri:) }
-          return row && instantiate(row.account_attributes)
-        end
-        if (attributes.key?(:username) || attributes.key?('username'))
-          username = attributes[:username] || attributes['username']
-          domain = attributes.key?(:domain) ? attributes[:domain] : attributes['domain']
-          return find_remote(username, domain) if !domain.nil? || attributes.key?(:domain) || attributes.key?('domain')
-          return find_local(username)
-        end
-        if attributes.key?(:domain) || attributes.key?('domain')
-          domain = attributes[:domain] || attributes['domain']
-          return nil if domain.nil?
+            row = Account.read { |db| AccountQueries::FindByUri.call(db, uri: value) }
+            return row && instantiate(row.account_attributes)
+          when :username
+            return find_local(value)
+          when :domain
+            return nil if value.nil?
 
-          row = Account.read { |db| AccountQueries::FindByDomain.call(db, domain:) }
-          return row && instantiate(row.account_attributes)
+            row = Account.read { |db| AccountQueries::FindByDomain.call(db, domain: value) }
+            return row && instantiate(row.account_attributes)
+          end
+        elsif attrs.keys.sort == %i(domain username)
+          return find_remote(attrs[:username], attrs[:domain])
         end
-        where(attributes).first
+        where(attrs).first
       when String, Integer
         find_by_id(attributes)
       else
@@ -1001,11 +1013,11 @@ class Account
   end
 
   def [](attribute)
-    super(attribute.to_s)
+    @attributes.fetch_value(attribute.to_s)
   end
 
   def []=(attribute, value)
-    super(attribute.to_s, value)
+    @attributes.write_from_user(attribute.to_s, value)
   end
 
   def has_attribute?(name)

@@ -478,6 +478,39 @@ module Mastodon
         BulkImportRowQueries::DeleteWhere
         BulkImportRowQueries::DeleteForImport
       ).freeze,
+      doorkeeper_write: %w(
+        DoorkeeperQueries::ApplicationQueries::Insert
+        DoorkeeperQueries::ApplicationQueries::InsertWithId
+        DoorkeeperQueries::ApplicationQueries::UpdateAll
+        DoorkeeperQueries::ApplicationQueries::UpdateNameByIds
+        DoorkeeperQueries::ApplicationQueries::Delete
+        DoorkeeperQueries::ApplicationQueries::DeleteByIds
+        DoorkeeperQueries::AccessTokenQueries::Insert
+        DoorkeeperQueries::AccessTokenQueries::InsertWithId
+        DoorkeeperQueries::AccessTokenQueries::UpdateAll
+        DoorkeeperQueries::AccessTokenQueries::Delete
+        DoorkeeperQueries::AccessTokenQueries::DeleteByIds
+        DoorkeeperQueries::AccessTokenQueries::DeleteByApplicationId
+        DoorkeeperQueries::AccessTokenQueries::DeleteExpired
+        DoorkeeperQueries::AccessTokenQueries::DeleteRevoked
+        DoorkeeperQueries::AccessTokenQueries::TouchRevokedByIds
+        DoorkeeperQueries::AccessTokenQueries::RevokeForOwner
+        DoorkeeperQueries::AccessTokenQueries::RevokeForApplicationOwner
+        DoorkeeperQueries::AccessTokenQueries::RevokeForApplication
+        DoorkeeperQueries::AccessTokenQueries::ClearLastUsedIp
+        DoorkeeperQueries::AccessGrantQueries::Insert
+        DoorkeeperQueries::AccessGrantQueries::InsertWithId
+        DoorkeeperQueries::AccessGrantQueries::UpdateAll
+        DoorkeeperQueries::AccessGrantQueries::Delete
+        DoorkeeperQueries::AccessGrantQueries::DeleteByIds
+        DoorkeeperQueries::AccessGrantQueries::DeleteByApplicationId
+        DoorkeeperQueries::AccessGrantQueries::DeleteExpired
+        DoorkeeperQueries::AccessGrantQueries::DeleteRevoked
+        DoorkeeperQueries::AccessGrantQueries::TouchRevokedByIds
+        DoorkeeperQueries::AccessGrantQueries::RevokeForOwner
+        DoorkeeperQueries::AccessGrantQueries::RevokeForApplicationOwner
+        DoorkeeperQueries::AccessGrantQueries::RevokeForApplication
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 
@@ -533,9 +566,11 @@ module Mastodon
     end
 
     config.to_prepare do
-      Doorkeeper::Application.include ApplicationExtension
-      Doorkeeper::AccessGrant.include AccessGrantExtension
-      Doorkeeper::AccessToken.include AccessTokenExtension
+      if defined?(ActiveRecord::Base)
+        Doorkeeper::Application.include ApplicationExtension if Doorkeeper::Application < ActiveRecord::Base
+        Doorkeeper::AccessGrant.include AccessGrantExtension if Doorkeeper::AccessGrant < ActiveRecord::Base
+        Doorkeeper::AccessToken.include AccessTokenExtension if Doorkeeper::AccessToken < ActiveRecord::Base
+      end
       Devise::FailureApp.include AbstractController::Callbacks
       Devise::FailureApp.include Localized
     end

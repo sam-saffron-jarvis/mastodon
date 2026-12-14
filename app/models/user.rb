@@ -30,6 +30,24 @@ class User
 
   IGNORED_COLUMNS = %w(encrypted_otp_secret encrypted_otp_secret_iv encrypted_otp_secret_salt skip_sign_in_token).freeze
 
+  DEVISE_DEFAULTS = {
+    confirm_within: 2.days,
+    allow_unconfirmed_access_for: 2.days,
+    reconfirmable: true,
+    reset_password_within: 6.hours,
+    reset_password_keys: [:email],
+    confirmation_keys: [:email],
+    authentication_keys: [:email],
+    case_insensitive_keys: [:email],
+    strip_whitespace_keys: [:email],
+    send_email_changed_notification: true,
+    send_password_change_notification: true,
+    password_length: 8..72,
+    email_regexp: /\A[^@\s]+@[^@\s]+\z/,
+    sign_in_after_reset_password: true,
+    sign_in_after_change_password: true,
+  }.freeze
+
   class ArrayType < ActiveModel::Type::Value
     def cast(value)
       return nil if value.nil?
@@ -89,7 +107,7 @@ class User
   attribute :website, :string
   attribute :confirm_password, :string
 
-  attr_accessor :registration_form_time, :password, :password_confirmation
+  attr_accessor :registration_form_time, :password_confirmation
   attr_reader :invite_code, :sign_in_token_attempt, :current_account
   attr_writer :current_account
 
@@ -299,11 +317,23 @@ class User
         when :id
           if value.is_a?(Array)
             raise NotImplementedError, 'subquery id filter' if value.any? { |v| v.respond_to?(:to_sql) }
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
+            ids = value.map { |v| ActiveModel::Type::Integer.new(limit: 8).cast(v) }.compact
+            if ids.empty?
+              parts << :id_null
+            else
+              parts << :ids
+              binds[:ids] = ids
+            end
+          elsif value.nil?
+            parts << :id_null
           else
-            parts << :id
-            binds[:id] = value.to_i
+            cast = ActiveModel::Type::Integer.new(limit: 8).cast(value)
+            if cast.nil?
+              parts << :id_null
+            else
+              parts << :id
+              binds[:id] = cast
+            end
           end
         when :email
           parts << :email
@@ -333,6 +363,9 @@ class User
           parts << (value.nil? ? :unconfirmed : :confirmed)
         when :confirmation_sent_at
           parts << :confirmation_sent_null if value.nil?
+        when :unconfirmed_email
+          parts << :unconfirmed_email
+          binds[:unconfirmed_email] = value.to_s
         when :current_sign_in_at
           apply_time_range(key, value, 'current_sign_in')
         when :created_at
@@ -394,6 +427,62 @@ class User
   class << self
     def i18n_scope = :activerecord
     def table_name = 'users'
+
+    DEVISE_CONFIG_NAMES = %i(
+      confirm_within allow_unconfirmed_access_for reconfirmable reset_password_within
+      reset_password_keys confirmation_keys authentication_keys case_insensitive_keys
+      strip_whitespace_keys send_email_changed_notification send_password_change_notification
+      password_length email_regexp sign_in_after_reset_password sign_in_after_change_password
+    ).freeze
+
+    DEVISE_CONFIG_NAMES.each do |config_name|
+      define_method(config_name) do
+        if Devise.respond_to?(config_name)
+          value = Devise.public_send(config_name)
+          return value unless value.nil?
+        end
+        DEVISE_DEFAULTS[config_name]
+      end
+    end
+
+    def devise(*modules, **options)
+      @devise_modules ||= []
+      @devise_modules |= modules.map(&:to_sym)
+      @devise_options ||= {}
+      @devise_options.merge!(options)
+      self
+    end
+
+    def devise_modules
+      @devise_modules ||= %i(
+        two_factor_authenticatable two_factor_backupable registerable recoverable
+        validatable confirmable omniauthable
+      )
+    end
+
+    def devise_modules=(mods)
+      @devise_modules = mods
+    end
+
+    def devise_options
+      @devise_options ||= {}
+    end
+
+    class OrmAdapter
+      def get(key)
+        keys = Array(key)
+        records = keys.map { |id| User.find_by(id: id) }
+        keys.size == 1 ? records.first : records
+      end
+
+      def find_first(conditions)
+        User.find_by(conditions.transform_keys(&:to_sym))
+      end
+    end
+
+    def to_adapter
+      @to_adapter ||= OrmAdapter.new
+    end
     def primary_key = 'id'
     def column_names = COLUMN_NAMES
     def ignored_columns = IGNORED_COLUMNS
@@ -407,6 +496,8 @@ class User
     end
 
     def connection_pool
+      return nil if Mastodon::QsqlRuntime.ar_free?
+
       ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
     end
 
@@ -468,34 +559,34 @@ class User
       case attributes
       when Hash
         attrs = attributes.transform_keys(&:to_sym)
-        if attrs.key?(:id)
-          return nil if attrs[:id].nil?
+        if attrs.size == 1
+          key, value = attrs.first
+          case key
+          when :id
+            return nil if value.nil?
 
-          return find_one(attrs[:id])
-        end
-        if attrs.key?(:email)
-          return nil if attrs[:email].nil?
+            return find_one(value)
+          when :email
+            return nil if value.nil?
 
-          row = read { |db| UserQueries::FindByEmail.call(db, email: attrs[:email].to_s.strip) }
-          return row && instantiate(row.user_attributes)
-        end
-        if attrs.key?(:account_id)
-          return nil if attrs[:account_id].nil?
+            row = read { |db| UserQueries::FindByEmail.call(db, email: value.to_s.strip) }
+            return row && instantiate(row.user_attributes)
+          when :account_id
+            return nil if value.nil?
 
-          row = read { |db| UserQueries::FindByAccountId.call(db, account_id: attrs[:account_id].to_i) }
-          return row && instantiate(row.user_attributes)
-        end
-        if attrs.key?(:confirmation_token)
-          return nil if attrs[:confirmation_token].blank?
+            row = read { |db| UserQueries::FindByAccountId.call(db, account_id: value.to_i) }
+            return row && instantiate(row.user_attributes)
+          when :confirmation_token
+            return nil if value.blank?
 
-          row = read { |db| UserQueries::FindByConfirmationToken.call(db, confirmation_token: token_digest(:confirmation_token, attrs[:confirmation_token])) }
-          return row && instantiate(row.user_attributes)
-        end
-        if attrs.key?(:reset_password_token)
-          return nil if attrs[:reset_password_token].blank?
+            row = read { |db| UserQueries::FindByConfirmationToken.call(db, confirmation_token: value.to_s) }
+            return row && instantiate(row.user_attributes)
+          when :reset_password_token
+            return nil if value.blank?
 
-          row = read { |db| UserQueries::FindByResetPasswordToken.call(db, reset_password_token: token_digest(:reset_password_token, attrs[:reset_password_token])) }
-          return row && instantiate(row.user_attributes)
+            row = read { |db| UserQueries::FindByResetPasswordToken.call(db, reset_password_token: token_digest(:reset_password_token, value.to_s)) }
+            return row && instantiate(row.user_attributes)
+          end
         end
         where(attrs).first
       when String, Integer
@@ -617,46 +708,63 @@ class User
       find_first_by_auth_conditions(tainted_conditions)
     end
 
-    def find_first_by_auth_conditions(tainted_conditions, _opts = {})
-      conditions = (tainted_conditions || {}).transform_keys(&:to_sym)
-      if conditions[:email].present?
-        return find_by(email: conditions[:email].to_s.strip)
-      end
-      if conditions[:confirmation_token].present?
-        return find_by(confirmation_token: conditions[:confirmation_token])
-      end
-      if conditions[:reset_password_token].present?
-        return find_by(reset_password_token: conditions[:reset_password_token])
-      end
-      return find_by(id: conditions[:id]) if conditions[:id].present?
+    def find_for_database_authentication(conditions)
+      find_for_authentication(conditions)
+    end
 
+    def find_first_by_auth_conditions(tainted_conditions, opts = {})
+      raw = tainted_conditions.respond_to?(:to_h) ? tainted_conditions.to_h : (tainted_conditions || {})
+      conditions = raw.transform_keys(&:to_sym)
+      conditions = conditions.merge(opts.transform_keys(&:to_sym))
+      conditions.transform_values! { |v| v.is_a?(String) ? v.strip : v }
+      if conditions[:email].present?
+        conditions[:email] = conditions[:email].downcase
+      end
+      return find_by(email: conditions[:email]) if conditions[:email].present? && conditions.keys == [:email]
+      return find_by(id: conditions[:id]) if conditions[:id].present? && conditions.keys == [:id]
+      return find_by(confirmation_token: conditions[:confirmation_token]) if conditions[:confirmation_token].present? && conditions.keys == [:confirmation_token]
+      return find_by(reset_password_token: conditions[:reset_password_token]) if conditions[:reset_password_token].present? && conditions.keys == [:reset_password_token]
+
+      where(conditions).first
+    rescue NotImplementedError
+      raise
+    rescue StandardError
       nil
     end
 
-    def serialize_from_session(key, salt)
-      record = find_by(id: key)
-      record if record && record.authenticatable_salt == salt
+    def serialize_into_session(record)
+      [record.to_key, record.authenticatable_salt]
     end
 
-    def serialize_from_cookie(id, salt)
-      record = find_by(id: id)
-      record if record && record.authenticatable_salt == salt
+    def serialize_from_session(key, salt)
+      keys = Array(key)
+      return nil unless keys.size == 1
+
+      record = find_by(id: keys.first)
+      record if record && record.authenticatable_salt.present? && Devise.secure_compare(record.authenticatable_salt.to_s, salt.to_s)
+    end
+
+    def serialize_into_cookie(record)
+      [record.to_key, record.authenticatable_salt]
+    end
+
+    def serialize_from_cookie(key, salt)
+      serialize_from_session(key, salt)
     end
 
     def serialize_from_id(id)
       id
     end
 
-    def serialize_into_session(record)
-      [record.id, record.authenticatable_salt]
-    end
-
-    def serialize_into_cookie(record)
-      [record.id, record.authenticatable_salt]
-    end
-
     def deserialize_from_id(id)
       find_by(id: id)
+    end
+
+    def with_reset_password_token(token)
+      return nil if token.blank?
+
+      reset_password_token = token_digest(:reset_password_token, token.to_s)
+      find_by(reset_password_token: reset_password_token)
     end
 
     def token_digest(column, raw)
@@ -668,52 +776,93 @@ class User
     end
 
     def send_reset_password_instructions(attributes = {})
-      user = find_or_initialize_with_errors([:email], attributes)
+      user = find_or_initialize_with_errors(reset_password_keys, attributes, :not_found)
       user.send_reset_password_instructions if user.persisted?
       user
     end
 
     def reset_password_by_token(attributes = {})
-      raw = attributes[:reset_password_token] || attributes['reset_password_token']
-      user = find_by(reset_password_token: raw) || new
-      if user.reset_password_period_valid?
-        user.reset_password(attributes[:password] || attributes['password'], attributes[:password_confirmation] || attributes['password_confirmation'])
-      else
-        user.errors.add(:reset_password_token, :invalid)
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h.transform_keys(&:to_sym) : attributes.transform_keys(&:to_sym)
+      original_token = attrs[:reset_password_token]
+      reset_password_token = token_digest(:reset_password_token, original_token.to_s)
+      user = find_or_initialize_with_error_by(:reset_password_token, reset_password_token)
+      if user.persisted?
+        if user.reset_password_period_valid?
+          user.reset_password(attrs[:password], attrs[:password_confirmation])
+        else
+          user.errors.add(:reset_password_token, :expired)
+        end
       end
+      user.reset_password_token = original_token if user.reset_password_token.present?
       user
     end
 
     def send_confirmation_instructions(attributes = {})
-      user = find_or_initialize_with_errors([:email], attributes)
-      user.send_confirmation_instructions if user.persisted? && !user.confirmed?
-      user
+      confirmable = find_by_unconfirmed_email_with_errors(attributes) if reconfirmable
+      unless confirmable.try(:persisted?)
+        confirmable = find_or_initialize_with_errors(confirmation_keys, attributes, :not_found)
+      end
+      confirmable.resend_confirmation_instructions if confirmable.persisted?
+      confirmable
     end
 
     def confirm_by_token(confirmation_token)
-      user = find_by(confirmation_token: confirmation_token) || new
-      if user.confirmed?
-        user.errors.add(:email, :already_confirmed)
-      elsif user.persisted? && !user.confirmation_period_valid?
-        user.errors.add(:confirmation_token, :expired)
-      elsif user.persisted?
-        user.confirm
-      else
-        user.errors.add(:confirmation_token, :invalid)
+      if confirmation_token.blank?
+        confirmable = new
+        confirmable.errors.add(:confirmation_token, :blank)
+        return confirmable
       end
-      user
+
+      confirmable = find_first_by_auth_conditions(confirmation_token: confirmation_token)
+      unless confirmable
+        confirmation_digest = token_digest(:confirmation_token, confirmation_token)
+        confirmable = confirmation_digest && find_by(confirmation_token: confirmation_digest)
+      end
+
+      if confirmable
+        confirmable.confirm if confirmable.persisted?
+      else
+        confirmable = new
+        confirmable.errors.add(:confirmation_token, :invalid)
+      end
+      confirmable
+    end
+
+    def find_by_unconfirmed_email_with_errors(attributes = {})
+      raw = attributes.respond_to?(:to_h) ? attributes.to_h : (attributes || {})
+      attrs = raw.transform_keys(&:to_sym)
+      email = attrs[:email]
+      existing = email.present? ? where(unconfirmed_email: email.to_s.strip.downcase).first : nil
+      return existing if existing
+
+      new(attrs.slice(*confirmation_keys)).tap do |record|
+        confirmation_keys.each { |key| record.errors.add(key, attrs[key].blank? ? :blank : :not_found) }
+      end
+    end
+
+    def find_or_initialize_with_error_by(attribute, value, error = :invalid)
+      find_or_initialize_with_errors([attribute], { attribute => value }, error)
     end
 
     def find_or_initialize_with_errors(required_attributes, attributes, error = :invalid)
-      attrs = attributes.transform_keys(&:to_sym)
-      record = find_first_by_auth_conditions(attrs.slice(*required_attributes))
-      if record.nil?
-        record = new(attrs.slice(*required_attributes))
-        required_attributes.each do |key|
-          record.errors.add(key, error) if record.public_send(key).blank?
+      raw = attributes.respond_to?(:to_h) ? attributes.to_h : (attributes || {})
+      attrs = raw.transform_keys(&:to_sym)
+      required = required_attributes.map(&:to_sym)
+      found_attrs = attrs.slice(*required)
+      found_attrs = found_attrs.delete_if { |_k, v| v.blank? }
+      if found_attrs.size == required.size
+        record = find_first_by_auth_conditions(found_attrs)
+        return record if record
+      end
+      new(attrs.slice(*required)).tap do |record|
+        required.each do |key|
+          record.errors.add(key, found_attrs[key].blank? ? :blank : error)
         end
       end
-      record
+    end
+
+    def new_with_session(params, _session)
+      new(params)
     end
 
     private
@@ -767,11 +916,11 @@ class User
   private :init_from_row
 
   def [](attribute)
-    super(attribute.to_s)
+    @attributes.fetch_value(attribute.to_s)
   end
 
   def []=(attribute, value)
-    super(attribute.to_s, value)
+    @attributes.write_from_user(attribute.to_s, value)
   end
 
   def raw_attribute(name)
@@ -846,6 +995,14 @@ class User
     define_method(:"#{column}_changed?") { changes.key?(column) }
     define_method(:"#{column}_before_last_save") { saved_changes.dig(column, 0) }
     define_method(:"#{column}_was") { (@original_attributes || {})[column] }
+  end
+
+  def to_key
+    persisted? ? [id] : nil
+  end
+
+  def to_param
+    id&.to_s
   end
 
   def new_record? = @new_record
@@ -1056,8 +1213,8 @@ class User
     end
     self.chosen_languages = chosen_languages.compact_blank.presence if chosen_languages.present?
     sanitize_role
-    if password.present? && password_required?
-      self.encrypted_password = Devise::Encryptor.digest(self.class, password)
+    if password.present? && password_required? && !@password_digest_set
+      self.encrypted_password = password_digest(password)
       @password_digest_set = true
     end
     prepare_settings_dump
@@ -1104,6 +1261,7 @@ class User
   end
 
   def update_record
+    prepare_update_security_fields
     diff = changes
     if diff.empty?
       run_after_commit(:update)
@@ -1121,10 +1279,29 @@ class User
     true
   end
 
+  def prepare_update_security_fields
+    if changes.key?('encrypted_password') || changes.key?('email')
+      self.reset_password_token = nil unless reset_password_token.nil?
+      self.reset_password_sent_at = nil unless reset_password_sent_at.nil?
+    end
+
+    @reconfirmation_required = false
+    if self.class.reconfirmable && will_save_change_to_email? && !@bypass_confirmation_postpone && email.present? && persisted?
+      @reconfirmation_required = true
+      old_email = email_was
+      self.unconfirmed_email = email
+      self[:email] = old_email
+      self.confirmation_token = nil
+      generate_confirmation_token
+    end
+    @bypass_confirmation_postpone = false
+  end
+
   def run_before_create
     set_approved
     set_age_verified_at
     materialize_nested_attributes
+    generate_confirmation_token if !confirmed? && !@skip_confirmation_notification
   end
 
   def materialize_nested_attributes
@@ -1156,9 +1333,7 @@ class User
       reload_home_feed
     end
     send_pending_devise_notifications
-    unless @skip_confirmation_notification || confirmed?
-      send_confirmation_instructions
-    end
+    send_on_create_confirmation_instructions if confirmation_required? && !@skip_confirmation_notification && email.present?
   end
 
   def materialize_invite_request
@@ -1170,13 +1345,17 @@ class User
   end
 
   def run_after_update
-    if saved_change_to_encrypted_password?
-      send_password_change_notification if Devise.respond_to?(:send_password_change_notification) && Devise.send_password_change_notification
+    if saved_change_to_encrypted_password? && !@skip_password_change_notification && self.class.send_password_change_notification
+      send_devise_notification(:password_change)
     end
-    if saved_change_to_email? && confirmed?
-      if Devise.respond_to?(:send_email_changed_notification) && Devise.send_email_changed_notification
-        send_devise_notification(:email_changed)
+    if @reconfirmation_required && (email.present? || unconfirmed_email.present?)
+      send_reconfirmation_instructions
+      if self.class.send_email_changed_notification
+        old_email = email
+        send_devise_notification(:email_changed, to: old_email)
       end
+    elsif saved_change_to_email? && !@skip_email_changed_notification && self.class.send_email_changed_notification
+      send_devise_notification(:email_changed, to: email_before_last_save)
     end
     reload_home_feed if saved_change_to_settings
   end
@@ -1216,6 +1395,12 @@ class User
     live = account_id ? Account.find_by(id: account_id) : nil
     association(:account).target = live if account_id
     live
+  end
+
+  def build_account(attributes = {})
+    account_record = Account.new(attributes)
+    self.account = account_record
+    account_record
   end
 
   def account=(value)
@@ -1379,7 +1564,6 @@ class User
 
   def pending? = !approved?
   def active_for_authentication? = account.present? && !account.memorial?
-  def inactive_message = :inactive
 
   def nonfunctional_reason
     if !confirmed?
@@ -1414,6 +1598,10 @@ class User
   end
 
   def otp_enabled? = otp_required_for_login?
+
+  def otp_provisioning_uri(account_name, issuer: 'Mastodon')
+    ROTP::TOTP.new(otp_secret, issuer: issuer).provisioning_uri(account_name)
+  end
   def webauthn_enabled? = webauthn_credentials.any?
   def two_factor_enabled? = otp_required_for_login? || webauthn_credentials.any?
 
@@ -1434,16 +1622,11 @@ class User
   end
 
   def applications_last_used
-    Doorkeeper::AccessToken
-      .where(resource_owner_id: id)
-      .where.not(last_used_at: nil)
-      .group(:application_id)
-      .maximum(:last_used_at)
-      .to_h
+    Doorkeeper::AccessToken.last_used_by_application(id)
   end
 
   def token_for_app(app)
-    return nil if app.nil? || app.owner != self
+    return nil if app.nil? || app.owner_type != 'User' || app.owner_id != id
 
     Doorkeeper::AccessToken.find_or_create_by(application_id: app.id, resource_owner_id: id) do |t|
       t.scopes = app.scopes
@@ -1473,11 +1656,79 @@ class User
     @invite_code = code
   end
 
+  def password=(new_password)
+    @password = new_password
+    if new_password.present?
+      self.encrypted_password = password_digest(new_password)
+      @password_digest_set = true
+    end
+  end
+
+  def password_digest(raw)
+    Devise::Encryptor.digest(self.class, raw)
+  end
+
   def password_required?
     return false if external?
 
-    new_record? || !password.nil? || !password_confirmation.nil? || encrypted_password.blank?
+    new_record? || !password.nil? || !password_confirmation.nil?
   end
+
+  def clean_up_passwords
+    @password = nil
+    self.password_confirmation = nil
+  end
+
+  def update_with_password(params)
+    attrs = params.respond_to?(:to_h) ? params.to_h.transform_keys(&:to_sym) : params.dup
+    current_password = attrs.delete(:current_password)
+    if attrs[:password].blank?
+      attrs.delete(:password)
+      attrs.delete(:password_confirmation) if attrs[:password_confirmation].blank?
+    end
+    result = if valid_password?(current_password)
+               update(attrs)
+             else
+               assign_attributes(attrs)
+               valid?
+               errors.add(:current_password, current_password.blank? ? :blank : :invalid)
+               false
+             end
+    clean_up_passwords
+    result
+  end
+
+  def update_without_password(params)
+    attrs = params.respond_to?(:to_h) ? params.to_h.transform_keys(&:to_sym) : params.dup
+    attrs.delete(:password)
+    attrs.delete(:password_confirmation)
+    result = update(attrs)
+    clean_up_passwords
+    result
+  end
+
+  def destroy_with_password(current_password)
+    if valid_password?(current_password)
+      destroy
+    else
+      valid?
+      errors.add(:current_password, current_password.blank? ? :blank : :invalid)
+      false
+    end
+  end
+
+  def skip_email_changed_notification!
+    @skip_email_changed_notification = true
+  end
+
+  def skip_password_change_notification!
+    @skip_password_change_notification = true
+  end
+
+  def after_database_authentication; end
+  def valid_for_authentication? = block_given? ? yield : true
+  def unauthenticated_message = :invalid
+  def devise_modules = self.class.devise_modules
 
   def valid_password?(password)
     return false if encrypted_password.blank? || password.nil?
@@ -1503,17 +1754,20 @@ class User
   end
 
   def reset_password_period_valid?
-    reset_password_sent_at.present? && reset_password_sent_at >= (Devise.reset_password_within || 6.hours).ago
+    reset_password_sent_at.present? && reset_password_sent_at >= (self.class.reset_password_within || 6.hours).ago
   end
 
   def reset_password(new_password, new_password_confirmation)
-    return false if encrypted_password.blank?
+    return false if encrypted_password.blank? && !external?
 
-    self.password = new_password
-    self.password_confirmation = new_password_confirmation
-    self.reset_password_token = nil
-    self.reset_password_sent_at = nil
-    save
+    if new_password.present?
+      self.password = new_password
+      self.password_confirmation = new_password_confirmation
+      save
+    else
+      errors.add(:password, :blank)
+      false
+    end
   end
 
   def reset_password!(new_password, new_password_confirmation = new_password)
@@ -1526,7 +1780,7 @@ class User
     Doorkeeper::AccessGrant.by_resource_owner(self).touch_all(:revoked_at)
     Doorkeeper::AccessToken.by_resource_owner(self).in_batches do |batch|
       batch.touch_all(:revoked_at)
-      Web::PushSubscription.where(access_token_id: batch).delete_all
+      Web::PushSubscription.where(access_token_id: batch.ids).delete_all
       payload = { event: :kill }.to_json
       redis.pipelined do |pipeline|
         batch.ids.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }
@@ -1544,56 +1798,113 @@ class User
 
   # Confirmable ------------------------------------------------------------
 
+  def confirmation_required? = !confirmed?
+
   def generate_confirmation_token
     return if mails_disabled?
 
-    raw, enc = Devise.token_generator.generate(self.class, :confirmation_token)
-    @raw_confirmation_token = raw
-    self.confirmation_token = enc
-    self.confirmation_sent_at = Time.now.utc
-    raw
+    if confirmation_token && !confirmation_period_expired?
+      @raw_confirmation_token = confirmation_token
+    else
+      self.confirmation_token = @raw_confirmation_token = Devise.friendly_token
+      self.confirmation_sent_at = Time.now.utc
+    end
+    @raw_confirmation_token
+  end
+
+  def generate_confirmation_token!
+    generate_confirmation_token && save(validate: false)
   end
 
   def send_confirmation_instructions
     return if mails_disabled?
 
-    raw = generate_confirmation_token
-    save(validate: false)
-    send_devise_notification(:confirmation_instructions, raw, {}) unless @skip_confirmation_notification
-    raw
+    generate_confirmation_token! unless @raw_confirmation_token
+    opts = pending_reconfirmation? ? { to: unconfirmed_email } : {}
+    send_devise_notification(:confirmation_instructions, @raw_confirmation_token, opts)
+    @raw_confirmation_token
+  end
+
+  def send_on_create_confirmation_instructions
+    send_confirmation_instructions
+  end
+
+  def send_reconfirmation_instructions
+    @reconfirmation_required = false
+    send_confirmation_instructions unless @skip_confirmation_notification
   end
 
   def resend_confirmation_instructions
-    return if confirmed?
+    if confirmed? && !pending_reconfirmation?
+      errors.add(:email, :already_confirmed)
+      return false
+    end
 
-    self.confirmation_sent_at = nil
     send_confirmation_instructions
   end
 
   def confirmation_period_valid?
-    confirmation_sent_at.present? && confirmation_sent_at >= (Devise.confirm_within || 2.days).ago
+    period = self.class.allow_unconfirmed_access_for
+    return true if period.nil?
+    return false if period.zero?
+
+    confirmation_sent_at.present? && confirmation_sent_at.utc >= period.ago
   end
 
-  def pending_reconfirmation? = unconfirmed_email.present?
-  def skip_confirmation! = self.confirmed_at ||= Time.now.utc
-  def skip_confirmation_notification! = @skip_confirmation_notification = true
-  def skip_reconfirmation! = @skip_reconfirmation = true
+  def confirmation_period_expired?
+    within = self.class.confirm_within
+    within && confirmation_sent_at && Time.now.utc > confirmation_sent_at.utc + within
+  end
+
+  def pending_reconfirmation?
+    self.class.reconfirmable && unconfirmed_email.present?
+  end
+
+  def skip_confirmation!
+    self.confirmed_at = Time.now.utc
+  end
+
+  def skip_confirmation_notification!
+    @skip_confirmation_notification = true
+  end
+
+  def skip_reconfirmation!
+    @bypass_confirmation_postpone = true
+    @skip_reconfirmation = true
+  end
 
   def confirm(args = {})
+    if confirmed? && !pending_reconfirmation?
+      errors.add(:email, :already_confirmed)
+      return false
+    end
+    if confirmation_period_expired?
+      errors.add(:email, :confirmation_period_expired, period: Devise::TimeInflector.time_ago_in_words(self.class.confirm_within.ago))
+      return false
+    end
+
     wrap_email_confirmation do
       self.confirmed_at = Time.now.utc
       self.confirmation_token = nil
       self.confirmation_sent_at = nil
-      if pending_reconfirmation?
-        self.email = unconfirmed_email
-        self.unconfirmed_email = nil
-      end
-      save(validate: false)
+      saved = if pending_reconfirmation?
+                skip_reconfirmation!
+                self.email = unconfirmed_email
+                self.unconfirmed_email = nil
+                save(validate: true)
+              else
+                save(validate: args[:ensure_valid] == true)
+              end
+      saved
     end
   end
 
   def confirm!
     confirm
+  end
+
+  def inactive_message
+    !confirmed? ? :unconfirmed : :inactive
   end
 
   # Recoverable/registerable helpers --------------------------------------
@@ -1670,8 +1981,9 @@ class User
   def wrap_email_confirmation
     new_user = !confirmed?
     self.approved = true if grant_approval_on_confirmation?
-    yield
+    result = yield
     after_confirmation_tasks if new_user
+    result
   end
 
   def after_confirmation_tasks
