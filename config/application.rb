@@ -141,6 +141,11 @@ module Mastodon
         AppealQueries::Delete
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
+      site_upload_write: %w(
+        SiteUploadQueries::Insert
+        SiteUploadQueries::Update
+        SiteUploadQueries::Delete
+      ).freeze,
       action_log_write: %w(
         Admin::ActionLogQueries::Insert
         Admin::ActionLogQueries::Delete
