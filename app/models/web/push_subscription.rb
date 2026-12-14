@@ -291,6 +291,7 @@ class Web::PushSubscription
   end
 
   def save(validate: true)
+    persist_built_associations
     return false if validate && !valid?
 
     @new_record ? insert_record : update_record
@@ -336,6 +337,17 @@ class Web::PushSubscription
   end
 
   private
+
+  def persist_built_associations
+    if defined?(@user) && @user
+      @user.save! if @user.respond_to?(:new_record?) && @user.new_record?
+      self.user_id ||= @user.id
+    end
+    return unless defined?(@access_token) && @access_token
+
+    @access_token.save! if @access_token.respond_to?(:new_record?) && @access_token.new_record?
+    self.access_token_id ||= @access_token.id
+  end
 
   def alert_enabled_for_notification_type?(notification)
     truthy?(data&.dig('alerts', notification.type.to_s))

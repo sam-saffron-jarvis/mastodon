@@ -181,6 +181,14 @@ class Notification
       Collection.new
     end
 
+    def first(*args)
+      args.empty? ? all.first : all.first(*args)
+    end
+
+    def last(*args)
+      args.empty? ? all.last : all.last(*args)
+    end
+
     def where(attributes = nil, **keywords)
       Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
     end

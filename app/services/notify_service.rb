@@ -27,9 +27,12 @@ class NotifyService < BaseService
       @recipient = notification.account
       ensure_local_user!(@recipient)
       @sender = notification.from_account
+      ensure_local_user!(@sender)
       @notification = notification
       @policy = NotificationPolicy.find_or_initialize_by(account: @recipient)
-      @from_staff = @sender.local? && @sender.user.present? && @sender.user_role&.bypass_block?(@recipient.user_role)
+      sender_role = @sender&.user&.role
+      recipient_role = @recipient&.user&.role
+      @from_staff = @sender&.local? && @sender.user.present? && sender_role&.bypass_block?(recipient_role)
       @options = options
     end
 

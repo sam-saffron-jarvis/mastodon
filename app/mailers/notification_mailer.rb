@@ -58,7 +58,12 @@ class NotificationMailer < ApplicationMailer
       @me.user = @user if @user
     end
     @type = action_name
-    @unsubscribe_url = unsubscribe_url(token: @user.to_sgid(for: 'unsubscribe').to_s, type: @type)
+    token = if @user.respond_to?(:to_sgid)
+              @user.to_sgid(for: 'unsubscribe').to_s
+            else
+              SignedGlobalID.create(@user, for: 'unsubscribe').to_s
+            end
+    @unsubscribe_url = unsubscribe_url(token: token, type: @type)
   end
 
   def set_status
