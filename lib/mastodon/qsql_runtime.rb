@@ -22,6 +22,52 @@ module Mastodon
       ENV['QSQL_AR_FREE'] == '1'
     end
 
+    # Whether an object can own a qsql Rails-mode adapter lease. Plain
+    # ActiveModel classes (and Setting's setting-key method_missing) are not
+    # Active Record models, so callers passing them as connection_owner would
+    # otherwise call lease_connection/with_connection on the wrong object.
+    def active_record_connection_owner?(owner)
+      return false unless defined?(ActiveRecord::Base)
+
+      (owner.is_a?(Class) && owner <= ActiveRecord::Base) || owner.is_a?(ActiveRecord::Base)
+    end
+
+    # In Rails mode qsql leases through an Active Record connection owner. Plain
+    # models and older callers may still pass themselves; map those to the
+    # default AR owner instead of falling through a model's dynamic methods.
+    # AR-free mode uses StandaloneSource, whose with/transaction ignore owner.
+    def install_ar_owner_compat!
+      return unless defined?(Qsql::Rails)
+      return if @ar_owner_compat_installed
+
+      if defined?(Qsql::Rails::Source)
+        source_compat = Module.new do
+          def with(connection_owner: ActiveRecord::Base)
+            owner = Mastodon::QsqlRuntime.active_record_connection_owner?(connection_owner) ? connection_owner : ActiveRecord::Base
+            super(connection_owner: owner)
+          end
+
+          def transaction(connection_owner: ActiveRecord::Base, **options)
+            owner = Mastodon::QsqlRuntime.active_record_connection_owner?(connection_owner) ? connection_owner : ActiveRecord::Base
+            super(connection_owner: owner, **options)
+          end
+        end
+        Qsql::Rails::Source.prepend(source_compat)
+      end
+
+      if defined?(Qsql::Rails::DirectSource)
+        direct_compat = Module.new do
+          def with(connection_owner: nil, allowed_writes: nil)
+            owner = Mastodon::QsqlRuntime.active_record_connection_owner?(connection_owner) ? connection_owner : nil
+            super(connection_owner: owner, allowed_writes: allowed_writes)
+          end
+        end
+        Qsql::Rails::DirectSource.prepend(direct_compat)
+      end
+
+      @ar_owner_compat_installed = true
+    end
+
     # Scope the standalone source to the reader pool, matching
     # DatabaseHelper.with_read_replica when a replica is configured.
     def with_role(role)

@@ -21,4 +21,6 @@ if Mastodon::QsqlRuntime.ar_free?
   # standalone source; callers that pass allowed_writes: still get the
   # validated per-call grant scope.
   Qsql.direct_source = Qsql.source
+else
+  Mastodon::QsqlRuntime.install_ar_owner_compat!
 end
