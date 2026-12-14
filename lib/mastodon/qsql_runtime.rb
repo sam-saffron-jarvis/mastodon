@@ -36,6 +36,10 @@ module Mastodon
       Thread.current[ROLE_KEY] || :writing
     end
 
+    def replica_enabled?
+      ENV['REPLICA_DB_NAME'] || ENV['REPLICA_DB_HOST'] || ENV.fetch('REPLICA_DATABASE_URL', nil)
+    end
+
     def database_configuration
       path = Rails.root.join('config/database.yml')
       rendered = ERB.new(File.read(path)).result
@@ -199,7 +203,7 @@ module Mastodon
         @reader_policy = Policy.new(self, Set.new.freeze)
         size = resolve_pool_size(pool_size)
         @primary_pool = build_pool(@primary_config, size, @primary_policy)
-        @reader_pool = if DatabaseHelper.replica_enabled? && @replica_config
+        @reader_pool = if QsqlRuntime.replica_enabled? && @replica_config
                          build_pool(@replica_config, size, @reader_policy)
                        end
       end
@@ -342,7 +346,7 @@ module Mastodon
         if QsqlRuntime.current_role == :reading
           if @reader_pool
             [@reader_pool, @reader_policy]
-          elsif DatabaseHelper.replica_enabled?
+          elsif QsqlRuntime.replica_enabled?
             raise Qsql::Error, 'read replica role requested but no replica pool is configured'
           else
             [@primary_pool, @primary_policy]
