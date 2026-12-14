@@ -156,6 +156,18 @@ module Mastodon
         SiteUploadQueries::Update
         SiteUploadQueries::Delete
       ).freeze,
+      account_migration_write: %w(
+        AccountMigrationQueries::Insert
+        AccountMigrationQueries::Update
+        AccountMigrationQueries::Delete
+        AccountMigrationQueries::DeleteByAccountId
+      ).freeze,
+      account_summary_write: %w(
+        AccountSummaryQueries::Upsert
+        AccountSummaryQueries::Delete
+        AccountSummaryQueries::RefreshDelete
+        AccountSummaryQueries::RefreshUpsert
+      ).freeze,
       account_domain_block_write: %w(
         AccountDomainBlockQueries::Insert
         AccountDomainBlockQueries::Update
