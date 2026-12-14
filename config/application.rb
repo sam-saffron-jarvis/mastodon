@@ -156,6 +156,12 @@ module Mastodon
         SiteUploadQueries::Update
         SiteUploadQueries::Delete
       ).freeze,
+      account_deletion_request_write: %w(
+        AccountDeletionRequestQueries::Insert
+        AccountDeletionRequestQueries::Delete
+        AccountDeletionRequestQueries::DeleteByAccountId
+        AccountDeletionRequestQueries::DeleteAll
+      ).freeze,
       report_write: %w(
         ReportQueries::Insert
         ReportQueries::Update
