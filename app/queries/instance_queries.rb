@@ -14,6 +14,40 @@ module InstanceQueries
 
   Count = value 'SELECT COUNT(*) FROM instances'
 
+  LocalStatusCount = value <<~SQL
+    SELECT COALESCE(SUM(s.statuses_count), 0)::bigint
+    FROM accounts a
+    INNER JOIN account_stats s ON s.account_id = a.id
+    WHERE a.domain IS NULL
+  SQL
+
+  LocalUserCount = value <<~SQL
+    SELECT COUNT(*)
+    FROM users u
+    INNER JOIN accounts a ON a.id = u.account_id
+    WHERE u.confirmed_at IS NOT NULL
+      AND a.suspended_at IS NULL
+      AND a.requested_deletion_at IS NULL
+  SQL
+
+  LocalAccountsWithoutDeletionRequest = many <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes
+    FROM accounts a
+    WHERE a.domain IS NULL
+      AND a.requested_deletion_at IS NULL
+    ORDER BY a.id ASC
+    LIMIT :limit
+  SQL
+
+  LocalAccountsWithDeletionRequest = many <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes
+    FROM accounts a
+    WHERE a.domain IS NULL
+      AND EXISTS (SELECT 1 FROM account_deletion_requests d WHERE d.account_id = a.id)
+    ORDER BY a.id ASC
+    LIMIT :limit
+  SQL
+
   Domains = column 'SELECT domain FROM instances ORDER BY domain ASC'
 
   Populated = one <<~SQL

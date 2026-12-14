@@ -68,7 +68,7 @@ class InstancePresenter < ActiveModelSerializers::Model
   end
 
   def user_count
-    Rails.cache.fetch('user_count') { User.confirmed.joins(:account).merge(Account.without_suspended).count }
+    Rails.cache.fetch('user_count') { Instance.read { |db| InstanceQueries::LocalUserCount.call(db) } }.to_i
   end
 
   def active_user_count(num_weeks = 4)
@@ -76,7 +76,7 @@ class InstancePresenter < ActiveModelSerializers::Model
   end
 
   def status_count
-    Rails.cache.fetch('local_status_count') { Account.local.joins(:account_stat).sum('account_stats.statuses_count') }.to_i
+    Rails.cache.fetch('local_status_count') { Instance.read { |db| InstanceQueries::LocalStatusCount.call(db) } }.to_i
   end
 
   def domain_count
