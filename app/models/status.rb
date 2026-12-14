@@ -581,7 +581,8 @@ class Status
   end
 
   def reported?
-    @reported ||= account.targeted_reports.unresolved.exists?(['? = ANY(status_ids)', id]) || account.strikes.exists?(['? = ANY(status_ids)', id.to_s])
+    @reported ||= account.targeted_reports.unresolved.exists?(['? = ANY(status_ids)', id]) ||
+                  self.class.read { |db| StatusGraphQueries::StatusHasWarning.call(db, account_id: account_id, status_id: id.to_s) }
   end
 
   def emojis(source: Qsql.source)

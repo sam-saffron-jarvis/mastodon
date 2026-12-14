@@ -37,6 +37,12 @@ module StatusGraphQueries
     ORDER BY s.id DESC LIMIT :limit
   SQL
 
+  StatusHasWarning = value <<~SQL
+    SELECT EXISTS (
+      SELECT 1 FROM account_warnings
+      WHERE target_account_id = :account_id AND :status_id = ANY(status_ids)
+    )
+  SQL
   AccountStatusesInIdRange = many <<~SQL
     SELECT * FROM statuses
     WHERE account_id = :account_id AND id BETWEEN :since_id AND :max_id AND deleted_at IS NULL
