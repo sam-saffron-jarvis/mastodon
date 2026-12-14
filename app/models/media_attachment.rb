@@ -397,7 +397,7 @@ class MediaAttachment
       prepare_uploaded_file!
       set_meta
     end
-    @file_assigned = !io.nil?
+    @file_assigned = true
   end
 
   def thumbnail
@@ -416,14 +416,18 @@ class MediaAttachment
       thumbnail.assign(io)
       set_meta
     end
-    @thumbnail_assigned = !io.nil?
+    @thumbnail_assigned = true
   end
 
   def download_file!(url = nil)
     url ||= remote_url
     return if url.blank?
 
-    parsed_url = Addressable::URI.parse(url).normalize
+    begin
+      parsed_url = Addressable::URI.parse(url).normalize
+    rescue Addressable::URI::InvalidURIError
+      return
+    end
     return unless %w(http https).include?(parsed_url.scheme) && parsed_url.host.present?
 
     begin
@@ -447,7 +451,11 @@ class MediaAttachment
     url ||= thumbnail_remote_url
     return if url.blank?
 
-    parsed_url = Addressable::URI.parse(url).normalize
+    begin
+      parsed_url = Addressable::URI.parse(url).normalize
+    rescue Addressable::URI::InvalidURIError
+      return
+    end
     return unless %w(http https).include?(parsed_url.scheme) && parsed_url.host.present?
 
     begin
@@ -639,12 +647,12 @@ class MediaAttachment
 
   def clean_attachment_files
     begin
-      @file_attachment&.destroy if file_file_name.present? || @file_attachment&.queued_for_write&.any?
+      file.destroy if file_file_name.present? || file.queued_for_write.any?
     rescue StandardError => e
       Rails.logger.warn("media file cleanup failed: #{e.class}: #{e.message}")
     end
     begin
-      @thumbnail_attachment&.destroy if thumbnail_file_name.present? || @thumbnail_attachment&.queued_for_write&.any?
+      thumbnail.destroy if thumbnail_file_name.present? || thumbnail.queued_for_write.any?
     rescue StandardError => e
       Rails.logger.warn("media thumbnail cleanup failed: #{e.class}: #{e.message}")
     end
