@@ -190,6 +190,7 @@ module StatusGraph
       @extra_attributes = fresh.extra_attributes.dup
       @new_record = false
       @destroyed = false
+      @saved_snapshot = attributes
       errors.clear
       reset_association_caches_for_reload
       self
@@ -201,7 +202,22 @@ module StatusGraph
 
     def mark_persisted
       @new_record = false
+      @saved_snapshot = attributes
       self
+    end
+
+    def changed?
+      return true if new_record?
+      return false unless @saved_snapshot
+
+      attributes != @saved_snapshot
+    end
+
+    def changes
+      baseline = @saved_snapshot || {}
+      attributes.each_with_object({}) do |(name, value), changed|
+        changed[name] = [baseline[name], value] unless baseline[name] == value
+      end
     end
 
     def mark_new_record

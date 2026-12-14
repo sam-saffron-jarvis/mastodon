@@ -136,8 +136,8 @@ class Collection
       items = collection_items
       items = items.select { |i| i.accepted? || i.pending? } if account == self.account
       items = items.select(&:accepted?) unless account == self.account
-      if account && !account.respond_to?(:blocking?) == false
-        blocked_ids = account.respond_to?(:blocking_ids) ? account.blocking_ids : []
+      if account
+        blocked_ids = account.respond_to?(:blocking) ? account.blocking.map(&:id) : []
         items = items.reject { |i| blocked_ids.include?(i.account_id) } if blocked_ids.any?
       end
       if include_accounts
@@ -410,7 +410,10 @@ class Collection
   end
 
   def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteCollection.call(db, id: id) } if persisted?
+    if persisted?
+      Notification.where(activity_type: 'Collection', activity_id: id).destroy_all
+      self.class.write { |db| StatusGraphQueries::DeleteCollection.call(db, id: id) }
+    end
     mark_destroyed
     self
   end
