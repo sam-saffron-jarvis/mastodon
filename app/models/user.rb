@@ -796,6 +796,7 @@ class User
     end
 
     def find_first_by_auth_conditions(tainted_conditions, opts = {})
+      tainted_conditions.try(:permit!) if tainted_conditions.respond_to?(:permit!)
       raw = tainted_conditions.respond_to?(:to_h) ? tainted_conditions.to_h : (tainted_conditions || {})
       conditions = raw.transform_keys(&:to_sym)
       conditions = conditions.merge(opts.transform_keys(&:to_sym))
@@ -865,6 +866,7 @@ class User
     end
 
     def reset_password_by_token(attributes = {})
+      attributes.try(:permit!) if attributes.respond_to?(:permit!)
       attrs = attributes.respond_to?(:to_h) ? attributes.to_h.transform_keys(&:to_sym) : attributes.transform_keys(&:to_sym)
       original_token = attrs[:reset_password_token]
       reset_password_token = token_digest(:reset_password_token, original_token.to_s)
@@ -912,6 +914,7 @@ class User
     end
 
     def find_by_unconfirmed_email_with_errors(attributes = {})
+      attributes.try(:permit!) if attributes.respond_to?(:permit!)
       raw = attributes.respond_to?(:to_h) ? attributes.to_h : (attributes || {})
       attrs = raw.transform_keys(&:to_sym)
       email = attrs[:email]
@@ -928,6 +931,7 @@ class User
     end
 
     def find_or_initialize_with_errors(required_attributes, attributes, error = :invalid)
+      attributes.try(:permit!) if attributes.respond_to?(:permit!)
       raw = attributes.respond_to?(:to_h) ? attributes.to_h : (attributes || {})
       attrs = raw.transform_keys(&:to_sym)
       required = required_attributes.map(&:to_sym)
