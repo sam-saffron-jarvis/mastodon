@@ -17,13 +17,22 @@ class Instance < ApplicationRecord
 
   with_options foreign_key: :domain, primary_key: :domain, inverse_of: false do
     belongs_to :domain_block
-    belongs_to :unavailable_domain
 
     has_many :accounts, dependent: nil
     # InstanceModerationNote is retired. The materialised view is read-only, so
     # its retired `dependent: :destroy` could never run; this reader keeps the
     # association's call sites (ordered read and blank form) intact.
   end
+
+  # UnavailableDomain is retired; its row is read through an explicit qsql
+  # lookup instead of the former belongs_to association.
+  def unavailable_domain
+    return @unavailable_domain if defined?(@unavailable_domain)
+
+    @unavailable_domain = UnavailableDomain.find_by(domain: domain)
+  end
+
+  attr_writer :unavailable_domain
 
   def moderation_notes
     InstanceModerationNote.for_domain(domain)

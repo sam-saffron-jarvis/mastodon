@@ -14,7 +14,7 @@ class InstanceFilter
   end
 
   def results
-    scope = Instance.includes(:domain_block, :unavailable_domain).order(accounts_count: :desc)
+    scope = Instance.includes(:domain_block).order(accounts_count: :desc)
 
     params.each do |key, value|
       scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
@@ -45,7 +45,7 @@ class InstanceFilter
     when 'failing'
       Instance.where(domain: DeliveryFailureTracker.warning_domains)
     when 'unavailable'
-      Instance.joins(:unavailable_domain)
+      Instance.joins('INNER JOIN unavailable_domains ON unavailable_domains.domain = instances.domain')
     else
       raise Mastodon::InvalidParameterError, "Unknown availability: #{value}"
     end
