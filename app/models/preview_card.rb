@@ -88,7 +88,7 @@ class PreviewCard
 
   attr_accessor :original_url, :image_remote_url
 
-  validates :url, presence: true
+  validates :url, presence: true, url: true, length: { maximum: URL_CHARACTER_LIMIT }
 
   def type
     TYPES[type_value || 0]

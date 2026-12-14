@@ -52,6 +52,19 @@ class Collection
   attribute :updated_at, T
 
   validates :name, presence: true
+  validates :name, length: { maximum: NAME_LENGTH_LOCAL_LIMIT }, if: :local?
+  validates :name, length: { maximum: NAME_LENGTH_HARD_LIMIT }, if: :remote?
+  validates :description, length: { maximum: DESCRIPTION_LENGTH_LOCAL_LIMIT }, if: :local?
+  validates :description_html, length: { maximum: DESCRIPTION_LENGTH_HARD_LIMIT }, if: :remote?
+  validates :local, inclusion: [true, false]
+  validates :sensitive, inclusion: [true, false]
+  validates :discoverable, inclusion: [true, false]
+  validates :uri, presence: true, if: :remote?
+  validates :original_number_of_items, presence: true, numericality: { greater_than_or_equal_to: 0 }, if: :remote?
+  validates :language, language: { if: :local?, allow_nil: true }
+  validate :tag_is_usable
+  validate :items_do_not_exceed_limit, if: :local?
+  validate :user_does_not_exceed_limit
 
   def remote?
     !local?
@@ -92,13 +105,20 @@ class Collection
   def collection_items
     return @collection_items if defined?(@collection_items)
 
-    rows = if id
-             self.class.read { |db| StatusGraphQueries::CollectionItemsFor.call(db, collection_id: id) }
-               .map { |row| CollectionItem.instantiate(row.to_h.stringify_keys.merge('collection' => self)) }
-           else
-             []
-           end
-    @collection_items = CollectionItem::Relation.new(rows, collection: self)
+    @collection_items = CollectionItem::Relation.new(nil, collection: self, loader: -> {
+      if id
+        self.class.read { |db| StatusGraphQueries::CollectionItemsFor.call(db, collection_id: id) }
+          .map { |row| CollectionItem.instantiate(row.to_h.stringify_keys.merge('collection' => self)) }
+      else
+        []
+      end
+    })
+  end
+
+  def collection_items=(items)
+    @collection_items = CollectionItem::Relation.new(Array(items), collection: self)
+    @items_for = nil
+    items
   end
 
   def accepted_collection_items
@@ -153,11 +173,14 @@ class Collection
   class Relation
     include Enumerable
 
-    def initialize(records)
+    def initialize(records = nil, loader: nil)
       @records = records
+      @loader = loader
     end
 
-    def to_a = @records
+    def to_a
+      @loader ? @loader.call : @records
+    end
     alias to_ary to_a
     def each(&block)
       return to_a.each unless block
@@ -256,6 +279,16 @@ class Collection
       read { |db| StatusGraphQueries::CountCollections.call(db) }
     end
 
+    def first
+      row = read { |db| StatusGraphQueries::FirstCollection.call(db) }
+      row && instantiate(row.to_h.stringify_keys)
+    end
+
+    def last
+      row = read { |db| StatusGraphQueries::LastCollection.call(db) }
+      row && instantiate(row.to_h.stringify_keys)
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindCollection.call(db, id: cast) } if cast)
@@ -283,9 +316,11 @@ class Collection
         return Relation.new(rows)
       end
       if attrs.keys == [:account_id]
-        rows = read { |db| StatusGraphQueries::CollectionsByAccount.call(db, account_id: attrs[:account_id]) }
-          .map { |row| instantiate(row.to_h.stringify_keys) }
-        return Relation.new(rows)
+        account_id = attrs[:account_id].respond_to?(:id) ? attrs[:account_id].id : attrs[:account_id]
+        return Relation.new(nil, loader: -> {
+          read { |db| StatusGraphQueries::CollectionsByAccount.call(db, account_id: account_id) }
+            .map { |row| instantiate(row.to_h.stringify_keys) }
+        })
       end
       if attrs.keys == [:id]
         ids = Array(attrs[:id]).filter_map { |id| cast_id(id) }.uniq
@@ -331,9 +366,6 @@ class Collection
     self.created_at ||= now
     self.updated_at = now
     self.item_count ||= 0
-    self.discoverable = false if self[:discoverable].nil?
-    self.local = true if self[:local].nil?
-    self.sensitive = false if self[:sensitive].nil?
     return false if validate && !valid?
 
     persist_belongs_to_records!([@account, @tag])
@@ -381,5 +413,30 @@ class Collection
     self.class.write { |db| StatusGraphQueries::DeleteCollection.call(db, id: id) } if persisted?
     mark_destroyed
     self
+  end
+
+  private
+
+  def pending_or_accepted_items
+    collection_items.select { |i| i.accepted? || i.pending? }
+  end
+
+  def tag_is_usable
+    return if tag.blank?
+
+    errors.add(:tag_name, :unusable) unless tag.usable?
+  end
+
+  def items_do_not_exceed_limit
+    errors.add(:collection_items, :too_many, count: MAX_ITEMS) if pending_or_accepted_items.size > MAX_ITEMS
+  end
+
+  def user_does_not_exceed_limit
+    return unless new_record? && local?
+
+    limit = account&.user&.role&.collection_limit
+    return if limit.nil?
+
+    errors.add(:base, :too_many, count: limit) if account.collections.count >= limit
   end
 end

@@ -22,6 +22,8 @@ class StatusPin
   attribute :created_at, T
   attribute :updated_at, T
 
+  validates_with StatusPinValidator
+
   def account
     return @account if defined?(@account)
 
@@ -166,12 +168,15 @@ class StatusPin
   end
 
   def save(**options)
+    validate = options.fetch(:validate, true)
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now
     persist_belongs_to_records!([@account, @status])
     self.account_id = @account.id if @account&.id
     self.status_id = @status.id if @status&.id
+    return false if validate && !valid?
+
     row = if new_record?
             self.class.write { |db| StatusGraphQueries::InsertStatusPin.call(db, account_id: account_id, status_id: status_id, created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6)) }
           else
@@ -189,8 +194,27 @@ class StatusPin
   end
 
   def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteStatusPin.call(db, id: id) } if persisted?
+    if persisted?
+      self.class.write { |db| StatusGraphQueries::DeleteStatusPin.call(db, id: id) }
+      invalidate_cleanup_info
+    end
     mark_destroyed
     self
+  end
+
+  private
+
+  def invalidate_cleanup_info
+    return unless account_matches_status_account? && account_local?
+
+    account.statuses_cleanup_policy&.invalidate_last_inspected(status, :unpin)
+  end
+
+  def account_matches_status_account?
+    account_id == status&.account_id
+  end
+
+  def account_local?
+    !!account&.local?
   end
 end

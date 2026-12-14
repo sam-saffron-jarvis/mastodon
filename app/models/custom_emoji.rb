@@ -453,6 +453,9 @@ class CustomEmoji
       Collection.new
     end
 
+    def first(*args) = all.first(*args)
+    def last(*args) = all.last(*args)
+
     def find_or_initialize_by(attributes = nil, **kwargs)
       attrs = (attributes || {}).to_h.merge(kwargs)
       existing = find_by(attrs.slice(:domain, :shortcode)) || find_by(attrs.slice(:id).compact)

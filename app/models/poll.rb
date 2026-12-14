@@ -135,6 +135,13 @@ class Poll
     !expires_at.nil?
   end
 
+  def expire!
+    self.expires_at = Time.now.utc
+    self.updated_at = Time.now.utc
+    save(validate: false)
+    true
+  end
+
   def loaded_options
     options.map.with_index { |title, key| Option.new(self, key.to_s, title, show_totals_now? ? (cached_tallies[key] || 0) : nil) }
   end
@@ -184,6 +191,10 @@ class Poll
   class << self
     def count
       read { |db| StatusGraphQueries::CountPolls.call(db) }
+    end
+
+    def expired
+      read { |db| StatusGraphQueries::ExpiredPolls.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
     def find_one(id)

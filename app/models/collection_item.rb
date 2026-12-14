@@ -116,12 +116,15 @@ class CollectionItem
   class Relation
     include Enumerable
 
-    def initialize(records, collection: nil)
+    def initialize(records = nil, collection: nil, loader: nil)
       @records = records
       @collection = collection
+      @loader = loader
     end
 
-    def to_a = @records
+    def to_a
+      @loader ? @loader.call : @records
+    end
     alias to_ary to_a
     def each(&block)
       return to_a.each unless block
