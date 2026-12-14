@@ -552,4 +552,10 @@ class NotificationRequest
     self.from_account_id = row.from_account_id
     self.last_status_id = row.last_status_id
   end
+
+  private
+
+  def write(&block)
+    self.class.write(&block)
+  end
 end

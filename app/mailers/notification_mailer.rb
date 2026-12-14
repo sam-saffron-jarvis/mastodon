@@ -50,8 +50,8 @@ class NotificationMailer < ApplicationMailer
   private
 
   def process_params
-    @notification = params[:notification]
-    @me = params[:recipient]
+    @notification = params[:notification] || Notification.find(params[:notification_id])
+    @me = params[:recipient] || Account.find(params[:recipient_id])
     @user = @me.user
     @type = action_name
     @unsubscribe_url = unsubscribe_url(token: @user.to_sgid(for: 'unsubscribe').to_s, type: @type)

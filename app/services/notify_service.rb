@@ -287,7 +287,7 @@ class NotifyService < BaseService
     return unless NotificationMailer.respond_to?(@notification.type)
 
     NotificationMailer
-      .with(recipient: @recipient, notification: @notification)
+      .with(recipient_id: @recipient.id, notification_id: @notification.id)
       .public_send(@notification.type)
       .deliver_later(wait: 2.minutes)
   end

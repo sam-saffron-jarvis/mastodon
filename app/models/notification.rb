@@ -951,4 +951,10 @@ class Notification
     notification_request = NotificationRequest.find_by(account_id: account_id, from_account_id: from_account_id)
     notification_request&.reconsider_existence!
   end
+
+  private
+
+  def write(&block)
+    self.class.write(&block)
+  end
 end
