@@ -223,7 +223,7 @@ module StatusGraphQueries
     .optional(:since_id, 'AND s.id > :since_id')
     .optional(:min_id, 'AND s.id > :min_id')
     .optional(:discoverable, 'AND a.discoverable = TRUE AND a.moved_to_account_id IS NULL AND a.requested_deletion_at IS NULL')
-    .optional(:preview_card, 'AND EXISTS (SELECT 1 FROM preview_cards_status pcs WHERE pcs.status_id = s.id AND pcs.preview_card_id = :preview_card_id)')
+    .optional(:preview_card, 'AND EXISTS (SELECT 1 FROM preview_cards_statuses pcs WHERE pcs.status_id = s.id AND pcs.preview_card_id = :preview_card_id)')
 
   PublicTagFeedStatuses = many <<~SQL
     SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
