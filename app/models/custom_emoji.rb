@@ -60,10 +60,23 @@ class CustomEmoji
   alias_method :domain_value, :domain
   alias_method :domain_value=, :domain=
 
+  UNIQUENESS_BASE = defined?(ActiveRecord::Base) && defined?(ActiveRecord::Validations::UniquenessValidator) ? ActiveRecord::Validations::UniquenessValidator : ActiveModel::EachValidator
+  class UniquenessValidator < UNIQUENESS_BASE
+    def validate_each(record, attribute, value)
+      return if value.blank?
+
+      conditions = { attribute.to_sym => value }
+      Array(options[:scope]).each { |scope_attr| conditions[scope_attr.to_sym] = record.public_send(scope_attr) }
+      existing = CustomEmoji::Collection.new(conditions).to_a.any? { |other| other.id != record.id }
+      record.errors.add(attribute, :taken, value: value) if existing
+    end
+  end
+  private_constant :UniquenessValidator, :UNIQUENESS_BASE
+
   validates :shortcode, presence: true, format: { with: SHORTCODE_ONLY_RE }
   validates :shortcode, length: { minimum: MINIMUM_SHORTCODE_SIZE, maximum: MAX_FEDERATED_SHORTCODE_SIZE }
   validates :shortcode, length: { maximum: MAX_SHORTCODE_SIZE }, if: :local?
-  validate :validate_shortcode_uniqueness
+  validates_with UniquenessValidator, attributes: [:shortcode], scope: :domain
 
   def domain
     domain_value
@@ -497,15 +510,6 @@ class CustomEmoji
     !!self[:disabled]
   end
 
-  def validate_shortcode_uniqueness
-    return if shortcode.blank?
-
-    query = domain.nil? ? StatusGraphQueries::EmojiByLocalShortcode : StatusGraphQueries::EmojiByRemoteShortcode
-    row = self.class.read do |db|
-      domain.nil? ? query.call(db, shortcode: shortcode) : query.call(db, shortcode: shortcode, domain: domain)
-    end
-    errors.add(:shortcode, :taken) if row && row.id != id
-  end
 
 
   def visible_in_picker?
