@@ -250,6 +250,46 @@ module StatusGraphQueries
         updated_at = CURRENT_TIMESTAMP
   SQL
 
+  AddStatusTag = exec <<~SQL
+    INSERT INTO statuses_tags (status_id, tag_id) VALUES (:status_id, :tag_id)
+    ON CONFLICT DO NOTHING
+  SQL
+  RemoveStatusTag = exec 'DELETE FROM statuses_tags WHERE status_id = :status_id AND tag_id = :tag_id'
+  DeleteStatusTags = exec 'DELETE FROM statuses_tags WHERE status_id = :status_id'
+
+  AttachMediaAttachment = exec <<~SQL
+    UPDATE media_attachments SET status_id = :status_id /*updated_at*/ WHERE id = :id
+  SQL
+  AttachMediaAttachment.optional :updated_at, ', updated_at = :updated_at'
+  AttachMediaAttachment.variant(:timestamp)
+
+  UnattachedMediaForAccount = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM media_attachments
+    WHERE account_id = :account_id AND status_id IS NULL AND scheduled_status_id IS NULL
+      AND id = ANY(:ids::bigint[])
+  SQL
+
+  MediaForAccount = many <<~SQL
+    SELECT * FROM media_attachments WHERE account_id = :account_id ORDER BY id ASC
+  SQL
+
+  SilenceMentions = exec <<~SQL
+    UPDATE mentions SET silent = TRUE, updated_at = :updated_at
+    WHERE id = ANY(:ids::bigint[]) AND NOT silent
+  SQL
+
+  DeleteTaggedObjectsByIds = exec 'DELETE FROM tagged_objects WHERE id = ANY(:ids::bigint[])'
+
+  KnownSearchableInstanceDomains = many(<<~SQL).skip_if_empty(:domains)
+    SELECT domain FROM instances
+    WHERE domain = ANY(:domains::varchar[])
+      AND domain NOT IN (SELECT domain FROM domain_blocks)
+  SQL
+
+  MentionExistsForAccount = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM mentions WHERE account_id = :account_id AND status_id = :status_id AND NOT silent)
+  SQL
+
   StatusMentions = many <<~SQL
     SELECT m.* FROM mentions m WHERE m.status_id = ANY(:ids::bigint[]) AND NOT m.silent ORDER BY m.id
   SQL

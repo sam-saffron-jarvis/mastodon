@@ -3,16 +3,16 @@
 class ProcessLinksService < BaseService
   include Payloadable
 
-  # Scan status for links to ActivityPub objects and attach them to statuses
-  # @param [Status] status
+  # Scan status for links to ActivityPub objects and attach them to statuses.
   def call(status)
     return unless status.local?
 
     @status = status
-    @previous_objects = @status.tagged_objects.includes(:object).to_a
-    @current_objects  = []
+    @previous_objects = @status.tagged_objects.to_a.compact
+    @current_objects = []
 
-    Status.transaction do
+    Status.write do |db|
+      @db = db
       scan_text!
       assign_tagged_objects!
     end
@@ -23,34 +23,46 @@ class ProcessLinksService < BaseService
   def scan_text!
     urls = Extractor.extract_urls_with_indices(@status.text).map { |entity| Addressable::URI.parse(entity[:url]).normalize }
 
-    domains = urls.map(&:host).uniq
-    valid_domains = Instance.searchable.where(domain: domains).pluck(:domain)
+    domains = urls.filter_map(&:host).uniq
+    valid_domains = domains.empty? ? [] : StatusGraphQueries::KnownSearchableInstanceDomains.call(@db, domains: domains).map(&:domain)
 
     urls.each do |url|
-      # We only support `FeaturedCollection` at this time
-
+      # We only support `FeaturedCollection` at this time.
       object = ActivityPub::TagManager.instance.uri_to_resource(url.to_s, Collection)
       object ||= ResolveURLService.new.call(url.to_s) if valid_domains.include?(url.host)
       next unless object.is_a?(Collection)
 
-      tagged_object = @previous_objects.find { |x| x.object == object || x.uri == url }
-      tagged_object ||= @current_objects.find { |x| x.object == object || x.uri == url }
-      tagged_object ||= @status.tagged_objects.new(object: object, ap_type: 'FeaturedCollection', uri: ActivityPub::TagManager.instance.uri_for(object))
+      tagged_object = @previous_objects.find { |x| x.object == object || x.uri == url.to_s }
+      tagged_object ||= @current_objects.find { |x| x.object == object || x.uri == url.to_s }
+      tagged_object ||= build_tagged_object(object, url)
 
       @current_objects << tagged_object
     end
   end
 
-  def assign_tagged_objects!
-    return unless @status.persisted?
+  def build_tagged_object(object, url)
+    @status.build_tagged_object(
+      object: object,
+      ap_type: 'FeaturedCollection',
+      uri: ActivityPub::TagManager.instance.uri_for(object)
+    )
+  end
 
-    @current_objects.each do |object|
-      object.save if object.new_record?
+  def assign_tagged_objects!
+    unless @status.persisted?
+      @status.tagged_objects = @current_objects
+      return
     end
 
-    # If previous objects are no longer contained in the text, remove them to lighten the database
-    removed_objects = @previous_objects - @current_objects
+    @current_objects.each do |object|
+      next if object.persisted?
 
-    TaggedObject.where(id: removed_objects.map(&:id)).delete_all unless removed_objects.empty?
+      object.status_id = @status.id
+      object.save!
+    end
+
+    removed_objects = @previous_objects - @current_objects
+    ids = removed_objects.filter_map(&:id)
+    StatusGraphQueries::DeleteTaggedObjectsByIds.call(@db, ids: ids) unless ids.empty?
   end
 end

@@ -79,6 +79,7 @@ class Status
   attribute :uri, ActiveModel::Type::String.new
   attribute :url, ActiveModel::Type::String.new
   attribute :visibility, ActiveModel::Type::Integer.new, default: 0
+  attribute :rate_limit, ActiveModel::Type::Boolean.new, default: false
 
   alias_method :visibility_value, :visibility
   alias_method :visibility_value=, :visibility=
@@ -120,10 +121,12 @@ class Status
   before_validation :downgrade_quote_policy, if: -> { local? && !distributable? }
 
   def initialize(attributes = nil, account: nil, application: nil, thread: nil, reblog: nil, conversation: nil,
-                 quote: nil, poll: nil, poll_attributes: nil, **kwargs)
+                 quote: nil, poll: nil, poll_attributes: nil, media_attachments: nil, **kwargs)
     attrs = {}
     (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
     kwargs.each { |key, value| attrs[key.to_s] = value }
+    attrs.delete('media_attachments')
+    attrs.delete('poll_attributes')
     attrs['account_id'] ||= account.id if account&.id
     attrs['application_id'] ||= application.id if application&.id
     attrs['in_reply_to_id'] ||= thread.id if thread&.id
@@ -132,13 +135,23 @@ class Status
     @account = account if account
     @application = application if application
     @thread = thread if thread
+    @thread = Status.find_by(id: attrs['in_reply_to_id']) if @thread.nil? && attrs['in_reply_to_id']
     @reblog = reblog if reblog
     @conversation = conversation if conversation
     @quote = quote if quote
     @preloadable_poll = poll if poll
     @poll_attributes = poll_attributes
+    @media_attachments = media_attachments if media_attachments
     super(attrs)
     build_poll_from_attributes if @poll_attributes
+  end
+
+  def rate_limit?
+    !!self[:rate_limit]
+  end
+
+  def rate_limit=(value)
+    self[:rate_limit] = value
   end
 
   # --- protocol helpers ---
@@ -301,7 +314,12 @@ class Status
 
   def quote=(record)
     @quote = record
-    self.quote_id = record&.id if respond_to?(:quote_id=)
+  end
+
+  def assign_pending_quote(record)
+    @pending_quote = record
+    @quote = record
+    self
   end
 
   def status_stat
@@ -325,25 +343,43 @@ class Status
     @application = application_id && Doorkeeper::Application.find_by(id: application_id)
   end
 
-  def active_mentions
-    return @active_mentions if defined?(@active_mentions)
-
-    @active_mentions = id ? graph_list(StatusGraphQueries::ActiveMentionsForStatus, id, Mention) : []
-  end
-
-  def preload_active_mentions(records)
-    @active_mentions = records || []
-    self
-  end
-
   def mentions
     return @mentions if defined?(@mentions)
+    return @mentions = [] unless id
 
-    @mentions = id ? graph_list(StatusGraphQueries::MentionsForStatus, id, Mention) : []
+    @mentions = graph_list(StatusGraphQueries::MentionsForStatus, id, Mention)
   end
 
   def preload_mentions(records)
     @mentions = records || []
+    self
+  end
+
+  def mentions=(records)
+    preload_mentions(records)
+    @active_mentions = (@mentions || []).reject(&:silent?)
+    self
+  end
+
+  def build_mention(account:, silent: false)
+    mention = Mention.new(account_id: account.id, status_id: id, silent: silent)
+    mention.preload_account(account)
+    mention.preload_status(self)
+    (@mentions ||= []) << mention
+    @mentions_loaded = true
+    @active_mentions = @mentions.reject(&:silent?)
+    mention
+  end
+
+  def active_mentions
+    return @active_mentions if defined?(@active_mentions)
+    return @active_mentions = [] unless id
+
+    @active_mentions = graph_list(StatusGraphQueries::ActiveMentionsForStatus, id, Mention)
+  end
+
+  def preload_active_mentions(records)
+    @active_mentions = records || []
     self
   end
 
@@ -356,6 +392,10 @@ class Status
   def preload_media_attachments(records)
     @media_attachments = records || []
     self
+  end
+
+  def media_attachments=(records)
+    preload_media_attachments(records)
   end
 
   def media_attachments_loaded?
@@ -373,6 +413,14 @@ class Status
     self
   end
 
+  def tags=(records)
+    records = Array(records)
+    previous = defined?(@tags) ? @tags : (id ? graph_list(StatusGraphQueries::TagsForStatus, id, Tag) : [])
+    @tags = records
+    persist_tag_delta(previous, records) if persisted?
+    self
+  end
+
   def tagged_objects
     return @tagged_objects if defined?(@tagged_objects)
 
@@ -382,6 +430,19 @@ class Status
   def preload_tagged_objects(records)
     @tagged_objects = records || []
     self
+  end
+
+  def tagged_objects=(records)
+    preload_tagged_objects(records)
+  end
+
+  def build_tagged_object(ap_type:, object: nil, uri: nil)
+    tagged = TaggedObject.new(ap_type: ap_type, object_type: object ? object.class.name : nil,
+                              object_id: object&.id, uri: uri, status_id: id)
+    tagged.preload_object(object)
+    tagged.preload_status(self)
+    (@tagged_objects ||= []) << tagged
+    tagged
   end
 
   def preview_cards_status
@@ -821,11 +882,13 @@ class Status
     prepare_timestamps
     return false if validate && !valid?
 
-    if new_record?
-      insert_record
+    was_new = new_record?
+    if was_new
+      self.class.write { |db| insert_record(db) }
     else
-      update_record
+      self.class.write { |db| update_record(db) }
     end
+    was_new ? after_create : after_update
     true
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
     raise
@@ -900,10 +963,20 @@ class Status
     return self if destroyed?
 
     unlink_from_conversations!
-    self.class.write do |db|
-      StatusGraphQueries::DeleteStatus.call(db, id: id)
+    if persisted?
+      self.class.write do |db|
+        StatusGraphQueries::DeleteStatus.call(db, id: id)
+        delete_children(db)
+      end
+      decrement_counter_caches
     end
-    decrement_counter_caches
+    mark_destroyed
+    self
+  end
+
+  def delete
+    return destroy if persisted?
+
     mark_destroyed
     self
   end
@@ -939,7 +1012,7 @@ class Status
     self.visibility_value = 0 if self[:visibility].nil?
   end
 
-  def insert_record
+  def insert_record(db)
     if @built_conversation && !@built_conversation.persisted?
       @built_conversation.save!
       self.conversation_id = @built_conversation.id
@@ -947,16 +1020,14 @@ class Status
     end
     self.id = Mastodon::Snowflake.id_at(created_at) if explicit_id?
     binds = status_binds
-    row = self.class.write do |db|
-      if id
-        StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
-      else
-        StatusGraphQueries::InsertStatus.call(db, **binds)
-      end
-    end
+    row = if id
+            StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
+          else
+            StatusGraphQueries::InsertStatus.call(db, **binds)
+          end
     assign_from_row(row)
     mark_persisted
-    after_create
+    persist_children(db)
     self
   end
 
@@ -964,12 +1035,80 @@ class Status
     override_timestamps || (created_at.present? && created_at < Time.now.utc - 1 && created_at == updated_at)
   end
 
-  def update_record
-    row = self.class.write { |db| StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds) }
+  def update_record(db)
+    row = StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds)
     assign_from_row(row) if row
     mark_persisted
-    after_update
+    persist_children(db)
     self
+  end
+
+  def persist_children(db)
+    Array(@media_attachments).each do |media|
+      next unless media&.persisted? && media.status_id != id
+
+      StatusGraphQueries::AttachMediaAttachment.variant(:timestamp).call(
+        db, id: media.id, status_id: id, updated_at: Time.now.utc.floor(6)
+      )
+      media.status_id = id
+      media.preload_status(self) if media.respond_to?(:preload_status)
+    end
+    if defined?(@mentions) && @mentions
+      @mentions.each do |mention|
+        next if mention.destroyed?
+        next if mention.persisted?
+
+        mention.status_id = id
+        mention.save!
+      end
+    end
+    if defined?(@tagged_objects) && @tagged_objects
+      @tagged_objects.each do |tagged|
+        next if tagged.destroyed? || tagged.persisted?
+
+        tagged.status_id = id
+        tagged.save!
+      end
+    end
+    if @preloadable_poll && (!@preloadable_poll.persisted? || @preloadable_poll.status_id.nil?)
+      @preloadable_poll.account_id ||= account_id
+      @preloadable_poll.status_id = id
+      @preloadable_poll.save!
+      self.poll_id = @preloadable_poll.id
+      (@extra_attributes ||= {})['poll_id'] = poll_id
+      StatusGraphQueries::UpdateStatusPollId.call(db, id: id, poll_id: poll_id) if persisted?
+    end
+    if @pending_quote
+      quote = @pending_quote
+      quote.status = self
+      quote.status_id = id
+      quote.account ||= account
+      quote.quoted_account ||= quote.quoted_status&.account
+      quote.save!
+      @quote = quote
+      @pending_quote = nil
+    end
+    if defined?(@tags) && @tags
+      @tags.each do |tag|
+        StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id) if tag&.id
+      end
+    end
+  end
+
+  def delete_children(db)
+    StatusGraphQueries::DeleteStatusTags.call(db, status_id: id)
+    StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: id)
+  end
+
+  def persist_tag_delta(previous, current)
+    old_ids = previous.map(&:id).compact
+    new_ids = current.map(&:id).compact
+    removed = old_ids - new_ids
+    added = new_ids - old_ids
+    self.class.write do |db|
+      removed.each { |tag_id| StatusGraphQueries::RemoveStatusTag.call(db, status_id: id, tag_id: tag_id) }
+      added.each { |tag_id| StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag_id) }
+    end
   end
 
   def assign_from_row(row)
@@ -1007,14 +1146,19 @@ class Status
   end
 
   def after_create
-    set_poll_id if @preloadable_poll && @preloadable_poll.id
     update_conversation if conversation && in_reply_to_id.nil?
     store_uri if local? && uri.nil?
     update_statistics if local?
     increment_counter_caches
+    record_rate_limit if rate_limit? && account&.local?
     trigger_create_webhooks if local?
     announce_new_content_to_subscribed_fasp
     announce_trends_to_subscribed_fasp
+  end
+
+  def record_rate_limit
+    RateLimiter.new(account, family: :statuses).record!
+    @rate_limit_recorded = true
   end
 
   def after_update
@@ -1043,8 +1187,7 @@ class Status
       self.in_reply_to_account_id = carried_over_reply_to_account_id
       self.conversation_id = thread.conversation_id if conversation_id.nil?
     elsif conversation_id.nil?
-      root = Conversation.new
-      @built_conversation = root
+      @built_conversation ||= Conversation.new
     end
   end
 
@@ -1170,8 +1313,12 @@ class Status
   end
 
   def build_poll_from_attributes
-    attrs = @poll_attributes.to_h
-    attrs = attrs.merge(account_id: account_id, status_id: id, account: account, status: self)
-    @preloadable_poll = Poll.new(attrs)
+    attrs = @poll_attributes.to_h.transform_keys(&:to_sym)
+    poll_account = attrs.delete(:account) || account
+    attrs[:account_id] ||= poll_account&.id || account_id
+    attrs[:status_id] = id
+    @preloadable_poll = Poll.new(attrs, account: poll_account, status: self)
   end
+
+  def validate_text_presence_placeholder; end
 end

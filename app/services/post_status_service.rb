@@ -50,6 +50,8 @@ class PostStatusService < BaseService
   # @return [Status]
   def call(account, options = {})
     @standalone_status = @standalone_photo = @native_quote_immediate = false
+    @plain_runtime = !Status.respond_to?(:connection_pool)
+    @native_plain_commit = false if @plain_runtime
     @account     = account
     @options     = options
     @text        = @options[:text] || ''
@@ -103,6 +105,7 @@ class PostStatusService < BaseService
   private
 
   def create_standalone_photo
+    return if @plain_runtime
     return unless @options[:native_photo_commit] && @options[:scheduled_at].nil? && !idempotency_given? && @quoted_status.nil? && @options[:allowed_mentions].nil?
 
     ids = @options[:media_ids]
@@ -131,6 +134,11 @@ class PostStatusService < BaseService
 
   def create_immediate_status
     attributes = status_attributes
+    if @plain_runtime
+      @native_plain_commit = false
+      return ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
+                                    quoted_status: @quoted_status, visibility: @visibility)
+    end
     if standalone_creation_requested?(attributes) && @options[:allowed_mentions].nil? && @quoted_status.nil? &&
        standalone_reply_options? && StandalonePlainCreation.supported?(@account, attributes)
       @standalone_status = true
@@ -175,6 +183,15 @@ class PostStatusService < BaseService
 
   def schedule_status!
     attributes = status_attributes
+    if @plain_runtime
+      draft = Status.new(attributes, account: @account)
+      ImmediateCreation.check_private_mention_quote!(draft, @quoted_status, @visibility)
+      Antispam.new(draft).local_preflight_check!
+      raise ActiveRecord::RecordInvalid, draft unless draft.valid?
+
+      draft.delete
+      return @status = NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
+    end
     standalone = standalone_schedule?(attributes)
     status_for_validation = if standalone
                               StandalonePlainCreation.build_draft(@account, attributes)
@@ -215,6 +232,18 @@ class PostStatusService < BaseService
   end
 
   def postprocess_status!
+    if @plain_runtime
+      process_hashtags_service.call(@status)
+      Trends.tags.register(@status)
+      LinkCrawlWorker.perform_async(@status.id)
+      DistributionWorker.perform_async(@status.id)
+      process_email_subscriptions!
+      ActivityPub::DistributionWorker.perform_async(@status.id)
+      poll = poll_for_notification
+      PollExpirationNotifyWorker.perform_at(poll.expires_at, poll.id) if poll&.expires_at
+      ActivityPub::QuoteRequestWorker.perform_async(@status.quote.id) if @status.quote&.quoted_status.present? && !@status.quote&.quoted_status&.local?
+      return
+    end
     if @native_plain_commit || @standalone_status
       source = @standalone_status && !Status.connection_pool.active_connection? ? HomeTimelineDatabase : Qsql.source
       process_hashtags_service.call(@status, empty_tags_source: source)
@@ -274,6 +303,7 @@ class PostStatusService < BaseService
   end
 
   def poll_for_notification
+    return @status.poll if @plain_runtime
     return @status.poll unless @native_plain_commit && @status.instance_of?(Status) && @status.persisted?
 
     association = @status.association(:poll)
@@ -315,6 +345,8 @@ class PostStatusService < BaseService
   end
 
   def email_subscriptions_enabled?
+    return Setting.email_subscriptions if @plain_runtime
+
     native_quote_read = @native_quote_immediate && HomeTimelineDatabase.quote_setting_reader_available?
     if native_quote_read || (@standalone_status && !Status.connection_pool.active_connection?)
       Setting['email_subscriptions', source: HomeTimelineDatabase]
@@ -334,6 +366,8 @@ class PostStatusService < BaseService
 
     @media = if native_photo_id
                read_photo_snapshot(native_photo_id)
+             elsif @plain_runtime
+               read_unattached_media(ids.take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:to_i))
              else
                @account.media_attachments.where(status_id: nil).where(id: ids.take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:to_i))
              end
@@ -343,6 +377,17 @@ class PostStatusService < BaseService
 
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video') if @media.size > 1 && @media.find(&:audio_or_video?)
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready') if @media.any?(&:not_processed?)
+  end
+
+  def read_unattached_media(ids)
+    return [] if ids.empty?
+
+    rows = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+      StatusGraphQueries::UnattachedMediaForAccount.call(db, account_id: @account.id, ids: ids)
+    end
+    rows.map do |row|
+      MediaAttachment.instantiate(row.to_h.stringify_keys).tap { |media| media.preload_account(@account) }
+    end
   end
 
   def read_photo_snapshot(id)
@@ -381,6 +426,11 @@ class PostStatusService < BaseService
     @native_plain_response = false
     if scheduled?
       NativeScheduledStatus.find_owned!(@account.id, @idempotency_duplicate)
+    elsif @plain_runtime && !@options[:native_keyed_create]
+      status = Status.find_by(id: @idempotency_duplicate)
+      raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{@idempotency_duplicate}" unless status && status.account_id == @account.id
+
+      status
     elsif @options[:native_keyed_create] && (status = PlainIdempotencyHit.find(@account, @idempotency_duplicate))
       @native_plain_response = true
       status

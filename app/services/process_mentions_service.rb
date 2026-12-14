@@ -4,17 +4,15 @@ class ProcessMentionsService < BaseService
   include Payloadable
 
   # Scan status for mentions and fetch remote mentioned users,
-  # and create local mention pointers
-  # @param [Status] status
+  # and create local mention pointers.
   def call(status)
     @status = status
-
     return unless @status.local?
 
-    @previous_mentions = @status.mentions.includes(:account).to_a
-    @current_mentions  = []
+    @previous_mentions = @status.mentions.to_a.compact
+    @current_mentions = []
 
-    Status.transaction do
+    Status.write do |_db|
       scan_text!
       assign_mentions!
     end
@@ -34,11 +32,8 @@ class ProcessMentionsService < BaseService
 
       mentioned_account = Account.find_remote(username, domain)
 
-      # Unapproved and unconfirmed accounts should not be mentionable
       next match if mentioned_account&.local? && !(mentioned_account.user_confirmed? && mentioned_account.user_approved?)
 
-      # If the account cannot be found or isn't the right protocol,
-      # first try to resolve it
       if mention_undeliverable?(mentioned_account)
         begin
           mentioned_account = ResolveAccountService.new.call(Regexp.last_match(1))
@@ -47,16 +42,13 @@ class ProcessMentionsService < BaseService
         end
       end
 
-      # If after resolving it still isn't found or isn't the right
-      # protocol, then give up
       next match if mention_undeliverable?(mentioned_account) || mentioned_account&.unavailable?
 
-      mention   = @previous_mentions.find { |x| x.account_id == mentioned_account.id }
-      mention ||= @current_mentions.find  { |x| x.account_id == mentioned_account.id }
-      mention ||= @status.mentions.new(account: mentioned_account)
+      mention = @previous_mentions.find { |x| x.account_id == mentioned_account.id }
+      mention ||= @current_mentions.find { |x| x.account_id == mentioned_account.id }
+      mention ||= build_mention(mentioned_account)
 
       mention.silent = false
-
       @current_mentions << mention
 
       "@#{mentioned_account.acct}"
@@ -65,30 +57,58 @@ class ProcessMentionsService < BaseService
     @status.save! if @status.persisted?
   end
 
+  def build_mention(mentioned_account)
+    @status.build_mention(account: mentioned_account, silent: false)
+  end
+
   def assign_mentions!
-    # Make sure we never mention blocked accounts
     unless @current_mentions.empty?
       mentioned_domains = @current_mentions.filter_map { |m| m.account.domain }.uniq
-      blocked_domains   = Set.new(mentioned_domains.empty? ? [] : AccountDomainBlock.where(account_id: @status.account_id, domain: mentioned_domains).pluck(:domain))
+      blocked_domains = Set.new(mentioned_domains.empty? ? [] : blocked_domains_for(mentioned_domains))
       mentioned_account_ids = @current_mentions.map(&:account_id)
-      blocked_account_ids = Set.new(@status.account.block_relationships.where(target_account_id: mentioned_account_ids).pluck(:target_account_id))
+      blocked_account_ids = Set.new(blocked_account_ids_for(mentioned_account_ids))
 
-      dropped_mentions, @current_mentions = @current_mentions.partition { |mention| blocked_account_ids.include?(mention.account_id) || blocked_domains.include?(mention.account.domain) }
-      dropped_mentions.each(&:destroy)
+      dropped_mentions, @current_mentions = @current_mentions.partition do |mention|
+        blocked_account_ids.include?(mention.account_id) || blocked_domains.include?(mention.account.domain)
+      end
+      dropped_mentions.each do |mention|
+        if mention.persisted?
+          mention.destroy
+        else
+          mention.mark_destroyed
+        end
+      end
     end
 
-    return unless @status.persisted?
+    unless @status.persisted?
+      @status.mentions = @current_mentions
+      return
+    end
 
     @current_mentions.each do |mention|
-      mention.save if mention.new_record? || mention.silent_changed?
+      mention.status_id = @status.id
+      mention.save! if mention.new_record? || mention.silent == false
     end
 
-    # If previous mentions are no longer contained in the text, convert them
-    # to silent mentions, since withdrawing access from someone who already
-    # received a notification might be more confusing
     removed_mentions = @previous_mentions - @current_mentions
+    silence_mentions(removed_mentions) unless removed_mentions.empty?
+  end
 
-    Mention.where(id: removed_mentions.map(&:id), silent: false).update_all(silent: true) unless removed_mentions.empty?
+  def blocked_domains_for(domains)
+    AccountDomainBlock.where(account_id: @status.account_id, domain: domains).pluck(:domain)
+  end
+
+  def blocked_account_ids_for(account_ids)
+    @status.account.block_relationships.where(target_account_id: account_ids).pluck(:target_account_id)
+  end
+
+  def silence_mentions(mentions)
+    ids = mentions.filter_map(&:id)
+    return if ids.empty?
+
+    Status.write do |db|
+      StatusGraphQueries::SilenceMentions.call(db, ids: ids, updated_at: Time.now.utc.floor(6))
+    end
   end
 
   def mention_undeliverable?(mentioned_account)
