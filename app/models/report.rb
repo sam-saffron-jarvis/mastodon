@@ -1119,4 +1119,6 @@ class Report
   rescue StandardError => e
     Rails.logger.warn("report webhook trigger failed: #{e.class}: #{e.message}")
   end
+
+  public :valid?
 end
