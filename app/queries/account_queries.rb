@@ -359,23 +359,6 @@ module AccountQueries
     RETURNING id, created_at, updated_at
   SQL
 
-  Update = one <<~SQL.squish
-    UPDATE accounts SET updated_at = :updated_at /*sets*/ WHERE id = :id
-    RETURNING id, updated_at
-  SQL
-  UpdateColumns = (InsertColumns - %w(created_at updated_at)).freeze
-  UpdateColumns.each do |column|
-    expr = case column
-           when 'fields' then ', fields = :fields::jsonb'
-           when 'also_known_as' then ', also_known_as = :also_known_as::varchar[]'
-           when 'attribution_domains' then ', attribution_domains = :attribution_domains::varchar[]'
-           else ", #{column} = :#{column}"
-           end
-    Update.optional(column.to_sym, expr)
-    if %w(fields also_known_as attribution_domains).include?(column)
-      Update.optional(:"#{column}_null", ", #{column} = NULL")
-    end
-  end
 
   Delete = exec 'DELETE FROM accounts WHERE id = :id'
 end
