@@ -1183,7 +1183,7 @@ class User
 
   def update_attribute(name, value)
     public_send(:"#{name}=", value)
-    save
+    save(validate: false)
   end
 
   def increment(name, by = 1)
@@ -1799,7 +1799,9 @@ class User
   end
 
   def web_push_subscription(session)
-    session.web_push_subscription.nil? ? nil : session.web_push_subscription
+    return nil if session.nil?
+
+    session.web_push_subscription
   end
 
   def invite_code=(code)

@@ -11,7 +11,16 @@ class FamiliarFollowersPresenter
   end
 
   def accounts
-    map = Follow.includes(account: :account_stat).where(target_account_id: @accounts.map(&:id)).where(account_id: Follow.where(account_id: @current_account_id).joins(:target_account).merge(Account.where(hide_collections: [nil, false])).select(:target_account_id)).group_by(&:target_account_id)
-    @accounts.map { |account| Result.new(id: account.id, accounts: (account.hide_collections? ? [] : (map[account.id] || [])).map(&:account)) }
+    ids = @accounts.map(&:id)
+    loaded = ids.empty? ? [] : NativeFamiliarFollowers.load(ids, @current_account_id)
+    by_id = loaded.is_a?(Array) ? loaded.index_by(&:id) : {}
+    @accounts.map do |account|
+      result = by_id[account.id]
+      if account.hide_collections? || result.nil?
+        Result.new(id: account.id, accounts: [])
+      else
+        result
+      end
+    end
   end
 end

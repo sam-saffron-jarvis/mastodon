@@ -56,6 +56,12 @@ module PlainModelTransaction
     end
   end
 
+  def connection_pool
+    return nil if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?
+
+    ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
+  end
+
   def with_connection(**_options)
     if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.respond_to?(:connection) && Mastodon::QsqlRuntime.ar_free?
       yield Mastodon::QsqlRuntime.connection
@@ -63,6 +69,34 @@ module PlainModelTransaction
       ActiveRecord::Base.connection_pool.with_connection(**_options) { |connection| yield connection }
     else
       yield nil
+    end
+  end
+
+  def current_shard
+    if defined?(ActiveRecord::Base) && !(defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?)
+      ActiveRecord::Base.current_shard
+    else
+      :default
+    end
+  end
+
+  def current_role
+    if defined?(ActiveRecord::Base) && !(defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?)
+      ActiveRecord::Base.current_role
+    elsif defined?(Mastodon::QsqlRuntime)
+      Mastodon::QsqlRuntime.current_role
+    else
+      :writing
+    end
+  end
+
+  def current_preventing_writes
+    if defined?(ActiveRecord::Base) && !(defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?)
+      ActiveRecord::Base.current_preventing_writes
+    elsif defined?(Mastodon::QsqlRuntime)
+      Mastodon::QsqlRuntime.current_role == :reading
+    else
+      false
     end
   end
 end

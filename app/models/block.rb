@@ -71,6 +71,12 @@ class Block
     def preload(*)
       self
     end
+    def joins(*)
+      self
+    end
+    def eager_load(*)
+      self
+    end
     def reorder(*)
       self
     end
@@ -80,8 +86,31 @@ class Block
     def limit(*)
       self
     end
-    def merge(*)
+    def ids = pluck(:id)
+    def reload
+      @rows = nil
+      to_a
       self
+    end
+    def merge(other)
+      if other.class.name == 'Account::Collection' && other.send(:parts).include?(:without_suspended)
+        dup_collection.tap { |c| c.send(:parts) << :target_without_suspended }
+      else
+        self
+      end
+    end
+    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
+      c = dup_collection
+      c.send(:parts) << :latest
+      if max_id.present?
+        c.send(:parts) << :id_lt
+        c.send(:binds)[:max_id] = max_id.to_i
+      end
+      if since_id.present?
+        c.send(:parts) << :id_gt
+        c.send(:binds)[:since_id] = since_id.to_i
+      end
+      c.limit(limit)
     end
     def or(other)
       Collection.new(to_a + (other.respond_to?(:to_a) ? other.to_a : []))
@@ -170,7 +199,9 @@ class Block
             binds[:id] = value.to_i
           end
         when :account_id
-          if value.is_a?(Array)
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
             parts << :account_ids
             binds[:account_ids] = value.map(&:to_i)
           else
@@ -178,7 +209,9 @@ class Block
             binds[:account_id] = value.to_i
           end
         when :target_account_id
-          if value.is_a?(Array)
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
             parts << :target_account_ids
             binds[:target_account_ids] = value.map(&:to_i)
           else
@@ -186,11 +219,19 @@ class Block
             binds[:target_account_id] = value.to_i
           end
         when :account
-          parts << :account_id
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          if value.nil?
+            parts << :id_null
+          else
+            parts << :account_id
+            binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          end
         when :target_account
-          parts << :target_account_id
-          binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          if value.nil?
+            parts << :id_null
+          else
+            parts << :target_account_id
+            binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          end
         when :uri
           parts << :uri
           binds[:uri] = value
@@ -258,6 +299,26 @@ class Block
 
     def find_by!(attributes)
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Block')
+    end
+
+    def includes(*_associations)
+      where
+    end
+
+    def eager_load(*_associations)
+      where
+    end
+
+    def preload(*_associations)
+      where
+    end
+
+    def joins(*_associations)
+      where
+    end
+
+    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
+      where.paginate_by_max_id(limit, max_id, since_id)
     end
 
     def where(conditions = nil)

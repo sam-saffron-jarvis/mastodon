@@ -65,8 +65,8 @@ module AccountQueries
       /*without_memorial*/ /*memorial*/ /*indexable*/ /*not_indexable*/ /*show_media*/ /*not_show_media*/
       /*show_featured*/ /*not_show_featured*/ /*hide_collections*/ /*not_hide_collections*/
       /*non_automated*/ /*unapproved*/ /*feature_policy_nonzero*/ /*reviewed_at_null*/ /*reviewed_at_not_null*/
-      /*followers_of*/ /*following_of*/ /*blocks_of*/ /*blocked_by_of*/ /*except_id*/
-      /*order*/ /*limit*/ /*offset*/
+      /*followers_of*/ /*following_of*/ /*blocks_of*/ /*blocked_by_of*/ /*except_id*/ /*except_ids*/
+      /*id_lt*/ /*id_gt*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:ids, 'AND a.id = ANY(:ids::bigint[])')
     .optional(:id, 'AND a.id = :id')
@@ -121,6 +121,9 @@ module AccountQueries
     .optional(:blocks_of, 'AND a.id IN (SELECT b.target_account_id FROM blocks b WHERE b.account_id = :account_id)')
     .optional(:blocked_by_of, 'AND a.id IN (SELECT b.account_id FROM blocks b WHERE b.target_account_id = :account_id)')
     .optional(:except_id, 'AND a.id <> :except_id')
+    .optional(:except_ids, 'AND a.id <> ALL(:except_ids::bigint[])')
+    .optional(:id_lt, 'AND a.id < :max_id')
+    .optional(:id_gt, 'AND a.id > :since_id')
     .optional(:recent, order: 'ORDER BY a.id DESC')
     .optional(:by_id_asc, order: 'ORDER BY a.id ASC')
     .optional(:limit, 'LIMIT :limit')

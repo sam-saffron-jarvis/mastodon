@@ -305,6 +305,17 @@ class Account
     def merge(other)
       return self unless other.respond_to?(:to_a)
 
+      if defined?(Follow::Collection) && other.is_a?(Follow::Collection)
+        follows = other.to_a
+        wanted = if other.parts.include?(:target_account_id) || other.conditions.key?(:target_account)
+                   follows.map(&:account_id)
+                 else
+                   follows.map(&:target_account_id)
+                 end
+        rows = where(id: wanted.uniq).to_a.index_by(&:id)
+        return self.class.new(kind: :static).load_rows(wanted.uniq.filter_map { |id| rows[id] })
+      end
+
       ids = to_a.map(&:id)
       other_ids = other.to_a.map(&:id)
       self.class.new(kind: :base, parts: [:ids], binds: { ids: ids & other_ids })
@@ -368,7 +379,18 @@ class Account
     def any?(*args, &block) = to_a.any?(*args, &block)
     def size = to_a.size
     alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+    def count(*args, &block)
+      return to_a.size if args.empty? && !block && @kind == :static
+      return to_a.count(*args, &block) if args.any? || block
+
+      @loaded = nil unless @kind == :static
+      to_a.size
+    end
+    def reload
+      @loaded = nil unless @kind == :static
+      to_a
+      self
+    end
     def first(*) = to_a.first(*)
     def last(*) = to_a.last(*)
     def take(n = 1) = to_a.take(n)
@@ -418,6 +440,19 @@ class Account
     def distinct = self
     def reorder(ordering = nil) = ordering.nil? ? self : order(ordering)
     def where_not(conditions) = not(conditions)
+    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
+      c = dup_collection
+      c.parts << :recent
+      if max_id.present?
+        c.parts << :id_lt
+        c.binds[:max_id] = max_id.to_i
+      end
+      if since_id.present?
+        c.parts << :id_gt
+        c.binds[:since_id] = since_id.to_i
+      end
+      c.limit(limit)
+    end
     def current_scope = nil
     def unscoped = self
     def readonly = self
@@ -540,10 +575,12 @@ class Account
         case key.to_sym
         when :id
           if value.is_a?(Array)
-            raise NotImplementedError, 'negated array id filter is not supported'
+            parts << :except_ids
+            binds[:except_ids] = value.map(&:to_i)
+          else
+            parts << :except_id
+            binds[:except_id] = value.to_i
           end
-          parts << :except_id
-          binds[:except_id] = value.to_i
         when :domain
           if value.nil?
             parts << :remote
@@ -748,6 +785,18 @@ class Account
 
     def update_all(attributes)
       all.update_all(attributes)
+    end
+
+    def includes(*_associations)
+      where
+    end
+
+    def eager_load(*_associations)
+      where
+    end
+
+    def preload(*_associations)
+      where
     end
 
     def select(*columns, &block)
@@ -1386,7 +1435,7 @@ class Account
 
   def update_attribute(name, value)
     public_send(:"#{name}=", value)
-    save
+    save(validate: false)
   end
 
   def update_column(name, value)
@@ -1988,8 +2037,11 @@ class Account
   def account_notes = AccountNote.where(account_id: id)
   def targeted_account_notes = AccountNote.where(target_account_id: id)
   def account_pins = AccountPin.where(account_id: id)
-  def endorsed_accounts = Account.where(id: AccountPin.where(account_id: id).select(:target_account_id))
-  def collections = Collection.where(account_id: id)
+  def endorsed_accounts
+    ids = AccountPin.where(account_id: id).to_a.map(&:target_account_id)
+    Account.where(id: ids)
+  end
+  def collections = ::Collection.where(account_id: id)
   def collection_items = CollectionItem.where(account_id: id)
   def conversations = AccountConversation.where(account_id: id)
   def keypairs
@@ -2165,7 +2217,7 @@ class Account
     return false unless feature_approval_policy.zero?
 
     Rails.cache.fetch("feature_approval_policy_availability:#{domain}", expires_in: 30.minutes) do
-      where(domain: domain).not(id: id).feature_policy_nonzero.exists?
+      self.class.where(domain: domain).not(id: id).feature_policy_nonzero.exists?
     end
   end
 
@@ -2329,6 +2381,16 @@ class Account
 
   def emojifiable_text
     [note, display_name, fields.map(&:name), fields.map(&:value)].join(' ')
+  end
+
+  def clean_feed_manager
+    FeedManager.instance.clean_feeds!(:home, [id])
+  end
+
+  # The retired owned_lists association used to clean each list feed through
+  # the retired List before_destroy hook. Rows cascade from the account delete.
+  def clean_owned_list_feeds
+    FeedManager.instance.clean_feeds!(:list, Lists::List.owned_ids(id))
   end
 
   def ensure_keys!

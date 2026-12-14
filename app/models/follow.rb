@@ -120,6 +120,7 @@ class Follow
     end
     def paginate_by_max_id(limit, max_id = nil, since_id = nil)
       c = dup_collection
+      c.send(:parts) << :latest
       if max_id.present?
         c.send(:parts) << :id_lt
         c.send(:binds)[:max_id] = max_id.to_i

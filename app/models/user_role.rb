@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class UserRole
+  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
 
@@ -126,8 +127,20 @@ class UserRole
     def limit(value)
       dup_collection.tap { |c| c.send(:parts) << :limit; c.send(:binds)[:limit] = value.to_i }
     end
-    def where(conditions = nil)
+    def where(conditions = nil, *args)
       return self if conditions.nil?
+
+      if conditions.is_a?(String)
+        unless conditions.include?('permissions &') && conditions.include?('!= 0')
+          raise NotImplementedError, "unsupported UserRole SQL condition #{conditions}"
+        end
+
+        return dup_collection.tap do |c|
+          c.instance_variable_set(:@rows, nil)
+          c.send(:parts) << :permissions_any
+          c.send(:binds)[:mask] = args.first.to_i
+        end
+      end
 
       dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
     end
@@ -196,6 +209,9 @@ class UserRole
             parts << :id
             binds[:id] = value.to_i
           end
+        when :name
+          parts << :name
+          binds[:name] = value.to_s
         else
           raise NotImplementedError, "unsupported UserRole filter #{key}"
         end
@@ -254,7 +270,11 @@ class UserRole
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find UserRole')
     end
 
-    def where(conditions = nil)
+    def where(conditions = nil, *args)
+      if conditions.is_a?(String)
+        return Collection.new(nil, {}, [], {}, method(:load_collection)).where(conditions, *args)
+      end
+
       normalized = (conditions || {}).transform_keys(&:to_sym)
       base = Collection.new(nil, normalized, [], {}, method(:load_collection))
       base = base.where(conditions) if conditions && !conditions.empty?

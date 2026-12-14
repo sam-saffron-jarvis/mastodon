@@ -6,7 +6,7 @@ module BlockQueries
   Find = one 'SELECT to_jsonb(b) AS attributes FROM blocks b WHERE b.id = :id LIMIT 1'
   Collection = many <<~SQL.squish
     SELECT to_jsonb(b) AS attributes FROM blocks b
-    WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*uri*/ /*order*/ /*limit*/ /*offset*/
+    WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*uri*/ /*id_lt*/ /*id_gt*/ /*target_without_suspended*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:id, 'AND b.id = :id')
     .optional(:id_null, 'AND FALSE')
@@ -16,6 +16,11 @@ module BlockQueries
     .optional(:target_account_id, 'AND b.target_account_id = :target_account_id')
     .optional(:target_account_ids, 'AND b.target_account_id = ANY(:target_account_ids::bigint[])')
     .optional(:uri, 'AND b.uri = :uri')
+    .optional(:id_lt, 'AND b.id < :max_id')
+    .optional(:id_gt, 'AND b.id > :since_id')
+    .optional(:target_without_suspended, <<~SQL.squish)
+      AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = b.target_account_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL)
+    SQL
     .optional(:latest, order: 'ORDER BY b.id DESC')
     .optional(:ascending, order: 'ORDER BY b.id ASC')
     .optional(:limit, 'LIMIT :limit')

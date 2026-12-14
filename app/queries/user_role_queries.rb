@@ -7,10 +7,12 @@ module UserRoleQueries
   ByIds = many 'SELECT to_jsonb(r) AS attributes FROM user_roles r WHERE r.id = ANY(:ids::bigint[]) ORDER BY r.id ASC'
   Collection = many <<~SQL.squish
     SELECT to_jsonb(r) AS attributes FROM user_roles r
-    WHERE TRUE /*ids*/ /*id*/ /*assignable*/ /*order*/ /*limit*/ /*offset*/
+    WHERE TRUE /*ids*/ /*id*/ /*name*/ /*permissions_any*/ /*assignable*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:ids, 'AND r.id = ANY(:ids::bigint[])')
     .optional(:id, 'AND r.id = :id')
+    .optional(:name, 'AND r.name = :name')
+    .optional(:permissions_any, 'AND (r.permissions & :mask) <> 0')
     .optional(:assignable, 'AND r.id <> -99')
     .optional(:by_position, order: 'ORDER BY r.position ASC')
     .optional(:by_id, order: 'ORDER BY r.id ASC')
