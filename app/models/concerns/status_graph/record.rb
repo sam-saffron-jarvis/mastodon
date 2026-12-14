@@ -197,6 +197,10 @@ module StatusGraph
       public_send(attribute)
     end
 
+    def read_attribute_for_serialization(attribute)
+      public_send(attribute)
+    end
+
     def attributes
       self.class.attribute_names.to_h { |name| [name, self[name]] }
     end
