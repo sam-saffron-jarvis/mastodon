@@ -1167,6 +1167,15 @@ class Account
   end
 
   COLUMN_NAMES.each do |column|
+    next if method_defined?(:"#{column}?")
+
+    define_method(:"#{column}?") do
+      value = raw_attribute(column)
+      value.respond_to?(:zero?) ? !value.zero? : value.present?
+    end
+  end
+
+  COLUMN_NAMES.each do |column|
     define_method(:"will_save_change_to_#{column}?") do
       changes.key?(column)
     end
