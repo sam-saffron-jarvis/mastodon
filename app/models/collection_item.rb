@@ -62,10 +62,8 @@ class CollectionItem
 
   STATES.each do |name|
     define_method(:"#{name}?") { state == name }
+    define_method(:"#{name}!") { self.state = name }
   end
-
-  alias reject! rejected!
-  alias revoke! revoked!
 
   def collection
     return @collection if defined?(@collection)
