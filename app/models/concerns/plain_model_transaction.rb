@@ -55,4 +55,14 @@ module PlainModelTransaction
       NULL_TRANSACTION
     end
   end
+
+  def with_connection(**_options)
+    if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.respond_to?(:connection) && Mastodon::QsqlRuntime.ar_free?
+      yield Mastodon::QsqlRuntime.connection
+    elsif defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
+      ActiveRecord::Base.connection_pool.with_connection(**_options) { |connection| yield connection }
+    else
+      yield nil
+    end
+  end
 end

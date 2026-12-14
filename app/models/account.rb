@@ -2241,6 +2241,17 @@ class Account
   def to_param = username
   def to_log_human_identifier = acct
 
+  def ==(other)
+    return true if equal?(other)
+
+    other.instance_of?(self.class) && id.present? && id == other.id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [self.class, id].hash
+  end
+
   def excluded_from_timeline_account_ids
     Rails.cache.fetch("exclude_account_ids_for:#{id}") do
       block_relationships.pluck(:target_account_id) + blocked_by_relationships.pluck(:account_id) + NativeMute.excluded_ids(id)
@@ -2825,7 +2836,8 @@ class Account
   end
 
   def paperclip_attachment(name)
-    instance_variable_get(:"@#{name}_attachment") || instance_variable_set(:"@#{name}_attachment", Attachment.new(self, name)).paperclip
+    attachment = instance_variable_get(:"@#{name}_attachment") || instance_variable_set(:"@#{name}_attachment", Attachment.new(self, name))
+    attachment.paperclip
   rescue StandardError
     nil
   end

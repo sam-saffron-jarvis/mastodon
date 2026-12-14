@@ -324,10 +324,6 @@ class Follow
       Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
     end
 
-    def with_connection(**)
-      yield
-    end
-
     def find(id)
       row = read { |db| FollowQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
@@ -444,6 +440,17 @@ class Follow
   end
 
   def new_record? = @new_record
+
+  def ==(other)
+    return true if equal?(other)
+
+    other.instance_of?(self.class) && id.present? && id == other.id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [self.class, id].hash
+  end
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
   def readonly? = false

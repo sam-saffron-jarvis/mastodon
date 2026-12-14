@@ -340,6 +340,17 @@ class UserRole
   end
 
   def new_record? = @new_record
+
+  def ==(other)
+    return true if equal?(other)
+
+    other.instance_of?(self.class) && id.present? && id == other.id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [self.class, id].hash
+  end
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
   def readonly? = false
