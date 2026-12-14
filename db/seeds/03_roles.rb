@@ -7,5 +7,14 @@ UserRole.everyone
 default_roles = YAML.load_file(Rails.root.join('config', 'roles.yml'))
 
 default_roles.each_value do |config|
-  UserRole.create_with(position: config['position'], permissions_as_keys: config['permissions'], highlighted: true).find_or_create_by(name: config['name'])
+  next if UserRole.all.any? { |role| role.name == config['name'] }
+
+  UserRole.create!(
+    {
+      name: config['name'],
+      position: config['position'],
+      permissions_as_keys: config['permissions'],
+      highlighted: true,
+    }
+  )
 end
