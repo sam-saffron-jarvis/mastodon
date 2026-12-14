@@ -899,8 +899,40 @@ class Report
     :flag
   end
 
+  class StatusCollection
+    include Enumerable
+
+    def initialize(records)
+      @records = records
+    end
+
+    def with_includes = self
+    def includes(*) = self
+    def preload(*) = self
+    def each(&block) = @records.each(&block)
+    def to_a = @records
+    alias to_ary to_a
+    def empty? = @records.empty?
+    def any?(*args, &block) = @records.any?(*args, &block)
+    def size = @records.size
+    alias length size
+    def count(*args, &block) = args.empty? && !block ? @records.size : @records.count(*args, &block)
+    def first(*args) = @records.first(*args)
+    def last(*args) = @records.last(*args)
+    def [](index) = @records[index]
+    def include?(record) = @records.include?(record)
+    def pluck(*columns) = @records.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
+    def ==(other) = @records == (other.respond_to?(:to_a) ? other.to_a : other)
+  end
+
   def statuses
-    Status.with_discarded.where(id: status_ids)
+    ids = Array(status_ids).map(&:to_i).uniq
+    return StatusCollection.new([]) if ids.empty?
+
+    rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      StatusGraphQueries::FindStatusesAny.call(db, ids:)
+    end
+    StatusCollection.new(rows.map { |row| Status.instantiate(row.to_h.stringify_keys) })
   end
 
   def media_attachments_count
