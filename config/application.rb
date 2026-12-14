@@ -569,6 +569,18 @@ module Mastodon
         ModerationSubscriptionAdvisoryQueries::DeleteWhere
         ModerationSubscriptionAdvisoryQueries::DeleteForSubscription
       ).freeze,
+      follow_recommendation_write: %w(
+        FollowRecommendationQueries::Insert
+        FollowRecommendationQueries::Upsert
+        FollowRecommendationQueries::MarkStale
+        FollowRecommendationQueries::Refresh
+        FollowRecommendationQueries::DeleteStale
+        FollowRecommendationQueries::DeleteWhere
+        FollowRecommendationSuppressionQueries::Insert
+        FollowRecommendationSuppressionQueries::UpdateAccountId
+        FollowRecommendationSuppressionQueries::Delete
+        FollowRecommendationSuppressionQueries::DeleteWhere
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 
