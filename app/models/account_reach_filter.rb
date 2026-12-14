@@ -545,6 +545,7 @@ class AccountReachFilter
   end
 
   def insert_record
+    set_salt
     self.created_at ||= Time.current.floor(6)
     self.updated_at ||= Time.current.floor(6)
     binds = insert_binds

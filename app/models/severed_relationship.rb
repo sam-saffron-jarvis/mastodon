@@ -4,6 +4,7 @@ class SeveredRelationship
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   DIRECTIONS = { 'passive' => 0, 'active' => 1 }.freeze
   COLUMN_NAMES = %w(id direction languages notify show_reblogs created_at updated_at local_account_id relationship_severance_event_id remote_account_id).freeze
@@ -262,6 +263,17 @@ class SeveredRelationship
   end
 
   def new_record? = @new_record
+
+  def ==(other)
+    return true if equal?(other)
+
+    other.instance_of?(self.class) && id.present? && id == other.id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [self.class, id].hash
+  end
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
   def readonly? = false
@@ -288,16 +300,19 @@ class SeveredRelationship
   def active? = self[:direction] == 1
   def passive? = self[:direction] == 0
 
-  def local_account = Account.find_by(id: local_account_id)
-  def remote_account = Account.find_by(id: remote_account_id)
-  def relationship_severance_event = RelationshipSeveranceEvent.find_by(id: relationship_severance_event_id)
+  def local_account = assigned_association(:local_account) || Account.find_by(id: local_account_id)
+  def remote_account = assigned_association(:remote_account) || Account.find_by(id: remote_account_id)
+  def relationship_severance_event = assigned_association(:relationship_severance_event) || RelationshipSeveranceEvent.find_by(id: relationship_severance_event_id)
   def local_account=(value)
+    remember_association(:local_account, value)
     self.local_account_id = value&.id
   end
   def remote_account=(value)
+    remember_association(:remote_account, value)
     self.remote_account_id = value&.id
   end
   def relationship_severance_event=(value)
+    remember_association(:relationship_severance_event, value)
     self.relationship_severance_event_id = value&.id
   end
 
@@ -310,6 +325,9 @@ class SeveredRelationship
   end
 
   def save(**options)
+    persist_assigned_association(:local_account, :local_account_id)
+    persist_assigned_association(:remote_account, :remote_account_id)
+    persist_assigned_association(:relationship_severance_event, :relationship_severance_event_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     if @new_record

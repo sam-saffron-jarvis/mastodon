@@ -752,6 +752,51 @@ class User
       where(role_id: matching_role_ids)
     end
 
+    def normalize_value_for(name, value)
+      case name.to_sym
+      when :email
+        value.is_a?(String) ? value.strip.downcase : value
+      when :locale
+        return value if value.blank?
+
+        I18n.available_locales.exclude?(value.to_sym) ? nil : value
+      when :time_zone
+        return value if value.blank?
+
+        ActiveSupport::TimeZone[value].nil? ? nil : value
+      when :chosen_languages
+        value.present? ? value.compact_blank.presence : value
+      else
+        value
+      end
+    end
+
+    def nested_attributes_options
+      @nested_attributes_options ||= { invite_request: { allow_destroy: false, update_only: false, reject_if: :all_blank } }
+    end
+
+    AssociationReflection = Struct.new(:name, :macro, :options, keyword_init: true) do
+      def class_name = options[:class_name] || name.to_s.classify
+      def klass = class_name.constantize
+      def collection? = macro == :has_many
+      def belongs_to? = macro == :belongs_to
+      def has_one? = macro == :has_one
+      def polymorphic? = !!options[:polymorphic]
+      def through_reflection = nil
+      def active_record? = true
+    end
+
+    def reflect_on_association(name)
+      @associations ||= {
+        account: AssociationReflection.new(name: :account, macro: :belongs_to, options: { class_name: 'Account', inverse_of: :user, required: true, optional: false }),
+        invite: AssociationReflection.new(name: :invite, macro: :belongs_to, options: { class_name: 'Invite', optional: true }),
+        invites: AssociationReflection.new(name: :invites, macro: :has_many, options: { class_name: 'Invite', inverse_of: :user, dependent: nil }),
+        login_activities: AssociationReflection.new(name: :login_activities, macro: :has_many, options: { class_name: 'LoginActivity' }),
+        invite_request: AssociationReflection.new(name: :invite_request, macro: :has_one, options: { class_name: 'UserInviteRequest', inverse_of: :user, dependent: :destroy }),
+      }
+      @associations[name.to_sym]
+    end
+
     def skip_mx_check?
       Rails.env.local?
     end
@@ -1332,7 +1377,7 @@ class User
 
   def valid?(context = nil)
     prepare_for_validation unless @preparing_for_validation
-    super
+    super(context || (new_record? ? :create : :update))
   end
 
   def valid_for_save?
@@ -1673,6 +1718,11 @@ class User
     request = UserInviteRequest.new({ user_id: id }.merge(attributes))
     association(:invite_request).target = request
     request
+  end
+
+  def invite_request=(value)
+    association(:invite_request).target = value
+    value.association(:user).target = self if value.respond_to?(:association)
   end
 
   def invite_request_attributes=(attributes)
@@ -2090,7 +2140,7 @@ class User
 
   def send_devise_notification(notification, *args, **kwargs)
     kwargs = args.pop if args.last.is_a?(Hash) && kwargs.empty?
-    transaction = current_transaction
+    transaction = self.class.current_transaction
     if transaction.respond_to?(:records) && Array(transaction.records).include?(self)
       pending_devise_notifications << [notification, args, kwargs]
     else
@@ -2133,7 +2183,7 @@ class User
   def generate_otp_backup_codes!
     length = self.class.otp_backup_code_length.to_i
     count = self.class.otp_number_of_backup_codes.to_i
-    codes = Array.new(count) { SecureRandom.random_number(10**length).to_s.rjust(length, '0') }
+    codes = Array.new(count) { SecureRandom.hex(length) }
     self.otp_backup_codes = codes.map { |code| BCrypt::Password.create(code, cost: Devise.stretches).to_s }
     save(validate: false)
     codes

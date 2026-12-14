@@ -306,22 +306,24 @@ module Doorkeeper
 
             parts << :refresh_token
             binds[:refresh_token] = value
-          when :application_id
+          when :application_id, :application
+            value = value.id if key == :application && value.respond_to?(:id)
             if value.nil?
               parts << :application_id_null
             elsif value.is_a?(Array)
               parts << :application_ids
-              binds[:application_ids] = value.map { |v| cast_id(v) }.compact
+              binds[:application_ids] = value.map { |v| v.respond_to?(:id) ? v.id : cast_id(v) }.compact
             else
               parts << :application_id
               binds[:application_id] = cast_id(value)
             end
-          when :resource_owner_id
+          when :resource_owner_id, :resource_owner
+            value = value.id if key == :resource_owner && value.respond_to?(:id)
             if value.nil?
               parts << :resource_owner_id_null
             elsif value.is_a?(Array)
               parts << :resource_owner_ids
-              binds[:resource_owner_ids] = value.map { |v| cast_id(v) }.compact
+              binds[:resource_owner_ids] = value.map { |v| v.respond_to?(:id) ? v.id : cast_id(v) }.compact
             else
               parts << :resource_owner_id
               binds[:resource_owner_id] = resource_owner_id_for(value)
