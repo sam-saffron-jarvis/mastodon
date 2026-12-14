@@ -15,7 +15,7 @@ class ActivityPub::Activity::Add < ActivityPub::Activity
     when @account.collections_url
       add_collection
     else
-      @collection = @account.collections.find_by(uri: value_or_id(@json['target']))
+      @collection = Collection.where(account_id: @account.id).find_by(uri: value_or_id(@json['target']))
       add_collection_item if @collection
     end
   end
@@ -27,7 +27,7 @@ class ActivityPub::Activity::Add < ActivityPub::Activity
 
     return unless !status.nil? && status.account_id == @account.id && !@account.pinned?(status)
 
-    StatusPin.create!(account: @account, status: status)
+    StatusPin.create!(account_id: @account.id, status_id: status.id)
   end
 
   def add_featured_tags

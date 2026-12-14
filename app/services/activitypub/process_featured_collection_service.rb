@@ -16,7 +16,7 @@ class ActivityPub::ProcessFeaturedCollectionService
 
     with_redis_lock("collection:#{@json['id']}") do
       ApplicationRecord.transaction do
-        @collection = @account.collections.find_by(uri: @json['id']) || Collection.new(account_id: @account.id, uri: @json['id'])
+        @collection = Collection.where(account_id: @account.id).find_by(uri: @json['id']) || Collection.new(account_id: @account.id, uri: @json['id'])
 
         @collection.update!(collection_attributes)
 
