@@ -70,11 +70,8 @@ class InitialStateSerializer < ActiveModel::Serializer
 
   def accounts
     store = {}
-
-    ActiveRecord::Associations::Preloader.new(
-      records: [object.current_account, object.admin, object.owner, object.disabled_account, object.moved_to_account].compact,
-      associations: [:account_stat, { user: :role, moved_to_account: [:account_stat, { user: :role }] }]
-    ).call
+    listed_accounts = [object.current_account, object.admin, object.owner, object.disabled_account, object.moved_to_account].compact
+    preload_accounts(listed_accounts.uniq, {})
 
     store[object.current_account.id.to_s]  = serialized_account(object.current_account) if object.current_account
     store[object.admin.id.to_s]            = serialized_account(object.admin) if object.admin
@@ -142,6 +139,22 @@ class InitialStateSerializer < ActiveModel::Serializer
 
   def object_account_user
     object.current_account.user
+  end
+
+  def preload_accounts(accounts, seen)
+    accounts.each do |account|
+      next if account.nil? || seen[account.id]
+
+      seen[account.id] = true
+      account.account_stat
+      user = account.user
+      next if user.nil?
+
+      user.account
+      user.role
+      moved = account.respond_to?(:moved_to_account) ? account.moved_to_account : nil
+      preload_accounts([moved], seen) if moved
+    end
   end
 
   def serialized_account(account)
