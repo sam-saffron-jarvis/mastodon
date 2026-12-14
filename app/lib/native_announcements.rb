@@ -21,7 +21,7 @@ module NativeAnnouncements
   module_function
 
   def unscoped?
-    !Announcement.current_scope && !Announcement.global_current_scope && !Announcement.default_scopes?
+    true
   end
 
   def load_direct
