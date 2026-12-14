@@ -406,6 +406,29 @@ module Mastodon
         FaspSubscriptionQueries::Delete
         FaspSubscriptionQueries::DeleteForProvider
       ).freeze,
+      notification_write: %w(
+        NotificationQueries::Insert
+        NotificationQueries::Update
+        NotificationQueries::Delete
+        NotificationQueries::DeleteWhere
+        "NotificationQueries::DeleteWhere[account_id]"
+        "NotificationQueries::DeleteWhere[from_account_id]"
+        "NotificationQueries::DeleteWhere[from_account_ids]"
+        "NotificationQueries::DeleteWhere[id]"
+        "NotificationQueries::DeleteWhere[ids]"
+        NotificationRequestQueries::Insert
+        NotificationRequestQueries::Update
+        NotificationRequestQueries::Delete
+        NotificationRequestQueries::DeleteWhere
+        "NotificationRequestQueries::DeleteWhere[account_id]"
+        "NotificationRequestQueries::DeleteWhere[from_account_id]"
+        "NotificationRequestQueries::DeleteWhere[from_account_ids]"
+        "NotificationRequestQueries::DeleteWhere[id]"
+        "NotificationRequestQueries::DeleteWhere[ids]"
+        "NotificationRequestQueries::DeleteWhere[account_id,from_account_id]"
+        "NotificationQueries::DeleteWhere[account_id,from_account_id]"
+        "NotificationQueries::DeleteWhere[account_id,from_account_ids]"
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 
