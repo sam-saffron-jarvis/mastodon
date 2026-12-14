@@ -37,7 +37,7 @@ module UserQueries
       /*approved*/ /*pending*/ /*disabled*/ /*enabled*/ /*confirmed*/ /*unconfirmed*/
       /*confirmation_sent_null*/ /*unconfirmed_email*/ /*signed_recently*/ /*not_signed_recently*/
       /*current_sign_in_lt*/ /*current_sign_in_gte*/ /*created_at_gt*/ /*created_at_gte*/ /*created_at_lt*/ /*created_at_lte*/
-      /*account_available*/ /*except_ids*/ /*order*/ /*limit*/ /*offset*/
+      /*account_available*/ /*except_ids*/ /*matches_ip*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:ids, 'AND u.id = ANY(:ids::bigint[])')
     .optional(:id, 'AND u.id = :id')
@@ -68,6 +68,9 @@ module UserQueries
                   AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL)
     SQL
     .optional(:except_ids, 'AND u.id <> ALL(:except_ids::bigint[])')
+    .optional(:matches_ip, <<~SQL.squish)
+      AND EXISTS (SELECT 1 FROM user_ips ui WHERE ui.user_id = u.id AND ui.ip << :cidr::inet)
+    SQL
     .optional(:recent, order: 'ORDER BY u.id DESC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')

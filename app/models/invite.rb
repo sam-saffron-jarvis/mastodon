@@ -4,6 +4,7 @@ class Invite
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   COMMENT_SIZE_LIMIT = 420
   ELIGIBLE_CODE_CHARACTERS = [*('a'..'z'), *('A'..'Z'), *('0'..'9')].freeze
@@ -220,14 +221,16 @@ class Invite
   end
 
   def user
-    User.find_by(id: user_id)
+    assigned_association(:user) || User.find_by(id: user_id)
   end
 
   def user=(record)
+    remember_association(:user, record)
     self.user_id = record&.id
   end
 
   def save(**options)
+    persist_assigned_association(:user, :user_id)
     set_code if new_record? && code.blank?
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 

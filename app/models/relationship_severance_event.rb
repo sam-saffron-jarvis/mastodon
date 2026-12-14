@@ -205,9 +205,9 @@ class RelationshipSeveranceEvent
       self.purged = false if purged.nil?
       self.created_at ||= Time.current.floor(6)
       self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys.merge(type_value: self[:type])
+      binds = attributes.symbolize_keys.except(:id, :type).merge(type_value: self[:type])
       row = self.class.write do |db|
-        id.present? ? RelationshipSeveranceEventQueries::InsertWithId.call(db, **binds) : RelationshipSeveranceEventQueries::Insert.call(db, **binds.except(:id))
+        id.present? ? RelationshipSeveranceEventQueries::InsertWithId.call(db, **binds.merge(id: id)) : RelationshipSeveranceEventQueries::Insert.call(db, **binds)
       end
       self.id = row.id
       self.created_at = row.created_at
@@ -215,7 +215,7 @@ class RelationshipSeveranceEvent
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
-      binds = attributes.symbolize_keys.merge(id: id, updated_at: updated_at, type_value: self[:type])
+      binds = attributes.symbolize_keys.except(:created_at, :type).merge(id: id, updated_at: updated_at, type_value: self[:type])
       row = self.class.write { |db| RelationshipSeveranceEventQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
     end

@@ -4,6 +4,7 @@ class AccountStatusesCleanupPolicy
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
   include Redisable
 
   ALLOWED_MIN_STATUS_AGE = [
@@ -374,6 +375,7 @@ class AccountStatusesCleanupPolicy
   end
 
   def account=(record)
+    remember_association(:account, record)
     self.account_id = record&.id
     association(:account).target = record
   end
@@ -450,6 +452,7 @@ class AccountStatusesCleanupPolicy
   end
 
   def save(**options)
+    persist_assigned_association(:account, :account_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     @new_record ? insert_record : update_record

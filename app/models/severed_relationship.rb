@@ -315,9 +315,9 @@ class SeveredRelationship
     if @new_record
       self.created_at ||= Time.current.floor(6)
       self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys.merge(direction_value: self[:direction])
+      binds = attributes.symbolize_keys.except(:id, :direction).merge(direction_value: self[:direction])
       row = self.class.write do |db|
-        id.present? ? SeveredRelationshipQueries::InsertWithId.call(db, **binds) : SeveredRelationshipQueries::Insert.call(db, **binds.except(:id))
+        id.present? ? SeveredRelationshipQueries::InsertWithId.call(db, **binds.merge(id: id)) : SeveredRelationshipQueries::Insert.call(db, **binds)
       end
       self.id = row.id
       self.created_at = row.created_at
@@ -325,7 +325,7 @@ class SeveredRelationship
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
-      binds = attributes.symbolize_keys.merge(id: id, updated_at: updated_at, direction_value: self[:direction])
+      binds = attributes.symbolize_keys.except(:created_at, :direction).merge(id: id, updated_at: updated_at, direction_value: self[:direction])
       row = self.class.write { |db| SeveredRelationshipQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
     end

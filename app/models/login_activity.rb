@@ -4,6 +4,7 @@ class LoginActivity
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   COLUMN_NAMES = %w(id authentication_method failure_reason ip provider success user_agent created_at user_id).freeze
   METHODS = %w(password otp webauthn sign_in_token omniauth).freeze
@@ -262,6 +263,7 @@ class LoginActivity
   def changed? = true
 
   def save(**options)
+    persist_assigned_association(:user, :user_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     self.created_at ||= Time.current.floor(6)
@@ -291,8 +293,11 @@ class LoginActivity
     save!
   end
 
-  def user = User.find_by(id: user_id)
+  def user
+    assigned_association(:user) || User.find_by(id: user_id)
+  end
   def user=(record)
+    remember_association(:user, record)
     self.user_id = record&.id
   end
   def destroy

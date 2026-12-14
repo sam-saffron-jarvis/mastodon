@@ -165,8 +165,8 @@ class WebauthnCredential
 
   def validate_uniqueness
     if persisted?
-      errors.add(:external_id, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsExternalId.call(db, external_id: external_id, except_id: id.to_i) }
-      errors.add(:nickname, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsNickname.call(db, nickname: nickname, user_id: user_id.to_i, except_id: id.to_i) }
+      errors.add(:external_id, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsExternalId.variant(:except_id).call(db, external_id: external_id, id: id) }
+      errors.add(:nickname, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsNickname.variant(:except_id).call(db, nickname: nickname, user_id: user_id.to_i, id: id) }
     else
       errors.add(:external_id, :taken) if self.class.find_by(external_id: external_id)
       errors.add(:nickname, :taken) if self.class.where(user_id: user_id, external_id: external_id).any? && self.class.where(user_id: user_id).pluck(:nickname).include?(nickname)

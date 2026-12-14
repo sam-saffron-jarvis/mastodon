@@ -4,6 +4,7 @@ class AccountReachFilter
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
   include Redisable
   include Lockable
 
@@ -331,6 +332,15 @@ class AccountReachFilter
 
   validates :account_id, presence: true
 
+  def account
+    assigned_association(:account) || (account_id ? Account.find_by(id: account_id) : nil)
+  end
+
+  def account=(record)
+    remember_association(:account, record)
+    self.account_id = record&.id
+  end
+
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
@@ -468,6 +478,7 @@ class AccountReachFilter
   end
 
   def save(**options)
+    persist_assigned_association(:account, :account_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     @new_record ? insert_record : update_record

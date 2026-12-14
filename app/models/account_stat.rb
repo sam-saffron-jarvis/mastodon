@@ -4,6 +4,7 @@ class AccountStat
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   COLUMN_NAMES = %w(id account_id followers_count following_count statuses_count last_status_at created_at updated_at).freeze
 
@@ -470,6 +471,7 @@ class AccountStat
   end
 
   def account=(record)
+    remember_association(:account, record)
     self.account_id = record&.id
     association(:account).target = record
   end
@@ -487,6 +489,7 @@ class AccountStat
   end
 
   def save(**options)
+    persist_assigned_association(:account, :account_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     @new_record ? insert_record : update_record

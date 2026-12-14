@@ -4,6 +4,7 @@ class Identity
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   COLUMN_NAMES = %w(id provider uid created_at updated_at user_id).freeze
 
@@ -162,7 +163,10 @@ class Identity
   def validate_uniqueness
     return if uid.blank? || provider.blank?
 
-    exists = self.class.read { |db| IdentityQueries::ExistsUidProvider.call(db, uid: uid, provider: provider, except_id: id.to_i) }
+    query = IdentityQueries::ExistsUidProvider.variant(*(persisted? ? [:except_id] : []))
+    binds = { uid: uid, provider: provider }
+    binds[:id] = id if persisted?
+    exists = self.class.read { |db| query.call(db, **binds) }
     errors.add(:uid, :taken) if exists && persisted?
     if !persisted?
       existing = self.class.find_by(uid: uid, provider: provider)
@@ -171,6 +175,7 @@ class Identity
   end
 
   def save(**options)
+    persist_assigned_association(:user, :user_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     if @new_record
@@ -210,10 +215,11 @@ class Identity
   end
 
   def user
-    User.find_by(id: user_id)
+    assigned_association(:user) || User.find_by(id: user_id)
   end
 
   def user=(record)
+    remember_association(:user, record)
     self.user_id = record&.id
   end
 

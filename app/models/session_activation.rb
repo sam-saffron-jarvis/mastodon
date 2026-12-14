@@ -4,6 +4,7 @@ class SessionActivation
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   DEFAULT_SCOPES = %w(read write follow).freeze
   COLUMN_NAMES = %w(id ip user_agent created_at updated_at access_token_id session_id user_id web_push_subscription_id).freeze
@@ -333,10 +334,11 @@ class SessionActivation
   def platform = detection.platform.id
 
   def user
-    User.find_by(id: user_id)
+    assigned_association(:user) || User.find_by(id: user_id)
   end
 
   def user=(record)
+    remember_association(:user, record)
     self.user_id = record&.id
   end
 
@@ -373,6 +375,7 @@ class SessionActivation
   end
 
   def save(**options)
+    persist_assigned_association(:user, :user_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     self.user_agent ||= ''

@@ -12,6 +12,7 @@ class User
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
   include LanguagesHelper
   include Redisable
   include User::Activity
@@ -731,11 +732,17 @@ class User
     end
 
     def matches_email(value)
-      Collection.new.tap { |c| c.parts << :email_prefix; c.binds[:email_prefix] = value.to_s }
+      Collection.new.tap do |c|
+        c.send(:parts) << :email_prefix
+        c.send(:binds)[:email_prefix] = value.to_s
+      end
     end
 
-    def matches_ip(_value)
-      Collection.new
+    def matches_ip(value)
+      Collection.new.tap do |c|
+        c.send(:parts) << :matches_ip
+        c.send(:binds)[:cidr] = value.to_s
+      end
     end
 
     def those_who_can(*any_of_privileges)
@@ -1027,6 +1034,13 @@ class User
     public_send(name)
   end
 
+  def attributes_before_type_cast
+    COLUMN_NAMES.index_with do |name|
+      attribute = @attributes[name.to_s] if @attributes.respond_to?(:[])
+      attribute.respond_to?(:value_before_type_cast) ? attribute.value_before_type_cast : send(name)
+    end
+  end
+
   def attributes_for_database
     attrs = {}
     COLUMN_NAMES.each do |column|
@@ -1159,11 +1173,18 @@ class User
   end
 
   def save(**options)
+    return false if @saving_record
+
+    @saving_record = true
     validate = options[:validate] != false
     return false if validate && !valid_for_save?
 
     @new_record ? insert_record(validate:) : update_record
+  ensure
+    @saving_record = false
   end
+
+  def saving_record? = !!@saving_record
 
   def save!(**options)
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
@@ -1550,6 +1571,7 @@ class User
 
   def account=(value)
     association(:account).target = value
+    value.association(:user).target = self if value.respond_to?(:association)
     self[:account_id] = value&.id
   end
 
@@ -2067,7 +2089,13 @@ class User
   end
 
   def send_devise_notification(notification, *args, **kwargs)
-    pending_devise_notifications << [notification, args, kwargs]
+    kwargs = args.pop if args.last.is_a?(Hash) && kwargs.empty?
+    transaction = current_transaction
+    if transaction.respond_to?(:records) && Array(transaction.records).include?(self)
+      pending_devise_notifications << [notification, args, kwargs]
+    else
+      render_and_send_devise_message(notification, *args, **kwargs)
+    end
   end
 
   def send_pending_devise_notifications
@@ -2103,7 +2131,9 @@ class User
   end
 
   def generate_otp_backup_codes!
-    codes = Array.new(10) { SecureRandom.random_number(10**10).to_s.rjust(10, '0') }
+    length = self.class.otp_backup_code_length.to_i
+    count = self.class.otp_number_of_backup_codes.to_i
+    codes = Array.new(count) { SecureRandom.random_number(10**length).to_s.rjust(length, '0') }
     self.otp_backup_codes = codes.map { |code| BCrypt::Password.create(code, cost: Devise.stretches).to_s }
     save(validate: false)
     codes

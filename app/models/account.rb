@@ -1697,11 +1697,24 @@ class Account
     @destroyed = false
     @previously_new_record = true
     persist_assigned_keypairs
+    persist_assigned_user
     create_dependent_after_insert
     changes_applied
     run_after_save
     run_after_commit(:create)
     true
+  end
+
+  def persist_assigned_user
+    loaded, user = preloaded_value(:user)
+    return unless loaded && user
+    return if user.respond_to?(:saving_record?) && user.saving_record?
+
+    user.association(:account).target = self if user.respond_to?(:association)
+    unless user.persisted?
+      user.account_id = id if user.respond_to?(:account_id=)
+      raise Mastodon::Persistence::RecordInvalid, user unless user.save
+    end
   end
 
   def persist_assigned_keypairs
@@ -1860,6 +1873,7 @@ class Account
 
   def build_user(attributes = {})
     user = User.new(attributes.merge(account_id: id))
+    user.association(:account).target = self if user.respond_to?(:association)
     association(:user).target = user
     user
   end
@@ -1872,6 +1886,7 @@ class Account
 
   def user=(value)
     association(:user).target = value
+    value.association(:account).target = self if value.respond_to?(:association)
     self.user_id = value&.id if respond_to?(:user_id=)
   end
 

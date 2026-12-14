@@ -4,6 +4,7 @@ class Block
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   COLUMN_NAMES = %w(id uri created_at updated_at account_id target_account_id).freeze
 
@@ -472,10 +473,14 @@ class Block
   end
 
   def account=(value)
+    remember_association(:account, value)
+    association(:account).target = value
     self.account_id = value&.id
   end
 
   def target_account=(value)
+    remember_association(:target_account, value)
+    association(:target_account).target = value
     self.target_account_id = value&.id
   end
 
@@ -484,6 +489,8 @@ class Block
   end
 
   def save(**options)
+    persist_assigned_association(:account, :account_id)
+    persist_assigned_association(:target_account, :target_account_id)
     set_uri if new_record? && uri.nil?
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
