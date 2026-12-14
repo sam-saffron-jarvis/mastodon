@@ -14,7 +14,7 @@ class AnnualReportsPresenter
   end
 
   def statuses
-    @statuses ||= Status.where(id: @annual_reports.flat_map(&:status_ids)).with_includes
+    @statuses ||= Status.find_many(@annual_reports.flat_map(&:status_ids))
   end
 
   def self.model_name

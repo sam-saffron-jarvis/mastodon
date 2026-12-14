@@ -15,17 +15,180 @@
 #  account_id     :bigint(8)        not null
 #
 
-class GeneratedAnnualReport < ApplicationRecord
-  belongs_to :account
+# Plain ActiveModel replacement for the retired GeneratedAnnualReport
+# ActiveRecord model. Reads and writes use GeneratedAnnualReportQueries.
+class GeneratedAnnualReport
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include ActiveModel::Validations::Callbacks
+  extend ActiveModel::Naming
 
-  scope :pending, -> { where(viewed_at: nil) }
+  INSERT_LABEL = 'GeneratedAnnualReportQueries::Insert'.freeze
+  MARK_VIEWED_LABEL = 'GeneratedAnnualReportQueries::MarkViewed'.freeze
+  DELETE_FOR_ACCOUNT_LABEL = 'GeneratedAnnualReportQueries::DeleteForAccount'.freeze
+
+  attribute :id, :integer, limit: 8
+  attribute :account_id, :integer, limit: 8
+  attribute :data, :string
+  attribute :schema_version, :integer
+  attribute :share_key, :string
+  attribute :viewed_at, ActiveRecord::Type::DateTime.new
+  attribute :year, :integer
+  attribute :created_at, ActiveRecord::Type::DateTime.new
+  attribute :updated_at, ActiveRecord::Type::DateTime.new
+
+  attr_writer :account
+
+  class Collection
+    include Enumerable
+
+    def initialize(account_id:)
+      @account_id = account_id
+    end
+
+    def pending
+      @pending ||= GeneratedAnnualReport.read { |db| GeneratedAnnualReportQueries::PendingForAccount.call(db, account_id: @account_id) }
+                          .map { |row| GeneratedAnnualReport.from_row(row) }
+    end
+
+    def destroy_all
+      GeneratedAnnualReport.write(GeneratedAnnualReport::DELETE_FOR_ACCOUNT_LABEL) do |db|
+        GeneratedAnnualReportQueries::DeleteForAccount.call(db, account_id: @account_id)
+      end
+    end
+
+    def to_a = pending
+    def each(&block) = pending.each(&block)
+    def first = pending.first
+    def empty? = pending.empty?
+    def size = pending.size
+    alias length size
+  end
+
+  class << self
+    def i18n_scope = :activerecord
+
+    def model_name
+      @model_name ||= ActiveModel::Name.new(self, nil, name)
+    end
+
+    def instantiate(attributes)
+      record = new(attributes)
+      record.send(:mark_persisted!)
+      record
+    end
+
+    def from_row(row)
+      instantiate(row.to_h)
+    end
+
+    def read
+      Qsql.source.with(connection_owner: self) { |db| yield db }
+    end
+
+    def write(label)
+      if Mastodon::QsqlRuntime.ar_free?
+        Qsql.source.with(connection_owner: self, allowed_writes: [label]) { |db| yield db }
+      else
+        Qsql.source.with(connection_owner: self) { |db| yield db }
+      end
+    end
+
+    def where(account_id: nil, account: nil, **attributes)
+      id = account_id || account&.id || attributes[:account_id]
+      Collection.new(account_id: id)
+    end
+
+    def count
+      read { |db| GeneratedAnnualReportQueries::Count.call(db) }
+    end
+
+    def exists?(account: nil, account_id: nil, year: nil, **attributes)
+      id = account_id || account&.id || attributes[:account_id]
+      yr = year || attributes[:year]
+      !read { |db| GeneratedAnnualReportQueries::Exists.call(db, account_id: id, year: yr) }.nil?
+    end
+
+    def find_by(account: nil, account_id: nil, year: nil, share_key: nil, **attributes)
+      id = account_id || account&.id || attributes[:account_id]
+      yr = year || attributes[:year]
+      sk = share_key.nil? ? attributes[:share_key] : share_key
+      row = if sk.nil?
+              read { |db| GeneratedAnnualReportQueries::FindByAccountAndYear.call(db, account_id: id, year: yr) }
+            else
+              read { |db| GeneratedAnnualReportQueries::FindByAccountYearShareKey.call(db, account_id: id, year: yr, share_key: sk) }
+            end
+      row ? from_row(row) : nil
+    end
+
+    def find_by!(**attributes)
+      find_by(**attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find GeneratedAnnualReport")
+    end
+
+    def find(id)
+      row = read { |db| GeneratedAnnualReportQueries::FindById.call(db, id: id) }
+      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find GeneratedAnnualReport with 'id'=#{id.inspect}")
+    end
+
+    def create(account: nil, account_id: nil, year:, schema_version:, data:, share_key: nil, viewed_at: nil)
+      id = account_id || account&.id
+      now = Time.now.utc
+      encoded = data.is_a?(String) ? data : ActiveSupport::JSON.encode(data)
+      row = write(INSERT_LABEL) do |db|
+        GeneratedAnnualReportQueries::Insert.call(
+          db,
+          account_id: id, data: encoded, schema_version:, share_key:, viewed_at:,
+          year:, created_at: now, updated_at: now
+        )
+      end
+      from_row(row)
+    end
+  end
+
+  def initialize(attributes = nil)
+    @new_record = true
+    super(attributes || {})
+  end
+
+  def new_record? = @new_record == true
+  def persisted? = !new_record?
+
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    _write_attribute(attribute.to_s, value)
+  end
+
+  def data
+    raw = self[:data]
+    raw.is_a?(String) ? ActiveSupport::JSON.decode(raw) : raw
+  end
+
+  def data=(value)
+    self[:data] = value.is_a?(String) ? value : ActiveSupport::JSON.encode(value)
+  end
+
+  def account
+    return @account if defined?(@account) && @account
+    return nil if account_id.nil?
+
+    @account = Account.find_by(id: account_id)
+  end
 
   def viewed?
     viewed_at.present?
   end
 
   def view!
-    touch(:viewed_at)
+    now = Time.now.utc
+    self.class.write(MARK_VIEWED_LABEL) do |db|
+      GeneratedAnnualReportQueries::MarkViewed.call(db, id:, now:)
+    end
+    self.viewed_at = now
+    self.updated_at = now
+    true
   end
 
   def account_ids
@@ -39,5 +202,11 @@ class GeneratedAnnualReport < ApplicationRecord
 
   def status_ids
     data['top_statuses'].values
+  end
+
+  private
+
+  def mark_persisted!
+    @new_record = false
   end
 end

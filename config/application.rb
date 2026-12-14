@@ -133,6 +133,11 @@ module Mastodon
         NativeStatusCreationQueries::UpdateQuoteTargetStat[updated_at]
       ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
+      annual_report_write: %w(
+        GeneratedAnnualReportQueries::Insert
+        GeneratedAnnualReportQueries::MarkViewed
+        GeneratedAnnualReportQueries::DeleteForAccount
+      ).freeze,
       settings_write: %w(
         SettingQueries::Insert
         SettingQueries::Update
