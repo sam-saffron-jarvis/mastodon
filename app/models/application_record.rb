@@ -29,6 +29,10 @@ if Mastodon::QsqlRuntime.ar_free?
       def with_connection(**_options)
         yield Mastodon::QsqlRuntime.connection
       end
+
+      def run_commit_callbacks_on_first_saved_instances_in_transaction
+        true
+      end
     end
 
     def boolean_with_default(key, default_value)
