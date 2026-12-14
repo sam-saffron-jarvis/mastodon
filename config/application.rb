@@ -141,6 +141,11 @@ module Mastodon
         AppealQueries::Delete
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
+      terms_of_service_write: %w(
+        TermsOfServiceQueries::Insert
+        TermsOfServiceQueries::Update
+        TermsOfServiceQueries::Delete
+      ).freeze,
       announcement_write: %w(
         AnnouncementQueries::Insert
         AnnouncementQueries::Update
