@@ -39,11 +39,14 @@ module StatusGraph
     end
 
     class ArrayType < ActiveModel::Type::Value
+      PG_DECODER = PG::TextDecoder::Array.new
+
       def cast(value)
         return value if value.nil? || value.is_a?(Array)
-        return value.split(',').map(&:to_i) if value.is_a?(String) && value.start_with?('{') && value.end_with?('}')
-        return value[1..-2].split(',').map { |v| v.delete('"') } if value.is_a?(String) && value.start_with?('{')
+        return PG_DECODER.decode(value) if value.is_a?(String) && value.start_with?('{')
 
+        value
+      rescue ArgumentError
         value
       end
     end
@@ -62,7 +65,7 @@ module StatusGraph
     class IntegerArrayType < ArrayType
       def cast(value)
         result = super
-        result.is_a?(Array) ? result.map(&:to_i) : result
+        result.is_a?(Array) ? result.map { |item| item.nil? ? nil : item.to_i } : result
       end
     end
 
