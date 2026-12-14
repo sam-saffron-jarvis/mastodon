@@ -156,6 +156,15 @@ module Mastodon
         SiteUploadQueries::Update
         SiteUploadQueries::Delete
       ).freeze,
+      moderation_suggestion_write: %w(
+        ModerationSuggestionQueries::Insert
+        ModerationSuggestionQueries::Update
+        ModerationSuggestionQueries::Upsert
+        ModerationSuggestionQueries::Delete
+        ModerationSuggestionQueries::DeleteByIds
+        ModerationSuggestionQueries::UpdateStateByIds
+        ModerationSuggestionQueries::UpdateSubscriptionByIds
+      ).freeze,
       account_migration_write: %w(
         AccountMigrationQueries::Insert
         AccountMigrationQueries::Update
