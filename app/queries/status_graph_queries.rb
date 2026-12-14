@@ -43,6 +43,46 @@ module StatusGraphQueries
     ORDER BY s.id DESC LIMIT :limit
   SQL
 
+  AccountFeedStatuses = many <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.account_id = :account_id AND s.deleted_at IS NULL
+      /*visibilities*/ /*reblog_only*/ /*reblog_none*/ /*before_id*/ /*after_id*/
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+  AccountFeedStatuses.optional(:visibilities, 'AND s.visibility = ANY(:visibilities::int[])')
+    .optional(:reblog_none, 'AND s.reblog_of_id IS NULL')
+    .optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
+    .optional(:before_id, 'AND s.id < :before_id')
+    .optional(:after_id, 'AND s.id > :after_id')
+
+  StatusesByIdsAndAccount = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s
+    WHERE s.id = ANY(:ids::bigint[]) AND s.account_id = :account_id AND s.deleted_at IS NULL
+  SQL
+
+  ActiveMentionsForStatusIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT status_id, account_id FROM mentions
+    WHERE status_id = ANY(:ids::bigint[]) AND NOT silent ORDER BY id
+  SQL
+
+  ActiveMentionsByStatusesAndAccount = many(<<~SQL).skip_if_empty(:ids)
+    SELECT m.status_id FROM mentions m
+    WHERE m.status_id = ANY(:ids::bigint[]) AND m.account_id = :account_id AND NOT m.silent
+  SQL
+
+  TagFeedStatuses = many <<~SQL
+    SELECT s.* FROM statuses s
+    JOIN statuses_tags st ON st.status_id = s.id
+    WHERE st.tag_id = :tag_id AND s.deleted_at IS NULL AND s.visibility = 0
+      AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)
+      /*ids*/ /*exclude_account*/ /*exclude_following*/ /*exclude_tags*/
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+  TagFeedStatuses.optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
+    .optional(:exclude_account, 'AND s.account_id <> :exclude_account_id')
+    .optional(:exclude_following, 'AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer_id AND f.target_account_id = s.account_id)')
+    .optional(:exclude_tags, 'AND NOT EXISTS (SELECT 1 FROM statuses_tags forbidden WHERE forbidden.status_id = s.id AND forbidden.tag_id = ANY(:forbidden_tag_ids::bigint[]))')
+
   StatusesByReblogOf = many(<<~SQL).skip_if_empty(:ids)
     SELECT s.* FROM statuses s
     WHERE s.reblog_of_id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
@@ -115,6 +155,12 @@ module StatusGraphQueries
 
   TagsListable = many 'SELECT * FROM tags WHERE listable IS NULL OR listable = TRUE ORDER BY id ASC'
 
+  StatusesByUri = many(<<~SQL).skip_if_empty(:uris)
+    SELECT s.* FROM statuses s
+    WHERE s.uri = ANY(:uris::text[]) AND s.deleted_at IS NULL
+    ORDER BY s.id DESC
+  SQL
+
   StatusesByUriAndAccount = one <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.uri = :uri AND s.account_id = :account_id AND s.deleted_at IS NULL
@@ -182,6 +228,20 @@ module StatusGraphQueries
   UpdateStatusConversation = exec 'UPDATE statuses SET conversation_id = :conversation_id WHERE id = :id'
 
   # Graph reads for concrete Status instances.
+  MentionsByAccount = many <<~SQL
+    SELECT m.* FROM mentions m WHERE m.account_id = :account_id ORDER BY m.id
+  SQL
+
+  PollsByAccount = many <<~SQL
+    SELECT p.* FROM polls p WHERE p.account_id = :account_id ORDER BY p.id
+  SQL
+
+  StatusPinPair = one 'SELECT * FROM status_pins WHERE account_id = :account_id AND status_id = :status_id LIMIT 1'
+  StatusPinByStatus = one 'SELECT * FROM status_pins WHERE status_id = :status_id LIMIT 1'
+  StatusPinByAccount = one 'SELECT * FROM status_pins WHERE account_id = :account_id LIMIT 1'
+  StatusPinsByAccount = many 'SELECT * FROM status_pins WHERE account_id = :account_id ORDER BY id'
+  StatusPinIdsByAccount = many 'SELECT status_id FROM status_pins WHERE account_id = :account_id ORDER BY id'
+
   MentionsForStatus = many <<~SQL
     SELECT m.* FROM mentions m WHERE m.status_id = :status_id ORDER BY m.id
   SQL
@@ -262,6 +322,18 @@ module StatusGraphQueries
   SQL
   AttachMediaAttachment.optional :updated_at, ', updated_at = :updated_at'
   AttachMediaAttachment.variant(:timestamp)
+
+  AttachMediaAttachmentsByIds = exec <<~SQL
+    UPDATE media_attachments SET status_id = :status_id, updated_at = :updated_at
+    WHERE id = ANY(:ids::bigint[])
+  SQL
+
+  AccountMediaForUpdate = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM media_attachments
+    WHERE account_id = :account_id AND scheduled_status_id IS NULL
+      AND (status_id IS NULL OR status_id = :status_id)
+      AND id = ANY(:ids::bigint[])
+  SQL
 
   UnattachedMediaForAccount = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments

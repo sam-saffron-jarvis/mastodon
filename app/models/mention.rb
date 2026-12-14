@@ -51,6 +51,19 @@ class Mention
     end
 
     def native_quote_access_available? = false
+
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:account_id]
+        return read { |db| StatusGraphQueries::MentionsByAccount.call(db, account_id: attrs[:account_id]) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      if attrs.keys == [:status_id]
+        return read { |db| StatusGraphQueries::MentionsForStatus.call(db, status_id: attrs[:status_id]) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      raise ArgumentError, "Unsupported Mention condition: #{attributes.inspect}"
+    end
   end
 
   def account

@@ -66,6 +66,75 @@ class StatusPin
       record.save!
       record
     end
+
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.key?(:status) || attrs.key?(:status_id) || attrs.key?(:account_id)
+        status_id = attrs[:status]&.id || attrs[:status_id]
+        account_id = attrs[:account]&.id || attrs[:account_id]
+        query = if status_id && account_id
+                  StatusGraphQueries::StatusPinPair
+                elsif status_id
+                  StatusGraphQueries::StatusPinByStatus
+                else
+                  StatusGraphQueries::StatusPinByAccount
+                end
+        row = read do |db|
+          binds = { status_id: status_id, account_id: account_id }.compact
+          query.call(db, **binds)
+        end
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    class IdList < Array
+      def select(*columns, &block)
+        return super(&block) if block || columns.empty?
+
+        self
+      end
+    end
+
+    class Pins
+      include Enumerable
+
+      def initialize(account_id)
+        @account_id = account_id
+      end
+
+      def each(&block)
+        return to_a.each unless block
+
+        to_a.each(&block)
+      end
+
+      def to_a
+        @to_a ||= StatusPin.read { |db| StatusGraphQueries::StatusPinsByAccount.call(db, account_id: @account_id) }
+          .map { |row| StatusPin.instantiate(row.to_h.stringify_keys) }
+      end
+      alias to_ary to_a
+
+      def select(*columns, &block)
+        return to_a.select(&block) if block || columns.empty?
+
+        IdList.new(to_a.map(&columns.first))
+      end
+
+      def count(*args, &block) = args.any? || block ? to_a.count(*args, &block) : to_a.size
+      def empty? = to_a.empty?
+      def size = to_a.size
+      def first(*) = to_a.first(*)
+      def last(*) = to_a.last(*)
+    end
+
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:account_id]
+        return Pins.new(attrs[:account_id])
+      end
+      raise ArgumentError, "Unsupported StatusPin condition: #{attributes.inspect}"
+    end
   end
 
   def save(**options)

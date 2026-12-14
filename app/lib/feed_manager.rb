@@ -130,14 +130,12 @@ class FeedManager
 
     timeline_key = key(:home, into_account.id)
     aggregate    = into_account.user&.aggregates_reblogs?
-    query        = from_account.statuses.list_eligible_visibility.includes(reblog: :account).limit(FeedManager::MAX_ITEMS / 4)
-
+    after_id = nil
     if redis.zcard(timeline_key) >= FeedManager::MAX_ITEMS / 4
-      oldest_home_score = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
-      query = query.where('id > ?', oldest_home_score)
+      after_id = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
     end
-
-    statuses = query.to_a
+    statuses = Status.account_feed_statuses(from_account.id, limit: FeedManager::MAX_ITEMS / 4,
+                                            visibilities: %i(public unlisted private), after_id: after_id)
     crutches = build_crutches(into_account.id, statuses)
 
     statuses.each do |status|
@@ -160,18 +158,12 @@ class FeedManager
     changes = changed_setting_to(true, account, old_post_setting, old_reblog_setting)
     return if changes.blank?
 
-    statuses = account.statuses.includes(reblog: :account).limit(FeedManager::MAX_ITEMS / 4)
-    case changes
-    when [:post]
-      statuses = account.statuses.includes(reblog: :account).where(reblog_of_id: nil).limit(FeedManager::MAX_ITEMS / 4)
-    when [:reblog]
-      statuses = account.statuses.includes(reblog: :account).where.not(reblog_of_id: nil).limit(FeedManager::MAX_ITEMS / 4)
-    end
-
+    reblog = changes == [:reblog] ? true : (changes == [:post] ? false : nil)
+    after_id = nil
     if redis.zcard(timeline_key) >= FeedManager::MAX_ITEMS / 4
-      oldest_home_score = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
-      statuses = statuses.where('id > ?', oldest_home_score)
+      after_id = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
     end
+    statuses = Status.account_feed_statuses(account.id, limit: FeedManager::MAX_ITEMS / 4, reblog: reblog, after_id: after_id)
 
     statuses.each do |status|
       add_to_feed(:home, account.id, status, aggregate_reblogs: aggregate)
@@ -189,14 +181,12 @@ class FeedManager
 
     timeline_key = key(:list, list.id)
     aggregate    = list.account.user&.aggregates_reblogs?
-    query        = from_account.statuses.list_eligible_visibility.includes(reblog: :account).limit(FeedManager::MAX_ITEMS / 4)
-
+    after_id = nil
     if redis.zcard(timeline_key) >= FeedManager::MAX_ITEMS / 4
-      oldest_home_score = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
-      query = query.where('id > ?', oldest_home_score)
+      after_id = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
     end
-
-    statuses = query.to_a
+    statuses = Status.account_feed_statuses(from_account.id, limit: FeedManager::MAX_ITEMS / 4,
+                                            visibilities: %i(public unlisted private), after_id: after_id)
     crutches = build_crutches(list.account_id, statuses, list: list)
 
     statuses.each do |status|
@@ -216,7 +206,7 @@ class FeedManager
     timeline_key        = key(:home, into_account.id)
     timeline_status_ids = redis.zrange(timeline_key, 0, -1)
 
-    from_account.statuses.select(:id, :reblog_of_id).where(id: timeline_status_ids).reorder(nil).find_each do |status|
+    Status.find_by_ids_and_account(timeline_status_ids.map(&:to_i), from_account.id).each do |status|
       remove_from_feed(:home, into_account.id, status, aggregate_reblogs: into_account.user&.aggregates_reblogs?)
     end
   end
@@ -232,13 +222,12 @@ class FeedManager
     changes = changed_setting_to(false, account, old_post_setting, old_reblog_setting)
     return if changes.blank?
 
-    statuses = account.statuses.select(:id, :reblog_of_id).where(id: timeline_status_ids).reorder(nil)
-    case changes
-    when [:post]
-      statuses = account.statuses.select(:id, :reblog_of_id).where(id: timeline_status_ids).where(reblog_of_id: nil).reorder(nil)
-    when [:reblog]
-      statuses = account.statuses.select(:id, :reblog_of_id).where(id: timeline_status_ids).where.not(reblog_of_id: nil).reorder(nil)
-    end
+    statuses = Status.find_by_ids_and_account(timeline_status_ids.map(&:to_i), account.id)
+    statuses = case changes
+               when [:post] then statuses.reject(&:reblog?)
+               when [:reblog] then statuses.select(&:reblog?)
+               else statuses
+               end
 
     statuses.each do |status|
       remove_from_feed(:home, account.id, status, aggregate_reblogs: account.user&.aggregates_reblogs?)
@@ -253,7 +242,7 @@ class FeedManager
     timeline_key        = key(:list, list.id)
     timeline_status_ids = redis.zrange(timeline_key, 0, -1)
 
-    from_account.statuses.select(:id, :reblog_of_id).where(id: timeline_status_ids).reorder(nil).find_each do |status|
+    Status.find_by_ids_and_account(timeline_status_ids.map(&:to_i), from_account.id).each do |status|
       remove_from_feed(:list, list.id, status, aggregate_reblogs: list.account.user&.aggregates_reblogs?)
     end
   end
@@ -266,15 +255,20 @@ class FeedManager
     timeline_key        = key(:home, into_account.id)
     timeline_status_ids = redis.zrange(timeline_key, 0, -1)
 
-    # This is a bit tricky because we need posts tagged with this hashtag that are not
-    # also tagged with another followed hashtag or from a followed user
-    scope = from_tag.statuses
-      .where(id: timeline_status_ids)
-      .where.not(account: into_account)
-      .where.not(account: into_account.following)
-      .tagged_with_none(TagFollows.tag_ids_for(into_account))
+    forbidden_tag_ids = Array(TagFollows.tag_ids_for(into_account)).map(&:to_i)
+    ids = timeline_status_ids.map(&:to_i)
+    return if ids.empty?
 
-    scope.select(:id, :reblog_of_id).reorder(nil).find_each do |status|
+    parts = %i[ids exclude_account exclude_following]
+    binds = { tag_id: from_tag.id, limit: FeedManager::MAX_ITEMS, ids: ids,
+              exclude_account_id: into_account.id, viewer_id: into_account.id }
+    if forbidden_tag_ids.any?
+      parts << :exclude_tags
+      binds[:forbidden_tag_ids] = forbidden_tag_ids
+    end
+    query = StatusGraphQueries::TagFeedStatuses.variant(*parts)
+    Status.read { |db| query.call(db, **binds) }.each do |row|
+      status = Status.instantiate(row.to_h.stringify_keys)
       remove_from_feed(:home, into_account.id, status, aggregate_reblogs: into_account.user&.aggregates_reblogs?)
     end
   end
@@ -286,9 +280,9 @@ class FeedManager
   def clear_from_home(account, target_account)
     timeline_key        = key(:home, account.id)
     timeline_status_ids = redis.zrange(timeline_key, 0, -1)
-    statuses            = Status.where(id: timeline_status_ids).select(:id, :reblog_of_id, :account_id).to_a
-    reblogged_ids       = Status.where(id: statuses.filter_map(&:reblog_of_id), account: target_account).pluck(:id)
-    with_mentions_ids   = Mention.active.where(status_id: statuses.flat_map { |s| [s.id, s.reblog_of_id] }.compact, account: target_account).pluck(:status_id)
+    statuses            = Status.find_many(timeline_status_ids.map(&:to_i))
+    reblogged_ids       = Status.find_by_ids_and_account(statuses.filter_map(&:reblog_of_id), target_account.id).map(&:id)
+    with_mentions_ids   = Status.active_mention_status_ids(statuses.flat_map { |s| [s.id, s.reblog_of_id] }.compact, target_account.id)
 
     target_statuses = statuses.select do |status|
       status.account_id == target_account.id || reblogged_ids.include?(status.reblog_of_id) || with_mentions_ids.include?(status.id) || with_mentions_ids.include?(status.reblog_of_id)
@@ -306,9 +300,9 @@ class FeedManager
   def clear_from_list(list, target_account)
     timeline_key        = key(:list, list.id)
     timeline_status_ids = redis.zrange(timeline_key, 0, -1)
-    statuses            = Status.where(id: timeline_status_ids).select(:id, :reblog_of_id, :account_id).to_a
-    reblogged_ids       = Status.where(id: statuses.filter_map(&:reblog_of_id), account: target_account).pluck(:id)
-    with_mentions_ids   = Mention.active.where(status_id: statuses.flat_map { |s| [s.id, s.reblog_of_id] }.compact, account: target_account).pluck(:status_id)
+    statuses            = Status.find_many(timeline_status_ids.map(&:to_i))
+    reblogged_ids       = Status.find_by_ids_and_account(statuses.filter_map(&:reblog_of_id), target_account.id).map(&:id)
+    with_mentions_ids   = Status.active_mention_status_ids(statuses.flat_map { |s| [s.id, s.reblog_of_id] }.compact, target_account.id)
 
     target_statuses = statuses.select do |status|
       status.account_id == target_account.id || reblogged_ids.include?(status.reblog_of_id) || with_mentions_ids.include?(status.id) || with_mentions_ids.include?(status.reblog_of_id)
@@ -338,28 +332,23 @@ class FeedManager
     timeline_key = key(:home, account.id)
     over_limit = false
 
-    account.statuses.limit(limit).each do |status|
+    Status.account_feed_statuses(account.id, limit: limit).each do |status|
       add_to_feed(:home, account.id, status, aggregate_reblogs: aggregate)
     end
 
     account.following.includes(:account_stat).reorder(nil).find_each do |target_account|
-      query = target_account.statuses.list_eligible_visibility.includes(reblog: :account).limit(limit)
-
+      after_id = nil
       over_limit ||= redis.zcard(timeline_key) >= limit
       if over_limit
         oldest_home_score = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
         last_status_score = Mastodon::Snowflake.id_at(target_account.last_status_at, with_random: false)
-
-        # If the feed is full and this account has not posted more recently
-        # than the last item on the feed, then we can skip the whole account
-        # because none of its statuses would stay on the feed anyway
         next if last_status_score < oldest_home_score
 
-        # No need to get older statuses
-        query = query.where(id: oldest_home_score...)
+        after_id = oldest_home_score
       end
 
-      statuses = query.to_a
+      statuses = Status.account_feed_statuses(target_account.id, limit: limit,
+                                              visibilities: %i(public unlisted private), after_id: after_id)
       next if statuses.empty?
 
       crutches = build_crutches(account.id, statuses)
@@ -384,23 +373,18 @@ class FeedManager
     over_limit = false
 
     list.active_accounts.includes(:account_stat).reorder(nil).find_each do |target_account|
-      query = target_account.statuses.list_eligible_visibility.includes(reblog: :account).limit(limit)
-
+      after_id = nil
       over_limit ||= redis.zcard(timeline_key) >= limit
       if over_limit
         oldest_home_score = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
         last_status_score = Mastodon::Snowflake.id_at(target_account.last_status_at, with_random: false)
-
-        # If the feed is full and this account has not posted more recently
-        # than the last item on the feed, then we can skip the whole account
-        # because none of its statuses would stay on the feed anyway
         next if last_status_score < oldest_home_score
 
-        # No need to get older statuses
-        query = query.where(id: oldest_home_score...)
+        after_id = oldest_home_score
       end
 
-      statuses = query.to_a
+      statuses = Status.account_feed_statuses(target_account.id, limit: limit,
+                                              visibilities: %i(public unlisted private), after_id: after_id)
       next if statuses.empty?
 
       crutches = build_crutches(list.account_id, statuses, list: list)
@@ -544,8 +528,8 @@ class FeedManager
     # This filter is called from NotifyService, but already after the sender of
     # the notification has been checked for mute/block. Therefore, it's not
     # necessary to check the author of the toot for mute/block again
-    check_for_blocks = status.active_mentions.pluck(:account_id)
-    check_for_blocks.push(status.in_reply_to_account) if status.reply? && !status.in_reply_to_account_id.nil?
+    check_for_blocks = status.active_mentions.map(&:account_id)
+    check_for_blocks.push(status.in_reply_to_account_id) if status.reply? && !status.in_reply_to_account_id.nil?
 
     blocks_or_mutes?(receiver_id, check_for_blocks, :mentions) # Filter if it's from someone I blocked, in reply to someone I blocked, or mentioning someone I blocked (or muted)
   end
@@ -731,11 +715,11 @@ class FeedManager
   end
 
   def crutches_active_mentions(statuses)
-    Mention
-      .active
-      .where(status_id: statuses.flat_map { |status| [status.id, status.reblog_of_id] }.compact)
-      .pluck(:status_id, :account_id)
-      .each_with_object({}) { |(id, account_id), mapping| (mapping[id] ||= []).push(account_id) }
+    ids = statuses.flat_map { |status| [status.id, status.reblog_of_id] }.compact.uniq
+    return {} if ids.empty?
+
+    Status.read { |db| StatusGraphQueries::ActiveMentionsForStatusIds.call(db, ids: ids) }
+      .each_with_object({}) { |row, mapping| (mapping[row.status_id] ||= []).push(row.account_id) }
   end
 
   def own_post?(account, status)

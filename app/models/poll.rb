@@ -192,6 +192,15 @@ class Poll
       record.save!
       record
     end
+
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:account_id]
+        return read { |db| StatusGraphQueries::PollsByAccount.call(db, account_id: attrs[:account_id]) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      raise ArgumentError, "Unsupported Poll condition: #{attributes.inspect}"
+    end
   end
 
   def save(**options)

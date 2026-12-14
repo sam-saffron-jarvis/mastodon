@@ -270,7 +270,31 @@ class MediaAttachment
         ids = Array(attrs[:status_id]).compact
         return for_status_ids(ids)
       end
+      if attrs.keys == [:account_id]
+        return read { |db| StatusGraphQueries::MediaForAccount.call(db, account_id: attrs[:account_id]) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+
       raise ArgumentError, "Unsupported MediaAttachment condition: #{attributes.inspect}"
+    end
+
+    def attach_to_status(ids, status_id)
+      ids = Array(ids).compact.map(&:to_i)
+      return [] if ids.empty?
+
+      write do |db|
+        StatusGraphQueries::AttachMediaAttachmentsByIds.call(db, ids: ids, status_id: status_id, updated_at: Time.now.utc.floor(6))
+      end
+      ids
+    end
+
+    def for_update(account_id:, status_id:, ids:)
+      ids = Array(ids).compact.map(&:to_i)
+      return [] if ids.empty?
+
+      read do |db|
+        StatusGraphQueries::AccountMediaForUpdate.call(db, account_id: account_id, status_id: status_id, ids: ids)
+      end.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
     def create(attributes = nil, **kwargs, &block)

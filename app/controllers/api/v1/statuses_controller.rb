@@ -164,10 +164,15 @@ class Api::V1::StatusesController < Api::BaseController
 
   def status_creation_application(native_lookup, quote_insert:)
     token = doorkeeper_token
+    return token.application if plain_status_runtime?
     return NativeApiAuth.quote_create_application(token) if !native_lookup && quote_insert
     return token.application unless native_lookup && native_status_creation_request?(token)
 
     NativeApiAuth.status_create_application(token)
+  end
+
+  def plain_status_runtime?
+    !Status.respond_to?(:connection_pool)
   end
 
   def native_status_creation_request?(token)
@@ -187,6 +192,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def native_quote_status_insert?(values)
+    return false if plain_status_runtime?
     return false unless @quoted_status && (@native_quote_default || native_write_enabled?)
     return false unless NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
     return false unless plain_local_quote_request?(values, @quoted_status)
@@ -317,7 +323,7 @@ class Api::V1::StatusesController < Api::BaseController
         end
       else
         # Preserve the existing lookup for creates outside the standalone lane.
-        @thread = visible_reply_parent(Qsql.source.with(connection_owner: Status) { |db| reply_parent_row(db, id) })
+        @thread = visible_reply_parent(Qsql.source.with(connection_owner: ApplicationRecord) { |db| reply_parent_row(db, id) })
         return
       end
     end
@@ -329,6 +335,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def standalone_reply_request?
+    return false if plain_status_runtime?
     return false unless NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
     return false if request.get_header('HTTP_IDEMPOTENCY_KEY')
     return false unless (params.keys - %w(controller action status language visibility in_reply_to_id poll)).empty?
@@ -342,7 +349,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def direct_reply_parent(id)
-    HomeTimelineDatabase.with(connection_owner: Status) do |db|
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       reply_parent_row(db, id)
     rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)
@@ -385,8 +392,14 @@ class Api::V1::StatusesController < Api::BaseController
     return Status.find(id) unless default || native_quote_target_read?(id)
 
     # Distinguish a successful miss from an unavailable or recoverably failed read.
-    result = HomeTimelineDatabase.read_status_creation(Status) do |db|
-      [NativeStatusCreationQueries::RequestedQuoteStatus.call(db, id: id.to_i)]
+    result = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+      begin
+        [NativeStatusCreationQueries::RequestedQuoteStatus.call(db, id: id.to_i)]
+      rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+        raise unless QsqlReadFallback.recoverable?(e, db)
+
+        nil
+      end
     end
     return Status.find(id) unless result
 
@@ -403,6 +416,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def default_quote_request?(id)
+    return false if plain_status_runtime?
     return false unless canonical_status_id?(id) && plain_quote_request?(status_params)
     return false unless NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
     return false unless request.script_name.empty? && request.query_string.empty? && request.media_type == 'application/json'
@@ -415,6 +429,8 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def native_quote_target_read?(id)
+    return false if plain_status_runtime?
+
     ENV['QSQL_QUOTE_TARGET_EXPERIMENT'] == '1' && request.headers['X-Qsql-Quote-Target'] == '1' &&
       canonical_status_id?(id) && NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token) &&
       !Status.current_scope && !Status.global_current_scope

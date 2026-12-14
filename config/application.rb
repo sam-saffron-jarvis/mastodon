@@ -259,7 +259,7 @@ module Mastodon
         StatusGraphQueries::IncrementCollectionItemCount
         StatusGraphQueries::InsertMediaAttachment StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
         StatusGraphQueries::AddStatusTag StatusGraphQueries::RemoveStatusTag StatusGraphQueries::DeleteStatusTags
-        StatusGraphQueries::AttachMediaAttachment[timestamp]
+        StatusGraphQueries::AttachMediaAttachment[timestamp] StatusGraphQueries::AttachMediaAttachmentsByIds
         StatusGraphQueries::SilenceMentions StatusGraphQueries::DeleteTaggedObjectsByIds
       ).freeze,
       identity_write: %w(

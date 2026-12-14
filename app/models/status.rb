@@ -265,6 +265,10 @@ class Status
     @thread = in_reply_to_id && Status.find_by(id: in_reply_to_id)
   end
 
+  def thread=(record)
+    @thread = record
+  end
+
   def preload_thread(record)
     @thread = record
     self
@@ -688,9 +692,43 @@ class Status
     def find(*args, &block) = to_a.find(*args, &block)
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
-      return to_a.find { |r| r.id == attrs[:id] } if attrs.keys == [:id]
+      to_a.find { |r| attrs.all? { |key, value| r.public_send(key) == value } }
+    end
+    def find(*ids)
+      expects_array = ids.first.is_a?(Array)
+      ids = ids.first if expects_array
+      return [] if expects_array && ids.empty?
 
-      super
+      rows = to_a
+      found = ids.map do |id|
+        cast = Status.cast_id(id)
+        rows.find { |r| r.id == cast } or raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
+      end
+      expects_array ? found : found.first
+    end
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Status')
+    end
+    def find_each(&block)
+      return enum_for(:find_each) unless block
+
+      to_a.each(&block)
+    end
+    def find_in_batches(batch_size: 1000)
+      to_a.each_slice(batch_size) { |batch| yield batch }
+    end
+    def includes(*) = self
+    def preload(*) = self
+    def references(*) = self
+    def reorder(*) = self
+    def unscoped = self
+    def kept = Collection.new { to_a.reject(&:discarded?) }
+    def discarded = Collection.new { to_a.select(&:discarded?) }
+    def where_not(conditions) = Collection.new { to_a.reject { |r| conditions.all? { |k, v| r.public_send(k) == v } } }
+    def select(*columns, &block)
+      return to_a.select(&block) if block || columns.empty?
+
+      columns.size == 1 ? pluck(columns.first) : to_a.map { |r| columns.map { |c| r.public_send(c) } }
     end
     def exists? = !to_a.empty?
     def pluck(*columns)
@@ -700,7 +738,6 @@ class Status
     end
     def ids = pluck(:id)
     def map(&block) = to_a.map(&block)
-    def select(&block) = to_a.select(&block)
     def reject(&block) = to_a.reject(&block)
     def index_by(&block) = to_a.index_by(&block)
     def where(attributes) = Collection.new { to_a.select { |r| attributes.all? { |k, v| r.public_send(k) == v } } }
@@ -725,6 +762,10 @@ class Status
       end
       if attrs.keys.sort == %i(account_id uri)
         row = read { |db| StatusGraphQueries::StatusesByUriAndAccount.call(db, uri: attrs[:uri], account_id: attrs[:account_id]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      if attrs.keys == [:uri]
+        row = read { |db| StatusGraphQueries::FindStatusByUri.call(db, uri: attrs[:uri]) }
         return row && instantiate(row.to_h.stringify_keys)
       end
 
@@ -752,9 +793,17 @@ class Status
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
+      if attrs.key?(:account) && !attrs.key?(:account_id)
+        attrs[:account_id] = attrs.delete(:account)&.id || attrs.delete(:account)
+      end
       if attrs.keys == [:id]
-        ids = Array(attrs[:id]).map { |id| cast_id(id) }.compact.uniq
+        value = attrs[:id]
+        ids = Array(value).map { |id| cast_id(id.is_a?(Status) ? id.id : id) }.compact.uniq
         return Collection.new { find_many(ids) }
+      end
+      if attrs.keys == [:uri]
+        uris = Array(attrs[:uri]).compact
+        return Collection.new { read { |db| StatusGraphQueries::StatusesByUri.call(db, uris: uris) }.map { |row| instantiate(row.to_h.stringify_keys) } }
       end
       if attrs.keys == [:account_id] || (attrs.keys.sort == %i(account_id deleted_at))
         include_discarded = attrs.key?(:deleted_at)
@@ -776,6 +825,10 @@ class Status
       end
 
       raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}"
+    end
+
+    def transaction(&block)
+      write(&block)
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -858,6 +911,44 @@ class Status
 
     def indexable
       where({}).to_a.select { |s| !s.reblog? && s.distributable? && s.account&.indexable? }
+    end
+
+    def account_feed_statuses(account_id, limit:, visibilities: nil, reblog: nil, before_id: nil, after_id: nil)
+      parts = []
+      binds = { account_id: account_id, limit: limit }
+      if visibilities
+        parts << :visibilities
+        binds[:visibilities] = visibilities.map { |v| v.is_a?(String) || v.is_a?(Symbol) ? VISIBILITIES.index(v.to_s) : v }
+      end
+      if reblog == false
+        parts << :reblog_none
+      elsif reblog == true
+        parts << :reblog_only
+      end
+      if before_id
+        parts << :before_id
+        binds[:before_id] = before_id
+      end
+      if after_id
+        parts << :after_id
+        binds[:after_id] = after_id
+      end
+      query = parts.empty? ? StatusGraphQueries::AccountFeedStatuses : StatusGraphQueries::AccountFeedStatuses.variant(*parts)
+      read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def find_by_ids_and_account(ids, account_id)
+      return [] if ids.empty?
+
+      read { |db| StatusGraphQueries::StatusesByIdsAndAccount.call(db, ids: ids, account_id: account_id) }
+        .map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def active_mention_status_ids(status_ids, account_id)
+      return [] if status_ids.empty?
+
+      read { |db| StatusGraphQueries::ActiveMentionsByStatusesAndAccount.call(db, ids: status_ids, account_id: account_id) }
+        .map(&:status_id)
     end
 
     def chewy_public_scope
@@ -991,8 +1082,52 @@ class Status
     raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{id}" unless row
 
     assign_attributes(row.to_h.stringify_keys)
+    @saved_snapshot = attributes
+    @previous_snapshot = nil
     self
   end
+
+  def changed?
+    return true if new_record?
+    return false unless @saved_snapshot
+
+    attributes != @saved_snapshot
+  end
+
+  def has_changes_to_save?
+    changed?
+  end
+
+  def text_previously_changed?
+    !@previous_snapshot.nil? && !@saved_snapshot.nil? && @previous_snapshot['text'] != @saved_snapshot['text']
+  end
+
+  def marked_for_destruction?
+    false
+  end
+
+  def strict_loading?
+    false
+  end
+
+  def readonly?
+    false
+  end
+
+  def id_in_database
+    id if persisted?
+  end
+
+  def reset_media_attachments
+    @media_attachments = nil
+    self
+  end
+
+  def reset_tags
+    @tags = nil
+    self
+  end
+  
 
   private
 
@@ -1028,6 +1163,8 @@ class Status
     assign_from_row(row)
     mark_persisted
     persist_children(db)
+    @previous_snapshot = nil
+    @saved_snapshot = attributes
     self
   end
 
@@ -1036,10 +1173,12 @@ class Status
   end
 
   def update_record(db)
+    @previous_snapshot = @saved_snapshot
     row = StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds)
     assign_from_row(row) if row
     mark_persisted
     persist_children(db)
+    @saved_snapshot = attributes
     self
   end
 
