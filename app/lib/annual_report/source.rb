@@ -19,10 +19,14 @@ class AnnualReport::Source
   protected
 
   def report_statuses
-    @account
-      .statuses
-      .where(id: year_as_snowflake_range)
-      .reorder(nil)
+    @report_statuses ||= begin
+      bounds = year_as_snowflake_range
+      Status.read do |db|
+        StatusGraphQueries::AccountStatusesInIdRange.call(
+          db, account_id: @account.id, since_id: bounds.begin, max_id: bounds.end
+        )
+      end.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+    end
   end
 
   def year_as_snowflake_range

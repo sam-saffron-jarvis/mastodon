@@ -28,18 +28,20 @@ class AnnualReport::Archetype < AnnualReport::Source
   end
 
   def polls_count
-    @polls_count ||= report_statuses.only_polls.count
+    @polls_count ||= report_statuses.count { |status| status.poll_id.present? }
   end
 
   def reblogs_count
-    @reblogs_count ||= report_statuses.only_reblogs.count
+    @reblogs_count ||= report_statuses.count(&:reblog?)
   end
 
   def replies_count
-    @replies_count ||= report_statuses.where.not(in_reply_to_id: nil).not_replying_to_account(@account).count
+    @replies_count ||= report_statuses.count { |status| status.in_reply_to_id.present? && status.in_reply_to_account_id != @account.id }
   end
 
   def standalone_count
-    @standalone_count ||= report_statuses.without_replies.without_reblogs.count
+    @standalone_count ||= report_statuses.count do |status|
+      !status.reblog? && (!status.reply? || status.in_reply_to_account_id == status.account_id)
+    end
   end
 end

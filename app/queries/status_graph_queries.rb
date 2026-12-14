@@ -37,6 +37,11 @@ module StatusGraphQueries
     ORDER BY s.id DESC LIMIT :limit
   SQL
 
+  AccountStatusesInIdRange = many <<~SQL
+    SELECT * FROM statuses
+    WHERE account_id = :account_id AND id BETWEEN :since_id AND :max_id AND deleted_at IS NULL
+    ORDER BY id DESC
+  SQL
   StatusesByAccountIncludingDiscarded = many <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.account_id = :account_id
