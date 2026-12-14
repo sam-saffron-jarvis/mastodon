@@ -723,6 +723,12 @@ module StatusGraphQueries
   DeleteTaggedObject = exec 'DELETE FROM tagged_objects WHERE id = :id'
 
   FindPreviewCardByUrl = one 'SELECT * FROM preview_cards WHERE url = :url LIMIT 1'
+  FindPreviewCardByUrlWithAllowedTrend = one <<~SQL
+    SELECT pc.* FROM preview_cards pc
+    INNER JOIN preview_card_trends pct ON pct.preview_card_id = pc.id
+    WHERE pc.url = :url AND pct.allowed = TRUE
+    LIMIT 1
+  SQL
 
   FindPreviewCardsStatus = one <<~SQL
     SELECT * FROM preview_cards_statuses WHERE status_id = :status_id LIMIT 1

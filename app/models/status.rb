@@ -1433,7 +1433,7 @@ class Status
       account_id: account_id, application_id: application_id, conversation_id: conversation_id,
       created_at: cast_bind_time(created_at), deleted_at: cast_bind_time(deleted_at),
       edited_at: cast_bind_time(edited_at), fetched_replies_at: cast_bind_time(fetched_replies_at),
-      language: language, local: local?, ordered_media_attachment_ids: ordered_media_attachment_ids || [],
+      language: language, local: local?, ordered_media_attachment_ids: ordered_media_attachment_ids,
       poll_id: poll_id, quote_approval_policy: quote_approval_policy || 0,
       reblog_of_id: reblog_of_id, reply: reply? || false, sensitive: sensitive? || false,
       spoiler_text: spoiler_text.to_s, text: text.to_s, trendable: self[:trendable],

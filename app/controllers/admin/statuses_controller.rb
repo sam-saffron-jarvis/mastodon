@@ -34,7 +34,7 @@ module Admin
     private
 
     def batched_ordered_status_edits
-      @status.edits.includes(:account, status: [:account]).find_each(order: :asc)
+      @status.edits.each { |edit| edit.preload_status(@status) }
     end
     helper_method :batched_ordered_status_edits
 

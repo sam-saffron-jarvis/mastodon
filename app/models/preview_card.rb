@@ -255,6 +255,13 @@ class PreviewCard
       super
     end
 
+    def find_allowed_trend_by_url!(url)
+      row = read { |db| StatusGraphQueries::FindPreviewCardByUrlWithAllowedTrend.call(db, url: url) }
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find PreviewCard with 'url'=#{url.inspect}"
+    end
+
     def find_or_initialize_by(attributes)
       attrs = attributes.to_h.symbolize_keys
       return find_by(url: attrs[:url]) || new(url: attrs[:url]) if attrs.keys == [:url]
