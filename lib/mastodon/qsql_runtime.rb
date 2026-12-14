@@ -408,7 +408,8 @@ module Mastodon
           'search_path' => config['schema_search_path'] || config['schema_order'],
         }
         (config['variables'] || {}).each { |key, value| settings[key.to_s.downcase] = value }
-        settings['client_encoding'] = 'UTF8' if config['encoding'].present?
+        encoding = config['encoding']
+        settings['client_encoding'] = 'UTF8' if encoding && !encoding.to_s.empty?
         keys = []
         values = []
         settings.each do |key, value|
