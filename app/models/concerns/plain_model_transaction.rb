@@ -47,9 +47,8 @@ module PlainModelTransaction
   NULL_TRANSACTION = NullTransaction.new
 
   def current_transaction
-    if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?
-      state = Thread.current[Mastodon::QsqlRuntime::TX_KEY]
-      state ? ActiveTransaction.new(state) : NULL_TRANSACTION
+    if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.respond_to?(:current_transaction) && Mastodon::QsqlRuntime.ar_free?
+      Mastodon::QsqlRuntime.current_transaction
     elsif defined?(ActiveRecord::Base)
       ActiveRecord::Base.current_transaction
     else
