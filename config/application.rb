@@ -286,6 +286,12 @@ module Mastodon
         StatusGraphQueries::AddStatusTag StatusGraphQueries::RemoveStatusTag StatusGraphQueries::DeleteStatusTags
         StatusGraphQueries::AttachMediaAttachment[timestamp] StatusGraphQueries::AttachMediaAttachmentsByIds
         StatusGraphQueries::SilenceMentions StatusGraphQueries::DeleteTaggedObjectsByIds
+        NativeFeaturedTagQueries::Insert NativeFeaturedTagQueries::InsertAll NativeFeaturedTagQueries::UpdateName
+        NativeFeaturedTagQueries::Destroy NativeFeaturedTagQueries::IncrementFor
+        NativeFeaturedTagQueries::DecrementCount NativeFeaturedTagQueries::DecrementCountAndClearLastStatus
+        NativeFeaturedTagQueries::DecrementCountAndSetLastStatus
+        NativeFeaturedTagQueries::DestroyForAccountAndTagNames NativeFeaturedTagQueries::DestroyForAccountExcludingTagNames
+        NativeFeaturedTagQueries::DestroyForAccount
       ).freeze,
       identity_write: %w(
         AccountQueries::Insert

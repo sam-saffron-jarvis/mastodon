@@ -48,6 +48,7 @@ class StatusEdit
   attribute :status_id, I
   attribute :created_at, T
   attribute :updated_at, T
+  attribute :rate_limit, B, default: true
 
   def status
     return @status if defined?(@status)

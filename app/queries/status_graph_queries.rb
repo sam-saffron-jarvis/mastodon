@@ -386,7 +386,7 @@ module StatusGraphQueries
 
   IncrementStatusStatCount = exec <<~SQL
     INSERT INTO status_stats (status_id, replies_count, favourites_count, reblogs_count, quotes_count, created_at, updated_at)
-    VALUES (:status_id, 0, 0, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    VALUES (:status_id, :replies_delta, 0, :reblogs_delta, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     ON CONFLICT (status_id) DO UPDATE
     SET replies_count = status_stats.replies_count + :replies_delta,
         reblogs_count = status_stats.reblogs_count + :reblogs_delta,

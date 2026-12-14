@@ -86,7 +86,7 @@ class PreviewCard
   alias_method :link_type_value, :link_type
   alias_method :link_type_value=, :link_type=
 
-  attr_accessor :original_url
+  attr_accessor :original_url, :image_remote_url
 
   validates :url, presence: true
 
@@ -124,6 +124,16 @@ class PreviewCard
 
   def image=(_value)
     nil
+  end
+
+  def author_account=(record)
+    @author_account = record
+    self.author_account_id = record&.id
+  end
+
+  def unverified_author_account=(record)
+    @unverified_author_account = record
+    self.unverified_author_account_id = record&.id
   end
 
   def image?
