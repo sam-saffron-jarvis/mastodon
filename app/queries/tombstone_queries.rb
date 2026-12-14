@@ -16,7 +16,7 @@ module TombstoneQueries
   # attributes, including the timestamps and by_moderator when given.
   FindByUriAndAccount = one 'SELECT {columns} FROM tombstones WHERE uri = :uri AND account_id = :account_id LIMIT 1'
 
-  ExistsByUri = value 'SELECT 1 FROM tombstones WHERE uri = :uri LIMIT 1'
+  ExistsByUri = value 'SELECT 1 AS present FROM tombstones WHERE uri = :uri LIMIT 1'
 
   Insert = one <<~SQL
     INSERT INTO tombstones (account_id, by_moderator, uri, created_at, updated_at)

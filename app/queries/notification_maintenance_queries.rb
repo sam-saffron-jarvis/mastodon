@@ -41,7 +41,7 @@ module NotificationMaintenanceQueries
   SQL
 
   SimilarExists = value <<~SQL
-    SELECT 1 FROM notifications
+    SELECT 1 AS present FROM notifications
     WHERE account_id = :account_id
       AND activity_type = :activity_type
       AND activity_id = :activity_id

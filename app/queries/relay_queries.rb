@@ -13,7 +13,7 @@ module RelayQueries
 
   FindByFollowActivityId = one 'SELECT {columns} FROM relays WHERE follow_activity_id = :follow_activity_id LIMIT 1'
 
-  ExistsByUri = value 'SELECT 1 FROM relays WHERE uri = :uri LIMIT 1'
+  ExistsByUri = value 'SELECT 1 AS present FROM relays WHERE uri = :uri LIMIT 1'
 
   # Combined admin/settings/federation scopes. Parts replace independent
   # markers so every stock chain selects the same rows.

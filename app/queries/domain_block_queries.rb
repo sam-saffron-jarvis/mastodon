@@ -24,7 +24,7 @@ module DomainBlockQueries
   SQL
 
   Exists = value <<~SQL
-    SELECT 1 FROM domain_blocks
+    SELECT 1 AS present FROM domain_blocks
     WHERE domain = :domain /*severity*/
     LIMIT 1
   SQL

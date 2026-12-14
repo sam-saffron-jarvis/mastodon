@@ -12,7 +12,7 @@ module UnavailableDomainQueries
 
   FindByDomain = one 'SELECT {columns} FROM unavailable_domains WHERE domain = :domain LIMIT 1'
 
-  ExistsByDomain = value 'SELECT 1 FROM unavailable_domains WHERE domain = :domain LIMIT 1'
+  ExistsByDomain = value 'SELECT 1 AS present FROM unavailable_domains WHERE domain = :domain LIMIT 1'
 
   Domains = column 'SELECT domain FROM unavailable_domains'
 
