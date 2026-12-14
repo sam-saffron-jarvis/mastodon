@@ -17,5 +17,8 @@ if Mastodon::QsqlRuntime.ar_free?
     max_prepared: settings.max_prepared,
     pooler: settings.pooler
   )
-  Qsql.direct_source = nil
+  # In the single-pool AR-free runtime the direct source is the same
+  # standalone source; callers that pass allowed_writes: still get the
+  # validated per-call grant scope.
+  Qsql.direct_source = Qsql.source
 end
