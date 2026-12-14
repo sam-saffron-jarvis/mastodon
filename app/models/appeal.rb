@@ -248,6 +248,15 @@ class Appeal
   def persisted? = !new_record?
   def destroyed? = @destroyed == true
 
+  def ==(other)
+    other.instance_of?(self.class) && !id.nil? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    [self.class, id].hash
+  end
+
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
   end

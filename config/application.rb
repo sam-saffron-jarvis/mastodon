@@ -141,6 +141,16 @@ module Mastodon
         AppealQueries::Delete
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
+      block_write: %w(
+        UsernameBlockQueries::Insert
+        UsernameBlockQueries::Update
+        UsernameBlockQueries::Delete
+        CanonicalEmailBlockQueries::Insert
+        CanonicalEmailBlockQueries::Delete
+        CanonicalEmailBlockQueries::DeleteByReferenceAccountId
+        CanonicalEmailBlockQueries::DeleteByHash
+        CanonicalEmailBlockQueries::ReassignReferenceAccountId
+      ).freeze,
       annual_report_write: %w(
         GeneratedAnnualReportQueries::Insert
         GeneratedAnnualReportQueries::MarkViewed
