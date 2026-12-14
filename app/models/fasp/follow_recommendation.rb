@@ -248,12 +248,12 @@ module Fasp
     end
 
     def save
-      return false unless valid?
-
       @requesting_account.save! if @requesting_account&.new_record?
       @recommended_account.save! if @recommended_account&.new_record?
       self.requesting_account_id ||= @requesting_account&.id
       self.recommended_account_id ||= @recommended_account&.id
+      return false unless valid?
+
       now = Time.current.floor(6)
       self.created_at ||= now
       self.updated_at ||= now

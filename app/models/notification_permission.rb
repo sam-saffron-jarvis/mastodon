@@ -295,8 +295,6 @@ class NotificationPermission
   end
 
   def save
-    return false unless valid?
-
     @account.save! if @account&.new_record?
     @from_account.save! if @from_account&.new_record?
     self.account_id ||= @account&.id
