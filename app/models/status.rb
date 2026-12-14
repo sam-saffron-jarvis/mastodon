@@ -865,6 +865,12 @@ class Status
   end
 
   class << self
+    def instantiate(attributes = {})
+      record = super
+      record.instance_variable_set(:@saved_snapshot, record.attributes)
+      record
+    end
+
     def find(id)
       find_one(id)
     end
