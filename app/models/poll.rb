@@ -78,6 +78,11 @@ class Poll
     self
   end
 
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
   def status
     return @status if defined?(@status)
 
@@ -87,6 +92,11 @@ class Poll
   def preload_status(record)
     @status = record
     self
+  end
+
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
   end
 
   def local?

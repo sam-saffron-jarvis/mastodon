@@ -91,6 +91,11 @@ class Quote
     self
   end
 
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
+  end
+
   def quoted_status
     return @quoted_status if defined?(@quoted_status)
 
@@ -100,6 +105,11 @@ class Quote
   def preload_quoted_status(record)
     @quoted_status = record
     self
+  end
+
+  def quoted_status=(record)
+    @quoted_status = record
+    self.quoted_status_id = record&.id
   end
 
   def account
@@ -113,6 +123,11 @@ class Quote
     self
   end
 
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
   def quoted_account
     return @quoted_account if defined?(@quoted_account)
 
@@ -122,6 +137,11 @@ class Quote
   def preload_quoted_account(record)
     @quoted_account = record
     self
+  end
+
+  def quoted_account=(record)
+    @quoted_account = record
+    self.quoted_account_id = record&.id
   end
 
   def legacy?

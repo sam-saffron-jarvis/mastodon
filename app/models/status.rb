@@ -125,8 +125,8 @@ class Status
     attrs = {}
     (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
     kwargs.each { |key, value| attrs[key.to_s] = value }
-    attrs.delete('media_attachments')
-    attrs.delete('poll_attributes')
+    poll_attributes = attrs.delete('poll_attributes') if poll_attributes.nil? && attrs.key?('poll_attributes')
+    media_attachments = attrs.delete('media_attachments') if media_attachments.nil? && attrs.key?('media_attachments')
     account = attrs.delete('account') if attrs.key?('account') && account.nil?
     application = attrs.delete('application') if attrs.key?('application') && application.nil?
     thread = attrs.delete('thread') if attrs.key?('thread') && thread.nil?
@@ -149,7 +149,7 @@ class Status
     @conversation = conversation if conversation
     @quote = quote if quote
     @preloadable_poll = poll if poll
-    @poll_attributes = poll_attributes
+    @poll_attributes = poll_attributes if poll_attributes
     @media_attachments = media_attachments if media_attachments
     self.override_timestamps = override_timestamps if override_timestamps
     super(attrs)

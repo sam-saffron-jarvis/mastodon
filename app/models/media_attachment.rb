@@ -380,6 +380,10 @@ class MediaAttachment
     self.thumbnail = thumbnail_io if thumbnail_io
   end
 
+  def run_paperclip_callbacks(_callback)
+    yield if block_given?
+  end
+
   def file
     @file_attachment ||= PlainPaperclipAttachment.new(
       :file, self,
