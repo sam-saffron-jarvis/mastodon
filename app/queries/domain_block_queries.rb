@@ -45,8 +45,8 @@ module DomainBlockQueries
   SQL
 
   Rows.optional(:domains, 'AND domain = ANY(:domains::varchar[])')
-    .optional(:domain_patterns, 'AND domain LIKE ANY(:domain_patterns::varchar[])')
-    .optional(:domains_or_patterns, 'AND (domain = ANY(:domains::varchar[]) OR domain LIKE ANY(:domain_patterns::varchar[]))')
+    .optional(:domain_patterns, domains: 'AND domain LIKE ANY(:domain_patterns::varchar[])')
+    .optional(:domains_or_patterns, domains: 'AND (domain = ANY(:domains::varchar[]) OR domain LIKE ANY(:domain_patterns::varchar[]))')
     .optional(:not_domains, 'AND domain <> ALL(:not_domains::varchar[])')
     .optional(:severities, 'AND severity = ANY(:severities::int[])')
     .optional(:reject_media, 'AND reject_media = true')
