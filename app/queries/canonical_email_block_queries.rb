@@ -14,9 +14,9 @@ module CanonicalEmailBlockQueries
   ByIds = many "SELECT #{COLUMNS} FROM canonical_email_blocks WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM canonical_email_blocks'
 
-  ExistsByHash = value 'SELECT 1 FROM canonical_email_blocks WHERE canonical_email_hash = :canonical_email_hash LIMIT 1'
-  ExistsByHashExcept = value 'SELECT 1 FROM canonical_email_blocks WHERE canonical_email_hash = :canonical_email_hash AND id <> :id LIMIT 1'
-  ExistsByReferenceAccountId = value 'SELECT 1 FROM canonical_email_blocks WHERE reference_account_id = :reference_account_id LIMIT 1'
+  ExistsByHash = value 'SELECT 1 AS one FROM canonical_email_blocks WHERE canonical_email_hash = :canonical_email_hash LIMIT 1'
+  ExistsByHashExcept = value 'SELECT 1 AS one FROM canonical_email_blocks WHERE canonical_email_hash = :canonical_email_hash AND id <> :id LIMIT 1'
+  ExistsByReferenceAccountId = value 'SELECT 1 AS one FROM canonical_email_blocks WHERE reference_account_id = :reference_account_id LIMIT 1'
 
   Insert = one <<~SQL
     INSERT INTO canonical_email_blocks (canonical_email_hash, reference_account_id, created_at, updated_at)

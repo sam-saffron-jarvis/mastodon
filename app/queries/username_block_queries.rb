@@ -11,16 +11,16 @@ module UsernameBlockQueries
   ByIds = many "SELECT #{COLUMNS} FROM username_blocks WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM username_blocks'
 
-  ExistsByUsername = value 'SELECT 1 FROM username_blocks WHERE username = :username LIMIT 1'
-  ExistsByUsernameExcept = value 'SELECT 1 FROM username_blocks WHERE username = :username AND id <> :id LIMIT 1'
+  ExistsByUsername = value 'SELECT 1 AS one FROM username_blocks WHERE username = :username LIMIT 1'
+  ExistsByUsernameExcept = value 'SELECT 1 AS one FROM username_blocks WHERE username = :username AND id <> :id LIMIT 1'
 
   MatchesExact = value <<~SQL
-    SELECT 1 FROM username_blocks
+    SELECT 1 AS one FROM username_blocks
     WHERE exact = TRUE AND normalized_username = :normalized_username AND allow_with_approval = :allow_with_approval
     LIMIT 1
   SQL
   MatchesPartial = value <<~SQL
-    SELECT 1 FROM username_blocks
+    SELECT 1 AS one FROM username_blocks
     WHERE exact = FALSE AND normalized_username LIKE '%' || :normalized_username || '%' AND allow_with_approval = :allow_with_approval
     LIMIT 1
   SQL

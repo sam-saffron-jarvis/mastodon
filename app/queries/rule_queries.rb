@@ -10,7 +10,7 @@ module RuleQueries
   Kept = many "SELECT #{COLUMNS} FROM rules WHERE deleted_at IS NULL ORDER BY priority ASC, id ASC"
   WithDiscardedByIds = many "SELECT #{COLUMNS} FROM rules WHERE id = ANY(:ids::bigint[]) ORDER BY priority ASC, id ASC"
   Count = value 'SELECT COUNT(*) FROM rules'
-  KeptExists = value 'SELECT 1 FROM rules WHERE deleted_at IS NULL LIMIT 1'
+  KeptExists = value 'SELECT 1 AS one FROM rules WHERE deleted_at IS NULL LIMIT 1'
 
   Insert = one <<~SQL
     INSERT INTO rules (deleted_at, hint, priority, text, created_at, updated_at)
@@ -47,7 +47,7 @@ module RuleTranslationQueries
   Count = value 'SELECT COUNT(*) FROM rule_translations'
 
   ExistsByRuleAndLanguage = value <<~SQL
-    SELECT 1 FROM rule_translations WHERE rule_id = :rule_id AND language = :language AND id <> :except_id LIMIT 1
+    SELECT 1 AS one FROM rule_translations WHERE rule_id = :rule_id AND language = :language AND id <> :except_id LIMIT 1
   SQL
 
   Insert = one <<~SQL
