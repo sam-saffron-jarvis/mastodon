@@ -150,9 +150,29 @@ class UserRole
       record.save!
       record
     end
+    def ids = pluck(:id)
     def destroy_all
-      to_a.each(&:destroy)
-      0
+      records = to_a
+      records.each(&:destroy)
+      records.size
+    end
+    def delete_all
+      ids = self.ids
+      return 0 if ids.empty?
+
+      UserRole.write { |db| ids.each { |id| UserRoleQueries::Delete.call(db, id: id) } }
+      @rows = []
+      ids.size
+    end
+    def update_all(attributes)
+      records = to_a
+      records.each { |record| record.update(attributes) }
+      records.size
+    end
+    def touch_all(*names, **attrs)
+      names = [:updated_at] if names.empty? && attrs.empty?
+      timestamp = Time.current
+      update_all(names.each_with_object({}) { |name, out| out[name.to_sym] = timestamp }.merge(attrs))
     end
 
     protected
@@ -288,6 +308,18 @@ class UserRole
       record = new(attributes)
       record.save!
       record
+    end
+
+    def delete_all
+      all.delete_all
+    end
+
+    def destroy_all
+      all.destroy_all
+    end
+
+    def update_all(attributes)
+      all.update_all(attributes)
     end
   end
 

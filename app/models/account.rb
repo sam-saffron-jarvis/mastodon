@@ -383,6 +383,29 @@ class Account
     def pluck(*columns) = to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
     def pick(*columns) = pluck(*columns).first
     def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
+    def ids = pluck(:id)
+    def destroy_all
+      records = to_a
+      records.each(&:destroy)
+      records.size
+    end
+    def delete_all
+      records = to_a
+      return 0 if records.empty?
+
+      Account.write { |db| records.each { |record| AccountQueries::Delete.call(db, id: record.id) } }
+      records.size
+    end
+    def update_all(attributes)
+      records = to_a
+      records.each { |record| record.update(attributes) }
+      records.size
+    end
+    def touch_all(*names, **attrs)
+      names = [:updated_at] if names.empty? && attrs.empty?
+      timestamp = Time.current
+      update_all(names.each_with_object({}) { |name, out| out[name.to_sym] = timestamp }.merge(attrs))
+    end
     def find_each(&block) = to_a.each(&block)
     def find_in_batches(batch_size: 1000)
       to_a.each_slice(batch_size.to_i) { |batch| yield batch }
@@ -713,6 +736,18 @@ class Account
 
     def all
       Collection.new
+    end
+
+    def delete_all
+      all.delete_all
+    end
+
+    def destroy_all
+      all.destroy_all
+    end
+
+    def update_all(attributes)
+      all.update_all(attributes)
     end
 
     def select(*columns, &block)

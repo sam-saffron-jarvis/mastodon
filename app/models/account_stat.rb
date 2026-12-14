@@ -131,6 +131,16 @@ class AccountStat
       ids.size
     end
     alias delete_all destroy_all
+    def update_all(attributes)
+      records = to_a
+      records.each { |record| record.update(attributes) }
+      records.size
+    end
+    def touch_all(*names, **attrs)
+      names = [:updated_at] if names.empty? && attrs.empty?
+      timestamp = Time.current
+      update_all(names.each_with_object({}) { |name, out| out[name.to_sym] = timestamp }.merge(attrs))
+    end
 
     def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
 
@@ -299,6 +309,19 @@ class AccountStat
     end
 
     def all = Collection.new
+
+    def delete_all
+      all.delete_all
+    end
+
+    def destroy_all
+      all.destroy_all
+    end
+
+    def update_all(attributes)
+      all.update_all(attributes)
+    end
+
     def count(conditions = nil)
       return where(conditions).count unless conditions.nil?
 
