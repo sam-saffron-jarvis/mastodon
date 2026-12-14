@@ -227,14 +227,15 @@ class SessionActivation
     end
 
     def active?(id)
-      return false if id.blank?
+      return nil if id.blank?
 
       !!read { |db| SessionActivationQueries::ExistsSession.call(db, session_id: id) }
     end
 
     def activate(**attributes)
       attrs = attributes.transform_keys(&:to_sym)
-      user_id = attrs[:user_id]
+      user = attrs.delete(:user)
+      user_id = attrs[:user_id] || (user.respond_to?(:id) ? user.id : user)
       unless user_id
         row = read { |db| SessionActivationQueries::FindBySessionId.call(db, session_id: attrs[:session_id]) }
         # creation still proceeds only with an explicit owner in this API
@@ -246,22 +247,29 @@ class SessionActivation
     end
 
     def deactivate(id)
-      return false if id.blank?
+      return nil if id.blank?
 
       write { |db| SessionActivationQueries::DeleteBySessionId.call(db, session_id: id) }
     end
 
-    def purge_old(user_id)
+    def purge_old(user_id = nil)
       limit = Rails.configuration.x.max_session_activations
-      rows = read { |db| SessionActivationQueries::Latest.call(db, user_id: user_id, limit: limit, offset: limit) }
+      rows = if user_id
+               read { |db| SessionActivationQueries::Latest.call(db, user_id: user_id, limit: limit, offset: limit) }
+             else
+               read { |db| SessionActivationQueries::LatestGlobal.call(db, limit: limit, offset: limit) }
+             end
       ids = rows.map { |r| instantiate(r.attributes).id }
       write { |db| SessionActivationQueries::DeleteByIds.call(db, ids: ids) } if ids.any?
     end
 
-    def exclusive(session_id, user_id:)
-      scope = where(user_id: user_id)
-      doomed = scope.to_a.reject { |s| s.session_id == session_id }
-      ids = doomed.map(&:id)
+    def exclusive(session_id, user_id: nil)
+      rows = if user_id
+               read { |db| SessionActivationQueries::Exclusive.call(db, user_id: user_id, session_id: session_id) }
+             else
+               read { |db| SessionActivationQueries::ExclusiveAll.call(db, session_id: session_id) }
+             end
+      ids = rows.map { |r| instantiate(r.attributes).id }
       write { |db| SessionActivationQueries::DeleteByIds.call(db, ids: ids) } if ids.any?
     end
 
@@ -385,6 +393,15 @@ class SessionActivation
     )
   end
 
+  def reload
+    row = self.class.read { |db| SessionActivationQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}" unless row
+
+    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+    errors.clear
+    self
+  end
+
   def save(**options)
     persist_assigned_association(:user, :user_id)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
@@ -405,7 +422,7 @@ class SessionActivation
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| SessionActivationQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      row = self.class.write { |db| SessionActivationQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at).merge(id: id, updated_at: updated_at)) }
       self.updated_at = row&.updated_at || updated_at
     end
     @original_attributes = current_attributes

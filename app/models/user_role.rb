@@ -357,6 +357,11 @@ class UserRole
   validate :validate_dangerous_permissions
   validate :validate_own_role_edition
 
+  def valid?(context = nil)
+    set_position
+    super
+  end
+
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false

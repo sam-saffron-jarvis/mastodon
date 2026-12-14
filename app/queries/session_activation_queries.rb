@@ -32,9 +32,17 @@ module SessionActivationQueries
     SELECT to_jsonb(s) AS attributes FROM session_activations s
     WHERE s.user_id = :user_id AND s.session_id <> :session_id
   SQL
+  ExclusiveAll = many <<~SQL
+    SELECT to_jsonb(s) AS attributes FROM session_activations s
+    WHERE s.session_id <> :session_id
+  SQL
   Latest = many <<~SQL
     SELECT to_jsonb(s) AS attributes FROM session_activations s
     WHERE s.user_id = :user_id ORDER BY s.id DESC LIMIT :limit OFFSET :offset
+  SQL
+  LatestGlobal = many <<~SQL
+    SELECT to_jsonb(s) AS attributes FROM session_activations s
+    ORDER BY s.id DESC LIMIT :limit OFFSET :offset
   SQL
   ExistsSession = value 'SELECT 1 AS one FROM session_activations WHERE session_id = :session_id LIMIT 1'
   Insert = one <<~SQL

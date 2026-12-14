@@ -366,6 +366,10 @@ class Follow
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Follow')
     end
 
+    def recent
+      where.reorder(id: :desc)
+    end
+
     def where(conditions = nil)
       normalized = (conditions || {}).transform_keys(&:to_sym)
       base = Collection.new(nil, normalized, [], {}, method(:load_collection))

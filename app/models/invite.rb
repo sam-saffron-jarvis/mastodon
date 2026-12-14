@@ -123,6 +123,11 @@ class Invite
       Collection.new(rows.map { |row| instantiate(row.attributes) })
     end
 
+    def expired
+      rows = read { |db| InviteQueries::Collection.variant(:expired).call(db, now: Time.now.utc) }
+      Collection.new(rows.map { |row| instantiate(row.attributes) })
+    end
+
     def create(attributes = nil)
       record = new(attributes)
       record.save
@@ -230,6 +235,7 @@ class Invite
   def touch(*)
     update!(expires_at: Time.now.utc)
   end
+  alias expire! touch
 
   def reload
     row = self.class.read { |db| InviteQueries::Find.call(db, id: id) }
@@ -269,7 +275,7 @@ class Invite
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| InviteQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      row = self.class.write { |db| InviteQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at).merge(id: id, updated_at: updated_at)) }
       self.updated_at = row&.updated_at || updated_at
     end
     @original_attributes = current_attributes

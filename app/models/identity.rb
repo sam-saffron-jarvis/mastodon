@@ -95,7 +95,7 @@ class Identity
     end
 
     def find_for_omniauth(auth)
-      find_by(uid: auth.uid, provider: auth.provider) || create!(uid: auth.uid, provider: auth.provider)
+      find_or_create_by(uid: auth.uid, provider: auth.provider)
     end
 
     def find_or_create_by(attributes)
