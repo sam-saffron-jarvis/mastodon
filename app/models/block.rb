@@ -94,19 +94,36 @@ class Block
     def create_with(attrs)
       dup_collection.tap { |c| c.instance_variable_set(:@create_with, attrs) }
     end
-    def find_or_create_by(conditions)
-      find_by(conditions) || create(@create_with.merge(conditions))
-    end
-    def find_or_create_by!(conditions)
-      find_by(conditions) || create!(@create_with.merge(conditions))
-    end
-    def create(attrs = {})
-      record = Block.new(normalize_attributes(@create_with.merge(attrs)))
+    def find_or_create_by(conditions, &block)
+      existing = find_by(conditions)
+      return existing if existing
+
+      record = build(conditions)
+      yield record if block
       record.save
       record
     end
-    def create!(attrs = {})
-      record = Block.new(normalize_attributes(@create_with.merge(attrs)))
+    def find_or_create_by!(conditions, &block)
+      existing = find_by(conditions)
+      return existing if existing
+
+      record = build(conditions)
+      yield record if block
+      record.save!
+      record
+    end
+    def build(attrs = {})
+      Block.new(normalize_attributes(@conditions.merge(@create_with).merge(attrs)))
+    end
+    def create(attrs = {}, &block)
+      record = build(attrs)
+      yield record if block
+      record.save
+      record
+    end
+    def create!(attrs = {}, &block)
+      record = build(attrs)
+      yield record if block
       record.save!
       record
     end
