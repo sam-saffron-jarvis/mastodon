@@ -1579,7 +1579,7 @@ class Account
     end
 
     self.updated_at = Time.current.floor(6)
-    binds = attributes_for_database
+    binds = attributes_for_database.except(:created_at)
     binds[:fields] = JSON.generate(raw_attribute('fields')) unless raw_attribute('fields').nil?
     binds[:id] = id
     binds[:updated_at] = updated_at&.floor(6)
