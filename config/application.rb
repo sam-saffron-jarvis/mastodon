@@ -138,6 +138,9 @@ module Mastodon
         SettingQueries::Update
         SettingQueries::UpdateByVar
         SettingQueries::DeleteByVar
+        Web::SettingQueries::Insert
+        Web::SettingQueries::Update
+        Web::SettingQueries::DeleteByUser
       ).freeze,
       bookmark_creation: %w(BookmarkQueries::Insert).freeze,
       unbookmark: %w(BookmarkQueries::Delete).freeze,
