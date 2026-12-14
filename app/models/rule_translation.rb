@@ -160,7 +160,7 @@ class RuleTranslation
   end
 
   def save!
-    raise ActiveModel::ValidationError, self unless valid?
+    raise ActiveRecord::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?

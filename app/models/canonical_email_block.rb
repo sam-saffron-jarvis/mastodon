@@ -329,7 +329,7 @@ class CanonicalEmailBlock
   end
 
   def save!
-    raise ActiveModel::ValidationError, self unless valid?
+    raise ActiveRecord::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|

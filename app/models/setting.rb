@@ -235,7 +235,7 @@ class Setting
   end
 
   def validate!
-    raise ActiveModel::ValidationError, self unless valid?
+    raise ActiveRecord::RecordInvalid.new(self) unless valid?
 
     true
   end

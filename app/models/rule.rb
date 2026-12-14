@@ -358,12 +358,12 @@ class Rule
 
     save!
     true
-  rescue ActiveModel::ValidationError
+  rescue ActiveRecord::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveModel::ValidationError, self unless valid? && valid_nested?
+    raise ActiveRecord::RecordInvalid.new(self) unless valid? && valid_nested?
 
     now = Time.now.utc
     if new_record?

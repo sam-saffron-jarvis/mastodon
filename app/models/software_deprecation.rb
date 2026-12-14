@@ -208,12 +208,12 @@ class SoftwareDeprecation
   def save
     save!
     true
-  rescue ActiveModel::ValidationError
+  rescue ActiveRecord::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveModel::ValidationError, self if branch.blank? || end_of_support.nil?
+    raise ActiveRecord::RecordInvalid.new(self) if branch.blank? || end_of_support.nil?
 
     now = Time.now.utc
     if new_record?

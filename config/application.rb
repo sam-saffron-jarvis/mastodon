@@ -141,6 +141,11 @@ module Mastodon
         AppealQueries::Delete
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
+      email_domain_block_write: %w(
+        EmailDomainBlockQueries::Insert
+        EmailDomainBlockQueries::Update
+        EmailDomainBlockQueries::Delete
+      ).freeze,
       ip_block_write: %w(
         IpBlockQueries::Insert
         IpBlockQueries::Update

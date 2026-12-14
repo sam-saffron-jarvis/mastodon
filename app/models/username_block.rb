@@ -261,7 +261,7 @@ class UsernameBlock
 
   def save!
     self.normalized_username = username
-    raise ActiveModel::ValidationError, self unless valid?
+    raise ActiveRecord::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?

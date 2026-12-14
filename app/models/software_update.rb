@@ -276,12 +276,12 @@ class SoftwareUpdate
   def save
     save!
     true
-  rescue ActiveModel::ValidationError
+  rescue ActiveRecord::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveModel::ValidationError, self if version.blank?
+    raise ActiveRecord::RecordInvalid.new(self) if version.blank?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|
