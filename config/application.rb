@@ -141,6 +141,16 @@ module Mastodon
         AppealQueries::Delete
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
+      software_write: %w(
+        SoftwareUpdateQueries::Insert
+        SoftwareUpdateQueries::Upsert
+        SoftwareUpdateQueries::Delete
+        SoftwareUpdateQueries::DeleteByVersionsNot
+        SoftwareDeprecationQueries::Insert
+        SoftwareDeprecationQueries::UpdateAll
+        SoftwareDeprecationQueries::Delete
+        SoftwareDeprecationQueries::DeleteByBranchNot
+      ).freeze,
       block_write: %w(
         UsernameBlockQueries::Insert
         UsernameBlockQueries::Update
