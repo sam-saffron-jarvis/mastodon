@@ -61,7 +61,7 @@ class FollowRecommendationSuppression
       row = (read { |db| FollowRecommendationSuppressionQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}"
     end
 
     def exists? = !to_a.empty?
@@ -78,7 +78,7 @@ class FollowRecommendationSuppression
     end
 
     def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendationSuppression")
+      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendationSuppression")
     end
 
     def exists?(attributes = nil)
@@ -190,7 +190,7 @@ class FollowRecommendationSuppression
       columns.size == 1 ? values.map(&:first) : values
     end
     def find(id)
-      where(id: id).first || raise(ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}")
+      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}")
     end
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
     def destroy_all
@@ -254,7 +254,7 @@ class FollowRecommendationSuppression
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end
@@ -288,7 +288,7 @@ class FollowRecommendationSuppression
 
   def reload
     row = self.class.read { |db| FollowRecommendationSuppressionQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     mark_persisted

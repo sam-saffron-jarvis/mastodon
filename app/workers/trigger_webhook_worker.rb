@@ -6,7 +6,7 @@ class TriggerWebhookWorker
   def perform(event, class_name, id)
     object = class_name.constantize.find(id)
     WebhookService.new.call(event, object)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

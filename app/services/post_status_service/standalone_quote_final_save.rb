@@ -193,7 +193,7 @@ class PostStatusService::StandaloneQuoteFinalSave
     known_rollback = error.is_a?(Qsql::TransactionRolledBack) || (pg_error.is_a?(PG::Error) && pg_error.result && idle?(@db))
     if !@committing || known_rollback
       rollback
-      return :rolled_back if error.is_a?(ActiveRecord::Rollback)
+      return :rolled_back if error.is_a?(Mastodon::Persistence::Rollback)
       # The poll read precedes any save or commit effects. If a deployed
       # schema no longer matches the boot codecs, resume the final save only.
       return false if !@committing && error.is_a?(Qsql::SchemaMismatch)

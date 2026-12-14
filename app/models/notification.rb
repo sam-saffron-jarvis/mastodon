@@ -128,7 +128,7 @@ class Notification
       row = (read { |db| NotificationQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes = nil, **keywords)
@@ -144,7 +144,7 @@ class Notification
     end
 
     def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(ActiveRecord::RecordNotFound, "Couldn't find Notification")
+      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")
     end
 
     def exists?(attributes = nil)
@@ -443,9 +443,9 @@ class Notification
     def first(*args) = args.empty? ? to_a.first : to_a.first(*args)
     def last(*args) = args.empty? ? to_a.last : to_a.last(*args)
     def take(n = 1) = to_a.take(n)
-    def take! = first || raise(ActiveRecord::RecordNotFound, "Couldn't find Notification")
+    def take! = first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")
     def find(id)
-      where(id: id).first || raise(ActiveRecord::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}")
+      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}")
     end
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
     def find_each(&block) = to_a.each(&block)
@@ -718,7 +718,7 @@ class Notification
   def reload
     @pending_follow_activity = nil
     row = self.class.read { |db| NotificationQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     @activity_record = nil
@@ -799,7 +799,7 @@ class Notification
   end
 
   def save!
-    save || raise(ActiveRecord::RecordInvalid, self)
+    save || raise(Mastodon::Persistence::RecordInvalid, self)
     true
   end
 
@@ -811,7 +811,7 @@ class Notification
   def update_attribute(name, value)
     public_send(:"#{name}=", value)
     self.updated_at = Time.current.floor(6)
-    save(validate: false) || raise(ActiveRecord::RecordNotSaved.new('Failed to save the record', self))
+    save(validate: false) || raise(Mastodon::Persistence::RecordNotSaved.new('Failed to save the record', self))
     true
   end
 
@@ -827,7 +827,7 @@ class Notification
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed.new('Failed to destroy Notification', self))
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy Notification', self))
   end
 
   private

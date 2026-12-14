@@ -29,7 +29,7 @@ class Admin::BaseAction
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
   end
 
   def report

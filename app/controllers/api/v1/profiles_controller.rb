@@ -16,7 +16,7 @@ class Api::V1::ProfilesController < Api::BaseController
     ActivityPub::UpdateDistributionWorker.perform_in(ActivityPub::UpdateDistributionWorker::DEBOUNCE_DELAY, @account.id)
 
     render json: @account, serializer: REST::ProfileSerializer
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     render json: ValidationErrorFormatter.new(e).as_json, status: 422
   end
 

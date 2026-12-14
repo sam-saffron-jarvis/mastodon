@@ -15,7 +15,7 @@ class RedownloadMediaWorker
     media_attachment.download_file!
     media_attachment.download_thumbnail!
     media_attachment.save
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e
     response = e.response

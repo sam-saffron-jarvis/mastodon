@@ -251,7 +251,7 @@ class PostStatusService::StandalonePendingQuote
     @db.transaction do
       # The stock save is non-bang. Return the actual invalid quote, including
       # validation errors, rather than selecting the Rails fallback.
-      raise ActiveRecord::Rollback unless quote.save
+      raise Mastodon::Persistence::Rollback unless quote.save
 
       ready_to_commit = true
     end
@@ -259,7 +259,7 @@ class PostStatusService::StandalonePendingQuote
   rescue Exception => error
     if !ready_to_commit || known_rollback?(error)
       finish_records(:rolledback!)
-      return false if !ready_to_commit && error.is_a?(ActiveRecord::Rollback)
+      return false if !ready_to_commit && error.is_a?(Mastodon::Persistence::Rollback)
     else
       # Lost COMMIT outcome: do not replay, undo the rate record, or run
       # commit effects. Leave the saved attributes as Rails does in this case.

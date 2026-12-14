@@ -125,7 +125,7 @@ class Admin::ServerCheck
 
     def find(id)
       row = read { |db| Admin::ServerCheckQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -263,7 +263,7 @@ class Admin::ServerCheck
 
   def reload(*)
     row = self.class.read { |db| Admin::ServerCheckQueries::Find.call(db, id:) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}" unless row
 
     attrs = row.to_h.transform_keys(&:to_s)
     assign_attributes(attrs.slice(*self.class.attribute_names))
@@ -295,7 +295,7 @@ class Admin::ServerCheck
   def save
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
@@ -316,7 +316,7 @@ class Admin::ServerCheck
               )
             end
           end
-    raise ActiveRecord::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     self
@@ -329,7 +329,7 @@ class Admin::ServerCheck
   end
 
   def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def update_attribute(name, value)

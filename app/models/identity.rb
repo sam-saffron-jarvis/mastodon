@@ -55,7 +55,7 @@ class Identity
       row = cast && read { |db| IdentityQueries::Find.call(db, id: cast) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Identity with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Identity with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -69,7 +69,7 @@ class Identity
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Identity')
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Identity')
     end
 
     def where(conditions = nil)
@@ -189,7 +189,7 @@ class Identity
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

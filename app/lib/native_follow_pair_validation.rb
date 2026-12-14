@@ -142,8 +142,8 @@ module NativeFollowPairValidation
     throw FALLBACK, false unless missed
 
     result.rows.size == 1
-  rescue PG::Error, Qsql::SchemaMismatch, ActiveRecord::StatementInvalid => e
-    error = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : e
+  rescue PG::Error, Qsql::SchemaMismatch, Mastodon::Persistence::StatementInvalid => e
+    error = e.is_a?(Mastodon::Persistence::StatementInvalid) ? e.cause : e
     case error
     when Qsql::SchemaMismatch, PG::UndefinedTable, PG::UndefinedColumn, PG::InsufficientPrivilege, PG::InvalidSqlStatementName, PG::DuplicatePstatement
       raise unless idle_direct_session?(db)

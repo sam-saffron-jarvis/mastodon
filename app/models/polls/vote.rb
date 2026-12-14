@@ -54,22 +54,22 @@ module Polls
 
     def save!
       ApplicationRecord.transaction do
-        raise ActiveRecord::RecordInvalid, self unless valid?
+        raise Mastodon::Persistence::RecordInvalid, self unless valid?
 
         self.id = PollVoteRepository.run(PollVoteQueries::Insert, poll_id:, account_id:, choice:, uri:, now: PollVoteRepository.timestamp)
         ApplicationRecord.with_connection { |connection| connection.add_transaction_record(CommitEffect.new(self)) }
       end
       true
     rescue PG::ForeignKeyViolation => e
-      raise ActiveRecord::InvalidForeignKey, e.message
+      raise Mastodon::Persistence::InvalidForeignKey, e.message
     rescue PG::NotNullViolation => e
-      raise ActiveRecord::NotNullViolation, e.message
+      raise Mastodon::Persistence::NotNullViolation, e.message
     end
 
     def increment_counter_cache
       poll.cached_tallies[choice] = (poll.cached_tallies[choice] || 0) + 1
       poll.save
-    rescue ActiveRecord::StaleObjectError
+    rescue Mastodon::Persistence::StaleObjectError
       poll.reload
       retry
     end

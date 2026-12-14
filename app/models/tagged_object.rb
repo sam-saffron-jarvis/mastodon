@@ -64,7 +64,7 @@ class TaggedObject
       row = (read { |db| StatusGraphQueries::FindTaggedObject.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find TaggedObject with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find TaggedObject with 'id'=#{id.inspect}"
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -140,7 +140,7 @@ class TaggedObject
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

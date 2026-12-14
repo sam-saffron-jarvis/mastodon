@@ -18,7 +18,7 @@ class Api::Fasp::BaseController < ApplicationController
   def require_authentication
     validate_content_digest!
     validate_signature!
-  rescue Error, Linzer::Error, ActiveRecord::RecordNotFound => e
+  rescue Error, Linzer::Error, Mastodon::Persistence::RecordNotFound => e
     logger.debug("FASP Authentication error: #{e}")
     authentication_error
   end

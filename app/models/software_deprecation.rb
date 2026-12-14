@@ -130,12 +130,12 @@ class SoftwareDeprecation
     end
 
     def find_by!(branch: nil, **attrs)
-      find_by(branch:, **attrs) || raise(ActiveRecord::RecordNotFound, "Couldn't find SoftwareDeprecation")
+      find_by(branch:, **attrs) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SoftwareDeprecation")
     end
 
     def find(id)
       row = read { |db| SoftwareDeprecationQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find SoftwareDeprecation with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SoftwareDeprecation with 'id'=#{id.inspect}")
     end
 
     def create(attributes = {})
@@ -208,12 +208,12 @@ class SoftwareDeprecation
   def save
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) if branch.blank? || end_of_support.nil?
+    raise Mastodon::Persistence::RecordInvalid.new(self) if branch.blank? || end_of_support.nil?
 
     now = Time.now.utc
     if new_record?

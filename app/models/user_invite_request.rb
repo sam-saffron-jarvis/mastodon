@@ -32,12 +32,12 @@ class UserInviteRequest
     def preload(*) = self
     def find(id)
       cast = Integer(id.to_s, 10)
-      @rows.find { |r| r.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}")
+      @rows.find { |r| r.id == cast } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}")
     rescue ArgumentError, TypeError
-      raise ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}"
     end
     def find_by(conditions) = where(conditions).first
-    def find_by!(conditions) = find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest")
+    def find_by!(conditions) = find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UserInviteRequest")
     def where(conditions = nil)
       return self if conditions.nil? || conditions.empty?
 
@@ -106,12 +106,12 @@ class UserInviteRequest
 
     def find(id)
       cast = cast_id(id)
-      raise ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}" unless cast
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}" unless cast
 
       row = read { |db| UserInviteRequestQueries::Find.call(db, id: cast) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -140,7 +140,7 @@ class UserInviteRequest
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UserInviteRequest")
     end
 
     def all
@@ -279,7 +279,7 @@ class UserInviteRequest
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -298,7 +298,7 @@ class UserInviteRequest
     return self if new_record?
 
     row = self.class.read { |db| UserInviteRequestQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find UserInviteRequest with 'id'=#{id.inspect}" unless row
 
     init_from_row(row.attributes.to_h.transform_keys(&:to_s))
     self

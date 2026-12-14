@@ -154,7 +154,7 @@ module Web
     end
 
     def save!
-      raise ActiveRecord::RecordInvalid.new(self) unless valid?
+      raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
       now = Time.now.utc
       row = if new_record?

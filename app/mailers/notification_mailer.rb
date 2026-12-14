@@ -19,7 +19,7 @@ class NotificationMailer < ApplicationMailer
 
   default to: -> { email_address_with_name(@user.email, @me.username) }
 
-  rescue_from(ActiveRecord::RecordNotFound) { false }
+  rescue_from(Mastodon::Persistence::RecordNotFound) { false }
 
   layout 'mailer'
 
@@ -58,7 +58,7 @@ class NotificationMailer < ApplicationMailer
   end
 
   def set_status
-    @status = @notification.target_status || raise(ActiveRecord::RecordNotFound)
+    @status = @notification.target_status || raise(Mastodon::Persistence::RecordNotFound)
   end
 
   def set_account

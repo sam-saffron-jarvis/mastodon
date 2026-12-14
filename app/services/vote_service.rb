@@ -80,7 +80,7 @@ class VoteService < BaseService
       @poll.voters_count = @poll.voters_count + 1
       @poll.save
     end
-  rescue ActiveRecord::StaleObjectError
+  rescue Mastodon::Persistence::StaleObjectError
     @poll.reload
     retry
   end

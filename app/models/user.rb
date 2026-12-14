@@ -616,7 +616,7 @@ class User
       ids = ids.compact.uniq
       case ids.size
       when 0
-        raise ActiveRecord::RecordNotFound, "Couldn't find #{name} without an ID"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} without an ID"
       when 1
         result = find_one(ids.first)
         expects_array ? [result] : result
@@ -664,12 +664,12 @@ class User
       else
         nil
       end
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       nil
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find #{name}")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name}")
     end
 
     def where(conditions = nil)
@@ -954,7 +954,7 @@ class User
       row = cast_id ? read { |db| UserQueries::Find.call(db, id: cast_id) } : nil
       return instantiate(row.user_attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
     end
 
     def find_some(ids)
@@ -962,7 +962,7 @@ class User
       rows = cast_ids.empty? ? [] : read { |db| UserQueries::FindMany.call(db, ids: cast_ids) }
       return rows.map { |row| instantiate(row.user_attributes) } if rows.size == ids.size
 
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
     end
   end
@@ -1135,7 +1135,7 @@ class User
 
   def reload
     row = self.class.read { |db| UserQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
 
     init_from_row(row.user_attributes.to_h.transform_keys(&:to_s))
     errors.clear
@@ -1149,7 +1149,7 @@ class User
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -1411,7 +1411,7 @@ class User
       account_record.errors.each do |err|
         errors.add(:"account.#{err.attribute}", err.type, **err.options)
       end
-      raise ActiveRecord::RecordInvalid, account_record
+      raise Mastodon::Persistence::RecordInvalid, account_record
     end
     self.account = account_record
   end

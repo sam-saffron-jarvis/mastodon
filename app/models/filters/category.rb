@@ -124,7 +124,7 @@ module Filters
       values = attributes.except(:id, :_destroy)
 
       if id
-        keyword = keywords.find { |item| item.id.to_s == id.to_s } || raise(ActiveRecord::RecordNotFound)
+        keyword = keywords.find { |item| item.id.to_s == id.to_s } || raise(Mastodon::Persistence::RecordNotFound)
         keyword.assign_attributes(values)
         keyword.mark_for_destruction if destroy
         keyword

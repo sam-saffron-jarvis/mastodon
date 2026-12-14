@@ -50,16 +50,16 @@ class InstanceModerationNote
   # Rails wraps these PostgreSQL failures in ActiveRecord errors; qsql passes
   # them through, so the translated class keeps controller/error behaviour.
   PG_ERRORS = {
-    PG::UniqueViolation => ActiveRecord::RecordNotUnique,
-    PG::NotNullViolation => ActiveRecord::NotNullViolation,
-    PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
-    PG::CheckViolation => ActiveRecord::CheckViolation,
-    PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
-    PG::NumericValueOutOfRange => ActiveRecord::RangeError,
-    PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
-    PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
-    PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
-    PG::QueryCanceled => ActiveRecord::QueryCanceled,
+    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
+    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
+    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
+    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
+    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
+    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
+    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
+    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
+    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
+    PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
   }.freeze
 
   # Column declaration order follows the retired table so #attributes keeps the
@@ -176,7 +176,7 @@ class InstanceModerationNote
       return [] if expects_array && ids.empty?
 
       ids = ids.compact.uniq
-      raise ActiveRecord::RecordNotFound, "Couldn't find #{name} without an ID" if ids.empty?
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} without an ID" if ids.empty?
 
       if ids.size == 1
         result = find_one(ids.first)
@@ -245,12 +245,12 @@ class InstanceModerationNote
       # Stock serialized a non-numeric string to NULL and still queried; an
       # integer outside the int8 range never reached PostgreSQL.
       out_of_range = cast_id.nil? ? numeric?(raw) : !ID_RANGE.cover?(cast_id)
-      raise ActiveRecord::RecordNotFound, "Couldn't find #{name} with 'id'=#{raw.inspect}" if out_of_range
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{raw.inspect}" if out_of_range
 
       row = read { |db| InstanceModerationNoteQueries::Find.call(db, id: cast_id) }
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find #{name} with 'id'=#{raw.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{raw.inspect}"
     end
 
     def find_some(ids)
@@ -264,7 +264,7 @@ class InstanceModerationNote
 
       return rows.map { |row| from_row(row) } if rows.size == ids.size
 
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
     end
 
@@ -325,7 +325,7 @@ class InstanceModerationNote
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end
@@ -352,13 +352,13 @@ class InstanceModerationNote
 
   def reload
     if id.nil?
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find #{self.class.name} with [WHERE \"instance_moderation_notes\".\"id\" IS NULL]"
     end
 
     row = self.class.send(:read) { |db| InstanceModerationNoteQueries::Find.call(db, id: id) }
     unless row
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find #{self.class.name} with [WHERE \"instance_moderation_notes\".\"id\" = $1]"
     end
 

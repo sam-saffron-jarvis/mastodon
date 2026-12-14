@@ -185,7 +185,7 @@ class SoftwareUpdate
 
     def find(id)
       row = read { |db| SoftwareUpdateQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find SoftwareUpdate with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SoftwareUpdate with 'id'=#{id.inspect}")
     end
 
     def upsert_all(rows, unique_by: nil)
@@ -276,12 +276,12 @@ class SoftwareUpdate
   def save
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) if version.blank?
+    raise Mastodon::Persistence::RecordInvalid.new(self) if version.blank?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|

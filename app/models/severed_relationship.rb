@@ -62,7 +62,7 @@ class SeveredRelationship
     def limit(*) = self
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
     def find(id)
-      @rows.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find SeveredRelationship with 'id'=#{id.inspect}")
+      @rows.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SeveredRelationship with 'id'=#{id.inspect}")
     end
     def destroy_all
       @rows.each(&:destroy)
@@ -122,7 +122,7 @@ class SeveredRelationship
       row = read { |db| SeveredRelationshipQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find SeveredRelationship with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find SeveredRelationship with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -329,7 +329,7 @@ class SeveredRelationship
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

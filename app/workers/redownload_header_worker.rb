@@ -15,7 +15,7 @@ class RedownloadHeaderWorker
 
     account.reset_header!
     account.save!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e
     response = e.response

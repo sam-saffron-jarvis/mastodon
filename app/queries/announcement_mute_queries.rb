@@ -53,15 +53,15 @@ module AnnouncementMuteQueries
   end
 
   PG_ERRORS = {
-    PG::UniqueViolation => ActiveRecord::RecordNotUnique,
-    PG::NotNullViolation => ActiveRecord::NotNullViolation,
-    PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
-    PG::CheckViolation => ActiveRecord::CheckViolation,
-    PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
-    PG::NumericValueOutOfRange => ActiveRecord::RangeError,
-    PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
-    PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
-    PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
+    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
+    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
+    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
+    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
+    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
+    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
+    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
+    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
+    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
   }.freeze
 
   # Rails wraps these PostgreSQL failures in ActiveRecord errors; qsql passes

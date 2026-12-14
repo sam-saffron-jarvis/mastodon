@@ -48,7 +48,7 @@ class BulkImportRowService
     end
 
     true
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     false
   end
 

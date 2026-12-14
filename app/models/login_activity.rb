@@ -66,12 +66,12 @@ class LoginActivity
     end
     def find(id)
       cast = Integer(id.to_s, 10)
-      @rows.find { |r| r.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}")
+      @rows.find { |r| r.id == cast } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}")
     rescue ArgumentError, TypeError
-      raise ActiveRecord::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}"
     end
     def find_by(conditions) = where(conditions).first
-    def find_by!(conditions) = find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find LoginActivity")
+    def find_by!(conditions) = find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find LoginActivity")
     def where(conditions = nil)
       return self if conditions.nil? || conditions.empty?
 
@@ -140,7 +140,7 @@ class LoginActivity
       row = read { |db| LoginActivityQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -271,7 +271,7 @@ class LoginActivity
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

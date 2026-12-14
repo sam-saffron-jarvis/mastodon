@@ -14,7 +14,7 @@ class PollExpirationNotifyWorker
 
     notify_remote_voters_and_owner! if @poll.local?
     notify_local_voters!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

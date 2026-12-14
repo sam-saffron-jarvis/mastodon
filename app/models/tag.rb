@@ -174,7 +174,7 @@ class Tag
       row = (read { |db| StatusGraphQueries::FindTag.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Tag with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Tag with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -226,7 +226,7 @@ class Tag
       return existing if existing
 
       create(attrs, &block)
-    rescue ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordNotUnique
       find_by(attrs.slice(:id, :name)) || raise
     end
 
@@ -236,7 +236,7 @@ class Tag
       return existing if existing
 
       create!(attrs, &block)
-    rescue ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordNotUnique
       find_by(attrs.slice(:id, :name)) || raise
     end
 
@@ -246,7 +246,7 @@ class Tag
       names.map do |name, display_name|
         tag = begin
           matching_name(name).first || create!(name:, display_name:)
-        rescue ActiveRecord::RecordNotUnique
+        rescue Mastodon::Persistence::RecordNotUnique
           find_normalized(name)
         end
 
@@ -268,7 +268,7 @@ class Tag
     end
 
     def find_normalized!(name)
-      find_normalized(name) || raise(ActiveRecord::RecordNotFound, "Couldn't find Tag")
+      find_normalized(name) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Tag")
     end
 
     def search_for(term, limit = 5, offset = 0, options = {})
@@ -330,7 +330,7 @@ class Tag
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

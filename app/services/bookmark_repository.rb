@@ -39,7 +39,7 @@ class BookmarkRepository
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
         insert!(db, account, original) { update_index(original) }
       end
-    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
       raise if standalone # The standalone path certifies its own rollback.
 
       # Rails retries by the raw relation attributes, not the normalized key.
@@ -202,14 +202,14 @@ class BookmarkRepository
       unique_error = nil
       db.transaction do
         insert!(db, account, status, standalone: true)
-      rescue PG::UniqueViolation, ActiveRecord::StatementInvalid => e
+      rescue PG::UniqueViolation, Mastodon::Persistence::StatementInvalid => e
         if db.pg.transaction_status == PG::PQTRANS_INERROR
           error = e.is_a?(PG::UniqueViolation) ? e : e.cause
           unique_error = error if error.is_a?(PG::UniqueViolation)
         end
         raise
       end
-    rescue PG::UniqueViolation, ActiveRecord::StatementInvalid => e
+    rescue PG::UniqueViolation, Mastodon::Persistence::StatementInvalid => e
       # The source can translate a statement or transaction failure. Only
       # recover the same PG statement error after a confirmed rollback, never
       # a failure at COMMIT or an unknown outcome on a lost connection.
@@ -236,7 +236,7 @@ class BookmarkRepository
     end
 
     def concurrent_entry!(row, account, status)
-      raise ActiveRecord::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
+      raise Mastodon::Persistence::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
 
       entry(row, account:, status:)
     end
@@ -281,13 +281,13 @@ class BookmarkRepository
       candidate = BookmarkEntry.new(account:, status:)
       candidate.errors.add(:account, :required) unless account&.persisted?
       candidate.errors.add(:status, :required) unless status&.persisted?
-      raise ActiveRecord::RecordInvalid, candidate if candidate.errors.any?
+      raise Mastodon::Persistence::RecordInvalid, candidate if candidate.errors.any?
     end
 
     def raise_record_invalid(account, status, attribute, error)
       candidate = BookmarkEntry.new(account:, status:)
       candidate.errors.add(attribute, error)
-      raise ActiveRecord::RecordInvalid, candidate
+      raise Mastodon::Persistence::RecordInvalid, candidate
     end
 
     # Mirrors Bookmark#invalidate_cleanup_info without loading the account

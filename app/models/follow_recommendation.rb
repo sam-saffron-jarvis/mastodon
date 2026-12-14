@@ -79,7 +79,7 @@ class FollowRecommendation
       row = (read { |db| FollowRecommendationQueries::Find.call(db, account_id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendation with 'id'=#{account_id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendation with 'id'=#{account_id.inspect}"
     end
 
     def find_by(attributes = nil, **keywords)
@@ -95,7 +95,7 @@ class FollowRecommendation
     end
 
     def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendation")
+      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendation")
     end
 
     def count
@@ -304,7 +304,7 @@ class FollowRecommendation
     def exists? = !to_a.empty?
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
     def find(account_id)
-      where(account_id: account_id).first || raise(ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendation with 'id'=#{account_id.inspect}")
+      where(account_id: account_id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendation with 'id'=#{account_id.inspect}")
     end
     def delete_all
       binds = {
@@ -396,11 +396,11 @@ class FollowRecommendation
     mark_persisted
     self
   rescue PG::UniqueViolation
-    raise ActiveRecord::RecordNotUnique, "Duplicate follow recommendation for account #{account_id}"
+    raise Mastodon::Persistence::RecordNotUnique, "Duplicate follow recommendation for account #{account_id}"
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end
@@ -425,7 +425,7 @@ class FollowRecommendation
 
   def reload
     row = self.class.read { |db| FollowRecommendationQueries::Find.call(db, account_id: account_id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find FollowRecommendation with 'id'=#{account_id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendation with 'id'=#{account_id.inspect}" unless row
 
     assign_row(row)
     mark_persisted

@@ -150,12 +150,12 @@ module Quote::NativeAcceptance
     ready_to_commit = false
     db.transaction do
       super.tap do |saved|
-        raise ActiveRecord::RecordNotSaved.new('Failed to save the record', self) unless saved
+        raise Mastodon::Persistence::RecordNotSaved.new('Failed to save the record', self) unless saved
 
         ready_to_commit = true
       end
     end
-  rescue ActiveRecord::ConnectionFailed
+  rescue Mastodon::Persistence::ConnectionFailed
     # Rails also leaves the saved attributes alone when COMMIT loses its
     # connection. Propagate the error without replay or any commit effects.
     clear_transaction_record_state if ready_to_commit

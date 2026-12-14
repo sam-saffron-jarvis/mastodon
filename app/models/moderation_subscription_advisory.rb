@@ -125,7 +125,7 @@ class ModerationSubscriptionAdvisory
       row = (read { |db| ModerationSubscriptionAdvisoryQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes = nil, **keywords)
@@ -336,7 +336,7 @@ class ModerationSubscriptionAdvisory
     def find_each(&block) = to_a.each(&block)
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
     def find(id)
-      where(id: id).first || raise(ActiveRecord::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}")
+      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}")
     end
     def pluck(*columns)
       values = to_a.map { |record| columns.map { |column| record.public_send(column) } }
@@ -461,7 +461,7 @@ class ModerationSubscriptionAdvisory
   end
 
   def save!(validate: true)
-    raise ActiveRecord::RecordInvalid, self unless save(validate: validate)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(validate: validate)
 
     true
   end
@@ -480,7 +480,7 @@ class ModerationSubscriptionAdvisory
 
   def reload
     row = self.class.read { |db| ModerationSubscriptionAdvisoryQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     mark_persisted

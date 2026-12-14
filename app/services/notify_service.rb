@@ -228,7 +228,7 @@ class NotifyService < BaseService
       push_to_conversation! if direct_message?
       send_email! if email_needed?
     end
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     nil
   end
 

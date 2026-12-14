@@ -45,7 +45,7 @@ class FilterRepository
   end
 
   def legacy_keyword(id)
-    legacy_keywords(id: id).first || raise(ActiveRecord::RecordNotFound)
+    legacy_keywords(id: id).first || raise(Mastodon::Persistence::RecordNotFound)
   end
 
   def keywords(id)
@@ -143,8 +143,8 @@ class FilterRepository
       invalidate(tx)
     end
   rescue Qsql::PipelineError => e
-    raise ActiveRecord::NotNullViolation, e.cause.message if e.cause.is_a?(PG::NotNullViolation)
-    raise ActiveRecord::InvalidForeignKey, e.cause.message if e.cause.is_a?(PG::ForeignKeyViolation)
+    raise Mastodon::Persistence::NotNullViolation, e.cause.message if e.cause.is_a?(PG::NotNullViolation)
+    raise Mastodon::Persistence::InvalidForeignKey, e.cause.message if e.cause.is_a?(PG::ForeignKeyViolation)
 
     raise
   end
@@ -230,7 +230,7 @@ class FilterRepository
     # publishing after each commit. A concurrently removed rule has no effect.
     selected.each do |id|
       destroy_status_rule!(id)
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       next
     end
   end
@@ -239,7 +239,7 @@ class FilterRepository
     # The former destroy_all committed each category independently.
     read { |db| Queries::CategoryIds.call(db, account_id: @account_id) }.each do |id|
       destroy!(id)
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       # The filter was already deleted; there is nothing to invalidate.
       next
     end
@@ -273,13 +273,13 @@ class FilterRepository
   def transaction(&block)
     Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true, &block)
   rescue PG::NotNullViolation => e
-    raise ActiveRecord::NotNullViolation, e.message
+    raise Mastodon::Persistence::NotNullViolation, e.message
   rescue PG::ForeignKeyViolation => e
-    raise ActiveRecord::InvalidForeignKey, e.message
+    raise Mastodon::Persistence::InvalidForeignKey, e.message
   end
 
   def id!(id)
-    cast_id(id) || raise(ActiveRecord::RecordNotFound)
+    cast_id(id) || raise(Mastodon::Persistence::RecordNotFound)
   end
 
   def cast_id(id)
@@ -293,16 +293,16 @@ class FilterRepository
   end
 
   def validate!(record)
-    raise ActiveRecord::RecordInvalid, record unless record.valid?
+    raise Mastodon::Persistence::RecordInvalid, record unless record.valid?
   end
 
   def find_category(db, id, lock: false)
     query = lock ? Queries::Category.variant(:lock) : Queries::Category
-    category_from(query.call(db, id: id!(id), account_id: @account_id) || raise(ActiveRecord::RecordNotFound))
+    category_from(query.call(db, id: id!(id), account_id: @account_id) || raise(Mastodon::Persistence::RecordNotFound))
   end
 
   def owned_rule!(db, query, id)
-    query.call(db, id: id!(id), account_id: @account_id) || raise(ActiveRecord::RecordNotFound)
+    query.call(db, id: id!(id), account_id: @account_id) || raise(Mastodon::Persistence::RecordNotFound)
   end
 
   def lock_keyword(db, id, siblings: false)
@@ -316,7 +316,7 @@ class FilterRepository
   end
 
   def category_snapshot(db, id)
-    row = Queries::CategorySnapshot.call(db, id:, account_id: @account_id) || raise(ActiveRecord::RecordNotFound)
+    row = Queries::CategorySnapshot.call(db, id:, account_id: @account_id) || raise(Mastodon::Persistence::RecordNotFound)
     category = category_from(row)
     category.keywords = Array(row.keywords).map { |rule| Filters::Keyword.new(rule.merge('custom_filter' => category)) }
     category.statuses = Array(row.statuses).map { |rule| Filters::StatusRule.new(rule) }
@@ -408,7 +408,7 @@ class FilterRepository
     id = id!(id)
     transaction do |db, tx|
       deleted = query.call(db, id:, account_id: @account_id)
-      raise ActiveRecord::RecordNotFound if deleted.zero?
+      raise Mastodon::Persistence::RecordNotFound if deleted.zero?
 
       invalidate(tx)
     end
@@ -497,7 +497,7 @@ class FilterRepository
     # The unique index remains authoritative, including writers outside this
     # process. ON CONFLICT leaves the transaction usable for the API error.
     rule.errors.add(:status_id, :taken)
-    raise ActiveRecord::RecordInvalid, rule
+    raise Mastodon::Persistence::RecordInvalid, rule
   end
 
   def replace_import_keywords!(id, keywords)
@@ -505,7 +505,7 @@ class FilterRepository
       category = find_category(db, id, lock: true)
       keywords.each do |attributes|
         keyword = Filters::Keyword.new(attributes.slice('keyword', 'whole_word'))
-        raise ActiveRecord::RecordNotSaved unless keyword.valid?
+        raise Mastodon::Persistence::RecordNotSaved unless keyword.valid?
 
         store_keyword(db, category, keyword, Queries::InsertKeyword)
       end
@@ -519,7 +519,7 @@ class FilterRepository
       status_ids.each { |status_id| insert_status_rule(db, category.id, Filters::StatusRule.new(status_id:)) }
       invalidate(tx)
     end
-  rescue ActiveRecord::RecordInvalid
-    raise ActiveRecord::RecordNotSaved
+  rescue Mastodon::Persistence::RecordInvalid
+    raise Mastodon::Persistence::RecordNotSaved
   end
 end

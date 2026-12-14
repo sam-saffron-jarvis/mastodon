@@ -78,7 +78,7 @@ class Invite
       row = read { |db| InviteQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Invite with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Invite with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -93,7 +93,7 @@ class Invite
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Invite')
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Invite')
     end
 
     def where(conditions = nil)
@@ -249,7 +249,7 @@ class Invite
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

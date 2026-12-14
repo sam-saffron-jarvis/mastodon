@@ -48,7 +48,7 @@ class Importer::BaseImporter
   def clean_up!
     index.scroll_batches do |documents|
       primary_key = index.adapter.target.primary_key
-      raise ActiveRecord::UnknownPrimaryKey, index.adapter.target if primary_key.nil?
+      raise Mastodon::Persistence::UnknownPrimaryKey, index.adapter.target if primary_key.nil?
 
       ids           = documents.pluck('_id')
       existence_map = index.adapter.target.where(primary_key => ids).pluck(primary_key).to_h { |id| [id.to_s, true] }

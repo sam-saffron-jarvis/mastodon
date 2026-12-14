@@ -50,7 +50,7 @@ class StatusPin
       row = (read { |db| StatusGraphQueries::FindStatusPin.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find StatusPin with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find StatusPin with 'id'=#{id.inspect}"
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -152,7 +152,7 @@ class StatusPin
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

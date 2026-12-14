@@ -55,7 +55,7 @@ module FollowRecommendationMutes
     ApplicationRecord.with_connection do |connection|
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, _transaction|
         validate_pair(db, dismissal)
-        raise ActiveRecord::Rollback if dismissal.errors.any?
+        raise Mastodon::Persistence::Rollback if dismissal.errors.any?
 
         # Rails truncates sub-microsecond precision; PostgreSQL rounds it.
         now = Time.now.utc.floor(6)
@@ -68,13 +68,13 @@ module FollowRecommendationMutes
   # A validation hit is a no-op, but a race at INSERT still raises as stock
   # did. In particular do not use ON CONFLICT or reinterpret a failed FK.
   rescue PG::UniqueViolation => e
-    raise ActiveRecord::RecordNotUnique, "#{e.class}: #{e.message}"
+    raise Mastodon::Persistence::RecordNotUnique, "#{e.class}: #{e.message}"
   rescue PG::ForeignKeyViolation => e
-    raise ActiveRecord::InvalidForeignKey, "#{e.class}: #{e.message}"
+    raise Mastodon::Persistence::InvalidForeignKey, "#{e.class}: #{e.message}"
   rescue PG::TRSerializationFailure => e
-    raise ActiveRecord::SerializationFailure, "#{e.class}: #{e.message}"
+    raise Mastodon::Persistence::SerializationFailure, "#{e.class}: #{e.message}"
   rescue PG::TRDeadlockDetected => e
-    raise ActiveRecord::Deadlocked, "#{e.class}: #{e.message}"
+    raise Mastodon::Persistence::Deadlocked, "#{e.class}: #{e.message}"
   end
 
   def validate_pair(db, dismissal)

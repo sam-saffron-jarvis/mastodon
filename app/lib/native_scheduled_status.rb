@@ -91,7 +91,7 @@ module NativeScheduledStatus
     end
 
     def validate!
-      raise ActiveRecord::RecordInvalid, self unless errors.empty?
+      raise Mastodon::Persistence::RecordInvalid, self unless errors.empty?
     end
 
     # Convenience for callers and specs outside a transaction. Inside
@@ -112,7 +112,7 @@ module NativeScheduledStatus
         Queries::OwnedById.call(db, account_id: account_id, id: id_bind!(raw_id))
       end
 
-      raise ActiveRecord::RecordNotFound, not_found_message(raw_id) unless row
+      raise Mastodon::Persistence::RecordNotFound, not_found_message(raw_id) unless row
 
       status(row)
     end
@@ -123,7 +123,7 @@ module NativeScheduledStatus
         Queries::ById.call(db, id: id_bind!(raw_id))
       end
 
-      raise ActiveRecord::RecordNotFound, not_found_message(raw_id) unless row
+      raise Mastodon::Persistence::RecordNotFound, not_found_message(raw_id) unless row
 
       status(row)
     end
@@ -293,7 +293,7 @@ module NativeScheduledStatus
     def id_bind!(raw_id)
       ID_TYPE.serialize(raw_id)
     rescue RangeError
-      raise ActiveRecord::RecordNotFound, not_found_message(raw_id)
+      raise Mastodon::Persistence::RecordNotFound, not_found_message(raw_id)
     end
 
     def not_found_message(raw_id)

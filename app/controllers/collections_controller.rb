@@ -42,7 +42,7 @@ class CollectionsController < ApplicationController
   def set_collection
     @collection ||= @account.collections.find(params[:id])
     authorize @collection, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

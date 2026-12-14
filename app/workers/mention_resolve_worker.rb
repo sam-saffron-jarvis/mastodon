@@ -25,7 +25,7 @@ class MentionResolveWorker
     else
       Mention.create!(status_id: status.id, account_id: account.id, silent: false)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e
     response = e.response

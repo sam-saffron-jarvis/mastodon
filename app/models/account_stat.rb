@@ -108,9 +108,9 @@ class AccountStat
       record = to_a.find { |r| r.id == cast }
       return record if record
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
     rescue ArgumentError, TypeError
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
     end
 
     def find_by(conditions)
@@ -118,7 +118,7 @@ class AccountStat
     end
 
     def find_by!(conditions)
-      find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountStat")
+      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat")
     end
 
     def destroy_all
@@ -248,12 +248,12 @@ class AccountStat
 
     def find(id)
       cast = cast_id(id)
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}" unless cast
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}" unless cast
 
       row = read { |db| AccountStatQueries::Find.call(db, id: cast) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -282,7 +282,7 @@ class AccountStat
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountStat")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat")
     end
 
     def find_or_create_by(attributes = nil)
@@ -465,7 +465,7 @@ class AccountStat
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -489,7 +489,7 @@ class AccountStat
     return self if new_record?
 
     row = self.class.read { |db| AccountStatQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}" unless row
 
     @preloaded = {}
     init_from_row(row.attributes.to_h.transform_keys(&:to_s))

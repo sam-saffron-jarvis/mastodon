@@ -20,7 +20,7 @@ class FiltersController < ApplicationController
   def create
     @filter = filter_repository.create!(::Filters::Category.new(resource_params))
     redirect_to filters_path
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     @filter = e.record
     render :new
   end
@@ -28,7 +28,7 @@ class FiltersController < ApplicationController
   def update
     @filter = filter_repository.update!(params[:id], resource_params)
     redirect_to filters_path
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     @filter = e.record
     render :edit
   end

@@ -35,7 +35,7 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
       next unless status&.account_id == @account.id
 
       status.id
-    rescue ActiveRecord::RecordInvalid => e
+    rescue Mastodon::Persistence::RecordInvalid => e
       Rails.logger.debug { "Invalid pinned status #{uri}: #{e.message}" }
       nil
     end

@@ -183,7 +183,7 @@ module Doorkeeper
         record = cast && to_a.find { |r| r.id == cast }
         return record if record
 
-        raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}"
       end
 
       def find_by(conditions)
@@ -191,7 +191,7 @@ module Doorkeeper
       end
 
       def find_by!(conditions)
-        find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken")
+        find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken")
       end
 
       def find_each(&block) = to_a.each(&block)
@@ -465,12 +465,12 @@ module Doorkeeper
 
       def find_one(id)
         cast = cast_id(id)
-        raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless cast
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless cast
 
         row = read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: cast) }
         return instantiate(row.attributes) if row
 
-        raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}"
       end
 
       def find_by(attributes)
@@ -499,12 +499,12 @@ module Doorkeeper
           end
         end
         where(attrs).first
-      rescue ActiveRecord::RecordNotFound
+      rescue Mastodon::Persistence::RecordNotFound
         nil
       end
 
       def find_by!(attributes)
-        find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken")
+        find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken")
       end
 
       def where(conditions = nil)
@@ -948,7 +948,7 @@ module Doorkeeper
     end
 
     def save!(**options)
-      raise ActiveRecord::RecordInvalid, self unless save(**options)
+      raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
       true
     end
@@ -983,7 +983,7 @@ module Doorkeeper
       return self if new_record?
 
       row = self.class.read { |db| DoorkeeperQueries::AccessTokenQueries::FindForUpdate.call(db, id: id) }
-      raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless row
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless row
 
       fresh = self.class.instantiate(row.attributes)
       COLUMN_NAMES.each { |name| self[name] = fresh[name] }
@@ -995,7 +995,7 @@ module Doorkeeper
       return self if new_record?
 
       row = self.class.read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: id) }
-      raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless row
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless row
 
       init_from_row(row.attributes.to_h.transform_keys(&:to_s))
       self

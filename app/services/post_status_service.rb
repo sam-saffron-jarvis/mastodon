@@ -178,7 +178,7 @@ class PostStatusService < BaseService
     @scheduled_at = @options[:scheduled_at]&.to_datetime
     @scheduled_at = nil if scheduled_in_the_past?
   rescue ArgumentError
-    raise ActiveRecord::RecordInvalid
+    raise Mastodon::Persistence::RecordInvalid
   end
 
   def schedule_status!
@@ -187,7 +187,7 @@ class PostStatusService < BaseService
       draft = Status.new(attributes, account: @account)
       ImmediateCreation.check_private_mention_quote!(draft, @quoted_status, @visibility)
       Antispam.new(draft).local_preflight_check!
-      raise ActiveRecord::RecordInvalid, draft unless draft.valid?
+      raise Mastodon::Persistence::RecordInvalid, draft unless draft.valid?
 
       draft.delete
       return @status = NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
@@ -200,7 +200,7 @@ class PostStatusService < BaseService
                             end
     ImmediateCreation.check_private_mention_quote!(status_for_validation, @quoted_status, @visibility)
     Antispam.new(status_for_validation).local_preflight_check!
-    raise ActiveRecord::RecordInvalid unless status_for_validation.valid?
+    raise Mastodon::Persistence::RecordInvalid unless status_for_validation.valid?
 
     # There is nothing to autosave from the standalone draft. Only the
     # scheduled row should reach the independent writer.
@@ -296,7 +296,7 @@ class PostStatusService < BaseService
 
   def read_dispatch_children(db)
     NativeStatusCreationQueries::DispatchChildren.call(db, status_id: @status.id)
-  rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+  rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
     raise unless QsqlReadFallback.recoverable?(e, db)
 
     nil
@@ -324,7 +324,7 @@ class PostStatusService < BaseService
 
   def poll_exists_on_writer?(db)
     NativeStatusCreationQueries::PollPresent.call(db, status_id: @status.id)
-  rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+  rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
     raise unless QsqlReadFallback.recoverable?(e, db)
 
     true
@@ -428,7 +428,7 @@ class PostStatusService < BaseService
       NativeScheduledStatus.find_owned!(@account.id, @idempotency_duplicate)
     elsif @plain_runtime && !@options[:native_keyed_create]
       status = Status.find_by(id: @idempotency_duplicate)
-      raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{@idempotency_duplicate}" unless status && status.account_id == @account.id
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{@idempotency_duplicate}" unless status && status.account_id == @account.id
 
       status
     elsif @options[:native_keyed_create] && (status = PlainIdempotencyHit.find(@account, @idempotency_duplicate))

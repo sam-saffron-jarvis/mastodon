@@ -52,7 +52,7 @@ class Block
       where(conditions).first
     end
     def find(id)
-      to_a.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find Block with 'id'=#{id.inspect}")
+      to_a.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Block with 'id'=#{id.inspect}")
     end
     def find_each(&b) = to_a.each(&b)
     def find_in_batches(batch_size: 1000)
@@ -223,7 +223,7 @@ class Block
       row = read { |db| BlockQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Block with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Block with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -234,12 +234,12 @@ class Block
         return find(attrs[:id])
       end
       where(attrs).first
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       nil
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Block')
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Block')
     end
 
     def where(conditions = nil)
@@ -417,7 +417,7 @@ class Block
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

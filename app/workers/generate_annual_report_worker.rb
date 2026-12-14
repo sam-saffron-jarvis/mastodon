@@ -9,7 +9,7 @@ class GenerateAnnualReportWorker
     AnnualReport.new(Account.find(account_id), year).generate
 
     async_refresh&.finish!
-  rescue ActiveRecord::RecordNotFound, ActiveRecord::RecordNotUnique
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::Persistence::RecordNotUnique
     true
   end
 end

@@ -105,10 +105,10 @@ module TagFollows
       record_follows_rate_limit!(account, transaction) if rate_limit
       build(row, account:, tag:)
     end
-  rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+  rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
     find_conflict_winner!(account, tag)
   rescue PG::ForeignKeyViolation => e
-    raise ActiveRecord::InvalidForeignKey, e.message
+    raise Mastodon::Persistence::InvalidForeignKey, e.message
   end
 
   # Delete the row selected by the lookup, not a replacement inserted for the
@@ -131,7 +131,7 @@ module TagFollows
     each_account_id_batch(from.id) do |db, ids|
       ids.each do |id|
         reassign(db, id, into.id)
-      rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+      rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
         next
       end
     end
@@ -206,7 +206,7 @@ module TagFollows
               Qsql.with { |db| Queries::ByAccountAndTag.variant(*parts).call(db.unprepared, account_id: account.id, tag_id: tag.id) }
             end
           end
-    build(row, account:, tag:) || raise(ActiveRecord::RecordNotFound.new("Couldn't find TagFollow with the requested account and tag", 'TagFollow'))
+    build(row, account:, tag:) || raise(Mastodon::Persistence::RecordNotFound.new("Couldn't find TagFollow with the requested account and tag", 'TagFollow'))
   end
 
   def reassign(db, id, account_id)
@@ -219,7 +219,7 @@ module TagFollows
       ApplicationRecord.transaction(&update)
     end
   rescue PG::ForeignKeyViolation => e
-    raise ActiveRecord::InvalidForeignKey, e.message
+    raise Mastodon::Persistence::InvalidForeignKey, e.message
   end
 
   def each_account_id_batch(account_id)

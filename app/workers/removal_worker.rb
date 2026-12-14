@@ -5,7 +5,7 @@ class RemovalWorker
 
   def perform(status_id, options = {})
     RemoveStatusService.new.call(Status.with_discarded.find(status_id), **options.symbolize_keys)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

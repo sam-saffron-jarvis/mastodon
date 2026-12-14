@@ -148,7 +148,7 @@ class CustomEmoji
       row = (read { |db| StatusGraphQueries::FindCustomEmoji.call(db, id: cast) } if cast)
       return parse_data(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find CustomEmoji with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find CustomEmoji with 'id'=#{id.inspect}"
     end
 
     def from_text(text, domain = nil, source: nil)
@@ -244,7 +244,7 @@ class CustomEmoji
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

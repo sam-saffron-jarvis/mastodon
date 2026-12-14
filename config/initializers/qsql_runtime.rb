@@ -6,6 +6,7 @@
 # after_initialize boots queries and validates writes.
 require_relative '../../lib/mastodon/qsql_plain_rails'
 Mastodon::QsqlPlainRails.install!
+Mastodon::QsqlRuntime.install_error_compat!
 
 if Mastodon::QsqlRuntime.ar_free?
   settings = Rails.application.config.qsql

@@ -114,7 +114,7 @@ class Report
                    ids = CollectionReport.where(report_id: @report.id).to_a.map(&:collection_id)
                    ids.filter_map do |cid|
                      Collection.find_one(cid)
-                   rescue ActiveRecord::RecordNotFound
+                   rescue Mastodon::Persistence::RecordNotFound
                      nil
                    end
                  end
@@ -246,7 +246,7 @@ class Report
       if @conditions.empty? || matches_conditions?(record)
         record
       else
-        raise ActiveRecord::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}"
       end
     end
 
@@ -255,7 +255,7 @@ class Report
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Report")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report")
     end
 
     def exists?(condition = nil)
@@ -647,7 +647,7 @@ class Report
 
     def find(id)
       row = read { |db| ReportQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -655,7 +655,7 @@ class Report
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Report")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report")
     end
 
     def create(attributes = {})
@@ -860,7 +860,7 @@ class Report
     if persisted?
       self.collections = ids.filter_map do |cid|
         Collection.find_one(cid)
-      rescue ActiveRecord::RecordNotFound
+      rescue Mastodon::Persistence::RecordNotFound
         nil
       end
     else
@@ -1006,12 +1006,12 @@ class Report
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     was_new = new_record?
@@ -1030,7 +1030,7 @@ class Report
               ReportQueries::Update.call(db, **binds, id:)
             end
           end
-    raise ActiveRecord::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     if was_new && @pending_collection_ids.present?
@@ -1053,7 +1053,7 @@ class Report
   end
 
   def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -1068,12 +1068,12 @@ class Report
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'Report was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'Report was not destroyed')
   end
 
   def reload(*)
     row = self.class.read { |db| ReportQueries::Find.call(db, id:) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     @associations = {}

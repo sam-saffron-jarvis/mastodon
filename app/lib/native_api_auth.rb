@@ -161,7 +161,7 @@ module NativeApiAuth
 
       # Preserve the owner-not-found outcome (including app-only tokens).
       unless @row.user_attributes
-        raise ActiveRecord::RecordNotFound if @direct
+        raise Mastodon::Persistence::RecordNotFound if @direct
 
         return User.find(@token.resource_owner_id)
       end
@@ -226,12 +226,12 @@ module NativeApiAuth
 
   def request_owner(token, status_create:, stock_everyone_fallback: false)
     id = token.resource_owner_id
-    raise ActiveRecord::RecordNotFound unless id
+    raise Mastodon::Persistence::RecordNotFound unless id
     result = read_request_owner(id)
     return User.find(id) unless result
 
     row = result.first
-    raise ActiveRecord::RecordNotFound unless row
+    raise Mastodon::Persistence::RecordNotFound unless row
 
     yield row if block_given?
     status_create ? hydrate_status_create_owner(row) : hydrate_owner(row, direct: !stock_everyone_fallback)
@@ -239,7 +239,7 @@ module NativeApiAuth
 
   def bookmark_owner(token)
     id = token.resource_owner_id
-    raise ActiveRecord::RecordNotFound unless id
+    raise Mastodon::Persistence::RecordNotFound unless id
 
     row = read_request_owner(id)&.first
     # Incomplete owners use stock loading, including its Everyone-role behavior.
@@ -261,7 +261,7 @@ module NativeApiAuth
     row = with_status_create_read(User) do |db|
       NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: token.resource_owner_id)
     end
-    raise ActiveRecord::RecordNotFound unless row
+    raise Mastodon::Persistence::RecordNotFound unless row
 
     hydrate_status_create_owner(row)
   end

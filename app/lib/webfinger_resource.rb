@@ -38,7 +38,7 @@ class WebfingerResource
     elsif instance_actor_page?
       Account.representative
     else
-      raise ActiveRecord::RecordNotFound
+      raise Mastodon::Persistence::RecordNotFound
     end
   end
 
@@ -55,7 +55,7 @@ class WebfingerResource
   end
 
   def account_from_acct
-    raise ActiveRecord::RecordNotFound unless domain_matches_local?
+    raise Mastodon::Persistence::RecordNotFound unless domain_matches_local?
 
     username = local_username
     return Account.representative if username == Rails.configuration.x.local_domain || username == Rails.configuration.x.web_domain

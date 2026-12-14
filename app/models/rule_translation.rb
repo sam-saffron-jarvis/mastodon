@@ -70,7 +70,7 @@ class RuleTranslation
 
     def find(id)
       row = read { |db| RuleTranslationQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find RuleTranslation with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find RuleTranslation with 'id'=#{id.inspect}")
     end
 
     def count
@@ -160,7 +160,7 @@ class RuleTranslation
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?
@@ -202,7 +202,7 @@ class RuleTranslation
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'RuleTranslation was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'RuleTranslation was not destroyed')
   end
 
   def ==(other)

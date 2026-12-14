@@ -39,7 +39,7 @@ class PostStatusService::PlainIdempotencyHit
 
     def read(db, account_id, id)
       NativeStatusCreationQueries::OwnedPlainRetry.call(db, id:, account_id:, visibility: Status.visibilities.fetch('public'))
-    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)
 
       nil

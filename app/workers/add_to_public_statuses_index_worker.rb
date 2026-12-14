@@ -16,7 +16,7 @@ class AddToPublicStatusesIndexWorker
     with_read_replica do
       @account.add_to_public_statuses_index!
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

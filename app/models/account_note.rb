@@ -98,7 +98,7 @@ class AccountNote
     end
 
     def find_by!(attributes = {})
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountNote")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote")
     end
 
     def find(id)
@@ -106,7 +106,7 @@ class AccountNote
       if @conditions.empty? || matches?(record)
         record
       else
-        raise ActiveRecord::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}"
       end
     end
 
@@ -264,7 +264,7 @@ class AccountNote
 
     def find(id)
       row = read { |db| AccountNoteQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -272,7 +272,7 @@ class AccountNote
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountNote")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote")
     end
 
     def find_or_initialize_by(attributes)
@@ -375,12 +375,12 @@ class AccountNote
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = if new_record?
@@ -392,7 +392,7 @@ class AccountNote
               AccountNoteQueries::Update.call(db, id:, comment: comment.to_s, account_id:, target_account_id:, updated_at: now)
             end
           end
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     @changed = false
@@ -407,7 +407,7 @@ class AccountNote
   end
 
   def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -420,12 +420,12 @@ class AccountNote
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'AccountNote was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'AccountNote was not destroyed')
   end
 
   def reload(*)
     row = self.class.read { |db| AccountNoteQueries::Find.call(db, id:) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     @changed = false

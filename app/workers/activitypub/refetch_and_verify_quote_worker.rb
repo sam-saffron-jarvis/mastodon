@@ -11,7 +11,7 @@ class ActivityPub::RefetchAndVerifyQuoteWorker
     quote = Quote.find(quote_id)
     ActivityPub::VerifyQuoteService.new.call(quote, options['approval_uri'], fetchable_quoted_uri: quoted_uri, request_id: options['request_id'])
     ::DistributionWorker.perform_async(quote.status_id, { 'update' => true }) if quote.state_previously_changed?
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
     true
   rescue Mastodon::UnexpectedResponseError => e

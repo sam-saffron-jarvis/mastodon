@@ -257,7 +257,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
     hashtag = Tag.find_or_create_by({ name: Tag.normalize_value_for(:name, tag['name']), display_name: tag['name'] })
     @tags << hashtag if hashtag.persisted? && !@tags.include?(hashtag)
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     nil
   end
 
@@ -441,7 +441,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
     begin
       Conversation.find_or_create_by!(uri: uri)
-    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
       retry
     end
   end
@@ -516,7 +516,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
       poll.voters_count = poll.voters_count + 1
       poll.save
     end
-  rescue ActiveRecord::StaleObjectError
+  rescue Mastodon::Persistence::StaleObjectError
     poll.reload
     retry
   end

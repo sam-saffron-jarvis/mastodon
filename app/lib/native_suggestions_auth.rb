@@ -47,13 +47,13 @@ module NativeSuggestionsAuth
   module_function
 
   def owner(id)
-    raise ActiveRecord::RecordNotFound unless id
+    raise Mastodon::Persistence::RecordNotFound unless id
 
     rows = read(User, NativeSuggestionsAuthQueries::Owner, id:)
     return unless rows
 
     row = rows.first
-    raise ActiveRecord::RecordNotFound unless row
+    raise Mastodon::Persistence::RecordNotFound unless row
 
     NativeApiAuth.instantiate(User, row.attributes).extend(OwnerReads)
   end

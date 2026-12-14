@@ -30,7 +30,7 @@ class WebauthnCredential
     def count = @rows.size
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
     def find_by(attributes) = @rows.find { |r| attributes.all? { |k, v| r.public_send(k.to_s) == v } }
-    def find_by!(attributes) = find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find WebauthnCredential')
+    def find_by!(attributes) = find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find WebauthnCredential')
     def destroy_all = @rows.each(&:destroy)
     def create(attrs = {}) = WebauthnCredential.create(@conditions.merge(attrs))
     def create!(attrs = {}) = WebauthnCredential.create!(@conditions.merge(attrs))
@@ -65,7 +65,7 @@ class WebauthnCredential
       row = read { |db| WebauthnCredentialQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find WebauthnCredential with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -192,7 +192,7 @@ class WebauthnCredential
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

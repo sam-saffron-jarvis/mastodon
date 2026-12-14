@@ -7,7 +7,7 @@ class Admin::UnsuspensionWorker
 
   def perform(account_id)
     UnsuspendAccountService.new.call(Account.find(account_id))
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

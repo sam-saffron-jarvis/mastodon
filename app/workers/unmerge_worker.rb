@@ -17,7 +17,7 @@ class UnmergeWorker
     when 'list'
       unmerge_from_list!(into_id)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

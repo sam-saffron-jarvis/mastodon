@@ -15,7 +15,7 @@ class RedownloadAvatarWorker
 
     account.reset_avatar!
     account.save!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e
     response = e.response

@@ -67,7 +67,7 @@ module NativeQuoteBlockReads
         next unless idle?(db.pg)
 
         NativeStatusCreationQueries::QuoteBlockingPair.call(db, account_id:, target_account_id:, limit: 1)
-      rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+      rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
         raise unless QsqlReadFallback.recoverable?(e, db)
       end
       return unless rows
@@ -124,8 +124,8 @@ module NativeQuoteBlockReads
           # PostgreSQL types the literal 1 as int4, even on an empty result.
           type = connection.send(:get_oid_type, 23, -1, 'one')
           ActiveRecord::Result.new(['one'], rows, [type].freeze, affected_rows: rows.size)
-        rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
-          error = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : e
+        rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
+          error = e.is_a?(Mastodon::Persistence::StatementInvalid) ? e.cause : e
           raise unless error.is_a?(Qsql::SchemaMismatch) || error.is_a?(PG::InvalidSqlStatementName) || error.is_a?(PG::DuplicatePstatement)
           raise unless idle?(db.pg)
 

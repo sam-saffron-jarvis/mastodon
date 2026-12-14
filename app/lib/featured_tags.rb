@@ -42,7 +42,7 @@ module FeaturedTags
   end
 
   def find!(account, id)
-    find(id, account:) || raise(ActiveRecord::RecordNotFound, "Couldn't find FeaturedTag with 'id'=#{id}")
+    find(id, account:) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find FeaturedTag with 'id'=#{id}")
   end
 
   def find(id, account: nil)
@@ -127,7 +127,7 @@ module FeaturedTags
       build(row, account:, tag:)
     end
   rescue PG::UniqueViolation => e
-    raise ActiveRecord::RecordNotUnique, e.message
+    raise Mastodon::Persistence::RecordNotUnique, e.message
   end
 
   # CreateFeaturedTagService used find_or_initialize_by + save!. Returns the
@@ -274,6 +274,6 @@ module FeaturedTags
     record.errors.add(:name, :invalid) if name.present? && !Tag::HASHTAG_NAME_RE.match?(name)
     record.errors.add(:tag_id, :taken) if tag && exists?(account_id: account.id, tag_id: tag.id)
     record.errors.add(:base, I18n.t('featured_tags.errors.limit')) if account.local? && count(account) >= FeaturedTag::LIMIT
-    raise ActiveRecord::RecordInvalid, record if record.errors.any?
+    raise Mastodon::Persistence::RecordInvalid, record if record.errors.any?
   end
 end

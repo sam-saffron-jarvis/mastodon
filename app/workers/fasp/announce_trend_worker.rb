@@ -12,7 +12,7 @@ class Fasp::AnnounceTrendWorker < Fasp::BaseWorker
         announce(subscription, status.uri) if trending?(subscription, status, trend_source)
       end
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # status might not exist anymore, in which case there is nothing to do
   end
 

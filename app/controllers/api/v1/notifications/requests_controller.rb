@@ -101,7 +101,7 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
 
   def set_request
     if @native_notification_request_id && (selected = NativeNotificationRequest.find(current_account, @native_notification_request_id))
-      @request = selected.first || raise(ActiveRecord::RecordNotFound)
+      @request = selected.first || raise(Mastodon::Persistence::RecordNotFound)
       return
     end
 

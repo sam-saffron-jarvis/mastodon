@@ -50,7 +50,7 @@ class Api::V1::ConversationsController < Api::BaseController
     if @native_conversation_auth
       selected = NativeConversationRead.find(current_account, params[:id].to_i)
       if selected
-        @conversation = selected.first || raise(ActiveRecord::RecordNotFound)
+        @conversation = selected.first || raise(Mastodon::Persistence::RecordNotFound)
         return
       end
     end

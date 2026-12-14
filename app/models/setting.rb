@@ -235,7 +235,7 @@ class Setting
   end
 
   def validate!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     true
   end

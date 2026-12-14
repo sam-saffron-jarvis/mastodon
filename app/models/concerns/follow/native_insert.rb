@@ -48,10 +48,10 @@ module Follow::NativeInsert
       connection_pool.with_connection(prevent_permanent_checkout: true) do
         Qsql.source.with(connection_owner: ApplicationRecord) { |db| statement.call(db, **binds) }
       end
-    rescue PG::Error, ActiveRecord::ReadOnlyError => e
+    rescue PG::Error, Mastodon::Persistence::ReadOnlyError => e
       # Qsql wraps a server-side read-only error; map it as the stock INSERT
       # would. Keep an adapter-side write prevention error as-is.
-      error = e.is_a?(ActiveRecord::ReadOnlyError) ? e.cause : e
+      error = e.is_a?(Mastodon::Persistence::ReadOnlyError) ? e.cause : e
       raise unless error.is_a?(PG::Error)
 
       raise connection.send(:translate_exception_class, error, statement.sql, [])

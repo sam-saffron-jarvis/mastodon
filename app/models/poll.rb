@@ -167,7 +167,7 @@ class Poll
       row = (read { |db| StatusGraphQueries::FindPoll.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Poll with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Poll with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -242,7 +242,7 @@ class Poll
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

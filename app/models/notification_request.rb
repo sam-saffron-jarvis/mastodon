@@ -53,7 +53,7 @@ class NotificationRequest
       row = (read { |db| NotificationRequestQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find NotificationRequest with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationRequest with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes = nil, **keywords)
@@ -67,7 +67,7 @@ class NotificationRequest
     end
 
     def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(ActiveRecord::RecordNotFound, "Couldn't find NotificationRequest")
+      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationRequest")
     end
 
     def find_or_initialize_by(attributes = nil, **keywords)
@@ -247,7 +247,7 @@ class NotificationRequest
 
     def find(id)
       scoped = where(id: id)
-      scoped.to_a.first || raise(ActiveRecord::RecordNotFound, "Couldn't find NotificationRequest with 'id'=#{id.inspect}")
+      scoped.to_a.first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationRequest with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes = nil, **keywords)
@@ -465,7 +465,7 @@ class NotificationRequest
   end
 
   def save!
-    save || raise(ActiveRecord::RecordInvalid.new(self))
+    save || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def update!(attributes = {})
@@ -476,7 +476,7 @@ class NotificationRequest
   def update_attribute(name, value)
     public_send(:"#{name}=", value)
     self.updated_at = Time.current.floor(6)
-    save(validate: false) || raise(ActiveRecord::RecordNotSaved.new('Failed to save the record', self))
+    save(validate: false) || raise(Mastodon::Persistence::RecordNotSaved.new('Failed to save the record', self))
     true
   end
 
@@ -489,7 +489,7 @@ class NotificationRequest
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed.new('Failed to destroy NotificationRequest', self))
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy NotificationRequest', self))
   end
 
   private

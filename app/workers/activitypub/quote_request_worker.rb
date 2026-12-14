@@ -6,7 +6,7 @@ class ActivityPub::QuoteRequestWorker < ActivityPub::RawDistributionWorker
     @account = @quote.account
 
     distribute!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

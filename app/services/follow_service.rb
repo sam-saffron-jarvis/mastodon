@@ -23,7 +23,7 @@ class FollowService < BaseService
     @target_account = target_account
     @options        = { bypass_locked: false, bypass_limit: false, with_rate_limit: false }.merge(options)
 
-    raise ActiveRecord::RecordNotFound if following_not_possible?
+    raise Mastodon::Persistence::RecordNotFound if following_not_possible?
     raise Mastodon::NotPermittedError  if following_not_allowed?
 
     if already_following?

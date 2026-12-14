@@ -39,7 +39,7 @@ class AccountRelationshipSeveranceEvent
     def find(id)
       candidate = @rows.find { |r| r.id == id.to_i }
       if candidate.nil? || (@conditions[:account_id] && candidate.account_id != @conditions[:account_id])
-        raise ActiveRecord::RecordNotFound, "Couldn't find AccountRelationshipSeveranceEvent with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountRelationshipSeveranceEvent with 'id'=#{id.inspect}"
       end
       candidate
     end
@@ -78,7 +78,7 @@ class AccountRelationshipSeveranceEvent
       row = read { |db| AccountRelationshipSeveranceEventQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountRelationshipSeveranceEvent with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountRelationshipSeveranceEvent with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -221,7 +221,7 @@ class AccountRelationshipSeveranceEvent
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

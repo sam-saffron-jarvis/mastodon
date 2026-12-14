@@ -10,7 +10,7 @@ class BackupWorker
 
     backup = Backup.find(backup_id)
     backup.destroy
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

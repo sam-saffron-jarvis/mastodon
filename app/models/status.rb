@@ -779,12 +779,12 @@ class Status
       rows = to_a
       found = ids.map do |id|
         cast = Status.cast_id(id)
-        rows.find { |r| r.id == cast } or raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
+        rows.find { |r| r.id == cast } or raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
       end
       expects_array ? found : found.first
     end
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Status')
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Status')
     end
     def find_each(&block)
       return enum_for(:find_each) unless block
@@ -874,7 +874,7 @@ class Status
       row = cast && read { |db| StatusGraphQueries::FindStatus.call(db, id: cast) }
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -912,7 +912,7 @@ class Status
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Status")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status")
     end
 
     def find_unscoped(id)
@@ -1143,7 +1143,7 @@ class Status
       end
     end
     true
-  rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+  rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
     rollback_rate_limit
     raise
   rescue PG::Error => e
@@ -1155,7 +1155,7 @@ class Status
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -1245,7 +1245,7 @@ class Status
 
   def reload
     row = self.class.read { |db| StatusGraphQueries::FindStatusAny.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{id}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}" unless row
 
     assign_attributes(row.to_h.stringify_keys)
     @saved_snapshot = attributes

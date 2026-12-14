@@ -53,7 +53,7 @@ class Api::BaseController < ApplicationController
 
   def current_user
     current_resource_owner || super
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 

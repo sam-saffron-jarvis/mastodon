@@ -105,7 +105,7 @@ class Announcement
     def find(id)
       record = Announcement.find(id)
       matches = @parts.none? || to_a.any? { |r| r.id == record.id }
-      matches ? record : raise(ActiveRecord::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}")
+      matches ? record : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}")
     end
 
     def page(number = 1, per: Kaminari.config.default_per_page)
@@ -212,7 +212,7 @@ class Announcement
 
     def find(id)
       row = read { |db| AnnouncementQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -314,13 +314,13 @@ class Announcement
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
     apply_create_defaults! if new_record?
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?
@@ -354,7 +354,7 @@ class Announcement
   end
 
   def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -368,7 +368,7 @@ class Announcement
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'Announcement was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'Announcement was not destroyed')
   end
 
   def to_param

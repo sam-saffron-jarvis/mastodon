@@ -171,7 +171,7 @@ class ReportNote
 
     def find(id)
       row = read { |db| ReportNoteQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -240,12 +240,12 @@ class ReportNote
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?
@@ -257,7 +257,7 @@ class ReportNote
         ReportNoteQueries::Update.call(db, id:, content: content.to_s, account_id:, report_id:, updated_at: now)
       end
     end
-    raise ActiveRecord::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     Report.touch(report_id)
@@ -271,7 +271,7 @@ class ReportNote
   end
 
   def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -283,7 +283,7 @@ class ReportNote
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'ReportNote was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'ReportNote was not destroyed')
   end
 
   def to_param

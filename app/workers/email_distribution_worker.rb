@@ -31,7 +31,7 @@ class EmailDistributionWorker
     @account.email_subscriptions.confirmed.find_each do |email_subscription|
       EmailSubscriptionMailer.with(subscription: email_subscription).notification(statuses).deliver_later
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 end

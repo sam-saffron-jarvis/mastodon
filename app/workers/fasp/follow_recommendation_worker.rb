@@ -36,7 +36,7 @@ class Fasp::FollowRecommendationWorker < Fasp::BaseWorker
     # take up to 15 minutes for the new recommendations to
     # show up
     Rails.cache.delete("follow_recommendations/#{account.id}")
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Nothing to be done
   ensure
     async_refresh.finish!

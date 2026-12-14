@@ -42,7 +42,7 @@ module NativeMarker
     end
 
     def validate!
-      raise ActiveRecord::RecordInvalid, self if invalid?
+      raise Mastodon::Persistence::RecordInvalid, self if invalid?
     end
 
     # Active Record also updated when only the pre-cast value differed, e.g.
@@ -122,9 +122,9 @@ module NativeMarker
       end
 
       [row, insert_now]
-    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
       locked = Queries::LockedOwned.call(db, user_id:, timeline:)
-      raise ActiveRecord::RecordNotFound, 'marker row disappeared after a unique violation' unless locked
+      raise Mastodon::Persistence::RecordNotFound, 'marker row disappeared after a unique violation' unless locked
 
       [locked, nil]
     end
@@ -135,7 +135,7 @@ module NativeMarker
         db,
         id: row.id, lock_version: row.lock_version, last_read_id: change.last_read_id, now: update_now
       )
-      raise ActiveRecord::StaleObjectError.new(record(row), 'update') unless updated
+      raise Mastodon::Persistence::StaleObjectError.new(record(row), 'update') unless updated
 
       Marker.new(id: row.id, last_read_id: change.last_read_id, lock_version: updated.lock_version, updated_at: update_now)
     end

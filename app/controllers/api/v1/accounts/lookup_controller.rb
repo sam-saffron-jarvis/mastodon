@@ -9,7 +9,7 @@ class Api::V1::Accounts::LookupController < Api::BaseController
     payload = native_polled_read(:account_lookup, %w(acct)) do
       NativePolledRead.lookup(params[:acct], viewer_id: current_account&.id, configuration: self)
     end
-    raise ActiveRecord::RecordNotFound if payload == :missing
+    raise Mastodon::Persistence::RecordNotFound if payload == :missing
 
     set_account unless payload
     cache_if_unauthenticated!
@@ -40,9 +40,9 @@ class Api::V1::Accounts::LookupController < Api::BaseController
   end
 
   def set_account
-    @account = ResolveAccountService.new.call(params[:acct], skip_webfinger: true) || raise(ActiveRecord::RecordNotFound)
-    raise ActiveRecord::RecordNotFound if @account.deleted?
+    @account = ResolveAccountService.new.call(params[:acct], skip_webfinger: true) || raise(Mastodon::Persistence::RecordNotFound)
+    raise Mastodon::Persistence::RecordNotFound if @account.deleted?
   rescue Addressable::URI::InvalidURIError
-    raise(ActiveRecord::RecordNotFound)
+    raise(Mastodon::Persistence::RecordNotFound)
   end
 end

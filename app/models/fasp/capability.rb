@@ -74,7 +74,7 @@ class Fasp::Capability
       row = (read { |db| FaspCapabilityQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Fasp::Capability with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Capability with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes = nil, **keywords)
@@ -259,7 +259,7 @@ class Fasp::Capability
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end
@@ -289,7 +289,7 @@ class Fasp::Capability
 
   def reload
     row = self.class.read { |db| FaspCapabilityQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find Fasp::Capability with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Capability with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     remember_original!

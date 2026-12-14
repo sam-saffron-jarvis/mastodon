@@ -144,7 +144,7 @@ class EmailDomainBlock
     def find(id)
       record = EmailDomainBlock.find(id)
       matches = @parts.empty? || to_a.any? { |r| r.id == record.id }
-      matches ? record : raise(ActiveRecord::RecordNotFound, "Couldn't find EmailDomainBlock with 'id'=#{id.inspect}")
+      matches ? record : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailDomainBlock with 'id'=#{id.inspect}")
     end
 
     def find_each(&block)
@@ -318,7 +318,7 @@ class EmailDomainBlock
 
     def find(id)
       row = read { |db| EmailDomainBlockQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find EmailDomainBlock with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailDomainBlock with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -331,7 +331,7 @@ class EmailDomainBlock
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find EmailDomainBlock")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailDomainBlock")
     end
 
     def count
@@ -419,12 +419,12 @@ class EmailDomainBlock
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?
@@ -468,7 +468,7 @@ class EmailDomainBlock
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'EmailDomainBlock was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'EmailDomainBlock was not destroyed')
   end
 
   def to_param

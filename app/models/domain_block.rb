@@ -53,16 +53,16 @@ class DomainBlock
   ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
 
   PG_ERRORS = {
-    PG::UniqueViolation => ActiveRecord::RecordNotUnique,
-    PG::NotNullViolation => ActiveRecord::NotNullViolation,
-    PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
-    PG::CheckViolation => ActiveRecord::CheckViolation,
-    PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
-    PG::NumericValueOutOfRange => ActiveRecord::RangeError,
-    PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
-    PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
-    PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
-    PG::QueryCanceled => ActiveRecord::QueryCanceled,
+    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
+    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
+    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
+    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
+    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
+    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
+    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
+    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
+    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
+    PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
   }.freeze
 
   attribute :id, :integer, limit: 8
@@ -146,7 +146,7 @@ class DomainBlock
       record = find_by(id: raw)
       return record if record
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find DomainBlock with 'id'=#{raw.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find DomainBlock with 'id'=#{raw.inspect}"
     end
 
     def exists?(attributes = nil, **keywords)
@@ -620,7 +620,7 @@ class DomainBlock
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end
@@ -651,7 +651,7 @@ class DomainBlock
 
   def reload
     row = self.class.read { |db| DomainBlockQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find DomainBlock with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find DomainBlock with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     @new_record = false

@@ -40,7 +40,7 @@ class NativeBookmarkCreation
     return unless result
 
     row = result.first
-    raise ActiveRecord::RecordNotFound unless row
+    raise Mastodon::Persistence::RecordNotFound unless row
 
     new(row, viewer)
   end

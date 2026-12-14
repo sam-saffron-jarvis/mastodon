@@ -100,7 +100,7 @@ class FavouriteRepository
         FavouriteEntry.new(row, account: account, status: status)
       end
     rescue PG::UniqueViolation => e
-      raise ActiveRecord::RecordNotUnique, e.message
+      raise Mastodon::Persistence::RecordNotUnique, e.message
     end
 
     def destroy(entry, account: nil, status: entry.status, bang: true)
@@ -113,9 +113,9 @@ class FavouriteRepository
         # committed while waiting is visible to the dependent destroy.
         notification = Notification.find_by(activity_type: FavouriteEntry::ACTIVITY_TYPE, activity_id: entry.id)
         if notification && !notification.destroy
-          raise ActiveRecord::RecordNotDestroyed.new('Failed to destroy favourite notification', notification) if bang
+          raise Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy favourite notification', notification) if bang
 
-          raise ActiveRecord::Rollback
+          raise Mastodon::Persistence::Rollback
         end
 
         run(Queries::Delete, id: entry.id)
@@ -182,7 +182,7 @@ class FavouriteRepository
 
             update_index(Status.find_by(id: row.status_id))
           end
-        rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+        rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
           next
         end
       end
@@ -234,7 +234,7 @@ class FavouriteRepository
 
       entry = FavouriteEntry.new(account: account, status: status)
       entry.errors.add(:status_id, :taken)
-      raise ActiveRecord::RecordInvalid, entry
+      raise Mastodon::Persistence::RecordInvalid, entry
     end
 
     def announce_trend(status)
@@ -253,7 +253,7 @@ class FavouriteRepository
       entry = FavouriteEntry.new(account: account, status: status)
       entry.errors.add(:account, :required) unless account&.persisted?
       entry.errors.add(:status, :required) unless status&.persisted?
-      raise ActiveRecord::RecordInvalid, entry
+      raise Mastodon::Persistence::RecordInvalid, entry
     end
 
     def batches(statement, limit, sql_limit: limit, **binds)

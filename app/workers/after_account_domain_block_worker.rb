@@ -5,7 +5,7 @@ class AfterAccountDomainBlockWorker
 
   def perform(account_id, domain)
     AfterBlockDomainFromAccountService.new.call(Account.find(account_id), domain)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

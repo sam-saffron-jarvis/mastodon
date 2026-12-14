@@ -72,10 +72,10 @@ class Follow
       where(conditions).first
     end
     def find_by!(conditions)
-      find_by(conditions) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Follow')
+      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Follow')
     end
     def find(id)
-      to_a.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}")
+      to_a.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}")
     end
     def find_each(&b) = to_a.each(&b)
     def find_in_batches(batch_size: 1000)
@@ -310,7 +310,7 @@ class Follow
       row = read { |db| FollowQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -321,12 +321,12 @@ class Follow
         return find(attrs[:id])
       end
       where(attrs).first
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       nil
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Follow')
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Follow')
     end
 
     def where(conditions = nil)
@@ -524,7 +524,7 @@ class Follow
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

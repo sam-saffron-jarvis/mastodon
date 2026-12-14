@@ -143,7 +143,7 @@ class CollectionItem
 
       found = ids.map do |id|
         cast = CollectionItem.cast_id(id)
-        to_a.find { |record| record.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}")
+        to_a.find { |record| record.id == cast } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}")
       end
       expects_array ? found : found.first
     end
@@ -152,7 +152,7 @@ class CollectionItem
       to_a.find { |record| attrs.all? { |key, value| record.public_send(key) == value } }
     end
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find CollectionItem with #{attributes.inspect}")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionItem with #{attributes.inspect}")
     end
     def where(attributes = nil)
       return self if attributes.nil?
@@ -222,7 +222,7 @@ class CollectionItem
       row = (read { |db| StatusGraphQueries::FindCollectionItem.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -304,7 +304,7 @@ class CollectionItem
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

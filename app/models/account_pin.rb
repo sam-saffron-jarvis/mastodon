@@ -92,7 +92,7 @@ class AccountPin
     end
 
     def find_by!(attributes = {})
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountPin")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin")
     end
 
     def find(id)
@@ -100,7 +100,7 @@ class AccountPin
       if @conditions.empty? || matches?(record)
         record
       else
-        raise ActiveRecord::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}"
       end
     end
 
@@ -279,7 +279,7 @@ class AccountPin
 
     def find(id)
       row = read { |db| AccountPinQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -287,7 +287,7 @@ class AccountPin
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountPin")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin")
     end
 
     def find_or_initialize_by(attributes)
@@ -373,12 +373,12 @@ class AccountPin
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|
@@ -399,12 +399,12 @@ class AccountPin
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'AccountPin was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'AccountPin was not destroyed')
   end
 
   def reload(*)
     row = self.class.read { |db| AccountPinQueries::Find.call(db, id:) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     self

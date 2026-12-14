@@ -22,7 +22,7 @@ class MoveWorker
     carry_mutes_over!
 
     raise @deferred_error unless @deferred_error.nil?
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
@@ -74,7 +74,7 @@ class MoveWorker
   def add_to_matching_lists!(follow_ids)
     Lists::Membership.lists_for_follow_ids(Array(follow_ids)).each do |list|
       list.accounts << @target_account
-    rescue ActiveRecord::RecordInvalid
+    rescue Mastodon::Persistence::RecordInvalid
       nil
     end
   end
@@ -105,13 +105,13 @@ class MoveWorker
       if new_note.nil?
         begin
           @target_account.targeted_account_notes.create!(account: note.account, comment: [text, note.comment].join("\n"))
-        rescue ActiveRecord::RecordInvalid
+        rescue Mastodon::Persistence::RecordInvalid
           @target_account.targeted_account_notes.create!(account: note.account, comment: note.comment)
         end
       else
         new_note.update!(comment: [text, note.comment, "\n", new_note.comment].join("\n"))
       end
-    rescue ActiveRecord::RecordInvalid
+    rescue Mastodon::Persistence::RecordInvalid
       nil
     rescue => e
       @deferred_error = e

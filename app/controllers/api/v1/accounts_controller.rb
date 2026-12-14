@@ -36,7 +36,7 @@ class Api::V1::AccountsController < Api::BaseController
 
   def show
     payload = native_account_show
-    raise ActiveRecord::RecordNotFound if payload == :missing
+    raise Mastodon::Persistence::RecordNotFound if payload == :missing
     unless payload
       set_account
       check_account_approval
@@ -56,7 +56,7 @@ class Api::V1::AccountsController < Api::BaseController
 
     self.response_body = response.body.to_json
     self.status        = response.status
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     render json: ValidationErrorFormatter.new(e, 'account.username': :username, 'invite_request.text': :reason).as_json, status: 422
   end
 
@@ -279,11 +279,11 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def check_account_approval
-    raise(ActiveRecord::RecordNotFound) if @account.local? && @account.user_pending?
+    raise(Mastodon::Persistence::RecordNotFound) if @account.local? && @account.user_pending?
   end
 
   def check_account_confirmation
-    raise(ActiveRecord::RecordNotFound) if @account.local? && !@account.user_confirmed?
+    raise(Mastodon::Persistence::RecordNotFound) if @account.local? && !@account.user_confirmed?
   end
 
   def check_accounts_limit

@@ -21,7 +21,7 @@ class NativeGraphWrite
 
     binds = changes.symbolize_keys
     updated = Qsql.source.transaction(connection_owner: Follow) do |db|
-      raise ActiveRecord::RecordInvalid, follow unless follow.valid?
+      raise Mastodon::Persistence::RecordInvalid, follow unless follow.valid?
 
       # Rails truncates sub-microsecond precision; PostgreSQL rounds text binds.
       follow.updated_at = Follow.current_time_from_proper_timezone.floor(6)

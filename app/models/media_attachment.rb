@@ -291,13 +291,13 @@ class MediaAttachment
       row = if cast
               where(id: cast).to_a.first
             end
-      row || raise(ActiveRecord::RecordNotFound, "Couldn't find MediaAttachment with 'id'=#{id.inspect}")
+      row || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find MediaAttachment with 'id'=#{id.inspect}")
     end
     def find_by(attributes = {})
       where(attributes).to_a.first
     end
     def find_by!(attributes = {})
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find MediaAttachment with #{attributes.inspect}")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find MediaAttachment with #{attributes.inspect}")
     end
     def find_each(&block)
       return enum_for(:find_each) unless block
@@ -788,7 +788,7 @@ class MediaAttachment
       row = (read { |db| StatusGraphQueries::FindMediaAttachment.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find MediaAttachment with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find MediaAttachment with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -917,7 +917,7 @@ class MediaAttachment
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

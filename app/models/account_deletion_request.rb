@@ -73,7 +73,7 @@ class AccountDeletionRequest
       if @conditions.empty? || matches?(record)
         record
       else
-        raise ActiveRecord::RecordNotFound, "Couldn't find AccountDeletionRequest with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDeletionRequest with 'id'=#{id.inspect}"
       end
     end
 
@@ -82,7 +82,7 @@ class AccountDeletionRequest
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountDeletionRequest")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDeletionRequest")
     end
 
     def to_a
@@ -218,7 +218,7 @@ class AccountDeletionRequest
 
     def find(id)
       row = read { |db| AccountDeletionRequestQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find AccountDeletionRequest with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDeletionRequest with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -231,7 +231,7 @@ class AccountDeletionRequest
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountDeletionRequest")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDeletionRequest")
     end
 
     def exists?(attributes = {})
@@ -297,12 +297,12 @@ class AccountDeletionRequest
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|
@@ -326,12 +326,12 @@ class AccountDeletionRequest
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'AccountDeletionRequest was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'AccountDeletionRequest was not destroyed')
   end
 
   def reload(*)
     row = self.class.read { |db| AccountDeletionRequestQueries::Find.call(db, id:) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountDeletionRequest with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDeletionRequest with 'id'=#{id.inspect}" unless row
 
     attrs = row.to_h.transform_keys(&:to_s)
     assign_attributes(attrs.slice(*self.class.attribute_names))

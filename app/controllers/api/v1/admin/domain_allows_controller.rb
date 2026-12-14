@@ -53,7 +53,7 @@ class Api::V1::Admin::DomainAllowsController < Api::BaseController
   private
 
   def render_domain_validation_error
-    error = ActiveRecord::RecordInvalid.new(@domain_allow)
+    error = Mastodon::Persistence::RecordInvalid.new(@domain_allow)
     render json: { error: error.message }, status: 422
   end
 

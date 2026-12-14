@@ -331,7 +331,7 @@ class NativeQuoteRender
       next unless pg.parameter_status('DateStyle')&.start_with?('ISO,')
 
       yield db
-    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)
 
       nil
@@ -509,7 +509,7 @@ class NativeQuoteRender
     result = model.connection_pool.query_cache.compute_if_absent([sql, binds]) do
       exists = HomeTimelineDatabase.with(connection_owner: model) do |db|
         yield db
-      rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+      rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
         raise unless QsqlReadFallback.recoverable?(e, db)
 
         nil

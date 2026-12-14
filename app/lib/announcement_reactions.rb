@@ -69,13 +69,13 @@ module AnnouncementReactions
   # `announcement.announcement_reactions.create!(account:, name:)`: validation
   # and INSERT share the save transaction, and the publish intent is enqueued
   # only after the outermost commit. A uniqueness violation rolls back and
-  # reaches the controller as ActiveRecord::RecordNotUnique, as stock did.
+  # reaches the controller as Mastodon::Persistence::RecordNotUnique, as stock did.
   def create!(account_id:, announcement_id:, name:)
     reaction = Reaction.new(account_id:, announcement_id:, name:)
 
     Queries.translate_errors do
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
-        raise ActiveRecord::RecordInvalid, reaction unless reaction.valid?
+        raise Mastodon::Persistence::RecordInvalid, reaction unless reaction.valid?
 
         # Rails binds six digits; PG would round a raw nanosecond timestamp.
         id = Queries::Insert.call(
@@ -102,7 +102,7 @@ module AnnouncementReactions
       Couldn't find AnnouncementReaction with [WHERE "announcement_reactions"."announcement_id" = $1
       AND "announcement_reactions"."account_id" = $2 AND "announcement_reactions"."name" = $3]
     SQL
-    raise ActiveRecord::RecordNotFound.new(message, 'AnnouncementReaction', 'id')
+    raise Mastodon::Persistence::RecordNotFound.new(message, 'AnnouncementReaction', 'id')
   end
 
   def destroy!(id:, announcement_id:, name:)

@@ -70,7 +70,7 @@ module Status::SafeReblogInsert
                end
 
       # Neither INSERT returns a row if its target is missing or discarded.
-      raise ActiveRecord::InvalidForeignKey, "(reblog_of_id)=(#{values['reblog_of_id'].value}) is not present in table \"statuses\"" if result.nil?
+      raise Mastodon::Persistence::InvalidForeignKey, "(reblog_of_id)=(#{values['reblog_of_id'].value}) is not present in table \"statuses\"" if result.nil?
 
       result
     end
@@ -181,7 +181,7 @@ module Status::SafeReblogInsert
           Qsql.source.with(connection_owner: self) do |db|
             statement.call(db.unprepared, **binds).tap { connection.send(:verified!) }
           end
-        rescue ActiveRecord::ReadOnlyError => e
+        rescue Mastodon::Persistence::ReadOnlyError => e
           # Preserve Rails' SQLSTATE mapping for server-side read-only errors.
           raise e.cause, cause: nil if e.cause.is_a?(PG::ReadOnlySqlTransaction)
 

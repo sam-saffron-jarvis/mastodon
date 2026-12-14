@@ -147,7 +147,7 @@ module Mention::NativeQuoteAccess
     draft
   rescue Exception => e
     if remembered
-      if committing && e.is_a?(ActiveRecord::ConnectionFailed)
+      if committing && e.is_a?(Mastodon::Persistence::ConnectionFailed)
         # Rails leaves the saved record and target alone when COMMIT loses its
         # connection. Report the error, but never replay the INSERT.
         draft.send(:clear_transaction_record_state)
@@ -161,7 +161,7 @@ module Mention::NativeQuoteAccess
 
   def self.reject_duplicate!(draft)
     draft.errors.add(:account_id, :taken, value: draft.account_id)
-    raise ActiveRecord::RecordInvalid, draft
+    raise Mastodon::Persistence::RecordInvalid, draft
   end
 
   def self.clear_query_cache(pool)
@@ -265,7 +265,7 @@ module Mention::NativeQuoteAccess
     self.created_at = self.updated_at = time
     timestamp = time.floor(6)
     id = NativeStatusCreationQueries::InsertQuoteSilentMention.call(db, account_id:, status_id:, created_at: timestamp, updated_at: timestamp)
-    raise ActiveRecord::RecordNotSaved.new('Quote access INSERT returned no ID', self) unless id
+    raise Mastodon::Persistence::RecordNotSaved.new('Quote access INSERT returned no ID', self) unless id
 
     self.id = id
     @new_record = false

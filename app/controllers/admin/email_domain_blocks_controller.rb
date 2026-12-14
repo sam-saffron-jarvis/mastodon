@@ -50,7 +50,7 @@ module Admin
         set_resolved_records
         render :new
       end
-    rescue ActiveRecord::RecordInvalid
+    rescue Mastodon::Persistence::RecordInvalid
       set_resolved_records
       render :new
     end

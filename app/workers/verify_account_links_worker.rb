@@ -13,7 +13,7 @@ class VerifyAccountLinksWorker
     end
 
     account.save! if account.changed?
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

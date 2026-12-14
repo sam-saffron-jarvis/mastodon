@@ -25,7 +25,7 @@ module AnnouncementMutes
         AnnouncementMuteQueries::Insert.call(tx_db, account_id:, announcement_id:, now: Time.now.utc.floor(6))
       end
     end
-  rescue ActiveRecord::RecordNotUnique
+  rescue Mastodon::Persistence::RecordNotUnique
     # `create_or_find_by!` rescues every uniqueness failure, then retries the
     # original relation attributes. A vanished winner raises RecordNotFound.
     query = if ApplicationRecord.current_transaction.open?
@@ -34,7 +34,7 @@ module AnnouncementMutes
               AnnouncementMuteQueries::FindId
             end
     row = AnnouncementMuteQueries.db { |db| query.call(db, account_id:, announcement_id:) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AnnouncementMute" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AnnouncementMute" unless row
 
     row
   end
@@ -44,7 +44,7 @@ module AnnouncementMutes
   def raise_taken!(account_id:, announcement_id:)
     candidate = Entry.new(account_id:, announcement_id:)
     candidate.errors.add(:account_id, :taken)
-    raise ActiveRecord::RecordInvalid, candidate
+    raise Mastodon::Persistence::RecordInvalid, candidate
   end
 
   # A non-persisted value object, not an ActiveRecord model.

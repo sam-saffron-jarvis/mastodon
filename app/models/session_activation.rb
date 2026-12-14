@@ -56,12 +56,12 @@ class SessionActivation
     def count(*a, &b) = a.empty? && !b ? @rows.size : @rows.count(*a, &b)
     def find(id)
       cast = Integer(id.to_s, 10)
-      @rows.find { |r| r.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}")
+      @rows.find { |r| r.id == cast } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}")
     rescue ArgumentError, TypeError
-      raise ActiveRecord::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
     end
     def find_by(attributes) = where(attributes).first
-    def find_by!(attributes) = find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find SessionActivation')
+    def find_by!(attributes) = find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find SessionActivation')
     def where(conditions = nil)
       return self if conditions.nil? || conditions.empty?
 
@@ -141,7 +141,7 @@ class SessionActivation
       row = read { |db| SessionActivationQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -166,12 +166,12 @@ class SessionActivation
         end
       end
       where(attrs).first
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       nil
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find SessionActivation')
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find SessionActivation')
     end
 
     def where(conditions = nil)
@@ -394,7 +394,7 @@ class SessionActivation
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

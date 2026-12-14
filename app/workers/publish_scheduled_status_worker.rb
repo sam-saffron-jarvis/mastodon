@@ -17,7 +17,7 @@ class PublishScheduledStatusWorker
       account,
       options_with_objects(scheduled_status.params.with_indifferent_access)
     )
-  rescue ActiveRecord::RecordNotFound, ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::Persistence::RecordInvalid
     true
   end
 

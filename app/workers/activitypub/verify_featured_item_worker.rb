@@ -11,7 +11,7 @@ class ActivityPub::VerifyFeaturedItemWorker
     collection_item = CollectionItem.find(collection_item_id)
 
     ActivityPub::VerifyFeaturedItemService.new.call(collection_item, approval_uri, request_id:)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
     nil
   rescue Mastodon::UnexpectedResponseError => e

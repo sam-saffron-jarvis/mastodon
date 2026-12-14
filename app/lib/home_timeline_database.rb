@@ -36,7 +36,7 @@ module HomeTimelineDatabase
 
   def with_status_creation_writer(&block)
     unless ar_free? || (direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes)
-      raise ActiveRecord::ReadOnlyError, 'status creation requires the direct writer'
+      raise Mastodon::Persistence::ReadOnlyError, 'status creation requires the direct writer'
     end
 
     with_write(:status_creation, Status, &block)
@@ -47,7 +47,7 @@ module HomeTimelineDatabase
 
     with(connection_owner: model) do |db|
       yield db
-    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)
 
       nil
@@ -112,7 +112,7 @@ module HomeTimelineDatabase
   end
 
   def with_status_photo_creation_writer(&block)
-    raise ActiveRecord::ReadOnlyError, 'photo status creation requires the direct writer' unless status_photo_creation_writer_available?
+    raise Mastodon::Persistence::ReadOnlyError, 'photo status creation requires the direct writer' unless status_photo_creation_writer_available?
 
     with_write(:status_photo_creation, Status, &block)
   end
@@ -148,7 +148,7 @@ module HomeTimelineDatabase
   end
 
   def with_favourite_creation_writer
-    raise ActiveRecord::ReadOnlyError, 'favourite creation requires the direct writer' unless favourite_creation_writer_available?
+    raise Mastodon::Persistence::ReadOnlyError, 'favourite creation requires the direct writer' unless favourite_creation_writer_available?
 
     with_write(:favourite_creation, ApplicationRecord) do |db|
       raise Qsql::Error, 'favourite creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
@@ -175,7 +175,7 @@ module HomeTimelineDatabase
       @follow_metadata_warmed = Follow.primary_key == 'id'
       NativeFollowPairValidation.prepare_unleased(connection) if @follow_metadata_warmed
     end
-  rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid => e
+  rescue Mastodon::Persistence::ConnectionNotEstablished, Mastodon::Persistence::StatementInvalid => e
     # Optional warmup only. Leave normal lazy Rails discovery available.
     Rails.logger.warn("Standalone follow metadata warmup skipped (#{e.class})")
   end
@@ -187,7 +187,7 @@ module HomeTimelineDatabase
 
     model = Status._reflect_on_association(:tags).through_reflection.klass
     model.connection_pool.with_connection(prevent_permanent_checkout: true) { model.load_schema }
-  rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid => e
+  rescue Mastodon::Persistence::ConnectionNotEstablished, Mastodon::Persistence::StatementInvalid => e
     Rails.logger.warn("Quote tag metadata warmup skipped (#{e.class})")
   end
 
@@ -205,7 +205,7 @@ module HomeTimelineDatabase
   end
 
   def with_follow_creation_writer
-    raise ActiveRecord::ReadOnlyError, 'follow creation requires the direct writer' unless follow_creation_writer_available?
+    raise Mastodon::Persistence::ReadOnlyError, 'follow creation requires the direct writer' unless follow_creation_writer_available?
 
     with_write(:follow_creation, Follow) do |db|
       raise Qsql::Error, 'follow creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
@@ -231,7 +231,7 @@ module HomeTimelineDatabase
   private_class_method :standalone_primary_writer_available?, :standalone_primary_pool
 
   def with_bookmark_creation_writer(&block)
-    raise ActiveRecord::ReadOnlyError, 'bookmark creation requires the direct writer' unless standalone_primary_writer_available?
+    raise Mastodon::Persistence::ReadOnlyError, 'bookmark creation requires the direct writer' unless standalone_primary_writer_available?
 
     with_write(:bookmark_creation, ApplicationRecord, &block)
   end
@@ -244,13 +244,13 @@ module HomeTimelineDatabase
   end
 
   def with_unbookmark_writer(&block)
-    raise ActiveRecord::ReadOnlyError, 'unbookmark requires the direct writer' unless standalone_primary_writer_available?
+    raise Mastodon::Persistence::ReadOnlyError, 'unbookmark requires the direct writer' unless standalone_primary_writer_available?
 
     with_write(:unbookmark, ApplicationRecord, &block)
   end
 
   def with_scheduled_status_creation_writer(&block)
-    raise ActiveRecord::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?
+    raise Mastodon::Persistence::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?
 
     unless ar_free?
       pool = ApplicationRecord.connection_pool
@@ -265,7 +265,7 @@ module HomeTimelineDatabase
 
   def with_write(operation, connection_owner, &block)
     if ar_free?
-      raise ActiveRecord::ReadOnlyError, 'direct writes require the writing role' if Mastodon::QsqlRuntime.current_role != :writing
+      raise Mastodon::Persistence::ReadOnlyError, 'direct writes require the writing role' if Mastodon::QsqlRuntime.current_role != :writing
 
       return Qsql.source.with(connection_owner:, allowed_writes: write_grants.fetch(operation), &block)
     end
@@ -274,7 +274,7 @@ module HomeTimelineDatabase
     return Qsql.source.with(connection_owner: owner, &block) unless direct_available?
 
     unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
-      raise ActiveRecord::ReadOnlyError, 'direct writes require the Rails writing role'
+      raise Mastodon::Persistence::ReadOnlyError, 'direct writes require the Rails writing role'
     end
 
     Qsql.direct_source.with(connection_owner: owner, allowed_writes: write_grants.fetch(operation), &block)

@@ -121,7 +121,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
       row = Qsql.with { |db| NativeAdminAccountQueries::Show.call(db, id: params[:id].to_i) }
       event[:path] = :native
       event[:reason] = :supported
-      raise ActiveRecord::RecordNotFound unless row
+      raise Mastodon::Persistence::RecordNotFound unless row
 
       NativeAdminAccount.hydrate(row)
     end

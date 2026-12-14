@@ -13,7 +13,7 @@ module NativeFederationAccount
         NativeFederationRead.local_actor(id)
       end
     end
-    raise ActiveRecord::RecordNotFound if actor == :missing
+    raise Mastodon::Persistence::RecordNotFound if actor == :missing
 
     actor
   end

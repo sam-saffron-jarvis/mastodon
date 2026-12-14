@@ -34,7 +34,7 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
     BookmarkRepository.destroy(bookmark, account:, status: @status, standalone: native) if bookmark
 
     render json: @status, serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new([@status], account.id, bookmarks_map: { @status.id => false })
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 
@@ -93,7 +93,7 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
 
     authorize @status, :show?, policy_class: NativeBookmarkCreation::ShowPolicy
     @native_bookmark = candidate
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

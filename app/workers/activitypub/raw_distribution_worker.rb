@@ -16,7 +16,7 @@ class ActivityPub::RawDistributionWorker
     @exclude_inboxes = exclude_inboxes
 
     distribute!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

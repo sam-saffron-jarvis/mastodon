@@ -42,16 +42,16 @@ class AccountWarningPreset
   # them through, so the translated class keeps controller/error behaviour and
   # the stock exception class-prefixed message.
   PG_ERRORS = {
-    PG::UniqueViolation => ActiveRecord::RecordNotUnique,
-    PG::NotNullViolation => ActiveRecord::NotNullViolation,
-    PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
-    PG::CheckViolation => ActiveRecord::CheckViolation,
-    PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
-    PG::NumericValueOutOfRange => ActiveRecord::RangeError,
-    PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
-    PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
-    PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
-    PG::QueryCanceled => ActiveRecord::QueryCanceled,
+    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
+    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
+    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
+    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
+    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
+    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
+    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
+    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
+    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
+    PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
   }.freeze
 
   # Column declaration order follows the retired table so #attributes keeps
@@ -151,7 +151,7 @@ class AccountWarningPreset
 
       case ids.size
       when 0
-        raise ActiveRecord::RecordNotFound, "Couldn't find #{name} without an ID"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} without an ID"
       when 1
         result = find_one(ids.first)
         expects_array ? [result] : result
@@ -180,7 +180,7 @@ class AccountWarningPreset
       row = (read { |db| AccountWarningPresetQueries::Find.call(db, id: cast_id) } if cast_id && ID_RANGE.cover?(cast_id))
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
     end
 
     def find_some(ids)
@@ -194,7 +194,7 @@ class AccountWarningPreset
 
       return rows.map { |row| from_row(row) } if rows.size == ids.size
 
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
     end
 
@@ -223,7 +223,7 @@ class AccountWarningPreset
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end
@@ -258,13 +258,13 @@ class AccountWarningPreset
 
   def reload
     if id.nil?
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find #{self.class.name} with [WHERE \"account_warning_presets\".\"id\" IS NULL]"
     end
 
     row = self.class.send(:read) { |db| AccountWarningPresetQueries::Find.call(db, id: id) }
     unless row
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find #{self.class.name} with [WHERE \"account_warning_presets\".\"id\" = $1]"
     end
 

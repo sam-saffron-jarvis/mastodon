@@ -43,7 +43,7 @@ module Follow::NativeDelete
         source.with(connection_owner: ApplicationRecord) do |db|
           statement.call(db.unprepared, id: constraints.fetch('id')).tap { connection.send(:verified!) }
         end
-      rescue ActiveRecord::ReadOnlyError => e
+      rescue Mastodon::Persistence::ReadOnlyError => e
         raise e.cause, cause: nil if e.cause.is_a?(PG::ReadOnlySqlTransaction)
 
         raise

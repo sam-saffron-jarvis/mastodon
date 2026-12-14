@@ -13,7 +13,7 @@ class MultiMergeIntoOwnHomeWorker
 
     FeedManager.instance.unmerge_from_own_home(@account, old_post_settings, old_reblog_settings)
     FeedManager.instance.merge_into_own_home(@account, old_post_settings, old_reblog_settings)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

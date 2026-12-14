@@ -239,7 +239,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     current_tags = @status.tags = @raw_tags.flat_map do |tag|
       hashtag = Tag.find_or_create_by({ name: Tag.normalize_value_for(:name, tag), display_name: tag })
       hashtag.persisted? ? [hashtag] : []
-    rescue ActiveRecord::RecordInvalid
+    rescue Mastodon::Persistence::RecordInvalid
       []
     end.uniq
 

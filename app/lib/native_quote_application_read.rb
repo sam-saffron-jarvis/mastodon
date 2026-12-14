@@ -82,7 +82,7 @@ module NativeQuoteApplicationRead
       statement = NativeApiAuthQueries::FindApplication.variant.compile!(db)
       result = db.exec(statement, [id])
       stock_result(result, model)
-    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)
     ensure
       result&.clear

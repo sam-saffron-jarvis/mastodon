@@ -19,7 +19,7 @@ class ActivityPub::FetchRepliesWorker
     return true if author.nil?
 
     ActivityPub::FetchRepliesService.new.call(author.uri, replies_uri, **options.deep_symbolize_keys)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

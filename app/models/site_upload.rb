@@ -289,7 +289,7 @@ class SiteUpload
 
     def find(id)
       row = read { |db| SiteUploadQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find SiteUpload with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SiteUpload with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -303,7 +303,7 @@ class SiteUpload
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find SiteUpload")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SiteUpload")
     end
 
     def count
@@ -369,12 +369,12 @@ class SiteUpload
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?
@@ -407,7 +407,7 @@ class SiteUpload
   end
 
   def update!(attributes = {})
-    update(attributes) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -421,7 +421,7 @@ class SiteUpload
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'SiteUpload was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'SiteUpload was not destroyed')
   end
 
   def to_param

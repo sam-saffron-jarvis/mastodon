@@ -22,7 +22,7 @@ class FeedInsertWorker
     with_read_replica do
       check_and_insert
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

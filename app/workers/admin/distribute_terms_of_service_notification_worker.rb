@@ -8,7 +8,7 @@ class Admin::DistributeTermsOfServiceNotificationWorker
     @terms_of_service = TermsOfService.find(terms_of_service_id)
 
     active_record_batches_enumerator(@terms_of_service.scope_for_notification, cursor:)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 

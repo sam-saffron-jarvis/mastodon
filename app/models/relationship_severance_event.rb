@@ -29,7 +29,7 @@ class RelationshipSeveranceEvent
     def find_each(&b) = @rows.each(&b)
     def includes(*) = self
     def find(id)
-      @rows.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find RelationshipSeveranceEvent with 'id'=#{id.inspect}")
+      @rows.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find RelationshipSeveranceEvent with 'id'=#{id.inspect}")
     end
     def find_by(attributes) = @rows.find { |r| attributes.all? { |k, v| r.public_send(k.to_s) == v } }
   end
@@ -63,7 +63,7 @@ class RelationshipSeveranceEvent
       row = read { |db| RelationshipSeveranceEventQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find RelationshipSeveranceEvent with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find RelationshipSeveranceEvent with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -219,7 +219,7 @@ class RelationshipSeveranceEvent
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

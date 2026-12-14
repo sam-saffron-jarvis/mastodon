@@ -55,7 +55,7 @@ class Api::V1::Timelines::ListController < Api::V1::Timelines::BaseController
         [ListQueries::OwnedById.call(db, account_id:, id: @native_list_timeline_id)]
       end
       if owner_lookup
-        @list = Lists::List.from_row(owner_lookup.first) || raise(ActiveRecord::RecordNotFound)
+        @list = Lists::List.from_row(owner_lookup.first) || raise(Mastodon::Persistence::RecordNotFound)
         return
       end
     end

@@ -129,7 +129,7 @@ class PostStatusService::StandalonePlainCreation
 
   def validate_draft!
     Antispam.new(@draft).local_preflight_check!
-    raise ActiveRecord::RecordInvalid, @draft unless @draft.valid?
+    raise Mastodon::Persistence::RecordInvalid, @draft unless @draft.valid?
   end
 
   def create_photo(photo)
@@ -209,7 +209,7 @@ class PostStatusService::StandalonePlainCreation
   rescue Qsql::TransactionRolledBack
     commit_pending = false
     raise
-  rescue PG::Error, ActiveRecord::ActiveRecordError => e
+  rescue PG::Error, Mastodon::Persistence::Error => e
     # An explicit server rejection of COMMIT means rollback. A lost outcome
     # does not: neither replay the post nor undo its possibly committed rate.
     error = e.is_a?(PG::Error) ? e : e.cause
@@ -251,7 +251,7 @@ class PostStatusService::StandalonePlainCreation
     # not write it (or skip its association save) on the independent writer.
     return false if photo.errors.any? || photo.has_changes_to_save?
 
-    raise ActiveRecord::RecordInvalid, @draft unless valid
+    raise Mastodon::Persistence::RecordInvalid, @draft unless valid
 
     true
   end
@@ -265,7 +265,7 @@ class PostStatusService::StandalonePlainCreation
         # values, just as the association's partial update does.
         photo.updated_at = Time.now.utc unless photo.will_save_change_to_updated_at?
         unless (photo.changed_attribute_names_to_save - %w(status_id updated_at)).empty?
-          raise ActiveRecord::RecordInvalid, @draft
+          raise Mastodon::Persistence::RecordInvalid, @draft
         end
         rows = update_photo(db, photo)
         photo.changes_applied
@@ -276,7 +276,7 @@ class PostStatusService::StandalonePlainCreation
     end
     unless saved
       @draft.errors.add(:media_attachments, :invalid)
-      raise ActiveRecord::RecordInvalid, @draft
+      raise Mastodon::Persistence::RecordInvalid, @draft
     end
     status.association(:media_attachments).target = [photo]
     rows == 1

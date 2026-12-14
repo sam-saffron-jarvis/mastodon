@@ -164,7 +164,7 @@ class ModerationSuggestion
       if @conditions.empty? || matches?(record)
         record
       else
-        raise ActiveRecord::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}"
       end
     end
 
@@ -173,7 +173,7 @@ class ModerationSuggestion
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find ModerationSuggestion")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion")
     end
 
     def exists?(conditions = nil)
@@ -478,7 +478,7 @@ class ModerationSuggestion
 
     def find(id)
       row = read { |db| ModerationSuggestionQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -496,7 +496,7 @@ class ModerationSuggestion
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find ModerationSuggestion")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion")
     end
 
     def exists?(attributes = {})
@@ -643,12 +643,12 @@ class ModerationSuggestion
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = if new_record?
@@ -666,7 +666,7 @@ class ModerationSuggestion
               )
             end
           end
-    raise ActiveRecord::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     self
@@ -679,7 +679,7 @@ class ModerationSuggestion
   end
 
   def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -691,7 +691,7 @@ class ModerationSuggestion
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'ModerationSuggestion was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'ModerationSuggestion was not destroyed')
   end
 
   def mark_as_applied!
@@ -713,7 +713,7 @@ class ModerationSuggestion
 
   def reload(*)
     row = self.class.read { |db| ModerationSuggestionQueries::Find.call(db, id:) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     self

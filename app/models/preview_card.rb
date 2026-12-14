@@ -212,7 +212,7 @@ class PreviewCard
 
   def save_with_optional_image!
     save!
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     self.image = nil
     save!
   end
@@ -243,7 +243,7 @@ class PreviewCard
       row = (read { |db| StatusGraphQueries::FindPreviewCard.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find PreviewCard with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find PreviewCard with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -259,7 +259,7 @@ class PreviewCard
       row = read { |db| StatusGraphQueries::FindPreviewCardByUrlWithAllowedTrend.call(db, url: url) }
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find PreviewCard with 'url'=#{url.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find PreviewCard with 'url'=#{url.inspect}"
     end
 
     def find_or_initialize_by(attributes)
@@ -334,7 +334,7 @@ class PreviewCard
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

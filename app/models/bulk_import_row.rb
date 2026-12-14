@@ -75,7 +75,7 @@ class BulkImportRow
       row = (read { |db| BulkImportRowQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes = nil, **keywords)
@@ -203,7 +203,7 @@ class BulkImportRow
       columns.size == 1 ? values.map(&:first) : values
     end
     def find(id)
-      where(id: id).first || raise(ActiveRecord::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}")
+      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}")
     end
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
     def delete_all
@@ -266,7 +266,7 @@ class BulkImportRow
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end

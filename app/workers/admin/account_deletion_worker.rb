@@ -10,7 +10,7 @@ class Admin::AccountDeletionWorker
     return unless account.unavailable?
 
     DeleteAccountService.new.call(account, reserve_username: true, reserve_email: true, suspended_at: account.suspended_at)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

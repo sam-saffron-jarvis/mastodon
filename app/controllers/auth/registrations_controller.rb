@@ -41,7 +41,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
         fulfil_reauth_request
       end
     end
-  rescue ActiveRecord::MultiparameterAssignmentErrors => e
+  rescue Mastodon::Persistence::MultiparameterAssignmentErrors => e
     handle_multiparameter_assignment_error(e.errors)
   end
 

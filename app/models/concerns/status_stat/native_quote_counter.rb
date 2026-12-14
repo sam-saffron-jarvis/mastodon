@@ -195,7 +195,7 @@ module StatusStat::NativeQuoteCounter
       rolledback!(force_restore_state: true, should_run_callbacks: false)
     end
     updated
-  rescue ActiveRecord::Rollback
+  rescue Mastodon::Persistence::Rollback
     rolledback!(force_restore_state: true, should_run_callbacks: false)
     nil
   rescue Exception
@@ -220,12 +220,12 @@ module StatusStat::NativeQuoteCounter
     ready_to_commit = false
     db.transaction do
       super.tap do |saved|
-        raise ActiveRecord::Rollback unless saved
+        raise Mastodon::Persistence::Rollback unless saved
 
         ready_to_commit = true
       end
     end
-  rescue ActiveRecord::ConnectionFailed
+  rescue Mastodon::Persistence::ConnectionFailed
     # Do not rewind Rails' saved attributes if COMMIT acknowledgement is lost.
     clear_transaction_record_state if ready_to_commit
     raise

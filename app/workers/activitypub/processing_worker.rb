@@ -14,7 +14,7 @@ class ActivityPub::ProcessingWorker
     return if actor.nil?
 
     ActivityPub::ProcessActivityService.new.call(body, actor, override_timestamps: true, delivered_to_account_id: delivered_to_account_id, delivery: true)
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     Rails.logger.debug { "Error processing incoming ActivityPub object: #{e}" }
   end
 end

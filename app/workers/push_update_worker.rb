@@ -12,7 +12,7 @@ class PushUpdateWorker
 
     render_payload!
     publish!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

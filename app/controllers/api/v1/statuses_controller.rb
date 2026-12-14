@@ -84,7 +84,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def update
-    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(ActiveRecord::RecordNotFound)
+    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(Mastodon::Persistence::RecordNotFound)
     authorize @status, :update?
     native_write(:status_update) { nil }
 
@@ -106,7 +106,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def destroy
-    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(ActiveRecord::RecordNotFound)
+    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(Mastodon::Persistence::RecordNotFound)
     authorize @status, :destroy?
     native_write(:status_delete) { nil }
 
@@ -304,7 +304,7 @@ class Api::V1::StatusesController < Api::BaseController
   def set_status
     @status = Status.find(params[:id])
     authorize @status, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 
@@ -330,7 +330,7 @@ class Api::V1::StatusesController < Api::BaseController
 
     @thread = Status.find(id)
     authorize(@thread, :show?)
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     render json: { error: I18n.t('statuses.errors.in_reply_not_found') }, status: 404
   end
 
@@ -351,7 +351,7 @@ class Api::V1::StatusesController < Api::BaseController
   def direct_reply_parent(id)
     HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       reply_parent_row(db, id)
-    rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+    rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)
 
       :stock
@@ -365,7 +365,7 @@ class Api::V1::StatusesController < Api::BaseController
 
   def visible_reply_parent(row)
     # Check visibility and hydrate the parent from the very same snapshot.
-    raise ActiveRecord::RecordNotFound unless row&.allowed
+    raise Mastodon::Persistence::RecordNotFound unless row&.allowed
 
     Status.instantiate(row.to_h.stringify_keys.except('allowed'))
   end
@@ -382,7 +382,7 @@ class Api::V1::StatusesController < Api::BaseController
     # Do not attach policy facts to the target used for post-commit acceptance.
     @quoted_status = requested_quote_status(id).proper
     authorize(@quoted_status, :quote?) if @quoted_status.present?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     # TODO: distinguish between non-existing and non-quotable posts
     render json: { error: I18n.t('statuses.errors.quoted_status_not_found') }, status: 404
   end
@@ -395,7 +395,7 @@ class Api::V1::StatusesController < Api::BaseController
     result = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       begin
         [NativeStatusCreationQueries::RequestedQuoteStatus.call(db, id: id.to_i)]
-      rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
+      rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
         raise unless QsqlReadFallback.recoverable?(e, db)
 
         nil
@@ -404,7 +404,7 @@ class Api::V1::StatusesController < Api::BaseController
     return Status.find(id) unless result
 
     row = result.first
-    raise ActiveRecord::RecordNotFound unless row
+    raise Mastodon::Persistence::RecordNotFound unless row
 
     Status.instantiate(row.to_h.stringify_keys).tap do |status|
       next if status.reblog? || status.account_id == current_account.id

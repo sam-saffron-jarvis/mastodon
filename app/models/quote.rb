@@ -153,7 +153,7 @@ class Quote
     return unless pending? && persisted? && !legacy? && quotee&.local?
 
     Mention.create!(account_id: quotee.id, status_id: status_id, silent: true)
-  rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+  rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
     nil
   end
 
@@ -221,11 +221,11 @@ class Quote
         end
         return Quote.instantiate(row.to_h.stringify_keys) if row
 
-        raise ActiveRecord::RecordNotFound, "Couldn't find Quote with #{attributes.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with #{attributes.inspect}"
       end
 
       to_a.find { |quote| attrs.all? { |key, value| quote.public_send(key) == value } } ||
-        raise(ActiveRecord::RecordNotFound, "Couldn't find Quote with #{attributes.inspect}")
+        raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with #{attributes.inspect}")
     end
   end
 
@@ -244,7 +244,7 @@ class Quote
       row = (read { |db| StatusGraphQueries::FindQuote.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Quote with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with 'id'=#{id.inspect}"
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -295,7 +295,7 @@ class Quote
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

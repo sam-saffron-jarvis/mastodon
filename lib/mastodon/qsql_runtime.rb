@@ -113,29 +113,28 @@ module Mastodon
       }.compact.transform_keys(&:to_sym)
     end
 
+    # Qsql's Rails source translates PG errors through Qsql::Rails.translate_pg_error.
+    # Route that through the app-owned boundary in every mode: Rails/test aliases
+    # the real AR classes, AR-free uses Mastodon::Persistence classes. qsql-native
+    # errors and non-PG errors pass through untouched.
+    def install_error_compat!
+      return unless defined?(Qsql::Rails)
+      return if @error_compat_installed
+
+      Qsql::Rails.singleton_class.prepend(QsqlRailsErrorCompat)
+      @error_compat_installed = true
+    end
+
+    module QsqlRailsErrorCompat
+      def translate_pg_error(_adapter, error, statement = nil, params = nil)
+        Mastodon::Persistence.translate_pg_error(error, statement, params)
+      end
+    end
+
     def translate_pg_error(error, statement = nil, params = nil)
-      return error unless defined?(ActiveRecord::StatementInvalid)
+      return error unless defined?(Mastodon::Persistence)
 
-      prefix = statement&.label
-      message = prefix && !prefix.empty? ? "#{prefix}: #{error.message}" : error.message
-      serialization_error = if defined?(PG::SerializationFailure)
-                             PG::SerializationFailure
-                           elsif defined?(PG::TRSerializationFailure)
-                             PG::TRSerializationFailure
-                           end
-      klass = case error
-              when PG::ReadOnlySqlTransaction then ActiveRecord::ReadOnlyError
-              when PG::UniqueViolation then ActiveRecord::RecordNotUnique
-              when PG::ForeignKeyViolation then ActiveRecord::InvalidForeignKey
-              when PG::NotNullViolation then ActiveRecord::NotNullViolation
-              when serialization_error then defined?(ActiveRecord::SerializationFailure) ? ActiveRecord::SerializationFailure : ActiveRecord::StatementInvalid
-              when PG::QueryCanceled then defined?(ActiveRecord::QueryCanceled) ? ActiveRecord::QueryCanceled : ActiveRecord::StatementInvalid
-              when PG::ConnectionBad, PG::ProtocolViolation then ActiveRecord::ConnectionNotEstablished
-              when PG::Error then ActiveRecord::StatementInvalid
-              end
-      return error unless klass
-
-      klass.new(message)
+      Mastodon::Persistence.translate_pg_error(error, statement, params)
     end
 
     class Transaction
@@ -233,8 +232,7 @@ module Mastodon
       private
 
       def read_only_error(label, statement, reason)
-        klass = defined?(ActiveRecord::ReadOnlyError) ? ActiveRecord::ReadOnlyError : Qsql::Error
-        klass.new("#{label}: write query (#{statement.write_reason}) #{reason}")
+        Mastodon::Persistence::ReadOnlyError.new("#{label}: write query (#{statement.write_reason}) #{reason}")
       end
     end
 
@@ -316,6 +314,10 @@ module Mastodon
           db.policy ||= policy
           run_transaction(db, requires_new:, isolation:) { |tx| yield db, tx }
         end
+      rescue Mastodon::Persistence::Rollback
+        # Match ActiveRecord's transaction API: Rollback is a silent rollback,
+        # not an error. Standalone transactions have no Active Record wrapper.
+        nil
       end
 
       def transaction_open?

@@ -134,7 +134,7 @@ module FollowRequests
   end
 
   def find_pair!(account, target_account)
-    find_pair(account.id, target_account.id) || raise(ActiveRecord::RecordNotFound)
+    find_pair(account.id, target_account.id) || raise(Mastodon::Persistence::RecordNotFound)
   end
 
   def find_by_uri(uri, account_id: nil, target_account_id: nil)
@@ -182,7 +182,7 @@ module FollowRequests
       valid = request.valid_for_insert? do
         account&.id && target_account&.id && FollowRequestQueries::Exists.call(db, account_id: account.id, target_account_id: target_account.id)
       end
-      raise ActiveRecord::RecordInvalid, request unless valid
+      raise Mastodon::Persistence::RecordInvalid, request unless valid
 
       row = FollowRequestQueries::Insert.call(
         db,
@@ -197,7 +197,7 @@ module FollowRequests
       saved
     end
   rescue PG::UniqueViolation => e
-    raise ActiveRecord::RecordNotUnique, e.message
+    raise Mastodon::Persistence::RecordNotUnique, e.message
   end
 
   def request!(account, target_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false)
@@ -206,9 +206,9 @@ module FollowRequests
       begin
         return create!(account:, target_account:, uri:, show_reblogs: reblogs.nil? || reblogs, notify: notify || false,
                        languages:, rate_limit:, bypass_follow_limit: bypass_limit, retry_pair: true)
-      rescue ActiveRecord::RecordNotUnique
+      rescue Mastodon::Persistence::RecordNotUnique
         lock = Account.current_transaction.open?
-        request = find_pair(account.id, target_account.id, lock:) || raise(ActiveRecord::RecordNotFound)
+        request = find_pair(account.id, target_account.id, lock:) || raise(Mastodon::Persistence::RecordNotFound)
       end
     end
     attach_accounts(request, account, target_account)
@@ -231,7 +231,7 @@ module FollowRequests
 
     validation = Request.new(account: request.account, target_account: request.target_account,
                              languages: changes.fetch(:languages, request.languages))
-    raise ActiveRecord::RecordInvalid, validation unless validation.valid?
+    raise Mastodon::Persistence::RecordInvalid, validation unless validation.valid?
 
     parts = changes.keys.map { |key| key == :show_reblogs ? :reblogs : key }
     Qsql.source.transaction do |db|
@@ -315,7 +315,7 @@ module FollowRequests
         direction == :outgoing ? request.account_id = new_id : request.target_account_id = new_id
         enroll(request)
       end
-    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
       next
     end
   end

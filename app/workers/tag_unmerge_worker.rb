@@ -15,7 +15,7 @@ class TagUnmergeWorker
     with_read_replica do
       FeedManager.instance.unmerge_tag_from_home(@from_tag, @into_account)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

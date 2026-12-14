@@ -82,7 +82,7 @@ class Appeal
 
     def find(id)
       record = Appeal.find(id)
-      matches_conditions?(record) ? record : raise(ActiveRecord::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}")
+      matches_conditions?(record) ? record : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}")
     end
 
     def count(*args, &block)
@@ -208,7 +208,7 @@ class Appeal
 
     def find(id)
       row = read { |db| AppealQueries::Find.call(db, id: id) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -216,7 +216,7 @@ class Appeal
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Appeal")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal")
     end
 
     def count
@@ -357,7 +357,7 @@ class Appeal
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|
@@ -384,7 +384,7 @@ class Appeal
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'Appeal was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'Appeal was not destroyed')
   end
 
   def to_log_human_identifier

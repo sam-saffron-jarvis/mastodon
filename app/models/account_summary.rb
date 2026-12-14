@@ -103,7 +103,7 @@ class AccountSummary
       if @conditions.empty? || matches?(record)
         record
       else
-        raise ActiveRecord::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}"
       end
     end
 
@@ -112,7 +112,7 @@ class AccountSummary
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountSummary")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountSummary")
     end
 
     def exists?(conditions = nil)
@@ -300,7 +300,7 @@ class AccountSummary
 
     def find(account_id)
       row = read { |db| AccountSummaryQueries::Find.call(db, account_id: account_id.to_i) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}")
     end
 
     def find_by(attributes)
@@ -308,7 +308,7 @@ class AccountSummary
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountSummary")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountSummary")
     end
 
     def exists?(attributes = {})
@@ -403,7 +403,7 @@ class AccountSummary
   def save
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
@@ -419,7 +419,7 @@ class AccountSummary
 
   def reload(*)
     row = self.class.read { |db| AccountSummaryQueries::Find.call(db, account_id: account_id.to_i) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}" unless row
 
     attrs = row.to_h.transform_keys(&:to_s)
     assign_attributes(attrs.slice(*self.class.attribute_names))

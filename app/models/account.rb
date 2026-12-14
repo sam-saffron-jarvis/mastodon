@@ -192,16 +192,16 @@ class Account
   end
 
   PG_ERRORS = {
-    PG::UniqueViolation => ActiveRecord::RecordNotUnique,
-    PG::NotNullViolation => ActiveRecord::NotNullViolation,
-    PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
-    PG::CheckViolation => ActiveRecord::CheckViolation,
-    PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
-    PG::NumericValueOutOfRange => ActiveRecord::RangeError,
-    PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
-    PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
-    PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
-    PG::QueryCanceled => ActiveRecord::QueryCanceled,
+    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
+    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
+    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
+    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
+    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
+    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
+    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
+    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
+    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
+    PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
   }.freeze
 
   # Explicit, query-backed collection for Account reads. Only the named
@@ -578,7 +578,7 @@ class Account
       ids = ids.compact.uniq
       case ids.size
       when 0
-        raise ActiveRecord::RecordNotFound, "Couldn't find #{name} without an ID"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} without an ID"
       when 1
         result = find_one(ids.first)
         expects_array ? [result] : result
@@ -623,7 +623,7 @@ class Account
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find #{name}")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name}")
     end
 
     def find_local(username)
@@ -631,7 +631,7 @@ class Account
     end
 
     def find_local!(username)
-      find_local(username) || raise(ActiveRecord::RecordNotFound)
+      find_local(username) || raise(Mastodon::Persistence::RecordNotFound)
     end
 
     def find_remote(username, domain)
@@ -645,7 +645,7 @@ class Account
     end
 
     def find_remote!(username, domain)
-      find_remote(username, domain) || raise(ActiveRecord::RecordNotFound)
+      find_remote(username, domain) || raise(Mastodon::Persistence::RecordNotFound)
     end
 
     def representative
@@ -653,7 +653,7 @@ class Account
         actor.ensure_keys!
         actor.update!(username: INSTANCE_ACTOR_USERNAME) if actor.username.include?(':')
       end
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       create!(id: INSTANCE_ACTOR_ID, actor_type: 'Application', locked: true, username: INSTANCE_ACTOR_USERNAME)
     end
 
@@ -963,12 +963,12 @@ class Account
             end
       return instantiate(row.account_attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
     end
 
     def find_by_id(id)
       find_one(id)
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       nil
     end
 
@@ -977,7 +977,7 @@ class Account
       rows = cast_ids.empty? ? [] : read { |db| AccountQueries::FindMany.call(db, ids: cast_ids) }
       return rows.map { |row| instantiate(row.account_attributes) } if rows.size == ids.size
 
-      raise ActiveRecord::RecordNotFound,
+      raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
     end
   end
@@ -1253,7 +1253,7 @@ class Account
 
   def reload
     row = self.class.read { |db| AccountQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
 
     init_from_row(row.account_attributes.to_h.transform_keys(&:to_s))
     errors.clear
@@ -1267,14 +1267,14 @@ class Account
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
 
   def save_with_optional_media!
     save!
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     e.record.errors.each do |err|
       if err.attribute == :avatar
         self.avatar_file_name = nil
@@ -1563,7 +1563,7 @@ class Account
     if local? && respond_to?(:actors_require_signature?) && actors_require_signature? && !instance_actor?
       begin
         AccountReachFilter.create!(account_id: id)
-      rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
+      rescue Mastodon::Persistence::RecordNotUnique, Mastodon::Persistence::RecordInvalid
         nil
       end
     end
@@ -2358,7 +2358,7 @@ class Account
 
     begin
       CanonicalEmailBlock.create(reference_account: self, email: user_email)
-    rescue ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordNotUnique
       # already blocked
     end
   end
@@ -2592,7 +2592,7 @@ class Account
         else
           klass.where(attribute => other_account.id).reorder(nil).find_each do |record|
             record.update_attribute(attribute, id)
-          rescue ActiveRecord::RecordNotUnique
+          rescue Mastodon::Persistence::RecordNotUnique
             next
           end
         end
@@ -2607,7 +2607,7 @@ class Account
     rows = ListQueries.db { |db| ListQueries::MembershipRowsForAccount.call(db, account_id: other_account.id) }
     rows.each do |row|
       ListQueries.db { |db| ListQueries::ReassignMembershipAccount.call(db, id: row.id, account_id: id) }
-    rescue ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordNotUnique
       next
     end
   end

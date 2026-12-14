@@ -98,7 +98,7 @@ class TermsOfService
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find TermsOfService")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find TermsOfService")
     end
 
     def pick(column)
@@ -208,7 +208,7 @@ class TermsOfService
 
     def find(id)
       row = read { |db| TermsOfServiceQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find TermsOfService with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find TermsOfService with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -221,7 +221,7 @@ class TermsOfService
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find TermsOfService")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find TermsOfService")
     end
 
     def count
@@ -315,12 +315,12 @@ class TermsOfService
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?
@@ -352,7 +352,7 @@ class TermsOfService
   end
 
   def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveRecord::RecordInvalid.new(self))
+    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -364,7 +364,7 @@ class TermsOfService
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'TermsOfService was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'TermsOfService was not destroyed')
   end
 
   def to_param

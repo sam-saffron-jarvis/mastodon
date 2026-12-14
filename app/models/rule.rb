@@ -237,7 +237,7 @@ class Rule
 
     def find(id)
       row = read { |db| RuleQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find Rule with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Rule with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -358,12 +358,12 @@ class Rule
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid? && valid_nested?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid? && valid_nested?
 
     now = Time.now.utc
     if new_record?
@@ -408,7 +408,7 @@ class Rule
   end
 
   def discard!
-    discard || raise(ActiveRecord::RecordNotDestroyed, 'Rule was not discarded')
+    discard || raise(Mastodon::Persistence::RecordNotDestroyed, 'Rule was not discarded')
   end
 
   def destroy

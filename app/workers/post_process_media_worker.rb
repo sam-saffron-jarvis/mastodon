@@ -12,7 +12,7 @@ class PostProcessMediaWorker
       media_attachment = MediaAttachment.find(media_attachment_id)
       media_attachment.processing = :failed
       media_attachment.save
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       true
     end
 
@@ -32,7 +32,7 @@ class PostProcessMediaWorker
     media_attachment.processing = :complete
     media_attachment.file_meta = previous_meta.merge(media_attachment.file_meta).with_indifferent_access.slice(*MediaAttachment::META_KEYS)
     media_attachment.save
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

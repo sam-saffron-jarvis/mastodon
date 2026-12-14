@@ -16,7 +16,7 @@ class Api::V1::MarkersController < Api::BaseController
 
   def create
     render json: serialize_map(NativeMarker.update(current_user, resource_params))
-  rescue ActiveRecord::StaleObjectError
+  rescue Mastodon::Persistence::StaleObjectError
     render json: { error: 'Conflict during update, please try again' }, status: 409
   end
 

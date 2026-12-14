@@ -24,7 +24,7 @@ class PostStatusService::ImmediateCreation
       return if quoted_status.account_id == status.account_id || status.mentions.any? { |mention| mention.account_id == quoted_status.account_id && !mention.silent }
 
       status.errors.add(:base, I18n.t('statuses.errors.quoted_user_not_mentioned'))
-      raise ActiveRecord::RecordInvalid, status
+      raise Mastodon::Persistence::RecordInvalid, status
     end
 
     private

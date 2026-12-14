@@ -6,7 +6,7 @@ class ActivityPub::FeatureRequestWorker < ActivityPub::RawDistributionWorker
     @account = @collection_item.collection.account
 
     distribute!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

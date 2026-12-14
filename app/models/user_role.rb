@@ -98,13 +98,13 @@ class UserRole
     alias length size
     def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
     def find(id)
-      to_a.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}")
+      to_a.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}")
     end
     def find_by(conditions)
       where(conditions).first
     end
     def find_by!(conditions)
-      find_by(conditions) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find UserRole')
+      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find UserRole')
     end
     def find_each(&b) = to_a.each(&b)
     def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
@@ -223,7 +223,7 @@ class UserRole
       row = read { |db| UserRoleQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -231,7 +231,7 @@ class UserRole
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find UserRole')
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find UserRole')
     end
 
     def where(conditions = nil)
@@ -266,7 +266,7 @@ class UserRole
 
     def everyone
       find(EVERYONE_ROLE_ID)
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       create_everyone!
     end
 
@@ -425,7 +425,7 @@ class UserRole
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end

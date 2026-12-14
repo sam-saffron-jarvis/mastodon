@@ -14,7 +14,7 @@ class ReportService < BaseService
     @application    = options.delete(:application).presence
     @options        = options
 
-    raise ActiveRecord::RecordNotFound if @target_account.unavailable?
+    raise Mastodon::Persistence::RecordNotFound if @target_account.unavailable?
 
     create_report!
     notify_staff!

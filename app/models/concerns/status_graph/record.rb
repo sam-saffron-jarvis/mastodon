@@ -12,16 +12,16 @@ module StatusGraph
     include ActiveModel::Validations::Callbacks
 
     PG_ERRORS = {
-      PG::UniqueViolation => ActiveRecord::RecordNotUnique,
-      PG::NotNullViolation => ActiveRecord::NotNullViolation,
-      PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
-      PG::CheckViolation => ActiveRecord::CheckViolation,
-      PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
-      PG::NumericValueOutOfRange => ActiveRecord::RangeError,
-      PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
-      PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
-      PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
-      PG::QueryCanceled => ActiveRecord::QueryCanceled,
+      PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
+      PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
+      PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
+      PG::CheckViolation => Mastodon::Persistence::CheckViolation,
+      PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
+      PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
+      PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
+      PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
+      PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
+      PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
     }.freeze
 
     ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
@@ -128,16 +128,16 @@ module StatusGraph
         return unless cast
 
         find_one(cast)
-      rescue ActiveRecord::RecordNotFound
+      rescue Mastodon::Persistence::RecordNotFound
         nil
       end
 
       def find_by!(attributes)
-        find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find #{name} with #{attributes.inspect}")
+        find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with #{attributes.inspect}")
       end
 
       def find_one(id)
-        raise ActiveRecord::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
       end
 
       def find_many(ids)

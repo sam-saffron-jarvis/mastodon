@@ -139,7 +139,7 @@ module NativeMute
         insert!(account:, target_account:, hide_notifications: notifications, expires_at:)
       end
     rescue PG::UniqueViolation => e
-      raise ActiveRecord::RecordNotUnique, "#{e.class}: #{e.message}"
+      raise Mastodon::Persistence::RecordNotUnique, "#{e.class}: #{e.message}"
     end
 
     # The retired `Account#unmute!`: nil when there is nothing to destroy,
@@ -277,7 +277,7 @@ module NativeMute
         else
           invalidate(row.account_id, account_id)
         end
-      rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+      rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
         next
       end
     end
@@ -406,14 +406,14 @@ module NativeMute
           mute.hide_notifications = hide_notifications
           mute.expires_at = expires_at
           mute.errors.add(:account_id, :taken, value: account_id)
-          raise ActiveRecord::RecordInvalid, mute
+          raise Mastodon::Persistence::RecordInvalid, mute
         end
 
         run(Queries::Insert, account_id:, target_account_id:, hide_notifications:, expires_at: zone(expires_at)&.floor(6), now: Time.current.floor(6))
       end
       Mute.new(row).tap { |mute| mute.expires_at = expires_at }
     rescue PG::UniqueViolation => e
-      raise ActiveRecord::RecordNotUnique, "#{e.class}: #{e.message}"
+      raise Mastodon::Persistence::RecordNotUnique, "#{e.class}: #{e.message}"
     end
 
     def refresh(row, notifications, expires_at)

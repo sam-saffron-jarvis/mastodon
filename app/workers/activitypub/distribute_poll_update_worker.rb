@@ -17,7 +17,7 @@ class ActivityPub::DistributePollUpdateWorker
     end
 
     relay! if relayable?
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

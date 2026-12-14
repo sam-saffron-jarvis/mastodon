@@ -143,7 +143,7 @@ module NativeDomainAllow
     end
 
     def save!
-      raise ActiveRecord::RecordInvalid, self if invalid?
+      raise Mastodon::Persistence::RecordInvalid, self if invalid?
 
       insert!
       self
@@ -199,7 +199,7 @@ module NativeDomainAllow
         NativeDomainAllow.record(row)
       end
     rescue PG::UniqueViolation => e
-      raise ActiveRecord::RecordNotUnique, e.message
+      raise Mastodon::Persistence::RecordNotUnique, e.message
     end
   end
 
@@ -235,7 +235,7 @@ module NativeDomainAllow
       row = with_db { |db| Queries::FindById.call(db, id: value) }
       return record(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find DomainAllow with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find DomainAllow with 'id'=#{id.inspect}"
     end
 
     def exists?(domain, exclude_id: nil)

@@ -140,7 +140,7 @@ class Backup
       row = (read { |db| BackupQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes = nil, **keywords)
@@ -253,7 +253,7 @@ class Backup
     def map(&block) = to_a.map(&block)
     def find_each(&block) = to_a.each(&block)
     def find(id)
-      where(id: id).first || raise(ActiveRecord::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}")
+      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}")
     end
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
     def create(attributes = nil, **kwargs)
@@ -336,7 +336,7 @@ class Backup
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
   end
@@ -367,7 +367,7 @@ class Backup
 
   def reload
     row = self.class.read { |db| BackupQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     mark_persisted

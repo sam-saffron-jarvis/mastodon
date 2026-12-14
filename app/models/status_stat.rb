@@ -54,7 +54,7 @@ class StatusStat
       row = (read { |db| StatusGraphQueries::StatusStatById.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find StatusStat with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find StatusStat with 'id'=#{id.inspect}"
     end
 
     def find_by_status_id(status_id)
@@ -108,7 +108,7 @@ class StatusStat
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

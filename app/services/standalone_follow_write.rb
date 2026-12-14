@@ -95,7 +95,7 @@ class StandaloneFollowWrite
     if validate_before_write
       # Same callback order, but the held direct session is still idle. Its
       # pair SELECT has a statement snapshot, not a write-transaction snapshot.
-      raise ActiveRecord::RecordInvalid, draft unless valid_draft?(db, draft, pair_read_db: db)
+      raise Mastodon::Persistence::RecordInvalid, draft unless valid_draft?(db, draft, pair_read_db: db)
     end
 
     follow = db.transaction do
@@ -103,7 +103,7 @@ class StandaloneFollowWrite
       # uniqueness and language validation. Keep the actual invalid record.
       # Use the stock Rails query-cache context here; clearing it before
       # validation could reject a race that stock recovers at INSERT.
-      raise ActiveRecord::RecordInvalid, draft unless validate_before_write || valid_draft?(db, draft)
+      raise Mastodon::Persistence::RecordInvalid, draft unless validate_before_write || valid_draft?(db, draft)
       next unless sql_text?(draft.uri)
 
       clear_query_cache
@@ -121,7 +121,7 @@ class StandaloneFollowWrite
   rescue Qsql::TransactionRolledBack
     commit_pending = false # COMMIT replied with ROLLBACK.
     raise
-  rescue PG::Error, ActiveRecord::ActiveRecordError => e
+  rescue PG::Error, Mastodon::Persistence::Error => e
     pg_error = e.is_a?(PG::Error) ? e : e.cause
     raise unless pg_error.is_a?(PG::Error)
 
@@ -162,7 +162,7 @@ class StandaloneFollowWrite
     # Rails truncates, whereas PostgreSQL rounds a text timestamp bind.
     time = now.getutc.floor(6)
     id = Queries::InsertFollow.call(db, **attributes, created_at: time, updated_at: time)
-    raise ActiveRecord::RecordNotSaved.new('Follow INSERT returned no ID', draft) unless id
+    raise Mastodon::Persistence::RecordNotSaved.new('Follow INSERT returned no ID', draft) unless id
 
     Follow.instantiate(draft.attributes.merge('id' => id, 'created_at' => now, 'updated_at' => now)).tap { |follow| attach_accounts(follow) }
   end

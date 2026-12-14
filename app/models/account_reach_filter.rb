@@ -100,12 +100,12 @@ class AccountReachFilter
       record = to_a.find { |r| r.id == cast }
       return record if record
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
     rescue ArgumentError, TypeError
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
     end
     def find_by(conditions) = where(conditions).first
-    def find_by!(conditions) = find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter")
+    def find_by!(conditions) = find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountReachFilter")
     def delete_all
       ids = self.ids
       return 0 if ids.empty?
@@ -234,12 +234,12 @@ class AccountReachFilter
 
     def find(id)
       cast = cast_id(id)
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}" unless cast
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}" unless cast
 
       row = read { |db| AccountReachFilterQueries::Find.call(db, id: cast) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -268,7 +268,7 @@ class AccountReachFilter
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountReachFilter")
     end
 
     def where(conditions = nil)
@@ -469,7 +469,7 @@ class AccountReachFilter
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -493,7 +493,7 @@ class AccountReachFilter
     return self if new_record?
 
     row = self.class.read { |db| AccountReachFilterQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}" unless row
 
     init_from_row(row.attributes.to_h.transform_keys(&:to_s))
     self

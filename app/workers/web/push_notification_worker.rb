@@ -33,7 +33,7 @@ class Web::PushNotificationWorker
     else
       perform_standard_request
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

@@ -51,7 +51,7 @@ class Api::V1::NotificationsController < Api::BaseController
 
   def dismiss
     if @native_notification_dismiss_id && (selected = NativeNotificationDismiss.find(current_account, @native_notification_dismiss_id))
-      notification = selected.first || raise(ActiveRecord::RecordNotFound)
+      notification = selected.first || raise(Mastodon::Persistence::RecordNotFound)
       notification.destroy!
     else
       dismissed = native_write(:notification_dismiss) { NativeNotificationDismiss.call(current_account.id, params[:id]) }

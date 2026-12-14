@@ -187,12 +187,12 @@ class AccountStatusesCleanupPolicy
 
     def find(id)
       cast = cast_id(id)
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}" unless cast
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}" unless cast
 
       row = read { |db| AccountStatusesCleanupPolicyQueries::Find.call(db, id: cast) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -221,7 +221,7 @@ class AccountStatusesCleanupPolicy
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy")
     end
 
     def all
@@ -451,7 +451,7 @@ class AccountStatusesCleanupPolicy
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -470,7 +470,7 @@ class AccountStatusesCleanupPolicy
     return self if new_record?
 
     row = self.class.read { |db| AccountStatusesCleanupPolicyQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}" unless row
 
     init_from_row(row.attributes.to_h.transform_keys(&:to_s))
     self

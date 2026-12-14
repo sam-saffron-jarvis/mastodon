@@ -5,11 +5,11 @@ module Account::FinderConcern
 
   class_methods do
     def find_local!(username)
-      find_local(username) || raise(ActiveRecord::RecordNotFound)
+      find_local(username) || raise(Mastodon::Persistence::RecordNotFound)
     end
 
     def find_remote!(username, domain)
-      find_remote(username, domain) || raise(ActiveRecord::RecordNotFound)
+      find_remote(username, domain) || raise(Mastodon::Persistence::RecordNotFound)
     end
 
     def representative
@@ -17,7 +17,7 @@ module Account::FinderConcern
         actor.ensure_keys!
         actor.update!(username: Account::INSTANCE_ACTOR_USERNAME) if actor.username.include?(':')
       end
-    rescue ActiveRecord::RecordNotFound
+    rescue Mastodon::Persistence::RecordNotFound
       Account.create!(id: Account::INSTANCE_ACTOR_ID, actor_type: 'Application', locked: true, username: Account::INSTANCE_ACTOR_USERNAME)
     end
 

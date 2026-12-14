@@ -34,7 +34,7 @@ module Account::Merging
       ListQueries.db do |db|
         ListQueries::ReassignMembershipAccount.call(db, id: row.id, account_id: id)
       end
-    rescue ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordNotUnique
       next
     end
   end
@@ -64,7 +64,7 @@ module Account::Merging
         else
           klass.where({ attribute => other_account.id }).reorder(nil).find_each do |record|
             record.update_attribute(attribute, id)
-          rescue ActiveRecord::RecordNotUnique
+          rescue Mastodon::Persistence::RecordNotUnique
             next
           end
         end

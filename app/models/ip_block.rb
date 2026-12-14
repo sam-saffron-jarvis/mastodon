@@ -309,7 +309,7 @@ class IpBlock
 
     def find(id)
       row = read { |db| IpBlockQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find IpBlock with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find IpBlock with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -317,7 +317,7 @@ class IpBlock
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find IpBlock")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find IpBlock")
     end
 
     def count
@@ -443,12 +443,12 @@ class IpBlock
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     if new_record?
@@ -499,7 +499,7 @@ class IpBlock
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'IpBlock was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'IpBlock was not destroyed')
   end
 
   def to_param

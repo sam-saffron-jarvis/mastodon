@@ -120,7 +120,7 @@ module Lists
       def find!(id)
         normalized = cast_id(id)
         row = ListQueries.db { |db| ListQueries::FindById.call(db, id: normalized) } if normalized
-        raise ActiveRecord::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless row
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless row
 
         from_row(row)
       end
@@ -128,7 +128,7 @@ module Lists
       def find_owned!(account_id, id)
         normalized = cast_id(id)
         row = ListQueries.db { |db| ListQueries::OwnedById.call(db, account_id:, id: normalized) } if normalized
-        raise ActiveRecord::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless row
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless row
 
         from_row(row)
       end
@@ -137,7 +137,7 @@ module Lists
         account.save! if account&.new_record?
         list = new(attributes)
         list.account = account
-        raise ActiveRecord::RecordInvalid, list unless list.valid?
+        raise Mastodon::Persistence::RecordInvalid, list unless list.valid?
 
         ListQueries.db do |db|
           row = ListQueries::InsertList.call(
@@ -155,7 +155,7 @@ module Lists
 
       def destroy_owned!(account_id, id)
         normalized = cast_id(id)
-        raise ActiveRecord::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless normalized
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless normalized
 
         deleted = ApplicationRecord.with_connection do |connection|
           # Preserve the lock/read race semantics when opening the transaction,
@@ -163,7 +163,7 @@ module Lists
           isolation = :read_committed unless connection.transaction_open?
           ApplicationRecord.transaction(isolation:) do
             list_id = ListQueries.db { |db| ListQueries::LockOwnedId.call(db, account_id:, id: normalized) }
-            raise ActiveRecord::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless list_id
+            raise Mastodon::Persistence::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless list_id
 
             # Same position as the retired before_destroy hook: Redis feed first,
             # then memberships, then the row. The list lock keeps a concurrent
@@ -174,13 +174,13 @@ module Lists
             ListQueries.db do |db|
               membership_ids.each { |membership_id| ListQueries::DeleteMembershipById.call(db, id: membership_id) }
               removed = ListQueries::DeleteList.call(db, list_id:, account_id:)
-              raise ActiveRecord::RecordNotDestroyed, 'List deletion did not complete' unless removed == 1
+              raise Mastodon::Persistence::RecordNotDestroyed, 'List deletion did not complete' unless removed == 1
             end
             true
           end
         end
-        # Rails can swallow ActiveRecord::Rollback; never let nil report success.
-        deleted || raise(ActiveRecord::RecordNotDestroyed, 'List deletion did not complete')
+        # Rails can swallow Mastodon::Persistence::Rollback; never let nil report success.
+        deleted || raise(Mastodon::Persistence::RecordNotDestroyed, 'List deletion did not complete')
       end
 
       def local_distribution(account_id, with_accounts: false)
@@ -262,7 +262,7 @@ module Lists
     def save!
       @account.save! if @account&.new_record?
       self.account_id = @account.id if @account
-      raise ActiveRecord::RecordInvalid, self unless valid?
+      raise Mastodon::Persistence::RecordInvalid, self unless valid?
 
       if new_record?
         ListQueries.db do |db|
@@ -283,7 +283,7 @@ module Lists
     def update!(attributes)
       candidate = self.class.new(attributes_from_database.merge(normalize_attributes(attributes)))
       candidate.account = @account if @account && candidate.account_id == @account.id
-      raise ActiveRecord::RecordInvalid, candidate unless candidate.valid?
+      raise Mastodon::Persistence::RecordInvalid, candidate unless candidate.valid?
 
       fields = UPDATABLE.reject { |name| candidate.public_send(name) == public_send(name) }
       return self if fields.empty?
@@ -299,7 +299,7 @@ module Lists
           db, list_id: id, account_id:, now: Time.current.utc, **binds
         )
       end
-      raise ActiveRecord::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless row
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless row
 
       assign_from_row(row)
       self

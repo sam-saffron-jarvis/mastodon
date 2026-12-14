@@ -47,7 +47,7 @@ module NativeNotificationDismiss
     unless row
       # A valid scoped miss is terminal. Retrying through Active Record could
       # delete a row inserted between the probe and the second lookup.
-      raise ActiveRecord::RecordNotFound.new("Couldn't find Notification with 'id'=#{id}", 'Notification', 'id', id)
+      raise Mastodon::Persistence::RecordNotFound.new("Couldn't find Notification with 'id'=#{id}", 'Notification', 'id', id)
     end
 
     # Dismiss, unlike clear, must reconcile the sender's notification request.

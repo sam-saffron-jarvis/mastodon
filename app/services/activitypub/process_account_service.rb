@@ -111,7 +111,7 @@ class ActivityPub::ProcessAccountService < BaseService
     begin
       # This will be a no-op if the username and domain haven't changed
       @account.update!(username: @username, domain: @domain)
-    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
       # This account (identified by ActivityPub `id`) is being renamed to a handle that was
       # previously known by this Mastodon server as a different account…
 

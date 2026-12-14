@@ -5,7 +5,7 @@ class UnfavouriteService < BaseService
 
   def call(account, status)
     favourite = FavouriteRepository.find(account_id: account.id, status_id: status.id)
-    raise ActiveRecord::RecordNotFound unless favourite && FavouriteRepository.destroy(favourite, account: account, status: status)
+    raise Mastodon::Persistence::RecordNotFound unless favourite && FavouriteRepository.destroy(favourite, account: account, status: status)
 
     favourite.status = status
     create_notification(favourite) if !status.account.local? && status.account.activitypub?

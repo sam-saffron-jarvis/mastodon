@@ -65,8 +65,8 @@ module NativeQuoteCreationReads
     return unless idle?(db.pg)
 
     [NativeStatusCreationQueries::ParentStatusStat.call(db, status_id:)]
-  rescue Qsql::SchemaMismatch, PG::Error, ActiveRecord::StatementInvalid => e
-    error = e.is_a?(ActiveRecord::StatementInvalid) ? e.cause : e
+  rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
+    error = e.is_a?(Mastodon::Persistence::StatementInvalid) ? e.cause : e
     raise unless error.is_a?(Qsql::SchemaMismatch) || error.is_a?(PG::InvalidSqlStatementName) || error.is_a?(PG::DuplicatePstatement)
     raise unless idle?(db.pg)
 

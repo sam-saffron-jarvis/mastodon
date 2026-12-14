@@ -10,7 +10,7 @@ class ActivityPub::ProcessFeaturedItemWorker
     collection = Collection.find(collection_id)
 
     ActivityPub::ProcessFeaturedItemService.new.call(collection, id_or_json, position:, request_id:)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

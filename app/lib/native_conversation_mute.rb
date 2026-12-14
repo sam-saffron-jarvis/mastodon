@@ -34,7 +34,7 @@ module NativeConversationMute
     # raised RecordNotSaved before SQL, and belongs_to autosave persisted an
     # unsaved conversation before the INSERT.
     def mute(account_id, conversation)
-      raise ActiveRecord::RecordNotSaved, 'You cannot call create unless the parent is saved' if account_id.nil?
+      raise Mastodon::Persistence::RecordNotSaved, 'You cannot call create unless the parent is saved' if account_id.nil?
 
       row = find_owned(account_id, id_for(conversation))
       return record(row) if row
@@ -42,19 +42,19 @@ module NativeConversationMute
       if conversation.nil?
         invalid = InvalidRecord.new
         invalid.errors.add(:conversation, :required)
-        raise ActiveRecord::RecordInvalid, invalid
+        raise Mastodon::Persistence::RecordInvalid, invalid
       end
       # The create branch requires the association object, even though the
       # initial stock find accepts a primary key. Keep an existing hit intact.
       unless conversation.is_a?(Conversation)
-        raise ActiveRecord::AssociationTypeMismatch, "Conversation expected, got #{conversation.class}"
+        raise Mastodon::Persistence::AssociationTypeMismatch, "Conversation expected, got #{conversation.class}"
       end
 
       record(insert(account_id, conversation))
     rescue PG::ForeignKeyViolation => e
-      raise ActiveRecord::InvalidForeignKey, "#{e.class}: #{e.message}"
+      raise Mastodon::Persistence::InvalidForeignKey, "#{e.class}: #{e.message}"
     rescue PG::NotNullViolation => e
-      raise ActiveRecord::NotNullViolation, "#{e.class}: #{e.message}"
+      raise Mastodon::Persistence::NotNullViolation, "#{e.class}: #{e.message}"
     end
 
     # Keep the lookup before the write, so an absent pair doesn't invalidate
@@ -140,7 +140,7 @@ module NativeConversationMute
           Queries::Insert.call(db, account_id:, conversation_id:)
         end
       end
-    rescue PG::UniqueViolation, ActiveRecord::RecordNotUnique
+    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
       # Check the same raw lookup key on retry, including an unsaved target's
       # original NULL key when the parent insert was rolled back.
       lookup_id = conversation.id if conversation.persisted?
@@ -157,7 +157,7 @@ module NativeConversationMute
           Queries::Owned.call(db, account_id:, conversation_id: lookup_id)
         end
       end
-      raise ActiveRecord::RecordNotFound.new("Couldn't find ConversationMute", 'ConversationMute') unless row
+      raise Mastodon::Persistence::RecordNotFound.new("Couldn't find ConversationMute", 'ConversationMute') unless row
 
       row
     end

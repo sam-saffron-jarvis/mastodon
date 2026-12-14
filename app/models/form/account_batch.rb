@@ -37,7 +37,7 @@ class Form::AccountBatch < Form::BaseBatch
 
     accounts.each do |target_account|
       FollowService.new.call(current_account, target_account)
-    rescue Mastodon::NotPermittedError, ActiveRecord::RecordNotFound => e
+    rescue Mastodon::NotPermittedError, Mastodon::Persistence::RecordNotFound => e
       error ||= e
     end
 

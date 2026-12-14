@@ -7,7 +7,7 @@ class LinkCrawlWorker
 
   def perform(status_id, url = nil)
     FetchLinkCardService.new.call(Status.find(status_id), url)
-  rescue ActiveRecord::RecordNotFound, ActiveRecord::RecordNotUnique
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::Persistence::RecordNotUnique
     true
   end
 end

@@ -110,7 +110,7 @@ class CollectionReport
 
     def find(id)
       row = read { |db| CollectionReportQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find CollectionReport with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionReport with 'id'=#{id.inspect}")
     end
 
     def find_by(attributes)
@@ -193,12 +193,12 @@ class CollectionReport
 
     save!
     true
-  rescue ActiveRecord::RecordInvalid
+  rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|
@@ -220,7 +220,7 @@ class CollectionReport
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'CollectionReport was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'CollectionReport was not destroyed')
   end
 
   def ==(other)

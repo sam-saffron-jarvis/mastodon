@@ -46,7 +46,7 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
     if native_account_statuses_fallback_reason(allow_replica: true).nil?
       page = NativeAccountStatuses.new(params[:account_id].to_i, current_account, limit: limit_param(DEFAULT_STATUSES_LIMIT), params: params)
       @status_page_rows = HomeTimelineDatabase.with { |db| page.select_rows(db) }
-      raise ActiveRecord::RecordNotFound unless @status_page_rows
+      raise Mastodon::Persistence::RecordNotFound unless @status_page_rows
 
       return
     end
@@ -71,7 +71,7 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
       when :missing
         event[:path] = :native
         event[:reason] = :missing_account
-        raise ActiveRecord::RecordNotFound
+        raise Mastodon::Persistence::RecordNotFound
       else
         event[:reason] = :unsupported_status_page
         false

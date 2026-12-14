@@ -82,7 +82,7 @@ class CanonicalEmailBlock
 
     def find(id)
       rows = CanonicalEmailBlock.read { |db| CanonicalEmailBlockQueries::Find.call(db, id:) }
-      raise ActiveRecord::RecordNotFound, "Couldn't find CanonicalEmailBlock with 'id'=#{id.inspect}" unless rows
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find CanonicalEmailBlock with 'id'=#{id.inspect}" unless rows
 
       record = CanonicalEmailBlock.from_row(rows)
       record
@@ -249,7 +249,7 @@ class CanonicalEmailBlock
 
     def find(id)
       row = read { |db| CanonicalEmailBlockQueries::Find.call(db, id: id) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find CanonicalEmailBlock with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CanonicalEmailBlock with 'id'=#{id.inspect}")
     end
 
     def find_by(conditions = {})
@@ -257,7 +257,7 @@ class CanonicalEmailBlock
     end
 
     def find_by!(conditions = {})
-      find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find CanonicalEmailBlock")
+      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CanonicalEmailBlock")
     end
 
     def count
@@ -329,7 +329,7 @@ class CanonicalEmailBlock
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|
@@ -374,7 +374,7 @@ class CanonicalEmailBlock
   end
 
   def destroy!
-    destroy || raise(ActiveRecord::RecordNotDestroyed, 'CanonicalEmailBlock was not destroyed')
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'CanonicalEmailBlock was not destroyed')
   end
 
   def to_log_human_identifier

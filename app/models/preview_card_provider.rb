@@ -55,7 +55,7 @@ class PreviewCardProvider
       row = (read { |db| StatusGraphQueries::FindPreviewCardProvider.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find PreviewCardProvider with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find PreviewCardProvider with 'id'=#{id.inspect}"
     end
 
     def matching_domain(domain)
@@ -112,7 +112,7 @@ class PreviewCardProvider
   end
 
   def save!(**)
-    raise ActiveRecord::RecordInvalid, self unless save(**)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
   end

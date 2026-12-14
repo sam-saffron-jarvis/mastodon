@@ -5,16 +5,16 @@ module AccountAliases
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
   PG_ERRORS = {
-    PG::UniqueViolation => ActiveRecord::RecordNotUnique,
-    PG::NotNullViolation => ActiveRecord::NotNullViolation,
-    PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
-    PG::CheckViolation => ActiveRecord::CheckViolation,
-    PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
-    PG::NumericValueOutOfRange => ActiveRecord::RangeError,
-    PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
-    PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
-    PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
-    PG::QueryCanceled => ActiveRecord::QueryCanceled,
+    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
+    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
+    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
+    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
+    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
+    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
+    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
+    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
+    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
+    PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
   }.freeze
 
   Entry = Data.define(:id, :acct) do
@@ -56,7 +56,7 @@ module AccountAliases
       AccountAliases.transaction do |db|
         # Match the Rails save transaction, including resolver work performed
         # during validation before the alias exists.
-        raise ActiveRecord::Rollback unless valid?
+        raise Mastodon::Persistence::Rollback unless valid?
 
         id = Queries::Insert.call(db, account_id: account.id, acct: acct, uri: uri, now: Time.current.floor(6))
         # Keep the stock non-bang Account update and its validation/callbacks.
@@ -68,7 +68,7 @@ module AccountAliases
     end
 
     def save!
-      raise ActiveRecord::RecordInvalid, self unless save
+      raise Mastodon::Persistence::RecordInvalid, self unless save
 
       true
     end
@@ -117,7 +117,7 @@ module AccountAliases
       row = with_db { |db| Queries::Find.call(db, account_id: account.id, id: alias_id) } if alias_id
       unless row
         message = "Couldn't find AccountAlias with 'id'=#{id.inspect} [WHERE \"account_aliases\".\"account_id\" = $1]"
-        raise ActiveRecord::RecordNotFound.new(message, 'AccountAlias', 'id', id)
+        raise Mastodon::Persistence::RecordNotFound.new(message, 'AccountAlias', 'id', id)
       end
 
       transaction { |db| destroy_row(db, account, row) }

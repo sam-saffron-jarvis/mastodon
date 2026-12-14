@@ -170,7 +170,7 @@ module Lists
     def save!
       account.save! if account&.new_record?
       self.account_id = account.id if account
-      raise ActiveRecord::RecordInvalid, self unless valid?
+      raise Mastodon::Persistence::RecordInvalid, self unless valid?
 
       inserted_id = ListQueries.db do |db|
         ListQueries::InsertMembership.call(

@@ -9,7 +9,7 @@ class RemoveFromPublicStatusesIndexWorker
     return if account.indexable?
 
     account.remove_from_public_statuses_index!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

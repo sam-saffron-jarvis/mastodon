@@ -37,7 +37,7 @@ class LocalNotificationWorker
     end
 
     NotifyService.new.call(receiver, type || activity_class_name.underscore, activity, **options.symbolize_keys)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

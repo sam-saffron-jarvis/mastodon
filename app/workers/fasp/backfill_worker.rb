@@ -11,7 +11,7 @@ class Fasp::BackfillWorker < Fasp::BaseWorker
 
       backfill_request.advance!
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # ignore missing backfill requests
   end
 

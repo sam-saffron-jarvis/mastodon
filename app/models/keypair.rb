@@ -134,9 +134,9 @@ class Keypair
       record = to_a.find { |r| r.id == cast }
       return record if record
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
     rescue ArgumentError, TypeError
-      raise ActiveRecord::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
     end
 
     def find_by(conditions)
@@ -144,7 +144,7 @@ class Keypair
     end
 
     def find_by!(conditions)
-      find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find Keypair")
+      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair")
     end
 
     def build(attributes = {})
@@ -365,12 +365,12 @@ class Keypair
 
     def find(id)
       cast = cast_id(id)
-      raise ActiveRecord::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}" unless cast
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}" unless cast
 
       row = read { |db| KeypairQueries::Find.call(db, id: cast) }
       return instantiate(row.attributes) if row
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
@@ -388,7 +388,7 @@ class Keypair
     end
 
     def find_by!(attributes)
-      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Keypair")
+      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair")
     end
 
     def where(conditions = nil)
@@ -641,7 +641,7 @@ class Keypair
   end
 
   def save!(**options)
-    raise ActiveRecord::RecordInvalid, self unless save(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -665,7 +665,7 @@ class Keypair
     return self if new_record?
 
     row = self.class.read { |db| KeypairQueries::Find.call(db, id: id) }
-    raise ActiveRecord::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}" unless row
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}" unless row
 
     init_from_row(row.attributes.to_h.transform_keys(&:to_s))
     self

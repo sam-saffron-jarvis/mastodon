@@ -34,11 +34,11 @@ module NativeAccountFeaturedTags
 
   def load(account_id)
     # Rails finds no row for an integer outside the primary key’s bigint range.
-    raise ActiveRecord::RecordNotFound if account_id > MAX_ACCOUNT_ID
+    raise Mastodon::Persistence::RecordNotFound if account_id > MAX_ACCOUNT_ID
 
     result = HomeTimelineDatabase.read_status_creation(Account) do |db|
       row = NativeFeaturedTagQueries::ApiAccount.call(db, account_id:)
-      raise ActiveRecord::RecordNotFound unless row
+      raise Mastodon::Persistence::RecordNotFound unless row
 
       owner = NativeTimeline::Accounts::Account.new(row)
       return [] if owner.unavailable?

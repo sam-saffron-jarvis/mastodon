@@ -4,7 +4,7 @@ class Api::V1::Instances::TermsOfServiceController < Api::V1::Instances::BaseCon
   before_action :cache_even_if_authenticated!
 
   def index
-    @terms_of_service = TermsOfService.current || raise(ActiveRecord::RecordNotFound)
+    @terms_of_service = TermsOfService.current || raise(Mastodon::Persistence::RecordNotFound)
     render json: @terms_of_service, serializer: REST::TermsOfServiceSerializer
   end
 

@@ -62,7 +62,7 @@ class Instance
       record = find_by(domain: domain)
       return record if record
 
-      raise ActiveRecord::RecordNotFound, "Couldn't find Instance with 'id'=#{id.inspect}"
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Instance with 'id'=#{id.inspect}"
     end
 
     def find_or_initialize_by(attributes = nil, **keywords)

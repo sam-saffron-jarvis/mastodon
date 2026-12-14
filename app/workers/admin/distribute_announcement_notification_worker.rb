@@ -8,7 +8,7 @@ class Admin::DistributeAnnouncementNotificationWorker
     @announcement = Announcement.find(announcement_id)
 
     active_record_batches_enumerator(@announcement.scope_for_notification, cursor:)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 

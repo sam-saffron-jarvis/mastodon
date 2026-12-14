@@ -297,7 +297,7 @@ class ActivityPub::TagManager
     else
       klass.find_by(uri: uri.split('#').first)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 

@@ -106,7 +106,7 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
       @status = Status.find(id)
       authorize @status, :show?
     end
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

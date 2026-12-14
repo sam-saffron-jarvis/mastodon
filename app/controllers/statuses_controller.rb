@@ -74,9 +74,9 @@ class StatusesController < ApplicationController
              end
     return not_found if loaded == :missing
 
-    @status = loaded || (Status.find_by(id: params[:id], account_id: @account.id) || raise(ActiveRecord::RecordNotFound))
+    @status = loaded || (Status.find_by(id: params[:id], account_id: @account.id) || raise(Mastodon::Persistence::RecordNotFound))
     authorize @status, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

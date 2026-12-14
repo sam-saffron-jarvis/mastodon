@@ -122,12 +122,12 @@ class GeneratedAnnualReport
     end
 
     def find_by!(**attributes)
-      find_by(**attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find GeneratedAnnualReport")
+      find_by(**attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport")
     end
 
     def find(id)
       row = read { |db| GeneratedAnnualReportQueries::FindById.call(db, id: id) }
-      row ? from_row(row) : raise(ActiveRecord::RecordNotFound, "Couldn't find GeneratedAnnualReport with 'id'=#{id.inspect}")
+      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport with 'id'=#{id.inspect}")
     end
 
     def create(account: nil, account_id: nil, year:, schema_version:, data:, share_key: nil, viewed_at: nil)
