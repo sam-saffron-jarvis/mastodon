@@ -30,7 +30,7 @@ module Account::Counters
     status_created_at = normalized_status_created_at(status_created_at)
     # Rails truncates timestamps to microseconds; PostgreSQL rounds text binds.
     status_created_at = status_created_at.getutc.floor(6)
-    Qsql.source.with(connection_owner: AccountStat) do |db|
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
       NativeStatusCreationQueries::IncrementAccountStatusCount.call(db, account_id: id, status_created_at:)
     end
     nil

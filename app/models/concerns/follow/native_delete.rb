@@ -40,7 +40,7 @@ module Follow::NativeDelete
     connection.mark_transaction_written
     pool.with_connection(prevent_permanent_checkout: true) do
       connection.send(:with_raw_connection, allow_retry: false) do
-        source.with(connection_owner: Follow) do |db|
+        source.with(connection_owner: ApplicationRecord) do |db|
           statement.call(db.unprepared, id: constraints.fetch('id')).tap { connection.send(:verified!) }
         end
       rescue ActiveRecord::ReadOnlyError => e

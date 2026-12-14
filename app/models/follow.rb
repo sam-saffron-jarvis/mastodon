@@ -291,15 +291,15 @@ class Follow
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: Follow, &block) }
+      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: Follow, &block) }
+      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def transaction(&block)
-      Qsql.source.transaction(connection_owner: Follow, &block)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
     end
 
     def with_connection(**)

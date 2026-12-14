@@ -67,11 +67,11 @@ class AccountRelationshipSeveranceEvent
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: AccountRelationshipSeveranceEvent, &block) }
+      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: AccountRelationshipSeveranceEvent, &block) }
+      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def find(id)

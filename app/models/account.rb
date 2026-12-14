@@ -918,11 +918,11 @@ class Account
     end
 
     def read(&block)
-      translate_errors { Qsql.source.with(connection_owner: Account, &block) }
+      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      translate_errors { Qsql.source.with(connection_owner: Account, &block) }
+      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def translate_errors
@@ -935,7 +935,7 @@ class Account
     end
 
     def transaction(&block)
-      Qsql.source.transaction(connection_owner: Account, &block)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
     end
 
     def count
@@ -1764,7 +1764,7 @@ class Account
     return increment_count!(:statuses_count, status_created_at:) if association(:account_stat).loaded? || AccountStat.current_scope
 
     status_created_at = normalized_status_created_at(status_created_at).getutc.floor(6)
-    Qsql.source.with(connection_owner: AccountStat) do |db|
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
       NativeStatusCreationQueries::IncrementAccountStatusCount.call(db, account_id: id, status_created_at:)
     end
     nil

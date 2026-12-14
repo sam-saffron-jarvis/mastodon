@@ -46,7 +46,7 @@ module Follow::NativeInsert
       statement = NativeGraphWriteQueries::InsertFollow.variant
       connection.mark_transaction_written
       connection_pool.with_connection(prevent_permanent_checkout: true) do
-        Qsql.source.with(connection_owner: self) { |db| statement.call(db, **binds) }
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| statement.call(db, **binds) }
       end
     rescue PG::Error, ActiveRecord::ReadOnlyError => e
       # Qsql wraps a server-side read-only error; map it as the stock INSERT

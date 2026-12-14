@@ -374,15 +374,15 @@ module Doorkeeper
       end
 
       def read(&block)
-        translate_errors { Qsql.source.with(connection_owner: self, &block) }
+        translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
       end
 
       def write(&block)
-        translate_errors { Qsql.source.with(connection_owner: self, &block) }
+        translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
       end
 
       def transaction(&block)
-        Qsql.source.transaction(connection_owner: self, &block)
+        Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
       end
 
       def with_primary_role
