@@ -995,7 +995,12 @@ class Notification
 
     case activity_type
     when 'Status'
-      self.from_account_id = type == :quoted_update ? activity&.quote&.quoted_account_id : activity&.account_id
+      if type == :quoted_update
+        quote = activity.is_a?(Status) && activity.id ? Quote.find_by(status_id: activity.id) : nil
+        self.from_account_id = quote&.quoted_account_id
+      else
+        self.from_account_id = activity&.account_id
+      end
     when FollowRequests::ACTIVITY_TYPE
       self.from_account_id ||= activity&.account_id
     when 'Follow', 'Favourite', 'Poll', 'Report', 'Quote', 'Collection'
