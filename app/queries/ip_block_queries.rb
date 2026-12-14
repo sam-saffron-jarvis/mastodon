@@ -22,10 +22,10 @@ module IpBlockQueries
     .optional(:contained_by, 'AND ip <<= :network::inet')
     .optional(:overlapping, 'AND (ip <<= :network::inet OR ip >>= :network::inet)')
     .optional(:expired, 'AND expires_at IS NOT NULL AND expires_at < :now')
-    .optional(:order_ip_asc, order: 'ORDER BY ip ASC')
-    .optional(:order_ip_desc, order: 'ORDER BY ip DESC')
-    .optional(:order_id_asc, order: 'ORDER BY id ASC')
-    .optional(:order_id_desc, order: 'ORDER BY id DESC')
+    .optional(:order_ip_asc, 'ORDER BY ip ASC')
+    .optional(:order_ip_desc, 'ORDER BY ip DESC')
+    .optional(:order_id_asc, 'ORDER BY id ASC')
+    .optional(:order_id_desc, 'ORDER BY id DESC')
 
   ExistsByIp = value 'SELECT 1 AS one FROM ip_blocks WHERE ip = :ip::inet LIMIT 1'
   ExistsByIpExcept = value 'SELECT 1 AS one FROM ip_blocks WHERE ip = :ip::inet AND id <> :except_id LIMIT 1'

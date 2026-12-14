@@ -120,8 +120,8 @@ class Admin::ActionLogFilter
     when 'account_id'
       latest_action_logs.where(account_id: value)
     when 'target_account_id'
-      account = Account.find_or_initialize_by(id: value)
-      latest_action_logs.where(target: [account, account.user].compact)
+      account = Account.find_by(id: value.to_i) || Account.new(id: value.to_i)
+      latest_action_logs.where(target_records: [account, account.user].compact)
     when 'target_domain'
       normalized_domain = TagManager.instance.normalize_domain(value)
       latest_action_logs.where(human_identifier: normalized_domain, target_type: INSTANCE_TARGET_TYPES)

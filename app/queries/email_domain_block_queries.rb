@@ -28,9 +28,9 @@ module EmailDomainBlockQueries
     .optional(:parent_id, 'AND parent_id = :parent_id')
     .optional(:allow_with_approval, 'AND allow_with_approval = :allow_with_approval')
     .optional(:match, "AND domain ILIKE '%' || :match || '%'")
-    .optional(:order_id_desc, order: 'ORDER BY id DESC')
-    .optional(:order_id_asc, order: 'ORDER BY id ASC')
-    .optional(:order_length_desc, order: 'ORDER BY CHAR_LENGTH(domain) DESC, id ASC')
+    .optional(:order_id_desc, 'ORDER BY id DESC')
+    .optional(:order_id_asc, 'ORDER BY id ASC')
+    .optional(:order_length_desc, 'ORDER BY CHAR_LENGTH(domain) DESC, id ASC')
 
   ExistsByDomain = value 'SELECT 1 AS one FROM email_domain_blocks WHERE domain = :domain LIMIT 1'
   ExistsByDomainExcept = value 'SELECT 1 AS one FROM email_domain_blocks WHERE domain = :domain AND id <> :except_id LIMIT 1'
