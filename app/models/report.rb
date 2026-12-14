@@ -519,14 +519,22 @@ class Report
     def apply_time_condition(key, value)
       case value
       when Range
-        @conditions[key] = value
+        @conditions[key] = Range.new(cast_time_bound(value.begin), cast_time_bound(value.end), value.exclude_end?)
       when Time, Date, ActiveSupport::TimeWithZone
-        @conditions[key] = (value..value)
+        bound = cast_time_bound(value)
+        @conditions[key] = (bound..bound)
       when nil
         @conditions[:unresolved] = true if key == :action_taken_at_range
       else
         raise ArgumentError, "unsupported Report time condition #{value.inspect}"
       end
+    end
+
+    def cast_time_bound(value)
+      return nil if value.nil?
+      return Time.utc(value.year, value.month, value.day) if value.is_a?(Date) && !value.is_a?(DateTime)
+
+      value
     end
 
     def normalize_category(value)

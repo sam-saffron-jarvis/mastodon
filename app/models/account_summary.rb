@@ -157,6 +157,8 @@ class AccountSummary
       @merge_ids
     end
 
+    attr_reader :conditions
+
     def set_limit(value)
       @limit_value = value
     end
