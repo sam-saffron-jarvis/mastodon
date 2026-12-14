@@ -37,13 +37,13 @@ class Collection
   attribute :id, I
   attribute :description, ActiveModel::Type::String.new
   attribute :description_html, ActiveModel::Type::String.new
-  attribute :discoverable, B, default: false
+  attribute :discoverable, B
   attribute :item_count, ActiveModel::Type::Integer.new, default: 0
   attribute :language, ActiveModel::Type::String.new
-  attribute :local, B, default: true
+  attribute :local, B
   attribute :name, ActiveModel::Type::String.new
   attribute :original_number_of_items, ActiveModel::Type::Integer.new
-  attribute :sensitive, B, default: false
+  attribute :sensitive, B
   attribute :uri, ActiveModel::Type::String.new
   attribute :url, ActiveModel::Type::String.new
   attribute :account_id, I
@@ -137,7 +137,7 @@ class Collection
       items = items.select { |i| i.accepted? || i.pending? } if account == self.account
       items = items.select(&:accepted?) unless account == self.account
       if account
-        blocked_ids = account.respond_to?(:blocking) ? account.blocking.map(&:id) : []
+        blocked_ids = Block.where(account_id: account.id).to_a.map(&:target_account_id)
         items = items.reject { |i| blocked_ids.include?(i.account_id) } if blocked_ids.any?
       end
       if include_accounts
