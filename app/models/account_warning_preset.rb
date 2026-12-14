@@ -58,7 +58,7 @@ class AccountWarningPreset
   # the same shape for form and presenter callers.
   attribute :id, :integer, limit: 8
   attribute :created_at, :datetime
-  attribute :text, ActiveRecord::Type::Text.new, default: ''
+  attribute :text, ActiveModel::Type::String.new, default: ''
   attribute :title, :string, default: ''
   attribute :updated_at, :datetime
   attribute :action_category, :string, default: 'all_actions'

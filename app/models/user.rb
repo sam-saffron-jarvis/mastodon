@@ -1230,6 +1230,7 @@ class User
   validates :confirm_password, absence: true, on: :create
   validates :date_of_birth, presence: true, date_of_birth: true, on: :create, if: -> { Setting.min_age.present? && !bypass_registration_checks? }
   validate :validate_role_elevation
+  validate :validate_account_presence
   validate :validate_invite_request_presence
   validate :validate_password_confirmation
 
@@ -1273,6 +1274,10 @@ class User
 
   def validate_role_elevation
     errors.add(:role_id, :elevated) if defined?(@current_account) && role&.overrides?(@current_account&.user_role)
+  end
+
+  def validate_account_presence
+    errors.add(:account, :blank) if account.nil?
   end
 
   def validate_email_dns?
@@ -1392,7 +1397,24 @@ class User
     set_approved
     set_age_verified_at
     materialize_nested_attributes
+    persist_account_association
     generate_confirmation_token if !confirmed? && !@skip_confirmation_notification
+  end
+
+  def persist_account_association
+    loaded, record = preloaded_value(:account)
+    return unless loaded && record
+
+    unless record.persisted?
+      unless record.save
+        record.errors.each do |err|
+          errors.add(:"account.#{err.attribute}", err.type, **err.options)
+        end
+        raise Mastodon::Persistence::RecordInvalid, record
+      end
+    end
+
+    self.account_id = record.id
   end
 
   def materialize_nested_attributes
