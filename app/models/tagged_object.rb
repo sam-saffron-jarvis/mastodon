@@ -52,6 +52,14 @@ class TaggedObject
     end
   end
 
+  class << self
+    def instantiate(attributes = {})
+      attrs = attributes.to_h.transform_keys(&:to_s)
+      attrs['object_id'] = attrs.delete('tagged_object_id') if attrs.key?('tagged_object_id')
+      super(attrs)
+    end
+  end
+
   def status
     return @status if defined?(@status)
 

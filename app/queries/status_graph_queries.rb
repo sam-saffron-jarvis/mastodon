@@ -200,7 +200,9 @@ module StatusGraphQueries
   SQL
 
   TaggedObjectsForStatus = many <<~SQL
-    SELECT t.* FROM tagged_objects t WHERE t.status_id = :status_id
+    SELECT t.id, t.ap_type, t.object_type, t.uri, t.status_id, t.created_at, t.updated_at,
+           t.object_id AS tagged_object_id
+    FROM tagged_objects t WHERE t.status_id = :status_id
   SQL
 
   StatusStatForStatus = one 'SELECT * FROM status_stats WHERE status_id = :status_id LIMIT 1'
@@ -354,7 +356,11 @@ module StatusGraphQueries
   TagNamesForStatus = many 'SELECT t.name FROM tags t JOIN statuses_tags st ON st.tag_id = t.id WHERE st.status_id = :status_id'
   StatusIdsForTag = column 'SELECT status_id FROM statuses_tags WHERE tag_id = :tag_id ORDER BY status_id DESC LIMIT :limit'
 
-  FindTaggedObject = one 'SELECT * FROM tagged_objects WHERE id = :id'
+  FindTaggedObject = one <<~SQL
+    SELECT id, ap_type, object_type, uri, status_id, created_at, updated_at,
+           object_id AS tagged_object_id
+    FROM tagged_objects WHERE id = :id
+  SQL
   InsertTaggedObject = one <<~SQL
     INSERT INTO tagged_objects (ap_type, object_type, uri, object_id, status_id, created_at, updated_at)
     VALUES (:ap_type, :object_type, :uri, :object_id, :status_id, :created_at, :updated_at)
