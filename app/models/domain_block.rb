@@ -118,6 +118,10 @@ class DomainBlock
       Array.new(segments.size) { |i| segments[i..].join('.') }
     end
 
+    def severities
+      SEVERITIES
+    end
+
     def severity_value(value)
       return value if value.is_a?(Integer)
 
