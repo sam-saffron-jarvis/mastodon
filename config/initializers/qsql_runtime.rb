@@ -5,6 +5,9 @@
 # already built the configured placeholder source; replace it before
 # after_initialize boots queries and validates writes.
 if Mastodon::QsqlRuntime.ar_free?
+  require_relative '../../lib/mastodon/qsql_plain_rails'
+  Mastodon::QsqlPlainRails.install!
+
   settings = Rails.application.config.qsql
   pool_size = Rails.application.config.x.qsql_ar_free_pool_size
   Qsql.source = Mastodon::QsqlRuntime::StandaloneSource.new(
