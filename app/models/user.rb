@@ -903,10 +903,10 @@ class User
   end
 
   def init_from_row(attributes)
+    initialize
     @new_record = false
     @destroyed = false
     @preloaded = {}
-    super()
     attributes.each do |key, value|
       next unless COLUMN_NAMES.include?(key)
 

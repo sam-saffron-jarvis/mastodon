@@ -190,9 +190,9 @@ class SessionActivation
   end
 
   def init_from_row(attributes)
+    initialize
     @new_record = false
     @destroyed = false
-    super()
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
     @original_attributes = current_attributes
     self

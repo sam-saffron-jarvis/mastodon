@@ -510,11 +510,11 @@ module Doorkeeper
     end
 
     def init_from_row(attributes)
+      initialize
       @new_record = false
       @destroyed = false
       @preloaded = {}
       @saved_changes = {}
-      super()
       attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
       @original_attributes = current_attributes
       self
