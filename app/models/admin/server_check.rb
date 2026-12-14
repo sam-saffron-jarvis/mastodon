@@ -174,6 +174,14 @@ class Admin::ServerCheck
   def persisted? = !new_record?
   def destroyed? = @destroyed == true
 
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    _write_attribute(attribute.to_s, value)
+  end
+
   def status
     STATUS_NAMES[self[:status].to_i]
   end
