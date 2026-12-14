@@ -461,6 +461,28 @@ class User
     end
   end
 
+  AssociationReflection = Struct.new(:name, :macro, :options, keyword_init: true) do
+    def class_name = options[:class_name] || name.to_s.classify
+    def klass = class_name.constantize
+    def collection? = macro == :has_many
+    def belongs_to? = macro == :belongs_to
+    def has_one? = macro == :has_one
+    def polymorphic? = !!options[:polymorphic]
+    def through_reflection = nil
+    def active_record? = true
+    def active_record = options[:active_record] || User
+    def foreign_key
+      options[:foreign_key] || (macro == :belongs_to ? "#{name}_id" : "#{active_record.name.underscore}_id")
+    end
+    def primary_key_name = foreign_key
+    def association_primary_key(_klass = nil) = options[:primary_key] || 'id'
+    def active_record_primary_key = options[:primary_key] || 'id'
+    def inverse_of = options[:inverse_of]
+    def validate? = options.fetch(:validate, true)
+    def autosave? = options[:autosave]
+    def through_reflection? = false
+  end
+
   class << self
     def i18n_scope = :activerecord
     def table_name = 'users'
@@ -782,27 +804,6 @@ class User
       @nested_attributes_options ||= { invite_request: { allow_destroy: false, update_only: false, reject_if: :all_blank } }
     end
 
-    AssociationReflection = Struct.new(:name, :macro, :options, keyword_init: true) do
-      def class_name = options[:class_name] || name.to_s.classify
-      def klass = class_name.constantize
-      def collection? = macro == :has_many
-      def belongs_to? = macro == :belongs_to
-      def has_one? = macro == :has_one
-      def polymorphic? = !!options[:polymorphic]
-      def through_reflection = nil
-      def active_record? = true
-      def active_record = options[:active_record] || User
-      def foreign_key
-        options[:foreign_key] || (macro == :belongs_to ? "#{name}_id" : "#{active_record.name.underscore}_id")
-      end
-      def primary_key_name = foreign_key
-      def association_primary_key(_klass = nil) = options[:primary_key] || 'id'
-      def active_record_primary_key = options[:primary_key] || 'id'
-      def inverse_of = options[:inverse_of]
-      def validate? = options.fetch(:validate, true)
-      def autosave? = options[:autosave]
-      def through_reflection? = false
-    end
 
     def reflect_on_association(name)
       @associations ||= {
@@ -1378,7 +1379,7 @@ class User
   end
 
   def validate_account_presence
-    errors.add(:account, :blank) if account.nil?
+    errors.add(:account, :blank, message: :required) if account.nil?
   end
 
   def validate_email_dns?
