@@ -24,7 +24,8 @@ class BackupService < BaseService
   private
 
   def build_outbox_json!(file)
-    skeleton = serialize(collection_presenter(STREAM_OUTBOX, size: account.statuses.count), ActivityPub::CollectionSerializer)
+    size = Status.read { |db| BackupExportQueries::CountStatusesByAccount.call(db, account_id: account.id) }.to_i
+    skeleton = serialize(collection_presenter(STREAM_OUTBOX, size: size), ActivityPub::CollectionSerializer)
     skeleton[:@context] = full_context
     skeleton[:orderedItems] = [PLACEHOLDER]
     skeleton = skeleton.to_json
@@ -32,7 +33,7 @@ class BackupService < BaseService
 
     file.write(prepend)
 
-    account.statuses.with_includes.reorder(nil).find_in_batches.with_index do |statuses, batch|
+    each_status_batch(BackupExportQueries::StatusesByAccount).with_index do |statuses, batch|
       file.write(',') unless batch.zero?
 
       file.write(statuses.map do |status|
@@ -135,7 +136,7 @@ class BackupService < BaseService
     zipfile.get_output_stream(STREAM_LIKES) do |io|
       io.write(prepend)
 
-      favourite_statuses.find_in_batches.with_index do |statuses, batch|
+      each_status_batch(BackupExportQueries::FavouriteStatusesByAccount).with_index do |statuses, batch|
         io.write(',') unless batch.zero?
 
         io.write(statuses.map do |status|
@@ -149,10 +150,6 @@ class BackupService < BaseService
     end
   end
 
-  def favourite_statuses
-    Status.reorder(nil).joins('INNER JOIN favourites ON favourites.status_id = statuses.id')
-      .where(FavouriteRepository::TABLE[:account_id].eq(account.id)).includes(:account)
-  end
 
   def dump_bookmarks!(zipfile)
     skeleton = serialize(collection_presenter(STREAM_BOOKMARKS), ActivityPub::CollectionSerializer)
@@ -164,7 +161,7 @@ class BackupService < BaseService
     zipfile.get_output_stream(STREAM_BOOKMARKS) do |io|
       io.write(prepend)
 
-      bookmark_statuses.find_in_batches.with_index do |statuses, batch|
+      each_status_batch(BackupExportQueries::BookmarkedStatusesByAccount).with_index do |statuses, batch|
         io.write(',') unless batch.zero?
 
         io.write(statuses.map do |status|
@@ -178,9 +175,23 @@ class BackupService < BaseService
     end
   end
 
-  def bookmark_statuses
-    Status.reorder(nil).joins('INNER JOIN bookmarks ON bookmarks.status_id = statuses.id')
-      .where(BookmarkRepository::TABLE[:account_id].eq(account.id)).includes(:account)
+
+  def each_status_batch(query, batch_size: 1000)
+    return enum_for(:each_status_batch, query, batch_size: batch_size) unless block_given?
+
+    after_id = 0
+    loop do
+      rows = Status.read do |db|
+        query.call(db, account_id: account.id, after_id: after_id, limit: batch_size)
+      end
+      break if rows.empty?
+
+      statuses = rows.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+      yield statuses
+      break if statuses.size < batch_size
+
+      after_id = statuses.last.id
+    end
   end
 
   def collection_presenter(id, size: 0)
