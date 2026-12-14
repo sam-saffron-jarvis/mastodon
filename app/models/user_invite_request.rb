@@ -355,3 +355,16 @@ class UserInviteRequest
     true
   end
 end
+
+
+class UserInviteRequest
+  def self.reflect_on_association(name)
+    return nil unless name.to_sym == :user
+
+    User::AssociationReflection.new(
+      name: :user,
+      macro: :belongs_to,
+      options: { class_name: 'User', inverse_of: :invite_request, active_record: self }
+    )
+  end
+end

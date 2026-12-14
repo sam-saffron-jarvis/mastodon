@@ -791,7 +791,17 @@ class User
       def polymorphic? = !!options[:polymorphic]
       def through_reflection = nil
       def active_record? = true
-      def active_record = User
+      def active_record = options[:active_record] || User
+      def foreign_key
+        options[:foreign_key] || (macro == :belongs_to ? "#{name}_id" : "#{active_record.name.underscore}_id")
+      end
+      def primary_key_name = foreign_key
+      def association_primary_key(_klass = nil) = options[:primary_key] || 'id'
+      def active_record_primary_key = options[:primary_key] || 'id'
+      def inverse_of = options[:inverse_of]
+      def validate? = options.fetch(:validate, true)
+      def autosave? = options[:autosave]
+      def through_reflection? = false
     end
 
     def reflect_on_association(name)
