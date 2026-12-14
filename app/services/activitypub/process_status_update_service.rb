@@ -25,6 +25,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @quote                     = nil
     @next_media_attachments    = []
     @next_links                = []
+    @media_download_flags      = {}
 
     return @status if !expected_type? || already_updated_more_recently?
 
@@ -72,6 +73,9 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
   end
 
   def handle_implicit_update!
+    quote = @status.quote
+    previous_quote_state = quote&.state
+
     with_redis_lock("create:#{@uri}") do
       update_interaction_policies!
       update_poll!(allow_significant_changes: false)
@@ -80,7 +84,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       update_counts!
     end
 
-    broadcast_updates! if @status.quote&.state_previously_changed?
+    broadcast_updates! if quote.present? && @status.quote&.state != previous_quote_state
   end
 
   def update_interaction_policies!
@@ -103,7 +107,10 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       next if media_attachment_parser.remote_url.blank? || @next_media_attachments.size >= Status::MEDIA_ATTACHMENTS_LIMIT
 
       begin
-        media_attachment   = previous_media_attachments.find { |previous_media_attachment| previous_media_attachment.remote_url == media_attachment_parser.remote_url }
+        media_attachment = previous_media_attachments.find { |previous_media_attachment| previous_media_attachment.remote_url == media_attachment_parser.remote_url }
+        was_persisted = media_attachment&.persisted? || false
+        previous_remote_url = media_attachment.remote_url if was_persisted
+        previous_thumbnail_remote_url = media_attachment.thumbnail_remote_url if was_persisted
         media_attachment ||= MediaAttachment.new(account: @account, remote_url: media_attachment_parser.remote_url)
 
         # If a previously existing media attachment was significantly updated, mark
@@ -117,6 +124,10 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
         media_attachment.status_id            = @status.id
         media_attachment.skip_download        = unsupported_media_type?(media_attachment_parser.file_content_type) || skip_download?
         media_attachment.save!
+        @media_download_flags[media_attachment.__id__] = {
+          remote_url: !was_persisted || previous_remote_url != media_attachment.remote_url,
+          thumbnail_remote_url: !was_persisted ? media_attachment.thumbnail_remote_url.present? : previous_thumbnail_remote_url != media_attachment.thumbnail_remote_url,
+        }
 
         @next_media_attachments << media_attachment
       rescue Addressable::URI::InvalidURIError => e
@@ -128,15 +139,16 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
     @media_attachments_changed = true if @status.ordered_media_attachment_ids != previous_media_attachments_ids
 
-    @status.media_attachments.reload if @media_attachments_changed
+    @status.reset_media_attachments if @media_attachments_changed
   end
 
   def download_media_files!
     @next_media_attachments.each do |media_attachment|
       next if media_attachment.skip_download
 
-      media_attachment.download_file! if media_attachment.remote_url_previously_changed?
-      media_attachment.download_thumbnail! if media_attachment.thumbnail_remote_url_previously_changed?
+      download_flags = @media_download_flags[media_attachment.__id__] || {}
+      media_attachment.download_file! if download_flags[:remote_url]
+      media_attachment.download_thumbnail! if download_flags[:thumbnail_remote_url]
       media_attachment.save
     rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
       RedownloadMediaWorker.perform_in(rand(PROCESSING_DELAY), media_attachment.id)
@@ -144,7 +156,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       Rails.logger.warn "Error storing media attachment: #{e}"
     end
 
-    @status.media_attachments.reload
+    @status.reset_media_attachments
   end
 
   def update_poll!(allow_significant_changes: true)
@@ -153,7 +165,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     poll_parser          = ActivityPub::Parser::PollParser.new(@json)
 
     if poll_parser.valid?
-      poll = previous_poll || @account.polls.new(status: @status)
+      poll = previous_poll || Poll.new(account: @account, status: @status)
 
       # If for some reasons the options were changed, it invalidates all previous
       # votes, so we need to remove them
@@ -170,22 +182,27 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       poll.save!
 
       @status.poll_id = poll.id
+      @status.preload_poll(poll)
     elsif previous_poll.present?
       return unless allow_significant_changes
 
-      previous_poll.destroy!
+      previous_poll.destroy
       @poll_changed = true
       @status.poll_id = nil
+      @status.preload_poll(nil)
     end
   end
 
   def update_immediate_attributes!
+    previous_text         = @status.text
+    previous_spoiler_text = @status.spoiler_text
+
     @status.text         = @status_parser.processed_text
     @status.spoiler_text = @status_parser.processed_spoiler_text
     @status.sensitive    = @account.sensitized? || @status_parser.sensitive || false
     @status.language     = @status_parser.language
 
-    @significant_changes = text_significantly_changed? || @status.spoiler_text_changed? || @media_attachments_changed || @poll_changed || @quote_changed
+    @significant_changes = text_significantly_changed?(previous_text, @status.text) || spoiler_text_changed?(previous_spoiler_text, @status.spoiler_text) || @media_attachments_changed || @poll_changed || @quote_changed
 
     @status.edited_at = @status_parser.edited_at if significant_changes?
 
@@ -260,13 +277,35 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     end
 
     # Any previously-unresolved URI would be resolved here
-    @status.tagged_objects.upsert_all(
-      current_tagged_objects.uniq.map { |object| { object_type: object.class.name, object_id: object.id, uri: ActivityPub::TagManager.instance.uri_for(object), ap_type: 'FeaturedCollection' } },
-      unique_by: %w(status_id uri)
-    )
+    existing_tagged_objects = @status.tagged_objects
+    existing_by_uri = existing_tagged_objects.index_by(&:uri)
+    kept_tagged_objects = []
+    seen_uris = {}
+
+    current_tagged_objects.uniq.each do |object|
+      uri = ActivityPub::TagManager.instance.uri_for(object)
+      next if seen_uris[uri]
+
+      seen_uris[uri] = true
+      attrs = { object_type: object.class.name, object_id: object.id, uri: uri, ap_type: 'FeaturedCollection' }
+
+      if (tagged_object = existing_by_uri[uri])
+        tagged_object.assign_attributes(attrs)
+        tagged_object.save!
+        kept_tagged_objects << tagged_object
+      else
+        tagged_object = TaggedObject.new(status_id: @status.id, **attrs)
+        tagged_object.save!
+        kept_tagged_objects << tagged_object
+      end
+    end
 
     # Remove unused links
-    @status.tagged_objects.where.not(uri: current_tagged_objects.map { |object| ActivityPub::TagManager.instance.uri_for(object) }).delete_all
+    existing_tagged_objects.each do |tagged_object|
+      tagged_object.destroy unless seen_uris[tagged_object.uri]
+    end
+
+    @status.preload_tagged_objects(kept_tagged_objects)
 
     # Queue unresolved collections for later
     unresolved_tagged_objects.uniq.each do |uri|
@@ -293,12 +332,36 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       nil
     end
 
-    @status.mentions.upsert_all(currently_mentioned_account_ids.uniq.map { |id| { account_id: id, silent: false } }, unique_by: %w(status_id account_id))
+    current_account_ids = currently_mentioned_account_ids.compact.uniq
+    existing_mentions = @status.mentions
+    mentions_by_account_id = existing_mentions.index_by(&:account_id)
+    updated_mentions = existing_mentions.dup
+
+    current_account_ids.each do |account_id|
+      if (mention = mentions_by_account_id[account_id])
+        next unless mention.silent?
+
+        mention.silent = false
+        mention.save!
+      else
+        mention = Mention.new(status_id: @status.id, account_id: account_id, silent: false)
+        mention.save!
+        updated_mentions << mention
+      end
+    end
 
     # If previous mentions are no longer contained in the text, convert them
     # to silent mentions, since withdrawing access from someone who already
     # received a notification might be more confusing
-    @status.mentions.where.not(account_id: currently_mentioned_account_ids).update_all(silent: true)
+    existing_mentions.each do |mention|
+      next if current_account_ids.include?(mention.account_id) || mention.silent?
+
+      mention.silent = true
+      mention.save!
+    end
+
+    @status.preload_mentions(updated_mentions)
+    @status.preload_active_mentions(updated_mentions.reject(&:silent?))
 
     # Queue unresolved mentions for later
     unresolved_mentions.uniq.each do |uri|
@@ -358,6 +421,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
           # Revoke the quote while we get a chance… maybe this should be a `before_destroy` hook?
           RevokeQuoteService.new.call(@status.quote) if @status.quote.quoted_account&.local? && @status.quote.accepted?
           @status.quote.destroy
+          @status.preload_quote(nil)
           quote = Quote.create(status: @status, approval_uri: nil, legacy: @status_parser.legacy_quote?, state: @status_parser.deleted_quote? ? :deleted : :pending)
           @quote_changed = true
         else
@@ -369,13 +433,15 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
         @quote_changed = true
       end
 
+      @status.preload_quote(quote)
       @quote = quote
       @quote_approval_uri = approval_uri
 
       quote.save
     elsif @status.quote.present?
       @quote = nil
-      @status.quote.destroy!
+      @status.quote.destroy
+      @status.preload_quote(nil)
       @quote_changed = true
     end
   end
@@ -393,12 +459,11 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
     return if likes.nil? && shares.nil?
 
-    @status.status_stat.tap do |status_stat|
-      status_stat.untrusted_reblogs_count = shares unless shares.nil?
-      status_stat.untrusted_favourites_count = likes unless likes.nil?
-
-      status_stat.save if status_stat.changed?
-    end
+    status_stat = @status.status_stat || StatusStat.new(status_id: @status.id)
+    status_stat.untrusted_reblogs_count = shares unless shares.nil?
+    status_stat.untrusted_favourites_count = likes unless likes.nil?
+    status_stat.save!
+    @status.preload_status_stat(status_stat)
   end
 
   def expected_type?
@@ -430,11 +495,14 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @significant_changes
   end
 
-  def text_significantly_changed?
-    return false unless @status.text_changed?
+  def text_significantly_changed?(previous_text, current_text)
+    return false if previous_text == current_text
 
-    old, new = @status.text_change
-    HtmlAwareFormatter.new(old, false).to_s != HtmlAwareFormatter.new(new, false).to_s
+    HtmlAwareFormatter.new(previous_text.to_s, false).to_s != HtmlAwareFormatter.new(current_text.to_s, false).to_s
+  end
+
+  def spoiler_text_changed?(previous_spoiler_text, current_spoiler_text)
+    previous_spoiler_text.to_s != current_spoiler_text.to_s
   end
 
   def already_updated_more_recently?

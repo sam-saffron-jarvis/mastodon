@@ -68,7 +68,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     process_audience
 
     ApplicationRecord.transaction do
-      @status = Status.create!(@params.merge(quote: @quote))
+      @status = Status.create!(@params.merge(quote: @quote), media_attachments: @attachments)
+      attach_quote(@status)
       attach_tags(@status)
       attach_tagged_objects(@status)
       attach_mentions(@status)
@@ -99,7 +100,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   end
 
   def process_status_params
-    attachment_ids = process_attachments.take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:id)
+    @attachments = process_attachments.take(Status::MEDIA_ATTACHMENTS_LIMIT)
+    attachment_ids = @attachments.map(&:id)
 
     @params = {
       uri: @status_parser.uri,
@@ -156,9 +158,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   end
 
   def postprocess_audience_and_deliver
-    return if @status.mentions.find_by(account_id: @options[:delivered_to_account_id])
+    return if @status.mentions.any? { |mention| mention.account_id == @options[:delivered_to_account_id] }
 
-    @status.mentions.create(account: delivered_to_account, silent: true)
+    @status.build_mention(account: delivered_to_account, silent: true).save!
     @status.update(visibility: :limited) if @status.direct_visibility?
 
     return unless delivered_to_account.following?(@account)
@@ -187,17 +189,27 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     FeaturedTags.increment_for(@account, @tags.pluck(:id), status.created_at)
   end
 
+  def attach_quote(status)
+    return if @quote.nil?
+
+    @quote.status_id = status.id
+    @quote.preload_status(status)
+    @quote.account_id ||= status.account_id
+    @quote.save!
+    status.preload_quote(@quote)
+  end
+
   def attach_tagged_objects(status)
     @tagged_objects.each do |tagged_object|
       tagged_object.status = status
-      tagged_object.save
+      tagged_object.save!
     end
   end
 
   def attach_mentions(status)
     @mentions.each do |mention|
       mention.status = status
-      mention.save
+      mention.save!
     end
   end
 
@@ -206,11 +218,11 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     shares = @status_parser.reblogs_count
     return if likes.nil? && shares.nil?
 
-    status.status_stat.tap do |status_stat|
-      status_stat.untrusted_reblogs_count = shares unless shares.nil?
-      status_stat.untrusted_favourites_count = likes unless likes.nil?
-      status_stat.save if status_stat.changed?
-    end
+    status_stat = StatusStat.find_by(status_id: status.id) || StatusStat.new(status_id: status.id)
+    status_stat.untrusted_reblogs_count = shares unless shares.nil?
+    status_stat.untrusted_favourites_count = likes unless likes.nil?
+    status_stat.save!
+    status.preload_status_stat(status_stat)
   end
 
   def process_tags
@@ -347,7 +359,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
     return unless poll_parser.valid?
 
-    @account.polls.new(
+    Poll.new(
+      account: @account,
       multiple: poll_parser.multiple,
       expires_at: poll_parser.expires_at,
       options: poll_parser.options,
