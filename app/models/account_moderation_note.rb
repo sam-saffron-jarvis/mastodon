@@ -79,7 +79,7 @@ class AccountModerationNote
 
     def find(id)
       row = read { |db| AccountModerationNoteQueries::Find.call(db, id: id.to_i) }
-      return instantiate(row.attributes) if row
+      return instantiate(row_attributes(row)) if row
 
       raise ActiveRecord::RecordNotFound, "Couldn't find AccountModerationNote with 'id'=#{id.inspect}"
     end
@@ -108,12 +108,12 @@ class AccountModerationNote
         end
       end
       rows = parts.empty? ? read { |db| AccountModerationNoteQueries::Collection.call(db) } : read { |db| AccountModerationNoteQueries::Collection.variant(*parts).call(db, **binds) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions)
+      Collection.new(rows.map { |row| instantiate(row_attributes(row)) }, conditions)
     end
 
     def chronological
       rows = read { |db| AccountModerationNoteQueries::Collection.variant(:chronological).call(db) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
+      Collection.new(rows.map { |row| instantiate(row_attributes(row)) })
     end
 
     def create(attributes = nil)
@@ -126,6 +126,13 @@ class AccountModerationNote
       record = new(attributes)
       record.save!
       record
+    end
+  end
+
+  class << self
+    def row_attributes(row)
+      h = row.to_h.transform_keys(&:to_s)
+      h['attributes'].is_a?(Hash) ? h['attributes'] : h
     end
   end
 
@@ -183,9 +190,10 @@ class AccountModerationNote
       row = self.class.write do |db|
         id.present? ? AccountModerationNoteQueries::InsertWithId.call(db, **binds) : AccountModerationNoteQueries::Insert.call(db, **binds.except(:id))
       end
-      self.id = row.id
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
+      attrs = row_attributes(row)
+      self.id = attrs['id'] || row.id
+      self.created_at = attrs['created_at'] || row.created_at
+      self.updated_at = attrs['updated_at'] || row.updated_at
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
