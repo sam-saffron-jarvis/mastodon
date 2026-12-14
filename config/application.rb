@@ -133,6 +133,12 @@ module Mastodon
         NativeStatusCreationQueries::UpdateQuoteTargetStat[updated_at]
       ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
+      settings_write: %w(
+        SettingQueries::Insert
+        SettingQueries::Update
+        SettingQueries::UpdateByVar
+        SettingQueries::DeleteByVar
+      ).freeze,
       bookmark_creation: %w(BookmarkQueries::Insert).freeze,
       unbookmark: %w(BookmarkQueries::Delete).freeze,
       favourite_creation: %w(FavouriteQueries::Insert FavouriteQueries::ChangeStat).freeze,
