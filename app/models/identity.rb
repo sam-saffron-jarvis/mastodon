@@ -146,6 +146,10 @@ class Identity
   def changed? = changes.any?
   def will_save_change_to_uid? = changes.key?('uid')
   def will_save_change_to_provider? = changes.key?('provider')
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed

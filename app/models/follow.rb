@@ -417,6 +417,10 @@ class Follow
     current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
   end
   def changed? = changes.any?
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed

@@ -335,6 +335,10 @@ class UserRole
   def permissions_changed? = changes.key?('permissions')
   def position_changed? = changes.key?('position')
   def require_2fa_changed? = changes.key?('require_2fa')
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed

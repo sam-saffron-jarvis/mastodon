@@ -193,6 +193,10 @@ class UserIp
   def current_attributes = COLUMN_NAMES.index_with { |name| self[name] }
   def attributes = current_attributes
   def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   def new_record? = false
   def persisted? = true
   def destroyed? = false

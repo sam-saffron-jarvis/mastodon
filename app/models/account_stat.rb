@@ -407,6 +407,10 @@ class AccountStat
   end
 
   def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
