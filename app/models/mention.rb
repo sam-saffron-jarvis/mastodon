@@ -27,6 +27,27 @@ class Mention
 
   validate :validate_uniqueness
 
+  def initialize(attributes = nil, account: nil, status: nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    attrs['account_id'] ||= attrs.delete('account')&.id if attrs.key?('account')
+    attrs['status_id'] ||= attrs.delete('status')&.id if attrs.key?('status')
+    @account = account if account
+    @status = status if status
+    super(attrs)
+  end
+
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
+  end
+
   class << self
     def find_one(id)
       cast = cast_id(id)

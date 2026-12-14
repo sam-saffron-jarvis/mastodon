@@ -15,21 +15,27 @@ class Api::V1::Statuses::RebloggedByAccountsController < Api::V1::Statuses::Base
   private
 
   def load_accounts
-    scope = default_accounts
-    scope = scope.not_excluded_by_account(current_account) unless current_account.nil?
-    scope.merge(paginated_statuses).to_a
-  end
-
-  def default_accounts
-    Account.without_suspended.includes(:statuses, :account_stat, :user).references(:statuses)
-  end
-
-  def paginated_statuses
-    Status.where(reblog_of_id: @status.id).distributable_visibility.paginate_by_max_id(
-      limit_param(DEFAULT_ACCOUNTS_LIMIT),
-      params[:max_id],
-      params[:since_id]
-    )
+    parts = []
+    binds = { status_id: @status.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT) }
+    if current_account
+      parts << :exclude_accounts
+      binds[:excluded_account_ids] = current_account.excluded_from_timeline_account_ids
+      parts << :exclude_domains
+      binds[:excluded_domains] = current_account.excluded_from_timeline_domains
+    end
+    if params[:max_id].present?
+      parts << :max_id
+      binds[:max_id] = params[:max_id].to_i
+    end
+    if params[:since_id].present?
+      parts << :since_id
+      binds[:since_id] = params[:since_id].to_i
+    end
+    query = parts.empty? ? StatusGraphQueries::RebloggedByAccounts : StatusGraphQueries::RebloggedByAccounts.variant(*parts)
+    rows = Status.read { |db| query.call(db, **binds) }
+    @pagination_max_id = rows.last&.reblog_cursor
+    @pagination_since_id = rows.first&.reblog_cursor
+    rows.map { |row| Account.instantiate(row.to_h.stringify_keys) }
   end
 
   def next_path
@@ -41,11 +47,11 @@ class Api::V1::Statuses::RebloggedByAccountsController < Api::V1::Statuses::Base
   end
 
   def pagination_max_id
-    @accounts.last.statuses.last.id
+    @pagination_max_id
   end
 
   def pagination_since_id
-    @accounts.first.statuses.first.id
+    @pagination_since_id
   end
 
   def records_continue?

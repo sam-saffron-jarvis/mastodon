@@ -82,12 +82,17 @@ class Collection
   def collection_items
     return @collection_items if defined?(@collection_items)
 
-    @collection_items = if id
-                          self.class.read { |db| StatusGraphQueries::CollectionItemsFor.call(db, collection_id: id) }
-                            .map { |row| CollectionItem.instantiate(row.to_h.stringify_keys.merge('collection' => self)) }
-                        else
-                          []
-                        end
+    rows = if id
+             self.class.read { |db| StatusGraphQueries::CollectionItemsFor.call(db, collection_id: id) }
+               .map { |row| CollectionItem.instantiate(row.to_h.stringify_keys.merge('collection' => self)) }
+           else
+             []
+           end
+    @collection_items = CollectionItem::Relation.new(rows, collection: self)
+  end
+
+  def accepted_collection_items
+    CollectionItem::Relation.new(collection_items.select(&:accepted?), collection: self)
   end
 
   def preload_collection_items(items)
@@ -134,6 +139,96 @@ class Collection
     ActivityPub::TagManager.instance.uri_for(self)
   end
 
+
+  class Relation
+    include Enumerable
+
+    def initialize(records)
+      @records = records
+    end
+
+    def to_a = @records
+    alias to_ary to_a
+    def each(&block)
+      return to_a.each unless block
+
+      to_a.each(&block)
+    end
+    def empty? = to_a.empty?
+    def any?(*a, &b) = to_a.any?(*a, &b)
+    def size = to_a.size
+    alias length size
+    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
+    def first(*) = to_a.first(*)
+    def last(*) = to_a.last(*)
+    def [](index) = to_a[index]
+    def find(*ids)
+      expects_array = ids.first.is_a?(Array)
+      ids = ids.first if expects_array
+      return [] if expects_array && ids.empty?
+
+      found = ids.map do |id|
+        cast = Collection.cast_id(id)
+        to_a.find { |record| record.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find Collection with 'id'=#{id.inspect}")
+      end
+      expects_array ? found : found.first
+    end
+    def find_by(attributes)
+      attrs = normalize(attributes)
+      to_a.find { |record| attrs.all? { |key, value| record.public_send(key) == value } }
+    end
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find Collection with #{attributes.inspect}")
+    end
+    def where(attributes = nil)
+      return self if attributes.nil?
+
+      attrs = normalize(attributes)
+      Relation.new(to_a.select { |record| attrs.all? { |key, value| value.is_a?(Array) ? value.include?(record.public_send(key)) : record.public_send(key) == value } })
+    end
+    def not(attributes = nil)
+      return self if attributes.nil?
+
+      attrs = normalize(attributes)
+      Relation.new(to_a.reject { |record| attrs.all? { |key, value| value.is_a?(Array) ? value.include?(record.public_send(key)) : record.public_send(key) == value } })
+    end
+    def with_tag = Relation.new(to_a.select { |record| record.tag_id.present? })
+    def discoverable = Relation.new(to_a.select(&:discoverable?))
+    def order(*args)
+      key = args.first.is_a?(Hash) ? args.first.keys.first : args.first
+      dir = args.first.is_a?(Hash) ? args.first.values.first : :asc
+      Relation.new(to_a.sort_by { |record| record.public_send(key).to_s }.then { |rows| dir.to_s == 'desc' ? rows.reverse : rows })
+    end
+    def offset(value) = Relation.new(to_a.drop(value.to_i))
+    def limit(value) = Relation.new(to_a.first(value.to_i))
+    def includes(*) = self
+    def preload(*) = self
+    def references(*) = self
+    def find_each(&block)
+      return enum_for(:find_each) unless block
+
+      to_a.each(&block)
+    end
+    def find_in_batches(batch_size: 1000)
+      to_a.each_slice(batch_size) { |batch| yield batch }
+    end
+    def pluck(*columns)
+      to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
+    end
+    def find_or_initialize_by(attributes)
+      find_by(attributes) || Collection.new(normalize(attributes))
+    end
+
+    private
+
+    def normalize(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
+      attrs[:id] ||= attrs.delete(:collection)&.id if attrs.key?(:collection)
+      attrs
+    end
+  end
+
   class << self
     def find_one(id)
       cast = cast_id(id)
@@ -143,11 +238,21 @@ class Collection
       raise ActiveRecord::RecordNotFound, "Couldn't find Collection with 'id'=#{id.inspect}"
     end
 
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:uri]
+        row = read { |db| StatusGraphQueries::CollectionByUri.call(db, uri: attrs[:uri]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:account_id]
-        return read { |db| StatusGraphQueries::CollectionsByAccount.call(db, account_id: attrs[:account_id]) }
+        rows = read { |db| StatusGraphQueries::CollectionsByAccount.call(db, account_id: attrs[:account_id]) }
           .map { |row| instantiate(row.to_h.stringify_keys) }
+        return Relation.new(rows)
       end
       if attrs.keys == [:discoverable]
         return read { |db| attrs[:discoverable] ? StatusGraphQueries::DiscoverableCollections.call(db) : StatusGraphQueries::NonDiscoverableCollections.call(db) }

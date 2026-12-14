@@ -112,6 +112,110 @@ class CollectionItem
   def object_type = :featured_item
   def sign? = true
 
+
+  class Relation
+    include Enumerable
+
+    def initialize(records, collection: nil)
+      @records = records
+      @collection = collection
+    end
+
+    def to_a = @records
+    alias to_ary to_a
+    def each(&block)
+      return to_a.each unless block
+
+      to_a.each(&block)
+    end
+    def empty? = to_a.empty?
+    def any?(*a, &b) = to_a.any?(*a, &b)
+    def size = to_a.size
+    alias length size
+    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
+    def first(*) = to_a.first(*)
+    def last(*) = to_a.last(*)
+    def [](index) = to_a[index]
+    def find(*ids)
+      expects_array = ids.first.is_a?(Array)
+      ids = ids.first if expects_array
+      return [] if expects_array && ids.empty?
+
+      found = ids.map do |id|
+        cast = CollectionItem.cast_id(id)
+        to_a.find { |record| record.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}")
+      end
+      expects_array ? found : found.first
+    end
+    def find_by(attributes)
+      attrs = normalize(attributes)
+      to_a.find { |record| attrs.all? { |key, value| record.public_send(key) == value } }
+    end
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find CollectionItem with #{attributes.inspect}")
+    end
+    def where(attributes = nil)
+      return self if attributes.nil?
+
+      attrs = normalize(attributes)
+      Relation.new(to_a.select { |record| attrs.all? { |key, value| value.is_a?(Array) ? value.map { |v| cast_value(key, v) }.include?(record.public_send(key)) : record.public_send(key) == cast_value(key, value) } }, collection: @collection)
+    end
+    def not(attributes = nil)
+      return self if attributes.nil?
+
+      attrs = normalize(attributes)
+      Relation.new(to_a.reject { |record| attrs.all? { |key, value| value.is_a?(Array) ? value.map { |v| cast_value(key, v) }.include?(record.public_send(key)) : record.public_send(key) == cast_value(key, value) } }, collection: @collection)
+    end
+    def accepted = Relation.new(to_a.select(&:accepted?), collection: @collection)
+    def accepted_partial(account) = Relation.new(to_a.select { |item| item.accepted? && (item.local? || item.account_id == account&.id) }, collection: @collection)
+    def pending = Relation.new(to_a.select(&:pending?), collection: @collection)
+    def includes(*) = self
+    def preload(*) = self
+    def references(*) = self
+    def merge(*) = self
+    def find_each(&block)
+      return enum_for(:find_each) unless block
+
+      to_a.each(&block)
+    end
+    def find_in_batches(batch_size: 1000)
+      to_a.each_slice(batch_size) { |batch| yield batch }
+    end
+    def pluck(*columns)
+      to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
+    end
+    def delete_all
+      to_a.each(&:destroy)
+      0
+    end
+    def new(attributes = {})
+      CollectionItem.new(normalize(attributes), collection: @collection)
+    end
+    alias build new
+    def create(attributes = {})
+      new(attributes).tap(&:save)
+    end
+    def create!(attributes = {})
+      new(attributes).tap(&:save!)
+    end
+
+    private
+
+    def normalize(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
+      attrs[:collection_id] ||= attrs.delete(:collection)&.id if attrs.key?(:collection)
+      attrs
+    end
+
+    def cast_value(key, value)
+      return value.to_s if key == :state && (value.is_a?(String) || value.is_a?(Symbol))
+      return value.id if value.respond_to?(:id) && !value.is_a?(Integer)
+
+      value
+    end
+  end
+
   class << self
     def find_one(id)
       cast = cast_id(id)

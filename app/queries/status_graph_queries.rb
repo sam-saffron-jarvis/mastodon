@@ -299,6 +299,31 @@ module StatusGraphQueries
   SQL
   QuotesAcceptedStatuses.optional(:max_id, 'AND s.id < :max_id').optional(:since_id, 'AND s.id > :since_id')
 
+
+  FavouritedByAccounts = many <<~SQL
+    SELECT a.*, f.id AS favourite_cursor FROM accounts a JOIN favourites f ON f.account_id = a.id
+    WHERE f.status_id = :status_id AND a.suspended_at IS NULL
+      /*exclude_accounts*/ /*exclude_domains*/ /*max_id*/ /*since_id*/
+    ORDER BY f.id DESC LIMIT :limit
+  SQL
+  FavouritedByAccounts
+    .optional(:exclude_accounts, 'AND NOT (a.id = ANY(:excluded_account_ids::bigint[]))')
+    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:max_id, 'AND f.id < :max_id')
+    .optional(:since_id, 'AND f.id > :since_id')
+
+  RebloggedByAccounts = many <<~SQL
+    SELECT a.*, s.id AS reblog_cursor FROM accounts a JOIN statuses s ON s.account_id = a.id
+    WHERE s.reblog_of_id = :status_id AND s.deleted_at IS NULL AND s.visibility IN (0,1) AND a.suspended_at IS NULL
+      /*exclude_accounts*/ /*exclude_domains*/ /*max_id*/ /*since_id*/
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+  RebloggedByAccounts
+    .optional(:exclude_accounts, 'AND NOT (a.id = ANY(:excluded_account_ids::bigint[]))')
+    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:max_id, 'AND s.id < :max_id')
+    .optional(:since_id, 'AND s.id > :since_id')
+
   StatusesByInReplyTo = many 'SELECT * FROM statuses WHERE in_reply_to_id = :status_id AND deleted_at IS NULL ORDER BY id'
   RebloggerAccountIdsForStatus = many 'SELECT account_id FROM statuses WHERE reblog_of_id = :status_id AND deleted_at IS NULL ORDER BY id'
   LocalRebloggerAccountIdsForStatus = many <<~SQL
@@ -317,6 +342,12 @@ module StatusGraphQueries
     SELECT s.* FROM statuses s
     WHERE s.uri = ANY(:uris::text[]) AND s.deleted_at IS NULL
     ORDER BY s.id DESC
+  SQL
+
+  StatusByAccountAndReblog = one <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.account_id = :account_id AND s.reblog_of_id = :reblog_of_id AND s.deleted_at IS NULL
+    LIMIT 1
   SQL
 
   StatusesByUriAndAccount = one <<~SQL
@@ -861,6 +892,7 @@ module StatusGraphQueries
   SQL
 
   FindCollection = one 'SELECT * FROM collections WHERE id = :id'
+  CollectionByUri = one 'SELECT * FROM collections WHERE uri = :uri LIMIT 1'
   InsertCollection = one <<~SQL
     INSERT INTO collections (description, description_html, discoverable, item_count, language, local,
                              name, original_number_of_items, sensitive, uri, url, account_id, tag_id,
@@ -885,6 +917,8 @@ module StatusGraphQueries
   RemoteCollections = many 'SELECT * FROM collections WHERE local = FALSE ORDER BY id DESC'
 
   FindCollectionItem = one 'SELECT * FROM collection_items WHERE id = :id'
+  CollectionItemByUri = one 'SELECT * FROM collection_items WHERE uri = :uri LIMIT 1'
+  CollectionItemsByAccount = many 'SELECT * FROM collection_items WHERE account_id = :account_id ORDER BY id DESC'
   InsertCollectionItem = one <<~SQL
     INSERT INTO collection_items (activity_uri, approval_last_verified_at, approval_uri, object_uri,
                                   position, state, uri, account_id, collection_id, created_at, updated_at)

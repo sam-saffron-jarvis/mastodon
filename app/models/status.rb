@@ -127,6 +127,15 @@ class Status
     kwargs.each { |key, value| attrs[key.to_s] = value }
     attrs.delete('media_attachments')
     attrs.delete('poll_attributes')
+    account = attrs.delete('account') if attrs.key?('account') && account.nil?
+    application = attrs.delete('application') if attrs.key?('application') && application.nil?
+    thread = attrs.delete('thread') if attrs.key?('thread') && thread.nil?
+    reblog = attrs.delete('reblog') if attrs.key?('reblog') && reblog.nil?
+    conversation = attrs.delete('conversation') if attrs.key?('conversation') && conversation.nil?
+    quote = attrs.delete('quote') if attrs.key?('quote') && quote.nil?
+    poll = attrs.delete('poll') if attrs.key?('poll') && poll.nil?
+    override_timestamps = attrs.delete('override_timestamps') if attrs.key?('override_timestamps')
+    @media_attachment_ids = attrs.delete('media_attachment_ids') if attrs.key?('media_attachment_ids')
     attrs['account_id'] ||= account.id if account&.id
     attrs['application_id'] ||= application.id if application&.id
     attrs['in_reply_to_id'] ||= thread.id if thread&.id
@@ -142,6 +151,7 @@ class Status
     @preloadable_poll = poll if poll
     @poll_attributes = poll_attributes
     @media_attachments = media_attachments if media_attachments
+    self.override_timestamps = override_timestamps if override_timestamps
     super(attrs)
     build_poll_from_attributes if @poll_attributes
   end
@@ -406,21 +416,40 @@ class Status
     defined?(@media_attachments) ? true : false
   end
 
+  class TagList < Array
+    def initialize(owner, records = [])
+      @owner = owner
+      super(records)
+    end
+
+    def <<(tag)
+      super(tag)
+      @owner.persist_added_tag(tag)
+      self
+    end
+  end
+
+  def persist_added_tag(tag)
+    return unless persisted? && tag&.id
+
+    self.class.write { |db| StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id) }
+  end
+
   def tags
     return @tags if defined?(@tags)
 
-    @tags = id ? graph_list(StatusGraphQueries::TagsForStatus, id, Tag) : []
+    @tags = TagList.new(self, id ? graph_list(StatusGraphQueries::TagsForStatus, id, Tag) : [])
   end
 
   def preload_tags(records)
-    @tags = records || []
+    @tags = TagList.new(self, records || [])
     self
   end
 
   def tags=(records)
     records = Array(records)
     previous = defined?(@tags) ? @tags : (id ? graph_list(StatusGraphQueries::TagsForStatus, id, Tag) : [])
-    @tags = records
+    @tags = TagList.new(self, records)
     persist_tag_delta(previous, records) if persisted?
     self
   end
@@ -811,13 +840,27 @@ class Status
       find_one(id)
     end
 
+    def find_one(id)
+      cast = cast_id(id)
+      row = cast && read { |db| StatusGraphQueries::FindStatus.call(db, id: cast) }
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
+    end
+
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
+      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
+      attrs[:reblog_of_id] ||= attrs.delete(:reblog)&.id if attrs.key?(:reblog)
       if attrs.keys == [:id]
         cast = cast_id(attrs[:id])
         return unless cast
 
         row = read { |db| StatusGraphQueries::FindStatus.call(db, id: cast) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      if attrs.keys.sort == %i(account_id reblog_of_id)
+        row = read { |db| StatusGraphQueries::StatusByAccountAndReblog.call(db, account_id: attrs[:account_id], reblog_of_id: attrs[:reblog_of_id]) }
         return row && instantiate(row.to_h.stringify_keys)
       end
       if attrs.keys.sort == %i(account_id uri)
@@ -855,6 +898,9 @@ class Status
       attrs = attributes.to_h.symbolize_keys
       if attrs.key?(:account) && !attrs.key?(:account_id)
         attrs[:account_id] = attrs.delete(:account)&.id || attrs.delete(:account)
+      end
+      if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
+        attrs[:reblog_of_id] = attrs.delete(:reblog)&.id
       end
       if attrs.keys == [:id]
         value = attrs[:id]
@@ -1035,11 +1081,16 @@ class Status
 
     was_new = new_record?
     if was_new
-      self.class.write { |db| insert_record(db) }
+      self.class.write do |db|
+        insert_record(db)
+        after_create
+      end
     else
-      self.class.write { |db| update_record(db) }
+      self.class.write do |db|
+        update_record(db)
+        after_update
+      end
     end
-    was_new ? after_create : after_update
     true
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
     raise
@@ -1243,6 +1294,11 @@ class Status
   end
 
   def persist_children(db)
+    if @media_attachment_ids.present?
+      ids = Array(@media_attachment_ids).map(&:to_i).uniq
+      @media_attachment_ids = nil
+      StatusGraphQueries::AttachMediaAttachmentsByIds.call(db, ids: ids, status_id: id, updated_at: Time.now.utc.floor(6)) unless ids.empty?
+    end
     Array(@media_attachments).each do |media|
       next unless media&.persisted? && media.status_id != id
 

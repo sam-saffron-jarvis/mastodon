@@ -15,17 +15,33 @@ class Api::V1::Statuses::FavouritedByAccountsController < Api::V1::Statuses::Bas
   private
 
   def load_accounts
-    favourites = FavouriteRepository::TABLE
-    scope = Account.without_suspended
-      .joins('INNER JOIN favourites ON favourites.account_id = accounts.id')
-      .where(favourites[:status_id].eq(@status.id))
-    scope = scope.not_excluded_by_account(current_account) if current_account
-    scope = scope.where(favourites[:id].lt(FavouriteRepository.cursor(params[:max_id]))) if params[:max_id].present?
-    scope = scope.where(favourites[:id].gt(FavouriteRepository.cursor(params[:since_id]))) if params[:since_id].present?
-    scope.select('accounts.*', 'favourites.id AS favourite_cursor')
-      .eager_load(:account_stat, :user)
-      .order(favourites[:id].desc)
-      .limit(limit_param(DEFAULT_ACCOUNTS_LIMIT)).to_a
+    parts = []
+    binds = { status_id: @status.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT) }
+    if current_account
+      parts << :exclude_accounts
+      binds[:excluded_account_ids] = current_account.excluded_from_timeline_account_ids
+      parts << :exclude_domains
+      binds[:excluded_domains] = current_account.excluded_from_timeline_domains
+    end
+    if params[:max_id].present?
+      cursor = FavouriteRepository.cursor(params[:max_id])
+      if cursor
+        parts << :max_id
+        binds[:max_id] = cursor
+      end
+    end
+    if params[:since_id].present?
+      cursor = FavouriteRepository.cursor(params[:since_id])
+      if cursor
+        parts << :since_id
+        binds[:since_id] = cursor
+      end
+    end
+    query = parts.empty? ? StatusGraphQueries::FavouritedByAccounts : StatusGraphQueries::FavouritedByAccounts.variant(*parts)
+    rows = Status.read { |db| query.call(db, **binds) }
+    @pagination_max_id = rows.last&.favourite_cursor
+    @pagination_since_id = rows.first&.favourite_cursor
+    rows.map { |row| Account.instantiate(row.to_h.stringify_keys) }
   end
 
   def next_path
@@ -37,11 +53,11 @@ class Api::V1::Statuses::FavouritedByAccountsController < Api::V1::Statuses::Bas
   end
 
   def pagination_max_id
-    @accounts.last['favourite_cursor']
+    @pagination_max_id
   end
 
   def pagination_since_id
-    @accounts.first['favourite_cursor']
+    @pagination_since_id
   end
 
   def records_continue?

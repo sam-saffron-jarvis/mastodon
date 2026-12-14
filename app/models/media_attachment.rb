@@ -116,6 +116,29 @@ class MediaAttachment
   attr_accessor :skip_download
   attr_writer :delay_processing
 
+  def initialize(attributes = nil, account: nil, status: nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    account = attrs.delete('account') if attrs.key?('account') && account.nil?
+    status = attrs.delete('status') if attrs.key?('status') && status.nil?
+    attrs['account_id'] ||= account&.id if account
+    attrs['status_id'] ||= status&.id if status
+    @account = account if account
+    @status = status if status
+    super(attrs)
+  end
+
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
+  end
+
   def account
     return @account if defined?(@account)
 
