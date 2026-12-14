@@ -15,6 +15,20 @@ if Mastodon::QsqlRuntime.ar_free?
       def transaction(requires_new: false, isolation: nil, &block)
         Qsql.source.transaction(connection_owner: self, requires_new:, isolation:, &block)
       end
+
+      # Compatibility with the plain-model transaction/connection surface used
+      # by explicit qsql repositories and services.
+      def current_transaction
+        Mastodon::QsqlRuntime.current_transaction
+      end
+
+      def lease_connection
+        Mastodon::QsqlRuntime.connection
+      end
+
+      def with_connection(**_options)
+        yield Mastodon::QsqlRuntime.connection
+      end
     end
 
     def boolean_with_default(key, default_value)

@@ -159,23 +159,77 @@ module Mastodon
       Mastodon::Persistence.translate_pg_error(error, statement, params)
     end
 
+    class NullTransaction
+      def open? = false
+      def closed? = true
+      alias blank? closed?
+      def joinable? = false
+      def state = nil
+      def uuid = nil
+
+      def before_commit(*_args, **_options, &block)
+        raise ArgumentError, 'before_commit requires a block' unless block
+
+        block.call
+      end
+
+      def after_commit(*_args, **_options, &block)
+        raise ArgumentError, 'after_commit requires a block' unless block
+
+        block.call
+      end
+
+      def after_rollback(*_args, **_options); end
+    end
+
+    NULL_TRANSACTION = NullTransaction.new.freeze
+
+    # Rails' ActiveRecord::Transaction contract for the AR-free standalone
+    # runtime. Records enrolled with add_record run their commit/rollback
+    # callbacks before the public after_commit/after_rollback blocks, matching
+    # ActiveRecord's callback ordering and savepoint promotion.
     class Transaction
       def initialize
         @after_commit = []
         @after_rollback = []
+        @before_commit = []
+        @records = []
+        @closed = false
+      end
+
+      def open? = !@closed
+      def closed? = @closed
+      alias blank? closed?
+      def joinable? = open?
+
+      def add_record(record, _ensure_finalize = true)
+        raise_closed! if @closed
+
+        @records << record
+        self
+      end
+
+      def before_commit(*_args, **_options, &block)
+        raise_closed! if @closed
+        raise ArgumentError, 'before_commit requires a block' unless block
+
+        @before_commit << block
+        self
       end
 
       def after_commit(*args, **options, &block)
+        raise_closed! if @closed
+
         on = options[:on]
         raise ArgumentError, "unsupported after_commit option #{on.inspect}" if on && on != :commit
-
         raise ArgumentError, 'after_commit requires a block' unless block
 
         @after_commit << block
         self
       end
 
-      def after_rollback(*args, **options, &block)
+      def after_rollback(*_args, **_options, &block)
+        raise_closed! if @closed
         raise ArgumentError, 'after_rollback requires a block' unless block
 
         @after_rollback << block
@@ -183,29 +237,137 @@ module Mastodon
       end
 
       def commit! # :nodoc:
+        return if @closed
+
+        @closed = true
+        @before_commit.each(&:call)
+        @before_commit.clear
+        run_records(:commit)
         callbacks = @after_commit.dup
-        @after_commit.clear
-        @after_rollback.clear
+        clear_callbacks
         callbacks.each(&:call)
       end
 
       def rollback! # :nodoc:
+        return if @closed
+
+        @closed = true
+        run_records(:rollback)
         callbacks = @after_rollback.dup
-        @after_commit.clear
-        @after_rollback.clear
+        clear_callbacks
         callbacks.each(&:call)
       end
 
       def merge!(other) # :nodoc:
+        @before_commit.concat(other.instance_variable_get(:@before_commit))
         @after_commit.concat(other.instance_variable_get(:@after_commit))
         @after_rollback.concat(other.instance_variable_get(:@after_rollback))
+        @records.concat(other.instance_variable_get(:@records))
+        other.discard!
         self
       end
 
       def discard! # :nodoc:
+        clear_callbacks
+        @closed = true
+      end
+
+      private
+
+      def clear_callbacks
+        @before_commit.clear
         @after_commit.clear
         @after_rollback.clear
+        @records.clear
       end
+
+      def raise_closed!
+        raise Mastodon::Persistence::Error, 'Cannot register callbacks on a finalized transaction'
+      end
+
+      def run_records(action)
+        records = @records.dup
+        return if records.empty?
+
+        unique = records.uniq(&:__id__)
+        candidates = records.each_with_object({}) do |record, result|
+          next unless record.trigger_transactional_callbacks?
+
+          earlier = result[record]
+          next if earlier && commit_callbacks_on_first_saved_instances?(record)
+          next if earlier&.respond_to?(:destroyed?) && earlier.destroyed? && !(record.respond_to?(:destroyed?) && record.destroyed?)
+
+          if earlier && earlier.respond_to?(:_new_record_before_last_commit)
+            record._new_record_before_last_commit = earlier._new_record_before_last_commit if record.respond_to?(:_new_record_before_last_commit=)
+          end
+          result[record] = record
+        end
+
+        index = 0
+        begin
+          while index < unique.length
+            record = unique[index]
+            index += 1
+            should_run_callbacks = candidates[record]&.__id__ == record.__id__
+            if action == :commit
+              record.before_committed! if should_run_callbacks && record.respond_to?(:before_committed!)
+              record.committed!(should_run_callbacks: should_run_callbacks)
+            else
+              record.rolledback!(force_restore_state: true, should_run_callbacks: should_run_callbacks)
+            end
+          end
+        ensure
+          while index < unique.length
+            record = unique[index]
+            index += 1
+            if action == :commit
+              record.committed!(should_run_callbacks: false)
+            else
+              record.rolledback!(force_restore_state: true, should_run_callbacks: false)
+            end
+          end
+        end
+      end
+
+      def commit_callbacks_on_first_saved_instances?(record)
+        record.class.respond_to?(:run_commit_callbacks_on_first_saved_instances_in_transaction) &&
+          record.class.run_commit_callbacks_on_first_saved_instances_in_transaction
+      end
+    end
+
+    # The small connection-shaped facade needed by existing AR-free callers
+    # using ApplicationRecord.with_connection / lease_connection. It exposes
+    # only the transaction hooks those callers use; database work still goes
+    # through the explicit qsql statements and StandaloneSource.
+    class Connection
+      def transaction(requires_new: false, isolation: nil)
+        Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new:, isolation:) do |_db, tx|
+          yield tx
+        end
+      end
+
+      def transaction_open? = Qsql.source.respond_to?(:transaction_open?) && Qsql.source.transaction_open?
+
+      def add_transaction_record(record, ensure_finalize = true)
+        tx = QsqlRuntime.current_transaction
+        raise Mastodon::Persistence::Error, 'no open transaction for add_transaction_record' unless tx.open?
+
+        tx.add_record(record, ensure_finalize)
+      end
+
+      def query_cache_enabled = false
+      def preventing_writes? = false
+    end
+
+    def current_transaction
+      state = Thread.current[TX_KEY]
+      return NULL_TRANSACTION unless state && state[:depth].to_i.positive?
+
+      state[:transaction] || NULL_TRANSACTION
+    end
+
+    def connection
+      @connection ||= Connection.new
     end
 
     # Write policy for direct qsql pools. Reads are unrestricted; writes must be
@@ -358,12 +520,15 @@ module Mastodon
             state[:depth] += 1
             state[:savepoint] += 1
             savepoint = "qsql_sp_#{state[:savepoint]}"
+            parent = state[:transaction]
             local = Transaction.new
+            state[:transaction] = local
+            restored = false
             db.pg.exec("SAVEPOINT #{savepoint}").clear
             begin
               value = yield local
               db.pg.exec("RELEASE SAVEPOINT #{savepoint}").clear
-              state[:transaction].merge!(local)
+              parent.merge!(local)
               value
             rescue Exception
               begin
@@ -374,10 +539,16 @@ module Mastodon
               rescue PG::Error
                 # Preserve the original exception; the connection will be retired by qsql on a broken frontend.
               end
+              state[:transaction] = parent
+              state[:depth] -= 1
+              restored = true
               local.rollback!
               raise
             ensure
-              state[:depth] -= 1
+              unless restored
+                state[:transaction] = parent
+                state[:depth] -= 1
+              end
             end
           else
             yield state[:transaction]
