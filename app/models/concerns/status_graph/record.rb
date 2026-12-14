@@ -203,7 +203,7 @@ module StatusGraph
 
     def [](attribute)
       key = attribute.to_s
-      return public_send(key) if self.class.attribute_names.include?(key)
+      return @attributes.fetch_value(key) if self.class.attribute_names.include?(key)
 
       @extra_attributes[key]
     end
@@ -211,7 +211,7 @@ module StatusGraph
     def []=(attribute, value)
       key = attribute.to_s
       if self.class.attribute_names.include?(key)
-        public_send(:"#{key}=", value)
+        @attributes.write_from_user(key, value)
       else
         @extra_attributes[key] = value
       end
