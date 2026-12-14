@@ -137,7 +137,8 @@ class ModerationSuggestion
     def references(*) = self
 
     def or(other)
-      (to_a + (other.respond_to?(:to_a) ? other.to_a : Array(other))).uniq(&:id)
+      records = (to_a + (other.respond_to?(:to_a) ? other.to_a : Array(other))).uniq(&:id)
+      Collection.new.load_static(records)
     end
 
     def in_batches(of: 1000)

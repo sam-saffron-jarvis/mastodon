@@ -381,7 +381,14 @@ module Admin
 
     def target=(record)
       @target = record
-      self.target_type = record&.class&.name
+      type = if record.nil?
+               nil
+             elsif record.class.respond_to?(:polymorphic_name)
+               record.class.polymorphic_name
+             else
+               record.class.name
+             end
+      self.target_type = type
       self.target_id = record&.id
     end
 

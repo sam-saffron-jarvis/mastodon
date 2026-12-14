@@ -397,8 +397,6 @@ class AccountMigration
   end
 
   def save
-    return false unless valid?
-
     save!
     true
   rescue ActiveRecord::RecordInvalid
