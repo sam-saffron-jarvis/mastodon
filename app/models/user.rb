@@ -655,7 +655,7 @@ class User
           when :reset_password_token
             return nil if value.blank?
 
-            row = read { |db| UserQueries::FindByResetPasswordToken.call(db, reset_password_token: token_digest(:reset_password_token, value.to_s)) }
+            row = read { |db| UserQueries::FindByResetPasswordToken.call(db, reset_password_token: value.to_s) }
             return row && instantiate(row.user_attributes)
           end
         end
