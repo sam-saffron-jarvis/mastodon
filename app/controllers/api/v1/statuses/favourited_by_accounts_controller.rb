@@ -20,8 +20,6 @@ class Api::V1::Statuses::FavouritedByAccountsController < Api::V1::Statuses::Bas
     if current_account
       parts << :exclude_accounts
       binds[:excluded_account_ids] = current_account.excluded_from_timeline_account_ids
-      parts << :exclude_domains
-      binds[:excluded_domains] = current_account.excluded_from_timeline_domains
     end
     if params[:max_id].present?
       cursor = FavouriteRepository.cursor(params[:max_id])

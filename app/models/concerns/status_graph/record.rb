@@ -98,8 +98,8 @@ module StatusGraph
 
       def write(&block)
         translate_errors do
-          Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
-            yield(db)
+          Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
+            yield(db, transaction)
           end
         end
       end

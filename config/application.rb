@@ -309,7 +309,7 @@ module Mastodon
         StatusGraphQueries::UpdateStatusConversation
         StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat
         StatusGraphQueries::IncrementAccountStatusCount StatusGraphQueries::DecrementAccountStatusCount
-        StatusGraphQueries::IncrementStatusStatCount
+        StatusGraphQueries::IncrementStatusStatCount StatusGraphQueries::DecrementStatusStatCount
         StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
         StatusGraphQueries::InsertQuote StatusGraphQueries::UpdateQuote StatusGraphQueries::DeleteQuote
         StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll

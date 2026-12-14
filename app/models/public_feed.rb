@@ -33,11 +33,8 @@ class PublicFeed
   def apply_public_filters!(parts, binds)
     parts << :without_replies unless with_replies?
     parts << :without_reblogs unless with_reblogs?
-    if local_only?
-      parts << :local
-    elsif remote_only?
-      parts << :remote
-    end
+    parts << :local if local_only?
+    parts << :remote if remote_only?
     if account?
       parts << :exclude_accounts
       binds[:excluded_account_ids] = account.excluded_from_timeline_account_ids

@@ -67,14 +67,14 @@ module StatusGraphQueries
   SQL
   AccountStatuses.optional(:kept, 'AND s.deleted_at IS NULL')
     .optional(:visibilities, 'AND s.visibility = ANY(:visibilities::int[])')
-    .optional(:visibility_public_or_private_mentioned, 'AND (s.visibility IN (0,1) OR (s.visibility = 2 AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent)))')
-    .optional(:visibility_list_or_mentioned, 'AND (s.visibility IN (0,1,2) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent))')
-    .optional(:visibility_distributable_or_mentioned, 'AND (s.visibility IN (0,1) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent))')
-    .optional(:visibility_mentioned, 'AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent)')
+    .optional(:visibility_public_or_private_mentioned, 'AND (s.visibility IN (0,1) OR (s.visibility = 2 AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id )))')
+    .optional(:visibility_list_or_mentioned, 'AND (s.visibility IN (0,1,2) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id))')
+    .optional(:visibility_distributable_or_mentioned, 'AND (s.visibility IN (0,1) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id))')
+    .optional(:visibility_mentioned, 'AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id)')
     .optional(:reblog_filter, 'AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses rs JOIN accounts ra ON ra.id = rs.account_id WHERE rs.id = s.reblog_of_id AND (ra.domain IS NULL OR NOT (ra.domain = ANY(:excluded_domains::text[]))) AND NOT (ra.id = ANY(:excluded_account_ids::bigint[]))))')
     .optional(:pinned, 'AND EXISTS (SELECT 1 FROM status_pins p WHERE p.account_id = :account_id AND p.status_id = s.id)')
-    .optional(:media, 'AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id AND ma.account_id = :account_id)')
-    .optional(:no_replies, 'AND s.reply = FALSE')
+    .optional(:media, 'AND (s.ordered_media_attachment_ids IS NULL OR s.ordered_media_attachment_ids <> \'{}\'::bigint[]) AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id AND ma.account_id = :account_id)')
+    .optional(:no_replies, 'AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)')
     .optional(:no_reblogs, 'AND s.reblog_of_id IS NULL')
     .optional(:tagged, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = :tag_id)')
 
@@ -203,7 +203,7 @@ module StatusGraphQueries
   PublicFeedStatuses = many <<~SQL
     SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
     WHERE s.deleted_at IS NULL AND s.visibility IN (0,1)
-      AND a.suspended_at IS NULL AND a.silenced_at IS NULL
+      AND a.suspended_at IS NULL AND a.silenced_at IS NULL AND a.requested_deletion_at IS NULL
       /*without_replies*/ /*without_reblogs*/ /*local*/ /*remote*/
       /*exclude_accounts*/ /*exclude_domains*/ /*media*/ /*languages*/
       /*max_id*/ /*since_id*/ /*min_id*/ /*discoverable*/ /*preview_card*/
@@ -211,24 +211,24 @@ module StatusGraphQueries
     LIMIT :limit
   SQL
   PublicFeedStatuses
-    .optional(:without_replies, 'AND s.reply = FALSE')
+    .optional(:without_replies, 'AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)')
     .optional(:without_reblogs, 'AND s.reblog_of_id IS NULL')
-    .optional(:local, 'AND s.local = TRUE')
-    .optional(:remote, 'AND s.local = FALSE')
+    .optional(:local, 'AND (s.local = TRUE OR s.uri IS NULL)')
+    .optional(:remote, 'AND (s.local = FALSE AND s.uri IS NOT NULL)')
     .optional(:exclude_accounts, 'AND NOT (s.account_id = ANY(:excluded_account_ids::bigint[]))')
-    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:exclude_domains, 'AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[])))')
     .optional(:media, 'AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id)')
     .optional(:languages, 'AND s.language = ANY(:languages::text[])')
     .optional(:max_id, 'AND s.id < :max_id')
     .optional(:since_id, 'AND s.id > :since_id')
     .optional(:min_id, 'AND s.id > :min_id')
-    .optional(:discoverable, 'AND a.discoverable = TRUE AND a.moved_to_account_id IS NULL')
+    .optional(:discoverable, 'AND a.discoverable = TRUE AND a.moved_to_account_id IS NULL AND a.requested_deletion_at IS NULL')
     .optional(:preview_card, 'AND EXISTS (SELECT 1 FROM preview_cards_status pcs WHERE pcs.status_id = s.id AND pcs.preview_card_id = :preview_card_id)')
 
   PublicTagFeedStatuses = many <<~SQL
     SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
     WHERE s.deleted_at IS NULL AND s.visibility IN (0,1)
-      AND a.suspended_at IS NULL AND a.silenced_at IS NULL
+      AND a.suspended_at IS NULL AND a.silenced_at IS NULL AND a.requested_deletion_at IS NULL
       /*without_replies*/ /*without_reblogs*/ /*local*/ /*remote*/
       /*exclude_accounts*/ /*exclude_domains*/ /*media*/ /*languages*/
       /*any_tags*/ /*all_tags*/ /*none_tags*/ /*max_id*/ /*since_id*/ /*min_id*/
@@ -236,12 +236,12 @@ module StatusGraphQueries
     LIMIT :limit
   SQL
   PublicTagFeedStatuses
-    .optional(:without_replies, 'AND s.reply = FALSE')
+    .optional(:without_replies, 'AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)')
     .optional(:without_reblogs, 'AND s.reblog_of_id IS NULL')
-    .optional(:local, 'AND s.local = TRUE')
-    .optional(:remote, 'AND s.local = FALSE')
+    .optional(:local, 'AND (s.local = TRUE OR s.uri IS NULL)')
+    .optional(:remote, 'AND (s.local = FALSE AND s.uri IS NOT NULL)')
     .optional(:exclude_accounts, 'AND NOT (s.account_id = ANY(:excluded_account_ids::bigint[]))')
-    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:exclude_domains, 'AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[])))')
     .optional(:media, 'AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id)')
     .optional(:languages, 'AND s.language = ANY(:languages::text[])')
     .optional(:any_tags, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:any_tag_ids::bigint[]))')
@@ -302,25 +302,25 @@ module StatusGraphQueries
 
   FavouritedByAccounts = many <<~SQL
     SELECT a.*, f.id AS favourite_cursor FROM accounts a JOIN favourites f ON f.account_id = a.id
-    WHERE f.status_id = :status_id AND a.suspended_at IS NULL
+    WHERE f.status_id = :status_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
       /*exclude_accounts*/ /*exclude_domains*/ /*max_id*/ /*since_id*/
     ORDER BY f.id DESC LIMIT :limit
   SQL
   FavouritedByAccounts
     .optional(:exclude_accounts, 'AND NOT (a.id = ANY(:excluded_account_ids::bigint[]))')
-    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:exclude_domains, 'AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[])))')
     .optional(:max_id, 'AND f.id < :max_id')
     .optional(:since_id, 'AND f.id > :since_id')
 
   RebloggedByAccounts = many <<~SQL
     SELECT a.*, s.id AS reblog_cursor FROM accounts a JOIN statuses s ON s.account_id = a.id
-    WHERE s.reblog_of_id = :status_id AND s.deleted_at IS NULL AND s.visibility IN (0,1) AND a.suspended_at IS NULL
+    WHERE s.reblog_of_id = :status_id AND s.deleted_at IS NULL AND s.visibility IN (0,1) AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
       /*exclude_accounts*/ /*exclude_domains*/ /*max_id*/ /*since_id*/
     ORDER BY s.id DESC LIMIT :limit
   SQL
   RebloggedByAccounts
     .optional(:exclude_accounts, 'AND NOT (a.id = ANY(:excluded_account_ids::bigint[]))')
-    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:exclude_domains, 'AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[])))')
     .optional(:max_id, 'AND s.id < :max_id')
     .optional(:since_id, 'AND s.id > :since_id')
 
@@ -342,6 +342,12 @@ module StatusGraphQueries
     SELECT s.* FROM statuses s
     WHERE s.uri = ANY(:uris::text[]) AND s.deleted_at IS NULL
     ORDER BY s.id DESC
+  SQL
+
+  StatusByAccountAndId = one <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.account_id = :account_id AND s.id = :id AND s.deleted_at IS NULL
+    LIMIT 1
   SQL
 
   StatusByAccountAndReblog = one <<~SQL
@@ -485,6 +491,14 @@ module StatusGraphQueries
         last_status_at = GREATEST(account_stats.last_status_at, EXCLUDED.last_status_at)
   SQL
 
+  DecrementStatusStatCount = exec <<~SQL
+    UPDATE status_stats SET
+      replies_count = GREATEST(replies_count - :replies_delta, 0),
+      reblogs_count = GREATEST(reblogs_count - :reblogs_delta, 0),
+      updated_at = CURRENT_TIMESTAMP
+    WHERE status_id = :status_id
+  SQL
+
   DecrementAccountStatusCount = exec <<~SQL
     UPDATE account_stats SET statuses_count = GREATEST(statuses_count - 1, 0), updated_at = CURRENT_TIMESTAMP
     WHERE account_id = :account_id
@@ -526,7 +540,7 @@ module StatusGraphQueries
 
   UnattachedMediaForAccount = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments
-    WHERE account_id = :account_id AND status_id IS NULL AND scheduled_status_id IS NULL
+    WHERE account_id = :account_id AND status_id IS NULL
       AND id = ANY(:ids::bigint[])
   SQL
 

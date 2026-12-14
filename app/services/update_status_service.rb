@@ -42,7 +42,7 @@ class UpdateStatusService < BaseService
       media = next_media_attachments.find { |attachment| attachment.id == attributes[:id].to_i }
       next if media.nil?
 
-      media.update!(attributes.slice(:description, :focus))
+      media.update!(attributes.slice(:thumbnail, :description, :focus))
       @media_attachments_changed ||= media.significantly_changed?
     end
 

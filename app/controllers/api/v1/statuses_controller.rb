@@ -84,7 +84,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def update
-    @status = Status.where(account: current_account).find(params[:id])
+    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(ActiveRecord::RecordNotFound)
     authorize @status, :update?
     native_write(:status_update) { nil }
 
@@ -106,7 +106,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def destroy
-    @status = Status.where(account: current_account).find(params[:id])
+    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(ActiveRecord::RecordNotFound)
     authorize @status, :destroy?
     native_write(:status_delete) { nil }
 

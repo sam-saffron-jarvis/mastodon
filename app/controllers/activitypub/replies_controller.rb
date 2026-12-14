@@ -23,7 +23,7 @@ class ActivityPub::RepliesController < ActivityPub::BaseController
   end
 
   def set_status
-    @status = @account.statuses.find(params[:status_id])
+    @status = Status.find_by(id: params[:status_id], account_id: @account.id) || raise(ActiveRecord::RecordNotFound)
     authorize @status, :show?
   rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
     not_found

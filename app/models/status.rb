@@ -752,6 +752,14 @@ class Status
     def find(*args, &block) = to_a.find(*args, &block)
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
+      if attrs.key?(:account) && !attrs.key?(:account_id)
+        value = attrs.delete(:account)
+        attrs[:account_id] = value.respond_to?(:id) ? value.id : value
+      end
+      if attrs.key?(:status) && !attrs.key?(:status_id)
+        value = attrs.delete(:status)
+        attrs[:status_id] = value.respond_to?(:id) ? value.id : value
+      end
       to_a.find { |r| attrs.all? { |key, value| r.public_send(key) == value } }
     end
     def find(*ids)
@@ -804,8 +812,14 @@ class Status
       return !to_a.empty? if conditions.nil?
 
       attrs = conditions.to_h.symbolize_keys
-      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
-      attrs[:id] ||= attrs.delete(:status)&.id if attrs.key?(:status)
+      if attrs.key?(:account) && !attrs.key?(:account_id)
+        value = attrs.delete(:account)
+        attrs[:account_id] = value.respond_to?(:id) ? value.id : value
+      end
+      if attrs.key?(:status) && !attrs.key?(:id)
+        value = attrs.delete(:status)
+        attrs[:id] = value.respond_to?(:id) ? value.id : value
+      end
       to_a.any? { |record| attrs.all? { |key, value| record.public_send(key) == value } }
     end
     def pluck(*columns)
@@ -819,8 +833,14 @@ class Status
     def index_by(&block) = to_a.index_by(&block)
     def where(attributes)
       attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
-      attrs[:status_id] ||= attrs.delete(:status)&.id if attrs.key?(:status)
+      if attrs.key?(:account) && !attrs.key?(:account_id)
+        value = attrs.delete(:account)
+        attrs[:account_id] = value.respond_to?(:id) ? value.id : value
+      end
+      if attrs.key?(:status) && !attrs.key?(:status_id)
+        value = attrs.delete(:status)
+        attrs[:status_id] = value.respond_to?(:id) ? value.id : value
+      end
       Collection.new do
         to_a.select do |record|
           attrs.all? do |key, value|
@@ -857,6 +877,13 @@ class Status
         return unless cast
 
         row = read { |db| StatusGraphQueries::FindStatus.call(db, id: cast) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      if attrs.keys.sort == %i(account_id id)
+        cast = cast_id(attrs[:id])
+        return unless cast
+
+        row = read { |db| StatusGraphQueries::StatusByAccountAndId.call(db, account_id: attrs[:account_id], id: cast) }
         return row && instantiate(row.to_h.stringify_keys)
       end
       if attrs.keys.sort == %i(account_id reblog_of_id)
@@ -897,7 +924,8 @@ class Status
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       if attrs.key?(:account) && !attrs.key?(:account_id)
-        attrs[:account_id] = attrs.delete(:account)&.id || attrs.delete(:account)
+        account_value = attrs.delete(:account)
+        attrs[:account_id] = account_value.respond_to?(:id) ? account_value.id : account_value
       end
       if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
         attrs[:reblog_of_id] = attrs.delete(:reblog)&.id
@@ -914,11 +942,12 @@ class Status
       if attrs.keys == [:account_id] || (attrs.keys.sort == %i(account_id deleted_at))
         include_discarded = attrs.key?(:deleted_at)
         account_id = attrs[:account_id]
-        return Collection.new do
+        loader = lambda do |discarded|
           read { |db| StatusGraphQueries::StatusesByAccountIncludingDiscarded.call(db, account_id: account_id, limit: 10_000) }
             .map { |row| instantiate(row.to_h.stringify_keys) }
-            .then { |rows| include_discarded ? rows : rows.reject(&:discarded?) }
+            .then { |rows| discarded ? rows : rows.reject(&:discarded?) }
         end
+        return Collection.new(with_discarded: -> { loader.call(true) }) { loader.call(include_discarded) }
       end
       if attrs.keys == [:reblog_of_id]
         ids = Array(attrs[:reblog_of_id]).compact
@@ -1081,20 +1110,35 @@ class Status
 
     was_new = new_record?
     if was_new
-      self.class.write do |db|
+      self.class.write do |db, transaction|
         insert_record(db)
         after_create
+        if transaction.respond_to?(:after_commit)
+          transaction.after_commit do
+            @rate_limit_recorded = false
+            after_create_commit
+          end
+          transaction.after_rollback { rollback_rate_limit } if transaction.respond_to?(:after_rollback)
+        else
+          after_create_commit
+        end
       end
     else
-      self.class.write do |db|
+      self.class.write do |db, transaction|
         update_record(db)
-        after_update
+        if transaction.respond_to?(:after_commit)
+          transaction.after_commit { after_update_commit }
+        else
+          after_update_commit
+        end
       end
     end
     true
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+    rollback_rate_limit
     raise
   rescue PG::Error => e
+    rollback_rate_limit
     translated = self.class::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
     raise translated, "#{e.class}: #{e.message}" if translated
 
@@ -1166,6 +1210,8 @@ class Status
 
     unlink_from_conversations!
     if persisted?
+      destroy_favourite_entries
+      destroy_bookmark_entries
       self.class.write do |db|
         StatusGraphQueries::DeleteStatus.call(db, id: id)
         delete_children(db)
@@ -1402,13 +1448,25 @@ class Status
 
   def after_create
     update_conversation if conversation && in_reply_to_id.nil?
+    record_rate_limit if rate_limit? && account&.local?
+  end
+
+  def after_create_commit
     store_uri if local? && uri.nil?
     update_statistics if local?
     increment_counter_caches
-    record_rate_limit if rate_limit? && account&.local?
     trigger_create_webhooks if local?
     announce_new_content_to_subscribed_fasp
     announce_trends_to_subscribed_fasp
+  end
+
+  def rollback_rate_limit
+    return unless @rate_limit_recorded
+
+    RateLimiter.new(account, family: :statuses).rollback!
+    @rate_limit_recorded = false
+  rescue StandardError
+    nil
   end
 
   def record_rate_limit
@@ -1416,7 +1474,7 @@ class Status
     @rate_limit_recorded = true
   end
 
-  def after_update
+  def after_update_commit
     trigger_update_webhooks if local?
     announce_updated_content_to_subscribed_fasp
   end
@@ -1500,11 +1558,33 @@ class Status
     end
   end
 
+  def destroy_favourite_entries
+    FavouriteRepository.destroy_for_status(self) unless new_record? && id.nil?
+  end
+
+  def destroy_bookmark_entries
+    BookmarkRepository.destroy_for_status(self) unless new_record? && id.nil?
+  end
+
   def decrement_counter_caches
     return if direct_visibility? || new_record?
 
     if account
       self.class.write { |db| StatusGraphQueries::DecrementAccountStatusCount.call(db, account_id: account.id) }
+    end
+    decrement_count_for(reblog, :reblogs_count) if reblog?
+    decrement_count_for(thread, :replies_count) if in_reply_to_id.present? && distributable?
+  end
+
+  def decrement_count_for(record, key)
+    return unless record&.id
+
+    self.class.write do |db|
+      StatusGraphQueries::DecrementStatusStatCount.call(
+        db, status_id: record.id,
+        replies_delta: key == :replies_count ? 1 : 0,
+        reblogs_delta: key == :reblogs_count ? 1 : 0
+      )
     end
   end
 
