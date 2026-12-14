@@ -125,6 +125,28 @@ module Mastodon
       @error_compat_installed = true
     end
 
+    # qsql's Railtie constructs its placeholder Rails/Direct source during
+    # initialization and validates Active Record's PG translation hook there.
+    # In AR-free mode our StandaloneSource replaces that source before boot;
+    # skip only the Active Record compatibility probe so the library is not
+    # loaded merely to initialize the placeholder.
+    def install_ar_free_qsql_compat!
+      return unless ar_free?
+      return unless defined?(Qsql::Rails)
+      return if @ar_free_qsql_compat_installed
+
+      Qsql::Rails.singleton_class.prepend(QsqlRailsArFreeCompat)
+      @ar_free_qsql_compat_installed = true
+    end
+
+    module QsqlRailsArFreeCompat
+      def check_pg_error_translation!
+        return if Mastodon::QsqlRuntime.ar_free?
+
+        super
+      end
+    end
+
     module QsqlRailsErrorCompat
       def translate_pg_error(_adapter, error, statement = nil, params = nil)
         Mastodon::Persistence.translate_pg_error(error, statement, params)

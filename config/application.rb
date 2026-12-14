@@ -25,6 +25,7 @@ require 'mail'
 # Require the gems listed in Gemfile, including any gems
 # you've limited to :test, :development, or :production.
 Bundler.require(*Rails.groups)
+Mastodon::QsqlRuntime.install_ar_free_qsql_compat!
 # discard requires active_record eagerly; keep normal Rails behavior available,
 # but do not load the Active Record library in the AR-free runtime.
 require 'discard' unless Mastodon::QsqlRuntime.ar_free?
