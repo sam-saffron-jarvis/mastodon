@@ -350,11 +350,11 @@ class Web::PushSubscription
   end
 
   def alert_enabled_for_notification_type?(notification)
-    truthy?(data&.dig('alerts', notification.type.to_s))
+    truthy?(data_payload.dig('alerts', notification.type.to_s))
   end
 
   def policy_allows_notification?(notification)
-    case data&.dig('policy')
+    case data_payload['policy']
     when nil, 'all'
       true
     when 'none'
@@ -363,11 +363,17 @@ class Web::PushSubscription
       notification.account.following?(notification.from_account)
     when 'follower'
       notification.from_account.following?(notification.account)
+    else
+      false
     end
   end
 
+  def data_payload
+    (data || {}).with_indifferent_access
+  end
+
   def truthy?(val)
-    ActiveModel::Type::Boolean.new.cast(val)
+    !!ActiveModel::Type::Boolean.new.cast(val)
   end
 
   def json_value(value)

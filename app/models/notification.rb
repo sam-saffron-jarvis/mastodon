@@ -772,9 +772,10 @@ class Notification
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    @activity_record = nil
-    @favourite = nil
-    @favourite_id = nil
+    %i[@activity_record @favourite @favourite_id @from_account @page_target_status].each do |name|
+      remove_instance_variable(name) if instance_variable_defined?(name)
+    end
+    @pending_follow_activity = nil
     @preloaded = nil
     mark_persisted
     self

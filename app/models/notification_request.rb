@@ -500,9 +500,9 @@ class NotificationRequest
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationRequest with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    @account = nil
-    @from_account = nil
-    @last_status = nil
+    %i[@account @from_account @last_status].each do |name|
+      remove_instance_variable(name) if instance_variable_defined?(name)
+    end
     mark_persisted
     self
   end
