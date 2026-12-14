@@ -33,6 +33,8 @@ class Mention
     kwargs.each { |key, value| attrs[key.to_s] = value }
     attrs['account_id'] ||= attrs.delete('account')&.id if attrs.key?('account')
     attrs['status_id'] ||= attrs.delete('status')&.id if attrs.key?('status')
+    attrs['account_id'] ||= account.id if account&.id
+    attrs['status_id'] ||= status.id if status&.id
     @account = account if account
     @status = status if status
     super(attrs)
@@ -107,6 +109,10 @@ class Mention
   def preload_status(record)
     @status = record
     self
+  end
+
+  def silent?
+    !!self[:silent]
   end
 
   def active?

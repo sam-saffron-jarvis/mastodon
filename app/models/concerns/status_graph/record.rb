@@ -7,6 +7,10 @@ module StatusGraph
   module Record
     extend ActiveSupport::Concern
 
+    include ActiveModel::Model
+    include ActiveModel::Attributes
+    include ActiveModel::Validations::Callbacks
+
     PG_ERRORS = {
       PG::UniqueViolation => ActiveRecord::RecordNotUnique,
       PG::NotNullViolation => ActiveRecord::NotNullViolation,
@@ -67,12 +71,6 @@ module StatusGraph
         result = super
         result.is_a?(Array) ? result.map { |item| item.nil? ? nil : item.to_i } : result
       end
-    end
-
-    included do
-      include ActiveModel::Model
-      include ActiveModel::Attributes
-      include ActiveModel::Validations::Callbacks
     end
 
     class_methods do
@@ -156,13 +154,15 @@ module StatusGraph
       attrs = {}
       (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
       kwargs.each { |key, value| attrs[key.to_s] = value }
+      known = {}
       attrs.each do |key, value|
         if self.class.attribute_names.include?(key)
-          public_send(:"#{key}=", value)
+          known[key] = value
         else
           @extra_attributes[key] = value
         end
       end
+      super(known)
       yield self if block_given?
     end
 
@@ -198,7 +198,7 @@ module StatusGraph
     end
 
     def attributes
-      self.class.attribute_names.to_h { |name| [name, public_send(name)] }
+      self.class.attribute_names.to_h { |name| [name, self[name]] }
     end
 
     def [](attribute)
