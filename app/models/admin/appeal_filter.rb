@@ -19,7 +19,7 @@ class Admin::AppealFilter
     params.each do |key, value|
       next if IGNORED_PARAMS.include?(key.to_s)
 
-      scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
+      scope = scope.merge(scope_for(key, value.to_s.strip)) if value.present?
     end
 
     scope

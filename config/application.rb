@@ -133,12 +133,13 @@ module Mastodon
         NativeStatusCreationQueries::UpdateQuoteTargetStat[updated_at]
       ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
-      moderation_note_write: %w(
-        AccountModerationNoteQueries::Insert
-        AccountModerationNoteQueries::Delete
-        AccountModerationNoteQueries::DeleteForTargetAccounts
-        AccountModerationNoteQueries::ReassignAccountId
-        AccountModerationNoteQueries::ReassignTargetAccountId
+      appeal_write: %w(
+        AppealQueries::Insert
+        AppealQueries::Approve
+        AppealQueries::Reject
+        AppealQueries::ReassignAccountId
+        AppealQueries::Delete
+        AppealQueries::DeleteByAccountWarningId
       ).freeze,
       annual_report_write: %w(
         GeneratedAnnualReportQueries::Insert

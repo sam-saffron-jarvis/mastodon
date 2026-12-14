@@ -1,0 +1,34 @@
+# frozen_string_literal: true
+
+module AppealQueries
+  extend Qsql::Queries
+
+  COLUMNS = 'id, account_id, account_warning_id, approved_at, approved_by_account_id, rejected_at, rejected_by_account_id, text, created_at, updated_at'
+
+  Find = one "SELECT #{COLUMNS} FROM appeals WHERE id = :id LIMIT 1"
+  FindByAccountWarningId = one "SELECT #{COLUMNS} FROM appeals WHERE account_warning_id = :account_warning_id ORDER BY id ASC LIMIT 1"
+  ByAccountWarningId = many "SELECT #{COLUMNS} FROM appeals WHERE account_warning_id = :account_warning_id ORDER BY id ASC"
+  All = many "SELECT #{COLUMNS} FROM appeals ORDER BY id ASC"
+  Count = value 'SELECT COUNT(*) FROM appeals'
+
+  Insert = one <<~SQL
+    INSERT INTO appeals (account_id, account_warning_id, approved_at, approved_by_account_id, rejected_at, rejected_by_account_id, text, created_at, updated_at)
+    VALUES (:account_id, :account_warning_id, :approved_at, :approved_by_account_id, :rejected_at, :rejected_by_account_id, :text, :created_at, :updated_at)
+    RETURNING #{COLUMNS}
+  SQL
+
+  Approve = exec <<~SQL
+    UPDATE appeals SET approved_at = :approved_at, approved_by_account_id = :approved_by_account_id, updated_at = :updated_at WHERE id = :id
+  SQL
+
+  Reject = exec <<~SQL
+    UPDATE appeals SET rejected_at = :rejected_at, rejected_by_account_id = :rejected_by_account_id, updated_at = :updated_at WHERE id = :id
+  SQL
+
+  ReassignAccountId = exec <<~SQL
+    UPDATE appeals SET account_id = :value, updated_at = :updated_at WHERE id = :id
+  SQL
+
+  Delete = exec 'DELETE FROM appeals WHERE id = :id'
+  DeleteByAccountWarningId = exec 'DELETE FROM appeals WHERE account_warning_id = :account_warning_id'
+end
