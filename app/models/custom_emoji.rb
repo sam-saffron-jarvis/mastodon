@@ -136,6 +136,205 @@ class CustomEmoji
     shortcode
   end
 
+  class Collection
+    include Enumerable
+
+    def initialize(conditions = {})
+      @conditions = conditions.dup
+    end
+
+    attr_reader :conditions
+
+    def to_a
+      @to_a ||= self.class.load(@conditions)
+    end
+    alias to_ary to_a
+
+    def each(&block)
+      return to_a.each unless block
+
+      to_a.each(&block)
+    end
+
+    def empty? = to_a.empty?
+    def size = to_a.size
+    alias length size
+    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+    def first(*) = to_a.first(*)
+    def last(*) = to_a.last(*)
+    def [](index) = to_a[index]
+    def any?(*args, &block) = args.empty? && !block ? to_a.any? : to_a.any?(*args, &block)
+    def include?(record) = to_a.include?(record)
+    def find(&block) = block ? to_a.find(&block) : super
+    def find_each(batch_size: 1000)
+      return to_a.each unless block_given?
+
+      to_a.each_slice(batch_size) { |batch| batch.each { |record| yield record } }
+    end
+    def find_in_batches(batch_size: 1000)
+      return enum_for(:find_in_batches, batch_size:) unless block_given?
+
+      to_a.each_slice(batch_size) { |batch| yield batch }
+    end
+    def pluck(*columns)
+      flat = columns.flatten
+      return to_a.map(&:id) if flat == [:id]
+
+      to_a.map { |record| record.public_send(flat.first) }
+    end
+    def ids = to_a.map(&:id)
+    def exists?(conditions = nil)
+      conditions.nil? ? to_a.any? : !where(conditions).to_a.empty?
+    end
+    def to_a_paginated_by_id(limit, options = nil, **kwargs)
+      options = (options || {}).to_h.symbolize_keys.merge(kwargs)
+      rows = to_a
+      max_id = options[:max_id]
+      since_id = options[:since_id]
+      rows = rows.select { |r| (max_id.blank? || r.id < max_id.to_i) && (since_id.blank? || r.id > since_id.to_i) }
+      rows.sort_by { |r| -r.id }.first(limit.to_i)
+    end
+
+    def local = with(local: true, remote: nil, domain: nil)
+    def remote = with(remote: true, local: nil)
+    def enabled = with(enabled: true, disabled: nil)
+    def disabled = with(disabled: true, enabled: nil)
+    def alphabetic = self
+
+    def by_domain_and_subdomains(domain)
+      with(domain_subdomains: true, domain: domain)
+    end
+
+    def where(condition = nil, *args)
+      if condition.nil?
+        self
+      elsif condition.is_a?(Hash)
+        with(condition)
+      elsif condition.is_a?(String) && condition.strip.casecmp?('LOWER(shortcode) = ?') && args.size == 1
+        with(shortcode_lower: args.first)
+      elsif condition.is_a?(String) && condition.strip.casecmp?('shortcode = ?') && args.size == 1
+        with(shortcode: args.first)
+      else
+        raise ArgumentError, "Unsupported CustomEmoji condition: #{condition.inspect}"
+      end
+    end
+
+    def find(id)
+      cast = CustomEmoji.cast_id(id)
+      record = cast && where(id: cast).to_a.find { |emoji| emoji.id == cast }
+      return record if record
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find CustomEmoji with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes = nil, *args)
+      scope = if attributes.is_a?(Hash)
+                where(attributes)
+              elsif attributes.is_a?(String)
+                where(attributes, *args)
+              else
+                raise ArgumentError, "Unsupported CustomEmoji condition: #{attributes.inspect}"
+              end
+      scope.to_a.first
+    end
+
+    def find_by!(attributes = nil, *args)
+      find_by(attributes, *args) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CustomEmoji with #{attributes.inspect}")
+    end
+
+    def search(shortcode)
+      with(pattern: "%#{shortcode}%")
+    end
+
+    def sum(column)
+      to_a.sum { |record| record.public_send(column).to_i }
+    end
+
+    def merge(other)
+      other_conditions = other.respond_to?(:conditions) ? other.conditions : raise(ArgumentError, 'unsupported merge')
+      with(other_conditions)
+    end
+
+    def merge!(other)
+      other_conditions = other.respond_to?(:conditions) ? other.conditions : raise(ArgumentError, 'unsupported merge')
+      @conditions = @conditions.merge(other_conditions)
+      @to_a = nil
+      self
+    end
+
+    def ordered_by_category
+      with(order: :category)
+    end
+
+    def self.load(conditions)
+      attrs = conditions.dup
+      parts = []
+      binds = {}
+      local = attrs.delete(:local)
+      remote = attrs.delete(:remote)
+      if local
+        parts << :local
+        attrs.delete(:domain)
+        attrs.delete(:domain_subdomains)
+      elsif remote
+        parts << :remote
+      end
+      parts << :enabled if attrs.delete(:enabled)
+      parts << :disabled if attrs.delete(:disabled)
+      if attrs.delete(:domain_subdomains)
+        parts << :domain_subdomains
+        binds[:domain] = attrs.delete(:domain)
+      elsif attrs.key?(:domain)
+        value = attrs.delete(:domain)
+        if value.nil?
+          parts << :local unless remote
+        elsif value.is_a?(Array)
+          parts << :domains
+          binds[:domains] = value
+        else
+          parts << :domain
+          binds[:domain] = value
+        end
+      end
+      if attrs.key?(:category_id)
+        parts << :category_id
+        binds[:category_id] = attrs.delete(:category_id)
+      end
+      if attrs.key?(:id)
+        parts << :ids
+        binds[:ids] = Array(attrs.delete(:id))
+      end
+      if attrs.key?(:ids)
+        parts << :ids
+        binds[:ids] = attrs.delete(:ids)
+      end
+      if attrs.key?(:shortcode)
+        parts << :shortcode
+        binds[:shortcode] = attrs.delete(:shortcode)
+      end
+      if attrs.key?(:shortcode_lower)
+        parts << :shortcode_lower
+        binds[:shortcode_lower] = attrs.delete(:shortcode_lower)
+      end
+      if attrs.key?(:pattern)
+        parts << :pattern
+        binds[:pattern] = attrs.delete(:pattern)
+      end
+      parts << :none if attrs.delete(:none)
+      order = attrs.delete(:order)
+      raise ArgumentError, "Unsupported CustomEmoji condition: #{attrs.inspect}" unless attrs.empty?
+
+      query = parts.empty? ? StatusGraphQueries::CustomEmojis : StatusGraphQueries::CustomEmojis.variant(*parts)
+      records = CustomEmoji.read { |db| query.call(db, **binds) }.map { |row| CustomEmoji.parse_data(row.to_h.stringify_keys) }
+      records.sort_by! { |emoji| [emoji.category&.name.nil? ? 0 : 1, emoji.category&.name.to_s, emoji.shortcode.to_s] } if order == :category
+      records
+    end
+
+    def with(conditions)
+      Collection.new(@conditions.merge(conditions.to_h.symbolize_keys))
+    end
+  end
+
   class << self
     def parse_data(data)
       record = instantiate(data)
@@ -167,20 +366,29 @@ class CustomEmoji
         row = attrs[:domain].nil? ? read { |db| query.call(db, shortcode: attrs[:shortcode]) } : read { |db| query.call(db, shortcode: attrs[:shortcode], domain: attrs[:domain]) }
         return row && parse_data(row.to_h.stringify_keys)
       end
+      if attrs.keys == [:shortcode]
+        row = read { |db| StatusGraphQueries::EmojiByShortcode.call(db, shortcode: attrs[:shortcode]) }
+        return row && parse_data(row.to_h.stringify_keys)
+      end
       super
     end
 
     def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:domain]
-        rows = if attrs[:domain].nil?
-                 read { |db| StatusGraphQueries::LocalEmojis.call(db) }
-               else
-                 read { |db| StatusGraphQueries::RemoteEmojis.call(db) }
-               end
-        return rows.map { |row| parse_data(row.to_h.stringify_keys) }
-      end
-      raise ArgumentError, "Unsupported CustomEmoji condition: #{attributes.inspect}"
+      Collection.new(attributes.to_h.symbolize_keys)
+    end
+
+    def local = Collection.new(local: true)
+    def remote = Collection.new(remote: true)
+    def enabled = Collection.new(enabled: true)
+    def alphabetic = Collection.new
+    def none = Collection.new(none: true)
+
+    def by_domain_and_subdomains(domain)
+      Collection.new(domain_subdomains: true, domain: domain)
+    end
+
+    def sum(column)
+      to_a.sum { |record| record.public_send(column).to_i }
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -209,8 +417,7 @@ class CustomEmoji
     end
 
     def search(shortcode)
-      rows = read { |db| StatusGraphQueries::EmojiSearch.call(db, pattern: "%#{shortcode}%") }
-      rows.map { |row| parse_data(row.to_h.stringify_keys) }
+      Collection.new(pattern: "%#{shortcode}%")
     end
   end
 

@@ -883,6 +883,28 @@ module StatusGraphQueries
   ListedCustomEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NULL AND disabled = FALSE AND visible_in_picker = TRUE ORDER BY shortcode ASC'
   RemoteEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NOT NULL ORDER BY domain ASC, shortcode ASC'
   EmojiSearch = many 'SELECT * FROM custom_emojis WHERE shortcode ILIKE :pattern ORDER BY shortcode ASC'
+  EmojiByShortcode = one 'SELECT * FROM custom_emojis WHERE shortcode = :shortcode LIMIT 1'
+  CustomEmojis = many <<~SQL
+    SELECT * FROM custom_emojis
+    WHERE TRUE
+      /*local*/ /*remote*/ /*enabled*/ /*disabled*/
+      /*domain*/ /*domains*/ /*domain_subdomains*/ /*category_id*/ /*ids*/
+      /*shortcode*/ /*shortcode_lower*/ /*pattern*/ /*none*/
+    ORDER BY domain ASC, shortcode ASC
+  SQL
+  CustomEmojis.optional(:local, 'AND domain IS NULL')
+    .optional(:remote, 'AND domain IS NOT NULL')
+    .optional(:enabled, 'AND disabled = FALSE')
+    .optional(:disabled, 'AND disabled = TRUE')
+    .optional(:domain, 'AND domain = :domain')
+    .optional(:domains, 'AND domain = ANY(:domains::text[])')
+    .optional(:domain_subdomains, "AND (domain = :domain OR right(domain, length(:domain) + 1) = ('.' || :domain))")
+    .optional(:category_id, 'AND category_id = :category_id')
+    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
+    .optional(:shortcode, 'AND shortcode = :shortcode')
+    .optional(:shortcode_lower, 'AND lower(shortcode) = lower(:shortcode)')
+    .optional(:pattern, 'AND shortcode ILIKE :pattern')
+    .optional(:none, 'AND FALSE')
   InsertCustomEmoji = one <<~SQL
     INSERT INTO custom_emojis (disabled, domain, image_content_type, image_file_name, image_file_size,
                                image_remote_url, image_storage_schema_version, image_updated_at,

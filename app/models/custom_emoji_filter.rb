@@ -21,8 +21,9 @@ class CustomEmojiFilter
 
     relevant_params.each do |key, value|
       next if IGNORED_PARAMS.include?(key.to_s)
+      next unless value.present?
 
-      scope.merge!(scope_for(key, value)) if value.present?
+      scope = scope.merge(scope_for(key, value))
     end
 
     scope
@@ -39,12 +40,7 @@ class CustomEmojiFilter
   def scope_for(key, value)
     case key.to_s
     when 'local'
-      category_table = CustomEmojiCategory.arel_table
-      join = CustomEmoji.arel_table
-        .join(category_table, Arel::Nodes::OuterJoin)
-        .on(category_table[:id].eq(CustomEmoji.arel_table[:category_id]))
-        .join_sources
-      CustomEmoji.local.joins(join).reorder(category_table[:name].asc.nulls_first).order(shortcode: :asc)
+      CustomEmoji.local.ordered_by_category
     when 'remote'
       CustomEmoji.remote
     when 'by_domain'
