@@ -126,8 +126,9 @@ module StatusGraph
         cast = cast_id(attrs[:id])
         return unless cast
 
-        row = read { |db| yield_query(cast, db) }
-        row && instantiate(row.to_h.stringify_keys)
+        find_one(cast)
+      rescue ActiveRecord::RecordNotFound
+        nil
       end
 
       def find_by!(attributes)
@@ -135,19 +136,11 @@ module StatusGraph
       end
 
       def find_one(id)
-        cast = cast_id(id)
-        row = (read { |db| yield_query(cast, db) } if cast)
-        return instantiate(row.to_h.stringify_keys) if row
-
         raise ActiveRecord::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
       end
 
       def find_many(ids)
-        cast_ids = ids.map { |id| cast_id(id) }
-        valid = cast_ids.compact.uniq
-        return [] if valid.empty?
-
-        read { |db| yield_query(valid, db) }.map { |row| instantiate(row.to_h.stringify_keys) }
+        Array(ids).filter_map { |id| find_by(id: id) }
       end
     end
 

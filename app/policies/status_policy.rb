@@ -56,11 +56,7 @@ class StatusPolicy < ApplicationPolicy
   def mention_exists?
     return false if current_account.nil?
 
-    if record.mentions.loaded?
-      record.mentions.any? { |mention| mention.account_id == current_account.id }
-    else
-      record.mentions.exists?(account: current_account)
-    end
+    record.mentions.any? { |mention| mention.account_id == current_account.id }
   end
 
   def author_blocking_domain?

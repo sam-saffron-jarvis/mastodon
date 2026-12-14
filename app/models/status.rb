@@ -429,6 +429,14 @@ class Status
     @replies ||= []
   end
 
+  def account_domain
+    account&.domain
+  end
+
+  def account_indexable?
+    !!account&.indexable?
+  end
+
   def in_reply_to_local_account?
     reply? && thread&.account&.local?
   end
@@ -932,6 +940,11 @@ class Status
   end
 
   def insert_record
+    if @built_conversation && !@built_conversation.persisted?
+      @built_conversation.save!
+      self.conversation_id = @built_conversation.id
+      @conversation = @built_conversation
+    end
     self.id = Mastodon::Snowflake.id_at(created_at) if explicit_id?
     binds = status_binds
     row = self.class.write do |db|
@@ -1031,8 +1044,6 @@ class Status
       self.conversation_id = thread.conversation_id if conversation_id.nil?
     elsif conversation_id.nil?
       root = Conversation.new
-      root.save!
-      self.conversation_id = root.id
       @built_conversation = root
     end
   end
