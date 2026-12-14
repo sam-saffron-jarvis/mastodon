@@ -444,17 +444,17 @@ module Mastodon
         NotificationMaintenanceQueries::DeleteFilteredForSenders
         NotificationMaintenanceQueries::UnfilterForSender
         NotificationMaintenanceQueries::DeleteSimilar
-        "NotificationMaintenanceQueries::DeleteSimilar[typed]"
-        "NotificationMaintenanceQueries::DeleteSimilar[untyped]"
+        NotificationMaintenanceQueries::DeleteSimilar[typed]
+        NotificationMaintenanceQueries::DeleteSimilar[untyped]
         NotificationPermissionQueries::Insert
         NotificationPermissionQueries::Update
         NotificationPermissionQueries::DeleteById
         NotificationPermissionQueries::Delete
-        "NotificationPermissionQueries::Delete[account]"
-        "NotificationPermissionQueries::Delete[from_account]"
-        "NotificationPermissionQueries::Delete[from_accounts]"
-        "NotificationPermissionQueries::Delete[account,from_account]"
-        "NotificationPermissionQueries::Delete[account,from_accounts]"
+        NotificationPermissionQueries::Delete[account]
+        NotificationPermissionQueries::Delete[from_account]
+        NotificationPermissionQueries::Delete[from_accounts]
+        NotificationPermissionQueries::Delete[account,from_account]
+        NotificationPermissionQueries::Delete[account,from_accounts]
         NotificationPolicyQueries::Insert
         NotificationPolicyQueries::Update
         NotificationPolicyQueries::Delete
@@ -476,23 +476,23 @@ module Mastodon
         NotificationQueries::Update
         NotificationQueries::Delete
         NotificationQueries::DeleteWhere
-        "NotificationQueries::DeleteWhere[account_id]"
-        "NotificationQueries::DeleteWhere[from_account_id]"
-        "NotificationQueries::DeleteWhere[from_account_ids]"
-        "NotificationQueries::DeleteWhere[id]"
-        "NotificationQueries::DeleteWhere[ids]"
+        NotificationQueries::DeleteWhere[account_id]
+        NotificationQueries::DeleteWhere[from_account_id]
+        NotificationQueries::DeleteWhere[from_account_ids]
+        NotificationQueries::DeleteWhere[id]
+        NotificationQueries::DeleteWhere[ids]
         NotificationRequestQueries::Insert
         NotificationRequestQueries::Update
         NotificationRequestQueries::Delete
         NotificationRequestQueries::DeleteWhere
-        "NotificationRequestQueries::DeleteWhere[account_id]"
-        "NotificationRequestQueries::DeleteWhere[from_account_id]"
-        "NotificationRequestQueries::DeleteWhere[from_account_ids]"
-        "NotificationRequestQueries::DeleteWhere[id]"
-        "NotificationRequestQueries::DeleteWhere[ids]"
-        "NotificationRequestQueries::DeleteWhere[account_id,from_account_id]"
-        "NotificationQueries::DeleteWhere[account_id,from_account_id]"
-        "NotificationQueries::DeleteWhere[account_id,from_account_ids]"
+        NotificationRequestQueries::DeleteWhere[account_id]
+        NotificationRequestQueries::DeleteWhere[from_account_id]
+        NotificationRequestQueries::DeleteWhere[from_account_ids]
+        NotificationRequestQueries::DeleteWhere[id]
+        NotificationRequestQueries::DeleteWhere[ids]
+        NotificationRequestQueries::DeleteWhere[account_id,from_account_id]
+        NotificationQueries::DeleteWhere[account_id,from_account_id]
+        NotificationQueries::DeleteWhere[account_id,from_account_ids]
       ).freeze,
       fasp_push_write: %w(
         FaspProviderQueries::Insert
