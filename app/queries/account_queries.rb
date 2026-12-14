@@ -59,7 +59,7 @@ module AccountQueries
     SELECT {account_json} FROM accounts a
     WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*domain*/ /*domain_null*/ /*not_domain*/ /*uris_not*/ /*uri*/
       /*uri_null*/ /*username*/ /*username_lower*/ /*actor_type*/ /*locked*/ /*not_locked*/
-      /*suspended*/ /*suspended_null*/ /*requested_deletion*/ /*without_requested_deletion*/
+      /*suspended*/ /*suspended_null*/ /*requested_deletion*/ /*without_requested_deletion*/ /*without_suspended*/
       /*moved_null*/ /*without_internal*/ /*without_instance_actor*/ /*local*/ /*remote*/
       /*discoverable*/ /*not_discoverable*/ /*silenced*/ /*without_silenced*/ /*sensitized*/
       /*without_memorial*/ /*memorial*/ /*indexable*/ /*not_indexable*/ /*show_media*/ /*not_show_media*/
