@@ -176,18 +176,7 @@ class Notification
     end
 
     def browserable(types: [], exclude_types: [], from_account_id: nil, include_filtered: false)
-      requested_types = if types.empty?
-                          TYPES
-                        else
-                          types.map(&:to_sym) & TYPES
-                        end
-      requested_types -= exclude_types.map(&:to_sym)
-
-      Collection.new.tap do |scope|
-        scope.apply_where(filtered: false) unless include_filtered || from_account_id.present?
-        scope.apply_where(from_account_id: from_account_id) if from_account_id.present?
-        scope.apply_where(type: requested_types) unless requested_types.size == TYPES.size
-      end
+      all.browserable(types: types, exclude_types: exclude_types, from_account_id: from_account_id, include_filtered: include_filtered)
     end
 
     def from_row(row)
@@ -294,7 +283,14 @@ class Notification
             @filters[:id] = value.to_i
           end
         when :type
-          @filters[:types] = Array(value).map(&:to_s)
+          types = Array(value).map(&:to_s)
+          if types.empty?
+            @filters[:no_types] = true
+            @filters.delete(:types)
+          else
+            @filters[:types] = types
+            @filters.delete(:no_types)
+          end
         when :filtered
           @filters[:filtered] = !!value
         when :group_key
@@ -313,6 +309,21 @@ class Notification
 
     def where(attributes = nil, **keywords)
       apply_where((attributes || {}).merge(keywords))
+    end
+
+    def browserable(types: [], exclude_types: [], from_account_id: nil, include_filtered: false)
+      requested_types = if types.empty?
+                          TYPES
+                        else
+                          types.map(&:to_sym) & TYPES
+                        end
+      requested_types -= exclude_types.map(&:to_sym)
+
+      copy = dup
+      copy.apply_where(filtered: false) unless include_filtered || from_account_id.present?
+      copy.apply_where(from_account_id: from_account_id) if from_account_id.present?
+      copy.apply_where(type: requested_types) unless requested_types.size == TYPES.size
+      copy
     end
 
     def without_suspended!
@@ -535,6 +546,7 @@ class Notification
         ids: @filters[:ids] || [],
         filtered: @filters.key?(:filtered) ? @filters[:filtered] : nil,
         types: @filters[:types] || [],
+        no_types: @filters[:no_types] == true,
         group_key: @grouped ? nil : @filters[:group_key],
         activity_type: @filters[:activity_type],
         activity_id: @filters[:activity_id]&.to_i,

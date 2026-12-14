@@ -21,6 +21,7 @@ module NotificationQueries
     AND (:id::bigint IS NULL OR notifications.id = :id::bigint)
     AND (cardinality(:ids::bigint[]) = 0 OR notifications.id = ANY(:ids::bigint[]))
     AND (:filtered::boolean IS NULL OR notifications.filtered = :filtered::boolean)
+    AND (NOT :no_types::boolean)
     AND (cardinality(:types::varchar[]) = 0 OR notifications.type = ANY(:types::varchar[]))
     AND (:group_key::varchar IS NULL OR notifications.group_key = :group_key::varchar)
     AND (:activity_type::varchar IS NULL OR notifications.activity_type = :activity_type::varchar)
