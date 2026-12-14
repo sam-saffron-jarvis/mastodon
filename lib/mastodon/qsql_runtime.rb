@@ -72,12 +72,17 @@ module Mastodon
 
       prefix = statement&.label
       message = prefix && !prefix.empty? ? "#{prefix}: #{error.message}" : error.message
+      serialization_error = if defined?(PG::SerializationFailure)
+                             PG::SerializationFailure
+                           elsif defined?(PG::TRSerializationFailure)
+                             PG::TRSerializationFailure
+                           end
       klass = case error
               when PG::ReadOnlySqlTransaction then ActiveRecord::ReadOnlyError
               when PG::UniqueViolation then ActiveRecord::RecordNotUnique
               when PG::ForeignKeyViolation then ActiveRecord::InvalidForeignKey
               when PG::NotNullViolation then ActiveRecord::NotNullViolation
-              when PG::SerializationFailure then ActiveRecord::SerializationFailure
+              when serialization_error then defined?(ActiveRecord::SerializationFailure) ? ActiveRecord::SerializationFailure : ActiveRecord::StatementInvalid
               when PG::QueryCanceled then defined?(ActiveRecord::QueryCanceled) ? ActiveRecord::QueryCanceled : ActiveRecord::StatementInvalid
               when PG::ConnectionBad, PG::ProtocolViolation then ActiveRecord::ConnectionNotEstablished
               when PG::Error then ActiveRecord::StatementInvalid
