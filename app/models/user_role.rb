@@ -97,7 +97,12 @@ class UserRole
     def last = to_a.last
     def size = to_a.size
     alias length size
-    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
+    def count(*a, &b)
+      return to_a.count(*a, &b) if a.any? || b
+      @rows = nil if @loader
+
+      to_a.size
+    end
     def find(id)
       to_a.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}")
     end

@@ -231,6 +231,15 @@ class Invite
     update!(expires_at: Time.now.utc)
   end
 
+  def reload
+    row = self.class.read { |db| InviteQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Invite with 'id'=#{id.inspect}" unless row
+
+    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+    errors.clear
+    self
+  end
+
   def user
     assigned_association(:user) || User.find_by(id: user_id)
   end

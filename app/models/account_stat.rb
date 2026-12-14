@@ -97,7 +97,12 @@ class AccountStat
     def any?(*args, &block) = to_a.any?(*args, &block)
     def size = to_a.size
     alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+    def count(*args, &block)
+      return to_a.count(*args, &block) if args.any? || block
+
+      @rows = nil
+      to_a.size
+    end
     def first(*) = to_a.first(*)
     def last = to_a.last
     def find_each(&block) = to_a.each(&block)

@@ -91,6 +91,7 @@ module Doorkeeper
         @binds = binds.dup
         @conditions = conditions.dup
         @rows = rows
+        @static_rows = !rows.nil? && parts.empty? && binds.empty? && conditions.empty?
       end
 
       def self.from_rows(rows)
@@ -171,7 +172,13 @@ module Doorkeeper
       def any?(*args, &block) = to_a.any?(*args, &block)
       def size = to_a.size
       alias length size
-      def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+      def count(*args, &block)
+        return to_a.count(*args, &block) if args.any? || block
+        return to_a.size if @static_rows
+
+        @rows = nil
+        to_a.size
+      end
       def first(*) = to_a.first(*)
       def last(*) = to_a.last(*)
       def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }

@@ -64,7 +64,12 @@ class Follow
     def last = to_a.last
     def size = to_a.size
     alias length size
-    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
+    def count(*a, &b)
+      return to_a.count(*a, &b) if a.any? || b
+      @rows = nil if @loader
+
+      to_a.size
+    end
     def exists?(conditions = nil)
       return any? if conditions.nil?
 

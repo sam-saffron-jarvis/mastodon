@@ -1713,7 +1713,7 @@ class Account
     user.association(:account).target = self if user.respond_to?(:association)
     unless user.persisted?
       user.account_id = id if user.respond_to?(:account_id=)
-      raise Mastodon::Persistence::RecordInvalid, user unless user.save
+      user.save
     end
   end
 

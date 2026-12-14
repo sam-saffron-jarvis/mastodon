@@ -183,6 +183,7 @@ class User
       @limit_value = limit
       @offset_value = offset
       @loaded = static_rows
+      @static_rows = !static_rows.nil?
     end
 
     def where(conditions = nil)
@@ -295,7 +296,13 @@ class User
 
     def size = to_a.size
     alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+    def count(*args, &block)
+      return to_a.count(*args, &block) if args.any? || block
+      return to_a.size if @static_rows
+
+      @loaded = nil
+      to_a.size
+    end
     def empty? = to_a.empty?
     def any?(*args, &block) = to_a.any?(*args, &block)
     def exists?(conditions = nil)
@@ -784,6 +791,7 @@ class User
       def polymorphic? = !!options[:polymorphic]
       def through_reflection = nil
       def active_record? = true
+      def active_record = User
     end
 
     def reflect_on_association(name)
