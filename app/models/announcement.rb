@@ -263,6 +263,7 @@ class Announcement
   def published? = published == true
   def all_day? = all_day == true
   def ends_at? = ends_at.present?
+  def starts_at? = starts_at.present?
 
   def notification_sent?
     notification_sent_at.present?
