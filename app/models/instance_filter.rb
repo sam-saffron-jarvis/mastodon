@@ -25,14 +25,14 @@ class InstanceFilter
     private
 
     def count
-      parts, binds = query_parts(include_order: false)
-      Instance.read { |db| InstanceQueries::FilterCount.variant(*parts).call(db, **binds) }
+      query, parts, binds = query_parts(include_order: false)
+      Instance.read { |db| query.variant(*parts).call(db, **binds) }
     end
 
     def rows(limit:, offset:)
-      parts, binds = query_parts(include_order: true)
+      query, parts, binds = query_parts(include_order: true)
       binds = binds.merge(limit: limit, offset: offset)
-      Instance.read { |db| InstanceQueries::FilterRows.variant(*parts).call(db, **binds) }
+      Instance.read { |db| query.variant(*parts).call(db, **binds) }
         .map { |row| Instance.from_row(row) }
     end
 
@@ -50,16 +50,21 @@ class InstanceFilter
         parts << :failing_domains
         binds[:failing_domains] = @conditions[:failing_domains]
       end
-      parts << order_part if include_order
-      [parts, binds]
-    end
-
-    def order_part
-      case @conditions[:order]
-      when :block then :order_by_block
-      when :allow then :order_by_allow
-      else :order_by_default
-      end
+      query = if include_order
+                case @conditions[:order]
+                when :block
+                  parts.delete(:limited_join)
+                  InstanceQueries::FilterRowsBlock
+                when :allow
+                  parts.delete(:allowed_join)
+                  InstanceQueries::FilterRowsAllow
+                else
+                  InstanceQueries::FilterRowsDefault
+                end
+              else
+                InstanceQueries::FilterCount
+              end
+      [query, parts, binds]
     end
   end
 

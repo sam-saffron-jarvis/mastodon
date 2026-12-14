@@ -65,9 +65,11 @@ module InstanceQueries
   Batch.optional(:searchable, "AND NOT EXISTS (SELECT 1 FROM domain_blocks db WHERE db.domain = instances.domain)")
     .optional(:after_domain, 'AND domain > :after_domain')
 
-  # Admin::InstancesController filters via InstanceFilter. FilterRows applies
-  # the stock join/filter conditions and explicit ordering shapes.
-  FilterRows = many <<~SQL
+  # Admin::InstancesController filters via InstanceFilter. The three row
+  # statements keep the ordering column in the FROM clause explicitly: each
+  # ordering is only valid with its matching join, so it is a separate query
+  # instead of an optional part.
+  FilterRowsDefault = many <<~SQL
     SELECT instances.domain, instances.accounts_count FROM instances
     /*limited_join*/
     /*allowed_join*/
@@ -75,18 +77,49 @@ module InstanceQueries
     WHERE TRUE
       /*by_domain*/
       /*failing_domains*/
-    ORDER BY /*order*/ instances.accounts_count DESC, instances.domain ASC
+    ORDER BY instances.accounts_count DESC, instances.domain ASC
     LIMIT :limit OFFSET :offset
   SQL
 
-  FilterRows.optional(:limited_join, 'INNER JOIN domain_blocks ON domain_blocks.domain = instances.domain')
+  FilterRowsDefault.optional(:limited_join, 'INNER JOIN domain_blocks ON domain_blocks.domain = instances.domain')
     .optional(:allowed_join, 'INNER JOIN domain_allows ON domain_allows.domain = instances.domain')
     .optional(:unavailable_join, 'INNER JOIN unavailable_domains ON unavailable_domains.domain = instances.domain')
     .optional(:by_domain, 'AND instances.domain LIKE :matches_pattern')
     .optional(:failing_domains, 'AND instances.domain = ANY(:failing_domains::varchar[])')
-    .optional(:order_by_block, order: 'domain_blocks.id DESC,')
-    .optional(:order_by_allow, order: 'domain_allows.id DESC,')
-    .optional(:order_by_default, order: 'instances.accounts_count DESC, instances.domain ASC,')
+
+  FilterRowsBlock = many <<~SQL
+    SELECT instances.domain, instances.accounts_count FROM instances
+    INNER JOIN domain_blocks ON domain_blocks.domain = instances.domain
+    /*allowed_join*/
+    /*unavailable_join*/
+    WHERE TRUE
+      /*by_domain*/
+      /*failing_domains*/
+    ORDER BY domain_blocks.id DESC, instances.accounts_count DESC, instances.domain ASC
+    LIMIT :limit OFFSET :offset
+  SQL
+
+  FilterRowsBlock.optional(:allowed_join, 'INNER JOIN domain_allows ON domain_allows.domain = instances.domain')
+    .optional(:unavailable_join, 'INNER JOIN unavailable_domains ON unavailable_domains.domain = instances.domain')
+    .optional(:by_domain, 'AND instances.domain LIKE :matches_pattern')
+    .optional(:failing_domains, 'AND instances.domain = ANY(:failing_domains::varchar[])')
+
+  FilterRowsAllow = many <<~SQL
+    SELECT instances.domain, instances.accounts_count FROM instances
+    INNER JOIN domain_allows ON domain_allows.domain = instances.domain
+    /*limited_join*/
+    /*unavailable_join*/
+    WHERE TRUE
+      /*by_domain*/
+      /*failing_domains*/
+    ORDER BY domain_allows.id DESC, instances.accounts_count DESC, instances.domain ASC
+    LIMIT :limit OFFSET :offset
+  SQL
+
+  FilterRowsAllow.optional(:limited_join, 'INNER JOIN domain_blocks ON domain_blocks.domain = instances.domain')
+    .optional(:unavailable_join, 'INNER JOIN unavailable_domains ON unavailable_domains.domain = instances.domain')
+    .optional(:by_domain, 'AND instances.domain LIKE :matches_pattern')
+    .optional(:failing_domains, 'AND instances.domain = ANY(:failing_domains::varchar[])')
 
   FilterCount = value <<~SQL
     SELECT COUNT(*) FROM instances
