@@ -43,7 +43,7 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
     to_remove = []
     to_add    = status_ids
 
-    StatusPin.where(account: @account).pluck(:status_id).each do |status_id|
+    StatusPin.where(account_id: @account.id).pluck(:status_id).each do |status_id|
       if status_ids.include?(status_id)
         to_add.delete(status_id)
       else
@@ -51,10 +51,12 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
       end
     end
 
-    StatusPin.where(account: @account, status_id: to_remove).delete_all unless to_remove.empty?
+    to_remove.each do |status_id|
+      StatusPin.find_by(account_id: @account.id, status_id: status_id)&.destroy
+    end
 
     to_add.each do |status_id|
-      StatusPin.create!(account: @account, status_id: status_id)
+      StatusPin.create!(account_id: @account.id, status_id: status_id)
     end
   end
 

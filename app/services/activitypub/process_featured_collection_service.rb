@@ -15,8 +15,8 @@ class ActivityPub::ProcessFeaturedCollectionService
     return unless @json['attributedTo'] == @account.uri
 
     with_redis_lock("collection:#{@json['id']}") do
-      Collection.transaction do
-        @collection = @account.collections.find_or_initialize_by(uri: @json['id'])
+      ApplicationRecord.transaction do
+        @collection = @account.collections.find_by(uri: @json['id']) || Collection.new(account_id: @account.id, uri: @json['id'])
 
         @collection.update!(collection_attributes)
 

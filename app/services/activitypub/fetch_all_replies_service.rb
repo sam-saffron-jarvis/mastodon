@@ -15,14 +15,13 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
   private
 
   def stored_parent_id
-    # Preserve Active Record's predicate semantics outside the scalar projection.
-    return Status.where(uri: @status_uri).pick(:id) unless @status_uri.is_a?(String) || @status_uri.nil?
-
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
       parent = if @status_uri.nil?
                  ActivityPubFetchRepliesQueries::StoredParentWithoutUri.call(db)
-               else
+               elsif @status_uri.is_a?(String)
                  ActivityPubFetchRepliesQueries::StoredParent.call(db, uri: @status_uri)
+               else
+                 ActivityPubReplyFilterQueries::StoredParentForUris.call(db, uris: Array(@status_uri).compact)
                end
       parent&.id
     end
@@ -46,21 +45,27 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
     # - but we have no local followers and thus don't get updates/deletes for
     parent_id = stored_parent_id
     unless parent_id.nil?
-      unsubscribed_replies = Status
-        .where.not(uri: uris)
-        .where(in_reply_to_id: parent_id)
-        .unsubscribed
-        .pluck(:uri)
+      unsubscribed_replies = Status.read do |db|
+        ActivityPubReplyFilterQueries::UnsubscribedReplyUris.call(db, parent_id: parent_id, uris: uris)
+      end
       uris.concat(unsubscribed_replies)
     end
 
-    dont_update = Status.where(uri: uris).should_not_fetch_replies.pluck(:uri)
+    unless uris.empty?
+      created_cutoff = Status::FETCH_REPLIES_INITIAL_WAIT_MINUTES.ago
+      fetched_cutoff = Status::FETCH_REPLIES_COOLDOWN_MINUTES.ago
+      dont_update = Status.read do |db|
+        ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: uris, created_cutoff: created_cutoff, fetched_cutoff: fetched_cutoff)
+      end
 
-    # touch all statuses that already exist and that we're about to update
-    Status.where(uri: uris).should_fetch_replies.touch_all(:fetched_replies_at)
+      # touch all statuses that already exist and that we're about to update
+      Status.write do |db|
+        ActivityPubReplyFilterQueries::TouchFetchedReplies.call(db, uris: uris, now: Time.now.utc, created_cutoff: created_cutoff, fetched_cutoff: fetched_cutoff)
+      end
 
-    # Reject all statuses that we already have in the db
-    uris = (uris - dont_update).take(MAX_REPLIES)
+      # Reject all statuses that we already have in the db
+      uris = (uris - dont_update).take(MAX_REPLIES)
+    end
 
     Rails.logger.debug { "FetchAllRepliesService - #{@collection_or_uri}: Fetching filtered statuses: #{uris}" }
     uris

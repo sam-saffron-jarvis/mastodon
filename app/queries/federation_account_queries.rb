@@ -20,4 +20,14 @@ module FederationAccountQueries
     WHERE a.domain IS NOT NULL AND a.id = :id
     LIMIT 1
   SQL
+
+  UnexpectedLocalFollowerAccounts = many <<~SQL.squish
+    SELECT {account_json}
+    FROM follows f JOIN accounts a ON a.id = f.account_id
+    WHERE f.target_account_id = :account_id
+      AND a.domain IS NULL
+      AND a.requested_deletion_at IS NULL
+      AND f.account_id <> ALL(:expected_ids::bigint[])
+    ORDER BY f.id DESC
+  SQL
 end
