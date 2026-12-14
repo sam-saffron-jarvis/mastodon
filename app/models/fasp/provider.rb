@@ -109,12 +109,17 @@ class Fasp::Provider
       all
     end
 
+    def cast_id(value)
+      return value if value.is_a?(Integer)
+      return nil if value.nil?
+
+      Integer(value.to_s, 10)
+    rescue ArgumentError, TypeError
+      nil
+    end
+
     def find(id)
-      cast = begin
-        Integer(id, 10)
-      rescue ArgumentError, TypeError
-        nil
-      end
+      cast = cast_id(id)
       row = (read { |db| FaspProviderQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
@@ -200,11 +205,7 @@ class Fasp::Provider
     def to_a
       @loaded ||= begin
         if @filters.key?(:id)
-          cast = begin
-            Integer(@filters[:id], 10)
-          rescue ArgumentError, TypeError
-            nil
-          end
+          cast = Fasp::Provider.cast_id(@filters[:id])
           row = cast && Fasp::Provider.read { |db| FaspProviderQueries::Find.call(db, id: cast) }
           list = row ? [Fasp::Provider.from_row(row)] : []
         elsif @capability_name
