@@ -160,6 +160,10 @@ class Status
     !!self[:rate_limit]
   end
 
+  def sensitive?
+    !!self[:sensitive]
+  end
+
   def rate_limit=(value)
     self[:rate_limit] = value
   end
@@ -1435,7 +1439,7 @@ class Status
       edited_at: cast_bind_time(edited_at), fetched_replies_at: cast_bind_time(fetched_replies_at),
       language: language, local: local?, ordered_media_attachment_ids: ordered_media_attachment_ids,
       poll_id: poll_id, quote_approval_policy: quote_approval_policy || 0,
-      reblog_of_id: reblog_of_id, reply: reply? || false, sensitive: sensitive? || false,
+      reblog_of_id: reblog_of_id, reply: reply? || false, sensitive: sensitive?,
       spoiler_text: spoiler_text.to_s, text: text.to_s, trendable: self[:trendable],
       updated_at: cast_bind_time(updated_at || Time.now.utc), uri: uri, url: url,
       visibility: visibility_value || 0, in_reply_to_account_id: in_reply_to_account_id,
