@@ -16,26 +16,110 @@
 #  created_at          :datetime         not null
 #  updated_at          :datetime         not null
 #
+class PreviewCardProvider
+  include StatusGraph::Record
 
-class PreviewCardProvider < ApplicationRecord
-  include Paginable
-  include DomainNormalizable
-  include Attachmentable
-  include Reviewable
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+  B = ActiveModel::Type::Boolean.new
 
-  ICON_MIME_TYPES = %w(image/x-icon image/vnd.microsoft.icon image/png).freeze
-  LIMIT = 1.megabyte
+  attribute :id, I
+  attribute :domain, ActiveModel::Type::String.new, default: ''
+  attribute :icon_content_type, ActiveModel::Type::String.new
+  attribute :icon_file_name, ActiveModel::Type::String.new
+  attribute :icon_file_size, I
+  attribute :icon_updated_at, T
+  attribute :requested_review_at, T
+  attribute :reviewed_at, T
+  attribute :trendable, B
+  attribute :created_at, T
+  attribute :updated_at, T
 
-  validates :domain, presence: true, uniqueness: true, domain: true
+  validates :domain, presence: true
 
-  has_attached_file :icon, styles: { static: { format: 'png', convert_options: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp' } }, validate_media_type: false
-  validates_attachment :icon, content_type: { content_type: ICON_MIME_TYPES }, size: { less_than: LIMIT }
-  remotable_attachment :icon, LIMIT
+  def icon
+    @icon ||= StatusGraph::Attachment.new(
+      collection: :preview_card_providers, attachment: :icon, record: self,
+      filename: icon_file_name, content_type: icon_content_type, local: false
+    )
+  end
 
-  scope :trendable, -> { where(trendable: true) }
-  scope :not_trendable, -> { where(trendable: false) }
+  def requires_review? = reviewed_at.nil?
+  def reviewed? = reviewed_at.present?
+  def requested_review? = requested_review_at.present?
+  def requires_review_notification? = requires_review? && !requested_review?
 
-  def self.matching_domain(domain)
-    where(domain: domain_variants(domain)).by_domain_length.first
+  class << self
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindPreviewCardProvider.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find PreviewCardProvider with 'id'=#{id.inspect}"
+    end
+
+    def matching_domain(domain)
+      variants = domain_variants(domain)
+      return if variants.empty?
+
+      row = read { |db| StatusGraphQueries::PreviewCardProvidersByDomains.call(db, domains: variants) }.min_by { |r| r.domain.to_s.length }
+      row && instantiate(row.to_h.stringify_keys)
+    end
+
+    def domain_variants(domain)
+      normalized = domain.to_s.downcase
+      parts = normalized.split('.')
+      (0...parts.length).map { |i| parts[i..].join('.') }
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+  end
+
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    return false if validate && !valid?
+
+    binds = {
+      domain: domain, icon_content_type: icon_content_type, icon_file_name: icon_file_name,
+      icon_file_size: icon_file_size, icon_updated_at: icon_updated_at&.getutc&.floor(6),
+      requested_review_at: requested_review_at&.getutc&.floor(6),
+      reviewed_at: reviewed_at&.getutc&.floor(6), trendable: self[:trendable],
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertPreviewCardProvider.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdatePreviewCardProvider.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    true
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
+  end
+
+  def destroy
+    self.class.write { |db| StatusGraphQueries::DeletePreviewCardProvider.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
   end
 end

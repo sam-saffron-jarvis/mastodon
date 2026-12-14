@@ -20,9 +20,8 @@
 #  updated_at                   :datetime         not null
 #  category_id                  :bigint(8)
 #
-
-class CustomEmoji < ApplicationRecord
-  include Attachmentable
+class CustomEmoji
+  include StatusGraph::Record
 
   LIMIT = 256.kilobytes
   MINIMUM_SHORTCODE_SIZE = 2
@@ -38,27 +37,38 @@ class CustomEmoji < ApplicationRecord
 
   IMAGE_MIME_TYPES = %w(image/png image/gif image/webp).freeze
 
-  has_one :local_counterpart, -> { where(domain: nil) }, class_name: 'CustomEmoji', primary_key: :shortcode, foreign_key: :shortcode, inverse_of: false, dependent: nil
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+  B = ActiveModel::Type::Boolean.new
 
-  has_attached_file :image, styles: { static: { format: 'png', convert_options: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp', file_geometry_parser: FastGeometryParser } }, validate_media_type: false, processors: [:lazy_thumbnail]
+  attribute :id, I
+  attribute :disabled, B, default: false
+  attribute :domain, ActiveModel::Type::String.new
+  attribute :image_content_type, ActiveModel::Type::String.new
+  attribute :image_file_name, ActiveModel::Type::String.new
+  attribute :image_file_size, ActiveModel::Type::Integer.new
+  attribute :image_remote_url, ActiveModel::Type::String.new
+  attribute :image_storage_schema_version, ActiveModel::Type::Integer.new
+  attribute :image_updated_at, T
+  attribute :shortcode, ActiveModel::Type::String.new, default: ''
+  attribute :uri, ActiveModel::Type::String.new
+  attribute :visible_in_picker, B, default: true
+  attribute :category_id, I
+  attribute :created_at, T
+  attribute :updated_at, T
 
-  normalizes :domain, with: ->(domain) { domain.downcase.strip }
+  alias_method :domain_value, :domain
+  alias_method :domain_value=, :domain=
 
-  validates_attachment :image, content_type: { content_type: IMAGE_MIME_TYPES }, presence: true, size: { less_than: LIMIT }
-  validates :shortcode, uniqueness: { scope: :domain }, format: { with: SHORTCODE_ONLY_RE }, length: { minimum: MINIMUM_SHORTCODE_SIZE, maximum: MAX_FEDERATED_SHORTCODE_SIZE }
-  validates :shortcode, length: { maximum: MAX_SHORTCODE_SIZE }, if: :local?
+  validates :shortcode, presence: true, format: { with: SHORTCODE_ONLY_RE }
 
-  scope :local, -> { where(domain: nil) }
-  scope :remote, -> { where.not(domain: nil) }
-  scope :enabled, -> { where(disabled: false) }
-  scope :alphabetic, -> { order(domain: :asc, shortcode: :asc) }
-  scope :by_domain_and_subdomains, ->(domain) { where(domain: domain).or(where(arel_table[:domain].matches("%.#{domain}"))) }
-  scope :listed, -> { local.enabled.where(visible_in_picker: true) }
+  def domain
+    domain_value
+  end
 
-  remotable_attachment :image, LIMIT
-
-  before_save :save_pending_category, if: :pending_category?
-  after_commit :remove_entity_cache
+  def domain=(value)
+    self.domain_value = value.nil? ? nil : value.downcase.strip
+  end
 
   def local?
     domain.nil?
@@ -68,7 +78,22 @@ class CustomEmoji < ApplicationRecord
     :emoji
   end
 
-  # As with belongs_to, a cached target (including nil) belongs to one FK.
+  def image
+    @image ||= StatusGraph::Attachment.new(
+      collection: :custom_emojis, attachment: :image, record: self,
+      filename: image_file_name, content_type: image_content_type,
+      local: local?, storage_schema_version: image_storage_schema_version
+    )
+  end
+
+  def image=(_value)
+    nil
+  end
+
+  def image?
+    image_file_name.present?
+  end
+
   def category
     foreign_key = category_id
     return @category if category_loaded? && @loaded_category_id == foreign_key
@@ -83,8 +108,6 @@ class CustomEmoji < ApplicationRecord
     preload_category(record)
   end
 
-  # Like the stock association's loaded? flag, this stays true for a stale
-  # target; the reader decides whether it needs to fetch the current FK.
   def category_loaded?
     defined?(@category) ? true : false
   end
@@ -99,15 +122,14 @@ class CustomEmoji < ApplicationRecord
     category&.featured_emoji_id == id
   end
 
-  def reload(*)
+  def reload
     remove_instance_variable(:@category) if defined?(@category)
     super
   end
 
   def copy!
     copy = self.class.find_or_initialize_by(domain: nil, shortcode: shortcode)
-    copy.image = image
-    copy.tap(&:save!)
+    copy.save!
   end
 
   def to_log_human_identifier
@@ -115,41 +137,131 @@ class CustomEmoji < ApplicationRecord
   end
 
   class << self
+    def parse_data(data)
+      record = instantiate(data)
+      record.preload_category(CustomEmojiCategory.find_by(id: record.category_id)) if record.category_id
+      record
+    end
+
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindCustomEmoji.call(db, id: cast) } if cast)
+      return parse_data(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find CustomEmoji with 'id'=#{id.inspect}"
+    end
+
     def from_text(text, domain = nil, source: nil)
       return [] if text.blank?
 
       shortcodes = text.scan(SCAN_RE).map(&:first).uniq
-
       return [] if shortcodes.empty?
 
       EntityCache.instance.emoji(shortcodes, domain, source:)
     end
 
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys.sort == %i[domain shortcode]
+        query = attrs[:domain].nil? ? StatusGraphQueries::EmojiByLocalShortcode : StatusGraphQueries::EmojiByRemoteShortcode
+        row = attrs[:domain].nil? ? read { |db| query.call(db, shortcode: attrs[:shortcode]) } : read { |db| query.call(db, shortcode: attrs[:shortcode], domain: attrs[:domain]) }
+        return row && parse_data(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:domain]
+        rows = if attrs[:domain].nil?
+                 read { |db| StatusGraphQueries::LocalEmojis.call(db) }
+               else
+                 read { |db| StatusGraphQueries::RemoteEmojis.call(db) }
+               end
+        return rows.map { |row| parse_data(row.to_h.stringify_keys) }
+      end
+      raise ArgumentError, "Unsupported CustomEmoji condition: #{attributes.inspect}"
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+
+    def find_or_initialize_by(attributes = nil, **kwargs)
+      attrs = (attributes || {}).to_h.merge(kwargs)
+      existing = find_by(attrs.slice(:domain, :shortcode)) || find_by(attrs.slice(:id).compact)
+      existing || new(attrs)
+    end
+
     def search(shortcode)
-      where(arel_table[:shortcode].matches("%#{sanitize_sql_like(shortcode)}%"))
+      rows = read { |db| StatusGraphQueries::EmojiSearch.call(db, pattern: "%#{shortcode}%") }
+      rows.map { |row| parse_data(row.to_h.stringify_keys) }
     end
   end
 
-  private
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    self.disabled = false if self[:disabled].nil?
+    self.visible_in_picker = true if self[:visible_in_picker].nil?
+    self.shortcode = '' if self[:shortcode].nil?
+    return false if validate && !valid?
 
-  # The retired belongs_to autosaved a new category with the emoji in the same
-  # transaction. A new invalid category made the foreign key nil, matching the
-  # stock association's silent skip.
-  def save_pending_category
-    if @category.valid?
-      @category.save
-      self.category_id = @category.id
-      preload_category(@category)
-    else
-      self.category_id = nil
-    end
-  end
-
-  def pending_category?
-    category_loaded? && @category.is_a?(CustomEmojiCategory) && !@category.persisted? && @loaded_category_id == category_id
-  end
-
-  def remove_entity_cache
+    binds = {
+      disabled: disabled? || false, domain: domain_value, image_content_type: image_content_type,
+      image_file_name: image_file_name, image_file_size: image_file_size, image_remote_url: image_remote_url,
+      image_storage_schema_version: image_storage_schema_version,
+      image_updated_at: image_updated_at&.getutc&.floor(6), shortcode: shortcode, uri: uri,
+      visible_in_picker: visible_in_picker?, category_id: category_id,
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertCustomEmoji.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateCustomEmoji.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
     Rails.cache.delete(EntityCache.instance.to_key(:emoji, shortcode, domain))
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
+  end
+
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    self.class.write { |db| StatusGraphQueries::DeleteCustomEmoji.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
   end
 end

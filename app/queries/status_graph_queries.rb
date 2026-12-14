@@ -441,6 +441,7 @@ module StatusGraphQueries
   DeleteStatusTrend = exec 'DELETE FROM status_trends WHERE id = :id'
 
   FindTagTrend = one 'SELECT * FROM tag_trends WHERE id = :id'
+  TagTrendByTag = one 'SELECT * FROM tag_trends WHERE tag_id = :tag_id LIMIT 1'
   InsertTagTrend = one <<~SQL
     INSERT INTO tag_trends (allowed, language, rank, score, tag_id)
     VALUES (:allowed, :language, :rank, :score, :tag_id) RETURNING *
@@ -465,6 +466,9 @@ module StatusGraphQueries
   DeletePreviewCardTrend = exec 'DELETE FROM preview_card_trends WHERE id = :id'
 
   FindPreviewCardProvider = one 'SELECT * FROM preview_card_providers WHERE id = :id'
+  PreviewCardProvidersByDomains = many(<<~SQL).skip_if_empty(:domains)
+    SELECT * FROM preview_card_providers WHERE lower(domain) = ANY(:domains::varchar[])
+  SQL
   PreviewCardProviderByDomain = one 'SELECT * FROM preview_card_providers WHERE domain = :domain LIMIT 1'
   InsertPreviewCardProvider = one <<~SQL
     INSERT INTO preview_card_providers (domain, icon_content_type, icon_file_name, icon_file_size,
@@ -484,6 +488,11 @@ module StatusGraphQueries
   DeletePreviewCardProvider = exec 'DELETE FROM preview_card_providers WHERE id = :id'
 
   FindCustomEmoji = one 'SELECT * FROM custom_emojis WHERE id = :id'
+  EmojiByLocalShortcode = one 'SELECT * FROM custom_emojis WHERE domain IS NULL AND shortcode = :shortcode LIMIT 1'
+  EmojiByRemoteShortcode = one 'SELECT * FROM custom_emojis WHERE domain = :domain AND shortcode = :shortcode LIMIT 1'
+  LocalEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NULL ORDER BY shortcode ASC'
+  RemoteEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NOT NULL ORDER BY domain ASC, shortcode ASC'
+  EmojiSearch = many 'SELECT * FROM custom_emojis WHERE shortcode ILIKE :pattern ORDER BY shortcode ASC'
   InsertCustomEmoji = one <<~SQL
     INSERT INTO custom_emojis (disabled, domain, image_content_type, image_file_name, image_file_size,
                                image_remote_url, image_storage_schema_version, image_updated_at,
@@ -521,6 +530,20 @@ module StatusGraphQueries
     WHERE id = :id RETURNING *
   SQL
   DeleteAccountConversation = exec 'DELETE FROM account_conversations WHERE id = :id'
+  AccountConversationsByMaxId = many <<~SQL
+    SELECT * FROM account_conversations
+    WHERE account_id = :account_id
+      AND (:max_id::bigint IS NULL OR last_status_id < :max_id)
+      AND (:since_id::bigint IS NULL OR last_status_id > :since_id)
+    ORDER BY last_status_id DESC LIMIT :limit
+  SQL
+  AccountConversationsByMinId = many <<~SQL
+    SELECT * FROM account_conversations
+    WHERE account_id = :account_id
+      AND (:min_id::bigint IS NULL OR last_status_id > :min_id)
+      AND (:max_id::bigint IS NULL OR last_status_id < :max_id)
+    ORDER BY last_status_id ASC LIMIT :limit
+  SQL
   AccountConversationMatching = one <<~SQL
     SELECT * FROM account_conversations
     WHERE account_id = :account_id AND conversation_id = :conversation_id

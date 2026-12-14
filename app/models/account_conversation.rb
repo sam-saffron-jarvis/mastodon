@@ -13,110 +13,250 @@
 #  conversation_id         :bigint(8)        not null
 #  last_status_id          :bigint(8)
 #
-
-class AccountConversation < ApplicationRecord
+class AccountConversation
+  include StatusGraph::Record
   include Redisable
+
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  IA = StatusGraph::Record::IntegerArrayType.new
+  B = ActiveModel::Type::Boolean.new
+
+  attribute :id, I
+  attribute :lock_version, ActiveModel::Type::Integer.new, default: 0
+  attribute :participant_account_ids, IA, default: []
+  attribute :status_ids, IA, default: []
+  attribute :unread, B, default: false
+  attribute :account_id, I
+  attribute :conversation_id, I
+  attribute :last_status_id, I
+
+  before_validation :set_last_status
+  validate :validate_uniqueness
 
   attr_writer :participant_accounts
 
-  before_validation :set_last_status
-  after_commit :push_to_streaming_api
-
-  belongs_to :account
-  belongs_to :conversation
-  belongs_to :last_status, class_name: 'Status'
-
-  def participant_account_ids=(arr)
-    self[:participant_account_ids] = arr.sort
+  def participant_account_ids=(value)
+    self[:participant_account_ids] = Array(value).map(&:to_i).sort
     @participant_accounts = nil
   end
 
   def participant_accounts
-    @participant_accounts ||= Account.where(id: participant_account_ids).to_a
-    @participant_accounts.presence || [account]
+    @participant_accounts ||= participant_account_ids.filter_map { |id| Account.find_by(id: id) }
+    @participant_accounts.presence || [account].compact
+  end
+
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def conversation
+    return @conversation if defined?(@conversation)
+
+    @conversation = conversation_id && Conversation.find_by(id: conversation_id)
+  end
+
+  def preload_conversation(record)
+    @conversation = record
+    self
+  end
+
+  def last_status
+    return @last_status if defined?(@last_status)
+
+    @last_status = last_status_id && Status.find_by(id: last_status_id)
+  end
+
+  def preload_last_status(record)
+    @last_status = record
+    self
   end
 
   class << self
-    def to_a_paginated_by_id(limit, options = {})
-      array = begin
-        if options[:min_id]
-          paginate_by_min_id(limit, options[:min_id], options[:max_id]).reverse
-        else
-          paginate_by_max_id(limit, options[:max_id], options[:since_id]).to_a
-        end
-      end
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindAccountConversation.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
 
+      raise ActiveRecord::RecordNotFound, "Couldn't find AccountConversation with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.key?(:account) && attrs.key?(:conversation_id) && attrs.key?(:participant_account_ids)
+        account_id = attrs[:account]&.id || attrs[:account_id]
+        row = read do |db|
+          StatusGraphQueries::AccountConversationMatching.call(
+            db, account_id: account_id, conversation_id: attrs[:conversation_id],
+            participant_account_ids: Array(attrs[:participant_account_ids]).map(&:to_i).sort
+          )
+        end
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+
+    def find_or_initialize_by(attributes = nil, **kwargs)
+      attrs = (attributes || {}).to_h.merge(kwargs)
+      find_by(attrs.slice(:account, :account_id, :conversation_id, :participant_account_ids)) || new(attrs)
+    end
+
+    def to_a_paginated_by_id(limit, options = {})
+      array = if options[:min_id]
+                paginate_by_min_id(limit, options[:min_id], options[:max_id]).reverse
+              else
+                paginate_by_max_id(limit, options[:max_id], options[:since_id])
+              end
       preload_participants(array)
     end
 
-    def preload_participants(array)
-      participant_ids = array.flat_map(&:participant_account_ids)
-      accounts_by_id = Account.where(id: participant_ids).index_by(&:id)
-
-      array.each do |conversation|
-        conversation.participant_accounts = conversation.participant_account_ids.filter_map { |id| accounts_by_id[id] }
+    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
+      rows = read do |db|
+        StatusGraphQueries::AccountConversationsByMaxId.call(
+          db, account_id: CurrentAccountContext.id, limit: limit,
+          max_id: max_id.presence&.to_i, since_id: since_id.presence&.to_i
+        )
       end
-
-      array
+      rows.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
     def paginate_by_min_id(limit, min_id = nil, max_id = nil)
-      query = order(arel_table[:last_status_id].asc).limit(limit)
-      query = query.where(arel_table[:last_status_id].gt(min_id)) if min_id.present?
-      query = query.where(arel_table[:last_status_id].lt(max_id)) if max_id.present?
-      query
+      rows = read do |db|
+        StatusGraphQueries::AccountConversationsByMinId.call(
+          db, account_id: CurrentAccountContext.id, limit: limit,
+          min_id: min_id.presence&.to_i, max_id: max_id.presence&.to_i
+        )
+      end
+      rows.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
-    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      query = order(arel_table[:last_status_id].desc).limit(limit)
-      query = query.where(arel_table[:last_status_id].lt(max_id)) if max_id.present?
-      query = query.where(arel_table[:last_status_id].gt(since_id)) if since_id.present?
-      query
+    def preload_participants(array)
+      ids = array.flat_map(&:participant_account_ids).uniq
+      accounts_by_id = ids.to_h { |id| [id, Account.find_by(id: id)] }.compact
+      array.each do |conversation|
+        conversation.participant_accounts = conversation.participant_account_ids.filter_map { |id| accounts_by_id[id] }
+      end
+      array
     end
 
     def add_status(recipient, status)
-      conversation = find_or_initialize_by(account: recipient, conversation_id: status.conversation_id, participant_account_ids: participants_from_status(recipient, status))
-
+      conversation = find_or_initialize_by(account: recipient, conversation_id: status.conversation_id,
+                                          participant_account_ids: participants_from_status(recipient, status))
       return conversation if conversation.status_ids.include?(status.id)
 
-      conversation.status_ids << status.id
+      conversation.status_ids = conversation.status_ids + [status.id]
       conversation.unread = status.account_id != recipient.id
       conversation.save
       conversation
-    rescue ActiveRecord::StaleObjectError
-      retry
     end
 
     def remove_status(recipient, status)
-      conversation = find_by(account: recipient, conversation_id: status.conversation_id, participant_account_ids: participants_from_status(recipient, status))
-
+      conversation = find_by(account: recipient, conversation_id: status.conversation_id,
+                             participant_account_ids: participants_from_status(recipient, status))
       return if conversation.nil?
 
-      conversation.status_ids.delete(status.id)
-
+      conversation.status_ids = conversation.status_ids - [status.id]
       if conversation.status_ids.empty?
         conversation.destroy
       else
         conversation.save
       end
-
       conversation
-    rescue ActiveRecord::StaleObjectError
-      retry
     end
-
-    private
 
     def participants_from_status(recipient, status)
-      ((status.active_mentions.pluck(:account_id) + [status.account_id]).uniq - [recipient.id]).sort
+      ((status.active_mentions.map(&:account_id) + [status.account_id]).uniq - [recipient.id]).sort
     end
+  end
+
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    self.lock_version ||= 0
+    self.status_ids ||= []
+    self.participant_account_ids ||= []
+    self.unread = false if self[:unread].nil?
+    return false if validate && !valid?
+
+    binds = {
+      account_id: account_id, conversation_id: conversation_id, last_status_id: last_status_id,
+      lock_version: lock_version || 0, participant_account_ids: participant_account_ids,
+      status_ids: status_ids, unread: unread? || false,
+    }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertAccountConversation.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateAccountConversation.call(db, id: id, **binds.except(:account_id, :conversation_id)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    push_to_streaming_api
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
+  end
+
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    self.class.write { |db| StatusGraphQueries::DeleteAccountConversation.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
   end
 
   private
 
   def set_last_status
-    self.status_ids     = status_ids.sort
+    self.status_ids = Array(status_ids).sort
     self.last_status_id = status_ids.last
+  end
+
+  def validate_uniqueness
+    return unless account_id && conversation_id
+
+    row = self.class.read do |db|
+      StatusGraphQueries::AccountConversationMatching.call(
+        db, account_id: account_id, conversation_id: conversation_id,
+        participant_account_ids: participant_account_ids
+      )
+    end
+    errors.add(:account_id, :taken) if row && row.id != id
   end
 
   def push_to_streaming_api
@@ -131,5 +271,9 @@ class AccountConversation < ApplicationRecord
 
   def streaming_channel
     "timeline:direct:#{account_id}"
+  end
+
+  module CurrentAccountContext
+    def self.id = Thread.current[:account_conversation_account_id]
   end
 end
