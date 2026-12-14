@@ -16,13 +16,21 @@ class Instance < ApplicationRecord
   attr_accessor :failure_days
 
   with_options foreign_key: :domain, primary_key: :domain, inverse_of: false do
-    belongs_to :domain_block
-
     has_many :accounts, dependent: nil
     # InstanceModerationNote is retired. The materialised view is read-only, so
     # its retired `dependent: :destroy` could never run; this reader keeps the
     # association's call sites (ordered read and blank form) intact.
   end
+
+  # DomainBlock is retired; its exact-domain row is read through an explicit
+  # qsql lookup instead of the former belongs_to association.
+  def domain_block
+    return @domain_block if defined?(@domain_block)
+
+    @domain_block = DomainBlock.find_by(domain: domain)
+  end
+
+  attr_writer :domain_block
 
   # UnavailableDomain is retired; its row is read through an explicit qsql
   # lookup instead of the former belongs_to association.
@@ -48,7 +56,7 @@ class Instance < ApplicationRecord
 
   attr_writer :domain_allow
 
-  scope :searchable, -> { where.not(domain: DomainBlock.select(:domain)) }
+  scope :searchable, -> { where('instances.domain NOT IN (SELECT domain FROM domain_blocks)') }
   scope :matches_domain, ->(value) { where(arel_table[:domain].matches("%#{value}%")) }
   scope :domain_starts_with, ->(value) { where(arel_table[:domain].matches("#{sanitize_sql_like(value)}%", false, true)) }
   scope :by_domain_and_subdomains, ->(domain) { where("reverse('.' || domain) LIKE reverse(?)", "%.#{domain}") }

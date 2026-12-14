@@ -36,7 +36,7 @@ module Mastodon::CLI
     def purge(*domains)
       domains            = domains.map { |domain| TagManager.instance.normalize_domain(domain) }
       account_scope      = Account.none
-      domain_block_scope = DomainBlock.none
+      domain_block_scope = nil
       emoji_scope        = CustomEmoji.none
 
       # Sanity check on command arguments
@@ -60,7 +60,7 @@ module Mastodon::CLI
 
         if options[:purge_domain_blocks]
           domain_block_scope = DomainBlock.where(domain: domains)
-          domain_block_scope = domain_block_scope.or(DomainBlock.where(DomainBlock.arel_table[:domain].matches_any(subdomain_patterns))) unless subdomain_patterns.empty?
+          domain_block_scope = domain_block_scope.where_domain_patterns(subdomain_patterns) unless subdomain_patterns.empty?
         end
 
         if options[:by_uri]
@@ -81,9 +81,9 @@ module Mastodon::CLI
 
       say("Removed #{processed} accounts#{dry_run_mode_suffix}", :green)
 
-      if options[:purge_domain_blocks]
+      if options[:purge_domain_blocks] && domain_block_scope
         domain_block_count = domain_block_scope.count
-        domain_block_scope.in_batches.destroy_all unless dry_run?
+        domain_block_scope.destroy_all unless dry_run?
         say("Removed #{domain_block_count} domain blocks#{dry_run_mode_suffix}", :green)
       end
 
