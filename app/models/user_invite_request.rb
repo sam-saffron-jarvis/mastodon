@@ -143,6 +143,11 @@ class UserInviteRequest
       find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find UserInviteRequest")
     end
 
+    def all
+      where
+    end
+    alias unscoped all
+
     def where(conditions = nil)
       normalized = (conditions || {}).transform_keys(&:to_sym)
       parts = []

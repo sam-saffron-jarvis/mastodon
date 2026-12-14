@@ -395,6 +395,11 @@ class Keypair
       Collection.new.where(conditions)
     end
 
+    def all
+      Collection.new
+    end
+    alias unscoped all
+
     def unexpired
       Collection.new(parts: [:unexpired], binds: { now: Time.now.utc })
     end

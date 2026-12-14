@@ -48,6 +48,30 @@ class User
     email_regexp: /\A[^@\s]+@[^@\s]+\z/,
     sign_in_after_reset_password: true,
     sign_in_after_change_password: true,
+    pepper: nil,
+    stretches: 10,
+    request_keys: [],
+    params_authenticatable: true,
+    http_authenticatable: false,
+    skip_session_storage: [:http_auth],
+    http_authentication_key: :email,
+    otp_secret_length: 32,
+    otp_allowed_drift: 30,
+    otp_encrypted_attribute_options: {},
+    otp_secret_encryption_key: nil,
+    otp_backup_code_length: 16,
+    otp_number_of_backup_codes: 10,
+    remember_for: 2.weeks,
+    extend_remember_period: false,
+    rememberable_options: {},
+    expire_all_remember_me_on_sign_out: true,
+    timeout_in: 30.minutes,
+    maximum_attempts: 5,
+    lock_strategy: :failed_attempts,
+    unlock_strategy: :both,
+    unlock_in: 1.hour,
+    unlock_keys: [:email],
+    last_attempt_warning: true,
   }.freeze
 
   class ArrayType < ActiveModel::Type::Value
@@ -110,6 +134,7 @@ class User
   attribute :confirm_password, :string
 
   attr_accessor :registration_form_time, :password_confirmation
+  attr_reader :password, :current_password
   attr_reader :invite_code, :sign_in_token_attempt, :current_account
   attr_writer :current_account
 
@@ -435,16 +460,50 @@ class User
       reset_password_keys confirmation_keys authentication_keys case_insensitive_keys
       strip_whitespace_keys send_email_changed_notification send_password_change_notification
       password_length email_regexp sign_in_after_reset_password sign_in_after_change_password
+      pepper stretches request_keys params_authenticatable http_authenticatable
+      skip_session_storage http_authentication_key otp_secret_length otp_allowed_drift
+      otp_encrypted_attribute_options otp_secret_encryption_key otp_backup_code_length
+      otp_number_of_backup_codes remember_for extend_remember_period rememberable_options
+      expire_all_remember_me_on_sign_out timeout_in maximum_attempts lock_strategy
+      unlock_strategy unlock_in unlock_keys last_attempt_warning
     ).freeze
 
     DEVISE_CONFIG_NAMES.each do |config_name|
       define_method(config_name) do
+        return instance_variable_get(:"@#{config_name}") if instance_variable_defined?(:"@#{config_name}")
+
         if Devise.respond_to?(config_name)
           value = Devise.public_send(config_name)
           return value unless value.nil?
         end
         DEVISE_DEFAULTS[config_name]
       end
+
+      define_method(:"#{config_name}=") do |value|
+        instance_variable_set(:"@#{config_name}", value)
+      end
+    end
+
+    # Mastodon passes these as options to `devise` in the stock model; keep
+    # the same class-level defaults on the plain model.
+    def otp_secret_length
+      return @otp_secret_length if defined?(@otp_secret_length)
+
+      @otp_secret_length = 32
+    end
+
+    def otp_secret_length=(value)
+      @otp_secret_length = value
+    end
+
+    def otp_number_of_backup_codes
+      return @otp_number_of_backup_codes if defined?(@otp_number_of_backup_codes)
+
+      @otp_number_of_backup_codes = 10
+    end
+
+    def otp_number_of_backup_codes=(value)
+      @otp_number_of_backup_codes = value
     end
 
     def omniauth_providers
@@ -456,6 +515,10 @@ class User
       @devise_modules |= modules.map(&:to_sym)
       @devise_options ||= {}
       @devise_options.merge!(options)
+      options.each do |key, value|
+        writer = :"#{key}="
+        public_send(writer, value) if respond_to?(writer)
+      end
       self
     end
 
@@ -704,10 +767,10 @@ class User
       where(attributes).first || new(attributes)
     end
 
-    def generate_otp_secret
-      ROTP::Base32.random(32)
+    def generate_otp_secret(length = otp_secret_length)
+      ROTP::Base32.random(length)
     rescue StandardError
-      ROTP::Base32.random_base32(32)
+      ROTP::Base32.random_base32(length)
     end
 
     def skip_mx_check? = Rails.env.local?
@@ -1510,6 +1573,12 @@ class User
     return value if loaded
 
     UserInviteRequest.find_by(user_id: id)
+  end
+
+  def build_invite_request(attributes = {})
+    request = UserInviteRequest.new({ user_id: id }.merge(attributes))
+    association(:invite_request).target = request
+    request
   end
 
   def invite_request_attributes=(attributes)

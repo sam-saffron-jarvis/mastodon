@@ -161,6 +161,11 @@ class UserIp
       Collection.new.where(conditions)
     end
 
+    def all
+      Collection.new
+    end
+    alias unscoped all
+
     def count(conditions = nil)
       return where(conditions).count unless conditions.nil?
 

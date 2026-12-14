@@ -275,6 +275,11 @@ class AccountReachFilter
       Collection.new.where(conditions)
     end
 
+    def all
+      Collection.new
+    end
+    alias unscoped all
+
     def exists?(conditions = {})
       where(conditions).exists?
     end

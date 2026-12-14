@@ -1819,6 +1819,18 @@ class Account
     AccountStatusesCleanupPolicy.find_by(account_id: id)
   end
 
+  def build_statuses_cleanup_policy(attributes = {})
+    policy = AccountStatusesCleanupPolicy.new({ account_id: id }.merge(attributes))
+    association(:statuses_cleanup_policy).target = policy
+    policy
+  end
+
+  def create_statuses_cleanup_policy(attributes = {})
+    policy = build_statuses_cleanup_policy(attributes)
+    policy.save!
+    policy
+  end
+
   def notification_policy
     loaded, value = preloaded_value(:notification_policy)
     return value if loaded

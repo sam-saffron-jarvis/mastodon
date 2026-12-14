@@ -285,6 +285,14 @@ class AccountStat
       find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountStat")
     end
 
+    def find_or_create_by(attributes = nil)
+      find_by(attributes) || create(attributes)
+    end
+
+    def find_or_create_by!(attributes = nil)
+      find_by(attributes) || create!(attributes)
+    end
+
     def where(conditions = nil)
       Collection.new.where(conditions)
     end
