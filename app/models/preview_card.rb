@@ -236,6 +236,22 @@ class PreviewCard
       raise ActiveRecord::RecordNotFound, "Couldn't find PreviewCard with 'id'=#{id.inspect}"
     end
 
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:url]
+        row = read { |db| StatusGraphQueries::FindPreviewCardByUrl.call(db, url: attrs[:url]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def find_or_initialize_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      return find_by(url: attrs[:url]) || new(url: attrs[:url]) if attrs.keys == [:url]
+
+      raise ArgumentError, "Unsupported PreviewCard condition: #{attributes.inspect}"
+    end
+
     def create(attributes = nil, **kwargs, &block)
       record = new(attributes, **kwargs)
       block&.call(record)

@@ -30,9 +30,18 @@ class ActivityPub::RepliesController < ActivityPub::BaseController
   end
 
   def set_replies
-    @replies = only_other_accounts? ? Status.where.not(account_id: @account.id).joins(:account).merge(Account.without_suspended) : @account.statuses
-    @replies = @replies.distributable_visibility.where(in_reply_to_id: @status.id)
-    @replies = @replies.paginate_by_min_id(DESCENDANTS_LIMIT, params[:min_id])
+    parts = []
+    binds = { status_id: @status.id, limit: DESCENDANTS_LIMIT }
+    if only_other_accounts?
+      parts << :only_other
+      binds[:account_id] = @account.id
+    end
+    if params[:min_id].present?
+      parts << :min_id
+      binds[:min_id] = params[:min_id].to_i
+    end
+    query = parts.empty? ? StatusGraphQueries::ActivityPubReplies : StatusGraphQueries::ActivityPubReplies.variant(*parts)
+    @replies = Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
   end
 
   def replies_collection_presenter

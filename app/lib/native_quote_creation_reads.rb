@@ -7,6 +7,7 @@ module NativeQuoteCreationReads
   end
 
   def self.load_target_account(status)
+    return unless Status.respond_to?(:connection_pool)
     association = status.association(:account)
     return if association.loaded? || association.target || status.strict_loading?
     return if association.klass != Account || association.reflection.has_scope? || association.reflection.strict_loading?

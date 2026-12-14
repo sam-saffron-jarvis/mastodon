@@ -24,11 +24,15 @@ class ActivityPub::Forwarder
   end
 
   def reblogged_by_account_ids
-    @reblogged_by_account_ids ||= @status.reblogs.includes(:account).references(:account).merge(Account.local).pluck(:account_id)
+    @reblogged_by_account_ids ||= Status.read do |db|
+      StatusGraphQueries::LocalRebloggerAccountIdsForStatus.call(db, status_id: @status.id).map(&:account_id)
+    end
   end
 
   def quoted_by_account_ids
-    @quoted_by_account_ids ||= @status.quotes.includes(:account).references(:account).merge(Account.local).pluck(:account_id)
+    @quoted_by_account_ids ||= Status.read do |db|
+      StatusGraphQueries::LocalQuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
+    end
   end
 
   def shared_by_account_ids

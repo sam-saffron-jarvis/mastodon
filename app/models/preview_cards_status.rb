@@ -17,6 +17,16 @@ class PreviewCardsStatus
   attribute :status_id, I
   attribute :url, ActiveModel::Type::String.new
 
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
+  end
+
+  def preview_card=(record)
+    @preview_card = record
+    self.preview_card_id = record&.id
+  end
+
   def id
     [preview_card_id, status_id]
   end
@@ -53,6 +63,20 @@ class PreviewCardsStatus
       super
     end
 
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+
     def where(attributes)
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:status_id]
@@ -67,6 +91,7 @@ class PreviewCardsStatus
     binds = { preview_card_id: preview_card&.id || preview_card_id, status_id: status_id,
               url: url || preview_card&.original_url || preview_card&.url }
     self.class.write { |db| StatusGraphQueries::InsertPreviewCardsStatus.call(db, **binds) }
+    @status&.preload_preview_cards_status(self) if @status.respond_to?(:preload_preview_cards_status)
     mark_persisted
     true
   end

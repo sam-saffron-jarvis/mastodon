@@ -53,51 +53,16 @@ class StatusCacheHydrator
   end
 
   def fill_status_payload(payload, status, account, nested: false, fresh: true)
-    # Build the same exists fragment the retired model produced, including the
-    # bind parameters, so the combined fan-out statement keeps one cached plan
-    # per shape instead of one per viewer/conversation pair.
-    conversation_mutes = Arel::Table.new(:conversation_mutes)
-    mute_account_id = Arel::Nodes::BindParam.new(
-      ActiveRecord::Relation::QueryAttribute.new('account_id', account.id, ActiveRecord::Type::BigInteger.new)
-    )
-    mute_conversation_id = Arel::Nodes::BindParam.new(
-      ActiveRecord::Relation::QueryAttribute.new('conversation_id', status.conversation_id, ActiveRecord::Type::BigInteger.new)
-    )
+    reblogged = Status.where(account_id: account.id, reblog_of_id: status.id).exists?
+    favourited = FavouriteRepository.status_ids(account.id, [status.id]).any?
+    bookmarked = BookmarkRepository.status_ids(account.id, [status.id]).any?
+    muted = status.conversation_id.present? && NativeConversationMute.muting?(account.id, status.conversation_id)
 
-    bookmarks = BookmarkRepository::TABLE
-    favourites = FavouriteRepository::TABLE
-    favourite_account_id = Arel::Nodes::BindParam.new(
-      ActiveRecord::Relation::QueryAttribute.new('account_id', account.id, ActiveRecord::Type::BigInteger.new)
-    )
-    favourite_status_id = Arel::Nodes::BindParam.new(
-      ActiveRecord::Relation::QueryAttribute.new('status_id', status.id, ActiveRecord::Type::BigInteger.new)
-    )
-    queries = [
-      favourites.project(1).where(
-        favourites[:account_id].eq(favourite_account_id).and(favourites[:status_id].eq(favourite_status_id))
-      ).exists.as('favourited'),
-      Status.where(account_id: account.id, reblog_of_id: status.id).arel.exists.as('reblogged'),
-      conversation_mutes.project(conversation_mutes[Arel.star]).where(
-        conversation_mutes[:account_id].eq(mute_account_id).and(
-          conversation_mutes[:conversation_id].eq(mute_conversation_id)
-        )
-      ).exists.as('muted'),
-      bookmarks.project(1).where(bookmarks[:account_id].eq(account.id).and(bookmarks[:status_id].eq(status.id))).exists.as('bookmarked'),
-    ]
-
-    if status.account_id == account.id
-      queries.push(
-        StatusPin.where(account_id: account.id, status_id: status.id).arel.exists.as('pinned')
-      )
-    end
-
-    flags = Status.connection.select_one(Arel::SelectManager.new.project(queries))
-
-    payload[:favourited] = flags['favourited']
-    payload[:reblogged]  = flags['reblogged']
-    payload[:muted]      = flags['muted']
-    payload[:bookmarked] = flags['bookmarked']
-    payload[:pinned]     = flags['pinned'] if status.account_id == account.id
+    payload[:favourited] = favourited
+    payload[:reblogged]  = reblogged
+    payload[:muted]      = muted
+    payload[:bookmarked] = bookmarked
+    payload[:pinned]     = !!StatusPin.find_by(status_id: status.id, account_id: account.id) if status.account_id == account.id
     payload[:filtered]   = mapped_applied_custom_filter(account, status)
     payload[:quote_approval][:current_user] = status.quote_policy_for_account(account) if payload[:quote_approval]
     payload[:quote] = hydrate_quote_payload(payload[:quote], status.quote, account, nested:) if payload[:quote]

@@ -29,9 +29,7 @@ class Api::V1::Statuses::QuotesController < Api::V1::Statuses::BaseController
   end
 
   def set_statuses
-    scope = default_statuses
-    scope = scope.not_excluded_by_account(current_account) unless current_account.nil?
-    @statuses = scope.merge(paginated_quotes).to_a
+    @statuses = load_statuses
 
     # Store next page info before filtering
     @records_continue = @statuses.size == limit_param(DEFAULT_STATUSES_LIMIT)
@@ -46,16 +44,19 @@ class Api::V1::Statuses::QuotesController < Api::V1::Statuses::BaseController
     end
   end
 
-  def default_statuses
-    Status.includes(:quote).references(:quote)
-  end
-
-  def paginated_quotes
-    @status.quotes.accepted.paginate_by_max_id(
-      limit_param(DEFAULT_STATUSES_LIMIT),
-      params[:max_id],
-      params[:since_id]
-    )
+  def load_statuses
+    parts = []
+    binds = { quoted_status_id: @status.id, limit: limit_param(DEFAULT_STATUSES_LIMIT) }
+    if params[:max_id].present?
+      parts << :max_id
+      binds[:max_id] = params[:max_id].to_i
+    end
+    if params[:since_id].present?
+      parts << :since_id
+      binds[:since_id] = params[:since_id].to_i
+    end
+    query = parts.empty? ? StatusGraphQueries::QuotesAcceptedStatuses : StatusGraphQueries::QuotesAcceptedStatuses.variant(*parts)
+    Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
   end
 
   def next_path

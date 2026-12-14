@@ -55,6 +55,29 @@ module StatusGraphQueries
     .optional(:before_id, 'AND s.id < :before_id')
     .optional(:after_id, 'AND s.id > :after_id')
 
+
+  AccountStatuses = many <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.account_id = :account_id
+      /*kept*/ /*visibilities*/
+      /*visibility_public_or_private_mentioned*/ /*visibility_list_or_mentioned*/
+      /*visibility_distributable_or_mentioned*/ /*visibility_mentioned*/
+      /*reblog_filter*/ /*pinned*/ /*media*/ /*no_replies*/ /*no_reblogs*/ /*tagged*/
+    ORDER BY s.id DESC
+  SQL
+  AccountStatuses.optional(:kept, 'AND s.deleted_at IS NULL')
+    .optional(:visibilities, 'AND s.visibility = ANY(:visibilities::int[])')
+    .optional(:visibility_public_or_private_mentioned, 'AND (s.visibility IN (0,1) OR (s.visibility = 2 AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent)))')
+    .optional(:visibility_list_or_mentioned, 'AND (s.visibility IN (0,1,2) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent))')
+    .optional(:visibility_distributable_or_mentioned, 'AND (s.visibility IN (0,1) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent))')
+    .optional(:visibility_mentioned, 'AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id AND NOT m.silent)')
+    .optional(:reblog_filter, 'AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses rs JOIN accounts ra ON ra.id = rs.account_id WHERE rs.id = s.reblog_of_id AND (ra.domain IS NULL OR NOT (ra.domain = ANY(:excluded_domains::text[]))) AND NOT (ra.id = ANY(:excluded_account_ids::bigint[]))))')
+    .optional(:pinned, 'AND EXISTS (SELECT 1 FROM status_pins p WHERE p.account_id = :account_id AND p.status_id = s.id)')
+    .optional(:media, 'AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id AND ma.account_id = :account_id)')
+    .optional(:no_replies, 'AND s.reply = FALSE')
+    .optional(:no_reblogs, 'AND s.reblog_of_id IS NULL')
+    .optional(:tagged, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = :tag_id)')
+
   StatusesByIdsAndAccount = many(<<~SQL).skip_if_empty(:ids)
     SELECT s.* FROM statuses s
     WHERE s.id = ANY(:ids::bigint[]) AND s.account_id = :account_id AND s.deleted_at IS NULL
@@ -154,6 +177,66 @@ module StatusGraphQueries
   SQL
 
   TagsListable = many 'SELECT * FROM tags WHERE listable IS NULL OR listable = TRUE ORDER BY id ASC'
+
+  CountDirectMentionsInAncestors = value <<~SQL
+    WITH RECURSIVE ancestors(id, in_reply_to_id, mention_id, path, depth) AS (
+        SELECT s.id, s.in_reply_to_id, m.id, ARRAY[s.id], 0
+        FROM statuses s
+        LEFT JOIN mentions m ON m.silent = FALSE AND m.account_id = :sender_id AND m.status_id = s.id
+        WHERE s.id = :id
+      UNION ALL
+        SELECT s.id, s.in_reply_to_id, m.id, ancestors.path || s.id, ancestors.depth + 1
+        FROM ancestors
+        JOIN statuses s ON s.id = ancestors.in_reply_to_id
+        LEFT JOIN mentions m ON m.silent = FALSE AND m.account_id = :sender_id AND m.status_id = s.id AND s.account_id = :recipient_id
+        WHERE ancestors.mention_id IS NULL AND NOT s.id = ANY(path) AND ancestors.depth < :depth_limit
+    )
+    SELECT COUNT(*)
+    FROM ancestors
+    JOIN statuses s ON s.id = ancestors.id
+    WHERE ancestors.mention_id IS NOT NULL AND s.account_id = :recipient_id AND s.visibility = 3
+  SQL
+
+
+
+  ActivityPubReplies = many <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.in_reply_to_id = :status_id AND s.deleted_at IS NULL AND s.visibility IN (0,1)
+      /*only_other*/ /*min_id*/
+    ORDER BY s.id ASC LIMIT :limit
+  SQL
+  ActivityPubReplies.optional(:only_other, 'AND s.account_id <> :account_id AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.suspended_at IS NULL)')
+    .optional(:min_id, 'AND s.id > :min_id')
+
+  QuotesForQuotedStatus = many 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id ORDER BY id'
+  AcceptedQuotesForQuotedStatus = many 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id AND state = 1 ORDER BY id'
+  QuoteByQuotedStatusAndStatus = one 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id AND status_id = :status_id LIMIT 1'
+  QuoteAccountIdsForQuotedStatus = many 'SELECT account_id FROM quotes WHERE quoted_status_id = :quoted_status_id ORDER BY id'
+  LocalQuoteAccountIdsForQuotedStatus = many <<~SQL
+    SELECT q.account_id FROM quotes q JOIN accounts a ON a.id = q.account_id
+    WHERE q.quoted_status_id = :quoted_status_id AND a.domain IS NULL ORDER BY q.id
+  SQL
+  QuotesAcceptedStatuses = many <<~SQL
+    SELECT s.* FROM statuses s JOIN quotes q ON q.status_id = s.id
+    WHERE q.quoted_status_id = :quoted_status_id AND q.state = 1 AND s.deleted_at IS NULL
+      /*max_id*/ /*since_id*/
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+  QuotesAcceptedStatuses.optional(:max_id, 'AND s.id < :max_id').optional(:since_id, 'AND s.id > :since_id')
+
+  StatusesByInReplyTo = many 'SELECT * FROM statuses WHERE in_reply_to_id = :status_id AND deleted_at IS NULL ORDER BY id'
+  RebloggerAccountIdsForStatus = many 'SELECT account_id FROM statuses WHERE reblog_of_id = :status_id AND deleted_at IS NULL ORDER BY id'
+  LocalRebloggerAccountIdsForStatus = many <<~SQL
+    SELECT s.account_id FROM statuses s JOIN accounts a ON a.id = s.account_id
+    WHERE s.reblog_of_id = :status_id AND s.deleted_at IS NULL AND a.domain IS NULL ORDER BY s.id
+  SQL
+
+  StatusByUriOrUrl = one <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.deleted_at IS NULL AND (s.uri = :uri /*or_alt*/)
+    ORDER BY s.id DESC LIMIT 1
+  SQL
+  StatusByUriOrUrl.optional(:or_alt, 'OR (s.uri = :alt_uri AND s.url = :alt_url)')
 
   StatusesByUri = many(<<~SQL).skip_if_empty(:uris)
     SELECT s.* FROM statuses s
@@ -484,6 +567,8 @@ module StatusGraphQueries
     WHERE id = :id RETURNING id, ap_type, object_type, uri, status_id, created_at, updated_at, object_id AS tagged_object_id
   SQL
   DeleteTaggedObject = exec 'DELETE FROM tagged_objects WHERE id = :id'
+
+  FindPreviewCardByUrl = one 'SELECT * FROM preview_cards WHERE url = :url LIMIT 1'
 
   FindPreviewCardsStatus = one <<~SQL
     SELECT * FROM preview_cards_statuses WHERE status_id = :status_id LIMIT 1

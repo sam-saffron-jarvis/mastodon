@@ -65,11 +65,13 @@ module NativeReblogReads
   end
 
   def kept_status_scope?
+    return false unless Status.respond_to?(:connection_pool)
     ActiveRecord.query_transformers.empty? && Status.scope_for_association.values == Status.unscoped.recent.kept.values
   end
   private_class_method :kept_status_scope?
 
   def matching_models?(*models)
+    return false unless defined?(ApplicationRecord) && ApplicationRecord.respond_to?(:connection_pool) && models.all? { |model| model.respond_to?(:connection_pool) }
     pool = ApplicationRecord.connection_pool
     models.all? { |model| model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope }
   end

@@ -484,14 +484,26 @@ class Status
   end
 
   def reblogs
-    @reblogs ||= begin
-      ids = id ? self.class.read { |db| StatusGraphQueries::StatusesByReblogOf.call(db, ids: [id]) }.map(&:id) : []
-      ids.empty? ? [] : Status.find_many(ids)
+    @reblogs ||= Collection.new do
+      tb = deleted_at
+      rows = id ? self.class.read { |db| StatusGraphQueries::StatusesByReblogOf.call(db, ids: [id]) } : []
+      rows.map { |row| instantiate(row.to_h.stringify_keys) }.select { |reblog| reblog.deleted_at.nil? || (tb && reblog.deleted_at == tb) }
     end
   end
 
+  def reblogged_by_accounts
+    ids = id ? self.class.read { |db| StatusGraphQueries::RebloggerAccountIdsForStatus.call(db, status_id: id) }.map(&:account_id) : []
+    ::Account.where(id: ids)
+  end
+
   def replies
-    @replies ||= []
+    @replies ||= Collection.new do
+      id ? self.class.read { |db| StatusGraphQueries::StatusesByInReplyTo.call(db, status_id: id) }.map { |row| instantiate(row.to_h.stringify_keys) } : []
+    end
+  end
+
+  def quotes
+    @quotes ||= Quote::Collection.new(id)
   end
 
   def account_domain
@@ -669,8 +681,27 @@ class Status
   class Collection
     include Enumerable
 
-    def initialize(&loader)
+    def initialize(with_discarded: nil, &loader)
       @loader = loader
+      @with_discarded_loader = with_discarded
+    end
+
+    def with_discarded
+      @with_discarded_loader ? Collection.new(&@with_discarded_loader) : self
+    end
+
+    def to_a_paginated_by_id(limit, options = nil, **kwargs)
+      options = (options || {}).to_h.symbolize_keys.merge(kwargs)
+      max_id = options[:max_id]
+      since_id = options[:since_id]
+      min_id = options[:min_id]
+      rows = to_a
+      if min_id.present?
+        rows = rows.select { |r| r.id > min_id.to_i && (max_id.blank? || r.id < max_id.to_i) }.sort_by(&:id).first(limit.to_i).reverse
+      else
+        rows = rows.select { |r| (max_id.blank? || r.id < max_id.to_i) && (since_id.blank? || r.id > since_id.to_i) }
+        rows.sort_by { |r| -r.id }.first(limit.to_i)
+      end
     end
 
     def to_a = @to_a ||= @loader.call
@@ -725,12 +756,29 @@ class Status
     def kept = Collection.new { to_a.reject(&:discarded?) }
     def discarded = Collection.new { to_a.select(&:discarded?) }
     def where_not(conditions) = Collection.new { to_a.reject { |r| conditions.all? { |k, v| r.public_send(k) == v } } }
+    def rewhere(conditions)
+      Collection.new do
+        to_a.select do |record|
+          conditions.all? do |key, value|
+            actual = record.public_send(key)
+            value.is_a?(Array) ? value.include?(actual) : actual == value
+          end
+        end
+      end
+    end
     def select(*columns, &block)
       return to_a.select(&block) if block || columns.empty?
 
       columns.size == 1 ? pluck(columns.first) : to_a.map { |r| columns.map { |c| r.public_send(c) } }
     end
-    def exists? = !to_a.empty?
+    def exists?(conditions = nil)
+      return !to_a.empty? if conditions.nil?
+
+      attrs = conditions.to_h.symbolize_keys
+      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
+      attrs[:id] ||= attrs.delete(:status)&.id if attrs.key?(:status)
+      to_a.any? { |record| attrs.all? { |key, value| record.public_send(key) == value } }
+    end
     def pluck(*columns)
       to_a.map do |record|
         columns.size == 1 ? record.public_send(columns.first) : columns.map { |column| record.public_send(column) }
@@ -740,7 +788,19 @@ class Status
     def map(&block) = to_a.map(&block)
     def reject(&block) = to_a.reject(&block)
     def index_by(&block) = to_a.index_by(&block)
-    def where(attributes) = Collection.new { to_a.select { |r| attributes.all? { |k, v| r.public_send(k) == v } } }
+    def where(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
+      attrs[:status_id] ||= attrs.delete(:status)&.id if attrs.key?(:status)
+      Collection.new do
+        to_a.select do |record|
+          attrs.all? do |key, value|
+            actual = record.public_send(key)
+            value.is_a?(Array) ? value.map { |v| v.respond_to?(:id) ? v.id : v }.include?(actual) : (value.respond_to?(:id) && !value.is_a?(Integer) ? value.id : value) == actual
+          end
+        end
+      end
+    end
     def order(*args) = Collection.new { sorted = to_a.sort_by { |r| r.public_send(args.first.is_a?(Hash) ? args.first.keys.first : args.first) }; sorted.reverse! if args.last == :desc || args.first.is_a?(Hash) && args.first.values.first == :desc; sorted }
     def limit(count) = Collection.new { to_a.first(count) }
     def to_h(&block) = to_a.to_h(&block)

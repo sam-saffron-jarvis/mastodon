@@ -62,7 +62,11 @@ class StatusReachFinder
 
   # Beware: Quotes can be created without the author having had access to the status
   def quotes_account_ids
-    @status.quotes.pluck(:account_id) if distributable? || unsafe?
+    return unless distributable? || unsafe?
+
+    Status.read do |db|
+      StatusGraphQueries::QuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
+    end
   end
 
   # Beware: Reblogs can be created without the author having had access to the status

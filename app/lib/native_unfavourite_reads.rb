@@ -9,6 +9,7 @@ module NativeUnfavouriteReads
   # Shared-auth admission seam: Rack can check the transport without looking up
   # a token or owner. The controller also checks the validated bearer owner.
   def request_id(request)
+    return unless Status.respond_to?(:connection_pool)
     return unless request.post?
     return unless request.get_header('HTTP_AUTHORIZATION')
 

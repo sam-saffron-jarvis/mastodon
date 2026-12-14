@@ -50,6 +50,7 @@ class NativeBookmarkCreation
   end
 
   def self.preload_show_author(status)
+    return unless Status.respond_to?(:connection_pool)
     return if Account.current_scope || Account.global_current_scope || Account.default_scopes? || Status.reflect_on_association(:account).has_scope?
 
     # Distinguish a missing account from a typed read that could not run.
@@ -66,6 +67,7 @@ class NativeBookmarkCreation
   end
 
   def self.supported_models?
+    return false unless defined?(ApplicationRecord) && ApplicationRecord.respond_to?(:connection_pool) && Status.respond_to?(:connection_pool)
     pool = ApplicationRecord.connection_pool
     # The stock default scope only orders and excludes discarded statuses.
     return false unless Status.connection_pool.equal?(pool) && !Status.current_scope && !Status.global_current_scope && Status.default_scopes.one? && Status.discard_column == :deleted_at

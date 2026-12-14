@@ -66,8 +66,9 @@ class FanOutOnWriteService < BaseService
   end
 
   def notify_mentioned_accounts!
-    @status.active_mentions.joins(:account).merge(Account.local).select(:id, :account_id).reorder(nil).find_in_batches do |mentions|
-      LocalNotificationWorker.push_bulk(mentions) do |mention|
+    mentions = @status.active_mentions.select { |mention| mention.account&.local? }
+    mentions.each_slice(1_000) do |batch|
+      LocalNotificationWorker.push_bulk(batch) do |mention|
         options = { 'silenced' => true } if @options[:silenced_account_ids]&.include?(mention.account_id)
 
         [mention.account_id, mention.id, 'Mention', 'mention', options].compact
@@ -78,16 +79,19 @@ class FanOutOnWriteService < BaseService
       # This may result in duplicate update payloads, but this ensures clients
       # are aware of edits to posts only appearing in mention notifications
       # (e.g. private mentions or mentions by people they do not follow)
-      PushUpdateWorker.push_bulk(mentions.filter { |mention| subscribed_to_streaming_api?(mention.account_id) }) do |mention|
+      PushUpdateWorker.push_bulk(batch.filter { |mention| subscribed_to_streaming_api?(mention.account_id) }) do |mention|
         [mention.account_id, @status.id, "timeline:#{mention.account_id}:notifications", { 'update' => true }]
       end
     end
   end
 
   def notify_about_update!
-    @status.reblogged_by_accounts.merge(Account.local).select(:id).reorder(nil).find_in_batches do |accounts|
-      LocalNotificationWorker.push_bulk(accounts) do |account|
-        [account.id, @status.id, 'Status', 'update']
+    account_ids = Status.read do |db|
+      StatusGraphQueries::LocalRebloggerAccountIdsForStatus.call(db, status_id: @status.id).map(&:account_id)
+    end
+    account_ids.each_slice(1_000) do |batch|
+      LocalNotificationWorker.push_bulk(batch) do |account_id|
+        [account_id, @status.id, 'Status', 'update']
       end
     end
 
@@ -123,8 +127,10 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_mentioned_followers!
-    @status.mentions.joins(:account).merge(@account.followers_for_local_distribution).select(:id, :account_id).reorder(nil).find_in_batches do |mentions|
-      FeedInsertWorker.push_bulk(mentions) do |mention|
+    follower_ids = @account.followers_for_local_distribution.pluck(:id)
+    mentions = @status.active_mentions.select { |mention| follower_ids.include?(mention.account_id) }
+    mentions.each_slice(1_000) do |batch|
+      FeedInsertWorker.push_bulk(batch) do |mention|
         [@status.id, mention.account_id, 'home', { 'update' => update? }]
       end
     end

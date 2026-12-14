@@ -318,7 +318,7 @@ class BookmarkRepository
     end
 
     def cursor(value)
-      Status.type_for_attribute('id').serialize(value)
+      StatusGraph::Record::ID_TYPE.serialize(value)
     end
   end
 end

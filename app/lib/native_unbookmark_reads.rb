@@ -8,6 +8,7 @@ module NativeUnbookmarkReads
 
   # Rack and the controller must agree on the bodyless bearer request.
   def request?(request)
+    return false unless Status.respond_to?(:connection_pool)
     return false unless request.post?
     return false unless request.get_header('HTTP_AUTHORIZATION')
 
@@ -39,6 +40,7 @@ module NativeUnbookmarkReads
   end
 
   def preload_status(bookmark)
+    return unless Status.respond_to?(:connection_pool)
     # Keep the bookmark and its kept status as separate reads; a miss still
     # uses Status.find and stock show? at the controller's original boundary.
     return unless ActiveRecord.query_transformers.empty? && !Status.current_scope && !Status.global_current_scope &&
