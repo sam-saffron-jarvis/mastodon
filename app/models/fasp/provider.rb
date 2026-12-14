@@ -522,9 +522,9 @@ class Fasp::Provider
       )
     end
     assign_row(row)
+    mark_persisted
     save_assigned_capabilities!
     remember_original!
-    mark_persisted
     self
   end
 
