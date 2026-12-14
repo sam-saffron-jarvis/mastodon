@@ -550,6 +550,28 @@ module StatusGraphQueries
       AND id = ANY(:ids::bigint[])
   SQL
 
+
+  MediaByIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM media_attachments WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC
+  SQL
+
+  MediaByScheduledStatus = many <<~SQL
+    SELECT * FROM media_attachments WHERE scheduled_status_id = :scheduled_status_id ORDER BY id ASC
+  SQL
+
+  MediaCollection = many <<~SQL
+    SELECT * FROM media_attachments WHERE TRUE
+      /*account_id*/ /*scheduled_status_id*/ /*status_id*/ /*status_null*/ /*ids*/ /*id*/
+    ORDER BY id ASC
+  SQL
+  MediaCollection
+    .optional(:account_id, 'AND account_id = :account_id')
+    .optional(:scheduled_status_id, 'AND scheduled_status_id = :scheduled_status_id')
+    .optional(:status_id, 'AND status_id = :status_id')
+    .optional(:status_null, 'AND status_id IS NULL')
+    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
+    .optional(:id, 'AND id = :id')
+
   UnattachedMediaForAccount = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments
     WHERE account_id = :account_id AND status_id IS NULL
