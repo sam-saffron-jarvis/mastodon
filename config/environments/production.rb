@@ -11,17 +11,6 @@ Rails.application.configure do
   # Eager load code on boot for better performance and memory savings (ignored by Rake tasks).
   config.eager_load = true
 
-  # Keep fallback cursor and serializer reads from discovering schemas on demand.
-  # Status is warmed by FavouriteQueries::ViewerlessStatus.
-  unless Mastodon::QsqlRuntime.ar_free?
-    config.qsql.preload_model_metadata = %w(
-      Account AccountDomainBlock AccountStat AccountSummary Block Collection Conversation CustomEmoji
-      Doorkeeper::AccessToken Doorkeeper::Application FollowRecommendation FollowRecommendationSuppression
-      MediaAttachment Mention Notification NotificationPolicy NotificationRequest Poll PreviewCard PreviewCardsStatus Quote Report SessionActivation
-      StatusPin StatusStat Tag TaggedObject User UserRole WebauthnCredential
-    ).freeze
-  end
-
   # Full error reports are disabled.
   config.consider_all_requests_local = false
 
