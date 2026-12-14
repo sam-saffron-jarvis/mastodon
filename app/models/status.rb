@@ -239,6 +239,11 @@ class Status
     @account = account_id && ::Account.find_by(id: account_id)
   end
 
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
   def preload_account(record)
     @account = record
     self
@@ -296,6 +301,11 @@ class Status
     return @reblog if defined?(@reblog)
 
     @reblog = reblog_of_id && Status.find_by(id: reblog_of_id)
+  end
+
+  def reblog=(record)
+    @reblog = record
+    self.reblog_of_id = record&.id
   end
 
   def preload_reblog(record)
@@ -529,7 +539,7 @@ class Status
              else
                []
              end
-      rows.map { |row| instantiate(row.to_h.stringify_keys) }
+      rows.map { |row| self.class.instantiate(row.to_h.stringify_keys) }
     end
   end
 
@@ -540,7 +550,7 @@ class Status
 
   def replies
     @replies ||= Collection.new do
-      id ? self.class.read { |db| StatusGraphQueries::StatusesByInReplyTo.call(db, status_id: id) }.map { |row| instantiate(row.to_h.stringify_keys) } : []
+      id ? self.class.read { |db| StatusGraphQueries::StatusesByInReplyTo.call(db, status_id: id) }.map { |row| self.class.instantiate(row.to_h.stringify_keys) } : []
     end
   end
 

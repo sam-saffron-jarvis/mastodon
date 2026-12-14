@@ -11,6 +11,10 @@ module StatusGraph
     include ActiveModel::Attributes
     include ActiveModel::Validations::Callbacks
 
+    included do
+      extend PlainModelTransaction
+    end
+
     PG_ERRORS = {
       PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
       PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
