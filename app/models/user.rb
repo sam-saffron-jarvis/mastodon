@@ -1144,9 +1144,10 @@ class User
   end
 
   def save(**options)
-    return false unless options[:validate] == false || valid_for_save?
+    validate = options[:validate] != false
+    return false if validate && !valid_for_save?
 
-    @new_record ? insert_record : update_record
+    @new_record ? insert_record(validate:) : update_record
   end
 
   def save!(**options)
@@ -1293,12 +1294,27 @@ class User
   # Lifecycle
   # ---------------------------------------------------------------------------
 
+  def valid?(context = nil)
+    prepare_for_validation unless @preparing_for_validation
+    super
+  end
+
   def valid_for_save?
-    prepare_for_validation
     valid?(new_record? ? :create : :update)
   end
 
   def prepare_for_validation
+    return if @preparing_for_validation
+
+    @preparing_for_validation = true
+    begin
+      prepare_for_validation_fields
+    ensure
+      @preparing_for_validation = false
+    end
+  end
+
+  def prepare_for_validation_fields
     if email.present?
       self.email = email.strip.downcase
     end
@@ -1330,12 +1346,12 @@ class User
     nil
   end
 
-  def insert_record
+  def insert_record(validate: true)
     self.created_at ||= Time.current.floor(6)
     self.updated_at ||= Time.current.floor(6)
     run_before_create
     prepare_for_validation if password.present? && password_required?
-    return false unless valid?(new_record? ? :create : :update)
+    return false if validate && !valid?(new_record? ? :create : :update)
 
     binds = attributes_for_database
     row = self.class.write do |db|

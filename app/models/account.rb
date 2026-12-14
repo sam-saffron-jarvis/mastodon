@@ -1391,6 +1391,11 @@ class Account
     update!(name => (public_send(name).to_i - by))
   end
 
+  def valid?(context = nil)
+    normalize_before_validation unless @normalizing_for_validation
+    super
+  end
+
   def valid_for_save?
     normalize_before_validation
     run_before_validation
