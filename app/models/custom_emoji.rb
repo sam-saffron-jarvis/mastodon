@@ -160,6 +160,7 @@ class CustomEmoji
     end
 
     def empty? = to_a.empty?
+    def ==(other) = other.respond_to?(:to_a) ? to_a == other.to_a : to_a == other
     def size = to_a.size
     alias length size
     def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)

@@ -788,6 +788,7 @@ class Status
     end
 
     def empty? = to_a.empty?
+    def ==(other) = other.respond_to?(:to_a) ? to_a == other.to_a : to_a == other
     def size = to_a.size
     alias length size
     def count(*args, &block) = args.any? || block ? to_a.count(*args, &block) : to_a.size
@@ -1209,32 +1210,37 @@ class Status
 
     def favourites_map(status_ids, account)
       account_id = account.respond_to?(:id) ? account.id : account
-      FavouriteRepository.status_ids(account_id, status_ids).index_with(true)
+      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
+      FavouriteRepository.status_ids(account_id, ids).index_with(true)
     end
 
     def bookmarks_map(status_ids, account)
       account_id = account.respond_to?(:id) ? account.id : account
-      BookmarkRepository.status_ids(account_id, status_ids).index_with(true)
+      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
+      BookmarkRepository.status_ids(account_id, ids).index_with(true)
     end
 
     def reblogs_map(status_ids, account)
       account_id = account.respond_to?(:id) ? account.id : account
-      return {} if status_ids.empty?
+      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
+      return {} if ids.empty?
 
-      read { |db| StatusGraphQueries::ReblogOfByAccount.call(db, account_id: account_id, ids: status_ids) }
+      read { |db| StatusGraphQueries::ReblogOfByAccount.call(db, account_id: account_id, ids: ids) }
         .to_h { |row| [row.reblog_of_id, true] }
     end
 
     def mutes_map(conversation_ids, account)
       account_id = account.respond_to?(:id) ? account.id : account
-      NativeConversationMute.mutes_map(conversation_ids, account_id)
+      ids = Array(conversation_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
+      NativeConversationMute.mutes_map(ids, account_id)
     end
 
     def pins_map(status_ids, account)
       account_id = account.respond_to?(:id) ? account.id : account
-      return {} if status_ids.empty?
+      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
+      return {} if ids.empty?
 
-      read { |db| StatusGraphQueries::PinnedStatusIds.call(db, account_id: account_id, ids: status_ids) }
+      read { |db| StatusGraphQueries::PinnedStatusIds.call(db, account_id: account_id, ids: ids) }
         .to_h { |row| [row.status_id, true] }
     end
 
@@ -1775,6 +1781,7 @@ class Status
       StatusGraphQueries::IncrementStatusStatCount.call(db, status_id: record.id, replies_delta: key == :replies_count ? 1 : 0,
                                                        reblogs_delta: key == :reblogs_count ? 1 : 0)
     end
+    record.reset_status_stat if record.respond_to?(:reset_status_stat)
   end
 
   def destroy_favourite_entries
@@ -1805,6 +1812,7 @@ class Status
         reblogs_delta: key == :reblogs_count ? 1 : 0
       )
     end
+    record.reset_status_stat if record.respond_to?(:reset_status_stat)
   end
 
   def trigger_create_webhooks
