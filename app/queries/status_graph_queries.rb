@@ -507,9 +507,9 @@ module StatusGraphQueries
   DeleteStatusTags = exec 'DELETE FROM statuses_tags WHERE status_id = :status_id'
 
   AttachMediaAttachment = exec <<~SQL
-    UPDATE media_attachments SET status_id = :status_id /*updated_at*/ WHERE id = :id
+    UPDATE media_attachments SET status_id = :status_id /*timestamp*/ WHERE id = :id
   SQL
-  AttachMediaAttachment.optional :updated_at, ', updated_at = :updated_at'
+  AttachMediaAttachment.optional :timestamp, ', updated_at = :updated_at'
   AttachMediaAttachment.variant(:timestamp)
 
   AttachMediaAttachmentsByIds = exec <<~SQL
@@ -911,6 +911,9 @@ module StatusGraphQueries
   DeleteCollection = exec 'DELETE FROM collections WHERE id = :id'
   CollectionItemsFor = many 'SELECT * FROM collection_items WHERE collection_id = :collection_id ORDER BY position ASC, id ASC'
   CollectionsByAccount = many 'SELECT * FROM collections WHERE account_id = :account_id ORDER BY id DESC'
+  CollectionsByIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM collections WHERE id = ANY(:ids::bigint[]) ORDER BY id
+  SQL
   DiscoverableCollections = many 'SELECT * FROM collections WHERE discoverable = TRUE ORDER BY id DESC'
   NonDiscoverableCollections = many 'SELECT * FROM collections WHERE discoverable = FALSE ORDER BY id DESC'
   LocalCollections = many 'SELECT * FROM collections WHERE local = TRUE ORDER BY id DESC'

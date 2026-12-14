@@ -254,6 +254,11 @@ class Collection
           .map { |row| instantiate(row.to_h.stringify_keys) }
         return Relation.new(rows)
       end
+      if attrs.keys == [:id]
+        ids = Array(attrs[:id]).filter_map { |id| cast_id(id) }.uniq
+        rows = ids.empty? ? [] : read { |db| StatusGraphQueries::CollectionsByIds.call(db, ids: ids) }.map { |row| instantiate(row.to_h.stringify_keys) }
+        return Relation.new(rows)
+      end
       if attrs.keys == [:discoverable]
         return read { |db| attrs[:discoverable] ? StatusGraphQueries::DiscoverableCollections.call(db) : StatusGraphQueries::NonDiscoverableCollections.call(db) }
           .map { |row| instantiate(row.to_h.stringify_keys) }

@@ -1128,7 +1128,7 @@ class Status
     when 'conversation_id'
       self.class.write { |db| StatusGraphQueries::UpdateStatusConversation.call(db, id: id, conversation_id: value) }
     else
-      self.class.write { |db| StatusGraphQueries::UpdateStatus.call(db, **status_binds) }
+      self.class.write { |db| StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds.except(:created_at)) }
     end
     attrs
   end
@@ -1285,7 +1285,7 @@ class Status
 
   def update_record(db)
     @previous_snapshot = @saved_snapshot
-    row = StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds)
+    row = StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds.except(:created_at))
     assign_from_row(row) if row
     mark_persisted
     persist_children(db)
