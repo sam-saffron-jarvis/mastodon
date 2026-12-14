@@ -8,12 +8,10 @@ class BackupWorker
   sidekiq_retries_exhausted do |msg|
     backup_id = msg['args'].first
 
-    ActiveRecord::Base.connection_pool.with_connection do
-      backup = Backup.find(backup_id)
-      backup.destroy
-    rescue ActiveRecord::RecordNotFound
-      true
-    end
+    backup = Backup.find(backup_id)
+    backup.destroy
+  rescue ActiveRecord::RecordNotFound
+    true
   end
 
   def perform(backup_id)
