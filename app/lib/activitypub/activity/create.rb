@@ -28,11 +28,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     return reject_payload! unless related_to_local_activity?
 
     with_redis_lock("create:#{object_uri}") do
-      Status.uncached do
-        return if delete_arrived_first?(object_uri) || poll_vote?
+      return if delete_arrived_first?(object_uri) || poll_vote?
 
-        @status = find_existing_status
-      end
+      @status = find_existing_status
 
       if @status.nil?
         process_status
