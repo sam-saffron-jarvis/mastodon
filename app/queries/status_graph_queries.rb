@@ -859,6 +859,7 @@ module StatusGraphQueries
   EmojiByLocalShortcode = one 'SELECT * FROM custom_emojis WHERE domain IS NULL AND shortcode = :shortcode LIMIT 1'
   EmojiByRemoteShortcode = one 'SELECT * FROM custom_emojis WHERE domain = :domain AND shortcode = :shortcode LIMIT 1'
   LocalEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NULL ORDER BY shortcode ASC'
+  ListedCustomEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NULL AND disabled = FALSE AND visible_in_picker = TRUE ORDER BY shortcode ASC'
   RemoteEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NOT NULL ORDER BY domain ASC, shortcode ASC'
   EmojiSearch = many 'SELECT * FROM custom_emojis WHERE shortcode ILIKE :pattern ORDER BY shortcode ASC'
   InsertCustomEmoji = one <<~SQL

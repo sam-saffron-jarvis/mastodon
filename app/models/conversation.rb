@@ -78,6 +78,10 @@ class Conversation
     uri.nil?
   end
 
+  def uri?
+    self[:uri].present?
+  end
+
   def object_type
     :conversation
   end

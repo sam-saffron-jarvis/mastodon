@@ -203,6 +203,11 @@ class CustomEmoji
       existing || new(attrs)
     end
 
+    def listed
+      read { |db| StatusGraphQueries::ListedCustomEmojis.call(db) }
+        .map { |row| parse_data(row.to_h.stringify_keys) }
+    end
+
     def search(shortcode)
       rows = read { |db| StatusGraphQueries::EmojiSearch.call(db, pattern: "%#{shortcode}%") }
       rows.map { |row| parse_data(row.to_h.stringify_keys) }

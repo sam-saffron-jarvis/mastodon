@@ -164,6 +164,10 @@ class Status
     !!self[:sensitive]
   end
 
+  def spoiler_text?
+    self[:spoiler_text].present?
+  end
+
   def rate_limit=(value)
     self[:rate_limit] = value
   end
