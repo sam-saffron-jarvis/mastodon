@@ -329,6 +329,10 @@ class Backup
   def processed? = !!processed
 
   def save(validate: true)
+    if @user && @user.respond_to?(:new_record?) && @user.new_record? && user_id.nil?
+      @user.save!
+      self.user_id = @user.id
+    end
     return false if validate && !valid?
 
     @new_record ? insert_record : update_record
