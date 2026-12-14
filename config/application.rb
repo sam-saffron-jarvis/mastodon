@@ -227,6 +227,28 @@ module Mastodon
         InviteQueries::UpdateAll
         InviteQueries::IncrementUses
         InviteQueries::Delete
+        AccountModerationNoteQueries::Insert
+        AccountModerationNoteQueries::InsertWithId
+        AccountModerationNoteQueries::UpdateAll
+        AccountModerationNoteQueries::Delete
+        AccountModerationNoteQueries::DeleteWhere
+        AccountWarningQueries::Insert
+        AccountWarningQueries::InsertWithId
+        AccountWarningQueries::UpdateAll
+        AccountWarningQueries::Delete
+        SeveredRelationshipQueries::Insert
+        SeveredRelationshipQueries::InsertWithId
+        SeveredRelationshipQueries::UpdateAll
+        SeveredRelationshipQueries::InsertAll
+        SeveredRelationshipQueries::Delete
+        RelationshipSeveranceEventQueries::Insert
+        RelationshipSeveranceEventQueries::InsertWithId
+        RelationshipSeveranceEventQueries::UpdateAll
+        RelationshipSeveranceEventQueries::Delete
+        AccountRelationshipSeveranceEventQueries::Insert
+        AccountRelationshipSeveranceEventQueries::InsertWithId
+        AccountRelationshipSeveranceEventQueries::UpdateAll
+        AccountRelationshipSeveranceEventQueries::Delete
       ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
