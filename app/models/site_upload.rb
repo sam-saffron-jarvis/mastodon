@@ -327,6 +327,15 @@ class SiteUpload
   def persisted? = !new_record?
   def destroyed? = @destroyed == true
 
+  def reload(*)
+    fresh = self.class.find(id)
+    assign_attributes(fresh.attributes)
+    @new_record = false
+    @destroyed = false
+    @file_attachment = nil
+    self
+  end
+
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
   end

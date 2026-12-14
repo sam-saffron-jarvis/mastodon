@@ -316,6 +316,17 @@ module Admin
     def persisted? = !new_record?
     def destroyed? = @destroyed == true
 
+    def reload(*)
+      fresh = self.class.find(id)
+      assign_attributes(fresh.attributes)
+      @new_record = false
+      @destroyed = false
+      @account = nil
+      remove_instance_variable(:@target) if instance_variable_defined?(:@target)
+      @moderation_subscription = nil
+      self
+    end
+
     def [](attribute)
       @attributes.fetch_value(attribute.to_s)
     end

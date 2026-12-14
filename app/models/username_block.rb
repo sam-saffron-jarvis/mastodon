@@ -215,6 +215,14 @@ class UsernameBlock
   def persisted? = !new_record?
   def destroyed? = @destroyed == true
 
+  def reload(*)
+    fresh = self.class.find(id)
+    assign_attributes(fresh.attributes)
+    @new_record = false
+    @destroyed = false
+    self
+  end
+
   def ==(other)
     other.instance_of?(self.class) && !id.nil? && other.id == id
   end

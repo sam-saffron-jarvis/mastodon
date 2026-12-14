@@ -277,6 +277,17 @@ class Rule
   def persisted? = !new_record?
   def destroyed? = @destroyed == true
 
+  def reload(*)
+    fresh = self.class.find(id)
+    assign_attributes(fresh.attributes)
+    @new_record = false
+    @destroyed = false
+    @translations = nil
+    @translations_save = nil
+    @translations_destroy = nil
+    self
+  end
+
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
   end

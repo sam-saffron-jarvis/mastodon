@@ -369,6 +369,15 @@ class IpBlock
   def persisted? = !new_record?
   def destroyed? = @destroyed == true
 
+  def reload(*)
+    fresh = self.class.find(id)
+    assign_attributes(fresh.attributes)
+    @new_record = false
+    @destroyed = false
+    remove_instance_variable(:@expires_in) if instance_variable_defined?(:@expires_in)
+    self
+  end
+
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
   end

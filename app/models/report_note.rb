@@ -205,6 +205,16 @@ class ReportNote
   def persisted? = !new_record?
   def destroyed? = @destroyed == true
 
+  def reload(*)
+    fresh = self.class.find(id)
+    assign_attributes(fresh.attributes)
+    @new_record = false
+    @destroyed = false
+    remove_instance_variable(:@account) if instance_variable_defined?(:@account)
+    remove_instance_variable(:@report) if instance_variable_defined?(:@report)
+    self
+  end
+
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
   end

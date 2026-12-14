@@ -153,6 +153,14 @@ class GeneratedAnnualReport
   def new_record? = @new_record == true
   def persisted? = !new_record?
 
+  def reload(*)
+    fresh = self.class.find(id)
+    assign_attributes(fresh.attributes)
+    @new_record = false
+    @account = nil
+    self
+  end
+
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
   end
