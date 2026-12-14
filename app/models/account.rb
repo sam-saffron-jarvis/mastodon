@@ -440,6 +440,14 @@ class Account
     def distinct = self
     def reorder(ordering = nil) = ordering.nil? ? self : order(ordering)
     def where_not(conditions) = not(conditions)
+    def not_excluded_by_account(account)
+      excluded = account.excluded_from_timeline_account_ids
+      excluded.empty? ? self : not(id: excluded)
+    end
+    def not_domain_blocked_by_account(account)
+      domains = account.excluded_from_timeline_domains
+      domains.empty? ? self : not(domain: domains)
+    end
     def paginate_by_max_id(limit, max_id = nil, since_id = nil)
       c = dup_collection
       c.parts << :recent

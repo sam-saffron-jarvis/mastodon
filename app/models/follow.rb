@@ -250,7 +250,9 @@ class Follow
             binds[:id] = value.to_i
           end
         when :account_id
-          if value.is_a?(Array)
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
             parts << :account_ids
             binds[:account_ids] = value.map(&:to_i)
           else
@@ -258,7 +260,9 @@ class Follow
             binds[:account_id] = value.to_i
           end
         when :target_account_id
-          if value.is_a?(Array)
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
             parts << :target_account_ids
             binds[:target_account_ids] = value.map(&:to_i)
           else
@@ -266,11 +270,19 @@ class Follow
             binds[:target_account_id] = value.to_i
           end
         when :account
-          parts << :account_id
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          if value.nil?
+            parts << :id_null
+          else
+            parts << :account_id
+            binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          end
         when :target_account
-          parts << :target_account_id
-          binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          if value.nil?
+            parts << :id_null
+          else
+            parts << :target_account_id
+            binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          end
         when :uri
           parts << :uri
           binds[:uri] = value
