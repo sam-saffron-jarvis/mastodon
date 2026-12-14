@@ -43,6 +43,10 @@ class Backup
         backup = @backup
         adapter.define_singleton_method(:instance_read) { |key| backup.public_send("dump_#{key}") }
         adapter.define_singleton_method(:instance_write) { |key, value| backup.public_send("dump_#{key}=", value) }
+        %w(dump_file_name dump_content_type dump_file_size dump_updated_at).each do |attr|
+          adapter.define_singleton_method(attr) { backup.public_send(attr) }
+          adapter.define_singleton_method(:"#{attr}=") { |value| backup.public_send(:"#{attr}=", value) }
+        end
         options = Paperclip::Attachment.default_options.merge(path: ':prefix_url:class/:attachment/:id_partition/:style/:filename')
         Paperclip::Attachment.new(:dump, adapter, options)
       rescue StandardError

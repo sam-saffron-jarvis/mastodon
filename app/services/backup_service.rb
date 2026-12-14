@@ -232,7 +232,10 @@ class BackupService < BaseService
   end
 
   def download_to_zip(zipfile, attachment, filename)
-    adapter = Paperclip.io_adapters.for(attachment)
+    source = attachment.respond_to?(:paperclip) ? attachment.paperclip : attachment
+    return if source.nil?
+
+    adapter = Paperclip.io_adapters.for(source)
 
     zipfile.get_output_stream(filename) do |io|
       while (buffer = adapter.read(CHUNK_SIZE))
