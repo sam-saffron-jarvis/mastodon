@@ -141,6 +141,15 @@ module Mastodon
         AppealQueries::Delete
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
+      rule_write: %w(
+        RuleQueries::Insert
+        RuleQueries::Update
+        RuleQueries::Delete
+        RuleTranslationQueries::Insert
+        RuleTranslationQueries::Update
+        RuleTranslationQueries::Delete
+        RuleTranslationQueries::DeleteByRuleId
+      ).freeze,
       software_write: %w(
         SoftwareUpdateQueries::Insert
         SoftwareUpdateQueries::Upsert

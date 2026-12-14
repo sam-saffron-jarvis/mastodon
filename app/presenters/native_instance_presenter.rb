@@ -23,10 +23,14 @@ class NativeInstancePresenter < InstancePresenter
 
   def self.direct_connection?
     return false unless HomeTimelineDatabase.status_creation_reader_available?(Setting)
+    return true if Mastodon::QsqlRuntime.ar_free?
 
-    pool = Setting.connection_pool
+    pool = Setting.connection_pool if Setting.respond_to?(:connection_pool)
+    return false unless pool
+
     [Rule, RuleTranslation, TermsOfService, Setting, SiteUpload].all? do |model|
-      model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
+      model.respond_to?(:connection_pool) && model.connection_pool.equal?(pool) &&
+        !model.current_scope && !model.global_current_scope && !model.default_scopes?
     end
   end
 
@@ -75,7 +79,7 @@ class NativeInstancePresenter < InstancePresenter
 
     @rules.map do |row|
       Rule.instantiate(row.attributes).tap do |rule|
-        rule.association(:translations).target = row.translations.map { |attributes| RuleTranslation.instantiate(attributes) }
+        rule.preload_translations(row.translations.map { |attributes| RuleTranslation.instantiate(attributes) })
       end
     end
   end
