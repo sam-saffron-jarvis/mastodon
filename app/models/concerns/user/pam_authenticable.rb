@@ -4,8 +4,6 @@ module User::PamAuthenticable
   extend ActiveSupport::Concern
 
   included do
-    devise :pam_authenticatable if ENV['PAM_ENABLED'] == 'true'
-
     def pam_conflict(_attributes)
       # Block pam login tries on traditional account
     end

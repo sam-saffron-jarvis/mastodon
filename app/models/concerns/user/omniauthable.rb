@@ -7,8 +7,6 @@ module User::Omniauthable
   TEMP_EMAIL_REGEX  = /\A#{TEMP_EMAIL_PREFIX}/
 
   included do
-    devise :omniauthable
-
     def omniauth_providers
       Devise.omniauth_configs.keys
     end

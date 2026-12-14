@@ -3,10 +3,6 @@
 module User::HasSettings
   extend ActiveSupport::Concern
 
-  included do
-    serialize :settings, coder: UserSettingsSerializer
-  end
-
   def settings_attributes=(attributes)
     settings.update(attributes)
   end

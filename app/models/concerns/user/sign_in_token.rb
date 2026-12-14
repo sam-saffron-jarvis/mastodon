@@ -9,10 +9,6 @@ module User::SignInToken
   SIGN_IN_TOKEN_DISABLED_KEY = 'user.%d.sign_in_token_disabled'
   SIGN_IN_TOKEN_DISABLED_TTL = 96.hours.freeze
 
-  included do
-    attr_reader :sign_in_token_attempt
-  end
-
   # We consider suspicious any log in of users that have been inactive for SUSPICIOUS_INACTIVITY_DURATION
   # Users with OTP enabled or that are managed through SSO, LDAP or PAM are not taken into account
   def suspicious_inactive_sign_in?

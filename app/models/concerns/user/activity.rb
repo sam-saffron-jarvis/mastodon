@@ -11,9 +11,14 @@ module User::Activity
   # amount of background processing that happens when people become active.
   ACTIVE_DURATION = ENV.fetch('USER_ACTIVE_DAYS', 7).to_i.days
 
-  included do
-    scope :signed_in_recently, -> { where(current_sign_in_at: ACTIVE_DURATION.ago..) }
-    scope :not_signed_in_recently, -> { where(current_sign_in_at: ...ACTIVE_DURATION.ago) }
+  class_methods do
+    def signed_in_recently
+      User.where(current_sign_in_at: ACTIVE_DURATION.ago..)
+    end
+
+    def not_signed_in_recently
+      User.where(current_sign_in_at: ...ACTIVE_DURATION.ago)
+    end
   end
 
   def signed_in_recently?

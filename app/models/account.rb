@@ -1183,6 +1183,38 @@ class Account
     association(name).target = target
   end
 
+  def preload_user(value)
+    association(:user).target = value
+  end
+
+  def preload_account_stat(value)
+    association(:account_stat).target = value
+  end
+
+  def preload_deletion_request(value)
+    association(:deletion_request).target = value
+  end
+
+  def preload_moved_to_account(value)
+    association(:moved_to_account).target = value
+  end
+
+  def preload_reach_filter(value)
+    association(:reach_filter).target = value
+  end
+
+  def preload_notification_policy(value)
+    association(:notification_policy).target = value
+  end
+
+  def preload_statuses_cleanup_policy(value)
+    association(:statuses_cleanup_policy).target = value
+  end
+
+  def preload_follow_recommendation_suppression(value)
+    association(:follow_recommendation_suppression).target = value
+  end
+
   def read_attribute(name)
     self[name.to_s]
   end
@@ -1519,22 +1551,11 @@ class Account
     end
 
     self.updated_at = Time.current.floor(6)
-    dirty = diff.keys
-    dirty << 'updated_at' unless dirty.include?('updated_at')
-    binds = { id: id, updated_at: updated_at&.floor(6) }
-    parts = []
-    dirty.each do |column|
-      value = raw_attribute(column)
-      if value.nil? && %w(fields also_known_as attribution_domains).include?(column)
-        parts << :"#{column}_null"
-      else
-        parts << column.to_sym
-        binds[column.to_sym] = column == 'fields' ? JSON.generate(value) : value
-      end
-    end
-    row = self.class.write do |db|
-      AccountQueries::Update.variant(*parts.uniq).call(db, **binds)
-    end
+    binds = attributes_for_database
+    binds[:fields] = JSON.generate(raw_attribute('fields')) unless raw_attribute('fields').nil?
+    binds[:id] = id
+    binds[:updated_at] = updated_at&.floor(6)
+    row = self.class.write { |db| AccountQueries::UpdateAll.call(db, **binds) }
     self.updated_at = row&.updated_at || updated_at
     @previously_new_record = false
     changes_applied
@@ -1542,8 +1563,6 @@ class Account
     run_after_update
     run_after_commit(:update)
     true
-  rescue ActiveRecord::RecordNotUnique
-    raise
   end
 
   def run_before_create
@@ -1910,7 +1929,7 @@ class Account
     email email_domain unconfirmed_email current_sign_in_at sign_up_ip
     confirmed? approved? pending? disabled? unconfirmed? unconfirmed_or_pending?
     role locale shows_application? email_subscriptions_enabled? prefers_noindex?
-    time_zone can? chosen_languages
+    time_zone can? chosen_languages settings created_at confirmed_at
   ).freeze
 
   DELEGATED_USER_METHODS.each do |method_name|
@@ -1932,6 +1951,14 @@ class Account
   def moved? = moved_to_account_id.present?
   def bot? = AUTOMATED_ACTOR_TYPES.include?(actor_type)
   alias bot bot?
+  def locked? = !!self[:locked]
+  def discoverable? = !!self[:discoverable]
+  def indexable? = !!self[:indexable]
+  def memorial? = !!self[:memorial]
+  def hide_collections? = !!self[:hide_collections]
+  def show_media? = !!self[:show_media]
+  def show_media_replies? = !!self[:show_media_replies]
+  def show_featured? = !!self[:show_featured]
   def bot=(val)
     self.actor_type = ActiveModel::Type::Boolean.new.cast(val) ? 'Service' : 'Person'
   end

@@ -184,6 +184,17 @@ module Mastodon
         StatusGraphQueries::InsertCollectionItem StatusGraphQueries::UpdateCollectionItem StatusGraphQueries::DeleteCollectionItem
         StatusGraphQueries::IncrementCollectionItemCount
       ).freeze,
+      identity_write: %w(
+        AccountQueries::Insert
+        AccountQueries::InsertWithId
+        AccountQueries::UpdateAll
+        AccountQueries::Delete
+        UserQueries::Insert
+        UserQueries::InsertWithId
+        UserQueries::UpdateAll
+        UserQueries::Delete
+        UserQueries::DeleteMany
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 

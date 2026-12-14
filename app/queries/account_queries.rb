@@ -266,6 +266,66 @@ module AccountQueries
     FROM accounts WHERE accounts.protocol = 1 ORDER BY accounts.id
   SQL
 
+  UpdateAll = one <<~SQL.squish
+    UPDATE accounts SET
+      actor_type = :actor_type,
+      also_known_as = :also_known_as::varchar[],
+      attribution_domains = :attribution_domains::varchar[],
+      avatar_content_type = :avatar_content_type,
+      avatar_description = :avatar_description,
+      avatar_file_name = :avatar_file_name,
+      avatar_file_size = :avatar_file_size,
+      avatar_remote_url = :avatar_remote_url,
+      avatar_storage_schema_version = :avatar_storage_schema_version,
+      avatar_updated_at = :avatar_updated_at,
+      collections_url = :collections_url,
+      discoverable = :discoverable,
+      display_name = :display_name,
+      domain = :domain,
+      feature_approval_policy = :feature_approval_policy,
+      featured_collection_url = :featured_collection_url,
+      fields = :fields::jsonb,
+      followers_url = :followers_url,
+      following_url = :following_url,
+      header_content_type = :header_content_type,
+      header_description = :header_description,
+      header_file_name = :header_file_name,
+      header_file_size = :header_file_size,
+      header_remote_url = :header_remote_url,
+      header_storage_schema_version = :header_storage_schema_version,
+      header_updated_at = :header_updated_at,
+      hide_collections = :hide_collections,
+      id_scheme = :id_scheme,
+      inbox_url = :inbox_url,
+      indexable = :indexable,
+      last_webfingered_at = :last_webfingered_at,
+      locked = :locked,
+      memorial = :memorial,
+      moved_to_account_id = :moved_to_account_id,
+      note = :note,
+      outbox_url = :outbox_url,
+      protocol = :protocol,
+      public_key = :public_key,
+      requested_deletion_at = :requested_deletion_at,
+      requested_review_at = :requested_review_at,
+      reviewed_at = :reviewed_at,
+      sensitized_at = :sensitized_at,
+      shared_inbox_url = :shared_inbox_url,
+      show_featured = :show_featured,
+      show_media = :show_media,
+      show_media_replies = :show_media_replies,
+      silenced_at = :silenced_at,
+      suspended_at = :suspended_at,
+      suspension_origin = :suspension_origin,
+      trendable = :trendable,
+      updated_at = :updated_at,
+      uri = :uri,
+      url = :url,
+      username = :username
+    WHERE id = :id
+    RETURNING id, updated_at
+  SQL
+
   InsertColumns = %w(
     actor_type also_known_as attribution_domains avatar_content_type avatar_description
     avatar_file_name avatar_file_size avatar_remote_url avatar_storage_schema_version

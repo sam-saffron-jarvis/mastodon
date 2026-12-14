@@ -3,12 +3,13 @@
 module User::Confirmation
   extend ActiveSupport::Concern
 
-  included do
-    scope :confirmed, -> { where.not(confirmed_at: nil) }
-    scope :unconfirmed, -> { where(confirmed_at: nil) }
+  class_methods do
+    def confirmed
+      User.where.not(confirmed_at: nil)
+    end
 
-    def confirm
-      wrap_email_confirmation { super }
+    def unconfirmed
+      User.where(confirmed_at: nil)
     end
   end
 
