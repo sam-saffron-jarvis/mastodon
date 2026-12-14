@@ -105,6 +105,8 @@ class StatusEdit
   end
 
   def local? = status&.local?
+  def sensitive? = !!self[:sensitive]
+  def rate_limit? = !!self[:rate_limit]
   def application = status&.application
   def edited? = status&.edited?
   def edited_at = status&.edited_at

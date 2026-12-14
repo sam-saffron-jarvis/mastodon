@@ -92,4 +92,9 @@ class TagTrend
     mark_destroyed
     self
   end
+
+  def allowed?
+    !!self[:allowed]
+  end
+
 end

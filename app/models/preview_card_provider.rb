@@ -122,4 +122,9 @@ class PreviewCardProvider
     mark_destroyed
     self
   end
+
+  def trendable?
+    !!self[:trendable]
+  end
+
 end

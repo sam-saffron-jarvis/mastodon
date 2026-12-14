@@ -229,6 +229,18 @@ class Collection
     end
   end
 
+  def discoverable?
+    !!self[:discoverable]
+  end
+
+  def local?
+    !!self[:local]
+  end
+
+  def sensitive?
+    !!self[:sensitive]
+  end
+
   class << self
     def find_one(id)
       cast = cast_id(id)

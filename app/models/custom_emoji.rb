@@ -264,4 +264,14 @@ class CustomEmoji
     mark_destroyed
     self
   end
+
+  def disabled?
+    !!self[:disabled]
+  end
+
+
+  def visible_in_picker?
+    !!self[:visible_in_picker]
+  end
+
 end

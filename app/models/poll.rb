@@ -95,6 +95,14 @@ class Poll
     !local?
   end
 
+  def multiple?
+    !!self[:multiple]
+  end
+
+  def hide_totals?
+    !!self[:hide_totals]
+  end
+
   def expires_in
     return @expires_in if defined?(@expires_in)
     return if expires_at.nil?
@@ -203,8 +211,8 @@ class Poll
     end
   end
 
-  def save(**options)
-    validate = options.fetch(:validate, true)
+  def save(**save_options)
+    validate = save_options.fetch(:validate, true)
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now
@@ -219,9 +227,9 @@ class Poll
     was_new = new_record?
     binds = {
       account_id: account_id, status_id: status_id, cached_tallies: cached_tallies || [],
-      expires_at: expires_at&.getutc&.floor(6), hide_totals: hide_totals || false,
+      expires_at: expires_at&.getutc&.floor(6), hide_totals: hide_totals? || false,
       last_fetched_at: last_fetched_at&.getutc&.floor(6), lock_version: lock_version || 0,
-      multiple: multiple || false, options: options || [], voters_count: voters_count,
+      multiple: multiple? || false, options: self.options || [], voters_count: voters_count,
       votes_count: votes_count || 0, created_at: created_at&.getutc&.floor(6),
       updated_at: updated_at&.getutc&.floor(6),
     }

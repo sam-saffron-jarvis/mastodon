@@ -276,4 +276,9 @@ class AccountConversation
   module CurrentAccountContext
     def self.id = Thread.current[:account_conversation_account_id]
   end
+
+  def unread?
+    !!self[:unread]
+  end
+
 end

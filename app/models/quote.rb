@@ -124,6 +124,10 @@ class Quote
     self
   end
 
+  def legacy?
+    !!self[:legacy]
+  end
+
   def acceptable?
     accepted? || !legacy?
   end
