@@ -25,12 +25,12 @@ module NativeNotificationPolicy
   end
 
   def load_direct(account)
-    return unless [Account, NotificationPolicy, NotificationRequest].all? do |model|
-      model.connection_pool.equal?(NotificationPolicy.connection_pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
+    return unless [Account, NotificationRequest].all? do |model|
+      model.connection_pool.equal?(NotificationRequest.connection_pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
     end
 
     account_id = account.id
-    HomeTimelineDatabase.read_status_creation(NotificationPolicy) do |db|
+    HomeTimelineDatabase.read_status_creation(ApplicationRecord) do |db|
       # Preserve policy selection before calculating the sender summary.
       row = NativeNotificationPolicyQueries::Policy.call(db, account_id:)
       record = row ? NotificationPolicy.instantiate(row.attributes) : NotificationPolicy.new(account:)
