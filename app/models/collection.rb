@@ -249,6 +249,13 @@ class Collection
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:id]
+        rows = Array(attrs[:id]).map(&:to_i).filter_map do |id|
+          row = read { |db| StatusGraphQueries::FindCollection.call(db, id:) }
+          row && instantiate(row.to_h.stringify_keys)
+        end
+        return Relation.new(rows)
+      end
       if attrs.keys == [:account_id]
         rows = read { |db| StatusGraphQueries::CollectionsByAccount.call(db, account_id: attrs[:account_id]) }
           .map { |row| instantiate(row.to_h.stringify_keys) }

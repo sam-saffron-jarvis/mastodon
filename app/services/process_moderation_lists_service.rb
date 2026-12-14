@@ -104,7 +104,7 @@ class ProcessModerationListsService < BaseService
         suggestion.destroy
       elsif attributes[:retract_automatically]
         domain_block = DomainBlock.find_by(domain: domain)
-        representative.action_logs.create!(action: 'destroy', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
+        Admin::ActionLog.create!(account_id: representative.id, action: 'destroy', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
         UnblockDomainService.new.call(domain_block)
       else
         # TODO: what about if there is another kind of suggestion for the same target?
@@ -128,7 +128,7 @@ class ProcessModerationListsService < BaseService
     when ['domain', 'accept']
       # TODO: error handling
       domain_allow = NativeDomainAllow.create!(domain: advisory.target_key, moderation_subscription_id: advisory.moderation_subscription_id)
-      representative.action_logs.create!(action: 'create', target: domain_allow, moderation_subscription_id: domain_allow.moderation_subscription_id)
+      Admin::ActionLog.create!(account_id: representative.id, action: 'create', target: domain_allow, moderation_subscription_id: domain_allow.moderation_subscription_id)
       true
     when ['domain', 'reject'], ['domain', 'limit']
       existing_domain_block = DomainBlock.rule_for(advisory.target_key)
@@ -160,7 +160,7 @@ class ProcessModerationListsService < BaseService
 
       # TODO: error handling
       domain_block.save!
-      representative.action_logs.create!(action: update ? 'update' : 'create', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
+      Admin::ActionLog.create!(account_id: representative.id, action: update ? 'update' : 'create', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
       DomainBlockWorker.perform_async(domain_block.id)
       true
     else
