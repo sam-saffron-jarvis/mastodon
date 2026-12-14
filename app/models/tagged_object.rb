@@ -100,7 +100,11 @@ class TaggedObject
           else
             self.class.write { |db| StatusGraphQueries::UpdateTaggedObject.call(db, id: id, **binds.except(:created_at)) }
           end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    if row
+      attrs = row.to_h.transform_keys(&:to_s)
+      attrs['object_id'] = attrs.delete('tagged_object_id') if attrs.key?('tagged_object_id')
+      attrs.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key) }
+    end
     mark_persisted
     true
   end

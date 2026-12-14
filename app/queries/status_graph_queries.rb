@@ -364,12 +364,12 @@ module StatusGraphQueries
   InsertTaggedObject = one <<~SQL
     INSERT INTO tagged_objects (ap_type, object_type, uri, object_id, status_id, created_at, updated_at)
     VALUES (:ap_type, :object_type, :uri, :object_id, :status_id, :created_at, :updated_at)
-    RETURNING *
+    RETURNING id, ap_type, object_type, uri, status_id, created_at, updated_at, object_id AS tagged_object_id
   SQL
   UpdateTaggedObject = one <<~SQL
     UPDATE tagged_objects SET ap_type = :ap_type, object_type = :object_type, uri = :uri,
       object_id = :object_id, status_id = :status_id, updated_at = :updated_at
-    WHERE id = :id RETURNING *
+    WHERE id = :id RETURNING id, ap_type, object_type, uri, status_id, created_at, updated_at, object_id AS tagged_object_id
   SQL
   DeleteTaggedObject = exec 'DELETE FROM tagged_objects WHERE id = :id'
 
