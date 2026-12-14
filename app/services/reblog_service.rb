@@ -37,11 +37,11 @@ class ReblogService < BaseService
                  end
 
     if native && options.empty?
-      reblog = account.statuses.create!(reblog: reblogged_status, text: '', visibility: visibility, rate_limit: options[:with_rate_limit]) do |draft|
-        draft.native_guarded_reblog_insert = true
+      reblog = Status.create!(reblog: reblogged_status, account: account, text: '', visibility: visibility, rate_limit: options[:with_rate_limit]) do |draft|
+        draft.native_guarded_reblog_insert = true if draft.respond_to?(:native_guarded_reblog_insert=)
       end
     else
-      reblog = account.statuses.create!(reblog: reblogged_status, text: '', visibility: visibility, rate_limit: options[:with_rate_limit])
+      reblog = Status.create!(reblog: reblogged_status, account: account, text: '', visibility: visibility, rate_limit: options[:with_rate_limit])
     end
 
     Trends.register!(reblog)

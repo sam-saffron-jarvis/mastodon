@@ -116,7 +116,12 @@ class StatusReachFinder
   end
 
   def inboxes_without_suspended_for(scope)
-    scope.merge!(Account.without_suspended) unless unsafe?
-    scope.inboxes
+    scope = scope.merge!(Account.without_suspended) unless unsafe?
+    urls = scope.to_a.filter_map do |account|
+      next unless account.activitypub?
+
+      account.shared_inbox_url.to_s.presence || account.inbox_url.to_s.presence
+    end
+    DeliveryFailureTracker.without_unavailable(urls.uniq)
   end
 end

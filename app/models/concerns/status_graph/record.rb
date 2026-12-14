@@ -155,18 +155,22 @@ module StatusGraph
       (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
       kwargs.each { |key, value| attrs[key.to_s] = value }
       known = {}
-      virtual = {}
+      remaining = {}
       attrs.each do |key, value|
         if self.class.attribute_names.include?(key)
           known[key] = value
-        elsif respond_to?(:"#{key}=")
-          virtual[key] = value
+        else
+          remaining[key] = value
+        end
+      end
+      super(known)
+      remaining.each do |key, value|
+        if respond_to?(:"#{key}=")
+          public_send(:"#{key}=", value)
         else
           @extra_attributes[key] = value
         end
       end
-      super(known)
-      virtual.each { |key, value| public_send(:"#{key}=", value) }
       yield self if block_given?
     end
 

@@ -344,6 +344,10 @@ module Mastodon
         NativeFeaturedTagQueries::DecrementCountAndSetLastStatus
         NativeFeaturedTagQueries::DestroyForAccountAndTagNames NativeFeaturedTagQueries::DestroyForAccountExcludingTagNames
         NativeFeaturedTagQueries::DestroyForAccount
+        FavouriteQueries::Insert FavouriteQueries::Lock FavouriteQueries::Delete
+        FavouriteQueries::Purge FavouriteQueries::Reattribute FavouriteQueries::ChangeStat
+        BookmarkQueries::Insert BookmarkQueries::LockedFind BookmarkQueries::Delete
+        BookmarkQueries::DeleteWithLocalCleanupPolicy BookmarkQueries::Purge
       ).freeze,
       identity_write: %w(
         AccountQueries::Insert
