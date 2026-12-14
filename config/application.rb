@@ -312,6 +312,7 @@ module Mastodon
         StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
         StatusGraphQueries::InsertQuote StatusGraphQueries::UpdateQuote StatusGraphQueries::DeleteQuote
         StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll
+        PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
         StatusGraphQueries::InsertMention StatusGraphQueries::UpdateMention StatusGraphQueries::DeleteMention
         StatusGraphQueries::InsertTag StatusGraphQueries::UpdateTag StatusGraphQueries::DeleteTag
         StatusGraphQueries::InsertTaggedObject StatusGraphQueries::UpdateTaggedObject StatusGraphQueries::DeleteTaggedObject

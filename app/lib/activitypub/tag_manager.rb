@@ -255,7 +255,7 @@ class ActivityPub::TagManager
       ids << value if param == :id
     end
 
-    Account.local.with_username(usernames).or(Account.local.where(id: ids))
+    Account.local.where(username: usernames).or(Account.local.where(id: ids))
   end
 
   def uri_to_actor(uri)

@@ -237,7 +237,8 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
   def update_tags!
     previous_tags = @status.tags.to_a
     current_tags = @status.tags = @raw_tags.flat_map do |tag|
-      Tag.find_or_create_by_names([tag])
+      hashtag = Tag.find_or_create_by({ name: Tag.normalize_value_for(:name, tag), display_name: tag })
+      hashtag.persisted? ? [hashtag] : []
     rescue ActiveRecord::RecordInvalid
       []
     end.uniq

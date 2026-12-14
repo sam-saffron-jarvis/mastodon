@@ -142,7 +142,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
       # mentions, which take precedence
       next if @mentions.any? { |mention| mention.account_id == account.id }
 
-      @mentions << Mention.new(account: account, silent: true)
+      mention = Mention.new(account_id: account.id, silent: true)
+      mention.preload_account(account)
+      @mentions << mention
 
       # If there is at least one silent mention, then the status can be considered
       # as a limited-audience status, and not strictly a direct message, but only
@@ -253,9 +255,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   def process_hashtag(tag)
     return if tag['name'].blank?
 
-    Tag.find_or_create_by_names(tag['name']) do |hashtag|
-      @tags << hashtag unless @tags.include?(hashtag) || !hashtag.valid?
-    end
+    hashtag = Tag.find_or_create_by({ name: Tag.normalize_value_for(:name, tag['name']), display_name: tag['name'] })
+    @tags << hashtag if hashtag.persisted? && !@tags.include?(hashtag)
   rescue ActiveRecord::RecordInvalid
     nil
   end
@@ -268,7 +269,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
     return if account.nil?
 
-    @mentions << Mention.new(account: account, silent: false)
+    mention = Mention.new(account_id: account.id, silent: false)
+    mention.preload_account(account)
+    @mentions << mention
   rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
     @unresolved_mentions << tag['href']
   end
