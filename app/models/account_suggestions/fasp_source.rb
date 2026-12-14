@@ -12,6 +12,6 @@ class AccountSuggestions::FaspSource < AccountSuggestions::Source
   private
 
   def fasp_follow_recommendations_for(account)
-    Fasp::FollowRecommendation.for_account(account).newest_first.select(:recommended_account_id)
+    Fasp::FollowRecommendation.recommended_account_ids(account.id)
   end
 end
