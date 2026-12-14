@@ -156,6 +156,26 @@ module Mastodon
         SiteUploadQueries::Update
         SiteUploadQueries::Delete
       ).freeze,
+      account_domain_block_write: %w(
+        AccountDomainBlockQueries::Insert
+        AccountDomainBlockQueries::Update
+        AccountDomainBlockQueries::Delete
+        AccountDomainBlockQueries::DeleteByIds
+        AccountDomainBlockQueries::DeleteByAccountId
+      ).freeze,
+      account_note_write: %w(
+        AccountNoteQueries::Insert
+        AccountNoteQueries::Update
+        AccountNoteQueries::Delete
+        AccountNoteQueries::DeleteByIds
+        AccountNoteQueries::DeleteByAccountId
+      ).freeze,
+      account_pin_write: %w(
+        AccountPinQueries::Insert
+        AccountPinQueries::Delete
+        AccountPinQueries::DeleteByIds
+        AccountPinQueries::DeleteByAccountId
+      ).freeze,
       account_deletion_request_write: %w(
         AccountDeletionRequestQueries::Insert
         AccountDeletionRequestQueries::Delete
