@@ -547,12 +547,6 @@ module Mastodon
         ModerationSubscriptionAdvisoryQueries::Delete
         ModerationSubscriptionAdvisoryQueries::DeleteWhere
         ModerationSubscriptionAdvisoryQueries::DeleteForSubscription
-        ModerationSuggestionQueries::Insert
-        ModerationSuggestionQueries::Update
-        ModerationSuggestionQueries::Upsert
-        ModerationSuggestionQueries::Delete
-        ModerationSuggestionQueries::DeleteWhere
-        ModerationSuggestionQueries::DeleteForSubscription
       ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze

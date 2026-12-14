@@ -324,7 +324,7 @@ class ModerationSubscription
   def destroy
     if persisted?
       ModerationSubscriptionAdvisory.write { |db| ModerationSubscriptionAdvisoryQueries::DeleteForSubscription.call(db, moderation_subscription_id: id) }
-      ModerationSuggestion.write { |db| ModerationSuggestionQueries::DeleteForSubscription.call(db, moderation_subscription_id: id) }
+      ModerationSuggestion.where(moderation_subscription_id: id).delete_all
       self.class.write { |db| ModerationSubscriptionQueries::Delete.call(db, id: id) }
     end
     mark_destroyed
