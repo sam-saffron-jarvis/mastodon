@@ -130,7 +130,7 @@ class ActivityPub::ProcessAccountService < BaseService
     conflicting_account = Account.find_remote(@username, @domain)
     return if conflicting_account.nil? || conflicting_account.local? || conflicting_account.uri == @account.uri
 
-    conflicting_account.invalidate_username!
+    conflicting_account.update_columns(username: "! #{conflicting_account.id}")
 
     AccountRefreshWorker.perform_async(conflicting_account.id, { 'request_id' => @request_id })
   end
@@ -277,7 +277,10 @@ class ActivityPub::ProcessAccountService < BaseService
     begin
       avatar_url, avatar_description = image_url_and_description('icon')
       @account.avatar_remote_url = avatar_url || '' unless skip_download?
-      @account.avatar = nil if @account.avatar_remote_url.blank?
+      if @account.avatar_remote_url.blank?
+        @account.avatar = nil
+        @account.avatar_remote_url = ''
+      end
       @account.avatar_description = avatar_description || ''
     rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
       RedownloadAvatarWorker.perform_in(rand(PROCESSING_DELAY), @account.id)
@@ -285,7 +288,10 @@ class ActivityPub::ProcessAccountService < BaseService
     begin
       header_url, header_description = image_url_and_description('image')
       @account.header_remote_url = header_url || '' unless skip_download?
-      @account.header = nil if @account.header_remote_url.blank?
+      if @account.header_remote_url.blank?
+        @account.header = nil
+        @account.header_remote_url = ''
+      end
       @account.header_description = header_description || ''
     rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
       RedownloadHeaderWorker.perform_in(rand(PROCESSING_DELAY), @account.id)
