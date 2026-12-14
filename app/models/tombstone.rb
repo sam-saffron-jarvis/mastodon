@@ -42,8 +42,8 @@ class Tombstone
   attribute :account_id, :integer, limit: 8
   attribute :by_moderator, :boolean
   attribute :uri, :string
-  attribute :created_at, ActiveRecord::Type::DateTime.new
-  attribute :updated_at, ActiveRecord::Type::DateTime.new
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
 
   attr_writer :account
 

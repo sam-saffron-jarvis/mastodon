@@ -67,10 +67,10 @@ class InstanceModerationNote
   # keeps the time-zone-aware value the views render.
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
-  attribute :content, ActiveRecord::Type::Text.new
-  attribute :created_at, ActiveRecord::Type::DateTime.new(precision: 6)
+  attribute :content, ActiveModel::Type::String.new
+  attribute :created_at, ActiveModel::Type::DateTime.new(precision: 6)
   attribute :domain, :string
-  attribute :updated_at, ActiveRecord::Type::DateTime.new(precision: 6)
+  attribute :updated_at, ActiveModel::Type::DateTime.new(precision: 6)
 
   # DomainNormalizable#normalize_domain ran before validation, before
   # `belongs_to :account`'s validations were declared.

@@ -66,7 +66,7 @@ class NotificationGroup < ActiveModelSerializers::Model
   class << self
     private
 
-    # Stock summaries explicitly use ActiveRecord::Base, unlike the page's models.
+    # Group summaries use the explicit Notification queries.
     def load_direct_groups_data(account_id, group_keys, pagination_range:)
       return {} if group_keys.empty?
 
@@ -77,7 +77,7 @@ class NotificationGroup < ActiveModelSerializers::Model
         binds[:upper_id] = pagination_range.end
       end
 
-      HomeTimelineDatabase.with(connection_owner: ActiveRecord::Base) do |db|
+      HomeTimelineDatabase.with do |db|
         query.call(db, **binds).transform_values do |row|
           result = [row.latest_id, row.sample_account_ids, row.notifications_count]
           result.concat([row.min_id, row.latest_at]) if pagination_range
@@ -89,52 +89,19 @@ class NotificationGroup < ActiveModelSerializers::Model
     def load_groups_data(account_id, group_keys, pagination_range: nil)
       return {} if group_keys.empty?
 
-      if pagination_range.present?
-        binds = [
-          account_id,
-          SAMPLE_ACCOUNTS_SIZE,
-          ActiveRecord::Relation::QueryAttribute.new('group_keys', group_keys, ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Array.new(ActiveModel::Type::String.new)),
-          pagination_range.begin || 0,
-        ]
-        binds << pagination_range.end unless pagination_range.end.nil?
+      query = NativeNotificationQueries::GroupDetails
+      binds = { viewer_id: account_id, group_keys: group_keys.uniq, lower_id: pagination_range&.begin || 0, sample_size: SAMPLE_ACCOUNTS_SIZE }
+      if pagination_range&.end
+        query = query.variant(pagination_range.exclude_end? ? :exclusive : :inclusive)
+        binds[:upper_id] = pagination_range.end
+      end
 
-        upper_bound_cond = begin
-          if pagination_range.end.nil?
-            ''
-          elsif pagination_range.exclude_end?
-            'AND id < $5'
-          else
-            'AND id <= $5'
-          end
+      HomeTimelineDatabase.with do |db|
+        query.call(db, **binds).transform_values do |row|
+          result = [row.latest_id, row.sample_account_ids, row.notifications_count]
+          result.concat([row.min_id, row.latest_at]) if pagination_range
+          result
         end
-
-        ActiveRecord::Base.connection.select_all(<<~SQL.squish, 'grouped_notifications', binds).cast_values.to_h { |k, *values| [k, values] }
-          SELECT
-            groups.group_key,
-            (SELECT id FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key #{upper_bound_cond} ORDER BY id DESC LIMIT 1),
-            array(SELECT from_account_id FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key #{upper_bound_cond} ORDER BY id DESC LIMIT $2),
-            (SELECT count(*) FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key #{upper_bound_cond}) AS notifications_count,
-            (SELECT id FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key AND id >= $4 ORDER BY id ASC LIMIT 1) AS min_id,
-            (SELECT created_at FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key #{upper_bound_cond} ORDER BY id DESC LIMIT 1)
-          FROM
-            unnest($3::text[]) AS groups(group_key);
-        SQL
-      else
-        binds = [
-          account_id,
-          SAMPLE_ACCOUNTS_SIZE,
-          ActiveRecord::Relation::QueryAttribute.new('group_keys', group_keys, ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Array.new(ActiveModel::Type::String.new)),
-        ]
-
-        ActiveRecord::Base.connection.select_all(<<~SQL.squish, 'grouped_notifications', binds).cast_values.to_h { |k, *values| [k, values] }
-          SELECT
-            groups.group_key,
-            (SELECT id FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key ORDER BY id DESC LIMIT 1),
-            array(SELECT from_account_id FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key ORDER BY id DESC LIMIT $2),
-            (SELECT count(*) FROM notifications WHERE notifications.account_id = $1 AND notifications.group_key = groups.group_key) AS notifications_count
-          FROM
-            unnest($3::text[]) AS groups(group_key);
-        SQL
       end
     end
   end

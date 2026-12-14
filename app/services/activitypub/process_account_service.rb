@@ -294,7 +294,9 @@ class ActivityPub::ProcessAccountService < BaseService
     @account.following_count   = following_total_items if following_total_items.present?
     @account.followers_count   = followers_total_items if followers_total_items.present?
     @account.hide_collections  = following_private? || followers_private?
-    @account.moved_to_account  = @json['movedTo'].present? ? moved_account : nil
+    moved_to = @json['movedTo'].present? ? moved_account : nil
+    @account.moved_to_account_id = moved_to&.id
+    @account.preload_moved_to_account(moved_to) if @account.respond_to?(:preload_moved_to_account)
   end
 
   def set_suspension!
