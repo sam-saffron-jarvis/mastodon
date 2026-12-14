@@ -1551,11 +1551,25 @@ class Account
     @new_record = false
     @destroyed = false
     @previously_new_record = true
+    persist_assigned_keypairs
     create_dependent_after_insert
     changes_applied
     run_after_save
     run_after_commit(:create)
     true
+  end
+
+  def persist_assigned_keypairs
+    loaded, list = preloaded_value(:keypairs)
+    return unless loaded
+
+    @preloaded.delete(:keypairs)
+    Array(list).each do |keypair|
+      next if keypair.persisted?
+
+      keypair.account_id = id
+      keypair.save!
+    end
   end
 
   def create_dependent_after_insert
@@ -1890,7 +1904,29 @@ class Account
   def collections = Collection.where(account_id: id)
   def collection_items = CollectionItem.where(account_id: id)
   def conversations = AccountConversation.where(account_id: id)
-  def keypairs = Keypair.where(account_id: id)
+  def keypairs
+    loaded, value = preloaded_value(:keypairs)
+    return value if loaded
+
+    Keypair.where(account_id: id)
+  end
+
+  def keypairs=(records)
+    list = Array(records).map { |record| record.is_a?(Keypair) ? record : Keypair.new(record) }
+
+    if persisted?
+      existing = Keypair.where(account_id: id).to_a
+      keep_ids = list.filter_map(&:id)
+      existing.each { |keypair| keypair.destroy unless keep_ids.include?(keypair.id) }
+      list.each do |keypair|
+        keypair.account_id = id
+        keypair.save! unless keypair.persisted? && !keypair.changed?
+      end
+      @preloaded.delete(:keypairs)
+    else
+      association(:keypairs).target = list
+    end
+  end
   def migration = AccountMigration.find_by(account_id: id)
   def migrations = AccountMigration.where(account_id: id)
   def notification_permissions = NotificationPermission.where(account_id: id)
@@ -2248,6 +2284,13 @@ class Account
 
     :denied
   end
+
+  def local_feature_policy(kind)
+    return [] if kind == :manual || !discoverable?
+
+    [locked? ? :followers : :public]
+  end
+  private :local_feature_policy
 
   def featureable_by?(other_account)
     return discoverable? && (!locked? || followed_by?(other_account) || other_account.id == id) if local?

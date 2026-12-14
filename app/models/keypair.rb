@@ -147,6 +147,20 @@ class Keypair
       find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair")
     end
 
+    def <<(record)
+      record = Keypair.new(record) unless record.is_a?(Keypair)
+      account_id = @conditions[:account_id]
+      record.account_id ||= account_id if account_id
+      record.save!
+      self
+    end
+    alias push <<
+
+    def concat(records)
+      records.each { |record| self << record }
+      self
+    end
+
     def build(attributes = {})
       attrs = @conditions.merge(attributes)
       Keypair.new(attrs)
