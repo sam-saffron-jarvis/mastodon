@@ -22,7 +22,8 @@ module HomeTimelineDatabase
 
   def with(connection_owner: Status, &block)
     source = ar_free? ? Qsql.source : (direct_available? ? Qsql.direct_source : Qsql.source)
-    source.with(connection_owner:, &block)
+    owner = ar_free? ? connection_owner : ar_connection_owner(connection_owner)
+    source.with(connection_owner: owner, &block)
   end
 
   def track_last_use(...)
@@ -269,14 +270,27 @@ module HomeTimelineDatabase
       return Qsql.source.with(connection_owner:, allowed_writes: write_grants.fetch(operation), &block)
     end
 
-    return Qsql.source.with(connection_owner:, &block) unless direct_available?
+    owner = ar_connection_owner(connection_owner)
+    return Qsql.source.with(connection_owner: owner, &block) unless direct_available?
 
     unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
       raise ActiveRecord::ReadOnlyError, 'direct writes require the Rails writing role'
     end
 
-    Qsql.direct_source.with(connection_owner:, allowed_writes: write_grants.fetch(operation), &block)
+    Qsql.direct_source.with(connection_owner: owner, allowed_writes: write_grants.fetch(operation), &block)
   end
+
+  # Plain ActiveModel classes are not Active Record connection owners. The
+  # Rails-mode qsql source leases through an AR model, so use ApplicationRecord
+  # for those callers; AR-free mode ignores the owner on its standalone pool.
+  def ar_connection_owner(owner)
+    return ApplicationRecord if owner.nil?
+    return owner if owner.respond_to?(:lease_connection)
+    return owner if defined?(ActiveRecord::Base) && owner.is_a?(Class) && owner < ActiveRecord::Base
+
+    ApplicationRecord
+  end
+  private_class_method :ar_connection_owner
 
   def primary_config?(config)
     config == @primary_config
