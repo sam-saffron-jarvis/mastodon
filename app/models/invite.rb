@@ -1,23 +1,8 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: invites
-#
-#  id         :bigint(8)        not null, primary key
-#  autofollow :boolean          default(FALSE), not null
-#  code       :string           default(""), not null
-#  comment    :text
-#  expires_at :datetime
-#  max_uses   :integer
-#  uses       :integer          default(0), not null
-#  created_at :datetime         not null
-#  updated_at :datetime         not null
-#  user_id    :bigint(8)        not null
-#
-
-class Invite < ApplicationRecord
-  include Expireable
+class Invite
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
   COMMENT_SIZE_LIMIT = 420
   ELIGIBLE_CODE_CHARACTERS = [*('a'..'z'), *('A'..'Z'), *('0'..'9')].freeze
@@ -25,15 +10,175 @@ class Invite < ApplicationRecord
   HOMOGLYPHS = %w(0 1 I l O).freeze
   MAX_USES_COUNTS = [1, 5, 10, 25, 50, 100].freeze
   VALID_CODE_CHARACTERS = (ELIGIBLE_CODE_CHARACTERS - HOMOGLYPHS).freeze
+  COLUMN_NAMES = %w(id autofollow code comment expires_at max_uses uses created_at updated_at user_id).freeze
 
-  belongs_to :user, inverse_of: :invites
-  has_many :users, inverse_of: :invite, dependent: nil
+  attribute :id, :integer, limit: 8
+  attribute :autofollow, :boolean, default: false
+  attribute :code, :string, default: ''
+  attribute :comment, :string
+  attribute :expires_at, :datetime
+  attribute :max_uses, :integer
+  attribute :uses, :integer, default: 0
+  attribute :created_at, :datetime
+  attribute :updated_at, :datetime
+  attribute :user_id, :integer, limit: 8
 
-  scope :available, -> { where(expires_at: nil).or(where(expires_at: Time.now.utc..)) }
+  class Collection
+    include Enumerable
+    attr_reader :conditions
+
+    def initialize(rows, conditions = {})
+      @rows = rows
+      @conditions = conditions
+    end
+
+    def each(&b) = @rows.each(&b)
+    def to_a = @rows
+    def empty? = @rows.empty?
+    def any?(*a, &b) = @rows.any?(*a, &b)
+    def first = @rows.first
+    def last = @rows.last
+    def size = @rows.size
+    alias length size
+    def count = @rows.size
+    def order(*) = self
+    def in_batches(*)
+      yield self
+    end
+    def touch_all(column)
+      @rows.each { |r| r.update!(column => Time.now.utc) }
+    end
+  end
+
+  class << self
+    def table_name = 'invites'
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Invite')
+    def column_names = COLUMN_NAMES
+    def ignored_columns = []
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: Invite, &block) }
+    end
+
+    def write(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: Invite, &block) }
+    end
+
+    def find(id)
+      row = read { |db| InviteQueries::Find.call(db, id: id.to_i) }
+      return instantiate(row.attributes) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Invite with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      row = if attrs.key?(:id)
+              attrs[:id] && read { |db| InviteQueries::Find.call(db, id: attrs[:id].to_i) }
+            elsif attrs.key?(:code)
+              read { |db| InviteQueries::FindByCode.call(db, code: attrs[:code]) }
+            end
+      return row && instantiate(row.attributes) if row
+      where(attrs).first
+    end
+
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Invite')
+    end
+
+    def where(conditions = nil)
+      conditions = (conditions || {}).transform_keys(&:to_sym)
+      parts = []
+      binds = {}
+      conditions.each do |key, value|
+        case key
+        when :user_id, :code, :id
+          parts << key
+          binds[key] = value
+        when :user
+          parts << :user_id
+          binds[:user_id] = value.respond_to?(:id) ? value.id : value.to_i
+        else
+          raise NotImplementedError, "unsupported Invite filter #{key}"
+        end
+      end
+      rows = parts.empty? ? read { |db| InviteQueries::Collection.call(db) } : read { |db| InviteQueries::Collection.variant(*parts).call(db, **binds) }
+      Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions)
+    end
+
+    def available
+      rows = read { |db| InviteQueries::Collection.variant(:available).call(db, now: Time.now.utc) }
+      Collection.new(rows.map { |row| instantiate(row.attributes) })
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+  end
 
   validates :comment, length: { maximum: COMMENT_SIZE_LIMIT }
 
-  before_validation :set_code, on: :create
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    super()
+    @original_attributes = current_attributes
+    assign_attributes(attributes) if attributes
+  end
+
+  def init_from_row(attributes)
+    @new_record = false
+    super()
+    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
+    @original_attributes = current_attributes
+    self
+  end
+  private :init_from_row
+
+  def [](attribute) = super(attribute.to_s)
+  def []=(attribute, value)
+    super(attribute.to_s, value)
+  end
+  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
+  def attributes = current_attributes
+  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def changes
+    baseline = @original_attributes || {}
+    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+  end
+  def changed? = changes.any?
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  def readonly? = false
+  def strict_loading? = false
+  def marked_for_destruction? = false
+  def has_changes_to_save? = changed?
+
+  def set_code
+    loop do
+      self.code = VALID_CODE_CHARACTERS.sample(8).join
+      break if Invite.find_by(code: code).nil?
+    end
+  end
 
   def valid_for_use?
     (max_uses.nil? || uses < max_uses) && !expired? && user&.functional?
@@ -43,12 +188,94 @@ class Invite < ApplicationRecord
     user&.role&.can?(:invite_bypass_approval)
   end
 
-  private
+  def expires?
+    !expires_at.nil?
+  end
 
-  def set_code
-    loop do
-      self.code = VALID_CODE_CHARACTERS.sample(8).join
-      break if Invite.find_by(code: code).nil?
+  def expired?
+    expires? && expires_at < Time.now.utc
+  end
+
+  def expires_in
+    return @expires_in if defined?(@expires_in)
+
+    expires_at.nil? ? nil : (expires_at - created_at).to_i
+  end
+
+  def expires_in=(interval)
+    self.expires_at = interval.present? ? interval.to_i.seconds.from_now : nil
+    @expires_in = interval
+  end
+
+  def touch(*)
+    update!(expires_at: Time.now.utc)
+  end
+
+  def user
+    User.find_by(id: user_id)
+  end
+
+  def user=(record)
+    self.user_id = record&.id
+  end
+
+  def save(**options)
+    set_code if new_record? && code.blank?
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    if @new_record
+      self.uses ||= 0
+      self.autofollow = false if autofollow.nil?
+      self.created_at ||= Time.current.floor(6)
+      self.updated_at ||= Time.current.floor(6)
+      binds = attributes.symbolize_keys
+      row = self.class.write do |db|
+        id.present? ? InviteQueries::InsertWithId.call(db, **binds) : InviteQueries::Insert.call(db, **binds.except(:id))
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
+      @new_record = false
+    else
+      self.updated_at = Time.current.floor(6)
+      row = self.class.write { |db| InviteQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      self.updated_at = row&.updated_at || updated_at
     end
+    @original_attributes = current_attributes
+    true
+  end
+
+  def save!(**options)
+    raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attrs = {})
+    assign_attributes(attrs)
+    save
+  end
+
+  def update!(attrs = {})
+    assign_attributes(attrs)
+    save!
+  end
+
+  def increment!(name, by = 1)
+    if name.to_sym == :uses && persisted?
+      self.uses = (uses || 0) + by
+      result = self.class.write { |db| InviteQueries::IncrementUses.call(db, id: id) }
+      @original_attributes = current_attributes
+      result
+    else
+      public_send(:"#{name}=", public_send(name).to_i + by)
+      save!
+    end
+  end
+
+  def destroy
+    self.class.write { |db| InviteQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    true
   end
 end

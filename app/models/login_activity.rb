@@ -1,26 +1,209 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: login_activities
-#
-#  id                    :bigint(8)        not null, primary key
-#  authentication_method :string
-#  failure_reason        :string
-#  ip                    :inet
-#  provider              :string
-#  success               :boolean
-#  user_agent            :string
-#  created_at            :datetime
-#  user_id               :bigint(8)        not null
-#
+class LoginActivity
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
-class LoginActivity < ApplicationRecord
-  include BrowserDetection
+  COLUMN_NAMES = %w(id authentication_method failure_reason ip provider success user_agent created_at user_id).freeze
+  METHODS = %w(password otp webauthn sign_in_token omniauth).freeze
 
-  enum :authentication_method, %w(password otp webauthn sign_in_token omniauth).index_by(&:itself)
+  attribute :id, :integer, limit: 8
+  attribute :authentication_method, :string
+  attribute :failure_reason, :string
+  attribute :ip, :string
+  attribute :provider, :string
+  attribute :success, :boolean
+  attribute :user_agent, :string
+  attribute :created_at, :datetime
+  attribute :user_id, :integer, limit: 8
 
-  belongs_to :user
+  class Collection
+    include Enumerable
+    def initialize(rows) = @rows = rows
+    def each(&b) = @rows.each(&b)
+    def to_a = @rows
+    def empty? = @rows.empty?
+    def first = @rows.first
+    def last = @rows.last
+    def size = @rows.size
+    alias length size
+    def count = @rows.size
+    def any?(*a, &b) = @rows.any?(*a, &b)
+    def find_each(&b) = @rows.each(&b)
+    def order(*) = self
+    def includes(*) = self
+    def limit(*) = self
+    def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
+    def create(attributes = {})
+      LoginActivity.create(@conditions.merge(attributes))
+    end
+    def create!(attributes = {})
+      LoginActivity.create!(@conditions.merge(attributes))
+    end
+    attr_accessor :conditions
+  end
 
-  validates :authentication_method, inclusion: { in: authentication_methods.keys }
+  class << self
+    def table_name = 'login_activities'
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'LoginActivity')
+    def column_names = COLUMN_NAMES
+    def ignored_columns = []
+    def authentication_methods = METHODS.index_by(&:itself)
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: LoginActivity, &block) }
+    end
+
+    def write(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: LoginActivity, &block) }
+    end
+
+    def find(id)
+      row = read { |db| LoginActivityQueries::Find.call(db, id: id.to_i) }
+      return instantiate(row.attributes) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      return find_by(id: attrs[:id]) if attrs.key?(:id) && attrs[:id].nil?
+      return nil if attrs.key?(:id)
+
+      where(attrs).first
+    end
+
+    def where(conditions = nil)
+      conditions ||= {}
+      collection = Collection.new([])
+      collection.conditions = conditions
+      parts = []
+      binds = {}
+      conditions.each do |key, value|
+        case key.to_sym
+        when :user_id
+          parts << :user_id
+          binds[:user_id] = value.to_i
+        when :id
+          parts << :id
+          binds[:id] = value.to_i
+        when :success
+          parts << :success
+          binds[:success] = value
+        else
+          raise NotImplementedError, "unsupported LoginActivity filter #{key}"
+        end
+      end
+      rows = if parts.empty?
+               read { |db| LoginActivityQueries::Collection.call(db) }
+             else
+               read { |db| LoginActivityQueries::Collection.variant(*parts).call(db, **binds) }
+             end
+      collection.instance_variable_set(:@rows, rows.map { |row| instantiate(row.attributes) })
+      collection
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    def delete_for_user(user_id)
+      write { |db| LoginActivityQueries::DeleteByUser.call(db, user_id: user_id) }
+    end
+  end
+
+  validates :authentication_method, inclusion: { in: METHODS }
+
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    super()
+    @original_attributes = current_attributes
+    assign_attributes(attributes) if attributes
+  end
+
+  def init_from_row(attributes)
+    @new_record = false
+    super()
+    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
+    @original_attributes = current_attributes
+    self
+  end
+  private :init_from_row
+
+  def [](attribute) = super(attribute.to_s)
+  def []=(attribute, value)
+    super(attribute.to_s, value)
+  end
+  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
+  def attributes = current_attributes
+  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  def readonly? = false
+  def strict_loading? = false
+  def marked_for_destruction? = false
+  def changed? = true
+
+  def save(**options)
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    self.created_at ||= Time.current.floor(6)
+    binds = attributes.symbolize_keys
+    row = self.class.write do |db|
+      id.present? ? LoginActivityQueries::InsertWithId.call(db, **binds) : LoginActivityQueries::Insert.call(db, **binds.except(:id))
+    end
+    self.id = row.id
+    self.created_at = row.created_at
+    @new_record = false
+    true
+  end
+
+  def save!(**options)
+    raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attrs = {})
+    assign_attributes(attrs)
+    save
+  end
+
+  def update!(attrs = {})
+    assign_attributes(attrs)
+    save!
+  end
+
+  def user = User.find_by(id: user_id)
+  def user=(record)
+    self.user_id = record&.id
+  end
+  def destroy
+    self.class.write { |db| LoginActivityQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    true
+  end
+  def destroy_all
+    self.class.where(user_id: user_id).to_a.each(&:destroy)
+  end
 end

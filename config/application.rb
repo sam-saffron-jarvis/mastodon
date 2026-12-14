@@ -202,6 +202,31 @@ module Mastodon
         UserQueries::UpdateAll
         UserQueries::Delete
         UserQueries::DeleteMany
+        IdentityQueries::Insert
+        IdentityQueries::InsertWithId
+        IdentityQueries::UpdateAll
+        IdentityQueries::Delete
+        LoginActivityQueries::Insert
+        LoginActivityQueries::InsertWithId
+        LoginActivityQueries::Delete
+        LoginActivityQueries::DeleteByUser
+        WebauthnCredentialQueries::Insert
+        WebauthnCredentialQueries::InsertWithId
+        WebauthnCredentialQueries::UpdateAll
+        WebauthnCredentialQueries::Delete
+        WebauthnCredentialQueries::DeleteByUser
+        SessionActivationQueries::Insert
+        SessionActivationQueries::InsertWithId
+        SessionActivationQueries::UpdateAll
+        SessionActivationQueries::Delete
+        SessionActivationQueries::DeleteByUser
+        SessionActivationQueries::DeleteBySessionId
+        SessionActivationQueries::DeleteByIds
+        InviteQueries::Insert
+        InviteQueries::InsertWithId
+        InviteQueries::UpdateAll
+        InviteQueries::IncrementUses
+        InviteQueries::Delete
       ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze

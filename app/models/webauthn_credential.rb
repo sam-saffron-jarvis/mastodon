@@ -1,25 +1,212 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: webauthn_credentials
-#
-#  id          :bigint(8)        not null, primary key
-#  nickname    :string           not null
-#  public_key  :string           not null
-#  sign_count  :bigint(8)        default(0), not null
-#  created_at  :datetime         not null
-#  updated_at  :datetime         not null
-#  external_id :string           not null
-#  user_id     :bigint(8)
-#
+class WebauthnCredential
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
-class WebauthnCredential < ApplicationRecord
   SIGN_COUNT_LIMIT = (2**63)
+  COLUMN_NAMES = %w(id nickname public_key sign_count created_at updated_at external_id user_id).freeze
+
+  attribute :id, :integer, limit: 8
+  attribute :nickname, :string
+  attribute :public_key, :string
+  attribute :sign_count, :integer, limit: 8, default: 0
+  attribute :created_at, :datetime
+  attribute :updated_at, :datetime
+  attribute :external_id, :string
+  attribute :user_id, :integer, limit: 8
+
+  class Collection
+    include Enumerable
+    def initialize(rows) = @rows = rows
+    def each(&b) = @rows.each(&b)
+    def to_a = @rows
+    def empty? = @rows.empty?
+    def any?(*a, &b) = @rows.any?(*a, &b)
+    def first = @rows.first
+    def last = @rows.last
+    def size = @rows.size
+    alias length size
+    def count = @rows.size
+    def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
+    def find_by(attributes) = @rows.find { |r| attributes.all? { |k, v| r.public_send(k.to_s) == v } }
+    def find_by!(attributes) = find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find WebauthnCredential')
+    def destroy_all = @rows.each(&:destroy)
+    def create(attrs = {}) = WebauthnCredential.create(@conditions.merge(attrs))
+    def create!(attrs = {}) = WebauthnCredential.create!(@conditions.merge(attrs))
+    attr_accessor :conditions
+  end
+
+  class << self
+    def table_name = 'webauthn_credentials'
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'WebauthnCredential')
+    def column_names = COLUMN_NAMES
+    def ignored_columns = []
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: WebauthnCredential, &block) }
+    end
+
+    def write(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: WebauthnCredential, &block) }
+    end
+
+    def find(id)
+      row = read { |db| WebauthnCredentialQueries::Find.call(db, id: id.to_i) }
+      return instantiate(row.attributes) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find WebauthnCredential with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      row = if attrs.key?(:id)
+              attrs[:id] && read { |db| WebauthnCredentialQueries::Find.call(db, id: attrs[:id].to_i) }
+            elsif attrs.key?(:external_id)
+              read { |db| WebauthnCredentialQueries::FindByExternalId.call(db, external_id: attrs[:external_id]) }
+            end
+      row && instantiate(row.attributes)
+    end
+
+    def where(conditions = nil)
+      conditions ||= {}
+      collection = Collection.new([])
+      collection.conditions = conditions
+      parts = []
+      binds = {}
+      conditions.each do |key, value|
+        case key.to_sym
+        when :user_id
+          parts << :user_id
+          binds[:user_id] = value.to_i
+        when :external_id
+          parts << :external_id
+          binds[:external_id] = value
+        else
+          raise NotImplementedError, "unsupported WebauthnCredential filter #{key}"
+        end
+      end
+      rows = parts.empty? ? read { |db| WebauthnCredentialQueries::Collection.call(db) } : read { |db| WebauthnCredentialQueries::Collection.variant(*parts).call(db, **binds) }
+      collection.instance_variable_set(:@rows, rows.map { |row| instantiate(row.attributes) })
+      collection
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+  end
 
   validates :external_id, :public_key, :nickname, :sign_count, presence: true
-  validates :external_id, uniqueness: true
-  validates :nickname, uniqueness: { scope: :user_id }
-  validates :sign_count,
-            numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than: SIGN_COUNT_LIMIT }
+  validate :validate_uniqueness
+  validates :sign_count, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than: SIGN_COUNT_LIMIT }
+
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    super()
+    @original_attributes = current_attributes
+    assign_attributes(attributes) if attributes
+  end
+
+  def init_from_row(attributes)
+    @new_record = false
+    super()
+    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
+    @original_attributes = current_attributes
+    self
+  end
+  private :init_from_row
+
+  def [](attribute) = super(attribute.to_s)
+  def []=(attribute, value)
+    super(attribute.to_s, value)
+  end
+  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
+  def attributes = current_attributes
+  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def changes
+    baseline = @original_attributes || {}
+    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+  end
+  def changed? = changes.any?
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  def readonly? = false
+  def strict_loading? = false
+  def marked_for_destruction? = false
+  def has_changes_to_save? = changed?
+
+  def validate_uniqueness
+    if persisted?
+      errors.add(:external_id, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsExternalId.call(db, external_id: external_id, except_id: id.to_i) }
+      errors.add(:nickname, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsNickname.call(db, nickname: nickname, user_id: user_id.to_i, except_id: id.to_i) }
+    else
+      errors.add(:external_id, :taken) if self.class.find_by(external_id: external_id)
+      errors.add(:nickname, :taken) if self.class.where(user_id: user_id, external_id: external_id).any? && self.class.where(user_id: user_id).pluck(:nickname).include?(nickname)
+    end
+  end
+
+  def save(**options)
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    if @new_record
+      self.created_at ||= Time.current.floor(6)
+      self.updated_at ||= Time.current.floor(6)
+      binds = attributes.symbolize_keys
+      row = self.class.write do |db|
+        id.present? ? WebauthnCredentialQueries::InsertWithId.call(db, **binds) : WebauthnCredentialQueries::Insert.call(db, **binds.except(:id))
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
+      @new_record = false
+    else
+      self.updated_at = Time.current.floor(6)
+      row = self.class.write { |db| WebauthnCredentialQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      self.updated_at = row&.updated_at || updated_at
+    end
+    @original_attributes = current_attributes
+    true
+  end
+
+  def save!(**options)
+    raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attrs = {})
+    assign_attributes(attrs)
+    save
+  end
+
+  def update!(attrs = {})
+    assign_attributes(attrs)
+    save!
+  end
+
+  def destroy
+    self.class.write { |db| WebauthnCredentialQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    true
+  end
 end

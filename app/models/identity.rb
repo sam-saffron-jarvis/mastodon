@@ -1,23 +1,217 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: identities
-#
-#  id         :bigint(8)        not null, primary key
-#  provider   :string           default(""), not null
-#  uid        :string           default(""), not null
-#  created_at :datetime         not null
-#  updated_at :datetime         not null
-#  user_id    :bigint(8)
-#
+class Identity
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
-class Identity < ApplicationRecord
-  belongs_to :user
-  validates :uid, presence: true, uniqueness: { scope: :provider }
+  COLUMN_NAMES = %w(id provider uid created_at updated_at user_id).freeze
+
+  attribute :id, :integer, limit: 8
+  attribute :provider, :string, default: ''
+  attribute :uid, :string, default: ''
+  attribute :created_at, :datetime
+  attribute :updated_at, :datetime
+  attribute :user_id, :integer, limit: 8
+
+  class Collection
+    include Enumerable
+    def initialize(rows) = @rows = rows
+    def each(&b) = @rows.each(&b)
+    def to_a = @rows
+    def empty? = @rows.empty?
+    def first = @rows.first
+    def last = @rows.last
+    def size = @rows.size
+    alias length size
+    def any?(*a, &b) = @rows.any?(*a, &b)
+  end
+
+  class << self
+    def table_name = 'identities'
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Identity')
+    def column_names = COLUMN_NAMES
+    def ignored_columns = []
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: Identity, &block) }
+    end
+
+    def write(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: Identity, &block) }
+    end
+
+    def find(id)
+      cast = ActiveModel::Type::Integer.new(limit: 8).cast(id)
+      row = cast && read { |db| IdentityQueries::Find.call(db, id: cast) }
+      return instantiate(row.attributes) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Identity with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      row = if attrs.key?(:id)
+              attrs[:id] && read { |db| IdentityQueries::Find.call(db, id: attrs[:id].to_i) }
+            elsif attrs.key?(:uid) && attrs.key?(:provider)
+              read { |db| IdentityQueries::FindByUidProvider.call(db, uid: attrs[:uid], provider: attrs[:provider]) }
+            end
+      row && instantiate(row.attributes)
+    end
+
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Identity')
+    end
+
+    def where(conditions = nil)
+      conditions ||= {}
+      ids = Array(conditions[:user_id] || conditions['user_id']).map(&:to_i)
+      rows = ids.empty? ? [] : read { |db| IdentityQueries::ByUser.call(db, user_id: ids.first) }
+      Collection.new(rows.map { |row| instantiate(row.attributes) })
+    end
+
+    def exists?(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      if attrs.key?(:uid) && attrs.key?(:provider)
+        read { |db| IdentityQueries::ExistsUidProvider.call(db, uid: attrs[:uid], provider: attrs[:provider], except_id: attrs[:id].to_i) }
+      elsif attrs.key?(:user_id)
+        read { |db| IdentityQueries::ByUser.call(db, user_id: attrs[:user_id].to_i) }.any?
+      else
+        find_by(attrs).present?
+      end
+    rescue StandardError
+      false
+    end
+
+    def find_for_omniauth(auth)
+      find_by(uid: auth.uid, provider: auth.provider) || create!(uid: auth.uid, provider: auth.provider)
+    end
+
+    def find_or_create_by(attributes)
+      find_by(attributes) || create!(attributes)
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+  end
+
+  validates :uid, presence: true
   validates :provider, presence: true
+  validate :validate_uniqueness
 
-  def self.find_for_omniauth(auth)
-    find_or_create_by(uid: auth.uid, provider: auth.provider)
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    super()
+    @original_attributes = current_attributes
+    assign_attributes(attributes) if attributes
+  end
+
+  def init_from_row(attributes)
+    @new_record = false
+    @destroyed = false
+    super()
+    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
+    @original_attributes = current_attributes
+    self
+  end
+  private :init_from_row
+
+  def [](attribute) = super(attribute.to_s)
+  def []=(attribute, value)
+    super(attribute.to_s, value)
+  end
+  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
+  def attributes = current_attributes
+  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def changes
+    baseline = @original_attributes || {}
+    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+  end
+  def changed? = changes.any?
+  def will_save_change_to_uid? = changes.key?('uid')
+  def will_save_change_to_provider? = changes.key?('provider')
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  def readonly? = false
+  def strict_loading? = false
+  def marked_for_destruction? = false
+  def has_changes_to_save? = changed?
+
+  def validate_uniqueness
+    return if uid.blank? || provider.blank?
+
+    exists = self.class.read { |db| IdentityQueries::ExistsUidProvider.call(db, uid: uid, provider: provider, except_id: id.to_i) }
+    errors.add(:uid, :taken) if exists && persisted?
+    if !persisted?
+      existing = self.class.find_by(uid: uid, provider: provider)
+      errors.add(:uid, :taken) if existing
+    end
+  end
+
+  def save(**options)
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    if @new_record
+      self.created_at ||= Time.current.floor(6)
+      self.updated_at ||= Time.current.floor(6)
+      binds = attributes.symbolize_keys
+      row = self.class.write do |db|
+        id.present? ? IdentityQueries::InsertWithId.call(db, **binds) : IdentityQueries::Insert.call(db, **binds.except(:id))
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
+      @new_record = false
+    else
+      self.updated_at = Time.current.floor(6)
+      row = self.class.write { |db| IdentityQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      self.updated_at = row&.updated_at || updated_at
+    end
+    @original_attributes = current_attributes
+    true
+  end
+
+  def save!(**options)
+    raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attrs = {})
+    assign_attributes(attrs)
+    save
+  end
+
+  def update!(attrs = {})
+    assign_attributes(attrs)
+    save!
+  end
+
+  def user
+    User.find_by(id: user_id)
+  end
+
+  def user=(record)
+    self.user_id = record&.id
+  end
+
+  def destroy
+    self.class.write { |db| IdentityQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    true
   end
 end
