@@ -471,6 +471,7 @@ class NotificationRequest
   end
 
   def save(validate: true)
+    save_associated_records!
     prepare_notifications_count
     return false if validate && !valid?
 
@@ -507,6 +508,16 @@ class NotificationRequest
   end
 
   private
+
+  def save_associated_records!
+    { account: :account_id, from_account: :from_account_id, last_status: :last_status_id }.each do |name, foreign_key|
+      record = instance_variable_get(:"@#{name}")
+      next if record.nil? || !record.respond_to?(:new_record?) || !record.new_record?
+
+      record.save!
+      public_send(:"#{foreign_key}=", record.id)
+    end
+  end
 
   def associated_records_present
     errors.add(:account, :blank) if account_id.nil? && !defined?(@account)
