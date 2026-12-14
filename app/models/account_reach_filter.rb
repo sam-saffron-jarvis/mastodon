@@ -524,7 +524,7 @@ class AccountReachFilter
   end
 
   def bloom_filter_hex
-    bytes = self[:bloom_filter]
+    bytes = @bloom_filters ? BloomFilterSerializer.dump(@bloom_filters) : self[:bloom_filter]
     bytes.nil? ? nil : bytes.unpack1('H*')
   end
 
