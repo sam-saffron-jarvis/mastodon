@@ -13,7 +13,7 @@ class WebhookService < BaseService
   private
 
   def webhooks_for_event
-    Webhook.enabled.where('? = ANY(events)', @event.type).pluck(:id)
+    Webhook.enabled_ids_for(@event.type)
   end
 
   def serialize_event
