@@ -358,6 +358,7 @@ module Mastodon
         LoginActivityQueries::InsertWithId
         LoginActivityQueries::Delete
         LoginActivityQueries::DeleteByUser
+        LoginActivityQueries::DeleteByIds
         WebauthnCredentialQueries::Insert
         WebauthnCredentialQueries::InsertWithId
         WebauthnCredentialQueries::UpdateAll
@@ -370,6 +371,7 @@ module Mastodon
         SessionActivationQueries::DeleteByUser
         SessionActivationQueries::DeleteBySessionId
         SessionActivationQueries::DeleteByIds
+        SessionActivationQueries::UpdateIpNullByIds
         InviteQueries::Insert
         InviteQueries::InsertWithId
         InviteQueries::UpdateAll
@@ -524,6 +526,50 @@ module Mastodon
         BulkImportRowQueries::Delete
         BulkImportRowQueries::DeleteWhere
         BulkImportRowQueries::DeleteForImport
+      ).freeze,
+      user_invite_request_write: %w(
+        UserInviteRequestQueries::Insert
+        UserInviteRequestQueries::InsertWithId
+        UserInviteRequestQueries::UpdateAll
+        UserInviteRequestQueries::Delete
+        UserInviteRequestQueries::DeleteByIds
+        UserInviteRequestQueries::DeleteByUser
+      ).freeze,
+      account_reach_filter_write: %w(
+        AccountReachFilterQueries::Insert
+        AccountReachFilterQueries::InsertWithId
+        AccountReachFilterQueries::UpdateAll
+        AccountReachFilterQueries::Delete
+        AccountReachFilterQueries::DeleteByIds
+        AccountReachFilterQueries::DeleteByAccountId
+      ).freeze,
+      keypair_write: %w(
+        KeypairQueries::Insert
+        KeypairQueries::InsertWithId
+        KeypairQueries::UpdateAll
+        KeypairQueries::UpsertRemote
+        KeypairQueries::Delete
+        KeypairQueries::DeleteByIds
+        KeypairQueries::DeleteByAccountId
+      ).freeze,
+      account_statuses_cleanup_policy_write: %w(
+        AccountStatusesCleanupPolicyQueries::Insert
+        AccountStatusesCleanupPolicyQueries::InsertWithId
+        AccountStatusesCleanupPolicyQueries::UpdateAll
+        AccountStatusesCleanupPolicyQueries::Delete
+        AccountStatusesCleanupPolicyQueries::DeleteByIds
+        AccountStatusesCleanupPolicyQueries::DeleteByAccountId
+      ).freeze,
+      account_stat_write: %w(
+        AccountStatQueries::Insert
+        AccountStatQueries::InsertWithId
+        AccountStatQueries::UpdateAll
+        AccountStatQueries::Delete
+        AccountStatQueries::DeleteByIds
+        AccountStatQueries::DeleteByAccountId
+        AccountStatQueries::UpsertStatusesCount
+        AccountStatQueries::UpsertFollowingCount
+        AccountStatQueries::UpsertFollowersCount
       ).freeze,
       doorkeeper_write: %w(
         DoorkeeperQueries::ApplicationQueries::Insert

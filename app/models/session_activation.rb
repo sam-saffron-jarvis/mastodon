@@ -17,6 +17,24 @@ class SessionActivation
   attribute :user_id, :integer, limit: 8
   attribute :web_push_subscription_id, :integer, limit: 8
 
+  class BatchEnumerator
+    include Enumerable
+
+    def initialize(collection, batch_size)
+      @collection = collection
+      @batch_size = batch_size
+    end
+
+    def each
+      return enum_for(:each) unless block_given?
+
+      @collection.to_a.each_slice(@batch_size) { |slice| yield Collection.new(slice) }
+    end
+
+    def destroy_all = each.sum(&:destroy_all)
+    def update_all(attributes) = each.sum { |batch| batch.update_all(attributes) }
+  end
+
   class Collection
     include Enumerable
 
@@ -31,20 +49,46 @@ class SessionActivation
     def to_a = @rows
     def empty? = @rows.empty?
     def any?(*a, &b) = @rows.any?(*a, &b)
-    def first = @rows.first
-    def last = @rows.last
+    def first(*) = @rows.first(*)
+    def last(*) = @rows.last(*)
     def size = @rows.size
     alias length size
-    def count = @rows.size
+    def count(*a, &b) = a.empty? && !b ? @rows.size : @rows.count(*a, &b)
     def find(id)
-      @rows.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}")
+      cast = Integer(id.to_s, 10)
+      @rows.find { |r| r.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}")
+    rescue ArgumentError, TypeError
+      raise ActiveRecord::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
     end
-    def find_by(attributes) = @rows.find { |r| attributes.all? { |k, v| r.public_send(k.to_s) == v } }
+    def find_by(attributes) = where(attributes).first
     def find_by!(attributes) = find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find SessionActivation')
-    def order(*) = self
+    def where(conditions = nil)
+      return self if conditions.nil? || conditions.empty?
+
+      filtered = @rows.select { |r| conditions.all? { |k, v| r.public_send(k.to_s) == v } }
+      Collection.new(filtered, @conditions.merge(conditions.transform_keys(&:to_sym)))
+    end
+    def order(ordering)
+      h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
+      column, direction = h.first
+      sorted = @rows.sort_by { |r| r.public_send(column.to_s) || Time.at(0) }
+      sorted.reverse! if direction.to_s.downcase == 'desc'
+      Collection.new(sorted, @conditions)
+    end
     def includes(*) = self
-    def limit(*) = self
-    def offset(*) = self
+    def limit(value) = Collection.new(@rows.first(value.to_i), @conditions)
+    def offset(value) = Collection.new(@rows.drop(value.to_i), @conditions)
+    def find_each(&b) = @rows.each(&b)
+    def find_in_batches(batch_size: 1000)
+      @rows.each_slice(batch_size.to_i) { |batch| yield batch }
+    end
+    def in_batches(of: 1000, &block)
+      return BatchEnumerator.new(self, of.to_i) unless block
+
+      @rows.each_slice(of.to_i) { |slice| yield Collection.new(slice) }
+      self
+    end
+    def ids = @rows.map(&:id)
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
     def active?(id) = !!id && @rows.any? { |r| r.session_id == id }
     def create(attrs = {}) = SessionActivation.create(@conditions.merge(attrs))
@@ -52,11 +96,21 @@ class SessionActivation
     def activate(attrs = {}) = SessionActivation.activate(**@conditions.merge(attrs))
     def exclusive(id) = SessionActivation.exclusive(id, user_id: @conditions[:user_id])
     def destroy_all
-      ids = @rows.map(&:id)
+      ids = self.ids
       SessionActivation.write { |db| SessionActivationQueries::DeleteByIds.call(db, ids: ids) } if ids.any?
       @rows = []
-      0
+      ids.size
     end
+    def update_all(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      ids = self.ids
+      return 0 if ids.empty?
+      raise NotImplementedError, "unsupported SessionActivation update_all #{attrs.keys.inspect}" unless attrs.keys == [:ip] && attrs[:ip].nil?
+
+      SessionActivation.write { |db| SessionActivationQueries::UpdateIpNullByIds.call(db, ids: ids) }
+      ids.size
+    end
+    def ==(other) = @rows == (other.respond_to?(:to_a) ? other.to_a : other)
   end
 
   class << self
@@ -92,16 +146,24 @@ class SessionActivation
 
     def find_by(attributes)
       attrs = attributes.transform_keys(&:to_sym)
-      if attrs.key?(:session_id)
-        return nil if attrs[:session_id].blank?
+      if attrs.size == 1
+        key, value = attrs.first
+        case key
+        when :session_id
+          return nil if value.blank?
 
-        row = read { |db| SessionActivationQueries::FindBySessionId.call(db, session_id: attrs[:session_id]) }
-        return row && instantiate(row.attributes)
-      end
-      if attrs.key?(:id)
-        return nil if attrs[:id].nil?
+          row = read { |db| SessionActivationQueries::FindBySessionId.call(db, session_id: value) }
+          return row && instantiate(row.attributes)
+        when :web_push_subscription_id
+          return nil if value.nil?
 
-        return find(attrs[:id])
+          row = read { |db| SessionActivationQueries::FindByWebPushSubscriptionId.call(db, web_push_subscription_id: value.to_i) }
+          return row && instantiate(row.attributes)
+        when :id
+          return nil if value.nil?
+
+          return find(value)
+        end
       end
       where(attrs).first
     rescue ActiveRecord::RecordNotFound
@@ -113,17 +175,53 @@ class SessionActivation
     end
 
     def where(conditions = nil)
-      conditions = (conditions || {}).transform_keys(&:to_sym)
-      if conditions.key?(:user_id)
-        rows = read { |db| SessionActivationQueries::ByUser.call(db, user_id: conditions[:user_id].to_i) }
-        return Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions)
+      normalized = (conditions || {}).transform_keys(&:to_sym)
+      parts = []
+      binds = {}
+      normalized.each do |key, value|
+        case key
+        when :id
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
+            parts << :ids
+            binds[:ids] = value.map(&:to_i)
+          else
+            parts << :id
+            binds[:id] = value.to_i
+          end
+        when :user_id
+          parts << :user_id
+          binds[:user_id] = value.to_i
+        when :session_id
+          parts << :session_id
+          binds[:session_id] = value.to_s
+        when :web_push_subscription_id
+          parts << :web_push_subscription_id
+          binds[:web_push_subscription_id] = value.to_i
+        when :updated_at
+          if value.is_a?(Range)
+            if value.begin
+              parts << :updated_after
+              binds[:after_cutoff] = value.begin
+            end
+            if value.end
+              parts << :updated_before
+              binds[:before_cutoff] = value.end
+            end
+          else
+            raise NotImplementedError, 'SessionActivation updated_at equality is not supported'
+          end
+        else
+          raise NotImplementedError, "unsupported SessionActivation filter #{key}"
+        end
       end
-      if conditions.key?(:updated_at) && conditions[:updated_at].is_a?(Range)
-        cutoff = conditions[:updated_at].end
-        rows = read { |db| SessionActivationQueries::ByUser.call(db, user_id: 0) } # no matching user rows
-        return Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions)
-      end
-      Collection.new([], conditions)
+      rows = if parts.empty?
+               read { |db| SessionActivationQueries::Collection.call(db) }
+             else
+               read { |db| SessionActivationQueries::Collection.variant(*parts.uniq).call(db, **binds) }
+             end
+      Collection.new(rows.map { |row| instantiate(row.attributes) }, normalized)
     end
 
     def active?(id)

@@ -17,30 +17,98 @@ class LoginActivity
   attribute :created_at, :datetime
   attribute :user_id, :integer, limit: 8
 
+  class BatchEnumerator
+    include Enumerable
+
+    def initialize(collection, batch_size)
+      @collection = collection
+      @batch_size = batch_size
+    end
+
+    def each
+      return enum_for(:each) unless block_given?
+
+      @collection.to_a.each_slice(@batch_size) { |slice| yield Collection.new(slice) }
+    end
+
+    def destroy_all = each.sum(&:destroy_all)
+    def delete_all = each.sum(&:delete_all)
+  end
+
   class Collection
     include Enumerable
-    def initialize(rows) = @rows = rows
-    def each(&b) = @rows.each(&b)
+
+    attr_accessor :conditions
+
+    def initialize(rows = [], conditions = {})
+      @rows = rows
+      @conditions = conditions
+    end
+
+    def each(&b) = to_a.each(&b)
     def to_a = @rows
     def empty? = @rows.empty?
-    def first = @rows.first
-    def last = @rows.last
+    def first(*) = @rows.first(*)
+    def last(*) = @rows.last(*)
     def size = @rows.size
     alias length size
-    def count = @rows.size
+    def count(*a, &b) = a.empty? && !b ? @rows.size : @rows.count(*a, &b)
     def any?(*a, &b) = @rows.any?(*a, &b)
     def find_each(&b) = @rows.each(&b)
-    def order(*) = self
+    def find_in_batches(batch_size: 1000)
+      @rows.each_slice(batch_size.to_i) { |batch| yield batch }
+    end
+    def in_batches(of: 1000, &block)
+      return BatchEnumerator.new(self, of.to_i) unless block
+
+      @rows.each_slice(of.to_i) { |slice| yield Collection.new(slice) }
+      self
+    end
+    def find(id)
+      cast = Integer(id.to_s, 10)
+      @rows.find { |r| r.id == cast } || raise(ActiveRecord::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}")
+    rescue ArgumentError, TypeError
+      raise ActiveRecord::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}"
+    end
+    def find_by(conditions) = where(conditions).first
+    def find_by!(conditions) = find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find LoginActivity")
+    def where(conditions = nil)
+      return self if conditions.nil? || conditions.empty?
+
+      filtered = @rows.select { |r| conditions.all? { |k, v| r.public_send(k.to_s) == v } }
+      Collection.new(filtered, @conditions.merge(conditions.transform_keys(&:to_sym)))
+    end
+    def order(ordering)
+      h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
+      column, direction = h.first
+      sorted = @rows.sort_by { |r| r.public_send(column.to_s) || Time.at(0) }
+      sorted.reverse! if direction.to_s.downcase == 'desc'
+      Collection.new(sorted, @conditions)
+    end
     def includes(*) = self
-    def limit(*) = self
+    def limit(value) = Collection.new(@rows.first(value.to_i), @conditions)
+    def offset(value) = Collection.new(@rows.drop(value.to_i), @conditions)
+    def page(number = 1, per: Kaminari.config.default_per_page)
+      Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
+    end
+    def ids = @rows.map(&:id)
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
+    def destroy_all
+      ids = self.ids
+      return 0 if ids.empty?
+
+      LoginActivity.write { |db| LoginActivityQueries::DeleteByIds.call(db, ids: ids) }
+      @rows = []
+      ids.size
+    end
+    alias delete_all destroy_all
     def create(attributes = {})
       LoginActivity.create(@conditions.merge(attributes))
     end
     def create!(attributes = {})
       LoginActivity.create!(@conditions.merge(attributes))
     end
-    attr_accessor :conditions
+    def ==(other) = @rows == (other.respond_to?(:to_a) ? other.to_a : other)
   end
 
   class << self
@@ -77,29 +145,51 @@ class LoginActivity
 
     def find_by(attributes)
       attrs = attributes.transform_keys(&:to_sym)
-      return find_by(id: attrs[:id]) if attrs.key?(:id) && attrs[:id].nil?
-      return nil if attrs.key?(:id)
-
       where(attrs).first
     end
 
     def where(conditions = nil)
-      conditions ||= {}
-      collection = Collection.new([])
-      collection.conditions = conditions
+      normalized = (conditions || {}).transform_keys(&:to_sym)
       parts = []
       binds = {}
-      conditions.each do |key, value|
-        case key.to_sym
+      normalized.each do |key, value|
+        case key
         when :user_id
-          parts << :user_id
-          binds[:user_id] = value.to_i
+          if value.nil?
+            parts << :user_id_null
+          else
+            parts << :user_id
+            binds[:user_id] = value.to_i
+          end
         when :id
-          parts << :id
-          binds[:id] = value.to_i
+          if value.nil?
+            parts << :id_null
+          else
+            parts << :id
+            binds[:id] = value.to_i
+          end
         when :success
           parts << :success
           binds[:success] = value
+        when :authentication_method
+          parts << :authentication_method
+          binds[:authentication_method] = value
+        when :provider
+          parts << :provider
+          binds[:provider] = value
+        when :created_at
+          if value.is_a?(Range)
+            if value.begin
+              parts << :created_at_after
+              binds[:after_cutoff] = value.begin
+            end
+            if value.end
+              parts << :created_at_before
+              binds[:before_cutoff] = value.end
+            end
+          else
+            raise NotImplementedError, 'LoginActivity created_at equality is not supported'
+          end
         else
           raise NotImplementedError, "unsupported LoginActivity filter #{key}"
         end
@@ -107,10 +197,9 @@ class LoginActivity
       rows = if parts.empty?
                read { |db| LoginActivityQueries::Collection.call(db) }
              else
-               read { |db| LoginActivityQueries::Collection.variant(*parts).call(db, **binds) }
+               read { |db| LoginActivityQueries::Collection.variant(*parts.uniq).call(db, **binds) }
              end
-      collection.instance_variable_set(:@rows, rows.map { |row| instantiate(row.attributes) })
-      collection
+      Collection.new(rows.map { |row| instantiate(row.attributes) }, normalized)
     end
 
     def create(attributes = nil)

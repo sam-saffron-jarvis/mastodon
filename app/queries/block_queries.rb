@@ -6,9 +6,10 @@ module BlockQueries
   Find = one 'SELECT to_jsonb(b) AS attributes FROM blocks b WHERE b.id = :id LIMIT 1'
   Collection = many <<~SQL.squish
     SELECT to_jsonb(b) AS attributes FROM blocks b
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*uri*/ /*order*/ /*limit*/ /*offset*/
+    WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*uri*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:id, 'AND b.id = :id')
+    .optional(:id_null, 'AND FALSE')
     .optional(:ids, 'AND b.id = ANY(:ids::bigint[])')
     .optional(:account_id, 'AND b.account_id = :account_id')
     .optional(:account_ids, 'AND b.account_id = ANY(:account_ids::bigint[])')

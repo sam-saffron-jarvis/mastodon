@@ -3,7 +3,27 @@ module SessionActivationQueries
 
   Find = one 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.id = :id LIMIT 1'
   FindBySessionId = one 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.session_id = :session_id LIMIT 1'
+  FindByWebPushSubscriptionId = one 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.web_push_subscription_id = :web_push_subscription_id LIMIT 1'
   ByUser = many 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.user_id = :user_id ORDER BY s.id DESC'
+  Collection = many <<~SQL.squish
+    SELECT to_jsonb(s) AS attributes FROM session_activations s
+    WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*user_id*/ /*session_id*/ /*web_push_subscription_id*/
+      /*updated_before*/ /*updated_after*/ /*order*/ /*limit*/ /*offset*/
+  SQL
+  Collection.optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
+    .optional(:id, 'AND s.id = :id')
+    .optional(:id_null, 'AND FALSE')
+    .optional(:user_id, 'AND s.user_id = :user_id')
+    .optional(:session_id, 'AND s.session_id = :session_id')
+    .optional(:web_push_subscription_id, 'AND s.web_push_subscription_id = :web_push_subscription_id')
+    .optional(:updated_before, 'AND s.updated_at < :before_cutoff')
+    .optional(:updated_after, 'AND s.updated_at >= :after_cutoff')
+    .optional(:by_updated_at_desc, order: 'ORDER BY s.updated_at DESC, s.id DESC')
+    .optional(:by_updated_at_asc, order: 'ORDER BY s.updated_at ASC, s.id ASC')
+    .optional(:by_id_desc, order: 'ORDER BY s.id DESC')
+    .optional(:by_id_asc, order: 'ORDER BY s.id ASC')
+    .optional(:limit, 'LIMIT :limit')
+    .optional(:offset, 'OFFSET :offset')
   ByUserExceptSession = many <<~SQL
     SELECT to_jsonb(s) AS attributes FROM session_activations s
     WHERE s.user_id = :user_id AND s.session_id <> :session_id ORDER BY s.id DESC
@@ -37,4 +57,5 @@ module SessionActivationQueries
   DeleteByUser = exec 'DELETE FROM session_activations WHERE user_id = :user_id'
   DeleteBySessionId = exec 'DELETE FROM session_activations WHERE session_id = :session_id'
   DeleteByIds = exec 'DELETE FROM session_activations WHERE id = ANY(:ids::bigint[])'
+  UpdateIpNullByIds = exec 'UPDATE session_activations SET ip = NULL WHERE id = ANY(:ids::bigint[])'
 end

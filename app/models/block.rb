@@ -142,7 +142,9 @@ class Block
       conditions.each do |key, value|
         case key.to_sym
         when :id
-          if value.is_a?(Array)
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
             parts << :ids
             binds[:ids] = value.map(&:to_i)
           else
@@ -226,9 +228,11 @@ class Block
 
     def find_by(attributes)
       attrs = attributes.transform_keys(&:to_sym)
-      return find_by(id: attrs[:id]) if attrs.key?(:id) && attrs[:id].nil?
-      return find(attrs[:id]) if attrs.key?(:id)
+      if attrs.size == 1 && attrs.key?(:id)
+        return nil if attrs[:id].nil?
 
+        return find(attrs[:id])
+      end
       where(attrs).first
     rescue ActiveRecord::RecordNotFound
       nil

@@ -1778,11 +1778,12 @@ class Account
     raise ArgumentError, "Invalid key #{key}" unless ALLOWED_COUNTER_KEYS.include?(key)
     raise ArgumentError, 'Do not call update_count! on dirty objects' if association(:account_stat).loaded? && account_stat&.changed? && account_stat.changed_attribute_names_to_save == %w(id)
 
-    result = updated_account_stat(key, value.to_i, status_created_at:)
+    stat = updated_account_stat(key, value.to_i, status_created_at:)
     if association(:account_stat).loaded?
-      account_stat.id = result.first['id'] if account_stat.new_record?
+      account_stat.id = stat.id if account_stat.new_record?
       account_stat.reload
     end
+    stat
   end
 
   ALLOWED_COUNTER_KEYS = %i(statuses_count following_count followers_count).freeze
@@ -1795,23 +1796,7 @@ class Account
 
   def updated_account_stat(key, value, status_created_at: nil)
     status_created_at = normalized_status_created_at(status_created_at)
-    AccountStat.upsert(
-      initial_values(key, value, status_created_at:),
-      on_duplicate: Arel.sql(duplicate_values(key, value, status_created_at:).join(', ')),
-      unique_by: :account_id
-    )
-  end
-
-  def initial_values(key, value, status_created_at: nil)
-    { account_id: id, key => [value, 0].max }.tap do |values|
-      values.merge!(last_status_at: status_created_at) if key == :statuses_count
-    end
-  end
-
-  def duplicate_values(key, value, status_created_at: nil)
-    ["#{key} = (account_stats.#{key} + #{value})", 'updated_at = CURRENT_TIMESTAMP'].tap do |values|
-      values << AccountStat.sanitize_sql_array(['last_status_at = GREATEST(account_stats.last_status_at, ?::timestamp)', status_created_at]) if key == :statuses_count && value.positive?
-    end
+    AccountStat.apply_delta(account_id: id, key: key, delta: value, status_created_at: status_created_at)
   end
 
   def deletion_request

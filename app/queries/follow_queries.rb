@@ -6,11 +6,12 @@ module FollowQueries
   Find = one 'SELECT to_jsonb(f) AS attributes FROM follows f WHERE f.id = :id LIMIT 1'
   Collection = many <<~SQL.squish
     SELECT to_jsonb(f) AS attributes FROM follows f
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
+    WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
       /*uri*/ /*show_reblogs_false*/ /*created_year*/ /*id_lt*/ /*id_gt*/
       /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:id, 'AND f.id = :id')
+    .optional(:id_null, 'AND FALSE')
     .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
     .optional(:account_id, 'AND f.account_id = :account_id')
     .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')

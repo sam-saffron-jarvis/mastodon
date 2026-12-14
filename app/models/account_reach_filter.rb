@@ -1,59 +1,37 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: account_reach_filters
-#
-#  id           :bigint(8)        not null, primary key
-#  bloom_filter :binary
-#  salt         :string           not null
-#  saturated    :boolean          default(FALSE), not null
-#  created_at   :datetime         not null
-#  updated_at   :datetime         not null
-#  account_id   :bigint(8)        not null
-#
-class AccountReachFilter < ApplicationRecord
+class AccountReachFilter
+  include ActiveModel::Model
+  include ActiveModel::Attributes
   include Redisable
   include Lockable
 
-  belongs_to :account
-
-  after_initialize :set_salt
-
-  # This class uses bloom filters to (optionally) keep track of which server is aware of an account.
-  # Once an account with an `AccountReachFilter` has federated at least once, `bloom_filter` will
-  # hold a bloom filter used to approximate the set of remote domains it has federated to.
-  #
-  # Before different accounts have widely different federation patterns, we start with a small bloom
-  # filter and add new larger ones if needed, until the account has federated so much that we consider
-  # the reach filter “saturated”, meaning the underlying bloom filter is not worth keeping.
-  #
-  # We use the same target positive rate for all individual bloom filters, so the more bloom filters
-  # an account reach filter has, the more the total error rate will increase.
-  #
-  # For instance, with a false positive of 0.01%, on a server that knows about 100_000 different domains,
-  # an account reach filter with 5 underlying bloom filters will cause around 50 false positives.
-
-  # Ideal false positive rate
   TARGET_FALSE_POSITIVE_RATE = 0.0001
-
-  # Tolerated false positive rate for largest-size bloom filters, after which a filter is considered saturated
   TARGET_SATURATION_FALSE_POSITIVE_RATE = 0.75
-
-  # Target capacity for bloom filters of individual sizes
   BLOOM_FILTER_TARGET_CAPACITIES = [50, 100, 350, 1_000, 1_500, 5_000].freeze
-
-  # Batch size for processing queued additions
   BATCH_SIZE = 500
   DEBOUNCE_DELAY = 5.minutes
+
+  COLUMN_NAMES = %w(id account_id bloom_filter salt saturated created_at updated_at).freeze
+
+  class ByteaType < ActiveModel::Type::Value
+    def cast(value)
+      return nil if value.nil?
+      return value unless value.is_a?(String)
+
+      if value.start_with?("\\x")
+        [value[2..]].pack('H*')
+      else
+        value
+      end
+    end
+  end
 
   class BloomFilterSerializer
     def self.load(value)
       return [] if value.nil?
 
       value = MessagePack.unpack(value)
-
-      # A previous version of the code stored a single bloom filter
       value = [value] unless value.first.is_a?(Array)
 
       value.map do |marshal|
@@ -68,21 +46,259 @@ class AccountReachFilter < ApplicationRecord
     end
   end
 
-  # An earlier version used the name `bloom_filter`, but it can hold multiple
-  alias_attribute :bloom_filters, :bloom_filter
-  serialize :bloom_filters, coder: BloomFilterSerializer
+  class Collection
+    include Enumerable
+
+    attr_reader :conditions
+
+    def initialize(parts: [], binds: {}, conditions: {}, rows: nil)
+      @parts = parts.dup
+      @binds = binds.dup
+      @conditions = conditions.dup
+      @rows = rows
+    end
+
+    def where(conditions = nil)
+      return self if conditions.nil? || conditions.empty?
+
+      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
+    end
+
+    def not(conditions = nil)
+      dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions || {}) }
+    end
+
+    def includes(*) = self
+    def preload(*) = self
+    def limit(value)
+      dup_collection.tap { |c| c.parts << :limit; c.binds[:limit] = value.to_i }
+    end
+    def offset(value)
+      dup_collection.tap { |c| c.parts << :offset; c.binds[:offset] = value.to_i }
+    end
+    def each(&block) = to_a.each(&block)
+    def to_a
+      @rows ||= self.class.load_rows(@parts, @binds)
+    end
+    alias to_ary to_a
+    alias all to_a
+    alias load to_a
+    def empty? = to_a.empty?
+    def any?(*args, &block) = to_a.any?(*args, &block)
+    def size = to_a.size
+    alias length size
+    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+    def first(*) = to_a.first(*)
+    def last = to_a.last
+    def find_each(&block) = to_a.each(&block)
+    def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
+    def pick(*columns) = pluck(*columns).first
+    def ids = pluck(:id)
+    def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
+    def find(id)
+      cast = Integer(id.to_s, 10)
+      record = to_a.find { |r| r.id == cast }
+      return record if record
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
+    rescue ArgumentError, TypeError
+      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
+    end
+    def find_by(conditions) = where(conditions).first
+    def find_by!(conditions) = find_by(conditions) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter")
+    def delete_all
+      ids = self.ids
+      return 0 if ids.empty?
+
+      AccountReachFilter.write { |db| AccountReachFilterQueries::DeleteByIds.call(db, ids: ids) }
+      @rows = []
+      ids.size
+    end
+    def destroy_all
+      to_a.each(&:destroy)
+      0
+    end
+    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+
+    def self.load_rows(parts, binds)
+      rows = AccountReachFilter.read do |db|
+        AccountReachFilterQueries::Collection.variant(*parts.uniq).call(db, **binds)
+      end
+      rows.map { |row| AccountReachFilter.instantiate(row.attributes) }
+    end
+
+    protected
+
+    attr_reader :parts, :binds
+
+    private
+
+    def dup_collection
+      self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
+    end
+
+    def apply_conditions(conditions)
+      conditions.each do |key, value|
+        case key.to_sym
+        when :id
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
+            parts << :ids
+            binds[:ids] = value.map(&:to_i)
+          else
+            parts << :id
+            binds[:id] = value.to_i
+          end
+        when :account_id
+          if value.nil?
+            parts << :id_null
+          elsif value.is_a?(Array)
+            parts << :account_ids
+            binds[:account_ids] = value.map(&:to_i)
+          else
+            parts << :account_id
+            binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
+          end
+        when :saturated
+          parts << (value ? :saturated : :not_saturated)
+        else
+          raise NotImplementedError, "unsupported AccountReachFilter filter #{key}"
+        end
+      end
+      @conditions.merge!(conditions.transform_keys(&:to_sym))
+      @rows = nil
+    end
+
+    def apply_negated_conditions(conditions)
+      conditions.each do |key, value|
+        case key.to_sym
+        when :saturated
+          raise NotImplementedError, 'unsupported negated AccountReachFilter filter' unless value == true
+
+          parts << :not_saturated
+        else
+          raise NotImplementedError, "unsupported negated AccountReachFilter filter #{key}"
+        end
+      end
+      @rows = nil
+    end
+  end
+
+  attribute :id, :integer, limit: 8
+  attribute :account_id, :integer, limit: 8
+  attribute :bloom_filter, ByteaType.new
+  attribute :salt, :string
+  attribute :saturated, :boolean, default: false
+  attribute :created_at, :datetime
+  attribute :updated_at, :datetime
 
   class << self
     include Redisable
     include AuthorizedFetchHelper
 
-    # This is a class method rather than an instance method because we want to avoid
-    # loading the database row: the `bloom_filters` column can be quite large
-    def record_reach_for(account_id, inbox_url)
-      # Remove reach filter if the we can't ensure we're going to handle every request
-      return AccountReachFilter.where(account_id: account_id).delete_all unless actors_require_signature?
+    def table_name = 'account_reach_filters'
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'AccountReachFilter')
+    def column_names = COLUMN_NAMES
+    def ignored_columns = []
+    def primary_key = 'id'
 
-      # It's not ideal, but we have no way to tell the remote account about it…
+    def connection_pool
+      return nil if Mastodon::QsqlRuntime.ar_free?
+
+      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
+    end
+
+    def current_scope = nil
+    def global_current_scope = nil
+    def default_scopes? = false
+    def scope_attributes? = false
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: self, &block) }
+    end
+
+    def write(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: self, &block) }
+    end
+
+    def find(id)
+      cast = cast_id(id)
+      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}" unless cast
+
+      row = read { |db| AccountReachFilterQueries::Find.call(db, id: cast) }
+      return instantiate(row.attributes) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      return nil if attributes.nil?
+
+      attrs = attributes.transform_keys(&:to_sym)
+      if attrs.size == 1
+        key, value = attrs.first
+        case key
+        when :account_id
+          return nil if value.nil?
+
+          row = read { |db| AccountReachFilterQueries::FindByAccountId.call(db, account_id: value.to_i) }
+          return row && instantiate(row.attributes)
+        when :id
+          return nil if value.nil?
+
+          cast = cast_id(value)
+          return nil unless cast
+
+          row = read { |db| AccountReachFilterQueries::Find.call(db, id: cast) }
+          return row && instantiate(row.attributes)
+        end
+      end
+      where(attrs).first
+    end
+
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter")
+    end
+
+    def where(conditions = nil)
+      Collection.new.where(conditions)
+    end
+
+    def exists?(conditions = {})
+      where(conditions).exists?
+    end
+
+    def count(conditions = nil)
+      return where(conditions).count unless conditions.nil?
+
+      read { |db| AccountReachFilterQueries::Count.call(db) }
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    def record_reach_for(account_id, inbox_url)
+      return AccountReachFilter.where(account_id: account_id).delete_all unless actors_require_signature?
       return if inbox_url.blank?
 
       account_reach_filter_id = AccountReachFilter.where(account_id: account_id, saturated: false).pick(:id)
@@ -94,10 +310,94 @@ class AccountReachFilter < ApplicationRecord
 
       UpdateAccountReachWorker.perform_in(DEBOUNCE_DELAY, account_reach_filter_id)
     end
+
+    private
+
+    def cast_id(value)
+      return value if value.is_a?(Integer)
+      return nil if value.nil?
+
+      Integer(value.to_s, 10)
+    rescue ArgumentError, TypeError
+      nil
+    end
   end
 
+  validates :account_id, presence: true
+
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    @bloom_filters = nil
+    @saved_changes = {}
+    super()
+    @original_attributes = current_attributes
+    assign_attributes(attributes) if attributes
+    set_salt
+  end
+
+  def init_from_row(attributes)
+    initialize
+    @new_record = false
+    @destroyed = false
+    @bloom_filters = nil
+    @saved_changes = {}
+    attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
+    @original_attributes = current_attributes
+    self
+  end
+  private :init_from_row
+
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    @attributes.write_from_user(attribute.to_s, value)
+  end
+
+  def bloom_filter=(value)
+    @bloom_filters = nil
+    self[:bloom_filter] = value
+  end
+
+  def bloom_filters
+    @bloom_filters ||= BloomFilterSerializer.load(self[:bloom_filter])
+  end
+
+  def bloom_filters=(value)
+    @bloom_filters = value
+    self[:bloom_filter] = BloomFilterSerializer.dump(value)
+  end
+
+  def current_attributes
+    COLUMN_NAMES.index_with { |name| self[name] }
+  end
+
+  def attributes
+    current_attributes
+  end
+
+  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  def readonly? = false
+  def strict_loading? = false
+  def marked_for_destruction? = false
+
+  def changes
+    baseline = @original_attributes || {}
+    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+  end
+
+  def changed? = changes.any?
+  def has_changes_to_save? = changed?
+
+  def saturated? = !!self[:saturated]
+
   def add(*hosts)
-    return if saturated || hosts.empty?
+    return if saturated? || hosts.empty?
 
     bloom_filters << BloomFit.new(capacity: BLOOM_FILTER_TARGET_CAPACITIES.first, false_positive_rate: TARGET_FALSE_POSITIVE_RATE) if bloom_filters.empty?
 
@@ -110,23 +410,20 @@ class AccountReachFilter < ApplicationRecord
       bloom_filters.last.add("#{salt}:#{host}")
       next if bloom_filters.last.set_bits < threshold
 
-      # We have reached the threshold after which false-positives are too frequent for us.
-      # Either update the filter or mark it as saturated.
       if next_filter_class < BLOOM_FILTER_TARGET_CAPACITIES.size
         bloom_filters << BloomFit.new(capacity: BLOOM_FILTER_TARGET_CAPACITIES[next_filter_class], false_positive_rate: TARGET_FALSE_POSITIVE_RATE)
 
-        next_filter_class = bloom_filter.size
+        next_filter_class = bloom_filters.size
         threshold = ((next_filter_class >= BLOOM_FILTER_TARGET_CAPACITIES.size ? TARGET_SATURATION_FALSE_POSITIVE_RATE : TARGET_FALSE_POSITIVE_RATE)**(1.0 / bloom_filters.last.k)) * bloom_filters.last.m
       else
         update!(saturated: true, bloom_filter: nil)
-
         break
       end
     end
   end
 
   def include?(host)
-    return true if saturated
+    return true if saturated?
 
     bloom_filters.any? { |filter| filter.include?("#{salt}:#{host}") }
   end
@@ -141,7 +438,7 @@ class AccountReachFilter < ApplicationRecord
 
     inboxes.filter do |url|
       include?(Addressable::URI.parse(url).normalized_host)
-    rescue
+    rescue StandardError
       true
     end
   end
@@ -160,7 +457,121 @@ class AccountReachFilter < ApplicationRecord
     save!
   end
 
+  def save(**options)
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    @new_record ? insert_record : update_record
+  end
+
+  def save!(**options)
+    raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
+  end
+
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save(validate: false)
+  end
+
+  def reload
+    return self if new_record?
+
+    row = self.class.read { |db| AccountReachFilterQueries::Find.call(db, id: id) }
+    raise ActiveRecord::RecordNotFound, "Couldn't find AccountReachFilter with 'id'=#{id.inspect}" unless row
+
+    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+    self
+  end
+
+  def destroy
+    return false if @destroyed
+
+    self.class.write { |db| AccountReachFilterQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    true
+  end
+  alias destroy! destroy
+
+  def ==(other)
+    other.instance_of?(self.class) && id.present? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [self.class, id].hash
+  end
+
   private
+
+  def set_salt
+    self.salt ||= SecureRandom.alphanumeric(4)
+  end
+
+  def bloom_filter_hex
+    bytes = self[:bloom_filter]
+    bytes.nil? ? nil : bytes.unpack1('H*')
+  end
+
+  def insert_record
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    binds = insert_binds
+    row = self.class.write do |db|
+      if id.present?
+        AccountReachFilterQueries::InsertWithId.call(db, **binds.merge(id: id))
+      else
+        AccountReachFilterQueries::Insert.call(db, **binds)
+      end
+    end
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    @original_attributes = current_attributes
+    @new_record = false
+    @destroyed = false
+    true
+  end
+
+  def update_record
+    self.updated_at = Time.current.floor(6)
+    row = self.class.write do |db|
+      AccountReachFilterQueries::UpdateAll.call(
+        db,
+        account_id: account_id,
+        bloom_filter_hex: bloom_filter_hex,
+        salt: salt,
+        saturated: saturated?,
+        updated_at: updated_at,
+        id: id
+      )
+    end
+    self.updated_at = row&.updated_at || updated_at
+    @original_attributes = current_attributes
+    @new_record = false
+    true
+  end
+
+  def insert_binds
+    {
+      account_id: account_id,
+      bloom_filter_hex: bloom_filter_hex,
+      salt: salt,
+      saturated: saturated?,
+      created_at: created_at,
+      updated_at: updated_at,
+    }
+  end
 
   def process_queued_additions_with_lock!
     return unless persisted?
@@ -168,12 +579,7 @@ class AccountReachFilter < ApplicationRecord
 
     with_redis_lock("consolidate_account_reach_filter:#{id}", autorelease: 5.minutes) do
       reload
-
       process_queued_additions!
     end
-  end
-
-  def set_salt
-    self.salt ||= SecureRandom.alphanumeric(4)
   end
 end
