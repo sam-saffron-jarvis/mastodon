@@ -440,5 +440,9 @@ end)
 # are finalized. Ensure that happens after the middleware stack exists so the
 # first request already sees the configured Warden settings.
 Rails.application.config.after_initialize do
-  Rails.application.reload_routes_unless_loaded if Rails.application.respond_to?(:reload_routes_unless_loaded)
+  if Rails.application.respond_to?(:routes_reloader)
+    Rails.application.routes_reloader.execute_unless_loaded
+  elsif Rails.application.respond_to?(:reload_routes_unless_loaded)
+    Rails.application.reload_routes_unless_loaded
+  end
 end
