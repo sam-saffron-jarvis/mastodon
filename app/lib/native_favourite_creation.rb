@@ -49,7 +49,8 @@ class NativeFavouriteCreation
     return unless show_author_connection?
 
     HomeTimelineDatabase.read_status_creation(Status) do |db|
-      Queries::ViewerlessStatus.call(db, id: id.to_i) || :missing
+      row = Queries::ViewerlessShow.call(db, id: id.to_i)
+      row ? Status.instantiate(row.to_h.stringify_keys) : :missing
     end
   end
 
