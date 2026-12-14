@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class WebauthnCredential
+  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
 

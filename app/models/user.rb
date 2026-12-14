@@ -9,6 +9,7 @@ require 'devise/omniauth'
 # Explicit qsql value object replacing the User ActiveRecord model.
 # All SQL lives in UserQueries; Devise-compatible public methods are kept.
 class User
+  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
   include LanguagesHelper

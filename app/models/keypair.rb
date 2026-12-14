@@ -3,6 +3,7 @@
 require 'active_record/encryption'
 
 class Keypair
+  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
   include JsonLdHelper

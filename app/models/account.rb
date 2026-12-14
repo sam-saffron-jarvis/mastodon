@@ -7,6 +7,7 @@
 # Explicit qsql value object replacing the Account ActiveRecord model.
 # All SQL lives in AccountQueries; public Ruby method names are preserved.
 class Account
+  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
   include Redisable
