@@ -147,6 +147,20 @@ class Notification
       find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")
     end
 
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+
     def exists?(attributes = nil)
       case attributes
       when Hash, Array

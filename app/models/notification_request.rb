@@ -75,6 +75,20 @@ class NotificationRequest
       find_by(attrs) || new(attrs)
     end
 
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+
     def exists?(attributes = nil)
       case attributes
       when Hash, Array
