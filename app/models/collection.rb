@@ -21,61 +21,96 @@
 #  account_id               :bigint(8)        not null
 #  tag_id                   :bigint(8)
 #
-class Collection < ApplicationRecord
+class Collection
+  include StatusGraph::Record
+
   MAX_ITEMS = 25
   NAME_LENGTH_LOCAL_LIMIT = 40
   NAME_LENGTH_HARD_LIMIT = 256
   DESCRIPTION_LENGTH_LOCAL_LIMIT = 100
   DESCRIPTION_LENGTH_HARD_LIMIT = 2048
 
-  belongs_to :account
-  belongs_to :tag, optional: true
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+  B = ActiveModel::Type::Boolean.new
 
-  has_many :collection_items, dependent: :delete_all
-  has_many :accepted_collection_items, -> { accepted }, class_name: 'CollectionItem', inverse_of: :collection # rubocop:disable Rails/HasManyOrHasOneDependent
-  has_many :collection_reports, dependent: :delete_all
-  has_many :accounts, -> { merge(CollectionItem.pending_or_accepted) }, through: :collection_items
-  has_many :notifications, as: :activity, dependent: :destroy
+  attribute :id, I
+  attribute :description, ActiveModel::Type::String.new
+  attribute :description_html, ActiveModel::Type::String.new
+  attribute :discoverable, B, default: false
+  attribute :item_count, ActiveModel::Type::Integer.new, default: 0
+  attribute :language, ActiveModel::Type::String.new
+  attribute :local, B, default: true
+  attribute :name, ActiveModel::Type::String.new
+  attribute :original_number_of_items, ActiveModel::Type::Integer.new
+  attribute :sensitive, B, default: false
+  attribute :uri, ActiveModel::Type::String.new
+  attribute :url, ActiveModel::Type::String.new
+  attribute :account_id, I
+  attribute :tag_id, I
+  attribute :created_at, T
+  attribute :updated_at, T
 
   validates :name, presence: true
-  validates :name, length: { maximum: NAME_LENGTH_LOCAL_LIMIT }, if: :local?
-  validates :name, length: { maximum: NAME_LENGTH_HARD_LIMIT }, if: :remote?
-  validates :description,
-            length: { maximum: DESCRIPTION_LENGTH_LOCAL_LIMIT },
-            if: :local?
-  validates :description_html,
-            length: { maximum: DESCRIPTION_LENGTH_HARD_LIMIT },
-            if: :remote?
-  validates :local, inclusion: [true, false]
-  validates :sensitive, inclusion: [true, false]
-  validates :discoverable, inclusion: [true, false]
-  validates :uri, presence: true, if: :remote?
-  validates :original_number_of_items,
-            presence: true,
-            numericality: { greater_than_or_equal: 0 },
-            if: :remote?
-  validates :language, language: { if: :local?, allow_nil: true }
-  validate :tag_is_usable
-  validate :items_do_not_exceed_limit, if: :local?
-  validate :user_does_not_exceed_limit, on: :create
-
-  scope :with_items, -> { includes(:collection_items).merge(CollectionItem.with_accounts) }
-  scope :with_tag, -> { includes(:tag) }
-  scope :discoverable, -> { where(discoverable: true) }
-  scope :local, -> { where(local: true) }
 
   def remote?
     !local?
   end
 
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def tag
+    return @tag if defined?(@tag)
+
+    @tag = tag_id && Tag.find_by(id: tag_id)
+  end
+
+  def preload_tag(record)
+    @tag = record
+    self
+  end
+
+  def collection_items
+    return @collection_items if defined?(@collection_items)
+
+    @collection_items = if id
+                          self.class.read { |db| StatusGraphQueries::CollectionItemsFor.call(db, collection_id: id) }
+                            .map { |row| CollectionItem.instantiate(row.to_h.stringify_keys.merge('collection' => self)) }
+                        else
+                          []
+                        end
+  end
+
+  def preload_collection_items(items)
+    @collection_items = items || []
+    self
+  end
+
   def items_for(account = nil, include_accounts: false)
     @items_for ||= {}
-    @items_for[account] ||= begin
-      result = collection_items
-      result = result.with_accounts if include_accounts
-      result = account == self.account ? result.pending_or_accepted : result.accepted
-      result = result.not_blocked_by(account) unless account.nil?
-      result
+    @items_for[[account&.id, include_accounts]] ||= begin
+      items = collection_items
+      items = items.select { |i| i.accepted? || i.pending? } if account == self.account
+      items = items.select(&:accepted?) unless account == self.account
+      if account && !account.respond_to?(:blocking?) == false
+        blocked_ids = account.respond_to?(:blocking_ids) ? account.blocking_ids : []
+        items = items.reject { |i| blocked_ids.include?(i.account_id) } if blocked_ids.any?
+      end
+      if include_accounts
+        ids = items.map(&:account_id).compact.uniq
+        accounts = ids.to_h { |id| [id, Account.find_by(id: id)] }.compact
+        items.each { |item| item.preload_account(accounts[item.account_id]) if item.account_id }
+      end
+      items
     end
   end
 
@@ -92,33 +127,106 @@ class Collection < ApplicationRecord
   end
 
   def to_log_human_identifier
-    account.acct
+    account&.acct
   end
 
   def to_log_permalink
     ActivityPub::TagManager.instance.uri_for(self)
   end
 
-  private
+  class << self
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindCollection.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
 
-  def tag_is_usable
-    return if tag.blank?
+      raise ActiveRecord::RecordNotFound, "Couldn't find Collection with 'id'=#{id.inspect}"
+    end
 
-    errors.add(:tag_name, :unusable) unless tag.usable?
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:account_id]
+        return read { |db| StatusGraphQueries::CollectionsByAccount.call(db, account_id: attrs[:account_id]) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      if attrs.keys == [:discoverable]
+        return read { |db| attrs[:discoverable] ? StatusGraphQueries::DiscoverableCollections.call(db) : StatusGraphQueries::NonDiscoverableCollections.call(db) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      if attrs.keys == [:local]
+        return read { |db| attrs[:local] ? StatusGraphQueries::LocalCollections.call(db) : StatusGraphQueries::RemoteCollections.call(db) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      raise ArgumentError, "Unsupported Collection condition: #{attributes.inspect}"
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
   end
 
-  def pending_or_accepted_items
-    collection_items.select { |i| i.accepted? || i.pending? }
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    self.item_count ||= 0
+    self.discoverable = false if self[:discoverable].nil?
+    self.local = true if self[:local].nil?
+    self.sensitive = false if self[:sensitive].nil?
+    return false if validate && !valid?
+
+    binds = {
+      description: description, description_html: description_html, discoverable: discoverable? || false,
+      item_count: item_count || 0, language: language, local: local? || false, name: name,
+      original_number_of_items: original_number_of_items, sensitive: sensitive? || false,
+      uri: uri, url: url, account_id: account_id, tag_id: tag&.id || tag_id,
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertCollection.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateCollection.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
   end
 
-  def items_do_not_exceed_limit
-    errors.add(:collection_items, :too_many, count: MAX_ITEMS) if pending_or_accepted_items.size > MAX_ITEMS
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
   end
 
-  def user_does_not_exceed_limit
-    return unless local?
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
 
-    limit = account.user.role.collection_limit
-    errors.add(:base, :too_many, count: limit) if account.collections.count >= limit
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    self.class.write { |db| StatusGraphQueries::DeleteCollection.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
   end
 end

@@ -513,6 +513,38 @@ module StatusGraphQueries
   DeleteCustomEmoji = exec 'DELETE FROM custom_emojis WHERE id = :id'
 
   FindMediaAttachment = one 'SELECT * FROM media_attachments WHERE id = :id'
+  MediaForStatusIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM media_attachments WHERE status_id = ANY(:ids::bigint[]) ORDER BY id ASC
+  SQL
+  InsertMediaAttachment = one <<~SQL
+    INSERT INTO media_attachments (
+      account_id, status_id, scheduled_status_id, blurhash, description, file_content_type,
+      file_file_name, file_file_size, file_meta, file_storage_schema_version, file_updated_at,
+      processing, remote_url, shortcode, thumbnail_content_type, thumbnail_file_name,
+      thumbnail_file_size, thumbnail_remote_url, thumbnail_storage_schema_version,
+      thumbnail_updated_at, type, created_at, updated_at
+    ) VALUES (
+      :account_id, :status_id, :scheduled_status_id, :blurhash, :description, :file_content_type,
+      :file_file_name, :file_file_size, :file_meta::json, :file_storage_schema_version, :file_updated_at,
+      :processing, :remote_url, :shortcode, :thumbnail_content_type, :thumbnail_file_name,
+      :thumbnail_file_size, :thumbnail_remote_url, :thumbnail_storage_schema_version,
+      :thumbnail_updated_at, :type, :created_at, :updated_at
+    ) RETURNING *
+  SQL
+  UpdateMediaAttachment = one <<~SQL
+    UPDATE media_attachments SET account_id = :account_id, status_id = :status_id,
+      scheduled_status_id = :scheduled_status_id, blurhash = :blurhash, description = :description,
+      file_content_type = :file_content_type, file_file_name = :file_file_name,
+      file_file_size = :file_file_size, file_meta = :file_meta::json,
+      file_storage_schema_version = :file_storage_schema_version, file_updated_at = :file_updated_at,
+      processing = :processing, remote_url = :remote_url, shortcode = :shortcode,
+      thumbnail_content_type = :thumbnail_content_type, thumbnail_file_name = :thumbnail_file_name,
+      thumbnail_file_size = :thumbnail_file_size, thumbnail_remote_url = :thumbnail_remote_url,
+      thumbnail_storage_schema_version = :thumbnail_storage_schema_version,
+      thumbnail_updated_at = :thumbnail_updated_at, type = :type, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteMediaAttachment = exec 'DELETE FROM media_attachments WHERE id = :id'
   MediaAttachmentByShortcode = one 'SELECT * FROM media_attachments WHERE shortcode = :shortcode LIMIT 1'
 
   FindAccountConversation = one 'SELECT * FROM account_conversations WHERE id = :id'
@@ -568,6 +600,11 @@ module StatusGraphQueries
   SQL
   DeleteCollection = exec 'DELETE FROM collections WHERE id = :id'
   CollectionItemsFor = many 'SELECT * FROM collection_items WHERE collection_id = :collection_id ORDER BY position ASC, id ASC'
+  CollectionsByAccount = many 'SELECT * FROM collections WHERE account_id = :account_id ORDER BY id DESC'
+  DiscoverableCollections = many 'SELECT * FROM collections WHERE discoverable = TRUE ORDER BY id DESC'
+  NonDiscoverableCollections = many 'SELECT * FROM collections WHERE discoverable = FALSE ORDER BY id DESC'
+  LocalCollections = many 'SELECT * FROM collections WHERE local = TRUE ORDER BY id DESC'
+  RemoteCollections = many 'SELECT * FROM collections WHERE local = FALSE ORDER BY id DESC'
 
   FindCollectionItem = one 'SELECT * FROM collection_items WHERE id = :id'
   InsertCollectionItem = one <<~SQL

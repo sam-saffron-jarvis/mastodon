@@ -183,6 +183,7 @@ module Mastodon
         StatusGraphQueries::InsertCollection StatusGraphQueries::UpdateCollection StatusGraphQueries::DeleteCollection
         StatusGraphQueries::InsertCollectionItem StatusGraphQueries::UpdateCollectionItem StatusGraphQueries::DeleteCollectionItem
         StatusGraphQueries::IncrementCollectionItemCount
+        StatusGraphQueries::InsertMediaAttachment StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
       ).freeze,
       identity_write: %w(
         AccountQueries::Insert

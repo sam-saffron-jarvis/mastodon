@@ -17,66 +17,212 @@
 #  account_id                :bigint(8)
 #  collection_id             :bigint(8)        not null
 #
-class CollectionItem < ApplicationRecord
-  belongs_to :collection, counter_cache: :item_count
-  belongs_to :account, optional: true
+class CollectionItem
+  include StatusGraph::Record
 
-  enum :state,
-       { pending: 0, accepted: 1, rejected: 2, revoked: 3 },
-       validate: true
+  STATES = %w(pending accepted rejected revoked).freeze
+
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+
+  attribute :id, I
+  attribute :activity_uri, ActiveModel::Type::String.new
+  attribute :approval_last_verified_at, T
+  attribute :approval_uri, ActiveModel::Type::String.new
+  attribute :object_uri, ActiveModel::Type::String.new
+  attribute :position, ActiveModel::Type::Integer.new, default: 1
+  attribute :state, ActiveModel::Type::Integer.new, default: 0
+  attribute :uri, ActiveModel::Type::String.new
+  attribute :account_id, I
+  attribute :collection_id, I
+  attribute :created_at, T
+  attribute :updated_at, T
+
+  alias_method :state_value, :state
+  alias_method :state_value=, :state=
+
+  def initialize(attributes = nil, collection: nil, account: nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    attrs['collection_id'] ||= collection.id if collection&.id
+    attrs['account_id'] ||= account.id if account&.id
+    @collection = collection if collection
+    @account = account if account
+    super(attrs)
+  end
+
+  def state
+    STATES[state_value || 0]
+  end
+
+  def state=(value)
+    self.state_value = value.is_a?(String) || value.is_a?(Symbol) ? STATES.index(value.to_s) : value
+  end
+
+  STATES.each do |name|
+    define_method(:"#{name}?") { state == name }
+  end
 
   alias reject! rejected!
   alias revoke! revoked!
 
-  delegate :local?, :remote?, to: :collection
+  def collection
+    return @collection if defined?(@collection)
 
-  validates :account_id, uniqueness: { scope: :collection_id, allow_nil: true }
-  validates :position, numericality: { only_integer: true, greater_than: 0 }
-  validates :activity_uri, presence: true, if: :local_item_with_remote_account?
-  validates :approval_uri, presence: true, unless: -> { local? || account&.local? || !accepted? }
-  validates :account, presence: true, if: :accepted?
-  validates :object_uri, presence: true, if: -> { account.nil? }
-  validates :uri, presence: true, if: :remote_item_with_remote_account?
-
-  before_validation :set_position, on: :create
-  before_validation :set_activity_uri, on: :create, if: :local_item_with_remote_account?
-
-  scope :ordered, -> { order(position: :asc) }
-  scope :with_accounts, -> { includes(account: [:account_stat, :user]) }
-  scope :not_blocked_by, ->(account) { joins(:account).where.not(accounts: { id: account.blocking }) }
-  scope :local, -> { joins(:collection).merge(Collection.local) }
-  scope :accepted_partial, ->(account) { joins(:account).merge(Account.local).accepted.where(uri: nil, account_id: account.id) }
-  scope :pending_or_accepted, -> { where(state: [:pending, :accepted]) }
-
-  def with_local_account?
-    account&.local?
+    @collection = collection_id && Collection.find_by(id: collection_id)
   end
 
-  def local_item_with_remote_account?
-    local? && account&.remote?
+  def preload_collection(record)
+    @collection = record
+    self
   end
 
-  def remote_item_with_remote_account?
-    remote? && account&.remote?
+  def collection=(record)
+    @collection = record
+    self.collection_id = record&.id
   end
 
-  def object_type
-    :featured_item
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && Account.find_by(id: account_id)
   end
 
-  def sign?
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
+  def local?
+    collection.nil? ? true : collection.local?
+  end
+
+  def remote?
+    !local?
+  end
+
+  def with_local_account? = !!account&.local?
+  def local_item_with_remote_account? = local? && !!account&.remote?
+  def remote_item_with_remote_account? = remote? && !!account&.remote?
+
+  def object_type = :featured_item
+  def sign? = true
+
+  class << self
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindCollectionItem.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys.sort == %i[account_id collection_id]
+        row = read { |db| StatusGraphQueries::CollectionItemByAccount.call(db, collection_id: attrs[:collection_id], account_id: attrs[:account_id]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:collection_id]
+        return read { |db| StatusGraphQueries::CollectionItemsFor.call(db, collection_id: attrs[:collection_id]) }
+          .map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      raise ArgumentError, "Unsupported CollectionItem condition: #{attributes.inspect}"
+    end
+
+    def ordered
+      where({})
+    end
+
+    def pending_or_accepted
+      where({}).select { |item| item.pending? || item.accepted? }
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+  end
+
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    self.state_value = 0 if self[:state].nil?
+    if new_record? && (position.blank? || position == 1)
+      self.position = self.class.read { |db| StatusGraphQueries::CollectionItemMaxPosition.call(db, collection_id: collection_id) }.to_i + 1
+    end
+    if new_record? && local_item_with_remote_account? && activity_uri.blank? && collection&.account
+      self.activity_uri = [ActivityPub::TagManager.instance.uri_for(collection.account), '/feature_requests/', SecureRandom.uuid].join
+    end
+    return false if validate && !valid?
+
+    binds = {
+      activity_uri: activity_uri, approval_last_verified_at: approval_last_verified_at&.getutc&.floor(6),
+      approval_uri: approval_uri, object_uri: object_uri, position: position || 1, state: state_value || 0,
+      uri: uri, account_id: account_id, collection_id: collection&.id || collection_id,
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+    was_new = new_record?
+    row = if was_new
+            self.class.write { |db| StatusGraphQueries::InsertCollectionItem.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateCollectionItem.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    self.class.write { |db| StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: 1) } if was_new
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
     true
   end
 
-  private
-
-  def set_position
-    return if position.present? && position_changed?
-
-    self.position = self.class.where(collection_id:).maximum(:position).to_i + 1
+  def update(attributes)
+    assign_attributes(attributes)
+    save
   end
 
-  def set_activity_uri
-    self.activity_uri = [ActivityPub::TagManager.instance.uri_for(collection.account), '/feature_requests/', SecureRandom.uuid].join
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    if persisted?
+      self.class.write { |db| StatusGraphQueries::DeleteCollectionItem.call(db, id: id) }
+      self.class.write { |db| StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: -1) }
+    end
+    mark_destroyed
+    self
   end
 end

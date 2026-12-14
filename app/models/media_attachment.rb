@@ -29,207 +29,138 @@
 #  scheduled_status_id              :bigint(8)
 #  status_id                        :bigint(8)
 #
+class MediaAttachment
+  include StatusGraph::Record
 
-class MediaAttachment < ApplicationRecord
-  self.inheritance_column = nil
-
-  include Attachmentable
-
-  enum :type, { image: 0, gifv: 1, video: 2, unknown: 3, audio: 4 }
-  enum :processing, { queued: 0, in_progress: 1, complete: 2, failed: 3 }, prefix: true
+  TYPES = %w(image gifv video unknown audio).freeze
+  PROCESSING_STATES = %w(queued in_progress complete failed).freeze
 
   SHORTCODE_LENGTH = 19
-
   MAX_DESCRIPTION_LENGTH = 10_000
   MAX_DESCRIPTION_HARD_LENGTH_LIMIT = 10_000
-
   IMAGE_LIMIT = 16.megabytes
   VIDEO_LIMIT = 99.megabytes
 
-  MAX_VIDEO_MATRIX_LIMIT = 8_294_400 # 3840x2160px
-  MAX_VIDEO_FRAME_RATE   = 120
-  MAX_VIDEO_FRAMES       = 36_000 # Approx. 5 minutes at 120 fps
-
-  IMAGE_FILE_EXTENSIONS = %w(.jpg .jpeg .png .gif .webp).freeze # NOTE: HEIC/HEIF/AVIF are temporarily disabled for security reasons.
+  IMAGE_FILE_EXTENSIONS = %w(.jpg .jpeg .png .gif .webp).freeze
   VIDEO_FILE_EXTENSIONS = %w(.webm .mp4 .m4v .mov).freeze
   AUDIO_FILE_EXTENSIONS = %w(.ogg .oga .mp3 .wav .flac .opus .aac .m4a .3gp .wma).freeze
 
-  META_KEYS = %i(
-    focus
-    colors
-    original
-    small
-  ).freeze
+  IMAGE_MIME_TYPES = %w(image/jpeg image/png image/gif image/webp).freeze
+  VIDEO_MIME_TYPES = %w(video/webm video/mp4 video/quicktime video/ogg).freeze
+  AUDIO_MIME_TYPES = %w(audio/wave audio/wav audio/x-wav audio/x-pn-wave audio/vnd.wave audio/ogg audio/vorbis audio/mpeg audio/mp3 audio/webm audio/flac audio/aac audio/m4a audio/x-m4a audio/mp4 audio/3gpp video/x-ms-asf).freeze
 
-  IMAGE_MIME_TYPES             = %w(image/jpeg image/png image/gif image/webp).freeze # NOTE: HEIC/HEIF/AVIF are temporarily disabled for security reasons.
-  IMAGE_CONVERTIBLE_MIME_TYPES = [].freeze # NOTE: HEIC/HEIF/AVIF are temporarily disabled for security reasons.
-  VIDEO_MIME_TYPES             = %w(video/webm video/mp4 video/quicktime video/ogg).freeze
-  VIDEO_CONVERTIBLE_MIME_TYPES = %w(video/webm video/quicktime).freeze
-  AUDIO_MIME_TYPES             = %w(audio/wave audio/wav audio/x-wav audio/x-pn-wave audio/vnd.wave audio/ogg audio/vorbis audio/mpeg audio/mp3 audio/webm audio/flac audio/aac audio/m4a audio/x-m4a audio/mp4 audio/3gpp video/x-ms-asf).freeze
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+  J = StatusGraph::Record::JsonType.new
 
-  BLURHASH_OPTIONS = {
-    x_comp: 4,
-    y_comp: 4,
-  }.freeze
+  attribute :id, I
+  attribute :account_id, I
+  attribute :status_id, I
+  attribute :scheduled_status_id, I
+  attribute :blurhash, ActiveModel::Type::String.new
+  attribute :description, ActiveModel::Type::String.new
+  attribute :file_content_type, ActiveModel::Type::String.new
+  attribute :file_file_name, ActiveModel::Type::String.new
+  attribute :file_file_size, ActiveModel::Type::Integer.new
+  attribute :file_meta, J
+  attribute :file_storage_schema_version, ActiveModel::Type::Integer.new
+  attribute :file_updated_at, T
+  attribute :processing, ActiveModel::Type::Integer.new
+  attribute :remote_url, ActiveModel::Type::String.new, default: ''
+  attribute :shortcode, ActiveModel::Type::String.new
+  attribute :thumbnail_content_type, ActiveModel::Type::String.new
+  attribute :thumbnail_file_name, ActiveModel::Type::String.new
+  attribute :thumbnail_file_size, ActiveModel::Type::Integer.new
+  attribute :thumbnail_remote_url, ActiveModel::Type::String.new
+  attribute :thumbnail_storage_schema_version, ActiveModel::Type::Integer.new
+  attribute :thumbnail_updated_at, T
+  attribute :type, ActiveModel::Type::Integer.new, default: 0
+  attribute :created_at, T
+  attribute :updated_at, T
 
-  IMAGE_STYLES = {
-    original: {
-      pixels: 8_294_400, # 3840x2160px
-      file_geometry_parser: FastGeometryParser,
-    }.freeze,
+  alias_method :type_value, :type
+  alias_method :type_value=, :type=
+  alias_method :processing_value, :processing
+  alias_method :processing_value=, :processing=
 
-    small: {
-      pixels: 230_400, # 640x360px
-      file_geometry_parser: FastGeometryParser,
-      blurhash: BLURHASH_OPTIONS,
-    }.freeze,
-  }.freeze
+  def type
+    TYPES[type_value || 0]
+  end
 
-  IMAGE_CONVERTED_STYLES = {
-    original: {
-      format: 'jpeg',
-      content_type: 'image/jpeg',
-    }.merge(IMAGE_STYLES[:original]).freeze,
+  def type=(value)
+    self.type_value = value.is_a?(String) || value.is_a?(Symbol) ? TYPES.index(value.to_s) : value
+  end
 
-    small: {
-      format: 'jpeg',
-    }.merge(IMAGE_STYLES[:small]).freeze,
-  }.freeze
+  TYPES.each do |name|
+    define_method(:"#{name}?") { type == name }
+  end
 
-  VIDEO_FORMAT = {
-    format: 'mp4',
-    content_type: 'video/mp4',
-    vfr_frame_rate_threshold: MAX_VIDEO_FRAME_RATE,
-    convert_options: {
-      output: {
-        'loglevel' => 'fatal',
-        'preset' => 'veryfast',
-        'movflags' => 'faststart', # Move metadata to start of file so playback can begin before download finishes
-        'pix_fmt' => 'yuv420p', # Ensure color space for cross-browser compatibility
-        'vf' => 'crop=floor(iw/2)*2:floor(ih/2)*2', # h264 requires width and height to be even. Crop instead of scale to avoid blurring
-        'c:v' => 'h264',
-        'c:a' => 'aac',
-        'b:a' => '192k',
-        'map_metadata' => '-1',
-        'frames:v' => MAX_VIDEO_FRAMES,
-      }.freeze,
-    }.freeze,
-  }.freeze
+  def processing
+    PROCESSING_STATES[processing_value] unless processing_value.nil?
+  end
 
-  VIDEO_PASSTHROUGH_OPTIONS = {
-    video_codecs: ['h264'].freeze,
-    audio_codecs: ['aac', nil].freeze,
-    colorspaces: ['yuv420p', 'yuvj420p'].freeze,
-    options: {
-      format: 'mp4',
-      convert_options: {
-        output: {
-          'loglevel' => 'fatal',
-          'map_metadata' => '-1',
-          'movflags' => 'faststart', # Move metadata to start of file so playback can begin before download finishes
-          'c:v' => 'copy',
-          'c:a' => 'copy',
-        }.freeze,
-      }.freeze,
-    }.freeze,
-  }.freeze
+  def processing=(value)
+    self.processing_value = if value.nil?
+                              nil
+                            elsif value.is_a?(String) || value.is_a?(Symbol)
+                              PROCESSING_STATES.index(value.to_s)
+                            else
+                              value
+                            end
+  end
 
-  VIDEO_STYLES = {
-    small: {
-      convert_options: {
-        output: {
-          'loglevel' => 'fatal',
-          :vf => 'scale=\'min(640\, iw):min(640\, ih)\':force_original_aspect_ratio=decrease',
-        }.freeze,
-      }.freeze,
-      format: 'png',
-      time: 0,
-      file_geometry_parser: FastGeometryParser,
-      blurhash: BLURHASH_OPTIONS,
-    }.freeze,
-
-    original: VIDEO_FORMAT.merge(passthrough_options: VIDEO_PASSTHROUGH_OPTIONS).freeze,
-  }.freeze
-
-  AUDIO_STYLES = {
-    original: {
-      format: 'mp3',
-      content_type: 'audio/mpeg',
-      convert_options: {
-        output: {
-          'loglevel' => 'fatal',
-          'q:a' => 2,
-        }.freeze,
-      }.freeze,
-    }.freeze,
-  }.freeze
-
-  VIDEO_CONVERTED_STYLES = {
-    small: VIDEO_STYLES[:small].freeze,
-    original: VIDEO_FORMAT.freeze,
-  }.freeze
-
-  THUMBNAIL_STYLES = {
-    original: IMAGE_STYLES[:small].freeze,
-  }.freeze
-
-  DEFAULT_STYLES = [:original].freeze
-
-  GLOBAL_CONVERT_OPTIONS = {
-    all: '-quality 90 +profile "!icc,*" +set date:modify +set date:create +set date:timestamp -define jpeg:dct-method=float',
-  }.freeze
-
-  belongs_to :account,          inverse_of: :media_attachments, optional: true
-  belongs_to :status,           inverse_of: :media_attachments, optional: true
-
-  has_attached_file :file,
-                    styles: ->(f) { file_styles f },
-                    processors: ->(f) { file_processors f },
-                    convert_options: GLOBAL_CONVERT_OPTIONS
-
-  before_file_validate :set_type_and_extension
-  before_file_validate :check_video_dimensions
-
-  validates_attachment_content_type :file, content_type: IMAGE_MIME_TYPES + VIDEO_MIME_TYPES + AUDIO_MIME_TYPES
-  validates_attachment_size :file, less_than: ->(m) { m.larger_media_format? ? VIDEO_LIMIT : IMAGE_LIMIT }
-  remotable_attachment :file, VIDEO_LIMIT, suppress_errors: false, download_on_assign: false, attribute_name: :remote_url
-
-  has_attached_file :thumbnail,
-                    styles: THUMBNAIL_STYLES,
-                    processors: [:lazy_thumbnail, :blurhash_transcoder, :color_extractor],
-                    convert_options: GLOBAL_CONVERT_OPTIONS
-
-  validates_attachment_content_type :thumbnail, content_type: IMAGE_MIME_TYPES
-  validates_attachment_size :thumbnail, less_than: IMAGE_LIMIT
-  remotable_attachment :thumbnail, IMAGE_LIMIT, suppress_errors: true, download_on_assign: false
-
-  validates :account, presence: true
-  validates :description, length: { maximum: MAX_DESCRIPTION_LENGTH }, if: :local?
-  validates :file, presence: true, if: :local?
-  validates :thumbnail, absence: true, if: -> { local? && !audio_or_video? }
-
-  scope :attached, -> { where.not(status_id: nil).or(where.not(scheduled_status_id: nil)) }
-  scope :cached, -> { remote.where.not(file_file_name: nil) }
-  scope :created_before, ->(value) { where(arel_table[:created_at].lt(value)) }
-  scope :local, -> { where(remote_url: '') }
-  scope :ordered, -> { order(id: :asc) }
-  scope :remote, -> { where.not(remote_url: '') }
-  scope :unattached, -> { where(status_id: nil, scheduled_status_id: nil) }
-  scope :updated_before, ->(value) { where(arel_table[:updated_at].lt(value)) }
-  scope :without_local_interaction, lambda {
-    bookmarks = BookmarkRepository::TABLE
-    favourites = FavouriteRepository::TABLE
-    local_favourites = favourites.project(1).join(Account.arel_table).on(favourites[:account_id].eq(Account.arel_table[:id]))
-      .where(Account.arel_table[:domain].eq(nil)).where(favourites[:status_id].eq(arel_table[:status_id]))
-    where.not(local_favourites.exists)
-      .where.not(bookmarks.project(1).where(bookmarks[:status_id].eq(arel_table[:status_id])).exists)
-      .where.not(Status.local.where(Status.arel_table[:in_reply_to_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
-      .where.not(Status.local.where(Status.arel_table[:reblog_of_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
-      .where.not(Quote.joins(:status).merge(Status.local).where(Quote.arel_table[:quoted_status_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
-      .where.not(Quote.joins(:quoted_status).merge(Status.local).where(Quote.arel_table[:status_id].eq(MediaAttachment.arel_table[:status_id])).select(1).arel.exists)
-  }
+  PROCESSING_STATES.each do |name|
+    define_method(:"processing_#{name}?") { processing == name }
+  end
 
   attr_accessor :skip_download
+  attr_writer :delay_processing
+
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def status
+    return @status if defined?(@status)
+
+    @status = status_id && Status.find_by(id: status_id)
+  end
+
+  def preload_status(record)
+    @status = record
+    self
+  end
+
+  def file
+    @file ||= StatusGraph::Attachment.new(
+      collection: :media_attachments, attachment: :file, record: self,
+      filename: file_file_name, content_type: file_content_type, meta: file_meta,
+      description: description, local: local?, storage_schema_version: file_storage_schema_version
+    )
+  end
+
+  def file=(_value)
+    nil
+  end
+
+  def thumbnail
+    @thumbnail ||= StatusGraph::Attachment.new(
+      collection: :media_attachments, attachment: :thumbnail, record: self,
+      filename: thumbnail_file_name, content_type: thumbnail_content_type,
+      local: local?, storage_schema_version: thumbnail_storage_schema_version
+    )
+  end
+
+  def thumbnail=(_value)
+    nil
+  end
 
   def local?
     remote_url.blank?
@@ -248,11 +179,11 @@ class MediaAttachment < ApplicationRecord
   end
 
   def on_hold?
-    discarded? || account&.suspended?
+    discarded? || !!account&.suspended?
   end
 
   def significantly_changed?
-    description_previously_changed? || thumbnail_updated_at_previously_changed? || file_meta_previously_changed?
+    false
   end
 
   def larger_media_format?
@@ -276,23 +207,18 @@ class MediaAttachment < ApplicationRecord
     return if point.blank?
 
     x, y = (point.is_a?(Enumerable) ? point : point.split(',')).map(&:to_f)
-
-    meta = (file.instance_read(:meta) || {}).with_indifferent_access.slice(*META_KEYS)
+    meta = (file_meta || {}).to_h.with_indifferent_access.slice(:focus, :colors, :original, :small)
     meta['focus'] = { 'x' => x, 'y' => y }
-
-    file.instance_write(:meta, meta)
+    self.file_meta = meta
   end
 
   def focus
-    x = file.meta&.dig('focus', 'x')
-    y = file.meta&.dig('focus', 'y')
-
+    x = file_meta&.dig('focus', 'x')
+    y = file_meta&.dig('focus', 'y')
     return if x.nil? || y.nil?
 
     "#{x},#{y}"
   end
-
-  attr_writer :delay_processing
 
   def delay_processing?
     @delay_processing && larger_media_format?
@@ -301,17 +227,6 @@ class MediaAttachment < ApplicationRecord
   def delay_processing_for_attachment?(attachment_name)
     delay_processing? && attachment_name == :file
   end
-
-  before_create :set_unknown_type
-  before_create :set_processing
-
-  before_destroy :prepare_cache_bust!, prepend: true
-  after_destroy :bust_cache!
-
-  after_commit :enqueue_processing, on: :create
-  after_commit :reset_parent_cache, on: :update
-
-  after_post_process :set_meta
 
   class << self
     def identified(identifier)
@@ -326,155 +241,111 @@ class MediaAttachment < ApplicationRecord
       IMAGE_FILE_EXTENSIONS + VIDEO_FILE_EXTENSIONS + AUDIO_FILE_EXTENSIONS
     end
 
-    def combined_media_file_size
-      arel_table.coalesce(arel_table[:file_file_size], 0) + arel_table.coalesce(arel_table[:thumbnail_file_size], 0)
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindMediaAttachment.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find MediaAttachment with 'id'=#{id.inspect}"
     end
 
-    private
-
-    def file_styles(attachment)
-      if attachment.instance.file_content_type == 'image/gif' || VIDEO_CONVERTIBLE_MIME_TYPES.include?(attachment.instance.file_content_type)
-        VIDEO_CONVERTED_STYLES
-      elsif IMAGE_CONVERTIBLE_MIME_TYPES.include?(attachment.instance.file_content_type)
-        IMAGE_CONVERTED_STYLES
-      elsif IMAGE_MIME_TYPES.include?(attachment.instance.file_content_type)
-        IMAGE_STYLES
-      elsif VIDEO_MIME_TYPES.include?(attachment.instance.file_content_type)
-        VIDEO_STYLES
-      else
-        AUDIO_STYLES
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:shortcode]
+        row = read { |db| StatusGraphQueries::MediaAttachmentByShortcode.call(db, shortcode: attrs[:shortcode]) }
+        return row && instantiate(row.to_h.stringify_keys)
       end
+      super
     end
 
-    def file_processors(instance)
-      if instance.file_content_type == 'image/gif'
-        [:gif_transcoder, :blurhash_transcoder]
-      elsif VIDEO_MIME_TYPES.include?(instance.file_content_type)
-        [:transcoder, :blurhash_transcoder, :type_corrector]
-      elsif AUDIO_MIME_TYPES.include?(instance.file_content_type)
-        [:image_extractor, :transcoder, :type_corrector]
-      else
-        [:lazy_thumbnail, :blurhash_transcoder, :type_corrector]
+    def for_status_ids(ids)
+      return [] if ids.empty?
+
+      read { |db| StatusGraphQueries::MediaForStatusIds.call(db, ids: ids) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:status_id]
+        ids = Array(attrs[:status_id]).compact
+        return for_status_ids(ids)
       end
+      raise ArgumentError, "Unsupported MediaAttachment condition: #{attributes.inspect}"
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
     end
   end
 
-  private
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    self.remote_url ||= ''
+    self.type_value = 0 if self[:type].nil?
+    self.processing = :complete if self[:processing].nil?
+    return false if validate && !valid?
 
-  def set_unknown_type
-    self.type = :unknown if file.blank? && !type_changed?
-  end
-
-  def set_type_and_extension
-    self.type = begin
-      if VIDEO_MIME_TYPES.include?(file_content_type)
-        :video
-      elsif AUDIO_MIME_TYPES.include?(file_content_type)
-        :audio
-      else
-        :image
-      end
-    end
-  end
-
-  def set_processing
-    self.processing = delay_processing? ? :queued : :complete
-  end
-
-  def check_video_dimensions
-    return unless video_or_gifv? && file.queued_for_write[:original].present?
-
-    movie = ffmpeg_data(file.queued_for_write[:original].path)
-
-    return unless movie.valid?
-
-    raise Mastodon::StreamValidationError, 'Video has no video stream' if movie.width.nil? || movie.frame_rate.nil?
-    raise Mastodon::DimensionsValidationError, "#{movie.width}x#{movie.height} videos are not supported" if movie.width * movie.height > MAX_VIDEO_MATRIX_LIMIT
-    raise Mastodon::DimensionsValidationError, "#{movie.frame_rate.floor}fps videos are not supported" if movie.frame_rate.floor > MAX_VIDEO_FRAME_RATE
-  end
-
-  def set_meta
-    file.instance_write :meta, populate_meta
-  end
-
-  def populate_meta
-    meta = (file.instance_read(:meta) || {}).with_indifferent_access.slice(*META_KEYS)
-
-    file.queued_for_write.each do |style, file|
-      meta[style] = style == :small || image? ? image_geometry(file) : video_metadata(file)
-    end
-
-    meta[:small] = image_geometry(thumbnail.queued_for_write[:original]) if thumbnail.queued_for_write.key?(:original)
-
-    meta
-  end
-
-  def image_geometry(file)
-    width, height = FastImage.size(file.path)
-
-    return {} if width.nil?
-
-    {
-      width: width,
-      height: height,
-      size: "#{width}x#{height}",
-      aspect: width.to_f / height,
+    binds = {
+      account_id: account_id, status_id: status_id, scheduled_status_id: scheduled_status_id,
+      blurhash: blurhash, description: description, file_content_type: file_content_type,
+      file_file_name: file_file_name, file_file_size: file_file_size,
+      file_meta: file_meta, file_storage_schema_version: file_storage_schema_version,
+      file_updated_at: file_updated_at&.getutc&.floor(6), processing: processing_value,
+      remote_url: remote_url || '', shortcode: shortcode, thumbnail_content_type: thumbnail_content_type,
+      thumbnail_file_name: thumbnail_file_name, thumbnail_file_size: thumbnail_file_size,
+      thumbnail_remote_url: thumbnail_remote_url,
+      thumbnail_storage_schema_version: thumbnail_storage_schema_version,
+      thumbnail_updated_at: thumbnail_updated_at&.getutc&.floor(6), type: type_value,
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertMediaAttachment.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateMediaAttachment.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    Rails.cache.delete("v3:statuses/#{status_id}") if status_id
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
   end
 
-  def video_metadata(file)
-    movie = ffmpeg_data(file.path)
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
 
-    return {} unless movie.valid?
-
-    {
-      width: movie.width,
-      height: movie.height,
-      frame_rate: movie.frame_rate,
-      duration: movie.duration,
-      bitrate: movie.bitrate,
-    }.compact
+    true
   end
 
-  # We call this method about 3 different times on potentially different
-  # paths but ultimately the same file, so it makes sense to memoize the
-  # result while disregarding the path
-  def ffmpeg_data(path = nil)
-    @ffmpeg_data ||= VideoMetadataExtractor.new(path)
+  def update(attributes)
+    assign_attributes(attributes)
+    save
   end
 
-  def enqueue_processing
-    PostProcessMediaWorker.perform_async(id) if delay_processing?
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
   end
 
-  def reset_parent_cache
-    Rails.cache.delete("v3:statuses/#{status_id}") if status_id.present?
-  end
-
-  # Record the cache keys to burst before the file get actually deleted
-  def prepare_cache_bust!
-    return unless Rails.configuration.x.cache_buster.enabled
-
-    @paths_to_cache_bust = MediaAttachment.attachment_definitions.keys.flat_map do |attachment_name|
-      attachment = public_send(attachment_name)
-      next if attachment.blank?
-
-      styles = DEFAULT_STYLES | attachment.styles.keys
-      styles.map { |style| attachment.url(style) }
-    end.compact
-  rescue => e
-    # We really don't want any error here preventing media deletion
-    Rails.logger.warn "Error #{e.class} busting cache: #{e.message}"
-  end
-
-  # Once Paperclip has deleted the files, we can't recover the cache keys,
-  # so use the previously-saved ones
-  def bust_cache!
-    return unless Rails.configuration.x.cache_buster.enabled
-
-    CacheBusterWorker.push_bulk(@paths_to_cache_bust) { |path| [path] }
-  rescue => e
-    # We really don't want any error here preventing media deletion
-    Rails.logger.warn "Error #{e.class} busting cache: #{e.message}"
+  def destroy
+    self.class.write { |db| StatusGraphQueries::DeleteMediaAttachment.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
   end
 end
