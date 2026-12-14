@@ -18,21 +18,8 @@
 #  created_at          :datetime         not null
 #  updated_at          :datetime         not null
 #
-
-class Tag < ApplicationRecord
-  include Paginable
-  include Reviewable
-
-  # rubocop:disable Rails/HasAndBelongsToMany
-  has_and_belongs_to_many :statuses
-  has_and_belongs_to_many :accounts
-  # rubocop:enable Rails/HasAndBelongsToMany
-
-  before_destroy -> { TagFollows.destroy_dependents(tag_id: id) }
-  # featured_tags is retired from ActiveRecord; its rows are removed with the
-  # tag by the ON DELETE CASCADE foreign key instead of a dependent association.
-
-  has_one :trend, class_name: 'TagTrend', inverse_of: :tag, dependent: :destroy
+class Tag
+  include StatusGraph::Record
 
   HASHTAG_SEPARATORS = "_\u00B7\u30FB\u200c"
   HASHTAG_FIRST_SEQUENCE_CHUNK_ONE = "[[:word:]_][[:word:]#{HASHTAG_SEPARATORS}]*[[:alpha:]#{HASHTAG_SEPARATORS}]".freeze
@@ -48,63 +35,114 @@ class Tag < ApplicationRecord
   RECENT_STATUS_LIMIT = 1000
   RECENT_STATUS_MAX_AGE = 1.year
 
-  validates :name, presence: true, format: { with: HASHTAG_NAME_RE }
-  validates :display_name, format: { with: HASHTAG_NAME_RE }
-  validate :validate_name_change, on: :update, if: :name_changed?
-  validate :validate_display_name_change, on: :update, if: :display_name_changed?
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+  B = ActiveModel::Type::Boolean.new
+  F = ActiveModel::Type::Float.new
 
-  scope :pending_review, -> { unreviewed.where.not(requested_review_at: nil) }
-  scope :usable, -> { where(usable: [true, nil]) }
-  scope :not_usable, -> { where(usable: false) }
-  scope :listable, -> { where(listable: [true, nil]) }
-  scope :trendable, -> { Setting.trendable_by_default ? where(trendable: [true, nil]) : where(trendable: true) }
-  scope :not_trendable, -> { where(trendable: false) }
-  scope :suggestions_for_account, ->(account) { recently_used(account).having('count(statuses.id) > 1').not_featured_by(account) }
-  # Keep the stock anti-subquery inside this still-AR Tag read. Fetching the
-  # featured IDs separately adds a round trip and can span two snapshots.
-  scope :not_featured_by, ->(account) { where('tags.id NOT IN (SELECT tag_id FROM featured_tags WHERE account_id = ?)', account.id) }
-  scope :recently_used, lambda { |account|
-                          joins(:statuses)
-                            .where(statuses: { id: account.statuses.select(:id).where(id: (Mastodon::Snowflake.id_at(RECENT_STATUS_MAX_AGE.ago)..)).limit(RECENT_STATUS_LIMIT) })
-                            .group(:id).order(Arel.star.count.desc)
-                        }
-  scope :matches_name, ->(term) { where(arel_table[:name].lower.matches(arel_table.lower("#{sanitize_sql_like(normalize_value_for(:name, term))}%"), nil, true)) } # Search with case-sensitive to use B-tree index
-  scope :by_name_length, -> { order(Arel.sql('LENGTH(name)').asc, name: :asc) }
+  attribute :id, I
+  attribute :display_name, ActiveModel::Type::String.new
+  attribute :last_status_at, T
+  attribute :listable, B
+  attribute :max_score, F
+  attribute :max_score_at, T
+  attribute :name, ActiveModel::Type::String.new, default: ''
+  attribute :requested_review_at, T
+  attribute :reviewed_at, T
+  attribute :trendable, B
+  attribute :usable, B
+  attribute :created_at, T
+  attribute :updated_at, T
 
-  normalizes :name, with: ->(value) { HashtagNormalizer.new.normalize(value) }
-  normalizes :display_name, with: ->(value) { value.gsub(HASHTAG_INVALID_CHARS_RE, '') }
+  alias_method :display_name_value, :display_name
+  alias_method :display_name_value=, :display_name=
+  alias_method :name_value, :name
+  alias_method :name_value=, :name=
+  alias_method :listable_value, :listable
+  alias_method :trendable_value, :trendable
+  alias_method :usable_value, :usable
 
-  update_index('tags', :self)
+  def name
+    name_value
+  end
 
-  def to_param
-    name
+  def name=(value)
+    self.name_value = value.nil? ? nil : HashtagNormalizer.new.normalize(value)
   end
 
   def display_name
-    attributes['display_name'] || name
+    display_name_value.presence || name
   end
 
+  def display_name=(value)
+    self.display_name_value = value.nil? ? nil : value.gsub(HASHTAG_INVALID_CHARS_RE, '')
+  end
+
+  validates :name, presence: true, format: { with: HASHTAG_NAME_RE }
+  validate :validate_display_name
   def formatted_name
     "##{display_name}"
   end
 
   def usable
-    boolean_with_default('usable', true)
+    usable_value.nil? ? true : usable_value
   end
 
-  alias usable? usable
+  def usable?
+    usable
+  end
+
+  def usable=(value)
+    self.usable_value = value
+  end
 
   def listable
-    boolean_with_default('listable', true)
+    listable_value.nil? ? true : listable_value
   end
 
-  alias listable? listable
+  def listable?
+    listable
+  end
+
+  def listable=(value)
+    self.listable_value = value
+  end
 
   def trendable
-    boolean_with_default('trendable', Setting.trendable_by_default)
+    trendable_value.nil? ? Setting.trendable_by_default : trendable_value
   end
 
-  alias trendable? trendable
+  def trendable?
+    trendable
+  end
+
+  def trendable=(value)
+    self.trendable_value = value
+  end
+
+  def reviewed?
+    reviewed_at.present?
+  end
+
+  def requires_review?
+    reviewed_at.nil?
+  end
+
+  def requested_review?
+    requested_review_at.present?
+  end
+
+  def requires_review_notification?
+    requires_review? && !requested_review?
+  end
+
+  def to_param
+    name
+  end
+
+  def to_log_human_identifier
+    formatted_name
+  end
 
   def decaying?
     max_score_at && max_score_at >= Trends.tags.options[:max_score_cooldown].ago && max_score_at < 1.day.ago
@@ -114,11 +152,91 @@ class Tag < ApplicationRecord
     @history ||= Trends::History.new('tags', id)
   end
 
-  def to_log_human_identifier
-    formatted_name
+  def trend
+    return @trend if defined?(@trend)
+
+    @trend = id && TagTrend.find_by(tag_id: id)
+  end
+
+  def statuses
+    @statuses ||= begin
+      ids = self.class.read { |db| StatusGraphQueries::StatusIdsForTag.call(db, tag_id: id, limit: RECENT_STATUS_LIMIT) }
+      Status.find_many(ids)
+    end
   end
 
   class << self
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindTag.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Tag with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:id]
+        cast = cast_id(attrs[:id])
+        return unless cast
+
+        row = read { |db| StatusGraphQueries::FindTag.call(db, id: cast) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      if attrs.keys == [:name] && attrs[:name]
+        row = read { |db| StatusGraphQueries::TagByName.call(db, name: normalize_value_for(:name, attrs[:name])) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      raise ArgumentError, "Unsupported Tag condition: #{attributes.inspect}"
+    end
+
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:id]
+        ids = Array(attrs[:id]).map { |id| cast_id(id) }.compact.uniq
+        return ids.empty? ? [] : read { |db| StatusGraphQueries::TagsByIds.call(db, ids: ids) }.map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      if attrs.keys == [:name]
+        names = Array(attrs[:name]).map { |n| normalize_value_for(:name, n) }.compact
+        return names.empty? ? [] : read { |db| StatusGraphQueries::TagMatchingName.call(db, names: names) }.map { |row| instantiate(row.to_h.stringify_keys) }
+      end
+      raise ArgumentError, "Unsupported Tag condition: #{attributes.inspect}"
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+
+    def find_or_create_by(attributes = nil, **kwargs, &block)
+      attrs = (attributes || {}).to_h.merge(kwargs).symbolize_keys
+      existing = find_by(attrs.slice(:id, :name).compact) rescue nil
+      return existing if existing
+
+      create(attrs, &block)
+    rescue ActiveRecord::RecordNotUnique
+      find_by(attrs.slice(:id, :name)) || raise
+    end
+
+    def find_or_create_by!(attributes = nil, **kwargs, &block)
+      attrs = (attributes || {}).to_h.merge(kwargs).symbolize_keys
+      existing = find_by(attrs.slice(:id, :name).compact) rescue nil
+      return existing if existing
+
+      create!(attrs, &block)
+    rescue ActiveRecord::RecordNotUnique
+      find_by(attrs.slice(:id, :name)) || raise
+    end
+
     def find_or_create_by_names(name_or_names)
       names = Array(name_or_names).map { |str| [normalize_value_for(:name, str), str] }.uniq(&:first)
 
@@ -130,25 +248,16 @@ class Tag < ApplicationRecord
         end
 
         yield tag if block_given?
-
         tag
       end
     end
 
-    def search_for(term, limit = 5, offset = 0, options = {})
-      options.reverse_merge!({ exclude_unlistable: true, exclude_unreviewed: false })
+    def matching_name(name_or_names)
+      names = Array(name_or_names).map { |name| normalize_value_for(:name, name) }.compact
+      return [] if names.empty?
 
-      search_query(term.to_s, options)
-        .limit(limit)
-        .offset(offset)
-        .by_name_length
-    end
-
-    def search_query(term, options)
-      matches_name(term).tap do |query|
-        query.merge!(listable) if options[:exclude_unlistable]
-        query.merge!(matching_name(term).or(reviewed)) if options[:exclude_unreviewed]
-      end
+      read { |db| StatusGraphQueries::TagMatchingName.call(db, names: names) }
+        .map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
     def find_normalized(name)
@@ -156,31 +265,92 @@ class Tag < ApplicationRecord
     end
 
     def find_normalized!(name)
-      find_normalized(name) || raise(ActiveRecord::RecordNotFound)
+      find_normalized(name) || raise(ActiveRecord::RecordNotFound, "Couldn't find Tag")
     end
 
-    def matching_name(name_or_names)
-      names = Array(name_or_names).map { |name| arel_table.lower(normalize_value_for(:name, name)) }
+    def search_for(term, limit = 5, offset = 0, options = {})
+      options.reverse_merge!({ exclude_unlistable: true, exclude_unreviewed: false })
+      rows = read do |db|
+        StatusGraphQueries::TagMatchingPrefix.call(db, pattern: "#{normalize_value_for(:name, term.to_s)}%", limit: limit, offset: offset)
+      end
+      rows.map { |row| instantiate(row.to_h.stringify_keys) }.select do |tag|
+        (!options[:exclude_unlistable] || tag.listable?) &&
+          (!options[:exclude_unreviewed] || tag.reviewed? || tag.name.downcase.start_with?(normalize_value_for(:name, term.to_s)))
+      end
+    end
 
-      if names.size == 1
-        where(arel_table[:name].lower.eq(names.first))
+    def normalize_value_for(attribute, value)
+      return if value.nil?
+
+      case attribute.to_sym
+      when :name
+        HashtagNormalizer.new.normalize(value.to_s)
+      when :display_name
+        value.to_s.gsub(HASHTAG_INVALID_CHARS_RE, '')
       else
-        where(arel_table[:name].lower.in(names))
+        value
       end
     end
   end
 
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    return false if validate && !valid?
+
+    binds = {
+      display_name: display_name_value, last_status_at: last_status_at&.getutc&.floor(6),
+      listable: listable_value, max_score: max_score, max_score_at: max_score_at&.getutc&.floor(6),
+      name: name_value, requested_review_at: requested_review_at&.getutc&.floor(6),
+      reviewed_at: reviewed_at&.getutc&.floor(6), trendable: trendable_value, usable: usable_value,
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertTag.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateTag.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
+  end
+
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    TagFollows.destroy_dependents(tag_id: id) if defined?(TagFollows)
+    self.class.write { |db| StatusGraphQueries::DeleteTag.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
+  end
+
   private
 
-  def validate_name_change
-    errors.add(:name, I18n.t('tags.does_not_match_previous_name')) unless name_was.casecmp(name).zero?
+  def validate_display_name
+    return if display_name.blank?
+
+    errors.add(:display_name, :invalid) unless HASHTAG_NAME_RE.match?(display_name)
   end
 
-  def validate_display_name_change
-    errors.add(:display_name, I18n.t('tags.does_not_match_previous_name')) unless display_name_matches_name?
-  end
-
-  def display_name_matches_name?
-    self.class.normalize_value_for(:name, display_name).casecmp(name).zero?
-  end
 end

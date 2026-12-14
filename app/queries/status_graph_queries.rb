@@ -1,0 +1,550 @@
+# frozen_string_literal: true
+
+# Named statements for the plain Status graph value records. Reads select the
+# row as-is; write statements list every column explicitly.
+module StatusGraphQueries
+  extend Qsql::Queries
+
+  FindStatus = one <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.id = :id AND s.deleted_at IS NULL
+  SQL
+
+  FindStatusAny = one <<~SQL
+    SELECT s.* FROM statuses s WHERE s.id = :id
+  SQL
+
+  FindStatuses = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s
+    WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
+  SQL
+
+  FindStatusesAny = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s WHERE s.id = ANY(:ids::bigint[])
+  SQL
+
+  # Explicit one-shot condition shapes. These keep their predicates in SQL,
+  # never as an ActiveRecord relation or dynamic SQL builder.
+  StatusesByIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s
+    WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
+    ORDER BY s.id DESC
+  SQL
+
+  StatusesByAccount = many <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.account_id = :account_id AND s.deleted_at IS NULL
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+
+  StatusesByAccountIncludingDiscarded = many <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.account_id = :account_id
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+
+  StatusesByReblogOf = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s
+    WHERE s.reblog_of_id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
+  SQL
+
+  ReblogOfByAccount = many <<~SQL
+    SELECT s.id, s.reblog_of_id FROM statuses s
+    WHERE s.account_id = :account_id AND s.reblog_of_id = ANY(:ids::bigint[])
+  SQL
+
+  PinnedStatusIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT p.status_id FROM status_pins p
+    WHERE p.account_id = :account_id AND p.status_id = ANY(:ids::bigint[])
+  SQL
+
+  FindStatusByUri = one <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.uri = :uri AND s.deleted_at IS NULL
+    LIMIT 1
+  SQL
+
+  ReblogExists = value <<~SQL
+    SELECT EXISTS (
+      SELECT 1 FROM statuses s
+      WHERE s.account_id = :account_id AND s.reblog_of_id = :reblog_of_id
+        AND s.id <> :exclude_id AND s.deleted_at IS NULL
+    )
+  SQL
+
+  AncestorIds = column <<~SQL
+    WITH RECURSIVE search_tree(id, in_reply_to_id, path) AS (
+      SELECT id, in_reply_to_id, ARRAY[id] FROM statuses WHERE id = :id
+      UNION ALL
+      SELECT statuses.id, statuses.in_reply_to_id, path || statuses.id
+      FROM search_tree JOIN statuses ON statuses.id = search_tree.in_reply_to_id
+      WHERE NOT statuses.id = ANY(path)
+    )
+    SELECT id FROM search_tree ORDER BY path LIMIT :limit
+  SQL
+
+  DescendantIds = column <<~SQL
+    WITH RECURSIVE search_tree(id, path) AS (
+      SELECT id, ARRAY[id] FROM statuses WHERE id = :id
+      UNION ALL
+      SELECT statuses.id, path || statuses.id
+      FROM search_tree JOIN statuses ON statuses.in_reply_to_id = search_tree.id
+      WHERE COALESCE(array_length(path, 1) < :depth, TRUE) AND NOT statuses.id = ANY(path)
+    )
+    SELECT id FROM search_tree ORDER BY path LIMIT :limit
+  SQL
+
+  StatusesByUriAndAccount = one <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.uri = :uri AND s.account_id = :account_id AND s.deleted_at IS NULL
+    LIMIT 1
+  SQL
+
+  InsertStatus = one <<~SQL
+    INSERT INTO statuses (
+      account_id, application_id, conversation_id, created_at, deleted_at, edited_at,
+      fetched_replies_at, language, local, ordered_media_attachment_ids, poll_id,
+      quote_approval_policy, reblog_of_id, reply, sensitive, spoiler_text, text,
+      trendable, updated_at, uri, url, visibility, in_reply_to_account_id, in_reply_to_id
+    ) VALUES (
+      :account_id, :application_id, :conversation_id, :created_at, :deleted_at, :edited_at,
+      :fetched_replies_at, :language, :local, :ordered_media_attachment_ids::bigint[], :poll_id,
+      :quote_approval_policy, :reblog_of_id, :reply, :sensitive, :spoiler_text, :text,
+      :trendable, :updated_at, :uri, :url, :visibility, :in_reply_to_account_id, :in_reply_to_id
+    ) RETURNING *
+  SQL
+
+  InsertStatusWithId = one <<~SQL
+    INSERT INTO statuses (
+      id, account_id, application_id, conversation_id, created_at, deleted_at, edited_at,
+      fetched_replies_at, language, local, ordered_media_attachment_ids, poll_id,
+      quote_approval_policy, reblog_of_id, reply, sensitive, spoiler_text, text,
+      trendable, updated_at, uri, url, visibility, in_reply_to_account_id, in_reply_to_id
+    ) VALUES (
+      :id, :account_id, :application_id, :conversation_id, :created_at, :deleted_at, :edited_at,
+      :fetched_replies_at, :language, :local, :ordered_media_attachment_ids::bigint[], :poll_id,
+      :quote_approval_policy, :reblog_of_id, :reply, :sensitive, :spoiler_text, :text,
+      :trendable, :updated_at, :uri, :url, :visibility, :in_reply_to_account_id, :in_reply_to_id
+    ) RETURNING *
+  SQL
+
+  UpdateStatus = one <<~SQL
+    UPDATE statuses SET
+      account_id = :account_id, application_id = :application_id, conversation_id = :conversation_id,
+      deleted_at = :deleted_at, edited_at = :edited_at, fetched_replies_at = :fetched_replies_at,
+      language = :language, local = :local, ordered_media_attachment_ids = :ordered_media_attachment_ids::bigint[],
+      poll_id = :poll_id, quote_approval_policy = :quote_approval_policy, reblog_of_id = :reblog_of_id,
+      reply = :reply, sensitive = :sensitive, spoiler_text = :spoiler_text, text = :text,
+      trendable = :trendable, updated_at = :updated_at, uri = :uri, url = :url,
+      visibility = :visibility, in_reply_to_account_id = :in_reply_to_account_id, in_reply_to_id = :in_reply_to_id
+    WHERE id = :id
+    RETURNING *
+  SQL
+
+  DeleteStatus = exec 'DELETE FROM statuses WHERE id = :id'
+
+  DiscardStatus = exec <<~SQL
+    UPDATE statuses SET deleted_at = :deleted_at /*updated_at*/ WHERE id = :id
+  SQL
+  DiscardStatus.optional :updated_at, ', updated_at = :updated_at'
+  DiscardStatus.variant(:updated_at)
+
+  DiscardReblogs = exec <<~SQL
+    UPDATE statuses SET deleted_at = :deleted_at
+    WHERE reblog_of_id = :id AND (deleted_at IS NULL OR deleted_at = :old_deleted_at)
+  SQL
+
+  UpdateStatusUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
+
+  UpdateStatusPollId = exec 'UPDATE statuses SET poll_id = :poll_id WHERE id = :id'
+
+  UpdateStatusConversation = exec 'UPDATE statuses SET conversation_id = :conversation_id WHERE id = :id'
+
+  # Graph reads for concrete Status instances.
+  MentionsForStatus = many <<~SQL
+    SELECT m.* FROM mentions m WHERE m.status_id = :status_id ORDER BY m.id
+  SQL
+
+  ActiveMentionsForStatus = many <<~SQL
+    SELECT m.* FROM mentions m WHERE m.status_id = :status_id AND NOT m.silent ORDER BY m.id
+  SQL
+
+  MediaForStatus = many <<~SQL
+    SELECT m.* FROM media_attachments m WHERE m.status_id = :status_id
+  SQL
+
+  TagsForStatus = many <<~SQL
+    SELECT t.* FROM tags t JOIN statuses_tags st ON st.tag_id = t.id
+    WHERE st.status_id = :status_id
+  SQL
+
+  TaggedObjectsForStatus = many <<~SQL
+    SELECT t.* FROM tagged_objects t WHERE t.status_id = :status_id
+  SQL
+
+  StatusStatForStatus = one 'SELECT * FROM status_stats WHERE status_id = :status_id LIMIT 1'
+  StatusStatById = one 'SELECT * FROM status_stats WHERE id = :id'
+  InsertStatusStat = one <<~SQL
+    INSERT INTO status_stats (
+      status_id, replies_count, favourites_count, reblogs_count, quotes_count,
+      untrusted_favourites_count, untrusted_reblogs_count, created_at, updated_at
+    ) VALUES (
+      :status_id, :replies_count, :favourites_count, :reblogs_count, :quotes_count,
+      :untrusted_favourites_count, :untrusted_reblogs_count, :created_at, :updated_at
+    ) RETURNING *
+  SQL
+  UpdateStatusStat = one <<~SQL
+    UPDATE status_stats SET
+      replies_count = :replies_count, favourites_count = :favourites_count,
+      reblogs_count = :reblogs_count, quotes_count = :quotes_count,
+      untrusted_favourites_count = :untrusted_favourites_count,
+      untrusted_reblogs_count = :untrusted_reblogs_count, updated_at = :updated_at
+    WHERE id = :id
+    RETURNING *
+  SQL
+  DeleteStatusStat = exec 'DELETE FROM status_stats WHERE id = :id'
+
+  IncrementAccountStatusCount = exec <<~SQL
+    INSERT INTO account_stats (account_id, statuses_count, last_status_at, created_at, updated_at)
+    VALUES (:account_id, 1, :status_created_at, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT (account_id) DO UPDATE
+    SET statuses_count = account_stats.statuses_count + 1,
+        updated_at = CURRENT_TIMESTAMP,
+        last_status_at = GREATEST(account_stats.last_status_at, EXCLUDED.last_status_at)
+  SQL
+
+  DecrementAccountStatusCount = exec <<~SQL
+    UPDATE account_stats SET statuses_count = GREATEST(statuses_count - 1, 0), updated_at = CURRENT_TIMESTAMP
+    WHERE account_id = :account_id
+  SQL
+
+  IncrementStatusStatCount = exec <<~SQL
+    INSERT INTO status_stats (status_id, replies_count, favourites_count, reblogs_count, quotes_count, created_at, updated_at)
+    VALUES (:status_id, 0, 0, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT (status_id) DO UPDATE
+    SET replies_count = status_stats.replies_count + :replies_delta,
+        reblogs_count = status_stats.reblogs_count + :reblogs_delta,
+        updated_at = CURRENT_TIMESTAMP
+  SQL
+
+  StatusMentions = many <<~SQL
+    SELECT m.* FROM mentions m WHERE m.status_id = ANY(:ids::bigint[]) AND NOT m.silent ORDER BY m.id
+  SQL
+
+  FindConversation = one 'SELECT * FROM conversations WHERE id = :id'
+  ConversationByUri = one 'SELECT * FROM conversations WHERE uri = :uri LIMIT 1'
+  LocalConversations = many 'SELECT * FROM conversations WHERE uri IS NULL'
+  InsertConversation = one <<~SQL
+    INSERT INTO conversations (created_at, parent_account_id, parent_status_id, updated_at, uri)
+    VALUES (:created_at, :parent_account_id, :parent_status_id, :updated_at, :uri)
+    RETURNING *
+  SQL
+  UpdateConversation = one <<~SQL
+    UPDATE conversations SET parent_account_id = :parent_account_id, parent_status_id = :parent_status_id,
+      updated_at = :updated_at, uri = :uri
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteConversation = exec 'DELETE FROM conversations WHERE id = :id'
+  ConversationByParentStatus = one 'SELECT * FROM conversations WHERE parent_status_id = :parent_status_id LIMIT 1'
+
+  FindQuote = one 'SELECT * FROM quotes WHERE id = :id'
+  QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'
+  InsertQuote = one <<~SQL
+    INSERT INTO quotes (account_id, activity_uri, approval_uri, legacy, state, created_at, updated_at,
+                        quoted_account_id, quoted_status_id, status_id)
+    VALUES (:account_id, :activity_uri, :approval_uri, :legacy, :state, :created_at, :updated_at,
+            :quoted_account_id, :quoted_status_id, :status_id)
+    RETURNING *
+  SQL
+  UpdateQuote = one <<~SQL
+    UPDATE quotes SET account_id = :account_id, activity_uri = :activity_uri, approval_uri = :approval_uri,
+      legacy = :legacy, state = :state, updated_at = :updated_at, quoted_account_id = :quoted_account_id,
+      quoted_status_id = :quoted_status_id, status_id = :status_id
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteQuote = exec 'DELETE FROM quotes WHERE id = :id'
+
+  FindPoll = one 'SELECT * FROM polls WHERE id = :id'
+  PollForStatus = one 'SELECT * FROM polls WHERE status_id = :status_id LIMIT 1'
+  InsertPoll = one <<~SQL
+    INSERT INTO polls (account_id, status_id, cached_tallies, expires_at, hide_totals, last_fetched_at,
+                       lock_version, multiple, options, voters_count, votes_count, created_at, updated_at)
+    VALUES (:account_id, :status_id, :cached_tallies::bigint[], :expires_at, :hide_totals, :last_fetched_at,
+            :lock_version, :multiple, :options::varchar[], :voters_count, :votes_count, :created_at, :updated_at)
+    RETURNING *
+  SQL
+  UpdatePoll = one <<~SQL
+    UPDATE polls SET account_id = :account_id, status_id = :status_id, cached_tallies = :cached_tallies::bigint[],
+      expires_at = :expires_at, hide_totals = :hide_totals, last_fetched_at = :last_fetched_at,
+      lock_version = :lock_version, multiple = :multiple, options = :options::varchar[],
+      voters_count = :voters_count, votes_count = :votes_count, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeletePoll = exec 'DELETE FROM polls WHERE id = :id'
+
+  FindMention = one 'SELECT * FROM mentions WHERE id = :id'
+  InsertMention = one <<~SQL
+    INSERT INTO mentions (account_id, status_id, silent, created_at, updated_at)
+    VALUES (:account_id, :status_id, :silent, :created_at, :updated_at)
+    RETURNING *
+  SQL
+  UpdateMention = one <<~SQL
+    UPDATE mentions SET account_id = :account_id, status_id = :status_id, silent = :silent,
+      updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteMention = exec 'DELETE FROM mentions WHERE id = :id'
+
+  MentionExists = value <<~SQL
+    SELECT EXISTS (
+      SELECT 1 FROM mentions WHERE account_id = :account_id AND status_id = :status_id AND id <> :exclude_id
+    )
+  SQL
+
+  FindTag = one 'SELECT * FROM tags WHERE id = :id'
+  TagMatchingName = many(<<~SQL).skip_if_empty(:names)
+    SELECT * FROM tags WHERE lower(name) = ANY(:names::varchar[])
+  SQL
+  TagMatchingPrefix = many <<~SQL
+    SELECT * FROM tags WHERE lower(name) LIKE lower(:pattern) ORDER BY LENGTH(name) ASC, name ASC LIMIT :limit OFFSET :offset
+  SQL
+  TagsByIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM tags WHERE id = ANY(:ids::bigint[])
+  SQL
+  TagByName = one 'SELECT * FROM tags WHERE lower(name) = lower(:name) LIMIT 1'
+  InsertTag = one <<~SQL
+    INSERT INTO tags (display_name, last_status_at, listable, max_score, max_score_at, name,
+                      requested_review_at, reviewed_at, trendable, usable, created_at, updated_at)
+    VALUES (:display_name, :last_status_at, :listable, :max_score, :max_score_at, :name,
+            :requested_review_at, :reviewed_at, :trendable, :usable, :created_at, :updated_at)
+    RETURNING *
+  SQL
+  UpdateTag = one <<~SQL
+    UPDATE tags SET display_name = :display_name, last_status_at = :last_status_at, listable = :listable,
+      max_score = :max_score, max_score_at = :max_score_at, name = :name,
+      requested_review_at = :requested_review_at, reviewed_at = :reviewed_at,
+      trendable = :trendable, usable = :usable, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteTag = exec 'DELETE FROM tags WHERE id = :id'
+  TagsByNames = many(<<~SQL).skip_if_empty(:names)
+    SELECT t.* FROM tags t WHERE lower(t.name) = ANY(:names::varchar[])
+  SQL
+  TagNamesForStatus = many 'SELECT t.name FROM tags t JOIN statuses_tags st ON st.tag_id = t.id WHERE st.status_id = :status_id'
+  StatusIdsForTag = column 'SELECT status_id FROM statuses_tags WHERE tag_id = :tag_id ORDER BY status_id DESC LIMIT :limit'
+
+  FindTaggedObject = one 'SELECT * FROM tagged_objects WHERE id = :id'
+  InsertTaggedObject = one <<~SQL
+    INSERT INTO tagged_objects (ap_type, object_type, uri, object_id, status_id, created_at, updated_at)
+    VALUES (:ap_type, :object_type, :uri, :object_id, :status_id, :created_at, :updated_at)
+    RETURNING *
+  SQL
+  UpdateTaggedObject = one <<~SQL
+    UPDATE tagged_objects SET ap_type = :ap_type, object_type = :object_type, uri = :uri,
+      object_id = :object_id, status_id = :status_id, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteTaggedObject = exec 'DELETE FROM tagged_objects WHERE id = :id'
+
+  FindPreviewCardsStatus = one <<~SQL
+    SELECT * FROM preview_cards_statuses WHERE status_id = :status_id LIMIT 1
+  SQL
+  FindPreviewCard = one 'SELECT * FROM preview_cards WHERE id = :id'
+  InsertPreviewCardsStatus = exec <<~SQL
+    INSERT INTO preview_cards_statuses (url, preview_card_id, status_id)
+    VALUES (:url, :preview_card_id, :status_id)
+    ON CONFLICT (preview_card_id, status_id) DO UPDATE SET url = :url
+  SQL
+  DeletePreviewCardsStatus = exec 'DELETE FROM preview_cards_statuses WHERE status_id = :status_id'
+  InsertPreviewCard = one <<~SQL
+    INSERT INTO preview_cards (author_name, author_url, blurhash, description, embed_url, height, html,
+                               image_content_type, image_description, image_file_name, image_file_size,
+                               image_storage_schema_version, image_updated_at, language, link_type,
+                               max_score, max_score_at, provider_name, provider_url, published_at,
+                               title, trendable, type, url, width, created_at, updated_at,
+                               author_account_id, unverified_author_account_id)
+    VALUES (:author_name, :author_url, :blurhash, :description, :embed_url, :height, :html,
+            :image_content_type, :image_description, :image_file_name, :image_file_size,
+            :image_storage_schema_version, :image_updated_at, :language, :link_type,
+            :max_score, :max_score_at, :provider_name, :provider_url, :published_at,
+            :title, :trendable, :type, :url, :width, :created_at, :updated_at,
+            :author_account_id, :unverified_author_account_id)
+    RETURNING *
+  SQL
+  UpdatePreviewCard = one <<~SQL
+    UPDATE preview_cards SET author_name = :author_name, author_url = :author_url, blurhash = :blurhash,
+      description = :description, embed_url = :embed_url, height = :height, html = :html,
+      image_content_type = :image_content_type, image_description = :image_description,
+      image_file_name = :image_file_name, image_file_size = :image_file_size,
+      image_storage_schema_version = :image_storage_schema_version, image_updated_at = :image_updated_at,
+      language = :language, link_type = :link_type, max_score = :max_score, max_score_at = :max_score_at,
+      provider_name = :provider_name, provider_url = :provider_url, published_at = :published_at,
+      title = :title, trendable = :trendable, type = :type, url = :url, width = :width,
+      updated_at = :updated_at, author_account_id = :author_account_id,
+      unverified_author_account_id = :unverified_author_account_id
+    WHERE id = :id RETURNING *
+  SQL
+  DeletePreviewCard = exec 'DELETE FROM preview_cards WHERE id = :id'
+
+  FindStatusEdit = one 'SELECT * FROM status_edits WHERE id = :id'
+  StatusEditsForStatus = many 'SELECT * FROM status_edits WHERE status_id = :status_id ORDER BY id ASC'
+  InsertStatusEdit = one <<~SQL
+    INSERT INTO status_edits (media_descriptions, ordered_media_attachment_ids, poll_options,
+                              sensitive, spoiler_text, text, account_id, quote_id, status_id,
+                              created_at, updated_at)
+    VALUES (:media_descriptions::varchar[], :ordered_media_attachment_ids::bigint[], :poll_options::varchar[],
+            :sensitive, :spoiler_text, :text, :account_id, :quote_id, :status_id,
+            :created_at, :updated_at)
+    RETURNING *
+  SQL
+  DeleteStatusEdit = exec 'DELETE FROM status_edits WHERE id = :id'
+
+  FindStatusPin = one 'SELECT * FROM status_pins WHERE id = :id'
+  InsertStatusPin = one <<~SQL
+    INSERT INTO status_pins (account_id, status_id, created_at, updated_at)
+    VALUES (:account_id, :status_id, :created_at, :updated_at) RETURNING *
+  SQL
+  DeleteStatusPin = exec 'DELETE FROM status_pins WHERE id = :id'
+  StatusPinsForAccount = many 'SELECT * FROM status_pins WHERE account_id = :account_id AND status_id = ANY(:ids::bigint[])'
+
+  FindStatusTrend = one 'SELECT * FROM status_trends WHERE id = :id'
+  InsertStatusTrend = one <<~SQL
+    INSERT INTO status_trends (allowed, language, rank, score, account_id, status_id)
+    VALUES (:allowed, :language, :rank, :score, :account_id, :status_id) RETURNING *
+  SQL
+  UpdateStatusTrend = one <<~SQL
+    UPDATE status_trends SET allowed = :allowed, language = :language, rank = :rank, score = :score,
+      account_id = :account_id, status_id = :status_id
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteStatusTrend = exec 'DELETE FROM status_trends WHERE id = :id'
+
+  FindTagTrend = one 'SELECT * FROM tag_trends WHERE id = :id'
+  InsertTagTrend = one <<~SQL
+    INSERT INTO tag_trends (allowed, language, rank, score, tag_id)
+    VALUES (:allowed, :language, :rank, :score, :tag_id) RETURNING *
+  SQL
+  UpdateTagTrend = one <<~SQL
+    UPDATE tag_trends SET allowed = :allowed, language = :language, rank = :rank, score = :score,
+      tag_id = :tag_id
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteTagTrend = exec 'DELETE FROM tag_trends WHERE id = :id'
+
+  FindPreviewCardTrend = one 'SELECT * FROM preview_card_trends WHERE id = :id'
+  InsertPreviewCardTrend = one <<~SQL
+    INSERT INTO preview_card_trends (allowed, language, rank, score, preview_card_id)
+    VALUES (:allowed, :language, :rank, :score, :preview_card_id) RETURNING *
+  SQL
+  UpdatePreviewCardTrend = one <<~SQL
+    UPDATE preview_card_trends SET allowed = :allowed, language = :language, rank = :rank,
+      score = :score, preview_card_id = :preview_card_id
+    WHERE id = :id RETURNING *
+  SQL
+  DeletePreviewCardTrend = exec 'DELETE FROM preview_card_trends WHERE id = :id'
+
+  FindPreviewCardProvider = one 'SELECT * FROM preview_card_providers WHERE id = :id'
+  PreviewCardProviderByDomain = one 'SELECT * FROM preview_card_providers WHERE domain = :domain LIMIT 1'
+  InsertPreviewCardProvider = one <<~SQL
+    INSERT INTO preview_card_providers (domain, icon_content_type, icon_file_name, icon_file_size,
+                                        icon_updated_at, requested_review_at, reviewed_at, trendable,
+                                        created_at, updated_at)
+    VALUES (:domain, :icon_content_type, :icon_file_name, :icon_file_size,
+            :icon_updated_at, :requested_review_at, :reviewed_at, :trendable,
+            :created_at, :updated_at) RETURNING *
+  SQL
+  UpdatePreviewCardProvider = one <<~SQL
+    UPDATE preview_card_providers SET domain = :domain, icon_content_type = :icon_content_type,
+      icon_file_name = :icon_file_name, icon_file_size = :icon_file_size, icon_updated_at = :icon_updated_at,
+      requested_review_at = :requested_review_at, reviewed_at = :reviewed_at, trendable = :trendable,
+      updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeletePreviewCardProvider = exec 'DELETE FROM preview_card_providers WHERE id = :id'
+
+  FindCustomEmoji = one 'SELECT * FROM custom_emojis WHERE id = :id'
+  InsertCustomEmoji = one <<~SQL
+    INSERT INTO custom_emojis (disabled, domain, image_content_type, image_file_name, image_file_size,
+                               image_remote_url, image_storage_schema_version, image_updated_at,
+                               shortcode, uri, visible_in_picker, category_id, created_at, updated_at)
+    VALUES (:disabled, :domain, :image_content_type, :image_file_name, :image_file_size,
+            :image_remote_url, :image_storage_schema_version, :image_updated_at,
+            :shortcode, :uri, :visible_in_picker, :category_id, :created_at, :updated_at)
+    RETURNING *
+  SQL
+  UpdateCustomEmoji = one <<~SQL
+    UPDATE custom_emojis SET disabled = :disabled, domain = :domain, image_content_type = :image_content_type,
+      image_file_name = :image_file_name, image_file_size = :image_file_size, image_remote_url = :image_remote_url,
+      image_storage_schema_version = :image_storage_schema_version, image_updated_at = :image_updated_at,
+      shortcode = :shortcode, uri = :uri, visible_in_picker = :visible_in_picker, category_id = :category_id,
+      updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteCustomEmoji = exec 'DELETE FROM custom_emojis WHERE id = :id'
+
+  FindMediaAttachment = one 'SELECT * FROM media_attachments WHERE id = :id'
+  MediaAttachmentByShortcode = one 'SELECT * FROM media_attachments WHERE shortcode = :shortcode LIMIT 1'
+
+  FindAccountConversation = one 'SELECT * FROM account_conversations WHERE id = :id'
+  InsertAccountConversation = one <<~SQL
+    INSERT INTO account_conversations (account_id, conversation_id, last_status_id, lock_version,
+                                       participant_account_ids, status_ids, unread)
+    VALUES (:account_id, :conversation_id, :last_status_id, :lock_version,
+            :participant_account_ids::bigint[], :status_ids::bigint[], :unread)
+    RETURNING *
+  SQL
+  UpdateAccountConversation = one <<~SQL
+    UPDATE account_conversations SET last_status_id = :last_status_id, lock_version = :lock_version,
+      participant_account_ids = :participant_account_ids::bigint[], status_ids = :status_ids::bigint[],
+      unread = :unread
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteAccountConversation = exec 'DELETE FROM account_conversations WHERE id = :id'
+  AccountConversationMatching = one <<~SQL
+    SELECT * FROM account_conversations
+    WHERE account_id = :account_id AND conversation_id = :conversation_id
+      AND participant_account_ids = :participant_account_ids::bigint[] LIMIT 1
+  SQL
+
+  FindCollection = one 'SELECT * FROM collections WHERE id = :id'
+  InsertCollection = one <<~SQL
+    INSERT INTO collections (description, description_html, discoverable, item_count, language, local,
+                             name, original_number_of_items, sensitive, uri, url, account_id, tag_id,
+                             created_at, updated_at)
+    VALUES (:description, :description_html, :discoverable, :item_count, :language, :local,
+            :name, :original_number_of_items, :sensitive, :uri, :url, :account_id, :tag_id,
+            :created_at, :updated_at) RETURNING *
+  SQL
+  UpdateCollection = one <<~SQL
+    UPDATE collections SET description = :description, description_html = :description_html,
+      discoverable = :discoverable, item_count = :item_count, language = :language, local = :local,
+      name = :name, original_number_of_items = :original_number_of_items, sensitive = :sensitive,
+      uri = :uri, url = :url, account_id = :account_id, tag_id = :tag_id, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteCollection = exec 'DELETE FROM collections WHERE id = :id'
+  CollectionItemsFor = many 'SELECT * FROM collection_items WHERE collection_id = :collection_id ORDER BY position ASC, id ASC'
+
+  FindCollectionItem = one 'SELECT * FROM collection_items WHERE id = :id'
+  InsertCollectionItem = one <<~SQL
+    INSERT INTO collection_items (activity_uri, approval_last_verified_at, approval_uri, object_uri,
+                                  position, state, uri, account_id, collection_id, created_at, updated_at)
+    VALUES (:activity_uri, :approval_last_verified_at, :approval_uri, :object_uri,
+            :position, :state, :uri, :account_id, :collection_id, :created_at, :updated_at)
+    RETURNING *
+  SQL
+  UpdateCollectionItem = one <<~SQL
+    UPDATE collection_items SET activity_uri = :activity_uri, approval_last_verified_at = :approval_last_verified_at,
+      approval_uri = :approval_uri, object_uri = :object_uri, position = :position, state = :state,
+      uri = :uri, account_id = :account_id, collection_id = :collection_id, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  DeleteCollectionItem = exec 'DELETE FROM collection_items WHERE id = :id'
+  IncrementCollectionItemCount = exec <<~SQL
+    UPDATE collections SET item_count = item_count + :delta WHERE id = :collection_id
+  SQL
+  CollectionItemMaxPosition = value 'SELECT COALESCE(MAX(position), 0) FROM collection_items WHERE collection_id = :collection_id'
+  CollectionItemByAccount = one <<~SQL
+    SELECT * FROM collection_items WHERE collection_id = :collection_id AND account_id = :account_id LIMIT 1
+  SQL
+end

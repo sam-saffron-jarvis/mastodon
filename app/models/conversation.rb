@@ -11,20 +11,64 @@
 #  parent_account_id :bigint(8)
 #  parent_status_id  :bigint(8)
 #
+class Conversation
+  include StatusGraph::Record
 
-class Conversation < ApplicationRecord
-  include Conversation::NativeStatusCreation
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
 
-  validates :uri, uniqueness: true, if: :uri?
+  attribute :id, I
+  attribute :uri, ActiveModel::Type::String.new
+  attribute :parent_account_id, I
+  attribute :parent_status_id, I
+  attribute :created_at, T
+  attribute :updated_at, T
 
-  has_many :statuses, dependent: nil
-
-  belongs_to :parent_status, class_name: 'Status', optional: true, inverse_of: :owned_conversation
-  belongs_to :parent_account, class_name: 'Account', optional: true
-
-  scope :local, -> { where(uri: nil) }
-
+  validate :validate_uri_uniqueness
   before_validation :set_parent_account, on: :create
+
+  attr_writer :native_root_insert
+
+  def native_root_insert? = @native_root_insert == true
+
+  def parent_status
+    return @parent_status if defined?(@parent_status)
+
+    @parent_status = parent_status_id && Status.find_by(id: parent_status_id)
+  end
+
+  def parent_status=(record)
+    @parent_status = record
+    self.parent_status_id = record&.id
+  end
+
+  def preload_parent_status(record)
+    @parent_status = record
+    self
+  end
+
+  def parent_account
+    return @parent_account if defined?(@parent_account)
+
+    @parent_account = parent_account_id && Account.find_by(id: parent_account_id)
+  end
+
+  def parent_account=(record)
+    @parent_account = record
+    self.parent_account_id = record&.id
+  end
+
+  def preload_parent_account(record)
+    @parent_account = record
+    self
+  end
+
+  def statuses
+    return @statuses if defined?(@statuses)
+
+    ids = parent_status_id ? [parent_status_id] : []
+    @statuses = ids.empty? ? [] : Status.find_many(ids)
+  end
 
   def to_param
     "#{parent_account_id}-#{parent_status_id}" unless parent_account_id.nil? || parent_status_id.nil?
@@ -38,9 +82,107 @@ class Conversation < ApplicationRecord
     :conversation
   end
 
+  def link_native_root!(status)
+    @native_root_link = true
+    update!(parent_status: status, parent_account: status.account)
+  ensure
+    @native_root_link = @native_root_insert = false
+  end
+
+  class << self
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindConversation.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Conversation with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:parent_status_id]
+        row = read { |db| StatusGraphQueries::ConversationByParentStatus.call(db, parent_status_id: attrs[:parent_status_id]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def local
+      Collection.new { read { |db| StatusGraphQueries::LocalConversations.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) } }
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+  end
+
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    return false if validate && !valid?
+
+    binds = { parent_account_id: parent_account&.id || parent_account_id,
+              parent_status_id: parent_status&.id || parent_status_id,
+              uri: uri, created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6) }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertConversation.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateConversation.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
+  end
+
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    self.class.write { |db| StatusGraphQueries::DeleteConversation.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
+  end
+
   private
 
   def set_parent_account
-    self.parent_account = parent_status.account if parent_status.present?
+    self.parent_account = parent_status.account if parent_status.present? && parent_account_id.nil?
+  end
+
+  def validate_uri_uniqueness
+    return if uri.blank?
+
+    row = self.class.read { |db| StatusGraphQueries::ConversationByUri.call(db, uri: uri) }
+    errors.add(:uri, :taken) if row && row.id != id
   end
 end

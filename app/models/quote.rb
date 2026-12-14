@@ -16,57 +16,127 @@
 #  quoted_status_id  :bigint(8)
 #  status_id         :bigint(8)        not null
 #
-class Quote < ApplicationRecord
-  include Paginable
-  include Quote::NativePendingInsert
-  include Quote::NativeAcceptance
+class Quote
+  include StatusGraph::Record
 
-  has_one :notification, as: :activity, dependent: :destroy
-
-  BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
+  STATES = %w(pending accepted rejected revoked deleted).freeze
+  BACKGROUND_REFRESH_INTERVAL = 1.week
   REFRESH_DEADLINE = 6.hours
 
-  enum :state,
-       { pending: 0, accepted: 1, rejected: 2, revoked: 3, deleted: 4 },
-       validate: true
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+  B = ActiveModel::Type::Boolean.new
 
-  belongs_to :status
-  belongs_to :quoted_status, class_name: 'Status', optional: true
+  attribute :id, I
+  attribute :account_id, I
+  attribute :quoted_account_id, I
+  attribute :quoted_status_id, I
+  attribute :status_id, I
+  attribute :activity_uri, ActiveModel::Type::String.new
+  attribute :approval_uri, ActiveModel::Type::String.new
+  attribute :legacy, B, default: false
+  attribute :state, ActiveModel::Type::Integer.new, default: 0
+  attribute :created_at, T
+  attribute :updated_at, T
 
-  belongs_to :account
-  belongs_to :quoted_account, class_name: 'Account', optional: true
+  alias_method :state_value, :state
+  alias_method :state_value=, :state=
 
   before_validation :set_accounts
-  before_validation :set_activity_uri, on: :create, if: -> { account.local? && quoted_account&.remote? }
-  validates :activity_uri, presence: true, if: -> { account.local? && quoted_account&.remote? }
+  before_validation :set_activity_uri, on: :create, if: -> { account&.local? && quoted_account&.remote? }
+  validates :activity_uri, presence: true, if: -> { account&.local? && quoted_account&.remote? }
   validates :approval_uri, absence: true, if: -> { quoted_account&.local? }
   validate :validate_visibility
   validate :validate_original_quoted_status
 
-  after_create_commit :increment_counter_caches!
-  after_destroy_commit :decrement_counter_caches!
-  after_update_commit :update_counter_caches!
+  def initialize(attributes = nil, status: nil, quoted_status: nil, account: nil, quoted_account: nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    attrs['status_id'] ||= status.id if status&.id
+    attrs['quoted_status_id'] ||= quoted_status.id if quoted_status&.id
+    attrs['account_id'] ||= (account || status&.account)&.id
+    attrs['quoted_account_id'] ||= (quoted_account || quoted_status&.account)&.id
+    @status = status if status
+    @quoted_status = quoted_status if quoted_status
+    @account = account if account
+    @quoted_account = quoted_account if quoted_account
+    super(attrs)
+  end
 
-  # Only the callbacks declared by this model (and its stock ancestors) may
-  # participate in a save without a Rails transaction.
-  STANDALONE_ACCEPTANCE_CALLBACKS = %i(validation validate save update before_commit commit rollback).index_with do |event|
-    get_callbacks(event).to_a.freeze
-  end.freeze
-  private_constant :STANDALONE_ACCEPTANCE_CALLBACKS
+  def state
+    STATES[state_value || 0]
+  end
+
+  def state=(value)
+    self.state_value = if value.is_a?(String) || value.is_a?(Symbol)
+                         STATES.index(value.to_s)
+                       else
+                         value
+                       end
+  end
+
+  STATES.each_with_index do |name, _index|
+    define_method(:"#{name}?") { state == name }
+  end
+
+  def status
+    return @status if defined?(@status)
+
+    @status = status_id && Status.find_by(id: status_id)
+  end
+
+  def preload_status(record)
+    @status = record
+    self
+  end
+
+  def quoted_status
+    return @quoted_status if defined?(@quoted_status)
+
+    @quoted_status = quoted_status_id && Status.find_by(id: quoted_status_id)
+  end
+
+  def preload_quoted_status(record)
+    @quoted_status = record
+    self
+  end
+
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def quoted_account
+    return @quoted_account if defined?(@quoted_account)
+
+    @quoted_account = quoted_account_id && Account.find_by(id: quoted_account_id)
+  end
+
+  def preload_quoted_account(record)
+    @quoted_account = record
+    self
+  end
+
+  def acceptable?
+    accepted? || !legacy?
+  end
 
   def accept!(approval_uri: nil, native_sql: false)
-    previous_native_acceptance = @native_quote_acceptance
-    marked = native_sql && approval_uri.nil? && native_quote_acceptance_available?
-    @native_quote_acceptance = marked if marked || previous_native_acceptance
+    previous = state
     if approval_uri.present?
       update!(state: :accepted, approval_uri:)
-    elsif !marked || !try_standalone_quote_acceptance
+    else
       update!(state: :accepted)
     end
-
-    reset_parent_cache! if attribute_previously_changed?(:state)
-  ensure
-    @native_quote_acceptance = previous_native_acceptance if marked || previous_native_acceptance
+    reset_parent_cache! if previous != 'accepted'
+    self
   end
 
   def reject!
@@ -75,37 +145,20 @@ class Quote < ApplicationRecord
     elsif !revoked?
       update!(state: :rejected, approval_uri: nil)
     end
-  end
-
-  def acceptable?
-    accepted? || !legacy?
+    self
   end
 
   def ensure_quoted_access(native_sql: false)
-    marked_mention = nil
-    mentions = status.mentions
     quotee = quoted_account
-    if native_sql && pending? && persisted? && !legacy? && quotee.instance_of?(Account) && quotee.persisted? && quotee.local? && Mention.native_quote_access_available?
-      if instance_of?(Quote) && !Quote.current_scope && !Quote.global_current_scope && !Quote.default_scopes?
-        standalone = Mention::NativeQuoteAccess.create_standalone(mentions, quotee, status_id:, quoted_account_id:)
-        return standalone if standalone
-      end
+    return unless pending? && persisted? && !legacy? && quotee&.local?
 
-      mentions.create!(account: quotee, silent: true) do |mention|
-        marked_mention = mention
-        mention.native_quote_silent_access = true
-      end
-    else
-      mentions.create!(account: quotee, silent: true)
-    end
+    Mention.create!(account_id: quotee.id, status_id: status_id, silent: true)
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
     nil
-  ensure
-    marked_mention.native_quote_silent_access = false if marked_mention
   end
 
   def schedule_refresh_if_stale!
-    return unless quoted_status_id.present? && approval_uri.present? && updated_at <= BACKGROUND_REFRESH_INTERVAL.ago
+    return unless quoted_status_id.present? && approval_uri.present? && updated_at && updated_at <= BACKGROUND_REFRESH_INTERVAL.ago
 
     ActivityPub::QuoteRefreshWorker.perform_in(rand(REFRESH_DEADLINE), id)
   end
@@ -114,24 +167,131 @@ class Quote < ApplicationRecord
     true
   end
 
-  private
+  class << self
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:status_id]
+        row = read { |db| StatusGraphQueries::QuoteForStatus.call(db, status_id: attrs[:status_id]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
 
-  def stock_acceptance_callbacks?
-    STANDALONE_ACCEPTANCE_CALLBACKS.all? { |event, callbacks| self.class.__callbacks[event].to_a == callbacks }
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindQuote.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Quote with 'id'=#{id.inspect}"
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
   end
 
-  def reset_parent_cache!
-    return if status_id.nil?
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.legacy = false if self[:legacy].nil?
+    self.state_value = 0 if self[:state].nil?
+    self.created_at ||= now
+    self.updated_at = now
+    return false if validate && !valid?
 
-    Rails.cache.delete("v3:statuses/#{status_id}")
+    previous = @previous_state
+    binds = {
+      account_id: account&.id || account_id, quoted_account_id: quoted_account&.id || quoted_account_id,
+      quoted_status_id: quoted_status&.id || quoted_status_id, status_id: status&.id || status_id,
+      activity_uri: activity_uri, approval_uri: approval_uri, legacy: legacy? || false,
+      state: state_value || 0, created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertQuote.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdateQuote.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    after_change(previous)
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
 
-    # This clears the web cache for the ActivityPub representation
-    Rails.cache.delete("statuses/show:v3:statuses/#{status_id}")
+    raise
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
+  end
+
+  def update(attributes)
+    @previous_state = state
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes)
+    @previous_state = state
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    was_accepted = accepted?
+    self.class.write { |db| StatusGraphQueries::DeleteQuote.call(db, id: id) } if persisted?
+    quoted_status&.decrement_count!(:quotes_count) if was_accepted
+    mark_destroyed
+    self
+  end
+
+  private
+
+  def after_change(previous_state)
+    if new_record_before_save = !persisted? || previous_state.nil?
+      # persisted? is already true; created rows have no previous state.
+    end
+    if @previous_state.nil? && @created_now
+      # handled below
+    end
+    if previous_state.nil?
+      quoted_status&.increment_count!(:quotes_count) if accepted?
+    elsif previous_state != state
+      if accepted?
+        quoted_status&.increment_count!(:quotes_count)
+      else
+        quoted_status&.decrement_count!(:quotes_count)
+      end
+    end
+    reset_parent_cache! if previous_state.nil? || previous_state != state
   end
 
   def set_accounts
-    self.account = status.account
-    self.quoted_account = quoted_status&.account
+    self.account = status&.account unless account_id
+    self.quoted_account = quoted_status&.account unless quoted_account_id
+  end
+
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
+  def quoted_account=(record)
+    @quoted_account = record
+    self.quoted_account_id = record&.id
   end
 
   def validate_visibility
@@ -145,34 +305,15 @@ class Quote < ApplicationRecord
   end
 
   def set_activity_uri
+    return if activity_uri.present?
+
     self.activity_uri = [ActivityPub::TagManager.instance.uri_for(account), '/quote_requests/', SecureRandom.uuid].join
   end
 
-  def increment_counter_caches!
-    return unless accepted?
+  def reset_parent_cache!
+    return if status_id.nil?
 
-    quoted_status&.increment_count!(:quotes_count)
-  end
-
-  def decrement_counter_caches!
-    return unless accepted?
-
-    quoted_status&.decrement_count!(:quotes_count)
-  end
-
-  def update_counter_caches!
-    return if legacy? || !state_previously_changed?
-
-    if accepted?
-      target = quoted_status
-      if @native_quote_acceptance && state_before_last_save == 'pending' && target.instance_of?(Status) && !target.frozen?
-        target.increment_quote_count_with_native_sql!
-      else
-        target&.increment_count!(:quotes_count)
-      end
-    else
-      # TODO: are there cases where this would not be correct?
-      quoted_status&.decrement_count!(:quotes_count)
-    end
+    Rails.cache.delete("v3:statuses/#{status_id}")
+    Rails.cache.delete("statuses/show:v3:statuses/#{status_id}")
   end
 end

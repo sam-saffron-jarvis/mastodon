@@ -8,9 +8,75 @@
 #  preview_card_id :bigint(8)        not null, primary key
 #  status_id       :bigint(8)        not null, primary key
 #
-class PreviewCardsStatus < ApplicationRecord
-  self.primary_key = [:preview_card_id, :status_id]
+class PreviewCardsStatus
+  include StatusGraph::Record
 
-  belongs_to :preview_card
-  belongs_to :status
+  I = ActiveModel::Type::Integer.new(limit: 8)
+
+  attribute :preview_card_id, I
+  attribute :status_id, I
+  attribute :url, ActiveModel::Type::String.new
+
+  def id
+    [preview_card_id, status_id]
+  end
+
+  def preview_card
+    return @preview_card if defined?(@preview_card)
+
+    @preview_card = preview_card_id && PreviewCard.find_by(id: preview_card_id)
+  end
+
+  def preload_preview_card(record)
+    @preview_card = record
+    self
+  end
+
+  def status
+    return @status if defined?(@status)
+
+    @status = status_id && Status.find_by(id: status_id)
+  end
+
+  def preload_status(record)
+    @status = record
+    self
+  end
+
+  class << self
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:status_id]
+        row = read { |db| StatusGraphQueries::FindPreviewCardsStatus.call(db, status_id: attrs[:status_id]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def where(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:status_id]
+        row = read { |db| StatusGraphQueries::FindPreviewCardsStatus.call(db, status_id: attrs[:status_id]) }
+        return row ? [instantiate(row.to_h.stringify_keys)] : []
+      end
+      raise ArgumentError, "Unsupported PreviewCardsStatus condition: #{attributes.inspect}"
+    end
+  end
+
+  def save(**options)
+    binds = { preview_card_id: preview_card&.id || preview_card_id, status_id: status_id,
+              url: url || preview_card&.original_url || preview_card&.url }
+    self.class.write { |db| StatusGraphQueries::InsertPreviewCardsStatus.call(db, **binds) }
+    mark_persisted
+    true
+  end
+
+  def save!(**)
+    save(**)
+    true
+  end
+
+  def delete
+    self.class.write { |db| StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: status_id) }
+  end
 end

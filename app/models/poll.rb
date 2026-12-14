@@ -19,31 +19,101 @@
 #  account_id      :bigint(8)        not null
 #  status_id       :bigint(8)        not null
 #
-
-class Poll < ApplicationRecord
-  include Expireable
+class Poll
+  include StatusGraph::Record
 
   MAKE_FETCH_HAPPEN = 1.minute
 
-  belongs_to :account
-  belongs_to :status
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  T = StatusGraph::Record::TimeType.new
+  B = ActiveModel::Type::Boolean.new
+  IA = StatusGraph::Record::IntegerArrayType.new
+  SA = StatusGraph::Record::ArrayType.new
 
-  has_many :notifications, as: :activity, dependent: :destroy
+  attribute :id, I
+  attribute :account_id, I
+  attribute :status_id, I
+  attribute :cached_tallies, IA, default: []
+  attribute :expires_at, T
+  attribute :hide_totals, B, default: false
+  attribute :last_fetched_at, T
+  attribute :lock_version, ActiveModel::Type::Integer.new, default: 0
+  attribute :multiple, B, default: false
+  attribute :options, SA, default: []
+  attribute :voters_count, I
+  attribute :votes_count, I, default: 0
+  attribute :created_at, T
+  attribute :updated_at, T
 
   validates :options, presence: true
   validates :expires_at, presence: true, if: :local?
   validates_with PollOptionsValidator, if: :local?
-  validates_with PollExpirationValidator, if: -> { local? && expires_at_changed? }
+  validates_with PollExpirationValidator, if: :local?
 
   before_validation :prepare_options, if: :local?
   before_validation :prepare_votes_count
   before_validation :prepare_cached_tallies
 
-  # Keep the explicit delete before dependent notifications; the FK still
-  # cascades for callback-free poll deletion.
-  before_destroy :delete_votes, prepend: true
+  def initialize(attributes = nil, account: nil, status: nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    attrs['account_id'] ||= account.id if account&.id
+    attrs['status_id'] ||= status.id if status&.id
+    @account = account if account
+    @status = status if status
+    super(attrs)
+  end
 
-  after_commit :reset_parent_cache, on: :update
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def status
+    return @status if defined?(@status)
+
+    @status = status_id && Status.find_by(id: status_id)
+  end
+
+  def preload_status(record)
+    @status = record
+    self
+  end
+
+  def local?
+    account.nil? ? true : account.local?
+  end
+
+  def remote?
+    !local?
+  end
+
+  def expires_in
+    return @expires_in if defined?(@expires_in)
+    return if expires_at.nil?
+
+    (expires_at - created_at).to_i
+  end
+
+  def expires_in=(interval)
+    self.expires_at = interval.present? ? interval.to_i.seconds.from_now : nil
+    @expires_in = interval
+  end
+
+  def expired?
+    expires? && expires_at < Time.now.utc
+  end
+
+  def expires?
+    !expires_at.nil?
+  end
 
   def loaded_options
     options.map.with_index { |title, key| Option.new(self, key.to_s, title, show_totals_now? ? (cached_tallies[key] || 0) : nil) }
@@ -69,8 +139,6 @@ class Poll < ApplicationRecord
     id.present? && PollVoteRepository.run(PollVoteQueries::Exists, poll_id: id).present?
   end
 
-  delegate :local?, :remote?, to: :account
-
   def emojis(source: nil)
     @emojis ||= begin
       domain = source.respond_to?(:poll_owner) ? source.poll_owner(self) { account }.domain : emoji_domain
@@ -82,12 +150,7 @@ class Poll < ApplicationRecord
     attributes :id, :title, :votes_count, :poll
 
     def initialize(poll, id, title, votes_count)
-      super(
-        poll: poll,
-        id: id,
-        title: title,
-        votes_count: votes_count,
-      )
+      super(poll: poll, id: id, title: title, votes_count: votes_count)
     end
   end
 
@@ -98,10 +161,104 @@ class Poll < ApplicationRecord
     delete_votes unless new_record?
   end
 
+  class << self
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| StatusGraphQueries::FindPoll.call(db, id: cast) } if cast)
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Poll with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:status_id]
+        row = read { |db| StatusGraphQueries::PollForStatus.call(db, status_id: attrs[:status_id]) }
+        return row && instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = new(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
+    end
+  end
+
+  def save(**options)
+    validate = options.fetch(:validate, true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+    self.hide_totals = false if self[:hide_totals].nil?
+    self.multiple = false if self[:multiple].nil?
+    self.options = [] if self[:options].nil?
+    self.cached_tallies = [] if self[:cached_tallies].nil?
+    self.votes_count = 0 if self[:votes_count].nil?
+    self.lock_version = 0 if self[:lock_version].nil?
+    return false if validate && !valid?
+
+    was_new = new_record?
+    binds = {
+      account_id: account_id, status_id: status_id, cached_tallies: cached_tallies || [],
+      expires_at: expires_at&.getutc&.floor(6), hide_totals: hide_totals || false,
+      last_fetched_at: last_fetched_at&.getutc&.floor(6), lock_version: lock_version || 0,
+      multiple: multiple || false, options: options || [], voters_count: voters_count,
+      votes_count: votes_count || 0, created_at: created_at&.getutc&.floor(6),
+      updated_at: updated_at&.getutc&.floor(6),
+    }
+    row = if new_record?
+            self.class.write { |db| StatusGraphQueries::InsertPoll.call(db, **binds) }
+          else
+            self.class.write { |db| StatusGraphQueries::UpdatePoll.call(db, id: id, **binds.except(:created_at)) }
+          end
+    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    mark_persisted
+    reset_parent_cache unless was_new
+    true
+  rescue PG::Error => e
+    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
+    raise translated, "#{e.class}: #{e.message}" if translated
+
+    raise
+  end
+
+  def save!(**)
+    raise ActiveRecord::RecordInvalid, self unless save(**)
+
+    true
+  end
+
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
+  end
+
+  def destroy
+    delete_votes
+    self.class.write { |db| StatusGraphQueries::DeletePoll.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
+  end
+
   private
 
   def emoji_domain
-    account.domain
+    account&.domain
   end
 
   def delete_votes
