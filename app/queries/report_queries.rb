@@ -1,0 +1,108 @@
+# frozen_string_literal: true
+
+module ReportQueries
+  extend Qsql::Queries
+
+  COLUMNS = 'id, action_taken_at, category, comment, forwarded, rule_ids, status_ids, uri, created_at, updated_at, account_id, action_taken_by_account_id, application_id, assigned_account_id, target_account_id'
+  ACTION_LOG_COLUMNS = 'id, account_id, action, human_identifier, permalink, recorded_changes, recorded_changes_format, route_param, target_type, target_id, moderation_subscription_id, created_at, updated_at'
+
+  Find = one "SELECT #{COLUMNS} FROM reports WHERE id = :id LIMIT 1"
+  Count = value 'SELECT COUNT(*) FROM reports'
+
+  Collection = many <<~SQL
+    SELECT #{COLUMNS} FROM reports
+    WHERE TRUE /*id*/ /*ids*/ /*not_id*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*unresolved*/ /*resolved*/
+      /*category*/ /*any_status_id*/ /*merge_ids*/
+      /*action_taken_at_gte*/ /*action_taken_at_lte*/ /*action_taken_at_lt*/
+      /*created_at_gte*/ /*created_at_lte*/ /*created_at_lt*/
+      /*id_lt*/ /*id_gt*/
+      /*order_id_asc*/ /*order_id_desc*/ /*limit*/ /*offset*/
+  SQL
+  Collection.optional(:id, 'AND id = :id')
+    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
+    .optional(:not_id, 'AND id <> :not_id')
+    .optional(:account_id, 'AND account_id = :account_id')
+    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
+    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
+    .optional(:target_account_ids, 'AND target_account_id = ANY(:target_account_ids::bigint[])')
+    .optional(:unresolved, 'AND action_taken_at IS NULL')
+    .optional(:resolved, 'AND action_taken_at IS NOT NULL')
+    .optional(:category, 'AND category = :category')
+    .optional(:any_status_id, 'AND :status_id::bigint = ANY(status_ids)')
+    .optional(:merge_ids, 'AND id = ANY(:merge_ids::bigint[])')
+    .optional(:action_taken_at_gte, 'AND action_taken_at >= :action_after')
+    .optional(:action_taken_at_lte, 'AND action_taken_at <= :action_before')
+    .optional(:action_taken_at_lt, 'AND action_taken_at < :action_before')
+    .optional(:created_at_gte, 'AND created_at >= :created_after')
+    .optional(:created_at_lte, 'AND created_at <= :created_before')
+    .optional(:created_at_lt, 'AND created_at < :created_before')
+    .optional(:id_lt, 'AND id < :before_id')
+    .optional(:id_gt, 'AND id > :after_id')
+    .optional(:order_id_asc, 'ORDER BY id ASC')
+    .optional(:order_id_desc, 'ORDER BY id DESC')
+    .optional(:limit, 'LIMIT :limit')
+    .optional(:offset, 'OFFSET :offset')
+
+  CountFiltered = value <<~SQL
+    SELECT COUNT(*) FROM reports
+    WHERE TRUE /*id*/ /*ids*/ /*not_id*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*unresolved*/ /*resolved*/
+      /*category*/ /*any_status_id*/ /*merge_ids*/
+      /*action_taken_at_gte*/ /*action_taken_at_lte*/ /*action_taken_at_lt*/
+      /*created_at_gte*/ /*created_at_lte*/ /*created_at_lt*/
+      /*id_lt*/ /*id_gt*/
+  SQL
+  CountFiltered.optional(:id, 'AND id = :id')
+    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
+    .optional(:not_id, 'AND id <> :not_id')
+    .optional(:account_id, 'AND account_id = :account_id')
+    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
+    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
+    .optional(:target_account_ids, 'AND target_account_id = ANY(:target_account_ids::bigint[])')
+    .optional(:unresolved, 'AND action_taken_at IS NULL')
+    .optional(:resolved, 'AND action_taken_at IS NOT NULL')
+    .optional(:category, 'AND category = :category')
+    .optional(:any_status_id, 'AND :status_id::bigint = ANY(status_ids)')
+    .optional(:merge_ids, 'AND id = ANY(:merge_ids::bigint[])')
+    .optional(:action_taken_at_gte, 'AND action_taken_at >= :action_after')
+    .optional(:action_taken_at_lte, 'AND action_taken_at <= :action_before')
+    .optional(:action_taken_at_lt, 'AND action_taken_at < :action_before')
+    .optional(:created_at_gte, 'AND created_at >= :created_after')
+    .optional(:created_at_lte, 'AND created_at <= :created_before')
+    .optional(:created_at_lt, 'AND created_at < :created_before')
+    .optional(:id_lt, 'AND id < :before_id')
+    .optional(:id_gt, 'AND id > :after_id')
+
+  Insert = one <<~SQL
+    INSERT INTO reports (action_taken_at, category, comment, forwarded, rule_ids, status_ids, uri,
+                         created_at, updated_at, account_id, action_taken_by_account_id, application_id,
+                         assigned_account_id, target_account_id)
+    VALUES (:action_taken_at, :category, :comment, :forwarded, CAST(:rule_ids AS bigint[]),
+            CAST(:status_ids AS bigint[]), :uri, :created_at, :updated_at, :account_id,
+            :action_taken_by_account_id, :application_id, :assigned_account_id, :target_account_id)
+    RETURNING #{COLUMNS}
+  SQL
+
+  Update = one <<~SQL
+    UPDATE reports SET action_taken_at = :action_taken_at, category = :category, comment = :comment,
+      forwarded = :forwarded, rule_ids = CAST(:rule_ids AS bigint[]), status_ids = CAST(:status_ids AS bigint[]),
+      uri = :uri, updated_at = :updated_at, account_id = :account_id,
+      action_taken_by_account_id = :action_taken_by_account_id, application_id = :application_id,
+      assigned_account_id = :assigned_account_id, target_account_id = :target_account_id
+    WHERE id = :id
+    RETURNING #{COLUMNS}
+  SQL
+
+  Delete = exec 'DELETE FROM reports WHERE id = :id'
+  Touch = exec 'UPDATE reports SET updated_at = :updated_at WHERE id = :id'
+
+  History = many <<~SQL
+    SELECT #{ACTION_LOG_COLUMNS.split(', ').map { |c| "a.#{c}" }.join(', ')}
+    FROM admin_action_logs a
+    WHERE (a.target_type = 'Report' AND a.target_id = :report_id)
+       OR (a.target_type = 'Account' AND a.target_id = :target_account_id)
+       OR (a.target_type = 'Status' AND a.target_id = ANY(:status_ids::bigint[]))
+       OR (a.target_type = 'AccountWarning' AND a.target_id IN (SELECT w.id FROM account_warnings w WHERE w.report_id = :report_id))
+    ORDER BY a.id DESC
+  SQL
+
+end

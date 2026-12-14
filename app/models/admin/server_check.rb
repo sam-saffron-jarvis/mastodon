@@ -93,7 +93,7 @@ class Admin::ServerCheck < ApplicationRecord
     end
 
     def from_row(row)
-      attrs = row.to_h
+      attrs = row.to_h.transform_keys(&:to_s)
       attrs['data'] = attrs['data'].is_a?(String) ? attrs['data'] : ActiveSupport::JSON.encode(attrs['data']) unless attrs['data'].nil?
       instantiate(attrs)
     end
@@ -253,7 +253,8 @@ class Admin::ServerCheck < ApplicationRecord
     row = self.class.read { |db| Admin::ServerCheckQueries::Find.call(db, id:) }
     raise ActiveRecord::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}" unless row
 
-    assign_attributes(row.to_h.slice(*self.class.attribute_names))
+    attrs = row.to_h.transform_keys(&:to_s)
+    assign_attributes(attrs.slice(*self.class.attribute_names))
     assign_data_from_row(row.data)
     @new_record = false
     @destroyed = false
@@ -360,7 +361,7 @@ class Admin::ServerCheck < ApplicationRecord
   end
 
   def assign_row(row)
-    attrs = row.to_h
+    attrs = row.to_h.transform_keys(&:to_s)
     attrs['data'] = raw_data_encoding(attrs['data'])
     assign_attributes(attrs.slice(*self.class.attribute_names))
     @new_record = false

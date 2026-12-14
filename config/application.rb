@@ -156,6 +156,18 @@ module Mastodon
         SiteUploadQueries::Update
         SiteUploadQueries::Delete
       ).freeze,
+      report_write: %w(
+        ReportQueries::Insert
+        ReportQueries::Update
+        ReportQueries::Delete
+        ReportQueries::Touch
+      ).freeze,
+      report_note_write: %w(
+        ReportNoteQueries::Insert
+        ReportNoteQueries::Update
+        ReportNoteQueries::Delete
+        ReportNoteQueries::DeleteByReportId
+      ).freeze,
       server_check_write: %w(
         Admin::ServerCheckQueries::Insert
         Admin::ServerCheckQueries::Update
