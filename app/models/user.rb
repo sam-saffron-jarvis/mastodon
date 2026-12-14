@@ -11,6 +11,7 @@ require 'devise/omniauth'
 class User
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include LanguagesHelper
   include Redisable
   include User::Activity
   include User::Confirmation
@@ -776,6 +777,14 @@ class User
     def skip_mx_check? = Rails.env.local?
 
     # Devise class API -------------------------------------------------------
+
+    def params_authenticatable?(strategy)
+      params_authenticatable.is_a?(Array) ? params_authenticatable.include?(strategy) : params_authenticatable
+    end
+
+    def http_authenticatable?(strategy)
+      http_authenticatable.is_a?(Array) ? http_authenticatable.include?(strategy) : http_authenticatable
+    end
 
     def find_for_authentication(tainted_conditions)
       find_first_by_auth_conditions(tainted_conditions)
