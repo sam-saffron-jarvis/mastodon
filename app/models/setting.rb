@@ -202,11 +202,11 @@ class Setting
   def persisted? = !new_record?
 
   def [](attribute)
-    @attributes.fetch_value(attribute.to_sym)
+    @attributes.fetch_value(attribute.to_s)
   end
 
   def []=(attribute, value)
-    _write_attribute(attribute.to_sym, value)
+    _write_attribute(attribute.to_s, value)
   end
 
   def value
