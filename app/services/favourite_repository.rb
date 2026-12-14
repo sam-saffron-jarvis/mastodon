@@ -2,7 +2,7 @@
 
 class FavouriteRepository
   Queries = FavouriteQueries
-  TABLE = Arel::Table.new(:favourites)
+  TABLE = Arel::Table.new(:favourites) if defined?(Arel::Table)
   PageEntry = Data.define(:id, :status)
 
   class << self

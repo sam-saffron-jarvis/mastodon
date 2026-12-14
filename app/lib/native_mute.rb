@@ -8,7 +8,7 @@ module NativeMute
 
   # The retired model's table, for the two places that need an Active Record
   # relation instead of a statement (Account#muting, `tootctl accounts prune`).
-  TABLE = Arel::Table.new(:mutes)
+  TABLE = Arel::Table.new(:mutes) if defined?(Arel::Table)
 
   # The bigint attribute type the model used, so id binds and cursor casts keep
   # Active Record's coercion and range errors.

@@ -5,7 +5,7 @@
 # Chewy effects without an AR class or association.
 class BookmarkRepository
   Queries = BookmarkQueries
-  TABLE = Arel::Table.new(:bookmarks)
+  TABLE = Arel::Table.new(:bookmarks) if defined?(Arel::Table)
   DEFAULT_BATCH_SIZE = 1000
 
   class << self
