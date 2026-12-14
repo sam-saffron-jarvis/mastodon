@@ -46,6 +46,20 @@ module PlainModelTransaction
 
   NULL_TRANSACTION = NullTransaction.new
 
+  # Kaminari extends ActiveRecord classes with per-model pagination defaults.
+  # Plain models keep the same two class-level hooks for admin pages.
+  def paginates_per(value = nil)
+    if value.nil?
+      @paginates_per
+    else
+      @paginates_per = value
+    end
+  end
+
+  def default_per_page
+    @paginates_per || (defined?(Kaminari) ? Kaminari.config.default_per_page : 40)
+  end
+
   def current_transaction
     if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.respond_to?(:current_transaction) && Mastodon::QsqlRuntime.ar_free?
       Mastodon::QsqlRuntime.current_transaction
