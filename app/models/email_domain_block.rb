@@ -271,19 +271,19 @@ class EmailDomainBlock
     end
 
     def read
-      Qsql.source.with(connection_owner: self) { |db| yield db }
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
     end
 
     def write(label)
       if Mastodon::QsqlRuntime.ar_free?
-        Qsql.source.with(connection_owner: self, allowed_writes: [label]) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
       else
-        Qsql.source.with(connection_owner: self) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
     end
 
     def transaction(&block)
-      Qsql.source.transaction(connection_owner: self, &block)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
     end
 
     def all

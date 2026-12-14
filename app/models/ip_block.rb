@@ -261,14 +261,14 @@ class IpBlock
     end
 
     def read
-      Qsql.source.with(connection_owner: self) { |db| yield db }
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
     end
 
     def write(label)
       if Mastodon::QsqlRuntime.ar_free?
-        Qsql.source.with(connection_owner: self, allowed_writes: [label]) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
       else
-        Qsql.source.with(connection_owner: self) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
     end
 
@@ -349,7 +349,7 @@ class IpBlock
     def blocked_ips_map
       Rails.cache.fetch(CACHE_KEY) do
         networks = Qsql::Rails.with_notification_name('sql.qsql.ip_blocklist') do
-          HomeTimelineDatabase.with(connection_owner: self) do |db|
+          HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
             IpBlockQueries::Networks.call(db, severity: SEVERITIES.fetch('no_access'))
           end
         end

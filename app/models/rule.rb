@@ -203,14 +203,14 @@ class Rule
     end
 
     def read
-      Qsql.source.with(connection_owner: self) { |db| yield db }
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
     end
 
     def write(label)
       if Mastodon::QsqlRuntime.ar_free?
-        Qsql.source.with(connection_owner: self, allowed_writes: [label]) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
       else
-        Qsql.source.with(connection_owner: self) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
     end
 
@@ -346,7 +346,7 @@ class Rule
 
     rules.delete_at(position)
     rules.insert(position + offset, self)
-    Qsql.source.transaction(connection_owner: self) do |_db, _tx|
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, _tx|
       rules.each_with_index do |rule, index|
         rule.update!(priority: index) unless rule.priority == index
       end

@@ -109,7 +109,7 @@ class Setting
         if key.is_a?(String)
           # Attribute cache fills separately from the caller's qsql queries.
           row = Qsql::Rails.with_notification_name('sql.qsql.setting') do
-            source.with(connection_owner: self) { |db| SettingQueries::ByKey.call(db, key:) }
+            source.with(connection_owner: ApplicationRecord) { |db| SettingQueries::ByKey.call(db, key:) }
           end
           row ? decode_value(row.value) : default_settings[key]
         else
@@ -149,14 +149,14 @@ class Setting
     end
 
     def read
-      Qsql.source.with(connection_owner: self) { |db| yield db }
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
     end
 
     def write(label)
       if Mastodon::QsqlRuntime.ar_free?
-        Qsql.source.with(connection_owner: self, allowed_writes: [label]) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
       else
-        Qsql.source.with(connection_owner: self) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
     end
   end
