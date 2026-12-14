@@ -69,7 +69,7 @@ module NativeSuggestions
   end
 
   def settings_value(row)
-    row ? Setting.instantiate(row.to_h).value : Setting.default_settings['bootstrap_timeline_accounts']
+    row ? Setting.instantiate(row.attributes).value : Setting.default_settings['bootstrap_timeline_accounts']
   end
 
   def featured_handles(setting)
