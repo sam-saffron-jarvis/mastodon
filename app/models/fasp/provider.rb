@@ -24,11 +24,11 @@ class Fasp::Provider < ApplicationRecord
 
   RETRY_INTERVAL = 1.hour
 
-  has_many :fasp_subscriptions, inverse_of: :fasp_provider, class_name: 'Fasp::Subscription', dependent: :delete_all
   has_many :fasp_capabilities, inverse_of: :fasp_provider, class_name: 'Fasp::Capability', dependent: :delete_all
 
   before_destroy :destroy_fasp_backfill_requests
   before_destroy :destroy_fasp_debug_callbacks
+  before_destroy :destroy_fasp_subscriptions
   validates :name, presence: true
   validates :base_url, presence: true, url: true
   validates :provider_public_key_pem, presence: true
@@ -126,7 +126,15 @@ class Fasp::Provider < ApplicationRecord
     Fasp::BackfillRequest.where(fasp_provider_id: id)
   end
 
+  def fasp_subscriptions
+    Fasp::Subscription.where(fasp_provider_id: id)
+  end
+
   private
+
+  def destroy_fasp_subscriptions
+    Fasp::Subscription.delete_for_provider(id)
+  end
 
   def destroy_fasp_backfill_requests
     Fasp::BackfillRequest.delete_for_provider(id)
