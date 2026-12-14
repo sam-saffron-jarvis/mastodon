@@ -122,6 +122,20 @@ class StatusPin
       end
 
       def count(*args, &block) = args.any? || block ? to_a.count(*args, &block) : to_a.size
+      def exists?(conditions = nil)
+        return !to_a.empty? if conditions.nil?
+
+        attrs = conditions.to_h.symbolize_keys
+        if attrs.key?(:status)
+          value = attrs.delete(:status)
+          attrs[:status_id] = value.respond_to?(:id) ? value.id : value
+        end
+        if attrs.key?(:account)
+          value = attrs.delete(:account)
+          attrs[:account_id] = value.respond_to?(:id) ? value.id : value
+        end
+        to_a.any? { |pin| attrs.all? { |key, value| pin.public_send(key) == value } }
+      end
       def empty? = to_a.empty?
       def size = to_a.size
       def first(*) = to_a.first(*)

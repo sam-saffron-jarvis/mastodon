@@ -9,6 +9,8 @@ module GroupedNotificationPollReads
   private_constant :MISSING_OWNER
 
   def self.poll_owner(poll)
+    return yield if Mastodon::QsqlRuntime.ar_free? || !poll.respond_to?(:association)
+
     association = poll.association(:account)
     return yield if association.loaded? || association.reflection.has_scope? || !poll.account_id
     return yield if Account.current_scope || Account.global_current_scope || Account.default_scopes?
