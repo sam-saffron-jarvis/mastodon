@@ -122,8 +122,14 @@ class AccountSummary
     def to_a
       parts, binds = filter_parts_and_binds
       parts << @order_part if @order_part
-      parts << :limit; binds[:limit] = @limit_value if @limit_value
-      parts << :offset; binds[:offset] = @offset_value if @offset_value
+      if @limit_value
+        parts << :limit
+        binds[:limit] = @limit_value
+      end
+      if @offset_value
+        parts << :offset
+        binds[:offset] = @offset_value
+      end
       rows = AccountSummary.read { |db| AccountSummaryQueries::Collection.variant(*parts).call(db, **binds) }
       rows.map { |row| AccountSummary.from_row(row) }
     end
@@ -199,8 +205,14 @@ class AccountSummary
       parts = []
       binds = {}
       conds = @conditions
-      parts << :account_id; binds[:account_id] = conds[:account_id].to_i if conds.key?(:account_id)
-      parts << :account_ids; binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i) if conds.key?(:account_ids)
+      if conds.key?(:account_id)
+        parts << :account_id
+        binds[:account_id] = conds[:account_id].to_i
+      end
+      if conds.key?(:account_ids)
+        parts << :account_ids
+        binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i)
+      end
       parts << :sensitive_false if conds[:sensitive_false]
       parts << :sensitive_true if conds[:sensitive_true]
       parts << :filtered if conds[:filtered]

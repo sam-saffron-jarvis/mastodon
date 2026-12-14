@@ -256,13 +256,34 @@ class AccountDomainBlock
       parts = []
       binds = {}
       conds = @conditions
-      parts << :id; binds[:id] = conds[:id].to_i if conds.key?(:id)
-      parts << :ids; binds[:ids] = Array(conds[:ids]).map(&:to_i) if conds.key?(:ids)
-      parts << :account_id; binds[:account_id] = conds[:account_id].to_i if conds.key?(:account_id)
-      parts << :domain; binds[:domain] = conds[:domain].to_s if conds.key?(:domain)
-      parts << :domains; binds[:domains] = Array(conds[:domains]).map(&:to_s) if conds.key?(:domains)
-      parts << :id_lt; binds[:before_id] = conds[:id_lt].to_i if conds.key?(:id_lt)
-      parts << :id_gt; binds[:after_id] = conds[:id_gt].to_i if conds.key?(:id_gt)
+      if conds.key?(:id)
+        parts << :id
+        binds[:id] = conds[:id].to_i
+      end
+      if conds.key?(:ids)
+        parts << :ids
+        binds[:ids] = Array(conds[:ids]).map(&:to_i)
+      end
+      if conds.key?(:account_id)
+        parts << :account_id
+        binds[:account_id] = conds[:account_id].to_i
+      end
+      if conds.key?(:domain)
+        parts << :domain
+        binds[:domain] = conds[:domain].to_s
+      end
+      if conds.key?(:domains)
+        parts << :domains
+        binds[:domains] = Array(conds[:domains]).map(&:to_s)
+      end
+      if conds.key?(:id_lt)
+        parts << :id_lt
+        binds[:before_id] = conds[:id_lt].to_i
+      end
+      if conds.key?(:id_gt)
+        parts << :id_gt
+        binds[:after_id] = conds[:id_gt].to_i
+      end
       [parts, binds]
     end
 

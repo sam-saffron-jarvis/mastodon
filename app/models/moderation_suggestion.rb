@@ -327,16 +327,46 @@ class ModerationSuggestion
       parts = []
       binds = {}
       conds = @conditions
-      parts << :id; binds[:id] = conds[:id].to_i if conds.key?(:id)
-      parts << :ids; binds[:ids] = Array(conds[:ids]).map(&:to_i) if conds.key?(:ids)
-      parts << :state; binds[:state] = conds[:state].to_i if conds.key?(:state)
-      parts << :states; binds[:states] = Array(conds[:states]).map(&:to_i) if conds.key?(:states)
-      parts << :action; binds[:action] = conds[:action].to_i if conds.key?(:action)
-      parts << :actions; binds[:actions] = Array(conds[:actions]).map(&:to_i) if conds.key?(:actions)
-      parts << :target_type; binds[:target_type] = conds[:target_type].to_i if conds.key?(:target_type)
-      parts << :target_types; binds[:target_types] = Array(conds[:target_types]).map(&:to_i) if conds.key?(:target_types)
-      parts << :target_key; binds[:target_key] = conds[:target_key].to_s if conds.key?(:target_key)
-      parts << :target_keys; binds[:target_keys] = Array(conds[:target_keys]).map(&:to_s) if conds.key?(:target_keys)
+      if conds.key?(:id)
+        parts << :id
+        binds[:id] = conds[:id].to_i
+      end
+      if conds.key?(:ids)
+        parts << :ids
+        binds[:ids] = Array(conds[:ids]).map(&:to_i)
+      end
+      if conds.key?(:state)
+        parts << :state
+        binds[:state] = conds[:state].to_i
+      end
+      if conds.key?(:states)
+        parts << :states
+        binds[:states] = Array(conds[:states]).map(&:to_i)
+      end
+      if conds.key?(:action)
+        parts << :action
+        binds[:action] = conds[:action].to_i
+      end
+      if conds.key?(:actions)
+        parts << :actions
+        binds[:actions] = Array(conds[:actions]).map(&:to_i)
+      end
+      if conds.key?(:target_type)
+        parts << :target_type
+        binds[:target_type] = conds[:target_type].to_i
+      end
+      if conds.key?(:target_types)
+        parts << :target_types
+        binds[:target_types] = Array(conds[:target_types]).map(&:to_i)
+      end
+      if conds.key?(:target_key)
+        parts << :target_key
+        binds[:target_key] = conds[:target_key].to_s
+      end
+      if conds.key?(:target_keys)
+        parts << :target_keys
+        binds[:target_keys] = Array(conds[:target_keys]).map(&:to_s)
+      end
       if conds.key?(:exclude_target_keys)
         parts << :exclude_target_keys
         binds[:exclude_target_keys] = Array(conds[:exclude_target_keys]).map(&:to_s)
@@ -345,7 +375,10 @@ class ModerationSuggestion
         parts << :exclude_ids
         binds[:exclude_ids] = Array(conds[:exclude_ids]).map(&:to_i)
       end
-      parts << :moderation_subscription_id; binds[:moderation_subscription_id] = conds[:moderation_subscription_id].to_i if conds.key?(:moderation_subscription_id)
+      if conds.key?(:moderation_subscription_id)
+        parts << :moderation_subscription_id
+        binds[:moderation_subscription_id] = conds[:moderation_subscription_id].to_i
+      end
       parts << :moderation_subscription_null if conds[:moderation_subscription_null]
       [parts, binds]
     end

@@ -391,15 +391,36 @@ class Report
       parts = []
       binds = {}
       conds = @conditions
-      parts << :id; binds[:id] = conds[:id].to_i if conds.key?(:id)
-      parts << :ids; binds[:ids] = Array(conds[:ids]).map(&:to_i) if conds.key?(:ids)
-      parts << :account_id; binds[:account_id] = conds[:account_id].to_i if conds.key?(:account_id)
-      parts << :account_ids; binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i) if conds.key?(:account_ids)
-      parts << :target_account_id; binds[:target_account_id] = conds[:target_account_id].to_i if conds.key?(:target_account_id)
-      parts << :target_account_ids; binds[:target_account_ids] = Array(conds[:target_account_ids]).map(&:to_i) if conds.key?(:target_account_ids)
+      if conds.key?(:id)
+        parts << :id
+        binds[:id] = conds[:id].to_i
+      end
+      if conds.key?(:ids)
+        parts << :ids
+        binds[:ids] = Array(conds[:ids]).map(&:to_i)
+      end
+      if conds.key?(:account_id)
+        parts << :account_id
+        binds[:account_id] = conds[:account_id].to_i
+      end
+      if conds.key?(:account_ids)
+        parts << :account_ids
+        binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i)
+      end
+      if conds.key?(:target_account_id)
+        parts << :target_account_id
+        binds[:target_account_id] = conds[:target_account_id].to_i
+      end
+      if conds.key?(:target_account_ids)
+        parts << :target_account_ids
+        binds[:target_account_ids] = Array(conds[:target_account_ids]).map(&:to_i)
+      end
       parts << :unresolved if conds[:unresolved]
       parts << :resolved if conds[:resolved]
-      parts << :category; binds[:category] = conds[:category].to_i if conds.key?(:category)
+      if conds.key?(:category)
+        parts << :category
+        binds[:category] = conds[:category].to_i
+      end
       if @any_status_id
         parts << :any_status_id
         binds[:status_id] = @any_status_id
@@ -430,9 +451,18 @@ class Report
           binds[:created_before] = range.end
         end
       end
-      parts << :not_id; binds[:not_id] = conds[:not_id].to_i if conds.key?(:not_id)
-      parts << :id_lt; binds[:before_id] = conds[:id_lt].to_i if conds.key?(:id_lt)
-      parts << :id_gt; binds[:after_id] = conds[:id_gt].to_i if conds.key?(:id_gt)
+      if conds.key?(:not_id)
+        parts << :not_id
+        binds[:not_id] = conds[:not_id].to_i
+      end
+      if conds.key?(:id_lt)
+        parts << :id_lt
+        binds[:before_id] = conds[:id_lt].to_i
+      end
+      if conds.key?(:id_gt)
+        parts << :id_gt
+        binds[:after_id] = conds[:id_gt].to_i
+      end
       [parts, binds]
     end
 

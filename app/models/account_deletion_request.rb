@@ -89,10 +89,22 @@ class AccountDeletionRequest
       parts = []
       binds = {}
       conds = @conditions
-      parts << :id; binds[:id] = conds[:id].to_i if conds.key?(:id)
-      parts << :ids; binds[:ids] = Array(conds[:ids]).map(&:to_i) if conds.key?(:ids)
-      parts << :account_id; binds[:account_id] = conds[:account_id].to_i if conds.key?(:account_id)
-      parts << :account_ids; binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i) if conds.key?(:account_ids)
+      if conds.key?(:id)
+        parts << :id
+        binds[:id] = conds[:id].to_i
+      end
+      if conds.key?(:ids)
+        parts << :ids
+        binds[:ids] = Array(conds[:ids]).map(&:to_i)
+      end
+      if conds.key?(:account_id)
+        parts << :account_id
+        binds[:account_id] = conds[:account_id].to_i
+      end
+      if conds.key?(:account_ids)
+        parts << :account_ids
+        binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i)
+      end
       parts << @order_part if @order_part
       if @limit_value
         parts << :limit

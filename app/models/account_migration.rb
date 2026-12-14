@@ -198,9 +198,18 @@ class AccountMigration
       parts = []
       binds = {}
       conds = @conditions
-      parts << :id; binds[:id] = conds[:id].to_i if conds.key?(:id)
-      parts << :ids; binds[:ids] = Array(conds[:ids]).map(&:to_i) if conds.key?(:ids)
-      parts << :account_id; binds[:account_id] = conds[:account_id].to_i if conds.key?(:account_id)
+      if conds.key?(:id)
+        parts << :id
+        binds[:id] = conds[:id].to_i
+      end
+      if conds.key?(:ids)
+        parts << :ids
+        binds[:ids] = Array(conds[:ids]).map(&:to_i)
+      end
+      if conds.key?(:account_id)
+        parts << :account_id
+        binds[:account_id] = conds[:account_id].to_i
+      end
       if conds.key?(:created_at_gte)
         parts << :created_at_gte
         binds[:created_after] = conds[:created_at_gte]
