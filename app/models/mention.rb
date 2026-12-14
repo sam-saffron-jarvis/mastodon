@@ -135,6 +135,9 @@ class Mention
     self.updated_at = now
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@account, @status])
+    self.account_id = @account.id if @account&.id
+    self.status_id = @status.id if @status&.id
     binds = { account_id: account_id, status_id: status_id, silent: silent? || false,
               created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6) }
     row = if new_record?

@@ -282,5 +282,16 @@ module StatusGraph
     rescue ArgumentError
       nil
     end
+
+    def persist_belongs_to_records!(records)
+      Array(records).flatten.compact.uniq.each do |record|
+        next if record.equal?(self)
+        next unless record.respond_to?(:persisted?) && !record.persisted?
+        next if record.respond_to?(:destroyed?) && record.destroyed?
+
+        record.save!
+      end
+    end
+    private :persist_belongs_to_records!
   end
 end

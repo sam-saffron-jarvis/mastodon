@@ -236,6 +236,9 @@ class Poll
     self.lock_version = 0 if self[:lock_version].nil?
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@account, @status])
+    self.account_id = @account.id if @account&.id
+    self.status_id = @status.id if @status&.id
     was_new = new_record?
     binds = {
       account_id: account_id, status_id: status_id, cached_tallies: cached_tallies || [],

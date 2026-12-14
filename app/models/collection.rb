@@ -63,6 +63,11 @@ class Collection
     @account = account_id && Account.find_by(id: account_id)
   end
 
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
   def preload_account(record)
     @account = record
     self
@@ -72,6 +77,11 @@ class Collection
     return @tag if defined?(@tag)
 
     @tag = tag_id && Tag.find_by(id: tag_id)
+  end
+
+  def tag=(record)
+    @tag = record
+    self.tag_id = record&.id
   end
 
   def preload_tag(record)
@@ -315,6 +325,9 @@ class Collection
     self.sensitive = false if self[:sensitive].nil?
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@account, @tag])
+    self.account_id = @account.id if @account&.id
+    self.tag_id = @tag.id if @tag&.id
     binds = {
       description: description, description_html: description_html, discoverable: discoverable? || false,
       item_count: item_count || 0, language: language, local: local? || false, name: name,

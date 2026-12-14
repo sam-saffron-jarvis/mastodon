@@ -56,6 +56,11 @@ class StatusEdit
     @status = status_id && Status.find_by(id: status_id)
   end
 
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
+  end
+
   def preload_status(record)
     @status = record
     self
@@ -65,6 +70,11 @@ class StatusEdit
     return @account if defined?(@account)
 
     @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
   end
 
   class << self
@@ -167,6 +177,9 @@ class StatusEdit
     self.updated_at = now
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@status, @account])
+    self.status_id = @status.id if @status&.id
+    self.account_id = @account.id if @account&.id
     binds = {
       media_descriptions: media_descriptions, ordered_media_attachment_ids: ordered_media_attachment_ids,
       poll_options: poll_options, sensitive: sensitive, spoiler_text: spoiler_text || '',

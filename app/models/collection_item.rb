@@ -272,6 +272,9 @@ class CollectionItem
     self.created_at ||= now
     self.updated_at = now
     self.state_value = 0 if self[:state].nil?
+    persist_belongs_to_records!([@collection, @account])
+    self.collection_id = @collection.id if @collection&.id
+    self.account_id = @account.id if @account&.id
     if new_record? && (position.blank? || position == 1)
       self.position = self.class.read { |db| StatusGraphQueries::CollectionItemMaxPosition.call(db, collection_id: collection_id) }.to_i + 1
     end

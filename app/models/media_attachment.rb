@@ -881,6 +881,9 @@ class MediaAttachment
     end
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@account, @status])
+    self.account_id = @account.id if @account&.id
+    self.status_id = @status.id if @status&.id
     was_new = new_record?
     binds = {
       account_id: account_id, status_id: status_id, scheduled_status_id: scheduled_status_id,

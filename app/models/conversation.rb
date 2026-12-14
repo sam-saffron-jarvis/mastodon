@@ -137,6 +137,9 @@ class Conversation
     self.updated_at = now
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@parent_account, @parent_status])
+    self.parent_account_id = @parent_account.id if @parent_account&.id
+    self.parent_status_id = @parent_status.id if @parent_status&.id
     binds = { parent_account_id: parent_account&.id || parent_account_id,
               parent_status_id: parent_status&.id || parent_status_id,
               uri: uri, created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6) }

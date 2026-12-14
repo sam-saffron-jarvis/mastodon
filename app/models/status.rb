@@ -266,6 +266,11 @@ class Status
     @application = application_id && Doorkeeper::Application.find_by(id: application_id)
   end
 
+  def application=(record)
+    @application = record
+    self.application_id = record&.id
+  end
+
   def preload_application(record)
     @application = record
     self
@@ -275,6 +280,11 @@ class Status
     return @conversation if defined?(@conversation)
 
     @conversation = conversation_id && Conversation.find_by(id: conversation_id)
+  end
+
+  def conversation=(record)
+    @conversation = record
+    self.conversation_id = record&.id
   end
 
   def preload_conversation(record)
@@ -290,6 +300,7 @@ class Status
 
   def thread=(record)
     @thread = record
+    self.in_reply_to_id = record&.id
   end
 
   def preload_thread(record)
@@ -331,6 +342,11 @@ class Status
 
   def poll
     preloadable_poll
+  end
+
+  def poll=(record)
+    @preloadable_poll = record
+    self.poll_id = record&.id
   end
 
   def quote
@@ -1342,12 +1358,22 @@ class Status
     self.visibility_value = 0 if self[:visibility].nil?
   end
 
-  def insert_record(db)
-    if @built_conversation && !@built_conversation.persisted?
-      @built_conversation.save!
+  def persist_status_associations!
+    persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation, @built_conversation])
+    self.account_id = @account.id if @account&.id
+    self.application_id = @application.id if @application&.id
+    self.in_reply_to_account_id = @in_reply_to_account.id if @in_reply_to_account&.id
+    self.in_reply_to_id = @thread.id if @thread&.id
+    self.reblog_of_id = @reblog.id if @reblog&.id
+    self.conversation_id = @conversation.id if @conversation&.id
+    if @built_conversation&.id
       self.conversation_id = @built_conversation.id
       @conversation = @built_conversation
     end
+  end
+
+  def insert_record(db)
+    persist_status_associations!
     self.id = Mastodon::Snowflake.id_at(created_at) if explicit_id?
     binds = status_binds
     row = if id
@@ -1369,6 +1395,7 @@ class Status
 
   def update_record(db)
     @previous_snapshot = @saved_snapshot
+    persist_status_associations!
     row = StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds.except(:created_at))
     assign_from_row(row) if row
     mark_persisted

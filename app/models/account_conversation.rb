@@ -51,6 +51,11 @@ class AccountConversation
     @account = account_id && Account.find_by(id: account_id)
   end
 
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
   def preload_account(record)
     @account = record
     self
@@ -62,6 +67,11 @@ class AccountConversation
     @conversation = conversation_id && Conversation.find_by(id: conversation_id)
   end
 
+  def conversation=(record)
+    @conversation = record
+    self.conversation_id = record&.id
+  end
+
   def preload_conversation(record)
     @conversation = record
     self
@@ -71,6 +81,11 @@ class AccountConversation
     return @last_status if defined?(@last_status)
 
     @last_status = last_status_id && Status.find_by(id: last_status_id)
+  end
+
+  def last_status=(record)
+    @last_status = record
+    self.last_status_id = record&.id
   end
 
   def preload_last_status(record)
@@ -306,6 +321,10 @@ class AccountConversation
     self.unread = false if self[:unread].nil?
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@account, @conversation, @last_status])
+    self.account_id = @account.id if @account&.id
+    self.conversation_id = @conversation.id if @conversation&.id
+    self.last_status_id = @last_status.id if @last_status&.id
     binds = {
       account_id: account_id, conversation_id: conversation_id, last_status_id: last_status_id,
       lock_version: lock_version || 0, participant_account_ids: participant_account_ids,

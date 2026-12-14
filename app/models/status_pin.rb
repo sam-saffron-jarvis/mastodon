@@ -28,6 +28,11 @@ class StatusPin
     @account = account_id && Account.find_by(id: account_id)
   end
 
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
   def preload_account(record)
     @account = record
     self
@@ -37,6 +42,11 @@ class StatusPin
     return @status if defined?(@status)
 
     @status = status_id && Status.find_by(id: status_id)
+  end
+
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
   end
 
   def preload_status(record)
@@ -155,6 +165,9 @@ class StatusPin
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now
+    persist_belongs_to_records!([@account, @status])
+    self.account_id = @account.id if @account&.id
+    self.status_id = @status.id if @status&.id
     row = if new_record?
             self.class.write { |db| StatusGraphQueries::InsertStatusPin.call(db, account_id: account_id, status_id: status_id, created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6)) }
           else

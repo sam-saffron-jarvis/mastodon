@@ -295,6 +295,11 @@ class Quote
     self.updated_at = now
     return false if validate && !valid?
 
+    persist_belongs_to_records!([@account, @quoted_account, @status, @quoted_status])
+    self.account_id = @account.id if @account&.id
+    self.quoted_account_id = @quoted_account.id if @quoted_account&.id
+    self.status_id = @status.id if @status&.id
+    self.quoted_status_id = @quoted_status.id if @quoted_status&.id
     previous = @previous_state
     binds = {
       account_id: account&.id || account_id, quoted_account_id: quoted_account&.id || quoted_account_id,
