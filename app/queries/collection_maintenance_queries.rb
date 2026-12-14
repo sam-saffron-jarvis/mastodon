@@ -10,8 +10,8 @@ module CollectionMaintenanceQueries
     JOIN accounts a ON a.id = c.account_id
     WHERE c.local = FALSE
       AND substring(c.uri from '/ap/users/\\d+/') <> substring(a.collections_url from '/ap/users/\\d+/')
-      /*before_id*/
+      /*from_id*/
     ORDER BY c.id ASC
   SQL
-  AffectedRemoteCollections.optional(:before_id, 'AND c.id < :before_id')
+  AffectedRemoteCollections.optional(:from_id, 'AND c.id >= :from_id')
 end

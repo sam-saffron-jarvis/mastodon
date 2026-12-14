@@ -15,8 +15,8 @@ class Scheduler::RepairRemoteCollectionsScheduler
     query = CollectionMaintenanceQueries::AffectedRemoteCollections
     binds = {}
     if last_known_good.present?
-      query = query.variant(:before_id)
-      binds[:before_id] = last_known_good.to_i
+      query = query.variant(:from_id)
+      binds[:from_id] = last_known_good.to_i
     end
     rows = Collection.read { |db| query.call(db, **binds) }
 
