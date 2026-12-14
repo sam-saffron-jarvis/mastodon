@@ -94,6 +94,27 @@ module StatusGraphQueries
     SELECT id FROM search_tree ORDER BY path LIMIT :limit
   SQL
 
+  ChewyPublicStatuses = many <<~SQL
+    SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
+    WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NULL AND s.visibility = 0 AND a.indexable
+    ORDER BY s.id ASC
+  SQL
+
+  ChewyStatuses = many <<~SQL
+    SELECT s.*,
+           ARRAY(SELECT f.account_id FROM favourites f INNER JOIN accounts a ON a.id = f.account_id
+                 WHERE f.status_id = s.id AND a.domain IS NULL) AS local_favouriter_ids,
+           ARRAY(SELECT b.account_id FROM bookmarks b INNER JOIN accounts a ON a.id = b.account_id
+                 WHERE b.status_id = s.id AND a.domain IS NULL) AS local_bookmarker_ids,
+           ARRAY(SELECT a.id FROM accounts a INNER JOIN poll_votes v ON a.id = v.account_id
+                 WHERE v.poll_id = s.poll_id AND a.domain IS NULL GROUP BY a.id) AS local_poll_voter_ids
+    FROM statuses s
+    WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NULL
+    ORDER BY s.id ASC
+  SQL
+
+  TagsListable = many 'SELECT * FROM tags WHERE listable IS NULL OR listable = TRUE ORDER BY id ASC'
+
   StatusesByUriAndAccount = one <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.uri = :uri AND s.account_id = :account_id AND s.deleted_at IS NULL

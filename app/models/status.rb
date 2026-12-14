@@ -790,6 +790,14 @@ class Status
     def indexable
       where({}).to_a.select { |s| !s.reblog? && s.distributable? && s.account&.indexable? }
     end
+
+    def chewy_public_scope
+      read { |db| StatusGraphQueries::ChewyPublicStatuses.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def chewy_statuses_scope
+      read { |db| StatusGraphQueries::ChewyStatuses.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
   end
 
   # --- convenience collection readers ---

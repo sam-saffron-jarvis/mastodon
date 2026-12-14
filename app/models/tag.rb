@@ -279,6 +279,10 @@ class Tag
       end
     end
 
+    def listable
+      read { |db| StatusGraphQueries::TagsListable.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
     def normalize_value_for(attribute, value)
       return if value.nil?
 

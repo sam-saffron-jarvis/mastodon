@@ -64,9 +64,7 @@ class StatusesIndex < Chewy::Index
     ARRAY(SELECT a.id FROM accounts a INNER JOIN poll_votes v ON a.id = v.account_id
       WHERE v.poll_id = statuses.poll_id AND a.domain IS NULL GROUP BY a.id) AS local_poll_voter_ids
   SQL
-  index_scope ::Status.unscoped.kept.without_reblogs.select('statuses.*', local_bookmarkers, local_favouriters, local_poll_voters)
-    .includes(:media_attachments, :local_mentioned, :local_reblogged, :tags, :preloadable_poll, preview_cards_status: :preview_card),
-              delete_if: ->(status) { status.searchable_by.empty? }
+  index_scope(-> { ::Status.chewy_statuses_scope }, delete_if: ->(status) { status.searchable_by.empty? })
 
   root date_detection: false do
     field(:id, type: 'long')
