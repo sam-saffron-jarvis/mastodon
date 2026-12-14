@@ -201,6 +201,14 @@ class Setting
   def new_record? = @new_record == true
   def persisted? = !new_record?
 
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_sym)
+  end
+
+  def []=(attribute, value)
+    _write_attribute(attribute.to_sym, value)
+  end
+
   def value
     self.class.decode_value(self[:value])
   end
