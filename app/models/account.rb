@@ -310,6 +310,46 @@ class Account
       self.class.new(kind: :base, parts: [:ids], binds: { ids: ids & other_ids })
     end
 
+    def select(*_columns, &block)
+      return to_a.select(&block) if block
+
+      dup_collection
+    end
+
+    def merge!(other)
+      if other.is_a?(self.class)
+        parts.concat(other.parts)
+        binds.merge!(other.binds)
+        @loaded = nil
+        self
+      else
+        merged = merge(other)
+        @kind = merged.kind
+        @parts = merged.parts.dup
+        @binds = merged.binds.dup
+        @loaded = nil
+        self
+      end
+    end
+
+    def find(id)
+      cast = ActiveModel::Type::Integer.new(limit: 8).cast(id)
+      record = cast && to_a.find { |r| r.id == cast }
+      return record if record
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Account with 'id'=#{id.inspect}"
+    end
+
+    def find_by(conditions = nil)
+      return first if conditions.nil?
+
+      where(conditions).first
+    end
+
+    def find_by!(conditions = nil)
+      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Account")
+    end
+
     def each(&block)
       return to_a.each unless block
 
@@ -673,6 +713,10 @@ class Account
 
     def all
       Collection.new
+    end
+
+    def select(*columns, &block)
+      where.select(*columns, &block)
     end
 
     def local
