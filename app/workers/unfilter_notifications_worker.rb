@@ -18,19 +18,20 @@ class UnfilterNotificationsWorker
   private
 
   def push_to_conversations!
-    notifications_with_private_mentions.reorder(nil).find_each(order: :desc) { |notification| AccountConversation.add_status(@recipient, notification.target_status) }
+    status_ids = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      NotificationMaintenanceQueries::DirectMentionStatusIds.call(db, account_id: @recipient.id, from_account_id: @from_account.id)
+    end
+    return if status_ids.empty?
+
+    Status.where(id: status_ids).find_each do |status|
+      AccountConversation.add_status(@recipient, status)
+    end
   end
 
   def unfilter_notifications!
-    filtered_notifications.in_batches.update_all(filtered: false)
-  end
-
-  def filtered_notifications
-    Notification.where(account: @recipient, from_account: @from_account, filtered: true)
-  end
-
-  def notifications_with_private_mentions
-    filtered_notifications.where(type: :mention).joins(mention: :status).merge(Status.where(visibility: :direct)).includes(mention: :status)
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      NotificationMaintenanceQueries::UnfilterForSender.call(db, account_id: @recipient.id, from_account_id: @from_account.id)
+    end
   end
 
   def decrement_worker_count!
