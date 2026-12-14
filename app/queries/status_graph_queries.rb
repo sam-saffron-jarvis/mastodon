@@ -37,6 +37,45 @@ module StatusGraphQueries
     ORDER BY s.id DESC LIMIT :limit
   SQL
 
+  CountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE deleted_at IS NULL'
+  CountConversations = value 'SELECT COUNT(*) FROM conversations'
+  CountPolls = value 'SELECT COUNT(*) FROM polls'
+  CountQuotes = value 'SELECT COUNT(*) FROM quotes'
+  CountMentions = value 'SELECT COUNT(*) FROM mentions'
+  CountMediaAttachments = value 'SELECT COUNT(*) FROM media_attachments'
+  CountStatusPins = value 'SELECT COUNT(*) FROM status_pins'
+  CountAccountConversations = value 'SELECT COUNT(*) FROM account_conversations'
+  CountCustomEmojis = value 'SELECT COUNT(*) FROM custom_emojis'
+  CountTags = value 'SELECT COUNT(*) FROM tags'
+
+  StatusScoped = many <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.deleted_at IS NULL
+      /*reblog_only*/ /*poll_only*/ /*no_polls*/ /*without_replies*/ /*not_reply*/
+      /*without_reblogs*/ /*reply_to_account*/ /*not_replying_to*/ /*remote*/ /*local*/
+      /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
+      /*without_empty_attachments*/ /*uri*/ /*none*/
+    ORDER BY s.id DESC
+  SQL
+  StatusScoped.optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
+    .optional(:poll_only, 'AND s.poll_id IS NOT NULL')
+    .optional(:no_polls, 'AND s.poll_id IS NULL')
+    .optional(:without_replies, 'AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)')
+    .optional(:not_reply, 'AND s.reply = FALSE')
+    .optional(:without_reblogs, 'AND s.reblog_of_id IS NULL')
+    .optional(:reply_to_account, 'AND s.in_reply_to_account_id = s.account_id')
+    .optional(:not_replying_to, 'AND s.in_reply_to_account_id IS NOT NULL AND s.in_reply_to_account_id <> :account_id')
+    .optional(:remote, 'AND s.local = FALSE AND s.uri IS NOT NULL')
+    .optional(:local, 'AND (s.local = TRUE OR s.uri IS NULL)')
+    .optional(:tagged_any, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:tag_ids::bigint[]))')
+    .optional(:tagged_all, 'AND (SELECT COUNT(DISTINCT st.tag_id) FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:tag_ids::bigint[])) = :tag_count')
+    .optional(:tagged_none, 'AND NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:tag_ids::bigint[]))')
+    .optional(:excluded_accounts, 'AND NOT (s.account_id = ANY(:excluded_account_ids::bigint[]))')
+    .optional(:excluded_domains, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[]))))')
+    .optional(:without_empty_attachments, 'AND (s.ordered_media_attachment_ids IS NULL OR s.ordered_media_attachment_ids <> \'{}\'::bigint[])')
+    .optional(:uri, 'AND s.uri = ANY(:uris::text[])')
+    .optional(:none, 'AND FALSE')
+
   StatusHasWarning = value <<~SQL
     SELECT EXISTS (
       SELECT 1 FROM account_warnings
@@ -518,6 +557,9 @@ module StatusGraphQueries
     UPDATE status_stats SET
       replies_count = GREATEST(replies_count - :replies_delta, 0),
       reblogs_count = GREATEST(reblogs_count - :reblogs_delta, 0),
+      untrusted_reblogs_count = CASE WHEN untrusted_reblogs_count IS NOT NULL
+        THEN LEAST(GREATEST(GREATEST(untrusted_reblogs_count, 0) - :reblogs_delta, 0), 100000000)
+        ELSE untrusted_reblogs_count END,
       updated_at = CURRENT_TIMESTAMP
     WHERE status_id = :status_id
   SQL
@@ -529,10 +571,13 @@ module StatusGraphQueries
 
   IncrementStatusStatCount = exec <<~SQL
     INSERT INTO status_stats (status_id, replies_count, favourites_count, reblogs_count, quotes_count, created_at, updated_at)
-    VALUES (:status_id, :replies_delta, 0, :reblogs_delta, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    VALUES (:status_id, GREATEST(:replies_delta, 0), 0, GREATEST(:reblogs_delta, 0), 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     ON CONFLICT (status_id) DO UPDATE
-    SET replies_count = status_stats.replies_count + :replies_delta,
-        reblogs_count = status_stats.reblogs_count + :reblogs_delta,
+    SET replies_count = GREATEST(status_stats.replies_count + :replies_delta, 0),
+        reblogs_count = GREATEST(status_stats.reblogs_count + :reblogs_delta, 0),
+        untrusted_reblogs_count = CASE WHEN status_stats.untrusted_reblogs_count IS NOT NULL
+          THEN LEAST(GREATEST(GREATEST(status_stats.untrusted_reblogs_count, 0) + :reblogs_delta, 0), 100000000)
+          ELSE status_stats.untrusted_reblogs_count END,
         updated_at = CURRENT_TIMESTAMP
   SQL
 

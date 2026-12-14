@@ -115,6 +115,10 @@ class Conversation
       Collection.new { read { |db| StatusGraphQueries::LocalConversations.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) } }
     end
 
+    def count
+      read { |db| StatusGraphQueries::CountConversations.call(db) }
+    end
+
     def create(attributes = nil, **kwargs, &block)
       record = new(attributes, **kwargs)
       block&.call(record)

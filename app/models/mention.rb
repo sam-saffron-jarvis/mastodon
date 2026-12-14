@@ -51,6 +51,10 @@ class Mention
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountMentions.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindMention.call(db, id: cast) } if cast)

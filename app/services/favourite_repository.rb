@@ -189,7 +189,7 @@ class FavouriteRepository
     end
 
     def bigint(value)
-      value = value.id if value.is_a?(ApplicationRecord)
+      value = value.id if value.respond_to?(:id)
       cursor(value)
     rescue ActiveModel::RangeError
       nil

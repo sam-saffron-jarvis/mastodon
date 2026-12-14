@@ -182,6 +182,10 @@ class Poll
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountPolls.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindPoll.call(db, id: cast) } if cast)

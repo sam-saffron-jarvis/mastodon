@@ -61,6 +61,9 @@ class CustomEmoji
   alias_method :domain_value=, :domain=
 
   validates :shortcode, presence: true, format: { with: SHORTCODE_ONLY_RE }
+  validates :shortcode, length: { minimum: MINIMUM_SHORTCODE_SIZE, maximum: MAX_FEDERATED_SHORTCODE_SIZE }
+  validates :shortcode, length: { maximum: MAX_SHORTCODE_SIZE }, if: :local?
+  validate :validate_shortcode_uniqueness
 
   def domain
     domain_value
@@ -405,6 +408,18 @@ class CustomEmoji
       record
     end
 
+    def normalize_value_for(name, value)
+      if name.to_sym == :domain
+        value.nil? ? nil : value.downcase.strip
+      else
+        attribute_types.fetch(name.to_s).cast(value)
+      end
+    end
+
+    def all
+      Collection.new
+    end
+
     def find_or_initialize_by(attributes = nil, **kwargs)
       attrs = (attributes || {}).to_h.merge(kwargs)
       existing = find_by(attrs.slice(:domain, :shortcode)) || find_by(attrs.slice(:id).compact)
@@ -479,6 +494,16 @@ class CustomEmoji
 
   def disabled?
     !!self[:disabled]
+  end
+
+  def validate_shortcode_uniqueness
+    return if shortcode.blank?
+
+    query = domain.nil? ? StatusGraphQueries::EmojiByLocalShortcode : StatusGraphQueries::EmojiByRemoteShortcode
+    row = self.class.read do |db|
+      domain.nil? ? query.call(db, shortcode: shortcode) : query.call(db, shortcode: shortcode, domain: domain)
+    end
+    errors.add(:shortcode, :taken) if row && row.id != id
   end
 
 

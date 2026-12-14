@@ -371,9 +371,14 @@ class Status
   end
 
   def status_stat
-    return @status_stat if defined?(@status_stat)
+    return @status_stat if defined?(@status_stat) && @status_stat
 
     @status_stat = id ? StatusStat.find_by(status_id: id) : nil
+    unless @status_stat
+      @status_stat = StatusStat.new(status_id: id)
+      @status_stat.preload_status(self)
+    end
+    @status_stat
   end
 
   def preload_status_stat(stat)
@@ -903,6 +908,58 @@ class Status
     def to_h(&block) = to_a.to_h(&block)
   end
 
+  class ScopedCollection < Collection
+    def initialize(parts = [], binds = {})
+      @parts = parts.dup
+      @binds = binds.dup
+      super() { self.class.load_rows(@parts, @binds) }
+    end
+
+    attr_reader :parts, :binds
+
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:uri]
+        uris = Array(attrs[:uri]).compact
+        return nil if uris.empty?
+
+        query = StatusGraphQueries::StatusScoped.variant(*@parts, :uri)
+        row = Status.read { |db| query.call(db, **@binds.merge(uris: uris)) }.first
+        return row && Status.instantiate(row.to_h.stringify_keys)
+      end
+      super
+    end
+
+    def where(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:uri]
+        uris = Array(attrs[:uri]).compact
+        return Collection.new { uris.empty? ? [] : self.class.load_rows(@parts + [:uri], @binds.merge(uris: uris)) }
+      end
+      super
+    end
+
+    def merge!(other)
+      if other.is_a?(ScopedCollection)
+        @parts = (@parts + other.parts).uniq
+        @binds = @binds.merge(other.binds)
+        @to_a = nil
+        self
+      else
+        super
+      end
+    end
+
+    def self.load_rows(parts, binds)
+      query = parts.empty? ? StatusGraphQueries::StatusScoped : StatusGraphQueries::StatusScoped.variant(*parts)
+      Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+    end
+  end
+
+  def self.scoped(part, **binds)
+    ScopedCollection.new([part], binds)
+  end
+
   class << self
     def instantiate(attributes = {})
       record = super
@@ -1016,6 +1073,98 @@ class Status
       raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}"
     end
 
+    def count
+      read { |db| StatusGraphQueries::CountStatuses.call(db) }
+    end
+
+    def all
+      ScopedCollection.new
+    end
+
+    def recent
+      ScopedCollection.new
+    end
+
+    def remote
+      scoped(:remote)
+    end
+
+    def local
+      scoped(:local)
+    end
+
+    def without_replies
+      scoped(:without_replies)
+    end
+
+    def not_reply
+      scoped(:not_reply)
+    end
+
+    def without_reblogs
+      scoped(:without_reblogs)
+    end
+
+    def only_reblogs
+      scoped(:reblog_only)
+    end
+
+    def only_polls
+      scoped(:poll_only)
+    end
+
+    def without_polls
+      scoped(:no_polls)
+    end
+
+    def reply_to_account
+      scoped(:reply_to_account)
+    end
+
+    def not_replying_to_account(account)
+      account_id = account.respond_to?(:id) ? account.id : account
+      scoped(:not_replying_to, account_id: account_id)
+    end
+
+    def tagged_with(tag_ids)
+      ids = Array(tag_ids).map { |id| id.respond_to?(:id) ? id.id : id.to_i }.uniq
+      return scoped(:none) if ids.empty?
+
+      scoped(:tagged_any, tag_ids: ids)
+    end
+
+    def tagged_with_all(tag_ids)
+      ids = Array(tag_ids).map { |id| id.respond_to?(:id) ? id.id : id.to_i }.uniq
+      return ScopedCollection.new if ids.empty?
+
+      scoped(:tagged_all, tag_ids: ids, tag_count: ids.size)
+    end
+
+    def tagged_with_none(tag_ids)
+      ids = Array(tag_ids).map { |id| id.respond_to?(:id) ? id.id : id.to_i }.uniq
+      return ScopedCollection.new if ids.empty?
+
+      scoped(:tagged_none, tag_ids: ids)
+    end
+
+    def without_empty_attachments
+      scoped(:without_empty_attachments)
+    end
+
+    def not_excluded_by_account(account)
+      ids = account.excluded_from_timeline_account_ids
+      return ScopedCollection.new if ids.blank?
+
+      scoped(:excluded_accounts, excluded_account_ids: ids)
+    end
+
+    def not_domain_blocked_by_account(account)
+      domains = account.excluded_from_timeline_domains
+      return ScopedCollection.new if domains.blank?
+
+      scoped(:excluded_domains, excluded_domains: domains)
+    end
+
     def transaction(&block)
       write(&block)
     end
@@ -1058,26 +1207,31 @@ class Status
       end
     end
 
-    def favourites_map(status_ids, account_id)
+    def favourites_map(status_ids, account)
+      account_id = account.respond_to?(:id) ? account.id : account
       FavouriteRepository.status_ids(account_id, status_ids).index_with(true)
     end
 
-    def bookmarks_map(status_ids, account_id)
+    def bookmarks_map(status_ids, account)
+      account_id = account.respond_to?(:id) ? account.id : account
       BookmarkRepository.status_ids(account_id, status_ids).index_with(true)
     end
 
-    def reblogs_map(status_ids, account_id)
+    def reblogs_map(status_ids, account)
+      account_id = account.respond_to?(:id) ? account.id : account
       return {} if status_ids.empty?
 
       read { |db| StatusGraphQueries::ReblogOfByAccount.call(db, account_id: account_id, ids: status_ids) }
         .to_h { |row| [row.reblog_of_id, true] }
     end
 
-    def mutes_map(conversation_ids, account_id)
+    def mutes_map(conversation_ids, account)
+      account_id = account.respond_to?(:id) ? account.id : account
       NativeConversationMute.mutes_map(conversation_ids, account_id)
     end
 
-    def pins_map(status_ids, account_id)
+    def pins_map(status_ids, account)
+      account_id = account.respond_to?(:id) ? account.id : account
       return {} if status_ids.empty?
 
       read { |db| StatusGraphQueries::PinnedStatusIds.call(db, account_id: account_id, ids: status_ids) }
