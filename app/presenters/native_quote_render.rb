@@ -34,7 +34,7 @@ class NativeQuoteRender
   private_constant :ASSOCIATIONS, :AR_VERSION, :REBLOG_SQL, :PIN_SQL, :DOMAIN_SQL, :INTEGER_RESULT, :VISIBILITY_NEUTRAL_OPTIONS, :RenderPolicy
 
   def self.prepare_direct_reads
-    return unless ActiveRecord.gem_version == AR_VERSION
+    return unless Status.respond_to?(:connection_pool) && ActiveRecord.gem_version == AR_VERSION
 
     # Store only the stock PostgreSQL codecs, never an adapter or a result.
     pool = Status.connection_pool
@@ -57,6 +57,7 @@ class NativeQuoteRender
   end
 
   def self.for(status, target, viewer)
+    return unless status.respond_to?(:association) && target.respond_to?(:association)
     return unless ordinary_status?(status) && ordinary_status?(target) && ordinary_account?(viewer)
     return unless target.quote_interaction_policy.automatic.public?
     return unless status.account_id == viewer.id && target.account_id != viewer.id

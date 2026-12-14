@@ -5,7 +5,7 @@ module StatusContextMembers
   private_constant :RELATIONS
 
   def self.load(ids, viewer)
-    HomeTimelineDatabase.with do |db|
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       members = NativeStatusContextQueries::MemberStatuses.call(db, ids:, viewer_id: viewer&.id, viewer_domain: viewer&.domain)
       preload_viewer_relations(db, viewer, members.values) if viewer
       # Materialize the same row that passed visibility, not a newer version

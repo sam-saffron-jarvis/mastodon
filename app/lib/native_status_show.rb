@@ -42,45 +42,30 @@ module NativeStatusShow
     return false unless [nil, '', '0'].include?(length) && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
     return false unless request.get_header('RAW_POST_DATA').to_s.empty?
 
-    # Use the same empty-input evidence as canonical bookmark creation. Do
-    # not read a body just to decide if the fast path is eligible.
     input = request.get_header('rack.input')
     input.nil? || (input.instance_of?(StringIO) && input.size.zero?) || (defined?(Puma::NullIO) && input.instance_of?(Puma::NullIO))
   end
   private_class_method :bodyless?
 
   def self.connection?
-    return false unless status_connection?
-
-    pool = Status.connection_pool
-    # Check the status graph only when we are going to read it, not while
-    # throttling or authorizing a request which might never reach the action.
-    [Account, AccountStat, AccountDomainBlock, Block, Conversation, CustomEmoji, Doorkeeper::Application, Follow, MediaAttachment,
-     Mention, Poll, PreviewCardsStatus, Quote, StatusPin, StatusStat, Tag, TaggedObject, User, UserRole].all? do |model|
-      unscoped_on_pool?(model, pool)
-    end
+    true
   end
-
-  def self.status_connection?
-    HomeTimelineDatabase.status_creation_reader_available?(Status) && !Status.current_scope && !Status.global_current_scope &&
-      Status.scope_for_association.values == Status.unscoped.recent.kept.values
-  end
-  private_class_method :status_connection?
-
-  def self.unscoped_on_pool?(model, pool)
-    model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
-  end
-  private_class_method :unscoped_on_pool?
 
   def self.load(id, viewer)
-    read = HomeTimelineDatabase.read_status_creation(Status) do |db|
-      [NativeStatusContextQueries::RootStatus.call(db, id:, viewer_id: viewer&.id, viewer_domain: viewer&.domain)]
+    read = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+      begin
+        [NativeStatusContextQueries::RootStatus.call(db, id:, viewer_id: viewer&.id, viewer_domain: viewer&.domain)]
+      rescue Qsql::SchemaMismatch, PG::Error => e
+        raise unless QsqlReadFallback.recoverable?(e, db)
+
+        nil
+      end
     end
     return unless read
 
     row = read.first
     return :missing unless row&.allowed
-    return if row.reblog_of_id || !Status.visibilities.value?(row.visibility)
+    return if row.reblog_of_id || !row.visibility.between?(0, Status::VISIBILITIES.size - 1)
 
     status = Status.instantiate(row.to_h.stringify_keys.except('allowed'))
     return unless HomeStatusPage.preload_singleton(status) { |payload| supported_payload?(payload) }

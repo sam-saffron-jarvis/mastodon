@@ -74,7 +74,7 @@ class StatusRelationshipsPresenter
 
   def load_quote_author_relations(viewer_id, author_ids, domains)
     maps = QUOTE_AUTHOR_KINDS.index_with { {} }
-    HomeTimelineDatabase.with do |db|
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       NativeTimelineRelationshipQueries::QuoteAuthorFlags.call(db, viewer_id:, author_ids:, domains: domains.compact).each do |kind, id, domain|
         maps.fetch(kind.to_sym)[id || domain] = true
       end
@@ -86,7 +86,7 @@ class StatusRelationshipsPresenter
     maps = Array.new(5) { {} }
     return maps if status_ids.empty?
 
-    rows = HomeTimelineDatabase.with do |db|
+    rows = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       NativeTimelineRelationshipQueries::StatusFlags.call(db, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids:, standalone: false)
     end
     rows.each do |kind, id|

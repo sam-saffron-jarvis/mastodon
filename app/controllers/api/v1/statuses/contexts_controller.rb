@@ -96,7 +96,7 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
     id = params[:status_id]
     if canonical_context_id?
       viewer = current_account
-      row = HomeTimelineDatabase.with do |db|
+      row = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
         NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer&.id, viewer_domain: viewer&.domain)
       end
       return not_found unless row&.allowed

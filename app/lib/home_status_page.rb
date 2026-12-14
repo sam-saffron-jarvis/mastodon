@@ -38,7 +38,7 @@ module HomeStatusPage
     ids = (quotes.filter_map(&:quoted_account_id) + targets.map(&:account_id)).uniq
     return if ids.empty?
 
-    authors = HomeTimelineDatabase.with { |db| load_authors(db, ids) }
+    authors = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) { |db| load_authors(db, ids) }
     targets.each { |status| preload_assoc(status, :account, authors[status.account_id]) }
     quotes.each { |quote| preload_assoc(quote, :quoted_account, authors[quote.quoted_account_id]) }
   end
@@ -56,7 +56,7 @@ module HomeStatusPage
     return false if selected.empty?
 
     media = []
-    preload_source = block_given? ? method(:read_singleton) : HomeTimelineDatabase.method(:with)
+    preload_source = block_given? ? method(:read_singleton) : ->(&blk) { HomeTimelineDatabase.with(connection_owner: ApplicationRecord, &blk) }
     loaded = preload_source.call do |db|
       payloads = HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
                                                          conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id), render_media:)
@@ -135,7 +135,7 @@ module HomeStatusPage
     targets = statuses.reject { |status| status.reblog? || (status.media_attachments_loaded? && status.poll_loaded?) }
     return if targets.empty?
 
-    rows = HomeTimelineDatabase.with do |db|
+    rows = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       HomeStatusPageQueries::QuoteFilterPayloads.call(db, ids: targets.map(&:id), poll_ids: targets.map(&:poll_id))
     end
     targets.each do |status|
@@ -166,7 +166,7 @@ module HomeStatusPage
   def self.load_related(ids)
     return {} if ids.empty?
 
-    HomeTimelineDatabase.with { |db| fetch_related(db, ids) }
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) { |db| fetch_related(db, ids) }
   end
 
   def self.fetch_related(db, ids)
