@@ -25,6 +25,7 @@ class NotifyService < BaseService
 
     def initialize(notification, **options)
       @recipient = notification.account
+      ensure_local_user!(@recipient)
       @sender = notification.from_account
       @notification = notification
       @policy = NotificationPolicy.find_or_initialize_by(account: @recipient)
@@ -33,6 +34,13 @@ class NotifyService < BaseService
     end
 
     private
+
+    def ensure_local_user!(account)
+      return if account.nil? || account.user
+
+      user = User.find_by(account_id: account.id)
+      account.user = user if user
+    end
 
     def filterable_type?
       Notification::PROPERTIES[@notification.type][:filterable]
@@ -203,6 +211,10 @@ class NotifyService < BaseService
   end
 
   def call(recipient, type, activity, **options)
+    if recipient.user.nil? && recipient.respond_to?(:id) && recipient.id
+      user = User.find_by(account_id: recipient.id)
+      recipient.user = user if user
+    end
     return if recipient.user.nil?
 
     @options      = options

@@ -495,6 +495,15 @@ class NotificationRequest
     true
   end
 
+  def reload
+    row = self.class.read { |db| NotificationRequestQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationRequest with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    mark_persisted
+    self
+  end
+
   def destroy
     return true if destroyed?
 

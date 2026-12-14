@@ -53,6 +53,10 @@ class NotificationMailer < ApplicationMailer
     @notification = params[:notification] || Notification.find(params[:notification_id])
     @me = params[:recipient] || Account.find(params[:recipient_id])
     @user = @me.user
+    if @user.nil? && @me.respond_to?(:id) && @me.id
+      @user = User.find_by(account_id: @me.id)
+      @me.user = @user if @user
+    end
     @type = action_name
     @unsubscribe_url = unsubscribe_url(token: @user.to_sgid(for: 'unsubscribe').to_s, type: @type)
   end

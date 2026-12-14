@@ -701,6 +701,7 @@ class Notification
     return @from_account if defined?(@from_account)
     return association(:from_account).target if association(:from_account).loaded?
 
+    set_from_account if new_record? && from_account_id.nil?
     @from_account = from_account_id && Account.find_by(id: from_account_id)
     association(:from_account).target = @from_account
     @from_account
