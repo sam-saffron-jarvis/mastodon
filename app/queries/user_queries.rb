@@ -72,6 +72,7 @@ module UserQueries
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
 
+  Count = value 'SELECT count(*) FROM users'
   DeleteMany = exec 'DELETE FROM users WHERE id = ANY(:ids::bigint[])'
 
   InsertColumns = %w(

@@ -938,6 +938,10 @@ class Account
       Qsql.source.transaction(connection_owner: Account, &block)
     end
 
+    def count
+      read { |db| AccountQueries::Count.call(db) }
+    end
+
     def create(attributes = nil)
       record = new(attributes)
       record.save

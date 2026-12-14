@@ -678,6 +678,10 @@ class User
       Rails.env.local?
     end
 
+    def count
+      read { |db| UserQueries::Count.call(db) }
+    end
+
     def create(attributes = nil)
       record = new(attributes)
       record.save

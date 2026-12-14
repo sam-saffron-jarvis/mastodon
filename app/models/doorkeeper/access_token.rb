@@ -211,7 +211,7 @@ module Doorkeeper
         ids = to_a.map(&:id)
         return 0 if ids.empty?
 
-        AccessToken.write { |db| AccessTokenQueries::DeleteByIds.call(db, ids: ids) }
+        AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::DeleteByIds.call(db, ids: ids) }
         ids.size
       end
 
@@ -221,10 +221,10 @@ module Doorkeeper
         return 0 if ids.empty?
 
         if attrs.keys == [:last_used_ip] && attrs[:last_used_ip].nil?
-          AccessToken.write { |db| AccessTokenQueries::ClearLastUsedIp.call(db, ids: ids) }
+          AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::ClearLastUsedIp.call(db, ids: ids) }
         elsif attrs.keys == [:revoked_at]
           now = attrs[:revoked_at] || Time.now.utc
-          AccessToken.write { |db| AccessTokenQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
+          AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
         else
           raise NotImplementedError, "unsupported AccessToken update_all #{attrs.keys.inspect}"
         end
@@ -240,7 +240,7 @@ module Doorkeeper
         return 0 if ids.empty?
 
         now = updates[:revoked_at] || Time.now.utc
-        AccessToken.write { |db| AccessTokenQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
+        AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
         ids.size
       end
 
@@ -257,7 +257,7 @@ module Doorkeeper
           binds[:now] ||= Time.now.utc
         end
         rows = AccessToken.read do |db|
-          AccessTokenQueries::Collection.variant(*parts.uniq).call(db, **binds)
+          DoorkeeperQueries::AccessTokenQueries::Collection.variant(*parts.uniq).call(db, **binds)
         end
         rows.map { |row| AccessToken.instantiate(row.attributes) }
       end
@@ -467,7 +467,7 @@ module Doorkeeper
         cast = cast_id(id)
         raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless cast
 
-        row = read { |db| AccessTokenQueries::Find.call(db, id: cast) }
+        row = read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: cast) }
         return instantiate(row.attributes) if row
 
         raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}"
@@ -486,7 +486,7 @@ module Doorkeeper
             cast = cast_id(value)
             return nil unless cast
 
-            row = read { |db| AccessTokenQueries::Find.call(db, id: cast) }
+            row = read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: cast) }
             return row && instantiate(row.attributes)
           when :token
             return nil if value.nil?
@@ -523,7 +523,7 @@ module Doorkeeper
       def count(conditions = nil)
         return where(conditions).count unless conditions.nil?
 
-        read { |db| AccessTokenQueries::CountAll.call(db) }
+        read { |db| DoorkeeperQueries::AccessTokenQueries::CountAll.call(db) }
       end
 
       def create(attributes = nil)
@@ -646,7 +646,7 @@ module Doorkeeper
       def revoke_all_for(application_id, resource_owner, clock = Time)
         owner_id = resource_owner_id_for(resource_owner)
         write do |db|
-          AccessTokenQueries::RevokeForApplicationOwner.call(
+          DoorkeeperQueries::AccessTokenQueries::RevokeForApplicationOwner.call(
             db,
             application_id: application_id,
             resource_owner_id: owner_id,
@@ -656,7 +656,7 @@ module Doorkeeper
       end
 
       def last_used_by_application(resource_owner_id)
-        rows = read { |db| AccessTokenQueries::LastUsedByApplication.call(db, resource_owner_id: resource_owner_id) }
+        rows = read { |db| DoorkeeperQueries::AccessTokenQueries::LastUsedByApplication.call(db, resource_owner_id: resource_owner_id) }
         rows.to_h { |row| [row.application_id, row.last_used_at] }
       end
 
@@ -692,9 +692,9 @@ module Doorkeeper
       def find_by_stored(attr, stored)
         row = case attr
               when :token
-                read { |db| AccessTokenQueries::FindByToken.call(db, token: stored) }
+                read { |db| DoorkeeperQueries::AccessTokenQueries::FindByToken.call(db, token: stored) }
               when :refresh_token
-                read { |db| AccessTokenQueries::FindByRefreshToken.call(db, refresh_token: stored) }
+                read { |db| DoorkeeperQueries::AccessTokenQueries::FindByRefreshToken.call(db, refresh_token: stored) }
               else
                 raise ArgumentError, "unsupported token attribute #{attr.inspect}"
               end
@@ -982,7 +982,7 @@ module Doorkeeper
     def lock!
       return self if new_record?
 
-      row = self.class.read { |db| AccessTokenQueries::FindForUpdate.call(db, id: id) }
+      row = self.class.read { |db| DoorkeeperQueries::AccessTokenQueries::FindForUpdate.call(db, id: id) }
       raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless row
 
       fresh = self.class.instantiate(row.attributes)
@@ -994,7 +994,7 @@ module Doorkeeper
     def reload
       return self if new_record?
 
-      row = self.class.read { |db| AccessTokenQueries::Find.call(db, id: id) }
+      row = self.class.read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: id) }
       raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless row
 
       init_from_row(row.attributes.to_h.transform_keys(&:to_s))
@@ -1004,7 +1004,7 @@ module Doorkeeper
     def destroy
       return false if @destroyed
 
-      self.class.write { |db| AccessTokenQueries::Delete.call(db, id: id) }
+      self.class.write { |db| DoorkeeperQueries::AccessTokenQueries::Delete.call(db, id: id) }
       @destroyed = true
       push_to_streaming_api
       true
@@ -1035,9 +1035,9 @@ module Doorkeeper
       binds = insert_binds
       row = self.class.write do |db|
         if id.present?
-          AccessTokenQueries::InsertWithId.call(db, **binds.merge(id: id))
+          DoorkeeperQueries::AccessTokenQueries::InsertWithId.call(db, **binds.merge(id: id))
         else
-          AccessTokenQueries::Insert.call(db, **binds)
+          DoorkeeperQueries::AccessTokenQueries::Insert.call(db, **binds)
         end
       end
       self.id = row.id
@@ -1051,7 +1051,7 @@ module Doorkeeper
 
     def update_record
       binds = update_binds.merge(id: id)
-      self.class.write { |db| AccessTokenQueries::UpdateAll.call(db, **binds) }
+      self.class.write { |db| DoorkeeperQueries::AccessTokenQueries::UpdateAll.call(db, **binds) }
       @original_attributes = current_attributes
       @new_record = false
       push_to_streaming_api
@@ -1128,9 +1128,9 @@ module Doorkeeper
 
       exists = self.class.read do |db|
         if persisted? && id
-          AccessTokenQueries::ExistsToken.variant(:except_id).call(db, token: token, id: id)
+          DoorkeeperQueries::AccessTokenQueries::ExistsToken.variant(:except_id).call(db, token: token, id: id)
         else
-          AccessTokenQueries::ExistsToken.call(db, token: token)
+          DoorkeeperQueries::AccessTokenQueries::ExistsToken.call(db, token: token)
         end
       end
       errors.add(:token, :taken) if exists
@@ -1141,9 +1141,9 @@ module Doorkeeper
 
       exists = self.class.read do |db|
         if persisted? && id
-          AccessTokenQueries::ExistsRefresh.variant(:except_id).call(db, refresh_token: refresh_token, id: id)
+          DoorkeeperQueries::AccessTokenQueries::ExistsRefresh.variant(:except_id).call(db, refresh_token: refresh_token, id: id)
         else
-          AccessTokenQueries::ExistsRefresh.call(db, refresh_token: refresh_token)
+          DoorkeeperQueries::AccessTokenQueries::ExistsRefresh.call(db, refresh_token: refresh_token)
         end
       end
       errors.add(:refresh_token, :taken) if exists

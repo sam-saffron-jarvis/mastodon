@@ -149,7 +149,7 @@ module Doorkeeper
         ids = to_a.map(&:id)
         return 0 if ids.empty?
 
-        Application.write { |db| ApplicationQueries::DeleteByIds.call(db, ids: ids) }
+        Application.write { |db| DoorkeeperQueries::ApplicationQueries::DeleteByIds.call(db, ids: ids) }
         ids.size
       end
 
@@ -159,7 +159,7 @@ module Doorkeeper
         return 0 if ids.empty?
 
         if attrs.keys == [:name]
-          Application.write { |db| ApplicationQueries::UpdateNameByIds.call(db, ids: ids, name: attrs[:name]) }
+          Application.write { |db| DoorkeeperQueries::ApplicationQueries::UpdateNameByIds.call(db, ids: ids, name: attrs[:name]) }
           ids.size
         else
           raise NotImplementedError, "unsupported Application update_all #{attrs.keys.inspect}"
@@ -175,7 +175,7 @@ module Doorkeeper
 
       def self.load_rows(parts, binds)
         rows = Application.read do |db|
-          ApplicationQueries::Collection.variant(*parts.uniq).call(db, **binds)
+          DoorkeeperQueries::ApplicationQueries::Collection.variant(*parts.uniq).call(db, **binds)
         end
         rows.map { |row| Application.instantiate(row.attributes) }
       end
@@ -374,7 +374,7 @@ module Doorkeeper
         cast = cast_id(id)
         raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}" unless cast
 
-        row = read { |db| ApplicationQueries::Find.call(db, id: cast) }
+        row = read { |db| DoorkeeperQueries::ApplicationQueries::Find.call(db, id: cast) }
         return instantiate(row.attributes) if row
 
         raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}"
@@ -390,12 +390,12 @@ module Doorkeeper
           when :id
             return nil if value.nil?
 
-            row = read { |db| ApplicationQueries::Find.call(db, id: value.to_i) }
+            row = read { |db| DoorkeeperQueries::ApplicationQueries::Find.call(db, id: value.to_i) }
             return row && instantiate(row.attributes)
           when :uid
             return nil if value.nil?
 
-            row = read { |db| ApplicationQueries::FindByUid.call(db, uid: value.to_s) }
+            row = read { |db| DoorkeeperQueries::ApplicationQueries::FindByUid.call(db, uid: value.to_s) }
             return row && instantiate(row.attributes)
           end
         end
@@ -423,7 +423,7 @@ module Doorkeeper
       def count(conditions = nil)
         return where(conditions).count unless conditions.nil?
 
-        read { |db| ApplicationQueries::CountAll.call(db) }
+        read { |db| DoorkeeperQueries::ApplicationQueries::CountAll.call(db) }
       end
 
       def create(attributes = nil)
@@ -440,7 +440,7 @@ module Doorkeeper
 
       def authorized_for(resource_owner)
         owner_id = resource_owner_id_for(resource_owner)
-        rows = read { |db| ApplicationQueries::AuthorizedFor.call(db, resource_owner_id: owner_id) }
+        rows = read { |db| DoorkeeperQueries::ApplicationQueries::AuthorizedFor.call(db, resource_owner_id: owner_id) }
         Collection.from_rows(rows.map { |row| instantiate(row.attributes) })
       end
 
@@ -701,9 +701,9 @@ module Doorkeeper
 
       close_streaming_sessions
       self.class.write do |db|
-        AccessTokenQueries::DeleteByApplicationId.call(db, application_id: id)
-        AccessGrantQueries::DeleteByApplicationId.call(db, application_id: id)
-        ApplicationQueries::Delete.call(db, id: id)
+        DoorkeeperQueries::AccessTokenQueries::DeleteByApplicationId.call(db, application_id: id)
+        DoorkeeperQueries::AccessGrantQueries::DeleteByApplicationId.call(db, application_id: id)
+        DoorkeeperQueries::ApplicationQueries::Delete.call(db, id: id)
       end
       @destroyed = true
       true
@@ -713,7 +713,7 @@ module Doorkeeper
     def reload
       return self if new_record?
 
-      row = self.class.read { |db| ApplicationQueries::Find.call(db, id: id) }
+      row = self.class.read { |db| DoorkeeperQueries::ApplicationQueries::Find.call(db, id: id) }
       raise ActiveRecord::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}" unless row
 
       init_from_row(row.attributes.to_h.transform_keys(&:to_s))
@@ -765,9 +765,9 @@ module Doorkeeper
       binds = insert_binds
       row = self.class.write do |db|
         if id.present?
-          ApplicationQueries::InsertWithId.call(db, **binds.merge(id: id))
+          DoorkeeperQueries::ApplicationQueries::InsertWithId.call(db, **binds.merge(id: id))
         else
-          ApplicationQueries::Insert.call(db, **binds)
+          DoorkeeperQueries::ApplicationQueries::Insert.call(db, **binds)
         end
       end
       self.id = row.id
@@ -784,7 +784,7 @@ module Doorkeeper
       self.updated_at = Time.current.floor(6)
       @previously_changed = changes
       binds = update_binds.merge(id: id, updated_at: updated_at)
-      row = self.class.write { |db| ApplicationQueries::UpdateAll.call(db, **binds) }
+      row = self.class.write { |db| DoorkeeperQueries::ApplicationQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
       @saved_changes = @previously_changed
       @original_attributes = current_attributes
@@ -867,9 +867,9 @@ module Doorkeeper
 
       exists = self.class.read do |db|
         if persisted? && id
-          ApplicationQueries::ExistsUid.variant(:except_id).call(db, uid: uid, id: id)
+          DoorkeeperQueries::ApplicationQueries::ExistsUid.variant(:except_id).call(db, uid: uid, id: id)
         else
-          ApplicationQueries::ExistsUid.call(db, uid: uid)
+          DoorkeeperQueries::ApplicationQueries::ExistsUid.call(db, uid: uid)
         end
       end
       errors.add(:uid, :taken) if exists
