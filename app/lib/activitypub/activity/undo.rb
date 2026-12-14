@@ -29,7 +29,9 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def try_undo_announce
-    status = Status.where.not(reblog_of_id: nil).find_by(uri: object_uri, account: @account)
+    status = Status.find_by(uri: object_uri, account_id: @account.id)
+    status = nil unless status&.reblog?
+
     if status.present?
       RemoveStatusService.new.call(status)
       true

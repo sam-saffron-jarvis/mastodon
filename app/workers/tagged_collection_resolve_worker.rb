@@ -18,7 +18,18 @@ class TaggedCollectionResolveWorker
     collection ||= ActivityPub::FetchRemoteFeaturedCollectionService.new.call(uri, request_id: options['request_id'])
     return if collection.nil?
 
-    TaggedObject.upsert({ status_id: id, ap_type: 'FeaturedCollection', object_id: collection.id, object_type: 'Collection' }, unique_by: %w(status_id object_type object_id))
+    status = Status.find_by(id: id)
+    return if status.nil?
+
+    existing = status.tagged_objects.find { |tagged_object| tagged_object.object_type == 'Collection' && tagged_object.object_id == collection.id }
+    if existing
+      existing.ap_type = 'FeaturedCollection'
+      existing.save!
+    else
+      tagged_object = TaggedObject.new(status_id: id, ap_type: 'FeaturedCollection', object_id: collection.id, object_type: 'Collection')
+      tagged_object.preload_object(collection)
+      tagged_object.save!
+    end
   rescue Mastodon::UnexpectedResponseError => e
     response = e.response
 

@@ -16,7 +16,15 @@ class MentionResolveWorker
 
     return if account.nil?
 
-    status.mentions.upsert({ account_id: account.id, silent: false }, unique_by: %w(status_id account_id))
+    existing = status.mentions.find { |mention| mention.account_id == account.id }
+    if existing
+      if existing.silent?
+        existing.silent = false
+        existing.save!
+      end
+    else
+      Mention.create!(status_id: status.id, account_id: account.id, silent: false)
+    end
   rescue ActiveRecord::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e
