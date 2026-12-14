@@ -319,7 +319,6 @@ module Mastodon
               yield tx
             end
             committed = true
-            value
           ensure
             Thread.current[TX_KEY] = previous
           end
@@ -328,6 +327,7 @@ module Mastodon
           else
             tx.rollback!
           end
+          value
         end
       rescue Exception
         tx&.rollback! if defined?(tx) && tx && !committed
