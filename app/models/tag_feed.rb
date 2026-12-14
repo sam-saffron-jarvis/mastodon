@@ -25,18 +25,31 @@ class TagFeed < PublicFeed
   def get(limit, max_id = nil, since_id = nil, min_id = nil)
     return [] if incompatible_feed_settings?
 
-    scope = public_scope
+    parts = []
+    binds = { limit: limit.to_i }
+    apply_public_filters!(parts, binds)
 
-    scope.merge!(tagged_with_any_scope)
-    scope.merge!(tagged_with_all_scope)
-    scope.merge!(tagged_with_none_scope)
-    scope.merge!(tagged_with_cursor_scope(max_id, since_id, min_id))
-    scope.merge!(local_only_scope) if local_only?
-    scope.merge!(remote_only_scope) if remote_only?
-    scope.merge!(account_filters_scope) if account?
-    scope.merge!(media_only_scope) if media_only?
+    any_tag_ids = tags_for(Array(@tag.name) | Array(options[:any]))
+    return [] if any_tag_ids.blank?
 
-    scope.to_a_paginated_by_id(limit, max_id: max_id, since_id: since_id, min_id: min_id)
+    parts << :any_tags
+    binds[:any_tag_ids] = any_tag_ids
+    if options[:all].present?
+      all_ids = tags_for(options[:all])
+      if all_ids.present?
+        parts << :all_tags
+        binds[:all_tag_ids] = all_ids
+      end
+    end
+    if options[:none].present?
+      none_ids = tags_for(options[:none])
+      if none_ids.present?
+        parts << :none_tags
+        binds[:none_tag_ids] = none_ids
+      end
+    end
+
+    load_feed_rows(StatusGraphQueries::PublicTagFeedStatuses, parts, binds, limit, max_id, since_id, min_id)
   end
 
   private

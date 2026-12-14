@@ -84,7 +84,7 @@ class RemoveStatusService < BaseService
 
     return if skip_streaming?
 
-    @status.active_mentions.find_each do |mention|
+    @status.active_mentions.each do |mention|
       redis.publish("timeline:#{mention.account_id}", @payload)
     end
   end
@@ -153,7 +153,7 @@ class RemoveStatusService < BaseService
     return if @options[:redraft]
 
     if permanently?
-      @status.media_attachments.destroy_all
+      @status.media_attachments.each(&:destroy)
     else
       UpdateMediaAttachmentsPermissionsService.new.call(@status.media_attachments, :private)
     end

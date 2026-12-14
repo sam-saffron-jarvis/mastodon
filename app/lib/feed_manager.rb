@@ -16,7 +16,10 @@ class FeedManager
   # @yield [Account]
   # @return [void]
   def with_active_accounts(&block)
-    Account.joins(:user).merge(User.signed_in_recently).find_each(&block)
+    User.signed_in_recently.to_a.each do |user|
+      account = user.account
+      block.call(account) if account
+    end
   end
 
   # Redis key of a feed

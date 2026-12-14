@@ -10,7 +10,7 @@ class UpdateMediaAttachmentsPermissionsService < BaseService
 
     attachment_names = MediaAttachment.attachment_definitions.keys
 
-    media_attachments_scope.find_each do |media_attachment|
+    media_attachments_scope.each do |media_attachment|
       attachment_names.each do |attachment_name|
         attachment = media_attachment.public_send(attachment_name)
         styles     = MediaAttachment::DEFAULT_STYLES | attachment.styles.keys

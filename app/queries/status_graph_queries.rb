@@ -199,6 +199,81 @@ module StatusGraphQueries
 
 
 
+
+  PublicFeedStatuses = many <<~SQL
+    SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
+    WHERE s.deleted_at IS NULL AND s.visibility IN (0,1)
+      AND a.suspended_at IS NULL AND a.silenced_at IS NULL
+      /*without_replies*/ /*without_reblogs*/ /*local*/ /*remote*/
+      /*exclude_accounts*/ /*exclude_domains*/ /*media*/ /*languages*/
+      /*max_id*/ /*since_id*/ /*min_id*/ /*discoverable*/ /*preview_card*/
+    ORDER BY CASE WHEN :ascending::boolean THEN s.id END ASC, CASE WHEN NOT :ascending::boolean THEN s.id END DESC
+    LIMIT :limit
+  SQL
+  PublicFeedStatuses
+    .optional(:without_replies, 'AND s.reply = FALSE')
+    .optional(:without_reblogs, 'AND s.reblog_of_id IS NULL')
+    .optional(:local, 'AND s.local = TRUE')
+    .optional(:remote, 'AND s.local = FALSE')
+    .optional(:exclude_accounts, 'AND NOT (s.account_id = ANY(:excluded_account_ids::bigint[]))')
+    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:media, 'AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id)')
+    .optional(:languages, 'AND s.language = ANY(:languages::text[])')
+    .optional(:max_id, 'AND s.id < :max_id')
+    .optional(:since_id, 'AND s.id > :since_id')
+    .optional(:min_id, 'AND s.id > :min_id')
+    .optional(:discoverable, 'AND a.discoverable = TRUE AND a.moved_to_account_id IS NULL')
+    .optional(:preview_card, 'AND EXISTS (SELECT 1 FROM preview_cards_status pcs WHERE pcs.status_id = s.id AND pcs.preview_card_id = :preview_card_id)')
+
+  PublicTagFeedStatuses = many <<~SQL
+    SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
+    WHERE s.deleted_at IS NULL AND s.visibility IN (0,1)
+      AND a.suspended_at IS NULL AND a.silenced_at IS NULL
+      /*without_replies*/ /*without_reblogs*/ /*local*/ /*remote*/
+      /*exclude_accounts*/ /*exclude_domains*/ /*media*/ /*languages*/
+      /*any_tags*/ /*all_tags*/ /*none_tags*/ /*max_id*/ /*since_id*/ /*min_id*/
+    ORDER BY CASE WHEN :ascending::boolean THEN s.id END ASC, CASE WHEN NOT :ascending::boolean THEN s.id END DESC
+    LIMIT :limit
+  SQL
+  PublicTagFeedStatuses
+    .optional(:without_replies, 'AND s.reply = FALSE')
+    .optional(:without_reblogs, 'AND s.reblog_of_id IS NULL')
+    .optional(:local, 'AND s.local = TRUE')
+    .optional(:remote, 'AND s.local = FALSE')
+    .optional(:exclude_accounts, 'AND NOT (s.account_id = ANY(:excluded_account_ids::bigint[]))')
+    .optional(:exclude_domains, 'AND NOT (a.domain = ANY(:excluded_domains::text[]))')
+    .optional(:media, 'AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id)')
+    .optional(:languages, 'AND s.language = ANY(:languages::text[])')
+    .optional(:any_tags, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:any_tag_ids::bigint[]))')
+    .optional(:all_tags, 'AND NOT EXISTS (SELECT 1 FROM unnest(:all_tag_ids::bigint[]) AS t(tag_id) WHERE NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = t.tag_id))')
+    .optional(:none_tags, 'AND NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:none_tag_ids::bigint[]))')
+    .optional(:max_id, 'AND s.id < :max_id')
+    .optional(:since_id, 'AND s.id > :since_id')
+    .optional(:min_id, 'AND s.id > :min_id')
+
+  FeedStatuses = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s
+    WHERE s.deleted_at IS NULL AND s.id = ANY(:ids::bigint[])
+      /*exclude_direct*/ /*exclude_reblogs*/ /*exclude_quotes*/ /*exclude_replies*/
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+  FeedStatuses
+    .optional(:exclude_direct, 'AND s.visibility <> 3')
+    .optional(:exclude_reblogs, 'AND s.reblog_of_id IS NULL')
+    .optional(:exclude_quotes, 'AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.status_id = s.id)')
+    .optional(:exclude_replies, 'AND (s.in_reply_to_id IS NULL OR s.in_reply_to_id = :reply_to_id)')
+  FeedStatusesAscending = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s
+    WHERE s.deleted_at IS NULL AND s.id = ANY(:ids::bigint[])
+      /*exclude_direct*/ /*exclude_reblogs*/ /*exclude_quotes*/ /*exclude_replies*/
+    ORDER BY s.id ASC LIMIT :limit
+  SQL
+  FeedStatusesAscending
+    .optional(:exclude_direct, 'AND s.visibility <> 3')
+    .optional(:exclude_reblogs, 'AND s.reblog_of_id IS NULL')
+    .optional(:exclude_quotes, 'AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.status_id = s.id)')
+    .optional(:exclude_replies, 'AND (s.in_reply_to_id IS NULL OR s.in_reply_to_id = :reply_to_id)')
+
   ActivityPubReplies = many <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.in_reply_to_id = :status_id AND s.deleted_at IS NULL AND s.visibility IN (0,1)
