@@ -19,7 +19,7 @@ class Admin::Metrics::Measure::InstanceReportsMeasure < Admin::Metrics::Measure:
 
   def perform_total_query
     domain = params[:domain]
-    domain = Instance.by_domain_and_subdomains(params[:domain]).select(:domain) if params[:include_subdomains]
+    domain = Instance.by_domain_and_subdomains(params[:domain]).pluck(:domain) if params[:include_subdomains]
     Report.where(target_account: Account.where(domain: domain)).count
   end
 

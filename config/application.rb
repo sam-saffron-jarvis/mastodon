@@ -334,6 +334,65 @@ module Mastodon
         UserRoleQueries::UpdateAll
         UserRoleQueries::Delete
       ).freeze,
+      federation_write: %w(
+        TombstoneQueries::Insert
+        TombstoneQueries::Update
+        TombstoneQueries::Delete
+        TombstoneQueries::DeleteByAccount
+        WebhookQueries::Insert
+        WebhookQueries::Update
+        WebhookQueries::Delete
+        RelayQueries::Insert
+        RelayQueries::Update
+        RelayQueries::Delete
+        RelayQueries::DeletePreferences
+        RelayPreferenceQueries::Insert
+        RelayPreferenceQueries::Update
+        RelayPreferenceQueries::Delete
+        RelayPreferenceQueries::Upsert
+        RelayPreferenceQueries::UpsertAll
+        UnavailableDomainQueries::Insert
+        UnavailableDomainQueries::Update
+        UnavailableDomainQueries::Delete
+        DomainBlockQueries::Insert
+        DomainBlockQueries::Update
+        DomainBlockQueries::Delete
+        NativeDomainAllowQueries::Insert
+        NativeDomainAllowQueries::Delete
+        InstanceModerationNoteQueries::Insert
+        InstanceModerationNoteQueries::Delete
+        InstanceQueries::Refresh
+        InstanceQueries::RefreshConcurrently
+        NotificationMaintenanceQueries::DeleteFilteredForSenders
+        NotificationMaintenanceQueries::UnfilterForSender
+        NotificationMaintenanceQueries::DeleteSimilar
+        "NotificationMaintenanceQueries::DeleteSimilar[typed]"
+        "NotificationMaintenanceQueries::DeleteSimilar[untyped]"
+        NotificationPermissionQueries::Insert
+        NotificationPermissionQueries::Update
+        NotificationPermissionQueries::DeleteById
+        NotificationPermissionQueries::Delete
+        "NotificationPermissionQueries::Delete[account]"
+        "NotificationPermissionQueries::Delete[from_account]"
+        "NotificationPermissionQueries::Delete[from_accounts]"
+        "NotificationPermissionQueries::Delete[account,from_account]"
+        "NotificationPermissionQueries::Delete[account,from_accounts]"
+        NotificationPolicyQueries::Insert
+        NotificationPolicyQueries::Update
+        NotificationPolicyQueries::Delete
+        FaspFollowRecommendationQueries::Insert
+        FaspFollowRecommendationQueries::Delete
+        FaspFollowRecommendationQueries::DeleteOutdated
+        FaspDebugCallbackQueries::Insert
+        FaspDebugCallbackQueries::Delete
+        FaspDebugCallbackQueries::DeleteForProvider
+        FaspBackfillRequestQueries::Insert
+        FaspBackfillRequestQueries::Update
+        FaspBackfillRequestQueries::DeleteForProvider
+        FaspSubscriptionQueries::Insert
+        FaspSubscriptionQueries::Delete
+        FaspSubscriptionQueries::DeleteForProvider
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 

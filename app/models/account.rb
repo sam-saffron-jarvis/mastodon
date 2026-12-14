@@ -737,7 +737,7 @@ class Account
     end
 
     def by_domain_and_subdomains(domain)
-      where(domain: Instance.by_domain_and_subdomains(domain).select(:domain)) # explicit SQL in Instance
+      where(domain: Instance.by_domain_and_subdomains(domain).pluck(:domain))
     rescue NotImplementedError
       where(domain: domain)
     end

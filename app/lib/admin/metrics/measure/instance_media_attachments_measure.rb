@@ -28,7 +28,7 @@ class Admin::Metrics::Measure::InstanceMediaAttachmentsMeasure < Admin::Metrics:
 
   def perform_total_query
     domain = params[:domain]
-    domain = Instance.by_domain_and_subdomains(params[:domain]).select(:domain) if params[:include_subdomains]
+    domain = Instance.by_domain_and_subdomains(params[:domain]).pluck(:domain) if params[:include_subdomains]
     MediaAttachment.joins(:account).merge(Account.where(domain: domain)).sum(MediaAttachment.combined_media_file_size)
   end
 
