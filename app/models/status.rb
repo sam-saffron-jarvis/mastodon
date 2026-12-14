@@ -107,7 +107,7 @@ class Status
   alias sign? distributable?
   def hidden? = !distributable?
 
-  validates :visibility, inclusion: { in: 0...VISIBILITIES.size }
+  validate :validate_visibility_value
   validate :validate_uri_uniqueness
   validate :validate_text_presence
   validates_with StatusLengthValidator
@@ -514,9 +514,14 @@ class Status
 
   def reblogs
     @reblogs ||= Collection.new do
-      tb = deleted_at
-      rows = id ? self.class.read { |db| StatusGraphQueries::StatusesByReblogOf.call(db, ids: [id]) } : []
-      rows.map { |row| instantiate(row.to_h.stringify_keys) }.select { |reblog| reblog.deleted_at.nil? || (tb && reblog.deleted_at == tb) }
+      rows = if id
+               self.class.read do |db|
+                 StatusGraphQueries::StatusesByReblogOfWithDeletedAt.call(db, ids: [id], deleted_at: deleted_at)
+               end
+             else
+               []
+             end
+      rows.map { |row| instantiate(row.to_h.stringify_keys) }
     end
   end
 
@@ -1208,11 +1213,11 @@ class Status
   def destroy
     return self if destroyed?
 
-    unlink_from_conversations!
     if persisted?
-      destroy_favourite_entries
-      destroy_bookmark_entries
       self.class.write do |db|
+        unlink_from_conversations!
+        destroy_favourite_entries
+        destroy_bookmark_entries
         StatusGraphQueries::DeleteStatus.call(db, id: id)
         delete_children(db)
       end
@@ -1596,8 +1601,22 @@ class Status
     TriggerWebhookWorker.perform_async('status.updated', 'Status', id)
   end
 
+  def validate_visibility_value
+    unless visibility_value.is_a?(Integer) && visibility_value >= 0 && visibility_value < VISIBILITIES.size
+      errors.add(:visibility, :inclusion)
+    end
+    return unless reblog? && [3, 4].include?(visibility_value)
+
+    errors.add(:visibility, :exclusion)
+  end
+
   def validate_uri_uniqueness
-    return if local? || uri.blank?
+    return if local?
+
+    if uri.blank?
+      errors.add(:uri, :blank)
+      return
+    end
 
     existing = self.class.read { |db| StatusGraphQueries::FindStatusByUri.call(db, uri: uri) }
     errors.add(:uri, :taken) if existing && existing.id != id

@@ -10,7 +10,11 @@ module Status::ThreadingConcern
   end
 
   def self_replies(limit)
-    account.statuses.distributable_visibility.where(in_reply_to_id: id).reorder(id: :asc).limit(limit)
+    Status::Collection.new do
+      Status.read do |db|
+        StatusGraphQueries::SelfRepliesForStatus.call(db, account_id: account_id, status_id: id, limit: limit)
+      end.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+    end
   end
 
   private

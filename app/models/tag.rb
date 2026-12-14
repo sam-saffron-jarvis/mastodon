@@ -335,6 +335,18 @@ class Tag
     true
   end
 
+  def update_columns(attributes)
+    assign_attributes(attributes)
+    save(validate: false)
+  end
+
+  def touch(attribute = nil)
+    now = Time.now.utc
+    public_send(:"#{attribute}=", now) if attribute
+    self.updated_at = now
+    save(validate: false)
+  end
+
   def update(attributes)
     assign_attributes(attributes)
     save
