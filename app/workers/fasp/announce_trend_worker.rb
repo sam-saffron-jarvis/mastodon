@@ -4,7 +4,7 @@ class Fasp::AnnounceTrendWorker < Fasp::BaseWorker
   sidekiq_options retry: 5
 
   def perform(status_id, trend_source)
-    status = ::Status.includes(:account).find(status_id)
+    status = ::Status.find(status_id)
     return unless status.public_visibility? && status.account.indexable?
 
     Fasp::Subscription.includes(:fasp_provider).active.category_content.trends.each do |subscription|
@@ -20,21 +20,17 @@ class Fasp::AnnounceTrendWorker < Fasp::BaseWorker
 
   def trending?(subscription, status, trend_source)
     threshold = threshold_for(subscription, trend_source)
-    count = if trend_source == 'favourite'
+    count = case trend_source
+            when 'favourite'
               FavouriteRepository.count_for(status.id, since: subscription.timeframe_start)
+            when 'reblog'
+              Status.read { |db| FaspTrendQueries::ReblogCountSince.call(db, status_id: status.id, since: subscription.timeframe_start) }
+            when 'reply'
+              Status.read { |db| FaspTrendQueries::ReplyCountSince.call(db, status_id: status.id, since: subscription.timeframe_start) }
             else
-              scope_for(status, trend_source).where(created_at: subscription.timeframe_start..).count
+              0
             end
     count >= threshold
-  end
-
-  def scope_for(status, trend_source)
-    case trend_source
-    when 'reblog'
-      status.reblogs
-    when 'reply'
-      status.replies
-    end
   end
 
   def threshold_for(subscription, trend_source)
