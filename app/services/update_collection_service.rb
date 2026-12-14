@@ -3,9 +3,13 @@
 class UpdateCollectionService
   UPDATEABLE_PARAMS = %w(name description language sensitive discoverable tag_id).freeze
 
+  TRACKED_ATTRIBUTES = %i(description description_html name sensitive tag_id).freeze
+
   def call(collection, params)
     @collection = collection
+    before = TRACKED_ATTRIBUTES.to_h { |attribute| [attribute, @collection.public_send(attribute)] }
     @collection.update!(params)
+    @changed_attributes = TRACKED_ATTRIBUTES.select { |attribute| @collection.public_send(attribute) != before[attribute] }
 
     notify_about_update
     distribute_update_activity
@@ -20,7 +24,7 @@ class UpdateCollectionService
   end
 
   def notify_about_update
-    NotifyOfCollectionUpdateService.new.call(@collection)
+    NotifyOfCollectionUpdateService.new.call(@collection, changed: @changed_attributes.any?)
   end
 
   def activity_json
@@ -28,6 +32,6 @@ class UpdateCollectionService
   end
 
   def relevant_attributes_changed?
-    (@collection.saved_changes.keys & UPDATEABLE_PARAMS).any?
+    (@changed_attributes.map(&:to_s) & UPDATEABLE_PARAMS).any?
   end
 end

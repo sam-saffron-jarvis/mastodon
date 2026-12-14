@@ -269,7 +269,7 @@ module Fasp
     end
 
     def next_objects
-      @next_objects ||= base_scope.to_a
+      @next_objects ||= base_objects
     end
 
     def next_uris
@@ -279,7 +279,12 @@ module Fasp
     def more_objects_available?
       return false if next_objects.empty?
 
-      base_scope.where(id: ...(next_objects.last.id)).any?
+      before_id = next_objects.last.id
+      if category == 'account'
+        !Account.read { |db| FaspBackfillQueries::AccountExistsBefore.call(db, before_id: before_id) }.nil?
+      else
+        !Status.read { |db| FaspBackfillQueries::ContentExistsBefore.call(db, before_id: before_id) }.nil?
+      end
     end
 
     def advance!
@@ -292,18 +297,26 @@ module Fasp
 
     private
 
-    def base_scope
-      result = category_scope.limit(max_count).order(id: :desc)
-      result = result.where(id: ...cursor) if cursor.present?
-      result
-    end
-
-    def category_scope
-      case category
-      when 'account'
-        Account.discoverable.without_instance_actor
-      when 'content'
-        Status.indexable
+    def base_objects
+      before_id = cursor.present? ? (Integer(cursor.to_s, 10) rescue 0) : nil
+      if category == 'account'
+        query = FaspBackfillQueries::AccountObjects
+        binds = { limit: max_count }
+        if before_id
+          query = query.variant(:before)
+          binds[:before_id] = before_id
+        end
+        rows = Account.read { |db| query.call(db, **binds) }
+        rows.map { |row| Account.instantiate(row.account_attributes) }
+      else
+        query = FaspBackfillQueries::ContentObjects
+        binds = { limit: max_count }
+        if before_id
+          query = query.variant(:before)
+          binds[:before_id] = before_id
+        end
+        rows = Status.read { |db| query.call(db, **binds) }
+        rows.map { |row| Status.instantiate(row.to_h.stringify_keys) }
       end
     end
 

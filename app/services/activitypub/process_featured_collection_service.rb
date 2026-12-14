@@ -6,6 +6,7 @@ class ActivityPub::ProcessFeaturedCollectionService
   include Redisable
 
   ITEMS_LIMIT = 150
+  TRACKED_ATTRIBUTES = %i(description description_html name sensitive tag_id).freeze
 
   def call(account, json, request_id: nil)
     @account = account
@@ -17,8 +18,11 @@ class ActivityPub::ProcessFeaturedCollectionService
     with_redis_lock("collection:#{@json['id']}") do
       ApplicationRecord.transaction do
         @collection = Collection.where(account_id: @account.id).find_by(uri: @json['id']) || Collection.new(account_id: @account.id, uri: @json['id'])
+        was_new = @collection.new_record?
+        before = TRACKED_ATTRIBUTES.to_h { |attribute| [attribute, @collection.public_send(attribute)] }
 
         @collection.update!(collection_attributes)
+        @collection_changed = !was_new && TRACKED_ATTRIBUTES.any? { |attribute| @collection.public_send(attribute) != before[attribute] }
 
         @items = (@json['orderedItems'] || [])[0, ITEMS_LIMIT]
         item_uris = @items.filter_map { |i| value_or_id(i) }
@@ -35,7 +39,7 @@ class ActivityPub::ProcessFeaturedCollectionService
   private
 
   def notify_about_update!
-    NotifyOfCollectionUpdateService.new.call(@collection)
+    NotifyOfCollectionUpdateService.new.call(@collection, changed: @collection_changed)
   end
 
   def truncated_summary
