@@ -915,9 +915,12 @@ class Account
     end
 
     def account_note_map(target_account_ids, account_id)
-      AccountNote.where(target_account_id: target_account_ids, account_id: account_id).to_h do |note|
-        [note.target_account_id, { comment: note.comment }]
-      end
+      ids = Array(target_account_ids).map(&:to_i)
+      return {} if ids.empty?
+
+      AccountNote.where(account_id: account_id).to_a.filter_map do |note|
+        [note.target_account_id, { comment: note.comment }] if ids.include?(note.target_account_id)
+      end.to_h
     end
 
     def domain_blocking_map_by_domain(target_domains, account_id)
