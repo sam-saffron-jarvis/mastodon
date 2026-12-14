@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'devise/omniauth'
+
 # == Schema Information
 #
 # Table name: users
@@ -443,6 +445,10 @@ class User
         end
         DEVISE_DEFAULTS[config_name]
       end
+    end
+
+    def omniauth_providers
+      Devise.omniauth_configs.keys
     end
 
     def devise(*modules, **options)
