@@ -156,6 +156,13 @@ module Mastodon
         SiteUploadQueries::Update
         SiteUploadQueries::Delete
       ).freeze,
+      email_subscription_write: %w(
+        EmailSubscriptionQueries::Insert
+        EmailSubscriptionQueries::Confirm
+        EmailSubscriptionQueries::Delete
+        EmailSubscriptionQueries::DeleteByIds
+        EmailSubscriptionQueries::DeleteAll
+      ).freeze,
       action_log_write: %w(
         Admin::ActionLogQueries::Insert
         Admin::ActionLogQueries::Delete
