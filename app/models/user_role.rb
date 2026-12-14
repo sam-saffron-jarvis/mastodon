@@ -1,22 +1,9 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: user_roles
-#
-#  id               :bigint(8)        not null, primary key
-#  collection_limit :integer          default(10), not null
-#  color            :string           default(""), not null
-#  highlighted      :boolean          default(FALSE), not null
-#  name             :string           default(""), not null
-#  permissions      :bigint(8)        default(0), not null
-#  position         :integer          default(0), not null
-#  require_2fa      :boolean          default(FALSE), not null
-#  created_at       :datetime         not null
-#  updated_at       :datetime         not null
-#
+class UserRole
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
-class UserRole < ApplicationRecord
   FLAGS = {
     administrator: (1 << 0),
     view_devops: (1 << 1),
@@ -45,111 +32,327 @@ class UserRole < ApplicationRecord
 
   EVERYONE_ROLE_ID = -99
   NOBODY_POSITION = -1
-
   POSITION_LIMIT = (2**31) - 1
-  CSS_COLORS = /\A#?(?:[A-F0-9]{3}){1,2}\z/i # CSS-style hex colors
+  CSS_COLORS = /\A#?(?:[A-F0-9]{3}){1,2}\z/i
+  COLUMN_NAMES = %w(id collection_limit color highlighted name permissions position require_2fa created_at updated_at).freeze
 
   module Flags
     NONE = 0
-    ALL  = FLAGS.values.reduce(&:|)
-
+    ALL = FLAGS.values.reduce(&:|)
     DEFAULT = FLAGS[:invite_users]
     SAFE = FLAGS[:invite_users] | FLAGS[:invite_bypass_approval]
-
     CATEGORIES = {
-      invites: %i(
-        invite_users
-        invite_bypass_approval
-      ).freeze,
-
-      email: %i(
-        manage_email_subscriptions
-      ).freeze,
-
+      invites: %i(invite_users invite_bypass_approval).freeze,
+      email: %i(manage_email_subscriptions).freeze,
       moderation: %i(
-        view_dashboard
-        view_audit_log
-        manage_users
-        manage_user_access
-        delete_user_data
-        manage_reports
-        manage_appeals
-        manage_federation
-        manage_blocks
-        manage_taxonomies
-        manage_invites
-        view_feeds
+        view_dashboard view_audit_log manage_users manage_user_access delete_user_data
+        manage_reports manage_appeals manage_federation manage_blocks manage_taxonomies
+        manage_invites view_feeds
       ).freeze,
-
       administration: %i(
-        manage_settings
-        manage_rules
-        manage_roles
-        manage_webhooks
-        manage_custom_emojis
+        manage_settings manage_rules manage_roles manage_webhooks manage_custom_emojis
         manage_announcements
       ).freeze,
-
-      devops: %i(
-        view_devops
-      ).freeze,
-
-      special: %i(
-        administrator
-      ).freeze,
+      devops: %i(view_devops).freeze,
+      special: %i(administrator).freeze,
     }.freeze
   end
 
+  attribute :id, :integer, limit: 8
+  attribute :collection_limit, :integer, default: 10
+  attribute :color, :string, default: ''
+  attribute :highlighted, :boolean, default: false
+  attribute :name, :string, default: ''
+  attribute :permissions, :integer, limit: 8, default: 0
+  attribute :position, :integer, default: 0
+  attribute :require_2fa, :boolean, default: false
+  attribute :created_at, :datetime
+  attribute :updated_at, :datetime
+
   attr_writer :current_account
+
+  class Collection
+    include Enumerable
+    attr_reader :conditions, :parts, :binds
+
+    def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil)
+      @rows = rows
+      @conditions = conditions
+      @parts = parts
+      @binds = binds
+      @loader = loader
+    end
+
+    def each(&b) = to_a.each(&b)
+    def to_a
+      @rows ||= @loader ? @loader.call(self) : []
+    end
+    alias to_ary to_a
+    alias all to_a
+    alias load to_a
+    def empty? = to_a.empty?
+    def any?(*a, &b) = to_a.any?(*a, &b)
+    def first = to_a.first
+    def last = to_a.last
+    def size = to_a.size
+    alias length size
+    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
+    def find(id)
+      to_a.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}")
+    end
+    def find_by(conditions)
+      where(conditions).first
+    end
+    def find_by!(conditions)
+      find_by(conditions) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find UserRole')
+    end
+    def find_each(&b) = to_a.each(&b)
+    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
+    def includes(*)
+      self
+    end
+    def preload(*)
+      self
+    end
+    def order(ordering)
+      dup_collection.tap do |c|
+        if ordering == { position: :asc } || ordering == { position: 'asc' }
+          c.send(:parts) << :by_position
+        elsif ordering == { id: :asc } || ordering == { id: 'asc' }
+          c.send(:parts) << :by_id
+        end
+      end
+    end
+    def limit(value)
+      dup_collection.tap { |c| c.send(:parts) << :limit; c.send(:binds)[:limit] = value.to_i }
+    end
+    def where(conditions = nil)
+      return self if conditions.nil?
+
+      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
+    end
+    def not(conditions = nil)
+      dup_collection.tap do |c|
+        if conditions.is_a?(Hash) && conditions.key?(:id) && conditions[:id] == EVERYONE_ROLE_ID
+          c.send(:parts) << :assignable
+        else
+          raise NotImplementedError, 'unsupported negated UserRole filter'
+        end
+      end
+    end
+    def create(attrs = {})
+      record = UserRole.new(attrs)
+      record.save
+      record
+    end
+    def create!(attrs = {})
+      record = UserRole.new(attrs)
+      record.save!
+      record
+    end
+    def destroy_all
+      to_a.each(&:destroy)
+      0
+    end
+
+    protected
+
+    attr_reader :loader
+
+    def dup_collection
+      Collection.new(@rows, @conditions, @parts, @binds, @loader)
+    end
+
+    private
+
+    def apply_conditions(conditions)
+      conditions.each do |key, value|
+        case key.to_sym
+        when :id
+          if value.is_a?(Array)
+            parts << :ids
+            binds[:ids] = value.map(&:to_i)
+          else
+            parts << :id
+            binds[:id] = value.to_i
+          end
+        else
+          raise NotImplementedError, "unsupported UserRole filter #{key}"
+        end
+      end
+      @rows = nil
+    end
+  end
+
+  class << self
+    def table_name = 'user_roles'
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'UserRole')
+    def column_names = COLUMN_NAMES
+    def ignored_columns = []
+    def primary_key = 'id'
+
+    def connection_pool
+      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
+    end
+
+    def current_scope = nil
+    def global_current_scope = nil
+    def default_scopes? = false
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: UserRole, &block) }
+    end
+
+    def write(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: UserRole, &block) }
+    end
+
+    def find(id)
+      row = read { |db| UserRoleQueries::Find.call(db, id: id.to_i) }
+      return instantiate(row.attributes) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      where(attributes).first
+    end
+
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find UserRole')
+    end
+
+    def where(conditions = nil)
+      normalized = (conditions || {}).transform_keys(&:to_sym)
+      base = Collection.new(nil, normalized, [], {}, method(:load_collection))
+      base = base.where(conditions) if conditions && !conditions.empty?
+      base
+    end
+
+    def all
+      Collection.new(nil, {}, [], {}, method(:load_collection))
+    end
+
+    def assignable
+      all.not(id: EVERYONE_ROLE_ID).order(position: :asc)
+    end
+
+    def load_collection(collection)
+      parts = collection.send(:parts).uniq
+      binds = collection.send(:binds)
+      rows = if parts.empty?
+               read { |db| UserRoleQueries::Collection.call(db) }
+             else
+               read { |db| UserRoleQueries::Collection.variant(*parts).call(db, **binds) }
+             end
+      rows.map { |row| instantiate(row.attributes) }
+    end
+
+    def nobody
+      @nobody ||= UserRole.new(permissions: Flags::NONE, position: NOBODY_POSITION)
+    end
+
+    def everyone
+      find(EVERYONE_ROLE_ID)
+    rescue ActiveRecord::RecordNotFound
+      create_everyone!
+    end
+
+    def create_everyone!
+      UserRole.create!(id: EVERYONE_ROLE_ID, permissions: Flags::DEFAULT)
+    end
+
+    def that_can(*any_of_privileges)
+      all.select { |role| role.can?(*any_of_privileges) }
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+  end
 
   validates :name, presence: true, unless: :everyone?
   validates :color, format: { with: CSS_COLORS }, if: :color?
   validates :position, numericality: { in: (-POSITION_LIMIT..POSITION_LIMIT) }
   validates :collection_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
-
   validate :validate_permissions_elevation
   validate :validate_position_elevation
   validate :validate_dangerous_permissions
   validate :validate_own_role_edition
 
-  before_validation :set_position
-
-  scope :assignable, -> { where.not(id: EVERYONE_ROLE_ID).order(position: :asc) }
-
-  has_many :users, inverse_of: :role, foreign_key: 'role_id', dependent: :nullify
-
-  def self.nobody
-    @nobody ||= UserRole.new(permissions: Flags::NONE, position: NOBODY_POSITION)
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    super()
+    assign_attributes(attributes) if attributes
+    @original_attributes = current_attributes
   end
 
-  def self.everyone
-    UserRole.find(EVERYONE_ROLE_ID)
-  rescue ActiveRecord::RecordNotFound
-    create_everyone!
+  def init_from_row(attributes)
+    @new_record = false
+    super()
+    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
+    @original_attributes = current_attributes
+    self
   end
+  private :init_from_row
 
-  def self.create_everyone!
-    UserRole.create!(id: EVERYONE_ROLE_ID, permissions: Flags::DEFAULT)
+  def [](attribute) = super(attribute.to_s)
+  def []=(attribute, value)
+    super(attribute.to_s, value)
   end
+  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
+  def attributes = current_attributes
+  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def changes
+    baseline = @original_attributes || {}
+    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+  end
+  def changed? = changes.any?
+  def permissions_changed? = changes.key?('permissions')
+  def position_changed? = changes.key?('position')
+  def require_2fa_changed? = changes.key?('require_2fa')
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  def readonly? = false
+  def strict_loading? = false
+  def marked_for_destruction? = false
+  def has_changes_to_save? = changed?
 
-  def self.that_can(*any_of_privileges)
-    all.select { |role| role.can?(*any_of_privileges) }
-  end
+  def color? = color.present?
+  def highlighted? = !!self[:highlighted]
+  def require_2fa? = !!self[:require_2fa]
 
-  def everyone?
-    id == EVERYONE_ROLE_ID
-  end
-
-  def nobody?
-    id.nil?
-  end
+  def everyone? = id == EVERYONE_ROLE_ID
+  def nobody? = id.nil?
 
   def permissions_as_keys
     FLAGS.keys.select { |privilege| permissions & FLAGS[privilege] == FLAGS[privilege] }.map(&:to_s)
   end
 
   def permissions_as_keys=(value)
-    self.permissions = value.filter_map(&:presence).reduce(Flags::NONE) { |bitmask, privilege| FLAGS.key?(privilege.to_sym) ? (bitmask | FLAGS[privilege.to_sym]) : bitmask }
+    self.permissions = value.filter_map(&:presence).reduce(Flags::NONE) do |bitmask, privilege|
+      FLAGS.key?(privilege.to_sym) ? (bitmask | FLAGS[privilege.to_sym]) : bitmask
+    end
   end
 
   def can?(*any_of_privileges, &everyone_role)
@@ -165,32 +368,79 @@ class UserRole < ApplicationRecord
   end
 
   def computed_permissions
-    # If called on the everyone role, no further computation needed
     return permissions if everyone?
-
-    # If called on the nobody role, no permissions are there to be given
     return Flags::NONE if nobody?
 
-    # Otherwise, compute permissions based on special conditions
     @computed_permissions ||= begin
       everyone = block_given? ? yield : self.class.everyone
-      permissions = everyone.permissions | self.permissions
-
-      if administrator?
-        Flags::ALL
-      else
-        permissions
-      end
+      perms = everyone.permissions | permissions
+      administrator? ? Flags::ALL : perms
     end
   end
 
-  def to_log_human_identifier
-    name
-  end
+  def to_log_human_identifier = name
 
   def administrator?
     permissions & FLAGS[:administrator] == FLAGS[:administrator]
   end
+
+  def users
+    User.where(role_id: id)
+  end
+
+  def save(**options)
+    set_position
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    if @new_record
+      self.collection_limit ||= 10
+      self.color ||= ''
+      self.highlighted = false if highlighted.nil?
+      self.name ||= ''
+      self.permissions ||= 0
+      self.position ||= 0
+      self.require_2fa = false if require_2fa.nil?
+      self.created_at ||= Time.current.floor(6)
+      self.updated_at ||= Time.current.floor(6)
+      binds = attributes.symbolize_keys
+      row = self.class.write do |db|
+        id.present? ? UserRoleQueries::InsertWithId.call(db, **binds) : UserRoleQueries::Insert.call(db, **binds.except(:id))
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
+      @new_record = false
+    else
+      self.updated_at = Time.current.floor(6)
+      row = self.class.write { |db| UserRoleQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      self.updated_at = row&.updated_at || updated_at
+    end
+    @original_attributes = current_attributes
+    true
+  end
+
+  def save!(**options)
+    raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attrs = {})
+    assign_attributes(attrs)
+    save
+  end
+
+  def update!(attrs = {})
+    assign_attributes(attrs)
+    save!
+  end
+
+  def destroy
+    self.class.write { |db| UserRoleQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    true
+  end
+  alias destroy! destroy
 
   private
 
