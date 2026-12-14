@@ -88,7 +88,7 @@ class BackupService < BaseService
   end
 
   def dump_media_attachments!(zipfile)
-    MediaAttachment.attached.where(account: account).find_in_batches do |media_attachments|
+    each_media_batch do |media_attachments|
       media_attachments.each do |m|
         path = m.file&.path
         next unless path
@@ -175,6 +175,26 @@ class BackupService < BaseService
     end
   end
 
+
+  def each_media_batch(batch_size: 1000)
+    return enum_for(:each_media_batch, batch_size: batch_size) unless block_given?
+
+    after_id = 0
+    loop do
+      rows = MediaAttachment.read do |db|
+        BackupExportQueries::AttachedMediaByAccount.call(
+          db, account_id: account.id, after_id: after_id, limit: batch_size
+        )
+      end
+      break if rows.empty?
+
+      media_attachments = rows.map { |row| MediaAttachment.instantiate(row.to_h.stringify_keys) }
+      yield media_attachments
+      break if media_attachments.size < batch_size
+
+      after_id = media_attachments.last.id
+    end
+  end
 
   def each_status_batch(query, batch_size: 1000)
     return enum_for(:each_status_batch, query, batch_size: batch_size) unless block_given?
