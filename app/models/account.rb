@@ -532,7 +532,7 @@ class Account
     # Compatibility for the native read guards until the shared boot layer
     # replaces them; Account's own SQL never checks out a Rails connection.
     def connection_pool
-      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base)
+      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
     end
 
     def current_scope = nil

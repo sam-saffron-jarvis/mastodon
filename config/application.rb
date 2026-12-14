@@ -260,6 +260,11 @@ module Mastodon
         AccountRelationshipSeveranceEventQueries::InsertWithId
         AccountRelationshipSeveranceEventQueries::UpdateAll
         AccountRelationshipSeveranceEventQueries::Delete
+        BlockQueries::Insert
+        BlockQueries::InsertWithId
+        BlockQueries::UpdateAll
+        BlockQueries::Delete
+        BlockQueries::DeleteWhere
       ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze

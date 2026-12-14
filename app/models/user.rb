@@ -407,7 +407,7 @@ class User
     end
 
     def connection_pool
-      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base)
+      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
     end
 
     def current_scope = nil
