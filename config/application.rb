@@ -6,12 +6,7 @@ require 'rails'
 
 require_relative '../lib/mastodon/qsql_runtime'
 
-if Mastodon::QsqlRuntime.ar_free?
-  # Load only the Active Record library for shared exception/type constants
-  # used by gem integrations; no railtie, models, connections or leases.
-  require 'active_record'
-  require 'active_record/connection_adapters/postgresql_adapter'
-else
+unless Mastodon::QsqlRuntime.ar_free?
   require 'active_record/railtie'
 end
 # require 'active_storage/engine'
