@@ -19,13 +19,28 @@ module NativeScheduledStatus
 
   # The type the model had for `scheduled_at`: user input is converted to the
   # configured zone and serializers keep the stock precision.
-  SCHEDULED_AT_TYPE = ActiveRecord::AttributeMethods::TimeZoneConversion::TimeZoneConverter.new(
-    ActiveRecord::Type::DateTime.new
-  )
+  SCHEDULED_AT_TYPE = if defined?(ActiveRecord::AttributeMethods::TimeZoneConversion::TimeZoneConverter)
+                        ActiveRecord::AttributeMethods::TimeZoneConversion::TimeZoneConverter.new(
+                          ActiveRecord::Type::DateTime.new
+                        )
+                      else
+                        ActiveModel::Type::DateTime.new
+                      end
+
+  class JsonParamType < ActiveModel::Type::Value
+    def cast(value)
+      return value if value.nil? || value.is_a?(Hash) || value.is_a?(Array)
+      return JSON.parse(value) if value.is_a?(String)
+
+      value
+    rescue JSON::ParserError
+      nil
+    end
+  end
 
   # The model's jsonb type cast user input through JSON, so the in-memory
   # params hash has string keys in assignment order before any reload.
-  PARAMS_TYPE = ActiveRecord::Type::Json.new
+  PARAMS_TYPE = defined?(ActiveRecord::Type::Json) ? ActiveRecord::Type::Json.new : JsonParamType.new
 
   # The readers REST::ScheduledStatusSerializer needs. `media_attachments` is
   # lazy with no explicit order, like the retired has_many association.

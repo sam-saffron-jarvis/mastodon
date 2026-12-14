@@ -21,7 +21,7 @@ class NativeQuoteRender
   REBLOG_SQL = 'SELECT 1 AS one FROM "statuses" WHERE "statuses"."deleted_at" IS NULL AND "statuses"."reblog_of_id" = $1 AND "statuses"."account_id" = $2 LIMIT $3'
   PIN_SQL = 'SELECT 1 AS one FROM "status_pins" WHERE "status_pins"."account_id" = $1 AND "status_pins"."status_id" = $2 LIMIT $3'
   DOMAIN_SQL = 'SELECT 1 AS one FROM "account_domain_blocks" WHERE "account_domain_blocks"."account_id" = $1 AND "account_domain_blocks"."domain" IS NULL LIMIT $2'
-  INTEGER_RESULT = [ActiveRecord::Type::Integer.new(limit: 4)].freeze
+  INTEGER_RESULT = [(defined?(ActiveRecord::Type::Integer) ? ActiveRecord::Type::Integer.new(limit: 4) : ActiveModel::Type::Integer.new(limit: 4))].freeze
   VISIBILITY_NEUTRAL_OPTIONS = /\A(?:-c (?:lock_timeout=\d+|statement_timeout=\d+|jit=(?:on|off))(?:\s+|\z))*\z/
 
   class RenderPolicy < StatusPolicy

@@ -7,7 +7,7 @@ module Mention::NativeQuoteAccess
   EXISTS_SQL = 'SELECT 1 AS one FROM "mentions" WHERE "mentions"."account_id" = $1 AND "mentions"."status_id" = $2 LIMIT $3'
   EXISTS_NAME = 'Mention Exists?'
   INSERT_COLUMNS = %w(account_id created_at silent status_id updated_at).freeze
-  INTEGER_RESULT = [ActiveRecord::Type::Integer.new(limit: 4)].freeze
+  INTEGER_RESULT = [(defined?(ActiveRecord::Type::Integer) ? ActiveRecord::Type::Integer.new(limit: 4) : ActiveModel::Type::Integer.new(limit: 4))].freeze
   VISIBILITY_NEUTRAL_OPTIONS = /\A(?:-c (?:lock_timeout=\d+|statement_timeout=\d+|jit=(?:on|off))(?:\s+|\z))*\z/
 
   module InsertValues; end

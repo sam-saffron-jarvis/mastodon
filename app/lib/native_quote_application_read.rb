@@ -108,11 +108,16 @@ module NativeQuoteApplicationRead
 
   def self.stock_type(oid)
     case oid
-    when 16 then ActiveRecord::Type::Boolean.new
-    when 20 then ActiveRecord::Type::Integer.new(limit: 8)
-    when 25 then ActiveRecord::Type::Text.new
-    when 1043 then ActiveRecord::Type::String.new.freeze
-    when 1114 then ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Timestamp.new.freeze
+    when 16 then defined?(ActiveRecord::Type::Boolean) ? ActiveRecord::Type::Boolean.new : ActiveModel::Type::Boolean.new
+    when 20 then defined?(ActiveRecord::Type::Integer) ? ActiveRecord::Type::Integer.new(limit: 8) : ActiveModel::Type::Integer.new(limit: 8)
+    when 25 then defined?(ActiveRecord::Type::Text) ? ActiveRecord::Type::Text.new : ActiveModel::Type::String.new
+    when 1043 then defined?(ActiveRecord::Type::String) ? ActiveRecord::Type::String.new.freeze : ActiveModel::Type::String.new.freeze
+    when 1114
+      if defined?(ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Timestamp)
+        ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Timestamp.new.freeze
+      else
+        ActiveModel::Type::DateTime.new
+      end
     end
   end
   private_class_method :ordinary_association?, :prepared_primary?, :query_key, :read_direct, :stock_result, :stock_type

@@ -12,22 +12,26 @@ module NativeFollowPairValidation
   # The inherited validator still calls scope_relation, exists?, and adds
   # the actual validation error. The plain bigint equality doesn't need an
   # adapter to construct its Arel node (verified against Rails at boot).
-  class UnleasedValidator < ActiveRecord::Validations::UniquenessValidator
-    private
+  if defined?(ActiveRecord::Validations::UniquenessValidator)
+    class UnleasedValidator < ActiveRecord::Validations::UniquenessValidator
+      private
 
-    def build_relation(klass, attribute, value)
-      relation = klass.unscoped
-      comparison = relation.bind_attribute(attribute, value) do |attr, bind|
-        throw FALLBACK, false if bind.unboundable?
+      def build_relation(klass, attribute, value)
+        relation = klass.unscoped
+        comparison = relation.bind_attribute(attribute, value) do |attr, bind|
+          throw FALLBACK, false if bind.unboundable?
 
-        attr.eq(bind)
+          attr.eq(bind)
+        end
+        relation.where!(comparison)
       end
-      relation.where!(comparison)
-    end
 
-    def scope_relation(record, relation)
-      super.extend(UnleasedExistenceQuery).tap { |scoped| scoped.direct_db = record.standalone_pair_read_db }
+      def scope_relation(record, relation)
+        super.extend(UnleasedExistenceQuery).tap { |scoped| scoped.direct_db = record.standalone_pair_read_db }
+      end
     end
+  else
+    class UnleasedValidator; end
   end
 
   module UnleasedExistenceQuery

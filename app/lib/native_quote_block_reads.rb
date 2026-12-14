@@ -6,7 +6,7 @@ module NativeQuoteBlockReads
   AR_VERSION = Gem::Version.new('8.1.4.1')
   EXISTS_SQL = 'SELECT 1 AS one FROM "blocks" WHERE "blocks"."account_id" = $1 AND "blocks"."target_account_id" = $2 LIMIT $3'
   EXISTS_NAME = 'Block Exists?'
-  INTEGER_RESULT = [ActiveRecord::Type::Integer.new(limit: 4)].freeze
+  INTEGER_RESULT = [(defined?(ActiveRecord::Type::Integer) ? ActiveRecord::Type::Integer.new(limit: 4) : ActiveModel::Type::Integer.new(limit: 4))].freeze
   VISIBILITY_NEUTRAL_OPTIONS = /\A(?:-c (?:lock_timeout=\d+|statement_timeout=\d+|jit=(?:on|off))(?:\s+|\z))*\z/
   private_constant :AR_VERSION, :EXISTS_SQL, :EXISTS_NAME, :INTEGER_RESULT, :VISIBILITY_NEUTRAL_OPTIONS
 
