@@ -156,6 +156,12 @@ module Mastodon
         SiteUploadQueries::Update
         SiteUploadQueries::Delete
       ).freeze,
+      server_check_write: %w(
+        Admin::ServerCheckQueries::Insert
+        Admin::ServerCheckQueries::Update
+        Admin::ServerCheckQueries::Delete
+        Admin::ServerCheckQueries::DeleteAll
+      ).freeze,
       email_subscription_write: %w(
         EmailSubscriptionQueries::Insert
         EmailSubscriptionQueries::Confirm
