@@ -25,10 +25,10 @@ class Fasp::Provider < ApplicationRecord
   RETRY_INTERVAL = 1.hour
 
   has_many :fasp_backfill_requests, inverse_of: :fasp_provider, class_name: 'Fasp::BackfillRequest', dependent: :delete_all
-  has_many :fasp_debug_callbacks, inverse_of: :fasp_provider, class_name: 'Fasp::DebugCallback', dependent: :delete_all
   has_many :fasp_subscriptions, inverse_of: :fasp_provider, class_name: 'Fasp::Subscription', dependent: :delete_all
   has_many :fasp_capabilities, inverse_of: :fasp_provider, class_name: 'Fasp::Capability', dependent: :delete_all
 
+  before_destroy :destroy_fasp_debug_callbacks
   validates :name, presence: true
   validates :base_url, presence: true, url: true
   validates :provider_public_key_pem, presence: true
@@ -123,6 +123,10 @@ class Fasp::Provider < ApplicationRecord
   end
 
   private
+
+  def destroy_fasp_debug_callbacks
+    Fasp::DebugCallback.delete_for_provider(id)
+  end
 
   def create_keypair
     self.server_private_key_pem ||=

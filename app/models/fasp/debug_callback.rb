@@ -11,6 +11,262 @@
 #  updated_at       :datetime         not null
 #  fasp_provider_id :bigint(8)        not null
 #
-class Fasp::DebugCallback < ApplicationRecord
-  belongs_to :fasp_provider, class_name: 'Fasp::Provider'
+module Fasp
+  # Replacement for the retired Fasp::DebugCallback ActiveRecord model.
+  # Reads and writes are named statements in FaspDebugCallbackQueries.
+  class DebugCallback
+    include ActiveModel::Model
+    include ActiveModel::Attributes
+
+    ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
+    ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
+
+    PG_ERRORS = {
+      PG::UniqueViolation => ActiveRecord::RecordNotUnique,
+      PG::NotNullViolation => ActiveRecord::NotNullViolation,
+      PG::ForeignKeyViolation => ActiveRecord::InvalidForeignKey,
+      PG::CheckViolation => ActiveRecord::CheckViolation,
+      PG::ExclusionViolation => ActiveRecord::ExclusionViolation,
+      PG::NumericValueOutOfRange => ActiveRecord::RangeError,
+      PG::StringDataRightTruncation => ActiveRecord::ValueTooLong,
+      PG::TRSerializationFailure => ActiveRecord::SerializationFailure,
+      PG::TRDeadlockDetected => ActiveRecord::Deadlocked,
+      PG::QueryCanceled => ActiveRecord::QueryCanceled,
+    }.freeze
+
+    attribute :id, :integer, limit: 8
+    attribute :fasp_provider_id, :integer, limit: 8
+    attribute :ip, :string
+    attribute :request_body, :string
+    attribute :created_at, :datetime
+    attribute :updated_at, :datetime
+
+    attr_writer :fasp_provider
+
+    validates :fasp_provider_id, presence: true
+
+    def initialize(attributes = nil)
+      @new_record = true
+      @destroyed = false
+      super(attributes || {})
+    end
+
+    class << self
+      def i18n_scope = :activerecord
+
+      def model_name
+        @model_name ||= ActiveModel::Name.new(self, nil, 'Fasp::DebugCallback')
+      end
+
+      def find(id)
+        cast = cast_id(id)
+        row = cast && ID_RANGE.cover?(cast) ? read { |db| FaspDebugCallbackQueries::Find.call(db, id: cast) } : nil
+        return from_row(row) if row
+
+        raise ActiveRecord::RecordNotFound, "Couldn't find Fasp::DebugCallback with 'id'=#{id.inspect}"
+      end
+
+      def includes(*)
+        Collection.new
+      end
+
+      def order(attributes = {})
+        Collection.new.tap { |c| c.apply_order(attributes) }
+      end
+
+      def create(attributes = nil)
+        record = new(attributes)
+        record.save
+        record
+      end
+
+      def create!(attributes = nil)
+        record = new(attributes)
+        record.save!
+        record
+      end
+
+      def delete_for_provider(provider_id)
+        write { |db| FaspDebugCallbackQueries::DeleteForProvider.call(db, fasp_provider_id: provider_id) }
+      end
+
+      def from_row(row)
+        record = new(
+          id: row.id,
+          fasp_provider_id: row.fasp_provider_id,
+          ip: row.ip,
+          request_body: row.request_body,
+          created_at: row.created_at,
+          updated_at: row.updated_at
+        )
+        record.send(:mark_persisted)
+        record
+      end
+
+      def cast_id(value)
+        ID_TYPE.cast(value)
+      rescue ActiveModel::RangeError
+        nil
+      end
+
+      def read(&block)
+        translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      end
+
+      def write(&block)
+        translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      end
+
+      def transaction(&block)
+        translate_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
+      end
+
+      def translate_errors
+        yield
+      rescue PG::Error => e
+        target = PG_ERRORS.find { |pg_class, _| pg_class === e }&.last
+        raise unless target
+
+        raise target, "#{e.class}: #{e.message}"
+      end
+    end
+
+    class Collection
+      include Enumerable
+
+      def initialize
+        @order = :desc
+      end
+
+      def includes(*)
+        self
+      end
+
+      def apply_order(attributes = {})
+        attrs = attributes.to_h.symbolize_keys
+        @order = attrs[:created_at]&.to_s == 'asc' ? :asc : :desc if attrs.key?(:created_at)
+        @order = attrs[:id]&.to_s == 'asc' ? :asc : :desc if attrs.key?(:id) && !attrs.key?(:created_at)
+        @loaded = nil
+        self
+      end
+
+      def order(attributes = {})
+        apply_order(attributes)
+      end
+
+      def each(&block)
+        return to_a.each unless block
+
+        to_a.each(&block)
+      end
+
+      def to_a
+        @loaded ||= load
+      end
+      alias to_ary to_a
+
+      def empty? = to_a.empty?
+      def size = to_a.size
+      alias length size
+
+      def ==(other)
+        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+      end
+      alias eql? ==
+
+      def hash = to_a.hash
+      def inspect = to_a.inspect
+
+      private
+
+      def load
+        part = @order == :asc ? :ascending : :descending
+        rows = Fasp::DebugCallback.read { |db| FaspDebugCallbackQueries::Rows.variant(part).call(db) }
+        rows.map { |row| Fasp::DebugCallback.from_row(row) }
+      end
+    end
+
+    def fasp_provider
+      return @fasp_provider if defined?(@fasp_provider) && @fasp_provider
+      return nil if fasp_provider_id.nil?
+
+      @fasp_provider = Fasp::Provider.find_by(id: fasp_provider_id)
+    end
+
+    def fasp_provider=(value)
+      @fasp_provider = value
+      self.fasp_provider_id = value&.id
+    end
+
+    def persisted?
+      !(@new_record || @destroyed)
+    end
+
+    def new_record?
+      @new_record
+    end
+
+    def destroyed?
+      @destroyed
+    end
+
+    def save
+      @fasp_provider.save! if @fasp_provider&.new_record?
+      self.fasp_provider_id ||= @fasp_provider&.id
+      return false unless valid?
+
+      now = Time.current.floor(6)
+      self.created_at ||= now
+      self.updated_at ||= now
+      row = self.class.transaction do |db|
+        FaspDebugCallbackQueries::Insert.call(
+          db,
+          fasp_provider_id: fasp_provider_id,
+          ip: ip,
+          request_body: request_body,
+          created_at: created_at&.floor(6),
+          updated_at: updated_at&.floor(6)
+        )
+      end
+      assign_row(row)
+      @new_record = false
+      @destroyed = false
+      true
+    end
+
+    def save!
+      raise ActiveRecord::RecordInvalid, self unless save
+
+      true
+    end
+
+    def destroy
+      if persisted?
+        self.class.transaction { |db| FaspDebugCallbackQueries::Delete.call(db, id: id) }
+      end
+      @destroyed = true
+      @new_record = false
+      self
+    end
+
+    def destroy!
+      destroy
+    end
+
+    private
+
+    def assign_row(row)
+      self.id = row.id
+      self.fasp_provider_id = row.fasp_provider_id
+      self.ip = row.ip
+      self.request_body = row.request_body
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
+    end
+
+    def mark_persisted
+      @new_record = false
+      @destroyed = false
+    end
+  end
 end
