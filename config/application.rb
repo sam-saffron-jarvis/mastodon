@@ -150,6 +150,35 @@ module Mastodon
         NativeGraphWriteQueries::IncrementFollowingCount
         NativeGraphWriteQueries::IncrementFollowersCount
       ).freeze,
+      status_graph_write: %w(
+        StatusGraphQueries::InsertStatus StatusGraphQueries::InsertStatusWithId
+        StatusGraphQueries::UpdateStatus StatusGraphQueries::DeleteStatus
+        StatusGraphQueries::DiscardStatus[updated_at] StatusGraphQueries::DiscardReblogs
+        StatusGraphQueries::UpdateStatusUri StatusGraphQueries::UpdateStatusPollId
+        StatusGraphQueries::UpdateStatusConversation
+        StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat
+        StatusGraphQueries::IncrementAccountStatusCount StatusGraphQueries::DecrementAccountStatusCount
+        StatusGraphQueries::IncrementStatusStatCount
+        StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
+        StatusGraphQueries::InsertQuote StatusGraphQueries::UpdateQuote StatusGraphQueries::DeleteQuote
+        StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll
+        StatusGraphQueries::InsertMention StatusGraphQueries::UpdateMention StatusGraphQueries::DeleteMention
+        StatusGraphQueries::InsertTag StatusGraphQueries::UpdateTag StatusGraphQueries::DeleteTag
+        StatusGraphQueries::InsertTaggedObject StatusGraphQueries::UpdateTaggedObject StatusGraphQueries::DeleteTaggedObject
+        StatusGraphQueries::InsertPreviewCardsStatus StatusGraphQueries::DeletePreviewCardsStatus
+        StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
+        StatusGraphQueries::InsertStatusEdit StatusGraphQueries::DeleteStatusEdit
+        StatusGraphQueries::InsertStatusPin StatusGraphQueries::DeleteStatusPin
+        StatusGraphQueries::InsertStatusTrend StatusGraphQueries::UpdateStatusTrend StatusGraphQueries::DeleteStatusTrend
+        StatusGraphQueries::InsertTagTrend StatusGraphQueries::UpdateTagTrend StatusGraphQueries::DeleteTagTrend
+        StatusGraphQueries::InsertPreviewCardTrend StatusGraphQueries::UpdatePreviewCardTrend StatusGraphQueries::DeletePreviewCardTrend
+        StatusGraphQueries::InsertPreviewCardProvider StatusGraphQueries::UpdatePreviewCardProvider StatusGraphQueries::DeletePreviewCardProvider
+        StatusGraphQueries::InsertCustomEmoji StatusGraphQueries::UpdateCustomEmoji StatusGraphQueries::DeleteCustomEmoji
+        StatusGraphQueries::InsertAccountConversation StatusGraphQueries::UpdateAccountConversation StatusGraphQueries::DeleteAccountConversation
+        StatusGraphQueries::InsertCollection StatusGraphQueries::UpdateCollection StatusGraphQueries::DeleteCollection
+        StatusGraphQueries::InsertCollectionItem StatusGraphQueries::UpdateCollectionItem StatusGraphQueries::DeleteCollectionItem
+        StatusGraphQueries::IncrementCollectionItemCount
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 
