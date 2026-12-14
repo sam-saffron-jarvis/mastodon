@@ -313,6 +313,11 @@ class Notification
           @filters[:activity_type] = value.to_s
         when :activity_id
           @filters[:activity_id] = value.to_i
+        when :activity
+          if value.respond_to?(:id) && value.id
+            @filters[:activity_type] = notification_activity_type(value)
+            @filters[:activity_id] = value.id
+          end
         else
           raise ArgumentError, "Unsupported Notification condition: #{key}"
         end
@@ -526,6 +531,17 @@ class Notification
     end
 
     private
+
+    def notification_activity_type(record)
+      case record
+      when FavouriteEntry
+        FavouriteEntry::ACTIVITY_TYPE
+      when FollowRequests::Request
+        FollowRequests::ACTIVITY_TYPE
+      else
+        record.class.name
+      end
+    end
 
     def resolve_account_id(value)
       resolved = resolve_account_value(value)
@@ -818,6 +834,7 @@ class Notification
 
   def save(validate: true)
     set_from_account
+    save_built_associations!
     return false if validate && !valid?
 
     @new_record ? insert_record : update_record
@@ -858,6 +875,17 @@ class Notification
 
   private
 
+  def save_built_associations!
+    if @account && @account.respond_to?(:new_record?) && @account.new_record? && account_id.nil?
+      @account.save!
+      self.account_id = @account.id
+    end
+    if @from_account && @from_account.respond_to?(:new_record?) && @from_account.new_record? && from_account_id.nil?
+      @from_account.save!
+      self.from_account_id = @from_account.id
+    end
+  end
+
   def activity_class
     case activity_type
     when 'Status' then Status
@@ -893,7 +921,7 @@ class Notification
   def load_generated_annual_report = GeneratedAnnualReport.find_by(id: activity_id)
   def load_quote = Quote.find_by(id: activity_id)
   def load_collection_item = CollectionItem.find_by(id: activity_id)
-  def load_collection = Collection.find_by(id: activity_id)
+  def load_collection = ::Collection.find_by(id: activity_id)
 
   def assign_row(row)
     self.id = row.id
