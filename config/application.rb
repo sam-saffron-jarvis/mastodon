@@ -141,6 +141,12 @@ module Mastodon
         AppealQueries::Delete
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
+      ip_block_write: %w(
+        IpBlockQueries::Insert
+        IpBlockQueries::Update
+        IpBlockQueries::Delete
+        IpBlockQueries::DeleteByIds
+      ).freeze,
       rule_write: %w(
         RuleQueries::Insert
         RuleQueries::Update
