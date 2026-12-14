@@ -26,7 +26,7 @@ class ReblogService < BaseService
       authorize_with account, reblogged_status, :reblog?
     end
 
-    reblog = account.statuses.find_by(reblog: reblogged_status)
+    reblog = Status.find_by(account_id: account.id, reblog_of_id: reblogged_status.id)
 
     return reblog unless reblog.nil?
 

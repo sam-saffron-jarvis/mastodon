@@ -769,6 +769,10 @@ class Status
         value = attrs.delete(:status)
         attrs[:status_id] = value.respond_to?(:id) ? value.id : value
       end
+      if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
+        value = attrs.delete(:reblog)
+        attrs[:reblog_of_id] = value.respond_to?(:id) ? value.id : value
+      end
       to_a.find { |r| attrs.all? { |key, value| r.public_send(key) == value } }
     end
     def find(*ids)
@@ -849,6 +853,10 @@ class Status
       if attrs.key?(:status) && !attrs.key?(:status_id)
         value = attrs.delete(:status)
         attrs[:status_id] = value.respond_to?(:id) ? value.id : value
+      end
+      if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
+        value = attrs.delete(:reblog)
+        attrs[:reblog_of_id] = value.respond_to?(:id) ? value.id : value
       end
       Collection.new do
         to_a.select do |record|

@@ -28,7 +28,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
 
   def destroy
     owned = NativeReblogReads.find_owned(current_account, params[:status_id]) if @native_reblog_auth
-    @status = owned ? owned.first : current_account.statuses.find_by(reblog_of_id: params[:status_id])
+    @status = owned ? owned.first : Status.find_by(account_id: current_account.id, reblog_of_id: params[:status_id])
 
     if @status
       authorize @status, :unreblog?
