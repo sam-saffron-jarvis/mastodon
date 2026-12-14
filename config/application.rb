@@ -275,6 +275,11 @@ module Mastodon
         BlockQueries::UpdateAll
         BlockQueries::Delete
         BlockQueries::DeleteWhere
+        FollowQueries::Insert
+        FollowQueries::InsertWithId
+        FollowQueries::UpdateAll
+        FollowQueries::Delete
+        FollowQueries::DeleteWhere
       ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze

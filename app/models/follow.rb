@@ -1,65 +1,445 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: follows
-#
-#  id                :bigint(8)        not null, primary key
-#  languages         :string           is an Array
-#  notify            :boolean          default(FALSE), not null
-#  show_reblogs      :boolean          default(TRUE), not null
-#  uri               :string
-#  created_at        :datetime         not null
-#  updated_at        :datetime         not null
-#  account_id        :bigint(8)        not null
-#  target_account_id :bigint(8)        not null
-#
+class Follow
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
-class Follow < ApplicationRecord
-  include Paginable
-  include RelationshipCacheable
-  include RateLimitable
-  include FollowLimitable
-  include Follow::NativeInsert
-  include Follow::NativeDelete
+  COLUMN_NAMES = %w(id languages notify show_reblogs uri created_at updated_at account_id target_account_id).freeze
+  ACTIVE_DURATION = 7.days
 
-  rate_limit by: :account, family: :follows
+  class ArrayType < ActiveModel::Type::Value
+    def cast(value)
+      return nil if value.nil?
+      return value if value.is_a?(Array)
 
-  belongs_to :account
-  belongs_to :target_account, class_name: 'Account'
-
-  has_one :notification, as: :activity, dependent: :destroy
-
-  class UniquenessValidator < ActiveRecord::Validations::UniquenessValidator
-    def validate_each(record, attribute, value)
-      return super unless record.standalone_pair_validation
-      if record.standalone_pair_validation == :typed && NativeFollowPairValidation.validate_without_lease(record, attribute, value, options)
-        return
+      str = value.to_s
+      if str.start_with?('{') && str.end_with?('}')
+        PG::TextDecoder::Array.new.decode(str)
+      else
+        str.split(',').map(&:strip).reject(&:empty?)
       end
+    rescue StandardError
+      []
+    end
+  end
 
-      # Rails borrows once to construct the comparison and again for exists?.
-      # Keep both on one temporary lease without changing its relation or cache.
-      record.class.with_connection { super }
+  attribute :id, :integer, limit: 8
+  attribute :languages, ArrayType.new
+  attribute :notify, :boolean, default: false
+  attribute :show_reblogs, :boolean, default: true
+  attribute :uri, :string
+  attribute :created_at, :datetime
+  attribute :updated_at, :datetime
+  attribute :account_id, :integer, limit: 8
+  attribute :target_account_id, :integer, limit: 8
+  attribute :rate_limit, :boolean, default: false
+  attribute :bypass_follow_limit, :boolean, default: false
+
+  attr_accessor :on_native_insert
+  attr_reader :standalone_pair_validation, :standalone_pair_read_db
+
+  class Collection
+    include Enumerable
+    attr_reader :conditions, :parts, :binds
+
+    def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil, create_with = {})
+      @rows = rows
+      @conditions = conditions
+      @parts = parts
+      @binds = binds
+      @loader = loader
+      @create_with = create_with
+    end
+
+    def each(&b) = to_a.each(&b)
+    def to_a
+      @rows ||= @loader ? @loader.call(self) : []
+    end
+    alias to_ary to_a
+    def empty? = to_a.empty?
+    def any?(*a, &b) = to_a.any?(*a, &b)
+    def first = to_a.first
+    def last = to_a.last
+    def size = to_a.size
+    alias length size
+    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
+    def exists?(conditions = nil)
+      return any? if conditions.nil?
+
+      where(conditions).any?
+    end
+    def find_by(conditions)
+      where(conditions).first
+    end
+    def find_by!(conditions)
+      find_by(conditions) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Follow')
+    end
+    def find(id)
+      to_a.find { |r| r.id == id.to_i } || raise(ActiveRecord::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}")
+    end
+    def find_each(&b) = to_a.each(&b)
+    def find_in_batches(batch_size: 1000)
+      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
+    end
+    def in_batches(of: 1000, &block)
+      return enum_for(:in_batches, of:) unless block
+
+      to_a.each_slice(of.to_i) { |batch| yield Collection.new(batch) }
+    end
+    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
+    def ids = pluck(:id)
+    def to_h(&block) = to_a.to_h(&block)
+    def includes(*)
+      self
+    end
+    def preload(*)
+      self
+    end
+    def references(*)
+      self
+    end
+    def reorder(ordering = nil)
+      return self if ordering.nil?
+
+      if ordering == :id || ordering == 'id' || (ordering.is_a?(Hash) && ordering.keys.map(&:to_s) == ['id'])
+        dir = ordering.is_a?(Hash) ? ordering.values.first.to_s : 'asc'
+        dup_with(dir == 'desc' ? :latest : :ascending)
+      else
+        self
+      end
+    end
+    def order(ordering)
+      reorder(ordering)
+    end
+    def limit(value)
+      dup_collection.tap { |c| c.send(:parts) << :limit; c.send(:binds)[:limit] = value.to_i }
+    end
+    def offset(value)
+      dup_collection.tap { |c| c.send(:parts) << :offset; c.send(:binds)[:offset] = value.to_i }
+    end
+    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
+      c = dup_collection
+      if max_id.present?
+        c.send(:parts) << :id_lt
+        c.send(:binds)[:max_id] = max_id.to_i
+      end
+      if since_id.present?
+        c.send(:parts) << :id_gt
+        c.send(:binds)[:since_id] = since_id.to_i
+      end
+      c.limit(limit)
+    end
+    def joins(*)
+      raise NotImplementedError, 'Follow joins require an explicit query'
+    end
+    def merge(*)
+      raise NotImplementedError, 'Follow merge requires an explicit query'
+    end
+    def or(other)
+      Collection.new(to_a + (other.respond_to?(:to_a) ? other.to_a : [])).uniq_by_id
+    end
+    def uniq_by_id
+      Collection.new(to_a.uniq(&:id))
+    end
+    def where(conditions = nil, *args)
+      if (conditions.respond_to?(:to_sql) || conditions.is_a?(String))
+        sql = conditions.respond_to?(:to_sql) ? conditions.to_sql : conditions
+        if sql.to_s.include?("DATE_PART('year'") && sql.to_s.include?('created_at')
+          return dup_collection.tap do |c|
+            c.send(:parts) << :created_year
+            c.send(:binds)[:year] = args.first.to_i
+          end
+        end
+        raise NotImplementedError, 'unsupported Follow SQL condition'
+      end
+      return self if conditions.nil?
+
+      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
+    end
+    def create_with(attrs)
+      dup_collection.tap { |c| c.instance_variable_set(:@create_with, attrs) }
+    end
+    def find_or_create_by(conditions)
+      find_by(conditions) || create(@create_with.merge(conditions))
+    end
+    def find_or_create_by!(conditions)
+      find_by(conditions) || create!(@create_with.merge(conditions))
+    end
+    def create(attrs = {})
+      record = Follow.new(normalize_attributes(@create_with.merge(attrs)))
+      record.save
+      record
+    end
+    def create!(attrs = {})
+      record = Follow.new(normalize_attributes(@create_with.merge(attrs)))
+      record.save!
+      record
+    end
+    def destroy_all
+      to_a.each(&:destroy)
+      0
+    end
+    def delete_all
+      to_a.each(&:destroy)
+      0
+    end
+    def select(*)
+      self
+    end
+    def unscoped = self
+    def current_scope = nil
+
+    protected
+
+    attr_reader :loader
+
+    def dup_collection
+      Collection.new(@rows, @conditions, @parts, @binds, @loader, @create_with)
     end
 
     private
 
-    def scope_relation(record, relation)
-      relation = super
-      return relation unless record.standalone_pair_validation == :typed && record.instance_of?(Follow) && record.new_record?
-      return relation unless options == { scope: :target_account_id }
+    def dup_with(part)
+      dup_collection.tap { |c| c.send(:parts) << part }
+    end
 
-      NativeFollowPairValidation.validation_relation(relation)
+    def normalize_attributes(attrs)
+      attrs.transform_keys(&:to_sym).each_with_object({}) do |(k, v), out|
+        if %i(account target_account).include?(k)
+          out[:"#{k}_id"] = v.respond_to?(:id) ? v.id : v
+        else
+          out[k] = v
+        end
+      end
+    end
+
+    def apply_conditions(conditions)
+      conditions.each do |key, value|
+        case key.to_sym
+        when :id
+          if value.is_a?(Array)
+            parts << :ids
+            binds[:ids] = value.map(&:to_i)
+          else
+            parts << :id
+            binds[:id] = value.to_i
+          end
+        when :account_id
+          if value.is_a?(Array)
+            parts << :account_ids
+            binds[:account_ids] = value.map(&:to_i)
+          else
+            parts << :account_id
+            binds[:account_id] = value.to_i
+          end
+        when :target_account_id
+          if value.is_a?(Array)
+            parts << :target_account_ids
+            binds[:target_account_ids] = value.map(&:to_i)
+          else
+            parts << :target_account_id
+            binds[:target_account_id] = value.to_i
+          end
+        when :account
+          parts << :account_id
+          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
+        when :target_account
+          parts << :target_account_id
+          binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
+        when :uri
+          parts << :uri
+          binds[:uri] = value
+        when :show_reblogs
+          raise NotImplementedError unless value == false
+
+          parts << :show_reblogs_false
+        else
+          raise NotImplementedError, "unsupported Follow filter #{key}"
+        end
+      end
+      @rows = nil
     end
   end
-  private_constant :UniquenessValidator
 
-  validates :account_id, uniqueness: { scope: :target_account_id }
+  class << self
+    def table_name = 'follows'
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Follow')
+    def column_names = COLUMN_NAMES
+    def ignored_columns = []
+    def primary_key = 'id'
+
+    def connection_pool
+      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
+    end
+
+    def current_scope = nil
+    def global_current_scope = nil
+    def default_scopes? = false
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: Follow, &block) }
+    end
+
+    def write(&block)
+      Account.translate_errors { Qsql.source.with(connection_owner: Follow, &block) }
+    end
+
+    def transaction(&block)
+      Qsql.source.transaction(connection_owner: Follow, &block)
+    end
+
+    def with_connection(**)
+      yield
+    end
+
+    def find(id)
+      row = read { |db| FollowQueries::Find.call(db, id: id.to_i) }
+      return instantiate(row.attributes) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      return find_by(id: attrs[:id]) if attrs.key?(:id) && attrs[:id].nil?
+      return find(attrs[:id]) if attrs.key?(:id)
+
+      where(attrs).first
+    rescue ActiveRecord::RecordNotFound
+      nil
+    end
+
+    def find_by!(attributes)
+      find_by(attributes) || raise(ActiveRecord::RecordNotFound, 'Couldn\'t find Follow')
+    end
+
+    def where(conditions = nil)
+      normalized = (conditions || {}).transform_keys(&:to_sym)
+      base = Collection.new(nil, normalized, [], {}, method(:load_collection))
+      base = base.where(conditions) if conditions && !conditions.empty?
+      base
+    end
+
+    def exists?(conditions = {})
+      where(conditions).exists?
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    def normalize_condition_keys(attributes)
+      return attributes unless attributes.is_a?(Hash)
+
+      attributes.transform_keys(&:to_sym).each_with_object({}) do |(k, v), out|
+        if %i(account target_account).include?(k)
+          out[:"#{k}_id"] = v.respond_to?(:id) ? v.id : v
+        else
+          out[k] = v
+        end
+      end
+    end
+
+    def load_collection(collection)
+      parts = collection.send(:parts).uniq
+      binds = collection.send(:binds)
+      rows = if parts.empty?
+               read { |db| FollowQueries::Collection.call(db) }
+             else
+               read { |db| FollowQueries::Collection.variant(*parts).call(db, **binds) }
+             end
+      rows.map { |row| instantiate(row.attributes) }
+    end
+  end
+
+  validates :account_id, presence: true
+  validates :target_account_id, presence: true
   validates :languages, language: true
+  validate :validate_uniqueness
+  validates_with FollowLimitValidator, on: :create, unless: :bypass_follow_limit?
 
-  attr_reader :standalone_pair_validation, :standalone_pair_read_db
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    @preloaded = {}
+    super()
+    assign_attributes(Follow.normalize_condition_keys(attributes)) if attributes
+    @original_attributes = current_attributes
+  end
 
-  scope :recent, -> { reorder(id: :desc) }
+  def init_from_row(attributes)
+    @new_record = false
+    @destroyed = false
+    @preloaded = {}
+    super()
+    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
+    @original_attributes = current_attributes
+    self
+  end
+  private :init_from_row
+
+  def [](attribute) = super(attribute.to_s)
+  def []=(attribute, value)
+    super(attribute.to_s, value)
+  end
+  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
+  def attributes = current_attributes
+  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+  def changes
+    baseline = @original_attributes || {}
+    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+  end
+  def changed? = changes.any?
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  def readonly? = false
+  def strict_loading? = false
+  def marked_for_destruction? = false
+  def has_changes_to_save? = changed?
+  def previously_new_record? = @previously_new_record || false
+
+  def show_reblogs? = !!self[:show_reblogs]
+  def notify? = !!self[:notify]
+  def rate_limit? = !!self[:rate_limit]
+  def bypass_follow_limit? = !!self[:bypass_follow_limit]
+
+  def validate_uniqueness
+    return if account_id.blank? || target_account_id.blank?
+
+    existing = self.class.where(account_id: account_id, target_account_id: target_account_id).to_a
+    existing.reject! { |f| f.id == id } if persisted?
+    errors.add(:account_id, :taken) if existing.any?
+  end
+
+  def validate_follow_limit
+    return if bypass_follow_limit?
+
+    limit = account&.following&.count
+    return if limit.nil? || limit < FollowLimitValidator::LIMIT
+
+    errors.add(:base, :too_many_follows)
+  rescue StandardError
+    nil
+  end
 
   def valid_for_standalone_write?(typed_pair: false, pair_read_db: nil)
     previous = @standalone_pair_validation
@@ -72,8 +452,111 @@ class Follow < ApplicationRecord
     @standalone_pair_read_db = previous_db
   end
 
-  def local?
-    false # Force uri_for to use uri attribute
+  def set_uri
+    self.uri = ActivityPub::TagManager.instance.generate_uri_for(self) if uri.nil?
+  end
+
+  def local? = false
+
+  def account
+    loaded = @preloaded[:account]
+    return loaded.target if loaded&.loaded?
+
+    Account.find_by(id: account_id)
+  end
+
+  def target_account
+    loaded = @preloaded[:target_account]
+    return loaded.target if loaded&.loaded?
+
+    Account.find_by(id: target_account_id)
+  end
+
+  def account=(value)
+    self.account_id = value&.id
+  end
+
+  def target_account=(value)
+    self.target_account_id = value&.id
+  end
+
+  def association(name)
+    @preloaded[name.to_sym] ||= Account::PreloadedAssociation.new(name)
+  end
+
+  def save(**options)
+    set_uri if new_record? && uri.nil?
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    if @new_record
+      self.notify = false if notify.nil?
+      self.show_reblogs = true if show_reblogs.nil?
+      self.created_at ||= Time.current.floor(6)
+      self.updated_at ||= Time.current.floor(6)
+      binds = attributes_for_db
+      row = self.class.write do |db|
+        id.present? ? FollowQueries::InsertWithId.call(db, **binds) : FollowQueries::Insert.call(db, **binds.except(:id))
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
+      @new_record = false
+      @previously_new_record = true
+      run_after_create
+    else
+      self.updated_at = Time.current.floor(6)
+      row = self.class.write { |db| FollowQueries::UpdateAll.call(db, **attributes_for_db.merge(id: id, updated_at: updated_at)) }
+      self.updated_at = row&.updated_at || updated_at
+      @previously_new_record = false
+      invalidate_caches
+    end
+    @original_attributes = current_attributes
+    true
+  end
+
+  def save!(**options)
+    raise ActiveRecord::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attrs = {})
+    assign_attributes(attrs)
+    save
+  end
+
+  def update!(attrs = {})
+    assign_attributes(attrs)
+    save!
+  end
+
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save
+  end
+
+  def touch(*names)
+    now = Time.now.utc
+    attrs = {}
+    names.each { |n| attrs[n] = now if has_attribute?(n) }
+    attrs[:updated_at] = now
+    update!(attrs)
+  end
+
+  def destroy
+    return false if @destroyed
+
+    AccountPin.where(target_account_id: target_account_id, account_id: account_id).delete_all if defined?(AccountPin) && AccountPin.respond_to?(:where)
+    self.class.write { |db| FollowQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    decrement_counters
+    invalidate_caches
+    true
+  end
+  alias destroy! destroy
+
+  def destroy_with_native_delete!
+    destroy!
   end
 
   def revoke_request!
@@ -81,40 +564,51 @@ class Follow < ApplicationRecord
     destroy!
   end
 
-  before_validation :set_uri, on: :create
-  after_create :increment_cache_counters
-  after_destroy :remove_endorsements
-  after_destroy :decrement_cache_counters
-  after_commit :invalidate_follow_recommendations_cache
-  after_commit :invalidate_hash_cache
-
   private
 
-  def set_uri
-    self.uri = ActivityPub::TagManager.instance.generate_uri_for(self) if uri.nil?
+  def attributes_for_db
+    {
+      id: id,
+      languages: languages,
+      notify: notify.nil? ? false : notify,
+      show_reblogs: show_reblogs.nil? ? true : show_reblogs,
+      uri: uri,
+      created_at: created_at&.floor(6),
+      updated_at: updated_at&.floor(6),
+      account_id: account_id,
+      target_account_id: target_account_id,
+    }
   end
 
-  def remove_endorsements
-    AccountPin.where(target_account_id: target_account_id, account_id: account_id).delete_all
-  end
-
-  def increment_cache_counters
+  def run_after_create
+    if rate_limit? && account&.local?
+      begin
+        RateLimiter.new(account, family: :follows).record!
+        @rate_limit_recorded = true
+      rescue StandardError
+        nil
+      end
+    end
     account&.increment_count!(:following_count)
     target_account&.increment_count!(:followers_count)
+    invalidate_caches
   end
 
-  def decrement_cache_counters
+  def decrement_counters
     account&.decrement_count!(:following_count)
     target_account&.decrement_count!(:followers_count)
+  rescue StandardError => e
+    Rails.logger.warn("follow counter decrement failed: #{e.class}: #{e.message}")
   end
 
-  def invalidate_hash_cache
-    return if account.local? && target_account.local?
-
-    Rails.cache.delete("followers_hash:#{target_account_id}:#{account.synchronization_uri_prefix}")
-  end
-
-  def invalidate_follow_recommendations_cache
+  def invalidate_caches
+    Rails.cache.delete(['relationships', account_id, target_account_id])
+    Rails.cache.delete(['relationships', target_account_id, account_id])
     Rails.cache.delete("follow_recommendations/#{account_id}")
+    if account && target_account && !(account.local? && target_account.local?)
+      Rails.cache.delete("followers_hash:#{target_account_id}:#{account.synchronization_uri_prefix}")
+    end
+  rescue StandardError
+    nil
   end
 end

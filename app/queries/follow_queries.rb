@@ -1,0 +1,47 @@
+# frozen_string_literal: true
+
+module FollowQueries
+  extend Qsql::Queries
+
+  Find = one 'SELECT to_jsonb(f) AS attributes FROM follows f WHERE f.id = :id LIMIT 1'
+  Collection = many <<~SQL.squish
+    SELECT to_jsonb(f) AS attributes FROM follows f
+    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
+      /*uri*/ /*show_reblogs_false*/ /*created_year*/ /*id_lt*/ /*id_gt*/
+      /*order*/ /*limit*/ /*offset*/
+  SQL
+  Collection.optional(:id, 'AND f.id = :id')
+    .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
+    .optional(:account_id, 'AND f.account_id = :account_id')
+    .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
+    .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
+    .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
+    .optional(:uri, 'AND f.uri = :uri')
+    .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
+    .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
+    .optional(:id_lt, 'AND f.id < :max_id')
+    .optional(:id_gt, 'AND f.id > :since_id')
+    .optional(:latest, order: 'ORDER BY f.id DESC')
+    .optional(:ascending, order: 'ORDER BY f.id ASC')
+    .optional(:limit, 'LIMIT :limit')
+    .optional(:offset, 'OFFSET :offset')
+  Insert = one <<~SQL.squish
+    INSERT INTO follows (languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
+    VALUES (:languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
+    RETURNING id, created_at, updated_at
+  SQL
+  InsertWithId = one <<~SQL.squish
+    INSERT INTO follows (id, languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
+    VALUES (:id, :languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
+    RETURNING id, created_at, updated_at
+  SQL
+  UpdateAll = one <<~SQL.squish
+    UPDATE follows SET languages = :languages::varchar[], notify = :notify, show_reblogs = :show_reblogs,
+      uri = :uri, updated_at = :updated_at, account_id = :account_id, target_account_id = :target_account_id
+    WHERE id = :id RETURNING id, updated_at
+  SQL
+  Delete = exec 'DELETE FROM follows WHERE id = :id'
+  DeleteWhere = exec 'DELETE FROM follows WHERE TRUE /*account_id*/ /*target_account_id*/'
+  DeleteWhere.optional(:account_id, 'AND account_id = :account_id')
+    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
+end
