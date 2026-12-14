@@ -55,6 +55,10 @@ class StatusPin
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountStatusPins.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindStatusPin.call(db, id: cast) } if cast)

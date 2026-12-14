@@ -78,6 +78,10 @@ class StatusEdit
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountStatusEdits.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindStatusEdit.call(db, id: cast) } if cast)

@@ -771,6 +771,10 @@ class MediaAttachment
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountMediaAttachments.call(db) }
+    end
+
     def identified(identifier)
       identifier.size == SHORTCODE_LENGTH ? find_by!(shortcode: identifier) : find(identifier)
     end

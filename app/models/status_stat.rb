@@ -37,6 +37,10 @@ class StatusStat
   before_validation :clamp_untrusted_counts
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountStatusStats.call(db) }
+    end
+
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:status_id]

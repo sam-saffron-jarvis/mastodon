@@ -38,6 +38,14 @@ module StatusGraph
       )
     end
 
+    def path(style = :original)
+      record = NativeTimeline::Assets::Record.new(id: @record.id, local: @local, filename: filename, storage_schema_version: @storage_schema_version)
+      options = Paperclip::Attachment.default_options.slice(:url, :path).transform_values do |pattern|
+        pattern.gsub(':class', collection.to_s)
+      end
+      NativeTimeline::Assets::Attachment.new(attachment, record, options).path(style)
+    end
+
     def styles
       if collection == :media_attachments && attachment == :file
         { original: {}, small: {} }

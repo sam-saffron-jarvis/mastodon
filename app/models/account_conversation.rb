@@ -195,6 +195,10 @@ class AccountConversation
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountAccountConversations.call(db) }
+    end
+
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       account_id = attrs[:account]&.id || attrs[:account_id]

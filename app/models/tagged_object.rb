@@ -59,6 +59,10 @@ class TaggedObject
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountTaggedObjects.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindTaggedObject.call(db, id: cast) } if cast)

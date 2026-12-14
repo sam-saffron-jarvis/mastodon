@@ -279,6 +279,21 @@ class CustomEmoji
       self
     end
 
+    def delete_all
+      to_a.each(&:destroy)
+      0
+    end
+
+    def update_all(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      rows = to_a
+      rows.each do |record|
+        record.assign_attributes(attrs)
+        record.save(validate: false)
+      end
+      rows.size
+    end
+
     def ordered_by_category
       with(order: :category)
     end
@@ -353,6 +368,10 @@ class CustomEmoji
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountCustomEmojis.call(db) }
+    end
+
     def parse_data(data)
       record = instantiate(data)
       record.preload_category(CustomEmojiCategory.find_by(id: record.category_id)) if record.category_id

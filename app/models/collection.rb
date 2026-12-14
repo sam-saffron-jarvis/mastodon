@@ -252,6 +252,10 @@ class Collection
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountCollections.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindCollection.call(db, id: cast) } if cast)
@@ -313,6 +317,13 @@ class Collection
       record
     end
   end
+
+  def reset_association_caches_for_reload
+    %i[@account @tag @collection_items @items_for].each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+  end
+  private :reset_association_caches_for_reload
 
   def save(**options)
     validate = options.fetch(:validate, true)

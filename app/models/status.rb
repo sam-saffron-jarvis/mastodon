@@ -1392,7 +1392,7 @@ class Status
   end
 
   def discard
-    return self if discarded?
+    return false if discarded?
 
     now = Time.now.utc
     self.deleted_at = now
@@ -1403,7 +1403,11 @@ class Status
         StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: now, old_deleted_at: nil)
       end
     end
-    self
+    true
+  end
+
+  def discard!
+    discard || raise(Mastodon::Persistence::RecordNotDestroyed, 'Status was not discarded')
   end
 
   def discard_with_reblogs
@@ -1452,11 +1456,21 @@ class Status
     row = self.class.read { |db| StatusGraphQueries::FindStatusAny.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}" unless row
 
+    reset_association_caches_for_reload
     assign_attributes(row.to_h.stringify_keys)
     @saved_snapshot = attributes
     @previous_snapshot = nil
     self
   end
+
+  def reset_association_caches_for_reload
+    %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll
+       @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects
+       @preview_cards_status @media_attachment_ids @pending_quote].each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+  end
+  private :reset_association_caches_for_reload
 
   def changed?
     return true if new_record?

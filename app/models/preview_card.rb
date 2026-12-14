@@ -238,6 +238,10 @@ class PreviewCard
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountPreviewCards.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindPreviewCard.call(db, id: cast) } if cast)
@@ -283,6 +287,13 @@ class PreviewCard
       record
     end
   end
+
+  def reset_association_caches_for_reload
+    %i[@author_account @unverified_author_account @trend @history @image].each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+  end
+  private :reset_association_caches_for_reload
 
   def save(**options)
     validate = options.fetch(:validate, true)

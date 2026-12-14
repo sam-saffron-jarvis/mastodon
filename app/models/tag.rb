@@ -169,6 +169,10 @@ class Tag
   end
 
   class << self
+    def count
+      read { |db| StatusGraphQueries::CountTags.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindTag.call(db, id: cast) } if cast)

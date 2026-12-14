@@ -180,6 +180,21 @@ module StatusGraph
       yield self if block_given?
     end
 
+    def reload
+      unless persisted? && id
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}"
+      end
+
+      fresh = self.class.find_one(id)
+      self.class.attribute_names.each { |name| self[name] = fresh[name] }
+      @extra_attributes = fresh.extra_attributes.dup
+      @new_record = false
+      @destroyed = false
+      errors.clear
+      reset_association_caches_for_reload
+      self
+    end
+
     def persisted? = !@new_record && !@destroyed
     def new_record? = @new_record
     def destroyed? = @destroyed
@@ -274,6 +289,8 @@ module StatusGraph
     end
 
     private
+
+    def reset_association_caches_for_reload; end
 
     def assign_time(value)
       return value if value.nil? || value.is_a?(Time)
