@@ -12,6 +12,12 @@ module ActivityPubReplyFilterQueries
     ORDER BY id DESC LIMIT 1
   SQL
 
+  RemoteStatusByUri = one <<~SQL
+    SELECT * FROM statuses s
+    WHERE s.uri = :uri AND s.local = FALSE AND s.deleted_at IS NULL
+    ORDER BY s.id DESC LIMIT 1
+  SQL
+
   UnsubscribedReplyUris = column <<~SQL
     SELECT s.uri FROM statuses s
     WHERE s.in_reply_to_id = :parent_id

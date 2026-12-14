@@ -90,7 +90,8 @@ class ActivityPub::FetchRemoteStatusService < BaseService
       return unless e.response.code == 404
 
       # If this is a 404 from a public status from a remote account, delete it
-      existing_status = Status.remote.find_by(uri: uri)
+      row = Status.read { |db| ActivityPubReplyFilterQueries::RemoteStatusByUri.call(db, uri: uri) }
+      existing_status = row && Status.instantiate(row.to_h.stringify_keys)
       if existing_status&.distributable?
         Rails.logger.debug { "FetchRemoteStatusService - Got 404 for orphaned status with URI #{uri}, deleting" }
         RemoveStatusService.new.call(existing_status, redraft: false)

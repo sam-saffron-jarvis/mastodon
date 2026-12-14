@@ -29,5 +29,6 @@ class RefollowWorker
         next
       end
     end
+    nil
   end
 end
