@@ -151,8 +151,8 @@ class UserMailer < Devise::Mailer
   end
 
   def backup_ready(user, backup)
-    @resource = user
-    @backup   = backup
+    @resource = user.is_a?(User) ? user : User.find(user)
+    @backup   = backup.is_a?(Backup) ? backup : Backup.find(backup)
 
     return unless @resource.active_for_authentication?
 
@@ -218,8 +218,8 @@ class UserMailer < Devise::Mailer
   end
 
   def terms_of_service_changed(user, terms_of_service)
-    @resource = user
-    @terms_of_service = terms_of_service
+    @resource = user.is_a?(User) ? user : User.find(user)
+    @terms_of_service = terms_of_service.is_a?(TermsOfService) ? terms_of_service : TermsOfService.find(terms_of_service)
 
     I18n.with_locale(locale) do
       mail subject: default_i18n_subject
@@ -227,8 +227,8 @@ class UserMailer < Devise::Mailer
   end
 
   def announcement_published(user, announcement)
-    @resource = user
-    @announcement = announcement
+    @resource = user.is_a?(User) ? user : User.find(user)
+    @announcement = announcement.is_a?(Announcement) ? announcement : Announcement.find(announcement)
 
     I18n.with_locale(locale) do
       mail subject: default_i18n_subject

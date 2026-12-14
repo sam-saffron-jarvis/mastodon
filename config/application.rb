@@ -35,6 +35,7 @@ require 'discard' unless Mastodon::QsqlRuntime.ar_free?
 require 'strong_migrations' unless Mastodon::QsqlRuntime.ar_free?
 
 require_relative '../lib/exceptions'
+require_relative '../lib/mastodon/plain_model_serializer'
 require_relative '../lib/sanitize_ext/sanitize_config'
 require_relative '../lib/paperclip/url_generator_extensions'
 require_relative '../lib/paperclip/attachment_extensions'
@@ -447,6 +448,7 @@ module Mastodon
         InstanceModerationNoteQueries::Delete
         InstanceQueries::Refresh
         InstanceQueries::RefreshConcurrently
+        PostUpgradeQueries::UpdateOstatusWebfinger
         NotificationMaintenanceQueries::DeleteFilteredForSenders
         NotificationMaintenanceQueries::UnfilterForSender
         NotificationMaintenanceQueries::DeleteSimilar
@@ -656,6 +658,7 @@ module Mastodon
     # config.autoload_paths += Dir[Rails.root.join('app', 'api', '*')]
 
     config.active_job.queue_adapter = :sidekiq
+    config.active_job.custom_serializers << Mastodon::PlainModelSerializer
 
     config.action_mailer.deliver_later_queue_name = 'mailers'
     config.action_mailer.preview_paths << Rails.root.join('spec', 'mailers', 'previews')

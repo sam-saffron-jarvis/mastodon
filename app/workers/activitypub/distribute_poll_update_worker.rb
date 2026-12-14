@@ -30,10 +30,14 @@ class ActivityPub::DistributePollUpdateWorker
   def inboxes
     return @inboxes if defined?(@inboxes)
 
-    @inboxes = [@status.mentions, @status.reblogs].flat_map do |relation|
-      relation.includes(:account).map do |record|
-        record.account.preferred_inbox_url if !record.account.local? && record.account.activitypub?
-      end
+    @inboxes = []
+    @status.mentions.each do |mention|
+      account = mention.account
+      @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
+    end
+    @status.reblogs.to_a.each do |reblog|
+      account = reblog.account
+      @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
     end
 
     vote_accounts = PollVoteRepository.run(PollVoteQueries::VoterAccounts, poll_id: @status.preloadable_poll.id)
@@ -43,7 +47,11 @@ class ActivityPub::DistributePollUpdateWorker
       @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
     end
 
-    @inboxes.concat(@account.followers.inboxes) unless @status.direct_visibility?
+    unless @status.direct_visibility?
+      @inboxes.concat(Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        PollNotifyQueries::FollowerInboxes.call(db, account_id: @account.id)
+      end)
+    end
     @inboxes.uniq!
     @inboxes.compact!
     @inboxes

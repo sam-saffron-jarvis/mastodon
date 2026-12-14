@@ -10,8 +10,9 @@ class Scheduler::PendingAccountsNotificationScheduler
     resume_at_user_id = redis.get('pending_accounts_notification_scheduler:resume_at_user_id')&.to_i
 
     # Only check accounts that have not generated a confirmation e-mail, as those will use the regular flow.
-    scope = User.pending.where(confirmation_sent_at: nil).includes(:account, :invite_request)
-    users = scope.where(id: resume_at_user_id...).order(id: :asc).to_a
+    users = User.pending.where(confirmation_sent_at: nil).to_a
+    users.select! { |user| resume_at_user_id.nil? || user.id > resume_at_user_id }
+    users.sort_by!(&:id)
 
     unless users.empty?
       notify_staff_about_pending_accounts!(users.map(&:account))
@@ -24,10 +25,11 @@ class Scheduler::PendingAccountsNotificationScheduler
   private
 
   def notify_staff_about_pending_accounts!(accounts)
-    User.those_who_can(:manage_users).includes(:account).find_each do |u|
+    account_ids = accounts.map(&:id)
+    User.those_who_can(:manage_users).find_each do |u|
       next unless u.allows_pending_account_emails?
 
-      AdminMailer.with(recipient: u.account).new_pending_accounts(accounts).deliver_later
+      AdminMailer.with(recipient_id: u.account_id).new_pending_accounts(account_ids).deliver_later
     end
   end
 end

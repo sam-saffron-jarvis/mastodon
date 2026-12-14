@@ -8,13 +8,11 @@ class PostProcessMediaWorker
   sidekiq_retries_exhausted do |msg|
     media_attachment_id = msg['args'].first
 
-    ActiveRecord::Base.connection_pool.with_connection do
-      media_attachment = MediaAttachment.find(media_attachment_id)
-      media_attachment.processing = :failed
-      media_attachment.save
-    rescue Mastodon::Persistence::RecordNotFound
-      true
-    end
+    media_attachment = MediaAttachment.find(media_attachment_id)
+    media_attachment.processing = :failed
+    media_attachment.save
+  rescue Mastodon::Persistence::RecordNotFound
+    true
 
     Sidekiq.logger.error("Processing media attachment #{media_attachment_id} failed with #{msg['error_message']}")
   end

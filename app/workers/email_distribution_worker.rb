@@ -20,16 +20,15 @@ class EmailDistributionWorker
 
     return if @account.email_subscriptions.confirmed.empty? || @status_ids.empty?
 
-    statuses = Status.without_replies
-      .without_reblogs
-      .public_visibility
-      .where(id: @status_ids)
-      .to_a
+    statuses = Status.find_many(@status_ids).select do |status|
+      !status.reply? && !status.reblog? && status.public_visibility?
+    end
 
     return if statuses.empty?
 
+    status_ids = statuses.map(&:id)
     @account.email_subscriptions.confirmed.find_each do |email_subscription|
-      EmailSubscriptionMailer.with(subscription: email_subscription).notification(statuses).deliver_later
+      EmailSubscriptionMailer.with(subscription_id: email_subscription.id).notification(status_ids).deliver_later
     end
   rescue Mastodon::Persistence::RecordNotFound
     nil

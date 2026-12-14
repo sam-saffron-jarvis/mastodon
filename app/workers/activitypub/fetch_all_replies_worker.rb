@@ -18,12 +18,10 @@ class ActivityPub::FetchAllRepliesWorker
 
   def perform(root_status_id, options = {})
     @batch = WorkerBatch.new(options['batch_id'])
-    # Apply the ID and local predicates in one relation before excluding null URIs.
-    @root_status = Status.where(local: false, id: root_status_id).where.not(uri: nil).take
+    @root_status = Status.find_by(id: root_status_id)
+    return unless @root_status && !@root_status.local? && !@root_status.uri.nil? && @root_status.should_fetch_replies?
 
-    return unless @root_status&.should_fetch_replies?
-
-    @root_status.touch(:fetched_replies_at)
+    @root_status.update!(fetched_replies_at: Time.now.utc)
     Rails.logger.debug { "FetchAllRepliesWorker - #{@root_status.uri}: Fetching all replies for status: #{@root_status}" }
 
     uris_to_fetch, n_pages = get_root_replies(@root_status.uri, options)

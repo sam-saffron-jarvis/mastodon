@@ -25,10 +25,10 @@ class Scheduler::ModerationListSynchronizationScheduler
   def mail_suggestions!
     return unless ModerationSuggestion.exists?(state: :new)
 
-    User.those_who_can(:manage_federation).includes(:account).find_each do |user|
+    User.those_who_can(:manage_federation).find_each do |user|
       next unless user.settings['notification_emails.moderation_suggestions']
 
-      AdminMailer.with(recipient: user.account).new_moderation_suggestions.deliver_later
+      AdminMailer.with(recipient_id: user.account_id).new_moderation_suggestions.deliver_later
     end
 
     ModerationSuggestion.where(state: :new).in_batches.update_all(state: :mailed)

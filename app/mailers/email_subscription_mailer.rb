@@ -27,7 +27,7 @@ class EmailSubscriptionMailer < ApplicationMailer
   end
 
   def notification(statuses)
-    @statuses = statuses
+    @statuses = statuses.map { |status| status.is_a?(Status) ? status : Status.find(status) }
 
     I18n.with_locale(locale) do
       mail subject: I18n.t(@statuses.size == 1 ? 'singular' : 'plural', scope: 'email_subscription_mailer.notification.subject', name: @subscription.account.display_name, excerpt: @statuses.first.text.truncate(17))
@@ -45,7 +45,7 @@ class EmailSubscriptionMailer < ApplicationMailer
   end
 
   def set_subscription
-    @subscription = params[:subscription]
+    @subscription = params[:subscription] || EmailSubscription.find(params[:subscription_id])
   end
 
   def set_unsubscribe_url
