@@ -6,7 +6,36 @@
 class CustomFilter
   extend ActiveModel::Naming
 
-  CONTEXT_TYPE = ActiveRecord::Type.lookup(:string, adapter: :postgresql, array: true)
+  # AR-free runtime uses the same PG text array wire format without loading
+  # Active Record's adapter-specific type registry. Normal Rails/test mode keeps
+  # the stock type so existing cache bytes remain identical.
+  class PlainContextType
+    def initialize
+      @encoder = PG::TextEncoder::Array.new.freeze
+      @decoder = PG::TextDecoder::Array.new.freeze
+    end
+
+    def serialize(value)
+      return value unless value.is_a?(Array)
+
+      @encoder.encode(value.map { |item| item.nil? ? nil : item.to_s })
+    end
+
+    def deserialize(value)
+      values = case value
+               when String then @decoder.decode(value)
+               when Array then value
+               else return value
+               end
+      values.map { |item| item.nil? ? nil : item.to_s }
+    end
+  end
+
+  CONTEXT_TYPE = if Mastodon::QsqlRuntime.ar_free?
+                   PlainContextType.new
+                 else
+                   ActiveRecord::Type.lookup(:string, adapter: :postgresql, array: true)
+                 end
   TIME_DECODER = PG::TextDecoder::TimestampUtc.new.freeze
   FIELD_NAMES = %w(id account_id action context created_at expires_at phrase updated_at).index_by(&:to_sym).freeze
   TIME_FIELDS = { created_at: :wire_created_at, expires_at: :wire_expires_at, updated_at: :wire_updated_at }.freeze
