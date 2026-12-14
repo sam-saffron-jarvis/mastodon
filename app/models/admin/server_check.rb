@@ -14,7 +14,11 @@
 #  created_at :datetime         not null
 #  updated_at :datetime         not null
 #
-class Admin::ServerCheck < ApplicationRecord
+class Admin::ServerCheck
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  extend ActiveModel::Naming
+
   INSERT_LABEL = 'Admin::ServerCheckQueries::Insert'.freeze
   UPDATE_LABEL = 'Admin::ServerCheckQueries::Update'.freeze
   DELETE_LABEL = 'Admin::ServerCheckQueries::Delete'.freeze
