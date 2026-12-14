@@ -19,36 +19,360 @@
 #  updated_at        :datetime         not null
 #  account_id        :bigint(8)        not null
 #
-class BulkImport < ApplicationRecord
-  self.inheritance_column = false
+class BulkImport
+  include StatusGraph::Record
 
   ARCHIVE_PERIOD = 1.week
   CONFIRM_PERIOD = 10.minutes
 
-  belongs_to :account
-  has_many :rows, class_name: 'BulkImportRow', inverse_of: :bulk_import, dependent: :delete_all
+  TYPES = {
+    0 => 'following',
+    1 => 'blocking',
+    2 => 'muting',
+    3 => 'domain_blocking',
+    4 => 'bookmarks',
+    5 => 'lists',
+    6 => 'custom_filters',
+  }.freeze
+  TYPE_CODES = TYPES.invert.freeze
 
-  enum :type, {
-    following: 0,
-    blocking: 1,
-    muting: 2,
-    domain_blocking: 3,
-    bookmarks: 4,
-    lists: 5,
-    custom_filters: 6,
-  }
+  STATES = {
+    0 => 'unconfirmed',
+    1 => 'scheduled',
+    2 => 'in_progress',
+    3 => 'finished',
+  }.freeze
+  STATE_CODES = STATES.invert.freeze
 
-  enum :state, {
-    unconfirmed: 0,
-    scheduled: 1,
-    in_progress: 2,
-    finished: 3,
-  }, prefix: true
+  I = ActiveModel::Type::Integer.new
+  BI = ActiveModel::Type::Integer.new(limit: 8)
+  S = ActiveModel::Type::String.new
+  B = ActiveModel::Type::Boolean.new
+  T = StatusGraph::Record::TimeType.new
+
+  attribute :id, BI
+  attribute :finished_at, T
+  attribute :imported_items, I, default: 0
+  attribute :likely_mismatched, B, default: false
+  attribute :missing_status, B, default: false
+  attribute :original_filename, S, default: ''
+  attribute :overwrite, B, default: false
+  attribute :processed_items, I, default: 0
+  attribute :state, I
+  attribute :total_items, I, default: 0
+  attribute :type, I
+  attribute :created_at, T
+  attribute :updated_at, T
+  attribute :account_id, BI
 
   validates :type, presence: true
 
-  scope :archival_completed, -> { where(created_at: ..ARCHIVE_PERIOD.ago) }
-  scope :confirmation_missed, -> { state_unconfirmed.where(created_at: ..CONFIRM_PERIOD.ago) }
+  class << self
+    def table_name = 'bulk_imports'
+    def primary_key = 'id'
+    def column_names = %w(id finished_at imported_items likely_mismatched missing_status original_filename overwrite processed_items state total_items type created_at updated_at account_id)
+    def ignored_columns = []
+    def connection_pool = ApplicationRecord.connection_pool
+    def current_scope = nil
+    def global_current_scope = nil
+    def default_scopes? = false
+    def reflect_on_association(_name) = nil
+    def type_code(value) = TYPE_CODES[value.to_s]
+    def state_code(value) = STATE_CODES[value.to_s]
+    def state_name(code) = STATES[code]
+
+    def instantiate(attributes = {})
+      record = new(attributes || {})
+      record.send(:mark_persisted)
+      record
+    end
+
+    def from_row(row)
+      instantiate(
+        id: row.id, finished_at: row.finished_at, imported_items: row.imported_items,
+        likely_mismatched: row.likely_mismatched, missing_status: row.missing_status,
+        original_filename: row.original_filename, overwrite: row.overwrite,
+        processed_items: row.processed_items, state: row.state,
+        total_items: row.total_items, type: row.type,
+        created_at: row.created_at, updated_at: row.updated_at, account_id: row.account_id
+      )
+    end
+
+    def all
+      Collection.new
+    end
+
+    def where(attributes = nil, **keywords)
+      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
+    end
+
+    def archival_completed
+      Collection.new.tap { |c| c.older_than!(ARCHIVE_PERIOD.ago) }
+    end
+
+    def confirmation_missed
+      Collection.new.tap do |c|
+        c.apply_where(state: :unconfirmed)
+        c.older_than!(CONFIRM_PERIOD.ago)
+      end
+    end
+
+    def find(id)
+      cast = cast_id(id)
+      row = (read { |db| BulkImportQueries::Find.call(db, id: cast) } if cast)
+      return from_row(row) if row
+
+      raise ActiveRecord::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}"
+    end
+
+    def find_by(attributes = nil, **keywords)
+      where((attributes || {}).merge(keywords)).first
+    end
+
+    def find_by!(attributes = nil, **keywords)
+      find_by(attributes, **keywords) || raise(ActiveRecord::RecordNotFound, "Couldn't find BulkImport")
+    end
+
+    def count
+      read { |db| BulkImportQueries::Count.call(db) }
+    end
+
+    def create(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save!
+      record
+    end
+
+    STATES.each_value do |name|
+      define_method(:"state_#{name}") { where(state: name) }
+    end
+
+    def progress!(bulk_import_id, imported: false)
+      write { |db| BulkImportQueries::IncrementProcessed.call(db, id: bulk_import_id) }
+      write { |db| BulkImportQueries::IncrementImported.call(db, id: bulk_import_id) } if imported
+      bulk_import = find(bulk_import_id)
+      bulk_import.update!(state: :finished, finished_at: Time.now.utc) if bulk_import.processing_complete?
+    end
+  end
+
+  class Collection
+    include Enumerable
+
+    def initialize(filters = {})
+      @filters = filters
+      @older_than = nil
+      @limit = nil
+      @loaded = nil
+    end
+
+    def apply_where(attributes)
+      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
+      attrs.each do |key, value|
+        case key
+        when :account, :account_id
+          @filters[:account_id] = value.respond_to?(:id) ? value.id : value
+        when :state
+          @filters[:state] = value.is_a?(Integer) ? value : BulkImport.state_code(value)
+        when :type
+          @filters[:type] = value.is_a?(Integer) ? value : BulkImport.type_code(value)
+        when :id
+          @filters[:id] = value
+        else
+          raise ArgumentError, "Unsupported BulkImport condition: #{key}"
+        end
+      end
+      @loaded = nil
+      self
+    end
+
+    def where(attributes = nil, **keywords)
+      apply_where((attributes || {}).merge(keywords))
+    end
+
+    def older_than!(time)
+      @older_than = time
+      @loaded = nil
+      self
+    end
+
+    def state_unconfirmed = apply_where(state: :unconfirmed)
+    def state_scheduled = apply_where(state: :scheduled)
+    def state_in_progress = apply_where(state: :in_progress)
+    def state_finished = apply_where(state: :finished)
+
+    def reorder(ordering = nil)
+      if ordering.nil?
+        self
+      else
+        dup.tap do |copy|
+          copy.instance_variable_set(:@order, ordering)
+          copy.instance_variable_set(:@loaded, nil)
+        end
+      end
+    end
+    alias order reorder
+
+    def limit(value)
+      dup.tap do |copy|
+        copy.instance_variable_set(:@limit, value)
+        copy.instance_variable_set(:@loaded, nil)
+      end
+    end
+
+    def to_a
+      @loaded ||= begin
+        if @filters.key?(:id)
+          row = @filters[:id].nil? ? nil : BulkImport.read { |db| BulkImportQueries::Find.call(db, id: @filters[:id].to_i) }
+          row ? [BulkImport.from_row(row)] : []
+        else
+          rows = BulkImport.read do |db|
+            BulkImportQueries::Rows.call(
+              db,
+              account_id: @filters[:account_id]&.to_i,
+              id: nil,
+              state: @filters[:state],
+              older_than: @older_than,
+              limit: @limit || 100_000,
+              offset: 0
+            )
+          end
+          list = rows.map { |row| BulkImport.from_row(row) }
+          list = list.select { |record| record.type == BulkImport::TYPES[@filters[:type]] } if @filters.key?(:type)
+          list
+        end
+      end
+    end
+    alias to_ary to_a
+
+    def each(&block) = block ? to_a.each(&block) : to_a.each
+    def empty? = to_a.empty?
+    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
+    def none? = empty?
+    def size = to_a.size
+    alias length size
+    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
+    def first = to_a.first
+    def last = to_a.last
+    def map(&block) = to_a.map(&block)
+    def select(&block) = to_a.select(&block)
+    def find_each(&block) = to_a.each(&block)
+    def find(id)
+      where(id: id).first || raise(ActiveRecord::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}")
+    end
+    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
+    def create(attributes = nil, **kwargs)
+      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
+      attrs[:account_id] ||= @filters[:account_id]
+      record = BulkImport.new(attrs)
+      record.save
+      record
+    end
+    def create!(attributes = nil, **kwargs)
+      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
+      attrs[:account_id] ||= @filters[:account_id]
+      record = BulkImport.new(attrs)
+      record.save!
+      record
+    end
+    def destroy_all
+      to_a.each(&:destroy)
+      self
+    end
+    def delete_all
+      BulkImport.write { |db| BulkImportQueries::DeleteWhere.call(db, **delete_binds) }
+      @loaded = []
+      self
+    end
+    def in_batches(of: 1000)
+      return self unless block_given?
+
+      to_a.each_slice(of) { |slice| yield self.class.new.tap { |c| c.instance_variable_set(:@loaded, slice) } }
+      self
+    end
+    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+    alias eql? ==
+    def hash = to_a.hash
+    def inspect = to_a.inspect
+
+    private
+
+    def delete_binds
+      {
+        account_id: @filters[:account_id]&.to_i,
+        id: @filters[:id]&.to_i,
+        state: @filters[:state],
+        older_than: @older_than,
+      }
+    end
+
+    def dup
+      copy = self.class.new(@filters.dup)
+      copy.instance_variable_set(:@older_than, @older_than)
+      copy.instance_variable_set(:@limit, @limit)
+      copy
+    end
+  end
+
+  attr_writer :account
+
+  def initialize(attributes = nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    account = attrs.delete('account')
+    state = attrs.delete('state')
+    type = attrs.delete('type')
+    super(attrs)
+    self.account = account if account
+    self.state = state unless state.nil?
+    self.type = type unless type.nil?
+  end
+
+  def type
+    TYPES[@type_code]
+  end
+
+  def type=(value)
+    @type_code = value.is_a?(Integer) ? value : TYPE_CODES[value.to_s]
+  end
+
+  def state
+    STATES[@state_code]
+  end
+
+  def state=(value)
+    @state_code = value.is_a?(Integer) ? value : STATE_CODES[value.to_s]
+  end
+
+  STATES.each_key do |code|
+    define_method(:"state_#{STATES[code]}?") { @state_code == code }
+  end
+
+  TYPES.each_key do |code|
+    define_method(:"#{TYPES[code]}?") { @type_code == code }
+  end
+
+  def account
+    return @account if defined?(@account) && @account
+    return nil if account_id.nil?
+
+    @account = Account.find_by(id: account_id)
+  end
+
+  def account=(value)
+    @account = value
+    self.account_id = value&.id
+  end
+
+  def rows
+    BulkImportRow.where(bulk_import_id: id)
+  end
 
   def failure_count
     processed_items - imported_items
@@ -58,13 +382,105 @@ class BulkImport < ApplicationRecord
     processed_items == total_items
   end
 
-  def self.progress!(bulk_import_id, imported: false)
-    # Use `increment_counter` so that the incrementation is done atomically in the database
-    BulkImport.increment_counter(:processed_items, bulk_import_id)
-    BulkImport.increment_counter(:imported_items, bulk_import_id) if imported
+  def save(validate: true)
+    self.account_id ||= @account&.id
+    return false if validate && !valid?
 
-    # Since the incrementation has been done atomically, concurrent access to `bulk_import` is now benign
-    bulk_import = BulkImport.find(bulk_import_id)
-    bulk_import.update!(state: :finished, finished_at: Time.now.utc) if bulk_import.processing_complete?
+    @new_record ? insert_record : update_record
+    true
+  end
+
+  def save!
+    raise ActiveRecord::RecordInvalid, self unless save
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
+    self
+  end
+
+  def destroy
+    if persisted?
+      BulkImportRow.write { |db| BulkImportRowQueries::DeleteForImport.call(db, bulk_import_id: id) }
+      self.class.write { |db| BulkImportQueries::Delete.call(db, id: id) }
+    end
+    mark_destroyed
+    self
+  end
+
+  def destroy!
+    destroy
+  end
+
+  def reload
+    row = self.class.read { |db| BulkImportQueries::Find.call(db, id: id) }
+    raise ActiveRecord::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    mark_persisted
+    self
+  end
+
+  private
+
+  def assign_row(row)
+    self.id = row.id
+    self.finished_at = row.finished_at
+    self.imported_items = row.imported_items
+    self.likely_mismatched = row.likely_mismatched
+    self.missing_status = row.missing_status
+    self.original_filename = row.original_filename
+    self.overwrite = row.overwrite
+    self.processed_items = row.processed_items
+    self.state = row.state
+    self.total_items = row.total_items
+    self.type = row.type
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    self.account_id = row.account_id
+  end
+
+  def insert_record
+    now = Time.current.floor(6)
+    self.created_at ||= now
+    self.updated_at = now
+    row = self.class.write do |db|
+      BulkImportQueries::Insert.call(
+        db,
+        finished_at: finished_at, imported_items: imported_items || 0,
+        likely_mismatched: !!likely_mismatched, missing_status: !!missing_status,
+        original_filename: original_filename || '', overwrite: !!overwrite,
+        processed_items: processed_items || 0, state: @state_code,
+        total_items: total_items || 0, type: @type_code,
+        created_at: created_at, updated_at: updated_at, account_id: account_id
+      )
+    end
+    assign_row(row)
+    mark_persisted
+    self
+  end
+
+  def update_record
+    self.updated_at = Time.current.floor(6)
+    row = self.class.write do |db|
+      BulkImportQueries::Update.call(
+        db,
+        id: id, finished_at: finished_at, imported_items: imported_items || 0,
+        likely_mismatched: !!likely_mismatched, missing_status: !!missing_status,
+        original_filename: original_filename || '', overwrite: !!overwrite,
+        processed_items: processed_items || 0, state: @state_code,
+        total_items: total_items || 0, type: @type_code, updated_at: updated_at
+      )
+    end
+    assign_row(row) if row
+    self
   end
 end

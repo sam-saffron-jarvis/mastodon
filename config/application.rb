@@ -462,6 +462,22 @@ module Mastodon
         WebPushSubscriptionQueries::Delete
         WebPushSubscriptionQueries::DeleteWhere
       ).freeze,
+      backup_import_write: %w(
+        BackupQueries::Insert
+        BackupQueries::Update
+        BackupQueries::Delete
+        BackupQueries::DeleteWhere
+        BulkImportQueries::Insert
+        BulkImportQueries::Update
+        BulkImportQueries::IncrementProcessed
+        BulkImportQueries::IncrementImported
+        BulkImportQueries::Delete
+        BulkImportQueries::DeleteWhere
+        BulkImportRowQueries::Insert
+        BulkImportRowQueries::Delete
+        BulkImportRowQueries::DeleteWhere
+        BulkImportRowQueries::DeleteForImport
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 

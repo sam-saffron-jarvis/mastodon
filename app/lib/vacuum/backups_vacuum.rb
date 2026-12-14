@@ -16,7 +16,7 @@ class Vacuum::BackupsVacuum
   end
 
   def backups_past_retention_period
-    Backup.unscoped.where(Backup.arel_table[:created_at].lt(@retention_period.ago))
+    Backup.before(@retention_period.ago)
   end
 
   def retention_period?
