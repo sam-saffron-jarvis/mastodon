@@ -14,19 +14,26 @@ class Trends::Tags < Trends::Base
   }
 
   class Query < Trends::Query
-    def to_arel
-      scope = Tag.joins(:trend).reorder(score: :desc)
-      scope = scope.reorder(language_order_clause, score: :desc) if preferred_languages.present?
-      scope = scope.merge(TagTrend.allowed) if @allowed
-      scope = scope.offset(@offset) if @offset.present?
-      scope = scope.limit(@limit) if @limit.present?
-      scope
-    end
-
     private
 
-    def trend_class
-      TagTrend
+    def perform_queries
+      query = @allowed ? StatusGraphQueries::TagTrendsOrdered.variant(:allowed) : StatusGraphQueries::TagTrendsOrdered
+      trends = TagTrend.read { |db| query.call(db) }
+      ids = trends.map(&:tag_id).uniq
+      tags = ids.empty? ? {} : Tag.where(id: ids).index_by(&:id)
+      items = trends.filter_map do |trend|
+        tag = tags[trend.tag_id]
+        tag ? [trend, tag] : nil
+      end
+      preferred = preferred_languages
+      if preferred.present?
+        items.sort_by! { |trend, _tag| [preferred.include?(trend.language) ? 0 : 1, -trend.score.to_f, -trend.id.to_i] }
+      else
+        items.sort_by! { |trend, _tag| [-trend.score.to_f, -trend.id.to_i] }
+      end
+      items = items.drop(@offset) if @offset.present?
+      items = items.first(@limit) if @limit.present?
+      items.map(&:last)
     end
   end
 

@@ -94,7 +94,7 @@ class Api::V1::ConversationsController < Api::BaseController
       return AccountConversation.preload_participants(rows)
     end
 
-    AccountConversation.where(account: current_account).includes(PRELOAD).to_a_paginated_by_id(limit, cursors)
+    AccountConversation.where(account: current_account).to_a_paginated_by_id(limit, cursors)
   end
 
   def next_path

@@ -802,6 +802,21 @@ module StatusGraphQueries
   DeleteStatusPin = exec 'DELETE FROM status_pins WHERE id = :id'
   StatusPinsForAccount = many 'SELECT * FROM status_pins WHERE account_id = :account_id AND status_id = ANY(:ids::bigint[])'
 
+  StatusTrendsOrdered = many <<~SQL
+    SELECT * FROM status_trends WHERE TRUE /*allowed*/ ORDER BY score DESC, id DESC
+  SQL
+  StatusTrendsOrdered.optional(:allowed, 'AND allowed = TRUE')
+  TagTrendsOrdered = many <<~SQL
+    SELECT * FROM tag_trends WHERE TRUE /*allowed*/ ORDER BY score DESC, id DESC
+  SQL
+  TagTrendsOrdered.optional(:allowed, 'AND allowed = TRUE')
+  PreviewCardTrendsOrdered = many <<~SQL
+    SELECT * FROM preview_card_trends WHERE TRUE /*allowed*/ ORDER BY score DESC, id DESC
+  SQL
+  PreviewCardTrendsOrdered.optional(:allowed, 'AND allowed = TRUE')
+  PreviewCardsByIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM preview_cards WHERE id = ANY(:ids::bigint[])
+  SQL
   FindStatusTrend = one 'SELECT * FROM status_trends WHERE id = :id'
   InsertStatusTrend = one <<~SQL
     INSERT INTO status_trends (allowed, language, rank, score, account_id, status_id)
@@ -950,6 +965,12 @@ module StatusGraphQueries
       AND (:min_id::bigint IS NULL OR last_status_id > :min_id)
       AND (:max_id::bigint IS NULL OR last_status_id < :max_id)
     ORDER BY last_status_id ASC LIMIT :limit
+  SQL
+  AccountConversationsForAccount = many <<~SQL
+    SELECT * FROM account_conversations WHERE account_id = :account_id ORDER BY last_status_id DESC
+  SQL
+  FindAccountConversationForAccount = one <<~SQL
+    SELECT * FROM account_conversations WHERE id = :id AND account_id = :account_id
   SQL
   AccountConversationMatching = one <<~SQL
     SELECT * FROM account_conversations

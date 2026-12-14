@@ -14,19 +14,32 @@ class Trends::Links < Trends::Base
   }
 
   class Query < Trends::Query
-    def to_arel
-      scope = PreviewCard.joins(:trend).reorder(score: :desc)
-      scope = scope.reorder(language_order_clause, score: :desc) if preferred_languages.present?
-      scope = scope.merge(PreviewCardTrend.allowed) if @allowed
-      scope = scope.offset(@offset) if @offset.present?
-      scope = scope.limit(@limit) if @limit.present?
-      scope
-    end
-
     private
 
-    def trend_class
-      PreviewCardTrend
+    def perform_queries
+      query = @allowed ? StatusGraphQueries::PreviewCardTrendsOrdered.variant(:allowed) : StatusGraphQueries::PreviewCardTrendsOrdered
+      trends = PreviewCardTrend.read { |db| query.call(db) }
+      ids = trends.map(&:preview_card_id).uniq
+      cards = if ids.empty?
+                {}
+              else
+                PreviewCard.read { |db| StatusGraphQueries::PreviewCardsByIds.call(db, ids: ids) }
+                            .map { |row| PreviewCard.instantiate(row.to_h.stringify_keys) }
+                            .index_by(&:id)
+              end
+      items = trends.filter_map do |trend|
+        card = cards[trend.preview_card_id]
+        card ? [trend, card] : nil
+      end
+      preferred = preferred_languages
+      if preferred.present?
+        items.sort_by! { |trend, _card| [preferred.include?(trend.language) ? 0 : 1, -trend.score.to_f, -trend.id.to_i] }
+      else
+        items.sort_by! { |trend, _card| [-trend.score.to_f, -trend.id.to_i] }
+      end
+      items = items.drop(@offset) if @offset.present?
+      items = items.first(@limit) if @limit.present?
+      items.map(&:last)
     end
   end
 

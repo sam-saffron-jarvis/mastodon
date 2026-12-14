@@ -78,7 +78,116 @@ class AccountConversation
     self
   end
 
+  class Collection
+    include Enumerable
+
+    def initialize(account_id, participant_account_id: nil, rows: nil)
+      @account_id = account_id
+      @participant_account_id = participant_account_id
+      @rows = rows
+    end
+
+    def each(&block)
+      return to_a.each unless block
+
+      to_a.each(&block)
+    end
+
+    def to_a
+      @to_a ||= if @rows
+                  @rows
+                else
+                  rows = AccountConversation.read do |db|
+                    StatusGraphQueries::AccountConversationsForAccount.call(db, account_id: @account_id)
+                  end
+                  rows.map { |row| AccountConversation.instantiate(row.to_h.stringify_keys) }
+                end
+      @participant_account_id ? @to_a.select { |row| row.participant_account_ids.include?(@participant_account_id) } : @to_a
+    end
+    alias to_ary to_a
+
+    def empty? = to_a.empty?
+    def size = to_a.size
+    def first(*) = to_a.first(*)
+    def last(*) = to_a.last(*)
+    def [](index) = to_a[index]
+
+    def find(id)
+      cast = AccountConversation.cast_id(id)
+      row = cast && AccountConversation.read do |db|
+        StatusGraphQueries::FindAccountConversationForAccount.call(db, id: cast, account_id: @account_id)
+      end
+      return AccountConversation.instantiate(row.to_h.stringify_keys) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountConversation with 'id'=#{id.inspect}"
+    end
+
+    def where(condition = nil, *args)
+      if condition.nil?
+        self
+      elsif condition.is_a?(String) && condition.strip == '? = ANY(participant_account_ids)' && args.size == 1
+        Collection.new(@account_id, participant_account_id: args.first.to_i)
+      else
+        raise ArgumentError, "Unsupported AccountConversation condition: #{condition.inspect}"
+      end
+    end
+
+    def to_a_paginated_by_id(limit, options = {})
+      opts = (options || {}).to_h.symbolize_keys
+      rows = if opts[:min_id].present?
+               AccountConversation.read do |db|
+                 StatusGraphQueries::AccountConversationsByMinId.call(
+                   db, account_id: @account_id, limit: limit,
+                   min_id: opts[:min_id].to_i, max_id: opts[:max_id].presence&.to_i
+                 )
+               end.map { |row| AccountConversation.instantiate(row.to_h.stringify_keys) }.reverse
+             else
+               AccountConversation.read do |db|
+                 StatusGraphQueries::AccountConversationsByMaxId.call(
+                   db, account_id: @account_id, limit: limit,
+                   max_id: opts[:max_id].presence&.to_i, since_id: opts[:since_id].presence&.to_i
+                 )
+               end.map { |row| AccountConversation.instantiate(row.to_h.stringify_keys) }
+             end
+      rows = rows.select { |row| row.participant_account_ids.include?(@participant_account_id) } if @participant_account_id
+      AccountConversation.preload_participants(rows)
+    end
+
+    def in_batches(of: 1000, &block)
+      return BatchEnumerator.new(self, of) unless block
+
+      to_a.each_slice(of) { |batch| yield Collection.new(@account_id, rows: batch) }
+    end
+
+    class BatchEnumerator
+      def initialize(collection, size)
+        @collection = collection
+        @size = size
+      end
+
+      def each
+        return enum_for(:each) unless block_given?
+
+        @collection.to_a.each_slice(@size) { |batch| yield AccountConversation::Collection.new(@collection.instance_variable_get(:@account_id), rows: batch) }
+      end
+
+      def destroy_all
+        @collection.to_a.each(&:destroy)
+        []
+      end
+      alias delete_all destroy_all
+    end
+  end
+
   class << self
+    def where(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      account_id = attrs[:account]&.id || attrs[:account_id]
+      raise ArgumentError, "Unsupported AccountConversation condition: #{attributes.inspect}" unless attrs.keys.all? { |key| %i(account account_id).include?(key) } && account_id
+
+      Collection.new(account_id)
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindAccountConversation.call(db, id: cast) } if cast)
