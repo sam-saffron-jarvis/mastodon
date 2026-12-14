@@ -39,7 +39,7 @@ module NativeBookmarkPage
   private_class_method :bodyless?
 
   def self.connection?
-    return false unless Status.respond_to?(:connection_pool)
+    return false unless !Status.respond_to?(:plain_record?) && Status.respond_to?(:connection_pool)
     return false unless HomeTimelineDatabase.status_creation_reader_available?(Status) && NativeApiAuth.account_show_connection?
     return false if Status.current_scope || Status.global_current_scope || Status.scope_for_association.values != Status.unscoped.recent.kept.values
 
@@ -62,7 +62,7 @@ module NativeBookmarkPage
   end
 
   def self.load(account_id, limit)
-    return unless Status.respond_to?(:connection_pool)
+    return unless !Status.respond_to?(:plain_record?) && Status.respond_to?(:connection_pool)
     # Use the existing kept-status join at the stock selection point. The
     # original bookmark IDs, not the hydrated statuses, drive pagination.
     rows = HomeTimelineDatabase.read_status_creation(Status) do |db|

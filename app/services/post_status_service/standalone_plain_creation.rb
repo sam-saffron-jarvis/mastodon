@@ -50,6 +50,9 @@ class PostStatusService::StandalonePlainCreation
   end
 
   def self.writer_available?
+    return false if Status.respond_to?(:plain_record?) && Status.plain_record?
+    return false unless defined?(ActiveRecord) && ActiveRecord.respond_to?(:default_timezone)
+
     HomeTimelineDatabase.direct_available? && ActiveRecord.default_timezone == :utc &&
       !Chewy.enabled? && !Mastodon::Feature.fasp_enabled? && !DatabaseHelper.replica_enabled? &&
       ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes &&

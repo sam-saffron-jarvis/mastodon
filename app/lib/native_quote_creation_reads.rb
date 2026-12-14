@@ -7,7 +7,7 @@ module NativeQuoteCreationReads
   end
 
   def self.load_target_account(status)
-    return unless Status.respond_to?(:connection_pool)
+    return unless !Status.respond_to?(:plain_record?) && Status.respond_to?(:connection_pool)
     association = status.association(:account)
     return if association.loaded? || association.target || status.strict_loading?
     return if association.klass != Account || association.reflection.has_scope? || association.reflection.strict_loading?
@@ -22,7 +22,8 @@ module NativeQuoteCreationReads
   end
 
   def self.load_target_stat(status, direct_db: nil)
-    return unless status.persisted? && !status.marked_for_destruction? && ActiveRecord.default_timezone == :utc
+    return unless !Status.respond_to?(:plain_record?) && status.persisted? && !status.marked_for_destruction?
+    return unless defined?(ActiveRecord) && ActiveRecord.respond_to?(:default_timezone) && ActiveRecord.default_timezone == :utc
     return if DatabaseHelper.replica_enabled? || StatusStat.current_role != :writing || StatusStat.current_preventing_writes || StatusStat.current_shard != :default
 
     association = status.association(:status_stat)

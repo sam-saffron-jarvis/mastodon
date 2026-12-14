@@ -34,7 +34,8 @@ class NativeQuoteRender
   private_constant :ASSOCIATIONS, :AR_VERSION, :REBLOG_SQL, :PIN_SQL, :DOMAIN_SQL, :INTEGER_RESULT, :VISIBILITY_NEUTRAL_OPTIONS, :RenderPolicy
 
   def self.prepare_direct_reads
-    return unless Status.respond_to?(:connection_pool) && ActiveRecord.gem_version == AR_VERSION
+    return if Status.respond_to?(:plain_record?) && Status.plain_record?
+    return unless Status.respond_to?(:connection_pool) && defined?(ActiveRecord) && ActiveRecord.respond_to?(:gem_version) && ActiveRecord.gem_version == AR_VERSION
 
     # Store only the stock PostgreSQL codecs, never an adapter or a result.
     pool = Status.connection_pool
@@ -52,6 +53,8 @@ class NativeQuoteRender
   end
 
   def self.direct_read_codecs(model)
+    return unless @direct_read_codecs
+
     pool, raw_map, types = @direct_read_codecs
     [raw_map, types[model]] if pool && pool.equal?(model.connection_pool) && types.key?(model)
   end
@@ -475,6 +478,9 @@ class NativeQuoteRender
   end
 
   def exact_reader?(model)
+    return false if Status.respond_to?(:plain_record?) && Status.plain_record?
+    return false unless defined?(ActiveRecord) && ActiveRecord.respond_to?(:gem_version)
+
     ActiveRecord.gem_version == AR_VERSION && ActiveRecord.query_transformers.empty? && HomeStatusRenderReads.quote_create_connection?(model)
   end
 

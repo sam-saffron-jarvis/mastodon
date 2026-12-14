@@ -68,21 +68,21 @@ class NativeFavouriteCreation
   end
 
   def self.show_author_connection?
-    return false unless Status.respond_to?(:connection_pool)
+    return false unless !Status.respond_to?(:plain_record?) && Status.respond_to?(:connection_pool)
     Account.connection_pool.equal?(Status.connection_pool) && !Account.current_scope && !Account.global_current_scope &&
       !Account.default_scopes? && !Status.reflect_on_association(:account).has_scope?
   end
   private_class_method :show_author_connection?
 
   def self.kept_status_scope?
-    return false unless Status.respond_to?(:connection_pool)
+    return false unless !Status.respond_to?(:plain_record?) && Status.respond_to?(:connection_pool)
     # The stock default scope only orders and excludes discarded statuses.
     !Status.current_scope && !Status.global_current_scope && Status.default_scopes.one? && Status.discard_column == :deleted_at
   end
   private_class_method :kept_status_scope?
 
   def self.supported_models?
-    return false unless defined?(ApplicationRecord) && ApplicationRecord.respond_to?(:connection_pool) && Status.respond_to?(:connection_pool)
+    return false unless !Status.respond_to?(:plain_record?) && defined?(ApplicationRecord) && ApplicationRecord.respond_to?(:connection_pool) && Status.respond_to?(:connection_pool)
     pool = ApplicationRecord.connection_pool
     return false unless Status.connection_pool.equal?(pool) && kept_status_scope?
 

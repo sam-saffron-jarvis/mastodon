@@ -50,7 +50,7 @@ class PostStatusService < BaseService
   # @return [Status]
   def call(account, options = {})
     @standalone_status = @standalone_photo = @native_quote_immediate = false
-    @plain_runtime = !Status.respond_to?(:connection_pool)
+    @plain_runtime = Status.respond_to?(:plain_record?) && Status.plain_record?
     @native_plain_commit = false if @plain_runtime
     @account     = account
     @options     = options

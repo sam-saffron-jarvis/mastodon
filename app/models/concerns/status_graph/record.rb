@@ -80,6 +80,8 @@ module StatusGraph
     class_methods do
       def i18n_scope = :activerecord
 
+      def plain_record? = true
+
       def model_name
         @model_name ||= ActiveModel::Name.new(self, nil, name)
       end

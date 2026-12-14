@@ -65,7 +65,7 @@ module NativeReblogReads
   end
 
   def kept_status_scope?
-    return false unless Status.respond_to?(:connection_pool)
+    return false unless !Status.respond_to?(:plain_record?) && Status.respond_to?(:connection_pool)
     ActiveRecord.query_transformers.empty? && Status.scope_for_association.values == Status.unscoped.recent.kept.values
   end
   private_class_method :kept_status_scope?

@@ -7,7 +7,7 @@ module NativeStatusMute
   module_function
 
   def request_id(request)
-    return unless Status.respond_to?(:connection_pool)
+    return unless !Status.respond_to?(:plain_record?) && Status.respond_to?(:connection_pool)
     return unless request.get_header('HTTP_AUTHORIZATION') && request.post?
 
     path = request.get_header('PATH_INFO')

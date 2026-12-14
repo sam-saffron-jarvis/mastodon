@@ -172,7 +172,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def plain_status_runtime?
-    !Status.respond_to?(:connection_pool)
+    Status.respond_to?(:plain_record?) && Status.plain_record?
   end
 
   def native_status_creation_request?(token)
