@@ -517,6 +517,23 @@ module Mastodon
         DoorkeeperQueries::AccessGrantQueries::RevokeForApplicationOwner
         DoorkeeperQueries::AccessGrantQueries::RevokeForApplication
       ).freeze,
+      moderation_write: %w(
+        ModerationSubscriptionQueries::Insert
+        ModerationSubscriptionQueries::Update
+        ModerationSubscriptionQueries::Touch
+        ModerationSubscriptionQueries::Delete
+        ModerationSubscriptionAdvisoryQueries::Insert
+        ModerationSubscriptionAdvisoryQueries::Upsert
+        ModerationSubscriptionAdvisoryQueries::Delete
+        ModerationSubscriptionAdvisoryQueries::DeleteWhere
+        ModerationSubscriptionAdvisoryQueries::DeleteForSubscription
+        ModerationSuggestionQueries::Insert
+        ModerationSuggestionQueries::Update
+        ModerationSuggestionQueries::Upsert
+        ModerationSuggestionQueries::Delete
+        ModerationSuggestionQueries::DeleteWhere
+        ModerationSuggestionQueries::DeleteForSubscription
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 
