@@ -2612,7 +2612,12 @@ class Account
 
   def favourited?(status) = FavouriteRepository.exists?(account_id: id, status_id: status.proper.id)
   def bookmarked?(status) = BookmarkRepository.exists?(account_id: id, status_id: status.proper.id)
-  def reblogged?(status) = status.proper.reblogs.exists?(account: self)
+  def reblogged?(status)
+    proper = status&.proper
+    return false unless proper&.id
+
+    Status.find_by(account_id: id, reblog_of_id: proper.id).present?
+  end
   def pinned?(status) = status_pins.exists?(status: status)
 
   def status_matches_filters(status)
