@@ -9,13 +9,17 @@ class RefollowWorker
     target_account = Account.find(target_account_id)
     return unless target_account.activitypub?
 
-    target_account.passive_relationships.where(account: Account.where(domain: nil)).includes(:account).reorder(nil).find_each do |follow|
+    rows = Account.read do |db|
+      FederationAccountQueries::LocalFollowerRelationsForAccount.call(db, target_account_id: target_account.id)
+    end
+    rows.each do |row|
+      follow = Follow.instantiate(row.follow_attributes)
       reblogs   = follow.show_reblogs?
       notify    = follow.notify?
       languages = follow.languages
 
       # Locally unfollow remote account
-      follower = follow.account
+      follower = Account.instantiate(row.account_attributes)
       follower.unfollow!(target_account)
 
       # Schedule re-follow
