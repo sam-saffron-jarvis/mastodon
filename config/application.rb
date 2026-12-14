@@ -4,7 +4,16 @@ require_relative 'boot'
 
 require 'rails'
 
-require 'active_record/railtie'
+require_relative '../lib/mastodon/qsql_runtime'
+
+if Mastodon::QsqlRuntime.ar_free?
+  # Load only the Active Record library for shared exception/type constants
+  # used by gem integrations; no railtie, models, connections or leases.
+  require 'active_record'
+  require 'active_record/connection_adapters/postgresql_adapter'
+else
+  require 'active_record/railtie'
+end
 # require 'active_storage/engine'
 require 'action_controller/railtie'
 require 'action_view/railtie'
@@ -48,8 +57,10 @@ require_relative '../lib/chewy/strategy/mastodon'
 require_relative '../lib/chewy/strategy/bypass_with_warning'
 require_relative '../lib/rails/engine_extensions'
 require_relative '../lib/action_dispatch/remote_ip_extensions'
-require_relative '../lib/active_record/database_tasks_extensions'
-require_relative '../lib/active_record/batches'
+unless Mastodon::QsqlRuntime.ar_free?
+  require_relative '../lib/active_record/database_tasks_extensions'
+  require_relative '../lib/active_record/batches'
+end
 require_relative '../lib/simple_navigation/item_extensions'
 require_relative '../lib/json-canonicalization/floats_fix'
 require_relative '../lib/json-ld/safe_rdf'
@@ -63,7 +74,14 @@ module Mastodon
 
     # Keep Qsql.source on Rails. The separate pool is used only by the
     # admitted HomeTimelineDatabase paths, with read-only leases by default.
-    config.qsql.direct_pool_size = 2
+    if Mastodon::QsqlRuntime.ar_free?
+      # Qsql.with uses our standalone Qsql::Pool source (config/initializers/qsql_runtime.rb).
+      config.qsql.pools = :direct
+      config.qsql.direct_pool_size = nil
+      config.qsql.preload_model_metadata = [].freeze
+    else
+      config.qsql.direct_pool_size = 2
+    end
     config.x.qsql_direct_write_grants = {
       token_tracking: %w(NativeApiAuthQueries::TrackLastUse).freeze,
       everyone_role: %w(NativeApiAuthQueries::InsertEveryone).freeze,

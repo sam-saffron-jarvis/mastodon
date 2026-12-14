@@ -55,7 +55,7 @@ Rails.application.configure do
   end
 
   # Raise exceptions when a reorder occurs in in_batches
-  config.active_record.error_on_ignored_order = true
+  config.active_record.error_on_ignored_order = true unless Mastodon::QsqlRuntime.ar_free?
 
   # Raise exceptions for disallowed deprecations.
   config.active_support.disallowed_deprecation = :raise

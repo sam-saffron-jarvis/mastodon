@@ -1,5 +1,34 @@
 # frozen_string_literal: true
 
+if Mastodon::QsqlRuntime.ar_free?
+  # AR-free runtime base. Models are plain/ActiveModel value classes that use
+  # explicit qsql queries instead of Active Record relations or callbacks.
+  class ApplicationRecord
+    include ActiveModel::Model
+    include ActiveModel::Validations
+
+    class << self
+      def update_index(_type_name, *_args, &_block); end
+    end
+
+    def boolean_with_default(key, default_value)
+      value = respond_to?(key) ? public_send(key) : nil
+
+      if value.nil?
+        default_value
+      else
+        value
+      end
+    end
+
+    # Prevent implicit serialization in ActiveModel::Serializer or other code paths.
+    def as_json(*)
+      raise NotImplementedError
+    end
+  end
+else
+# frozen_string_literal: true
+
 class ApplicationRecord < ActiveRecord::Base
   primary_abstract_class
 
@@ -28,4 +57,5 @@ class ApplicationRecord < ActiveRecord::Base
   def as_json
     raise NotImplementedError
   end
+end
 end

@@ -5,17 +5,23 @@
 module HomeTimelineDatabase
   module_function
 
+  def ar_free?
+    Mastodon::QsqlRuntime.ar_free?
+  end
+
   def direct_available?
+    return true if ar_free?
+
     Rails.env.production? && !Qsql.direct_source.nil?
   end
 
   def configure_sidecar!(app)
-    @primary_config = ActiveRecord::Base.configurations.configs_for(env_name: Rails.env, name: 'primary', include_hidden: true)
     @write_grants = app.config.x.qsql_direct_write_grants
+    @primary_config = ActiveRecord::Base.configurations.configs_for(env_name: Rails.env, name: 'primary', include_hidden: true) unless ar_free?
   end
 
   def with(connection_owner: Status, &block)
-    source = direct_available? ? Qsql.direct_source : Qsql.source
+    source = ar_free? ? Qsql.source : (direct_available? ? Qsql.direct_source : Qsql.source)
     source.with(connection_owner:, &block)
   end
 
@@ -28,7 +34,9 @@ module HomeTimelineDatabase
   end
 
   def with_status_creation_writer(&block)
-    raise ActiveRecord::ReadOnlyError, 'status creation requires the direct writer' unless direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+    unless ar_free? || (direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes)
+      raise ActiveRecord::ReadOnlyError, 'status creation requires the direct writer'
+    end
 
     with_write(:status_creation, Status, &block)
   end
@@ -46,6 +54,7 @@ module HomeTimelineDatabase
   end
 
   def status_creation_reader_available?(model)
+    return true if ar_free?
     return false unless unleased_status_creation_reader_available?(model)
 
     pool = model.connection_pool
@@ -60,7 +69,11 @@ module HomeTimelineDatabase
   end
 
   def default_quote_creation_available?
-    default_quote_creation_enabled? && standalone_primary_writer_available? && Qsql.direct_source.writes_validated?
+    default_quote_creation_enabled? && standalone_primary_writer_available? && writes_validated_source?
+  end
+
+  def writes_validated_source?
+    ar_free? ? Qsql.source.writes_validated? : Qsql.direct_source.writes_validated?
   end
 
   def quote_application_reader_available?
@@ -84,6 +97,7 @@ module HomeTimelineDatabase
   end
 
   def unleased_status_creation_reader_available?(model)
+    return true if ar_free?
     return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
     return false unless model.current_role == :writing && !model.current_preventing_writes && model.current_shard == :default
 
@@ -107,6 +121,8 @@ module HomeTimelineDatabase
   end
 
   def favourite_creation_writer_available?
+    return true if ar_free?
+
     pool = standalone_primary_pool
     return false unless pool && Status.connection_pool.equal?(pool) && Account.connection_pool.equal?(pool)
 
@@ -117,6 +133,7 @@ module HomeTimelineDatabase
   end
 
   def follow_creation_writer_available?
+    return true if ar_free?
     return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
     return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
 
@@ -141,6 +158,7 @@ module HomeTimelineDatabase
 
   def warm_follow_metadata(qsql)
     @follow_metadata_warmed = false
+    return if ar_free?
     return unless Rails.env.production?
     return if qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
     return unless default_follow_write_enabled? || (ENV['QSQL_WRITE_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_READ_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT'] == '1')
@@ -162,6 +180,7 @@ module HomeTimelineDatabase
   end
 
   def warm_quote_tag_metadata(qsql)
+    return if ar_free?
     return unless Rails.env.production? && (ENV['QSQL_WRITE_EXPERIMENT'] == '1' || default_quote_creation_enabled?)
     return if qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
 
@@ -195,6 +214,8 @@ module HomeTimelineDatabase
   end
 
   def standalone_primary_writer_available?
+    return true if ar_free?
+
     pool = standalone_primary_pool
     !pool.nil? && !pool.active_connection?
   end
@@ -215,6 +236,8 @@ module HomeTimelineDatabase
   end
 
   def unbookmark_writer_available?
+    return true if ar_free?
+
     standalone_primary_writer_available? &&
       status_creation_reader_available?(ApplicationRecord) && Qsql.direct_source.writes_validated?
   end
@@ -228,19 +251,31 @@ module HomeTimelineDatabase
   def with_scheduled_status_creation_writer(&block)
     raise ActiveRecord::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?
 
-    pool = ApplicationRecord.connection_pool
-    ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+    unless ar_free?
+      pool = ApplicationRecord.connection_pool
+      ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+    end
     with_write(:scheduled_status_creation, ApplicationRecord, &block)
   end
 
+  def write_grants
+    @write_grants || Rails.application.config.x.qsql_direct_write_grants
+  end
+
   def with_write(operation, connection_owner, &block)
+    if ar_free?
+      raise ActiveRecord::ReadOnlyError, 'direct writes require the writing role' if Mastodon::QsqlRuntime.current_role != :writing
+
+      return Qsql.source.with(connection_owner:, allowed_writes: write_grants.fetch(operation), &block)
+    end
+
     return Qsql.source.with(connection_owner:, &block) unless direct_available?
 
     unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
       raise ActiveRecord::ReadOnlyError, 'direct writes require the Rails writing role'
     end
 
-    Qsql.direct_source.with(connection_owner:, allowed_writes: @write_grants.fetch(operation), &block)
+    Qsql.direct_source.with(connection_owner:, allowed_writes: write_grants.fetch(operation), &block)
   end
 
   def primary_config?(config)

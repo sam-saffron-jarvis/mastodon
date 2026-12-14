@@ -1,0 +1,453 @@
+# frozen_string_literal: true
+
+require 'erb'
+require 'yaml'
+require 'set'
+
+module Mastodon
+  # AR-free runtime support for Mastodon.
+  #
+  # When QSQL_AR_FREE=1 the application boots without the Active Record railtie
+  # and Qsql.with uses a standalone pair of Qsql::Pool connections opened
+  # directly from config/database.yml with libpq (no Active Record pool,
+  # adapter, lease or record). Development/test keep the stock Rails source so
+  # fixtures and existing specs continue to work.
+  module QsqlRuntime
+    ROLE_KEY = :qsql_runtime_role
+    TX_KEY = :qsql_runtime_tx
+
+    module_function
+
+    def ar_free?
+      ENV['QSQL_AR_FREE'] == '1'
+    end
+
+    # Scope the standalone source to the reader pool, matching
+    # DatabaseHelper.with_read_replica when a replica is configured.
+    def with_role(role)
+      previous = Thread.current[ROLE_KEY]
+      Thread.current[ROLE_KEY] = role
+      yield
+    ensure
+      Thread.current[ROLE_KEY] = previous
+    end
+
+    def current_role
+      Thread.current[ROLE_KEY] || :writing
+    end
+
+    def database_configuration
+      path = Rails.root.join('config/database.yml')
+      rendered = ERB.new(File.read(path)).result
+      yaml = YAML.safe_load(rendered, aliases: true, permitted_classes: [Symbol])
+      env = yaml.fetch(Rails.env.to_s)
+      primary = env.fetch('primary')
+      replica = env['replica']
+      [primary, replica]
+    rescue KeyError => e
+      raise Qsql::Error, "qsql runtime database configuration is missing #{e.key.inspect} for #{Rails.env}"
+    end
+
+    # Map a Rails database.yml entry to libpq connection options. Only safe,
+    # documented libpq keys are forwarded; no URL secret is logged.
+    def libpq_params(config)
+      {
+        host: config['host'],
+        port: config['port'],
+        dbname: config['database'],
+        user: config['username'],
+        password: config['password'],
+        sslmode: config['sslmode'],
+        connect_timeout: config['connect_timeout'],
+        application_name: 'mastodon-qsql',
+      }.compact.transform_keys(&:to_sym)
+    end
+
+    def translate_pg_error(error, statement = nil, params = nil)
+      return error unless defined?(ActiveRecord::StatementInvalid)
+
+      prefix = statement&.label
+      message = prefix && !prefix.empty? ? "#{prefix}: #{error.message}" : error.message
+      klass = case error
+              when PG::ReadOnlySqlTransaction then ActiveRecord::ReadOnlyError
+              when PG::UniqueViolation then ActiveRecord::RecordNotUnique
+              when PG::ForeignKeyViolation then ActiveRecord::InvalidForeignKey
+              when PG::NotNullViolation then ActiveRecord::NotNullViolation
+              when PG::SerializationFailure then ActiveRecord::SerializationFailure
+              when PG::QueryCanceled then defined?(ActiveRecord::QueryCanceled) ? ActiveRecord::QueryCanceled : ActiveRecord::StatementInvalid
+              when PG::ConnectionBad, PG::ProtocolViolation then ActiveRecord::ConnectionNotEstablished
+              when PG::Error then ActiveRecord::StatementInvalid
+              end
+      return error unless klass
+
+      klass.new(message)
+    end
+
+    class Transaction
+      def initialize
+        @after_commit = []
+        @after_rollback = []
+      end
+
+      def after_commit(*args, **options, &block)
+        on = options[:on]
+        raise ArgumentError, "unsupported after_commit option #{on.inspect}" if on && on != :commit
+
+        raise ArgumentError, 'after_commit requires a block' unless block
+
+        @after_commit << block
+        self
+      end
+
+      def after_rollback(*args, **options, &block)
+        raise ArgumentError, 'after_rollback requires a block' unless block
+
+        @after_rollback << block
+        self
+      end
+
+      def commit! # :nodoc:
+        callbacks = @after_commit.dup
+        @after_commit.clear
+        @after_rollback.clear
+        callbacks.each(&:call)
+      end
+
+      def rollback! # :nodoc:
+        callbacks = @after_rollback.dup
+        @after_commit.clear
+        @after_rollback.clear
+        callbacks.each(&:call)
+      end
+
+      def merge!(other) # :nodoc:
+        @after_commit.concat(other.instance_variable_get(:@after_commit))
+        @after_rollback.concat(other.instance_variable_get(:@after_rollback))
+        self
+      end
+
+      def discard! # :nodoc:
+        @after_commit.clear
+        @after_rollback.clear
+      end
+    end
+
+    # Write policy for direct qsql pools. Reads are unrestricted; writes must be
+    # exact, validated query labels from config.qsql.allowed_writes. A scoped
+    # lease may narrow (never widen) that set. The reader pool has no grants.
+    class Policy
+      def initialize(source, granted)
+        @source = source
+        @granted = granted
+        @scopes = []
+      end
+
+      def check_transaction! = nil
+      def scoped_writes? = !@scopes.empty?
+
+      def with_scope(labels)
+        @scopes.push(labels)
+        yield
+      ensure
+        @scopes.pop
+      end
+
+      def check_write_allowed!(statement)
+        label = statement.label
+        unless @source.writes_validated?
+          raise read_only_error(label, statement, 'cannot run before config.qsql.allowed_writes passes validation')
+        end
+
+        allowed = @scopes.empty? ? @granted : @scopes.last
+        return if allowed.include?(label)
+
+        reason = if !@granted.include?(label)
+                   "is not in config.qsql.allowed_writes; add #{label.inspect} to allow it on direct pools"
+                 else
+                   'is not permitted by this lease; pass allowed_writes: with the exact label'
+                 end
+        raise read_only_error(label, statement, reason)
+      end
+
+      def check_write!(statement) = check_write_allowed!(statement)
+
+      def translate_pg_error(error, statement = nil, params = nil)
+        QsqlRuntime.translate_pg_error(error, statement, params)
+      end
+
+      private
+
+      def read_only_error(label, statement, reason)
+        klass = defined?(ActiveRecord::ReadOnlyError) ? ActiveRecord::ReadOnlyError : Qsql::Error
+        klass.new("#{label}: write query (#{statement.write_reason}) #{reason}")
+      end
+    end
+
+    # Independent qsql connection source backed by Qsql::Pool over raw
+    # PG::Connection objects. Implements the Source API expected by Qsql.with,
+    # Qsql.source.with(connection_owner:) and Qsql.source.transaction.
+    class StandaloneSource
+      attr_reader :primary_pool, :reader_pool
+
+      def initialize(pool_size:, allowed_writes:, prepare: true, max_prepared: Qsql::DB::MAX_PREPARED, pooler: :auto)
+        @pooler = pooler
+        @options = { prepare:, max_prepared: }.freeze
+        @validated = false
+        @allowed_writes = normalize_grants(allowed_writes)
+        @primary_config, @replica_config = QsqlRuntime.database_configuration
+        @primary_policy = Policy.new(self, @allowed_writes)
+        @reader_policy = Policy.new(self, Set.new.freeze)
+        size = resolve_pool_size(pool_size)
+        @primary_pool = build_pool(@primary_config, size, @primary_policy)
+        @reader_pool = if DatabaseHelper.replica_enabled? && @replica_config
+                         build_pool(@replica_config, size, @reader_policy)
+                       end
+      end
+
+      def writes_validated? = @validated
+
+      def disconnect!
+        @primary_pool&.disconnect!
+        @reader_pool&.disconnect!
+        nil
+      end
+
+      def validate_allowed_writes!
+        return @validated = true if @allowed_writes.empty?
+
+        queries = Qsql::LOCK.synchronize do
+          Qsql.queries.each_with_object({}) do |query, named|
+            name = query.name
+            named[name] = query if name
+          rescue Qsql::DefinitionError
+            next
+          end
+        end
+        bad = @allowed_writes.filter_map do |label|
+          problem = allowed_write_problem(label, queries)
+          "  #{label.inspect}: #{problem}" if problem
+        end
+        @validated = bad.empty?
+        unless @validated
+          raise Qsql::DefinitionError, "Invalid config.qsql.allowed_writes; list exact labels of write queries or variants:\n#{bad.join("\n")}"
+        end
+        true
+      end
+
+      def with(connection_owner: nil, allowed_writes: nil)
+        pool, policy = pool_and_policy
+        unless allowed_writes.nil?
+          raise Qsql::Error, 'allowed_writes requires a validated writer pool' if pool.equal?(@reader_pool)
+
+          scope = normalize_scope(allowed_writes)
+        end
+        pool.with do |db|
+          db.policy ||= policy
+          if scope
+            policy.with_scope(scope) { yield db }
+          else
+            yield db
+          end
+        end
+      end
+
+      # Rails-style transaction API used by existing app/lib callers:
+      #   Qsql.source.transaction(connection_owner: X, requires_new: true) { |db, tx| }
+      # Top-level uses the qsql connection transaction. Nested requires_new uses
+      # a PostgreSQL savepoint and joins the outer transaction on success.
+      def transaction(connection_owner: nil, requires_new: false, isolation: nil)
+        pool, policy = pool_and_policy
+        pool.with do |db|
+          db.policy ||= policy
+          run_transaction(db, requires_new:, isolation:) { |tx| yield db, tx }
+        end
+      end
+
+      def transaction_open?
+        state = Thread.current[TX_KEY]
+        !state.nil? && state[:depth].positive?
+      end
+
+      private
+
+      def run_transaction(db, requires_new:, isolation:)
+        state = Thread.current[TX_KEY]
+        if state && state[:db].equal?(db)
+          if requires_new
+            raise ArgumentError, 'isolation is not supported on nested transactions' unless isolation.nil?
+
+            state[:depth] += 1
+            state[:savepoint] += 1
+            savepoint = "qsql_sp_#{state[:savepoint]}"
+            local = Transaction.new
+            db.pg.exec("SAVEPOINT #{savepoint}").clear
+            begin
+              value = yield local
+              db.pg.exec("RELEASE SAVEPOINT #{savepoint}").clear
+              state[:transaction].merge!(local)
+              value
+            rescue Exception
+              begin
+                if db.pg.transaction_status == PG::PQTRANS_INERROR
+                  db.pg.exec("ROLLBACK TO SAVEPOINT #{savepoint}").clear
+                end
+                db.pg.exec("RELEASE SAVEPOINT #{savepoint}").clear if db.pg.transaction_status == PG::PQTRANS_INTRANS
+              rescue PG::Error
+                # Preserve the original exception; the connection will be retired by qsql on a broken frontend.
+              end
+              local.rollback!
+              raise
+            ensure
+              state[:depth] -= 1
+            end
+          else
+            yield state[:transaction]
+          end
+        else
+          tx = Transaction.new
+          state = { db:, transaction: tx, depth: 1, savepoint: 0 }
+          previous = Thread.current[TX_KEY]
+          Thread.current[TX_KEY] = state
+          committed = false
+          begin
+            value = db.transaction do
+              apply_isolation(db, isolation) if isolation
+              yield tx
+            end
+            committed = true
+            value
+          ensure
+            Thread.current[TX_KEY] = previous
+          end
+          if committed
+            tx.commit!
+          else
+            tx.rollback!
+          end
+        end
+      rescue Exception
+        tx&.rollback! if defined?(tx) && tx && !committed
+        raise
+      end
+
+      def apply_isolation(db, isolation)
+        level = { read_uncommitted: 'READ UNCOMMITTED', read_committed: 'READ COMMITTED',
+                  repeatable_read: 'REPEATABLE READ', serializable: 'SERIALIZABLE' }[isolation.to_sym]
+        raise ArgumentError, "unsupported transaction isolation #{isolation.inspect}" unless level
+
+        db.pg.exec("SET TRANSACTION ISOLATION LEVEL #{level}").clear
+      end
+
+      def pool_and_policy
+        if QsqlRuntime.current_role == :reading
+          if @reader_pool
+            [@reader_pool, @reader_policy]
+          elsif DatabaseHelper.replica_enabled?
+            raise Qsql::Error, 'read replica role requested but no replica pool is configured'
+          else
+            [@primary_pool, @primary_policy]
+          end
+        else
+          [@primary_pool, @primary_policy]
+        end
+      end
+
+      def normalize_grants(labels)
+        list = labels.nil? ? [] : labels
+        raise ArgumentError, 'config.qsql.allowed_writes must be an Array of exact query labels' unless list.is_a?(Array)
+
+        list.map { |label| -String(label) }.to_set.freeze
+      end
+
+      def normalize_scope(labels)
+        labels.is_a?(Array) or raise ArgumentError, 'allowed_writes: must be an Array of exact query labels'
+        labels.map do |label|
+          raise ArgumentError, "allowed_writes: #{label.inspect} is not in config.qsql.allowed_writes" unless label.instance_of?(String) && @allowed_writes.include?(label)
+
+          -label
+        end.freeze
+      end
+
+      def resolve_pool_size(explicit)
+        size = explicit || @primary_config['pool'] || ENV['DB_POOL'] || ENV['MAX_THREADS'] || 5
+        size = Integer(size, exception: false)
+        size && size.positive? ? size : 5
+      end
+
+      def build_pool(config, size, policy)
+        timeout = config['timeout'] ? config['timeout'].to_f / 1000.0 : 5.0
+        Qsql::Pool.new(size:, checkout_timeout: timeout, pooler: @pooler, **@options) do
+          connect(config)
+        end
+      end
+
+      def connect(config)
+        params = QsqlRuntime.libpq_params(config)
+        unless params[:dbname]
+          raise PG::ConnectionBad, "qsql runtime database configuration is missing a database name for #{Rails.env}"
+        end
+
+        pg = PG::Connection.connect(params)
+        apply_session(pg, config)
+        pg
+      rescue Exception
+        pg&.finish unless pg&.finished?
+        raise
+      end
+
+      def apply_session(pg, config)
+        settings = {
+          'client_min_messages' => config['min_messages'] || 'warning',
+          'standard_conforming_strings' => 'on',
+          'intervalstyle' => 'iso_8601',
+          'timezone' => 'UTC',
+          'search_path' => config['schema_search_path'] || config['schema_order'],
+        }
+        (config['variables'] || {}).each { |key, value| settings[key.to_s.downcase] = value }
+        settings['client_encoding'] = 'UTF8' if config['encoding'].present?
+        keys = []
+        values = []
+        settings.each do |key, value|
+          next if value.nil?
+
+          keys << key
+          values << value.to_s
+        end
+        return if keys.empty?
+
+        pg.exec_params(
+          'SELECT set_config(k, v, false) FROM unnest($1::text[], $2::text[]) AS s(k, v)',
+          [PG::TextEncoder::Array.new.encode(keys), PG::TextEncoder::Array.new.encode(values)]
+        ).clear
+      end
+
+      def allowed_write_problem(label, queries)
+        base, parts = label.match(/\A([^\[\]]+)(?:\[([^\[\]]+)\])?\z/)&.captures
+        return 'bad variant syntax; use Namespace::Query[part,...]' unless base
+
+        query = queries[base]
+        unless query
+          if defined?(DidYouMean::SpellChecker)
+            suggestion = DidYouMean::SpellChecker.new(dictionary: queries.keys).correct(base).first
+          end
+          return "unknown query label; did you mean #{suggestion.inspect}?" if suggestion
+          return "unknown query label; check the query's namespace and that its file is loaded"
+        end
+        statement = query
+        if parts
+          begin
+            statement = query.variant(*parts.split(',', -1).map { |part| part.strip.to_sym })
+          rescue Qsql::DefinitionError => error
+            return "bad variant; #{error.message}"
+          end
+          return "use the exact variant label #{statement.label.inspect}" unless label == statement.label
+        end
+        body, = Qsql::SQL.number_binds(query.sql_for(statement.parts))
+        'not a write query; remove it from the allowlist' unless Qsql::SQL.write_reason(body)
+        nil
+      rescue Qsql::DefinitionError => error
+        error.message
+      end
+    end
+  end
+end

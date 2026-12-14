@@ -4,4 +4,4 @@
 # before other initializers as Rails may otherwise memoize a list of migrations
 # excluding the post deployment migrations.
 
-Mastodon::Database.add_post_migrate_path_to_rails
+Mastodon::Database.add_post_migrate_path_to_rails unless Mastodon::QsqlRuntime.ar_free?

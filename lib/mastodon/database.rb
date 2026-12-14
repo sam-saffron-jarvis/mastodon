@@ -28,6 +28,7 @@
 module Mastodon
   module Database
     def self.add_post_migrate_path_to_rails(force: false)
+      return if Mastodon::QsqlRuntime.ar_free?
       return if ENV['SKIP_POST_DEPLOYMENT_MIGRATIONS'] && !force
 
       Rails.application.config.paths['db'].each do |db_path|
