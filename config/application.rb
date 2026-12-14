@@ -31,6 +31,10 @@ require 'mail'
 # you've limited to :test, :development, or :production.
 Bundler.require(*Rails.groups)
 
+# Migration safety tooling is required only when Rails' ActiveRecord railtie is
+# part of the runtime; QSQL_AR_FREE=1 production boots without it.
+require 'strong_migrations' unless Mastodon::QsqlRuntime.ar_free?
+
 require_relative '../lib/exceptions'
 require_relative '../lib/sanitize_ext/sanitize_config'
 require_relative '../lib/paperclip/url_generator_extensions'
