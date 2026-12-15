@@ -17,6 +17,30 @@ class AccountStatusesFilter
     @params          = params
   end
 
+  def page(limit, max_id: nil, min_id: nil, since_id: nil)
+    max = max_id.to_i if max_id.present?
+    after = (min_id.presence || since_id.presence)&.to_i
+    id_range = StatusGraph::Record::ID_RANGE
+    return [] if limit.zero? || (max && max < id_range.begin) || (after && after > id_range.end)
+
+    parts, binds = status_filters(include_discarded: false)
+    return [] unless parts
+
+    ascending = min_id.present?
+    parts += [ascending ? :ascending : :descending, :limit]
+    binds[:limit] = limit
+    if max && id_range.cover?(max)
+      parts << :before
+      binds[:before_id] = max
+    end
+    if after && id_range.cover?(after)
+      parts << :after
+      binds[:after_id] = after
+    end
+
+    statuses = read_statuses(parts, binds)
+    ascending ? statuses.reverse! : statuses
+  end
 
   def results
     Status::Collection.new(with_discarded: -> { load_statuses(include_discarded: true) }) do
@@ -33,7 +57,7 @@ class AccountStatusesFilter
     parts, binds = status_filters(include_discarded: true)
     found = if parts && cast_ids.any?
               Status.read do |db|
-                StatusGraphQueries::ReportableAccountStatusIds.variant(*parts).call(db, **binds, ids: cast_ids.compact.uniq)
+                AccountProfiles::Queries::ReportableAccountStatusIds.variant(*parts).call(db, **binds, ids: cast_ids.compact.uniq)
               end
             else
               []
@@ -54,8 +78,12 @@ class AccountStatusesFilter
     parts, binds = status_filters(include_discarded:)
     return [] unless parts
 
-    query = StatusGraphQueries::AccountStatuses.variant(*parts)
-    Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h) }
+    read_statuses(parts + [:descending], binds)
+  end
+
+  def read_statuses(parts, binds)
+    query = AccountProfiles::Queries::AccountStatuses.variant(*parts)
+    Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h).preload_account(account) }
   end
 
   def status_filters(include_discarded:)

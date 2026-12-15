@@ -15,5 +15,43 @@ module AccountProfiles
       .optional(:without_replies, 'AND (NOT s.reply OR s.in_reply_to_account_id = s.account_id)')
       .optional(:only_media, 'AND EXISTS (SELECT 1 FROM media_attachments m WHERE m.status_id = s.id AND m.account_id = s.account_id)')
       .optional(:tagged, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = :tag_id)')
+
+    fragment :account_status_filter, <<~SQL.squish
+      FROM statuses s
+      WHERE s.account_id = :account_id
+        /*kept*/ /*visibilities*/
+        /*visibility_public_or_private_mentioned*/ /*visibility_list_or_mentioned*/
+        /*visibility_distributable_or_mentioned*/ /*visibility_mentioned*/
+        /*reblog_filter*/ /*pinned*/ /*media*/ /*no_replies*/ /*no_reblogs*/ /*tagged*/
+    SQL
+
+    AccountStatuses = many(<<~SQL)
+      SELECT s.* {account_status_filter}
+        /*before*/ /*after*/
+      ORDER BY s.id /*direction*/ /*limit*/
+    SQL
+    AccountStatuses.optional(:ascending, direction: 'ASC')
+      .optional(:descending, direction: 'DESC')
+      .optional(:before, 'AND s.id < :before_id')
+      .optional(:after, 'AND s.id > :after_id')
+      .optional(:limit, 'LIMIT :limit')
+    ReportableAccountStatusIds = column <<~SQL
+      SELECT s.id {account_status_filter} AND s.id = ANY(:ids::bigint[])
+      ORDER BY s.id DESC
+    SQL
+    [AccountStatuses, ReportableAccountStatusIds].each do |query|
+      query.optional(:kept, 'AND s.deleted_at IS NULL')
+        .optional(:visibilities, 'AND s.visibility = ANY(:visibilities::int[])')
+        .optional(:visibility_public_or_private_mentioned, 'AND (s.visibility IN (0,1) OR (s.visibility = 2 AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id )))')
+        .optional(:visibility_list_or_mentioned, 'AND (s.visibility IN (0,1,2) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id))')
+        .optional(:visibility_distributable_or_mentioned, 'AND (s.visibility IN (0,1) OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id))')
+        .optional(:visibility_mentioned, 'AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer_id)')
+        .optional(:reblog_filter, 'AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses rs JOIN accounts ra ON ra.id = rs.account_id WHERE rs.id = s.reblog_of_id AND (ra.domain IS NULL OR NOT (ra.domain = ANY(:excluded_domains::text[]))) AND NOT (ra.id = ANY(:excluded_account_ids::bigint[]))))')
+        .optional(:pinned, 'AND EXISTS (SELECT 1 FROM status_pins p WHERE p.account_id = :account_id AND p.status_id = s.id)')
+        .optional(:media, 'AND (s.ordered_media_attachment_ids IS NULL OR s.ordered_media_attachment_ids <> \'{}\'::bigint[]) AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id AND ma.account_id = :account_id)')
+        .optional(:no_replies, 'AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)')
+        .optional(:no_reblogs, 'AND s.reblog_of_id IS NULL')
+        .optional(:tagged, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = :tag_id)')
+    end
   end
 end

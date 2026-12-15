@@ -5,9 +5,8 @@ class WebfingerResource
 
   class InvalidRequest < StandardError; end
 
-  def initialize(resource, &find_local)
+  def initialize(resource)
     @resource = resource
-    @find_local = find_local
   end
 
   def account
@@ -64,7 +63,7 @@ class WebfingerResource
   end
 
   def find_local(value, username:)
-    @find_local&.call(value, username:) || (username ? Account.find_local!(value) : Account.local.find(value))
+    username ? Account.find_local!(value) : Account.local.find(value)
   end
 
   def split_acct

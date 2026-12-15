@@ -18,21 +18,7 @@ module WellKnown
     private
 
     def set_account
-      resource = resource_param
-      @account = if NativeFederationRead.enabled?(request, :webfinger, params)
-                   WebfingerResource.new(resource) do |value, username:|
-                     row = NativeFederationRead.instrument(:webfinger) { NativeFederationRead.local_actor(value, username:) }
-                     raise Mastodon::Persistence::RecordNotFound if row == :missing
-
-                     row
-                   end.account
-                 else
-                   WebfingerResource.new(resource).account
-                 end
-    end
-
-    def resource_param
-      params.require(:resource)
+      @account = WebfingerResource.new(params.require(:resource)).account
     end
 
     def check_account_suspension

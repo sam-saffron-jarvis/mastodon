@@ -257,10 +257,8 @@ RSpec.describe 'ActivityPub Outboxes' do
     end
   end
 
-  describe 'native outbox pages' do
-    let(:native_headers) { { 'X-Qsql-Native' => '1' } }
-
-    it 'batches only eligible self-replies without changing a continuation' do
+  describe 'outbox pages' do
+    it 'batches only eligible self-replies without changing a continuation', :aggregate_failures do
       first_note = Fabricate(:status, account: account, visibility: :unlisted)
       reblog = Fabricate(:status, account: account, reblog: Fabricate(:status), visibility: :public)
       second_note = Fabricate(:status, account: account, visibility: :public)
@@ -269,9 +267,9 @@ RSpec.describe 'ActivityPub Outboxes' do
       eligible = fabricate_self_replies(first_note)
       path = account_outbox_path(account_username: account.username, page: true, max_id: cursor.id, since_id: first_note.id - 1)
 
-      stock_sql = outbox_sql { get path }
+      labels = outbox_queries { get path }
+
       expect(response).to have_http_status(200)
-      stock = outbox_response
       items = response.parsed_body.fetch(:orderedItems)
       tag_manager = ActivityPub::TagManager.instance
       expect(items.pluck(:id)).to eq([third_note, second_note, reblog, first_note].map { |status| tag_manager.activity_uri_for(status) })
@@ -280,59 +278,57 @@ RSpec.describe 'ActivityPub Outboxes' do
         next: tag_manager.replies_uri_for(first_note, page: true, min_id: eligible[4].id)
       )
       expect(items.first.dig(:object, :replies, :first, :items)).to eq([])
-      expect(stock_sql.grep(/"statuses"\."in_reply_to_id" =/).size).to eq(3)
-
-      native_sql = outbox_sql { get path, headers: native_headers }
-      expect(outbox_response).to eq(stock)
-      expect(native_sql.grep(/NativeFederationReadQueries::PublicOutbox\[after,before,descending\]/).size).to eq(1)
-      expect(native_sql.grep(/"statuses"\."in_reply_to_id" =/)).to be_empty
+      expect(labels.grep(/AccountProfiles::Queries::AccountStatuses/).size).to eq(1)
+      expect(labels.grep('FederationReplies::Queries::OutboxSelfReplies').size).to eq(1)
+      expect(labels).not_to include('StatusGraphQueries::SelfRepliesForStatus')
     end
 
-    it 'preserves ascending selection and descending presentation for min_id' do
+    it 'selects the next IDs in ascending order and presents them newest first', :aggregate_failures do
       stub_const('ActivityPub::OutboxesController::LIMIT', 2)
       cursor, first, second, = Array.new(4) { Fabricate(:status, account: account, visibility: :public) }
       path = account_outbox_path(account_username: account.username, page: true, min_id: cursor.id, since_id: second.id)
+
       get path
+
       expect(response).to have_http_status(200)
-      stock = outbox_response
       tag_manager = ActivityPub::TagManager.instance
       expect(response.parsed_body).to include(
         orderedItems: [second, first].map { |status| a_hash_including(id: tag_manager.activity_uri_for(status)) },
         next: tag_manager.outbox_uri_for(account, page: true, max_id: first.id),
         prev: tag_manager.outbox_uri_for(account, page: true, min_id: second.id)
       )
-
-      native_sql = outbox_sql { get path, headers: native_headers }
-      expect(outbox_response).to eq(stock)
-      expect(native_sql.grep(/NativeFederationReadQueries::PublicOutbox\[after\]/).size).to eq(1)
     end
 
-    it 'keeps continuations with a Signature-Input header on the stock page query' do
+    it 'preserves the public page and its continuations when a Signature-Input header supplies no verified account' do
       path = account_outbox_path(account_username: account.username, page: true)
-      headers = { 'Signature-Input' => 'sig1=("@method")' }
-      get path, headers: headers
+      get path
       expect(response).to have_http_status(200)
-      stock = outbox_response
+      public_page = outbox_response
 
-      native_sql = outbox_sql { get path, headers: headers.merge(native_headers) }
-      expect(outbox_response).to eq(stock)
-      expect(native_sql.grep(/NativeFederationReadQueries::PublicOutbox/)).to be_empty
+      get path, headers: { 'Signature-Input' => 'sig1=("@method")' }
+
+      expect(outbox_response).to eq(public_page)
     end
 
-    it 'keeps signed follower pages (including private entries) on the stock page query' do
+    it 'batches replies to the signed follower page without exposing the private status anonymously', :aggregate_failures do
       follower = Fabricate(:remote_account)
       follower.follow!(account)
+      private_status = Fabricate(:status, account: account, visibility: :private)
+      private_id = ActivityPub::TagManager.instance.activity_uri_for(private_status)
       path = account_outbox_path(account_username: account.username, page: true)
-      get path, headers: {}, sign_with: follower
+
+      labels = outbox_queries { get path, sign_with: follower }
+
       expect(response).to have_http_status(200)
       expect(response.headers['Cache-Control']).to eq('private, no-store')
-      expect(response.parsed_body[:orderedItems].size).to eq(3)
-      stock = outbox_response
+      expect(response.parsed_body[:orderedItems].pluck(:id)).to include(private_id)
+      expect(labels.grep('FederationReplies::Queries::OutboxSelfReplies').size).to eq(1)
+      expect(labels).not_to include('StatusGraphQueries::SelfRepliesForStatus')
 
-      native_sql = outbox_sql { get path, headers: native_headers, sign_with: follower }
-      expect(outbox_response).to eq(stock)
-      expect(native_sql.grep(/NativeFederationReadQueries::PublicOutbox/)).to be_empty
-      expect(native_sql.grep(/"statuses"\."in_reply_to_id" =/).size).to eq(3)
+      get path
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body[:orderedItems].pluck(:id)).not_to include(private_id)
     end
   end
 
@@ -350,10 +346,8 @@ RSpec.describe 'ActivityPub Outboxes' do
     [response.status, response.body, response.headers.slice('Content-Type', 'Cache-Control', 'ETag', 'Vary', 'Link')]
   end
 
-  def outbox_sql(&block)
-    capture_notifications(/\Asql\.(active_record|qsql)\z/, &block).filter_map do |event|
-      event.payload[:sql] unless event.payload[:cached]
-    end
+  def outbox_queries(&block)
+    capture_notifications('sql.qsql', &block).filter_map { |event| event.payload[:label] }
   end
 
   def ap_public_collection

@@ -7,6 +7,21 @@ RSpec.describe 'Status Activity' do
     let(:account) { Fabricate(:account) }
     let(:status)  { Fabricate(:status, account: account) }
 
+    it 'resolves a numeric activity ID with or without the retired experiment header', :aggregate_failures do
+      path = activity_ap_account_status_path(account.id, status, format: :json)
+      get path
+      expect(response).to have_http_status(200)
+      activity = response.parsed_body
+      expect(activity.dig(:object, :content)).to include(status.text)
+
+      get path, headers: { 'X-Qsql-Native' => '1' }
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body).to eq(activity)
+
+      get activity_ap_account_status_path(Fabricate(:account).id, status, format: :json)
+      expect(response).to have_http_status(404)
+    end
+
     context 'when signed out' do
       subject { get activity_account_status_path(account.username, status) }
 
