@@ -92,7 +92,7 @@ class Status
 
   def visibility=(value)
     self.visibility_value = if value.is_a?(String) || value.is_a?(Symbol)
-                              VISIBILITIES.index(value.to_s)
+                              VISIBILITIES.index(value.to_s) || -1
                             else
                               value
                             end
@@ -606,10 +606,20 @@ class Status
                           end
   end
 
+  class StatusEditList < Array
+    def ordered
+      sort_by(&:id)
+    end
+
+    def pluck(*columns)
+      map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
+    end
+  end
+
   def edits
     return @edits if defined?(@edits)
 
-    @edits = id ? graph_list(StatusGraphQueries::StatusEditsForStatus, id, StatusEdit) : []
+    @edits = id ? StatusEditList.new(graph_list(StatusGraphQueries::StatusEditsForStatus, id, StatusEdit)) : StatusEditList.new
   end
 
   def reblogs
@@ -816,9 +826,30 @@ class Status
   class Collection
     include Enumerable
 
-    def initialize(with_discarded: nil, &loader)
+    def initialize(with_discarded: nil, account_id: nil, &loader)
       @loader = loader
       @with_discarded_loader = with_discarded
+      @account_id = account_id
+    end
+
+    def build(attributes = nil, **kwargs)
+      attrs = (attributes || {}).to_h.symbolize_keys.merge(kwargs)
+      attrs[:account_id] ||= @account_id if @account_id
+      Status.new(attrs)
+    end
+
+    def create(attributes = nil, **kwargs, &block)
+      record = build(attributes, **kwargs)
+      block&.call(record)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs, &block)
+      record = build(attributes, **kwargs)
+      block&.call(record)
+      record.save!
+      record
     end
 
     def with_discarded
@@ -971,13 +1002,23 @@ class Status
   end
 
   class ScopedCollection < Collection
+    PARTS_ORDER = %i(
+      reblog_only poll_only no_polls without_replies not_reply without_reblogs reply_to_account
+      not_replying_to remote local tagged_any tagged_all tagged_none excluded_accounts excluded_domains
+      without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page ids none
+    ).freeze
+
     def initialize(parts = [], binds = {})
-      @parts = parts.dup
+      @parts = self.class.normalize_parts(parts)
       @binds = binds.dup
       super() { self.class.load_rows(@parts, @binds) }
     end
 
     attr_reader :parts, :binds
+
+    def self.normalize_parts(parts)
+      parts.uniq.sort_by { |part| PARTS_ORDER.index(part) || PARTS_ORDER.size }
+    end
 
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
@@ -985,7 +1026,7 @@ class Status
         uris = Array(attrs[:uri]).compact
         return nil if uris.empty?
 
-        query = StatusGraphQueries::StatusScoped.variant(*@parts, :uri)
+        query = StatusGraphQueries::StatusScoped.variant(*self.class.normalize_parts(@parts + [:uri]))
         row = Status.read { |db| query.call(db, **@binds.merge(uris: uris)) }.first
         return row && Status.instantiate(row.to_h.stringify_keys)
       end
@@ -1003,7 +1044,7 @@ class Status
 
     def merge!(other)
       if other.is_a?(ScopedCollection)
-        @parts = (@parts + other.parts).uniq
+        @parts = self.class.normalize_parts(@parts + other.parts)
         @binds = @binds.merge(other.binds)
         @to_a = nil
         self
@@ -1013,7 +1054,8 @@ class Status
     end
 
     def self.load_rows(parts, binds)
-      query = parts.empty? ? StatusGraphQueries::StatusScoped : StatusGraphQueries::StatusScoped.variant(*parts)
+      normalized = normalize_parts(parts)
+      query = normalized.empty? ? StatusGraphQueries::StatusScoped : StatusGraphQueries::StatusScoped.variant(*normalized)
       Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
     end
   end
@@ -1120,7 +1162,7 @@ class Status
             .map { |row| instantiate(row.to_h.stringify_keys) }
             .then { |rows| discarded ? rows : rows.reject(&:discarded?) }
         end
-        return Collection.new(with_discarded: -> { loader.call(true) }) { loader.call(include_discarded) }
+        return Collection.new(with_discarded: -> { loader.call(true) }, account_id: account_id) { loader.call(include_discarded) }
       end
       if attrs.keys == [:reblog_of_id]
         ids = Array(attrs[:reblog_of_id]).compact
@@ -1132,7 +1174,43 @@ class Status
         end
       end
 
-      raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}"
+      parts = []
+      binds = {}
+      if attrs.key?(:account_id)
+        value = attrs.delete(:account_id)
+        value = value.id if value.respond_to?(:id)
+        parts << :account_page
+        binds[:account_id] = value
+      end
+      if attrs.key?(:id)
+        parts << :ids
+        binds[:ids] = Array(attrs.delete(:id)).map { |id| cast_id(id.respond_to?(:id) ? id.id : id) }.compact
+      end
+      if attrs.key?(:text)
+        parts << :text
+        binds[:text] = attrs.delete(:text)
+      end
+      if attrs.key?(:language)
+        parts << :language
+        binds[:languages] = Array(attrs.delete(:language)).compact
+      end
+      if attrs.key?(:visibility)
+        value = attrs.delete(:visibility)
+        values = Array(value).map { |v| v.is_a?(String) || v.is_a?(Symbol) ? VISIBILITIES.index(v.to_s) : v.to_i }
+        parts << :visibility
+        binds[:visibilities] = values
+      end
+      if attrs.key?(:in_reply_to_id)
+        parts << :in_reply_to_id
+        binds[:in_reply_to_id] = attrs.delete(:in_reply_to_id)
+      end
+      if attrs.key?(:reblog_of_id)
+        parts << :reblog_of_id
+        binds[:reblog_of_id] = Array(attrs.delete(:reblog_of_id)).map { |v| v.respond_to?(:id) ? v.id : v }
+      end
+      raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}" unless attrs.empty?
+
+      ScopedCollection.new(parts, binds)
     end
 
     def count

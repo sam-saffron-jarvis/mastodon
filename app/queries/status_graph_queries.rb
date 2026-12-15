@@ -78,7 +78,8 @@ module StatusGraphQueries
       /*reblog_only*/ /*poll_only*/ /*no_polls*/ /*without_replies*/ /*not_reply*/
       /*without_reblogs*/ /*reply_to_account*/ /*not_replying_to*/ /*remote*/ /*local*/
       /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
-      /*without_empty_attachments*/ /*uri*/ /*none*/
+      /*without_empty_attachments*/ /*uri*/ /*text*/ /*language*/ /*visibility*/ /*in_reply_to_id*/
+      /*reblog_of_id*/ /*account_page*/ /*ids*/ /*none*/
     ORDER BY s.id DESC
   SQL
   StatusScoped.optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
@@ -98,6 +99,13 @@ module StatusGraphQueries
     .optional(:excluded_domains, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[]))))')
     .optional(:without_empty_attachments, 'AND (s.ordered_media_attachment_ids IS NULL OR s.ordered_media_attachment_ids <> \'{}\'::bigint[])')
     .optional(:uri, 'AND s.uri = ANY(:uris::text[])')
+    .optional(:text, 'AND s.text = :text')
+    .optional(:language, 'AND s.language = ANY(:languages::text[])')
+    .optional(:visibility, 'AND s.visibility = ANY(:visibilities::int[])')
+    .optional(:in_reply_to_id, 'AND s.in_reply_to_id = :in_reply_to_id')
+    .optional(:reblog_of_id, 'AND s.reblog_of_id = ANY(:reblog_of_id::bigint[])')
+    .optional(:account_page, 'AND s.account_id = :account_id')
+    .optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
     .optional(:none, 'AND FALSE')
 
   StatusHasWarning = value <<~SQL
