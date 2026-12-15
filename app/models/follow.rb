@@ -220,7 +220,15 @@ class Follow
       record
     end
     def build(attrs = {})
-      Follow.new(normalize_attributes(@create_with.merge(attrs).merge(@conditions)))
+      attributes = @create_with.symbolize_keys.merge(attrs.symbolize_keys)
+      %i(account target_account).each do |name|
+        foreign_key = :"#{name}_id"
+        if conditions.key?(name) || conditions.key?(foreign_key)
+          attributes.delete(name)
+          attributes.delete(foreign_key)
+        end
+      end
+      Follow.new(attributes.merge(conditions))
     end
     def create(attrs = {}, &block)
       record = build(attrs)
@@ -265,16 +273,6 @@ class Follow
 
     def build_record(conditions)
       build(conditions)
-    end
-
-    def normalize_attributes(attrs)
-      attrs.transform_keys(&:to_sym).each_with_object({}) do |(k, v), out|
-        if %i(account target_account).include?(k)
-          out[:"#{k}_id"] = v.respond_to?(:id) ? v.id : v
-        else
-          out[k] = v
-        end
-      end
     end
 
     def apply_conditions(conditions)
@@ -452,18 +450,6 @@ class Follow
       record
     end
 
-    def normalize_condition_keys(attributes)
-      return attributes unless attributes.is_a?(Hash)
-
-      attributes.transform_keys(&:to_sym).each_with_object({}) do |(k, v), out|
-        if %i(account target_account).include?(k)
-          out[:"#{k}_id"] = v.respond_to?(:id) ? v.id : v
-        else
-          out[k] = v
-        end
-      end
-    end
-
     def load_collection(collection)
       parts = collection.send(:parts).uniq
       binds = collection.send(:binds)
@@ -491,7 +477,7 @@ class Follow
     @destroyed = false
     @preloaded = {}
     super()
-    assign_attributes(Follow.normalize_condition_keys(attributes)) if attributes
+    assign_attributes(attributes) if attributes
     @original_attributes = current_attributes
   end
 
