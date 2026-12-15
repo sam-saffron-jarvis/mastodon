@@ -27,7 +27,7 @@ module Relationships::Reads
   def policies(viewer_id, ids, domains, skip_blocking_and_muting: false)
     ids = account_ids(ids)
     domains = skip_blocking_and_muting ? [] : Array(domains).compact.map(&:to_s).uniq
-    query = skip_blocking_and_muting ? Queries::Policies : Queries::Policies.variant(:blocking_and_muting)
+    query = skip_blocking_and_muting ? Queries::FollowAndIncomingBlockPolicies : Queries::Policies
     rows, blocked_domains = read_with_domains(query, viewer_id, ids, domains)
     maps = { blocked_by: {}, following: {} }
     maps.merge!(blocking: {}, muting: {}, domain_blocking_by_domain: blocked_domains.index_with(true)) unless skip_blocking_and_muting

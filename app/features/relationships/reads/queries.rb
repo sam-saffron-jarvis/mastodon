@@ -47,20 +47,28 @@ module Relationships::Reads::Queries
 
   BlockedDomains = column 'SELECT domain FROM account_domain_blocks WHERE account_id = :viewer_id AND domain = ANY(:domains::varchar[])'
 
-  Policies = many(<<~SQL).skip_if_empty(:ids)
-    SELECT targets.id, f.id IS NOT NULL AS following, f.show_reblogs, f.notify, f.languages,
-           rb.id IS NOT NULL AS blocked_by /*policy_columns*/
+  fragment :policy_columns, <<~SQL
+    targets.id, f.id IS NOT NULL AS following, f.show_reblogs, f.notify, f.languages,
+    rb.id IS NOT NULL AS blocked_by
+  SQL
+
+  fragment :policy_source, <<~SQL
     FROM unnest(:ids::bigint[]) AS targets(id)
     LEFT JOIN follows f ON f.account_id = :viewer_id AND f.target_account_id = targets.id
     LEFT JOIN blocks rb ON rb.account_id = targets.id AND rb.target_account_id = :viewer_id
-    /*policy_joins*/
   SQL
-  Policies.optional(:blocking_and_muting,
-                    policy_columns: ', b.id IS NOT NULL AS blocking, m.id IS NOT NULL AS muting, m.hide_notifications, m.expires_at',
-                    policy_joins: <<~SQL)
-                      LEFT JOIN blocks b ON b.account_id = :viewer_id AND b.target_account_id = targets.id
-                      LEFT JOIN mutes m ON m.account_id = :viewer_id AND m.target_account_id = targets.id
-                    SQL
+
+  Policies = many(<<~SQL).skip_if_empty(:ids)
+    SELECT {policy_columns}, b.id IS NOT NULL AS blocking,
+           m.id IS NOT NULL AS muting, m.hide_notifications, m.expires_at
+    {policy_source}
+    LEFT JOIN blocks b ON b.account_id = :viewer_id AND b.target_account_id = targets.id
+    LEFT JOIN mutes m ON m.account_id = :viewer_id AND m.target_account_id = targets.id
+  SQL
+
+  FollowAndIncomingBlockPolicies = many(<<~SQL).skip_if_empty(:ids)
+    SELECT {policy_columns} {policy_source}
+  SQL
 
   FollowsAny = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM follows WHERE account_id = :viewer_id)
