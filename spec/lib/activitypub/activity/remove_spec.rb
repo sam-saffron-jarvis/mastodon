@@ -83,7 +83,7 @@ RSpec.describe ActivityPub::Activity::Remove do
 
       it 'deletes the collection' do
         expect { subject.perform }
-          .to change(sender.collections, :count).by(-1)
+          .to change { sender.collections.count }.by(-1)
           .and change(CollectionItem, :count).by(-1)
       end
     end

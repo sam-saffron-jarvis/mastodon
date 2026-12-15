@@ -54,7 +54,7 @@ RSpec.describe ActivityPub::ProcessFeaturedCollectionService do
 
   context 'when URIs match up' do
     it 'creates a collection and queues jobs to handle its items' do
-      expect { subject.call(account, featured_collection_json) }.to change(account.collections, :count).by(1)
+      expect { subject.call(account, featured_collection_json) }.to change { account.collections.count }.by(1)
 
       new_collection = account.collections.last
       expect(new_collection.uri).to eq 'https://example.com/featured_collections/1'
@@ -80,7 +80,7 @@ RSpec.describe ActivityPub::ProcessFeaturedCollectionService do
     end
 
     it 'sets language and summary correctly' do
-      expect { subject.call(account, featured_collection_json) }.to change(account.collections, :count).by(1)
+      expect { subject.call(account, featured_collection_json) }.to change { account.collections.count }.by(1)
 
       new_collection = account.collections.last
       expect(new_collection.language).to eq 'en'

@@ -198,6 +198,13 @@ class Collection
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Collection with 'id'=#{id.inspect}"
     end
 
+    def by_uri(uri)
+      return if uri.blank?
+
+      row = read { |db| FeaturedCollections::Queries::ByUri.call(db, uri:) }
+      instantiate(row.to_h) if row
+    end
+
     def owned_by_uri(account_id:, uri:)
       return if uri.blank?
 

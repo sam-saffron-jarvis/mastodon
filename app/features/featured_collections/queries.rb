@@ -3,6 +3,7 @@
 module FeaturedCollections::Queries
   extend Qsql::Queries
 
+  ByUri = one 'SELECT * FROM collections WHERE uri = :uri'
   OwnedByUri = one 'SELECT * FROM collections WHERE account_id = :account_id AND uri = :uri'
   OwnedById = one 'SELECT * FROM collections WHERE account_id = :account_id AND id = :id'
   OwnedCount = value 'SELECT count(*) FROM collections WHERE account_id = :account_id'
