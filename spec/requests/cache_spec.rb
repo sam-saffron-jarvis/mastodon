@@ -36,14 +36,15 @@ module TestEndpoints
 
   # Endpoints that should be cachable when accessed anonymously but have a Vary
   # on Authorization to prevent logged-in users from getting values from logged-out cache.
+  POLL_PATH = '/api/v1/polls/:id'
+
   AUTHORIZATION_DEPENDENT_CACHABLE = %w(
     /api/v1/accounts/lookup?acct=alice
     /api/v1/statuses/110224538612341312
     /api/v1/statuses/110224538612341312/context
-    /api/v1/polls/123456789
     /api/v1/trends/statuses
     /api/v1/directory
-  ).freeze
+  ).push(POLL_PATH).freeze
 
   # Private status that should only be returned with to a valid signature from
   # a specific user.
@@ -175,9 +176,10 @@ RSpec.describe 'Caching behavior' do
     alice = Fabricate(:account, username: 'alice')
     user = Fabricate(:moderator_user, email: 'user@host.example')
     status = Fabricate(:status, account: alice, id: 110_224_538_612_341_312)
-    Fabricate(:status, account: alice, id: 110_224_538_643_211_312, visibility: :private)
+    private_status = Fabricate(:status, account: alice, id: 110_224_538_643_211_312, visibility: :private)
     Fabricate(:invite, code: 'abcdef')
-    Fabricate(:poll, status: status, account: alice, id: 123_456_789)
+    @poll_id = Fabricate(:poll, status: status, account: alice).id
+    @private_poll_id = Fabricate(:poll, status: private_status, account: alice).id
     Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read')
 
     user.account.follow!(alice)
@@ -218,9 +220,9 @@ RSpec.describe 'Caching behavior' do
 
     TestEndpoints::AUTHORIZATION_DEPENDENT_CACHABLE.each do |endpoint|
       describe endpoint do
-        before { get endpoint }
+        before { get cache_endpoint_path(endpoint) }
 
-        it_behaves_like 'cachable response'
+        it_behaves_like 'cachable response', http_success: endpoint == TestEndpoints::POLL_PATH
 
         it 'has a Vary on Authorization' do
           expect(response_vary_headers).to include('authorization')
@@ -244,6 +246,14 @@ RSpec.describe 'Caching behavior' do
 
         it_behaves_like 'non-cacheable error'
       end
+    end
+
+    it 'does not cache a private poll anonymously', :aggregate_failures do
+      get "/api/v1/polls/#{@private_poll_id}"
+
+      expect(response).to have_http_status(404)
+      expect(response.cache_control).to include(private: true, no_store: true)
+      expect(response.cache_control[:public]).to be_falsy
     end
 
     describe '/api/v1/instance/domain_blocks' do
@@ -340,10 +350,10 @@ RSpec.describe 'Caching behavior' do
     TestEndpoints::AUTHORIZATION_DEPENDENT_CACHABLE.each do |endpoint|
       describe endpoint do
         before do
-          get endpoint, headers: { 'Authorization' => "Bearer #{token.token}" }
+          get cache_endpoint_path(endpoint), headers: { 'Authorization' => "Bearer #{token.token}" }
         end
 
-        it_behaves_like 'non-cacheable response'
+        it_behaves_like 'non-cacheable response', http_success: endpoint == TestEndpoints::POLL_PATH
 
         it 'has a Vary on Authorization' do
           expect(response_vary_headers).to include('authorization')
@@ -580,7 +590,7 @@ RSpec.describe 'Caching behavior' do
 
       (TestEndpoints::REQUIRE_TOKEN + TestEndpoints::AUTHORIZATION_DEPENDENT_CACHABLE + TestEndpoints::DisabledAnonymousAPI::REQUIRE_TOKEN).each do |endpoint|
         describe endpoint do
-          before { get endpoint }
+          before { get cache_endpoint_path(endpoint) }
 
           it_behaves_like 'non-cacheable error'
         end
@@ -602,10 +612,10 @@ RSpec.describe 'Caching behavior' do
       TestEndpoints::AUTHORIZATION_DEPENDENT_CACHABLE.each do |endpoint|
         describe endpoint do
           before do
-            get endpoint, headers: { 'Authorization' => "Bearer #{token.token}" }
+            get cache_endpoint_path(endpoint), headers: { 'Authorization' => "Bearer #{token.token}" }
           end
 
-          it_behaves_like 'non-cacheable response'
+          it_behaves_like 'non-cacheable response', http_success: endpoint == TestEndpoints::POLL_PATH
 
           it 'has a Vary on Authorization' do
             expect(response_vary_headers).to include('authorization')
@@ -626,6 +636,10 @@ RSpec.describe 'Caching behavior' do
   end
 
   private
+
+  def cache_endpoint_path(endpoint)
+    endpoint == TestEndpoints::POLL_PATH ? "/api/v1/polls/#{@poll_id}" : endpoint
+  end
 
   def response_vary_headers
     response.headers['Vary']&.split(',')&.map { |x| x.strip.downcase }
