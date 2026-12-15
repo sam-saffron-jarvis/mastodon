@@ -172,6 +172,7 @@ module NativeFollowReads
   private_class_method :policy_read
 
   def self.supported?(*models)
+    return false if Mastodon::QsqlRuntime.ar_free?
     return false if DatabaseHelper.replica_enabled? || ApplicationRecord.current_role != :writing || ApplicationRecord.current_preventing_writes
     return false unless ApplicationRecord.current_shard == :default
 
@@ -179,6 +180,10 @@ module NativeFollowReads
     return false unless pool.equal?(ActiveRecord::Base.connection_pool) && !pool.active_connection&.transaction_open?
 
     models.all? do |model|
+      # This plain record issues its queries using ApplicationRecord's pool;
+      # the domain block lookup has no implicit model scopes.
+      next true if model == AccountDomainBlock
+
       model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
     end
   end
