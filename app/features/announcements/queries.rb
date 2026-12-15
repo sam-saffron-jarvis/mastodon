@@ -71,9 +71,13 @@ module Announcements::Queries
   SQL
 
   Edit = one <<~SQL
-    UPDATE announcements SET all_day = :all_day, ends_at = :ends_at, starts_at = :starts_at,
-      scheduled_at = CASE WHEN published THEN scheduled_at ELSE :scheduled_at END,
-      text = :text, updated_at = :now
+    UPDATE announcements
+    SET all_day = CASE WHEN 'all_day' = ANY(:changed::text[]) THEN :all_day::boolean ELSE all_day END,
+        ends_at = CASE WHEN 'ends_at' = ANY(:changed::text[]) THEN :ends_at::timestamp ELSE ends_at END,
+        starts_at = CASE WHEN 'starts_at' = ANY(:changed::text[]) THEN :starts_at::timestamp ELSE starts_at END,
+        scheduled_at = CASE WHEN NOT published AND 'scheduled_at' = ANY(:changed::text[]) THEN :scheduled_at::timestamp ELSE scheduled_at END,
+        text = CASE WHEN 'text' = ANY(:changed::text[]) THEN :text::text ELSE text END,
+        updated_at = :now
     WHERE id = :id RETURNING #{COLUMNS}
   SQL
 

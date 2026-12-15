@@ -25,6 +25,8 @@ class Announcement
   extend ActiveModel::Naming
 
   INSERT_LABEL = 'Announcements::Queries::Insert'.freeze
+  EDITABLE_FIELDS = %w(all_day ends_at starts_at scheduled_at text).freeze
+  ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
   attribute :id, :integer, limit: 8
   attribute :all_day, :boolean, default: false
@@ -89,21 +91,24 @@ class Announcement
     end
 
     def find(id)
-      row = read { |db| Announcements::Queries::Find.call(db, id:) }
+      cast = cast_id(id)
+      row = read { |db| Announcements::Queries::Find.call(db, id: cast) } if cast
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}" unless row
 
       from_row(row)
     end
 
     def find_published!(id)
-      row = read { |db| Announcements::Queries::FindPublished.call(db, id:) }
+      cast = cast_id(id)
+      row = read { |db| Announcements::Queries::FindPublished.call(db, id: cast) } if cast
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}" unless row
 
       from_row(row)
     end
 
     def exists?(id)
-      !id.nil? && read { |db| Announcements::Queries::Exists.call(db, id:) }
+      cast = cast_id(id)
+      !cast.nil? && read { |db| Announcements::Queries::Exists.call(db, id: cast) }
     end
 
     def any_published?
@@ -125,6 +130,13 @@ class Announcement
       record.save!
       record
     end
+    private
+
+    def cast_id(id)
+      ID_TYPE.serialize(id)
+    rescue ActiveModel::RangeError
+      nil
+    end
   end
 
   def initialize(attributes = nil)
@@ -141,7 +153,7 @@ class Announcement
   def reload
     fresh = self.class.find(id)
     assign_attributes(fresh.attributes)
-    @new_record = false
+    mark_persisted!
     @destroyed = false
     @mentions = nil
     @statuses = nil
@@ -232,7 +244,7 @@ class Announcement
 
   def edit(fields)
     changes = fields.to_h.symbolize_keys
-    unknown = changes.keys - %i(all_day ends_at starts_at scheduled_at text)
+    unknown = changes.keys.map(&:to_s) - EDITABLE_FIELDS
     raise ArgumentError, "Not editable: #{unknown.join(', ')}" if unknown.any?
 
     assign_attributes(changes)
@@ -279,8 +291,11 @@ class Announcement
   def save_edits
     return false unless valid?
 
+    changed = EDITABLE_FIELDS.reject { |name| attributes.fetch(name) == @saved_fields.fetch(name) }
+    return true if changed.empty?
+
     row = self.class.write('Announcements::Queries::Edit') do |db|
-      Announcements::Queries::Edit.call(db, id:, all_day: all_day?, ends_at:, scheduled_at:, starts_at:, text:, now: Time.now.utc)
+      Announcements::Queries::Edit.call(db, id:, changed:, all_day: all_day?, ends_at:, scheduled_at:, starts_at:, text:, now: Time.now.utc)
     end
     load_row!(row)
     true
@@ -299,6 +314,7 @@ class Announcement
   end
 
   def mark_persisted!
+    @saved_fields = attributes.slice(*EDITABLE_FIELDS)
     @new_record = false
   end
 
