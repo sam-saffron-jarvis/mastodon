@@ -314,6 +314,14 @@ class Appeal
     self.account_warning_id = value
   end
 
+  def approved_by_account
+    Account.find_by(id: approved_by_account_id) if approved_by_account_id
+  end
+
+  def rejected_by_account
+    Account.find_by(id: rejected_by_account_id) if rejected_by_account_id
+  end
+
   def approved? = approved_at.present?
   def rejected? = rejected_at.present?
   def pending? = !approved? && !rejected?

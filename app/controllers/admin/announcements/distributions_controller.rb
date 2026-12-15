@@ -5,7 +5,7 @@ class Admin::Announcements::DistributionsController < Admin::BaseController
 
   def create
     authorize @announcement, :distribute?
-    @announcement.touch(:notification_sent_at)
+    @announcement.mark_notified!
     Admin::DistributeAnnouncementNotificationWorker.perform_async(@announcement.id)
     redirect_to admin_announcements_path
   end

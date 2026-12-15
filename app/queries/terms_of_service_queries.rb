@@ -51,6 +51,11 @@ module TermsOfServiceQueries
     WHERE id = :id RETURNING effective_date, updated_at
   SQL
 
+  MarkNotified = one <<~SQL
+    UPDATE terms_of_services SET notification_sent_at = :now, updated_at = :now
+    WHERE id = :id RETURNING notification_sent_at, updated_at
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO terms_of_services (changelog, effective_date, notification_sent_at, published_at, text, created_at, updated_at)
     VALUES (:changelog, :effective_date, :notification_sent_at, :published_at, :text, :created_at, :updated_at)

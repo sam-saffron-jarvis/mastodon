@@ -29,7 +29,7 @@ class TermsOfService
   attribute :changelog, :string, default: ''
   attribute :effective_date, ActiveModel::Type::Date.new
   attribute :notification_sent_at, ActiveModel::Type::DateTime.new
-  attribute :published_at, ActiveModel::Type::DateTime.new
+  attribute :published_at, StatusGraph::Record::TimeType.new
   attribute :text, :string, default: ''
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
@@ -329,17 +329,25 @@ class TermsOfService
     true
   end
 
-  def save
-    return false unless valid?
+  def mark_notified!
+    row = self.class.write('TermsOfServiceQueries::MarkNotified') do |db|
+      TermsOfServiceQueries::MarkNotified.call(db, id:, now: Time.now.utc)
+    end
+    raise Mastodon::Persistence::RecordNotFound unless row
 
-    save!
+    self.notification_sent_at = row.notification_sent_at
+    self.updated_at = row.updated_at
+  end
+
+  def save(validate: true)
+    save!(validate:)
     true
   rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
-  def save!
-    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+  def save!(validate: true)
+    raise Mastodon::Persistence::RecordInvalid.new(self) if validate && !valid?
 
     now = Time.now.utc
     if new_record?

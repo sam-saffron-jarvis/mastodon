@@ -148,6 +148,7 @@ module Mastodon
       terms_of_service_write: %w(
         TermsOfServiceQueries::Insert
         TermsOfServiceQueries::Update
+        TermsOfServiceQueries::MarkNotified
         TermsOfServiceQueries::SetEffectiveDate
         TermsOfServiceQueries::RequireInterstitial
         TermsOfServiceQueries::Delete
@@ -155,6 +156,7 @@ module Mastodon
       announcement_write: %w(
         AnnouncementQueries::Insert
         AnnouncementQueries::Update
+        AnnouncementQueries::MarkNotified
         AnnouncementQueries::Delete
       ).freeze,
       site_upload_write: %w(

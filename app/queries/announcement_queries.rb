@@ -23,6 +23,11 @@ module AnnouncementQueries
     .optional(:order_chronological_asc, "ORDER BY #{CHRONOLOGY} ASC")
     .optional(:order_chronological_desc, "ORDER BY #{CHRONOLOGY} DESC")
 
+  MarkNotified = one <<~SQL
+    UPDATE announcements SET notification_sent_at = :now, updated_at = :now
+    WHERE id = :id RETURNING notification_sent_at, updated_at
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO announcements (all_day, ends_at, notification_sent_at, published, published_at, scheduled_at, starts_at, status_ids, text, created_at, updated_at)
     VALUES (:all_day, :ends_at, :notification_sent_at, :published, :published_at, :scheduled_at, :starts_at, CAST(:status_ids AS bigint[]), :text, :created_at, :updated_at)

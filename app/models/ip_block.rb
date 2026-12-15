@@ -470,17 +470,15 @@ class IpBlock
     !expires_at.nil?
   end
 
-  def save
-    return false unless valid?
-
-    save!
+  def save(validate: true)
+    save!(validate:)
     true
   rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
-  def save!
-    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+  def save!(validate: true)
+    raise Mastodon::Persistence::RecordInvalid.new(self) if validate && !valid?
 
     now = Time.now.utc
     if new_record?

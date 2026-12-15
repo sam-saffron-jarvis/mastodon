@@ -105,6 +105,7 @@ class SoftwareUpdate
       to_a.each(&block)
     end
 
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
     def empty? = to_a.empty?
     def size = to_a.size
     alias length size
@@ -265,6 +266,12 @@ class SoftwareUpdate
     define_method("#{name}_type?") { type == name }
   end
 
+  def ==(other)
+    equal?(other) || (other.instance_of?(self.class) && id.present? && other.id == id)
+  end
+  alias eql? ==
+
+  def hash = id ? [self.class, id].hash : super
   def urgent? = urgent == true
 
   def gem_version

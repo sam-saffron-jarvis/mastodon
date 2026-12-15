@@ -325,6 +325,16 @@ class Announcement
     User.confirmed.joins(:account).merge(Account.without_suspended)
   end
 
+  def mark_notified!
+    row = self.class.write('AnnouncementQueries::MarkNotified') do |db|
+      AnnouncementQueries::MarkNotified.call(db, id:, now: Time.now.utc)
+    end
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    self.notification_sent_at = row.notification_sent_at
+    self.updated_at = row.updated_at
+  end
+
   def save
     return false unless valid?
 
