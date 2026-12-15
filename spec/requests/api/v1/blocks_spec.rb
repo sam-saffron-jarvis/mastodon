@@ -28,6 +28,22 @@ RSpec.describe 'Blocks' do
       expect(response.parsed_body).to match_array(expected_response)
     end
 
+    it 'keeps block order and preloads the listed account’s public profile', :aggregate_failures do
+      role = Fabricate(:user_role, highlighted: true, color: '#335577')
+      profile = Fabricate(:user, role:).account
+      profile.account_stat.update!(statuses_count: 6)
+      newest = user.account.block!(profile)
+      unavailable = Fabricate(:account, requested_deletion: true)
+      user.account.block!(unavailable)
+
+      reads = capture_notifications('sql.qsql') { subject }
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.pluck(:id)).to eq([profile.id.to_s, *blocks.reverse.map { |block| block.target_account_id.to_s }])
+      expect(response.parsed_body.first).to include(statuses_count: 6, roles: [include(id: role.id.to_s)])
+      expect(reads.count { |event| event.payload[:label] == 'Relationships::Blocks::Queries::VisiblePage' }).to eq(1)
+      expect(response).to include_pagination_headers(prev: api_v1_blocks_url(since_id: newest.id), next: nil)
+    end
+
     context 'with limit param' do
       let(:params) { { limit: 2 } }
 
