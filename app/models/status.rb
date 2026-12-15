@@ -349,6 +349,11 @@ class Status
     self.poll_id = record&.id
   end
 
+  def poll_attributes=(attributes)
+    @poll_attributes = attributes
+    build_poll_from_attributes if attributes.present?
+  end
+
   def quote
     return @quote if defined?(@quote)
 

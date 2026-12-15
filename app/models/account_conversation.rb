@@ -201,6 +201,14 @@ class AccountConversation
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
+      if attrs.keys == [:id]
+        ids = Array(attrs[:id]).map { |id| id.respond_to?(:id) ? id.id : id }
+        return ids.filter_map do |id|
+          cast = cast_id(id)
+          row = cast && read { |db| StatusGraphQueries::FindAccountConversation.call(db, id: cast) }
+          row && instantiate(row.to_h.stringify_keys)
+        end
+      end
       account_id = attrs[:account]&.id || attrs[:account_id]
       raise ArgumentError, "Unsupported AccountConversation condition: #{attributes.inspect}" unless attrs.keys.all? { |key| %i(account account_id).include?(key) } && account_id
 
