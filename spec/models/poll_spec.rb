@@ -5,6 +5,22 @@ require 'rails_helper'
 RSpec.describe Poll do
   it_behaves_like 'Expireable'
 
+  describe '#dup' do
+    it 'copies typed attributes without sharing mutable values or validation errors' do
+      poll = Fabricate(:poll, options: %w(One Two))
+      poll.errors.add(:options, :invalid)
+
+      copy = poll.dup
+      copy.options << 'Three'
+
+      expect(copy).to be_new_record
+      expect(copy.id).to be_nil
+      expect(copy.errors).to be_empty
+      expect(poll.options).to eq(%w(One Two))
+      expect(poll.errors[:options]).not_to be_empty
+    end
+  end
+
   describe '#reset_votes!' do
     let(:poll) { Fabricate :poll, cached_tallies: [2, 3], votes_count: 5, voters_count: 5 }
     let!(:vote) { Fabricate :poll_vote, poll: }

@@ -9,6 +9,17 @@ RSpec.describe Status do
   let(:bob)   { Fabricate(:account, username: 'bob') }
   let(:other) { Fabricate(:status, account: bob, text: 'Skulls for the skull god! The enemy\'s gates are sideways!') }
 
+  describe '.find_many' do
+    it 'loads distinct matching records in a single query' do
+      ids = [subject.id, other.id, subject.id, -1]
+      events = capture_notifications('sql.qsql') do
+        expect(described_class.find_many(ids)).to contain_exactly(subject, other)
+      end
+
+      expect(events.map { |event| event.payload[:label] }).to eq(['StatusGraphQueries::FindStatuses'])
+    end
+  end
+
   describe '.find_by_author_uri' do
     it 'matches only the author and ignores discarded statuses', :aggregate_failures do
       remote = Fabricate(:remote_account)

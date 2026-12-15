@@ -81,26 +81,12 @@ module StatusGraph
     class_methods do
       def i18n_scope = :activerecord
 
-      def plain_record? = true
-
       def model_name
         @model_name ||= ActiveModel::Name.new(self, nil, name)
       end
 
       def table_name
         @table_name ||= name.demodulize.underscore.pluralize
-      end
-
-      Column = Struct.new(:name, :type, :limit, :array, keyword_init: true) do
-        def sql_type = type.to_s
-      end
-
-      def columns_hash
-        @columns_hash ||= attribute_types.each_with_object({}) do |(name, attribute_type), columns|
-          array = attribute_type.class.name&.include?('ArrayType') ? true : false
-          limit = attribute_type.respond_to?(:limit) ? attribute_type.limit : nil
-          columns[name.to_s] = Column.new(name: name.to_s, type: attribute_type.type, limit: limit, array: array)
-        end
       end
 
       def column_names
@@ -162,10 +148,6 @@ module StatusGraph
       def find_one(id)
         raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
       end
-
-      def find_many(ids)
-        Array(ids).filter_map { |id| find_by(id: id) }
-      end
     end
 
     attr_reader :extra_attributes
@@ -215,12 +197,10 @@ module StatusGraph
 
     def initialize_dup(other)
       super
-      @attributes = @attributes.deep_dup if @attributes.respond_to?(:deep_dup)
       @extra_attributes = @extra_attributes.dup
       self[:id] = nil if self.class.attribute_names.include?('id')
       @new_record = true
       @destroyed = false
-      @errors = nil
       @saved_snapshot = nil
       @previous_snapshot = nil
     end
@@ -304,11 +284,6 @@ module StatusGraph
       self.class.attribute_names.include?(key) || @extra_attributes.key?(key)
     end
 
-    def attribute_present?(attribute)
-      value = self[attribute]
-      !value.nil? && !(value.respond_to?(:empty?) && value.empty?)
-    end
-
     def ==(other)
       return true if equal?(other)
       return false unless other.instance_of?(self.class)
@@ -329,23 +304,9 @@ module StatusGraph
       "#<#{self.class.name} #{attributes.compact.map { |k, v| "#{k}: #{v.inspect}" }.join(', ')}>"
     end
 
-    def errors
-      @errors ||= ActiveModel::Errors.new(self)
-    end
-
     private
 
     def reset_association_caches_for_reload; end
-
-    def assign_time(value)
-      return value if value.nil? || value.is_a?(Time)
-      return value.to_time if value.respond_to?(:to_time)
-      return (Time.zone ? Time.zone.parse(value.to_s) : Time.parse(value.to_s)) if value.is_a?(String)
-
-      nil
-    rescue ArgumentError
-      nil
-    end
 
     # An unsaved association can acquire its ID before the owning draft is
     # saved. Keep that explicitly assigned object until its ID is copied in
