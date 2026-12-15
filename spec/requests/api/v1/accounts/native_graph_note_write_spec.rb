@@ -49,10 +49,8 @@ RSpec.describe 'Relationship account note write', use_transactional_tests: false
     expect(response.parsed_body).to eq(stock)
     expect(AccountNote.exists_between?(user.account_id, target.id)).to be(false)
 
-    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: nil) do
-      write_note('Stock')
-      expect(response.parsed_body).to include(note: 'Stock')
-    end
+    write_note('Normal', legacy_header: false)
+    expect(response.parsed_body).to include(note: 'Normal')
   end
 
   def write_note(comment, legacy_header: true)

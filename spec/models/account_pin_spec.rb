@@ -3,9 +3,16 @@
 require 'rails_helper'
 
 RSpec.describe AccountPin do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:account).required }
-    it { is_expected.to belong_to(:target_account).required }
+  describe 'required participants' do
+    %i(account target_account).each do |participant|
+      it "rejects a pin without its #{participant}", :aggregate_failures do
+        attributes = { account: Fabricate(:account), target_account: Fabricate(:account) }
+        pin = described_class.new(attributes.except(participant))
+        expect(pin).not_to be_valid
+        expect(pin.errors.of_kind?("#{participant}_id", :blank)).to be(true)
+        expect { pin.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      end
+    end
   end
 
   describe 'Validations' do
