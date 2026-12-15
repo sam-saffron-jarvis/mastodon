@@ -72,40 +72,7 @@ class Notification
 
   validates :type, inclusion: { in: TYPES }
 
-  class PreloadedAssociation
-    attr_reader :name
-
-    def initialize(name)
-      @name = name
-      @loaded = false
-      @target = nil
-    end
-
-    attr_reader :target
-
-    def target=(value)
-      @loaded = true
-      @target = value
-    end
-
-    def loaded? = @loaded
-    def reset
-      @loaded = false
-      @target = nil
-    end
-  end
-
   class << self
-    def table_name = 'notifications'
-    def primary_key = 'id'
-    def column_names = %w(id account_id created_at updated_at filtered from_account_id activity_id activity_type group_key type)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
     def instantiate(attributes = {})
       record = new(attributes || {}, _from_row: true)
       record.send(:mark_persisted)
@@ -213,13 +180,13 @@ class Notification
         grouped_notifications.each do |notification|
           case type
           when :status, :update, :quoted_update, :reblog
-            notification.association(:status).target = Status.find_by(id: notification.activity_id)
+            notification.preload_status(Status.find_by(id: notification.activity_id))
           when :mention
-            notification.association(:mention).target = Mention.find_by(id: notification.activity_id)
+            notification.preload_mention(Mention.find_by(id: notification.activity_id))
           when :poll
-            notification.association(:poll).target = Poll.find_by(id: notification.activity_id)
+            notification.preload_poll(Poll.find_by(id: notification.activity_id))
           when :quote
-            notification.association(:quote).target = Quote.find_by(id: notification.activity_id)
+            notification.preload_quote(Quote.find_by(id: notification.activity_id))
           end
         end
       end
@@ -314,38 +281,26 @@ class Notification
 
   def filtered? = !!filtered
 
-  def association(name)
-    @preloaded ||= {}
-    @preloaded[name.to_sym] ||= PreloadedAssociation.new(name)
-  end
-
-  def preload_association(name, target)
-    association(name).target = target
-  end
-
   def preload_status(record)
-    @preloaded_status = record
-    association(:status).target = record
+    @status = record
     self
+  end
+
+  def preload_from_account(record)
+    @from_account = record
   end
 
   def account
     return @account if defined?(@account)
-    return association(:account).target if association(:account).loaded?
 
     @account = account_id && Account.find_by(id: account_id)
-    association(:account).target = @account
-    @account
   end
 
   def from_account
     return @from_account if defined?(@from_account)
-    return association(:from_account).target if association(:from_account).loaded?
 
     set_from_account if new_record? && from_account_id.nil?
     @from_account = from_account_id && Account.find_by(id: from_account_id)
-    association(:from_account).target = @from_account
-    @from_account
   end
 
   def activity
@@ -358,9 +313,9 @@ class Notification
       return @activity_record
     end
 
-    return @activity_record = load_account_relationship_severance_event if activity_type == 'AccountRelationshipSeveranceEvent'
-    return @activity_record = load_account_warning if activity_type == 'AccountWarning'
-    return @activity_record = load_generated_annual_report if activity_type == 'GeneratedAnnualReport'
+    return @activity_record = AccountRelationshipSeveranceEvent.lookup(activity_id) if activity_type == 'AccountRelationshipSeveranceEvent'
+    return @activity_record = AccountWarning.lookup(activity_id) if activity_type == 'AccountWarning'
+    return @activity_record = GeneratedAnnualReport.lookup(activity_id) if activity_type == 'GeneratedAnnualReport'
 
     klass = activity_class
     @activity_record = klass && klass.respond_to?(:find_by) ? klass.find_by(id: activity_id) : nil
@@ -375,7 +330,6 @@ class Notification
       self.favourite = record
       @activity_record = record
     elsif record.is_a?(FollowRequests::Request)
-      association(:activity).reset
       @pending_follow_activity = record
       self.activity_type = FollowRequests::ACTIVITY_TYPE
       self.activity_id = record.id
@@ -403,16 +357,18 @@ class Notification
   end
 
   def reload
-    @pending_follow_activity = nil
     row = self.class.read { |db| NotificationQueries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    %i[@activity_record @favourite @favourite_id @from_account @page_target_status].each do |name|
+    %i(
+      @activity_record @favourite @favourite_id @from_account @page_target_status
+      @status @mention @follow @poll @report @account_relationship_severance_event
+      @account_warning @generated_annual_report @quote @collection_item @collection
+    ).each do |name|
       remove_instance_variable(name) if instance_variable_defined?(name)
     end
     @pending_follow_activity = nil
-    @preloaded = nil
     mark_persisted
     self
   end
@@ -449,30 +405,87 @@ class Notification
     end
   end
 
-  %i(
-    mention status follow poll report account_relationship_severance_event
-    account_warning generated_annual_report quote collection_item collection
-  ).each do |name|
-    define_method(name) do
-      association(name)
-      return association(name).target if association(name).loaded?
+  def mention
+    return @mention if defined?(@mention)
 
-      target = send(:"load_#{name}")
-      association(name).target = target
-      target
-    end
+    @mention = Mention.find_by(id: activity_id)
   end
 
-  def preload_mention(record) = preload_association(:mention, record)
-  def preload_follow(record) = preload_association(:follow, record)
-  def preload_poll(record) = preload_association(:poll, record)
-  def preload_report(record) = preload_association(:report, record)
-  def preload_quote(record) = preload_association(:quote, record)
-  def preload_collection(record) = preload_association(:collection, record)
-  def preload_collection_item(record) = preload_association(:collection_item, record)
-  def preload_account_relationship_severance_event(record) = preload_association(:account_relationship_severance_event, record)
-  def preload_account_warning(record) = preload_association(:account_warning, record)
-  def preload_generated_annual_report(record) = preload_association(:generated_annual_report, record)
+  def status
+    return @status if defined?(@status)
+
+    @status = Status.find_by(id: activity_id)
+  end
+
+  def follow
+    return @follow if defined?(@follow)
+
+    @follow = Follow.find_by(id: activity_id)
+  end
+
+  def poll
+    return @poll if defined?(@poll)
+
+    @poll = Poll.find_by(id: activity_id)
+  end
+
+  def report
+    return @report if defined?(@report)
+
+    @report = Report.lookup(activity_id)
+  end
+
+  def account_relationship_severance_event
+    return @account_relationship_severance_event if defined?(@account_relationship_severance_event)
+
+    @account_relationship_severance_event = AccountRelationshipSeveranceEvent.lookup(activity_id)
+  end
+
+  def account_warning
+    return @account_warning if defined?(@account_warning)
+
+    @account_warning = AccountWarning.lookup(activity_id)
+  end
+
+  def generated_annual_report
+    return @generated_annual_report if defined?(@generated_annual_report)
+
+    @generated_annual_report = GeneratedAnnualReport.lookup(activity_id)
+  end
+
+  def quote
+    return @quote if defined?(@quote)
+
+    @quote = Quote.find_by(id: activity_id)
+  end
+
+  def collection_item
+    return @collection_item if defined?(@collection_item)
+
+    @collection_item = CollectionItem.find_by(id: activity_id)
+  end
+
+  def collection
+    return @collection if defined?(@collection)
+
+    @collection = ::Collection.find_by(id: activity_id)
+  end
+
+  def preload_mention(record)
+    @mention = record
+  end
+
+  def preload_poll(record)
+    @poll = record
+  end
+
+  def preload_report(record)
+    @report = record
+  end
+
+  def preload_quote(record)
+    @quote = record
+  end
 
   def status=(record)
     preload_status(record)
@@ -499,6 +512,7 @@ class Notification
 
   def reassign_sender!(sender_id)
     self.from_account_id = sender_id
+    remove_instance_variable(:@from_account) if defined?(@from_account)
     save(validate: false) || raise(Mastodon::Persistence::RecordNotSaved, 'Failed to reassign the notification sender')
   end
 
@@ -547,18 +561,6 @@ class Notification
     when 'AccountWarning' then AccountWarning
     end
   end
-
-  def load_mention = Mention.find_by(id: activity_id)
-  def load_status = Status.find_by(id: activity_id)
-  def load_follow = Follow.find_by(id: activity_id)
-  def load_poll = Poll.find_by(id: activity_id)
-  def load_report = Report.lookup(activity_id)
-  def load_account_relationship_severance_event = AccountRelationshipSeveranceEvent.lookup(activity_id)
-  def load_account_warning = AccountWarning.lookup(activity_id)
-  def load_generated_annual_report = GeneratedAnnualReport.lookup(activity_id)
-  def load_quote = Quote.find_by(id: activity_id)
-  def load_collection_item = CollectionItem.find_by(id: activity_id)
-  def load_collection = ::Collection.find_by(id: activity_id)
 
   def assign_row(row)
     self.id = row.id

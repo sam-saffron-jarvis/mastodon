@@ -32,22 +32,6 @@ class NotificationRequest
   validate :associated_records_present
 
   class << self
-    def table_name = 'notification_requests'
-    def primary_key = 'id'
-    def column_names = %w(id notifications_count created_at updated_at account_id from_account_id last_status_id)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
-    def instantiate(attributes = {})
-      record = new(attributes || {})
-      record.send(:mark_persisted)
-      record
-    end
-
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| NotificationRequestQueries::Find.call(db, id: cast) } if cast)

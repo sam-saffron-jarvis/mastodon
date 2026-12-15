@@ -25,7 +25,7 @@ class GroupedNotificationPage
       end
 
       report_notifications.each do |notification|
-        notification.association(:report).target = reports[notification.activity_id]
+        notification.preload_report(reports[notification.activity_id])
       end
       rows.transform_values(&:collection_ids)
     end
@@ -80,7 +80,7 @@ class GroupedNotificationPage
       HomeStatusPage.preload_quote_targets(statuses.values)
       page.map do |row|
         Notification.instantiate(row.to_h.stringify_keys.slice(*COLUMNS).merge('type' => row.raw_type)).tap do |notification|
-          notification.association(:from_account).target = authors[row.from_account_id]
+          notification.preload_from_account(authors[row.from_account_id])
           notification.preload_page_target_status(statuses[row.status_id])
         end
       end

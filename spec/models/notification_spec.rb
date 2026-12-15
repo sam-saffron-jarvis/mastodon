@@ -226,6 +226,20 @@ RSpec.describe Notification do
     GroupedNotificationPage.new(account.id, limit: 4, filters: {}, cursors:, include_filtered: true).load.map(&:id)
   end
 
+  it 'keeps preloaded nil values without querying, then replaces them on reload' do
+    status = Fabricate(:status)
+    notification = Fabricate(:notification, type: :status, activity: status)
+    notification.preload_from_account(nil)
+    notification.preload_status(nil)
+
+    events = capture_notifications('sql.qsql') do
+      expect(notification.from_account).to be_nil
+      expect(notification.target_status).to be_nil
+    end
+    expect(events).to be_empty
+    expect(notification.reload).to have_attributes(from_account: status.account, target_status: status)
+  end
+
   describe '.preload_cache_collection_target_statuses' do
     subject do
       described_class.preload_cache_collection_target_statuses(notifications) do |target_statuses|
@@ -270,18 +284,11 @@ RSpec.describe Notification do
       context 'with a preloaded target status and a cached status' do
         it 'attaches the hydrated targets to the correct activity types' do
           hydrated = subject
-          expect(hydrated)
-            .to contain_exactly(
-              mention_attributes,
-              status_attributes,
-              reblog_attributes,
-              follow_attributes,
-              follow_request_attributes,
-              favourite_attributes,
-              poll_attributes
-            )
+          expected = [mention_attributes, status_attributes, reblog_attributes, follow_attributes,
+                      follow_request_attributes, favourite_attributes, poll_attributes]
 
           events = capture_notifications('sql.qsql') do
+            expect(hydrated).to contain_exactly(*expected)
             hydrated.filter_map(&:target_status).each do |target|
               expect(target).to equal(@hydrated_targets.fetch(target.id))
               expect(target.account.id).to eq(target.account_id)
@@ -295,14 +302,14 @@ RSpec.describe Notification do
             type: :mention,
             target_status: eq(mention.status),
             mention: have_attributes(status: eq(mention.status))
-          ).and(have_loaded_association(:mention))
+          )
         end
 
         def status_attributes
           have_attributes(
             type: :status,
             target_status: eq(status)
-          ).and(have_loaded_association(:status))
+          )
         end
 
         def reblog_attributes
@@ -310,7 +317,7 @@ RSpec.describe Notification do
             type: :reblog,
             status: have_attributes(reblog: eq(reblog.reblog)),
             target_status: eq(reblog.reblog)
-          ).and(have_loaded_association(:status))
+          )
         end
 
         def follow_attributes
@@ -339,19 +346,9 @@ RSpec.describe Notification do
             type: :poll,
             poll: have_attributes(status: eq(poll.status)),
             target_status: eq(poll.status)
-          ).and(have_loaded_association(:poll))
+          )
         end
       end
     end
-  end
-end
-
-RSpec::Matchers.define :have_loaded_association do |association|
-  match do |record|
-    record.association(association).loaded?
-  end
-
-  failure_message do |record|
-    "expected #{record} to have loaded association #{association} but it did not."
   end
 end
