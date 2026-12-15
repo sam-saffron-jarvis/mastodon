@@ -92,4 +92,17 @@ RSpec.describe 'API V1 Accounts FollowerAccounts' do
       end
     end
   end
+
+  it 'renders stored counters for accounts on the visible follower page' do
+    alice.account_stat.update!(followers_count: 42)
+    bob.account_stat.update!(followers_count: 17)
+
+    get "/api/v1/accounts/#{account.id}/followers", params: { limit: 2 }, headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to contain_exactly(
+      include(id: alice.id.to_s, followers_count: 42),
+      include(id: bob.id.to_s, followers_count: 17)
+    )
+  end
 end
