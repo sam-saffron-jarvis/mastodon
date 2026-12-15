@@ -163,6 +163,11 @@ module Mastodon
         AccountMerge::Queries::LockAccounts AccountMerge::Queries::Collections
         AccountMerge::Queries::CollectionMemberships AccountMerge::Queries::DeletionRequests
         AccountMerge::Queries::ListMemberships
+        AccountMerge::Queries::BlockedEmailReferences
+        AccountMerge::Queries::WarningSubjects
+        AccountMerge::Queries::AppealAuthors
+        AccountMerge::Queries::ModerationNoteSubjects
+        AccountMerge::Queries::ModerationNoteAuthors
       ).freeze,
       announcement_write: %w(
         Announcements::Queries::Insert

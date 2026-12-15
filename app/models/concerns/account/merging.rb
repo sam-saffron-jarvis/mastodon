@@ -22,7 +22,6 @@ module Account::Merging
     FollowRequests.reassign!(old_id, id, :outgoing)
     move(Block, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     NativeMute.reattribute(:account_id, old_id, id)
-    move(AccountModerationNote, account_id: old_id) { |row| row.update!(account_id: id) }
     AccountPin.reassign_outgoing!(old_id, id)
     move(AccountStat, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     AccountMerge::Transfer.call(from_id: old_id, into: id)
@@ -30,7 +29,6 @@ module Account::Merging
     move(Mention, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     AccountNote.reassign_outgoing!(old_id, id)
     move(FollowRecommendationSuppression, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
-    move(Appeal, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     TagFollows.merge_to!(from:, into:)
     move(Quote, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
 
@@ -41,11 +39,8 @@ module Account::Merging
     FollowRequests.reassign!(old_id, id, :incoming)
     move(Block, target_account_id: old_id) { |row| row.update_attribute(:target_account_id, id) }
     NativeMute.reattribute(:target_account_id, old_id, id)
-    move(AccountModerationNote, target_account_id: old_id) { |row| row.update!(target_account_id: id) }
     AccountPin.reassign_incoming!(old_id, id)
     AccountNote.reassign_incoming!(old_id, id)
-    move(AccountWarning, target_account_id: old_id) { |row| row.update!(target_account_id: id) }
-    move(CanonicalEmailBlock, reference_account_id: old_id) { |row| row.update_attribute(:reference_account_id, id) }
     SeveredRelationship.reassign_local_accounts!(old_id, id)
     SeveredRelationship.reassign_remote_accounts!(old_id, id)
     move(Quote, quoted_account_id: old_id) { |row| row.update_attribute(:quoted_account_id, id) }

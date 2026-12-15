@@ -23,6 +23,21 @@ module AccountMerge::Queries
       SELECT 1 FROM list_accounts kept WHERE kept.list_id = l.list_id AND kept.account_id = :into
     )
   SQL
+  ModerationNoteAuthors = exec <<~SQL
+    UPDATE account_moderation_notes SET account_id = :into, updated_at = :now WHERE account_id = :from_id
+  SQL
+  ModerationNoteSubjects = exec <<~SQL
+    UPDATE account_moderation_notes SET target_account_id = :into, updated_at = :now WHERE target_account_id = :from_id
+  SQL
+  AppealAuthors = exec <<~SQL
+    UPDATE appeals SET account_id = :into, updated_at = :now WHERE account_id = :from_id
+  SQL
+  WarningSubjects = exec <<~SQL
+    UPDATE account_warnings SET target_account_id = :into, updated_at = :now WHERE target_account_id = :from_id
+  SQL
+  BlockedEmailReferences = exec <<~SQL
+    UPDATE canonical_email_blocks SET reference_account_id = :into, updated_at = :now WHERE reference_account_id = :from_id
+  SQL
   LockAccounts = column <<~SQL
     SELECT id FROM accounts WHERE id IN (:from_id, :into) ORDER BY id FOR UPDATE
   SQL
