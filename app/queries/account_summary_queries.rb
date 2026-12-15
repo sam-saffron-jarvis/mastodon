@@ -8,6 +8,11 @@ module AccountSummaryQueries
   Find = one "SELECT #{COLUMNS} FROM account_summaries WHERE account_id = :account_id LIMIT 1"
   AnySummaries = value 'SELECT 1 AS one FROM account_summaries LIMIT 1'
 
+  Localized = many <<~SQL
+    SELECT #{COLUMNS} FROM account_summaries
+    ORDER BY CASE WHEN language IS NOT DISTINCT FROM :locale THEN 0 ELSE 1 END, account_id ASC
+  SQL
+
   Upsert = one <<~SQL
     INSERT INTO account_summaries (account_id, language, sensitive)
     VALUES (:account_id, :language, :sensitive)

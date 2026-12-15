@@ -68,6 +68,10 @@ class AccountSummary
       from_row(row) if row
     end
 
+    def localized(locale)
+      read { |db| AccountSummaryQueries::Localized.call(db, locale: locale&.to_s) }.map { |row| from_row(row) }
+    end
+
     def create(attributes = {})
       record = new(attributes)
       record.save
