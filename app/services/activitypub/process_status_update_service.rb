@@ -27,15 +27,19 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @next_links                = []
     @media_download_flags      = {}
 
-    return @status if !expected_type? || already_updated_more_recently?
+    return @status unless expected_type?
 
-    if @status_parser.edited_at.present? && (@status.edited_at.nil? || @status_parser.edited_at > @status.edited_at)
-      handle_explicit_update!
-    elsif @status.edited_at.present? && (@status_parser.edited_at.nil? || @status_parser.edited_at < @status.edited_at)
-      # This is an older update, reject it
-      return @status
-    else
-      handle_implicit_update!
+    # Serialize the version check as well as the update. A job can have read
+    # its status before another worker published a newer version.
+    with_redis_lock("create:#{@uri}") do
+      @status.reload
+      next if @status.discarded? || @status.account_id != @account.id || already_updated_more_recently?
+
+      if @status_parser.edited_at.present? && (@status.edited_at.nil? || @status_parser.edited_at > @status.edited_at)
+        handle_explicit_update!
+      elsif @status.edited_at.nil? || @status_parser.edited_at.present?
+        handle_implicit_update!
+      end
     end
 
     @status
@@ -46,49 +50,44 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
   def handle_explicit_update!
     last_edit_date = @status.edited_at.presence || @status.created_at
 
-    # Only allow processing one create/update per status at a time
-    with_redis_lock("create:#{@uri}") do
-      Status.transaction do
-        record_previous_edit!
-        update_media_attachments!
-        update_interaction_policies!
-        update_poll!
-        update_immediate_attributes!
-        update_metadata!
-        update_counts!
-        create_edits!
-      end
-
-      fetch_and_verify_quote!(@quote, @quote_approval_uri, @status_parser.quote_uri) if @quote.present?
-      download_media_files!
-      queue_poll_notifications!
-
-      next unless significant_changes?
-
-      reset_preview_card!
-      broadcast_updates!
+    Status.transaction do
+      record_previous_edit!
+      update_media_attachments!
+      update_interaction_policies!
+      update_poll!
+      update_metadata!
+      update_immediate_attributes!
+      update_counts!
+      create_edits!
     end
 
-    forward_activity! if significant_changes? && @status_parser.edited_at > last_edit_date
+    fetch_and_verify_quote!(@quote, @quote_approval_uri, @status_parser.quote_uri) if @quote.present?
+    download_media_files!
+    queue_poll_notifications!
+
+    return unless significant_changes?
+
+    reset_preview_card!
+    broadcast_updates!
+    forward_activity! if @status_parser.edited_at > last_edit_date
   end
 
   def handle_implicit_update!
     quote = @status.quote
     previous_quote_state = quote&.state
 
-    with_redis_lock("create:#{@uri}") do
-      update_interaction_policies!
-      update_poll!(allow_significant_changes: false)
-      queue_poll_notifications!
-      update_quote_approval!
-      update_counts!
-    end
+    update_interaction_policies!
+    @status.save! if @status.changed?
+    update_poll!(allow_significant_changes: false)
+    queue_poll_notifications!
+    update_quote_approval!
+    update_counts!
 
     broadcast_updates! if quote.present? && @status.quote&.state != previous_quote_state
   end
 
   def update_interaction_policies!
-    @status.update(quote_approval_policy: @status_parser.quote_policy)
+    @status.quote_approval_policy = @status_parser.quote_policy
   end
 
   def update_media_attachments!

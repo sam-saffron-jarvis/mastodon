@@ -701,6 +701,7 @@ class Status
 
   def reset_preview_card!
     self.class.write { |db| StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: id) }
+    @preview_cards_status = nil
   end
 
   def owned_conversation
@@ -1822,7 +1823,7 @@ class Status
   def reset_association_caches_for_reload
     %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll @owned_poll
        @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects @trend
-       @preview_cards_status @media_attachment_ids @pending_quote @edits].each do |ivar|
+       @preview_cards_status @media_attachment_ids @pending_quote @edits @replies @emojis @reported].each do |ivar|
       remove_instance_variable(ivar) if instance_variable_defined?(ivar)
     end
   end

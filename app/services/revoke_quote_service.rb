@@ -8,8 +8,10 @@ class RevokeQuoteService < BaseService
     @account = quote.quoted_account
 
     @quote.reject!
-    distribute_update!
-    distribute_stamp_deletion!
+    Quote.current_transaction.after_commit do
+      distribute_update!
+      distribute_stamp_deletion!
+    end
   end
 
   private
