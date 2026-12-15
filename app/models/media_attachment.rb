@@ -372,7 +372,11 @@ class MediaAttachment
     def any?(*a, &b) = to_a.any?(*a, &b)
     def size = to_a.size
     alias length size
-    def count(*a, &b) = a.empty? && !b ? (@to_a&.size || run_query(MediaAttachmentQueries::Count)) : to_a.count(*a, &b)
+    def count(*args, &block)
+      return to_a.count(*args, &block) if args.any? || block
+
+      run_query(MediaAttachmentQueries::Count)
+    end
     def first(count = nil)
       return load_records(limit: count.to_i) unless count.nil?
 
