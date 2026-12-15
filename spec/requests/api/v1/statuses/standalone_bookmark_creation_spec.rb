@@ -10,7 +10,7 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
   let(:path) { "/api/v1/statuses/#{status.id}/bookmark" }
 
   it 'returns the same bookmarked status and timestamp on a repeated request', :aggregate_failures do
-    expect(BookmarkQueries::Insert).to receive(:call).once.and_call_original
+    expect(Bookmarks::Queries::Insert).to receive(:call).once.and_call_original
     request_bookmark
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: status.id.to_s, content: '<p>Plain &amp; filtered</p>', bookmarked: true)
@@ -27,13 +27,13 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
   it 'returns the independently committed pair winner without replaying the insert', :aggregate_failures do
     path
     winner_id = nil
-    expect(BookmarkQueries::Insert).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+    expect(Bookmarks::Queries::Insert).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       winner_id = commit_independently do
         Qsql.source.with(connection_owner: ApplicationRecord) { |other_db| insert.call(other_db, **binds).id }
       end
       insert.call(db, **binds)
     end
-    expect(BookmarkQueries::Find).to receive(:call).twice.and_call_original
+    expect(Bookmarks::Queries::Find).to receive(:call).twice.and_call_original
 
     request_bookmark
 
@@ -45,7 +45,7 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
 
   it 'does not search for a pair winner or reinsert after a uniqueness rejection at commit', :aggregate_failures do
     path
-    expect(BookmarkQueries::Find).to receive(:call).once.and_call_original
+    expect(Bookmarks::Queries::Find).to receive(:call).once.and_call_original
     intercept_commit_after_insert do |_commit, connection|
       connection.raw_connection.exec('DO $$ BEGIN RAISE unique_violation; END $$')
     rescue PG::UniqueViolation => e
@@ -61,7 +61,7 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
 
   it 'does not repeat an inserted bookmark after losing the COMMIT acknowledgement', :aggregate_failures do
     path
-    expect(BookmarkQueries::Find).to receive(:call).once.and_call_original
+    expect(Bookmarks::Queries::Find).to receive(:call).once.and_call_original
     intercept_commit_after_insert do |commit, _connection|
       commit.call
       raise Mastodon::Persistence::ConnectionFailed, 'lost bookmark COMMIT acknowledgement'
@@ -188,7 +188,7 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
   end
 
   def intercept_commit_after_insert(&fault)
-    expect(BookmarkQueries::Insert).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+    expect(Bookmarks::Queries::Insert).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       insert.call(db, **binds).tap do
         connection = ApplicationRecord.connection_pool.active_connection
         pending = true

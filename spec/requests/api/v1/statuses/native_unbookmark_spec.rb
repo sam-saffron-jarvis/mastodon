@@ -12,7 +12,7 @@ RSpec.describe 'Unbookmark transaction and visibility boundaries' do
     bookmark = Fabricate(:bookmark, account: user.account, status: status)
     other = Fabricate(:bookmark, status: status)
     status.account.block!(user.account)
-    expect(BookmarkQueries::Delete).to receive(:call).with(anything, id: bookmark.id).once.and_call_original
+    expect(Bookmarks::Queries::Delete).to receive(:call).with(anything, id: bookmark.id).once.and_call_original
 
     unbookmark
     expect(response).to have_http_status(:ok)
@@ -41,7 +41,7 @@ RSpec.describe 'Unbookmark transaction and visibility boundaries' do
   it 'does not delete a bookmark for a discarded status', :aggregate_failures do
     bookmark = Fabricate(:bookmark, account: user.account, status: status)
     status.discard
-    expect(BookmarkQueries::Delete).not_to receive(:call)
+    expect(Bookmarks::Queries::Delete).not_to receive(:call)
 
     unbookmark
 
@@ -64,7 +64,7 @@ RSpec.describe 'Unbookmark transaction and visibility boundaries' do
 
   it 'does not repeat a confirmed delete after losing the commit acknowledgement', :clean_committed_records, use_transactional_tests: false do
     bookmark = Fabricate(:bookmark, account: user.account, status: status)
-    expect(BookmarkQueries::Delete).to receive(:call).with(anything, id: bookmark.id).once.and_wrap_original do |delete, db, **binds|
+    expect(Bookmarks::Queries::Delete).to receive(:call).with(anything, id: bookmark.id).once.and_wrap_original do |delete, db, **binds|
       delete.call(db, **binds).tap do
         connection = ApplicationRecord.connection_pool.active_connection
         pending = true
@@ -87,7 +87,7 @@ RSpec.describe 'Unbookmark transaction and visibility boundaries' do
     bookmark = Fabricate(:bookmark, account: user.account, status: status)
     other = Fabricate(:bookmark, status: status)
     token.update!(scopes: 'read')
-    expect(BookmarkQueries::Delete).not_to receive(:call)
+    expect(Bookmarks::Queries::Delete).not_to receive(:call)
 
     unbookmark
 

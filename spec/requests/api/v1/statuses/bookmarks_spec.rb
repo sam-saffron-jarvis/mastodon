@@ -52,7 +52,7 @@ RSpec.describe 'Bookmarks' do
 
       expect(response).to have_http_status(200)
       expect(response.parsed_body).to include(id: boost.id.to_s, bookmarked: true, reblog: a_hash_including(id: original.id.to_s, bookmarked: true))
-      expect(events.map { |event| event.payload[:label] }.grep('BookmarkQueries::Exists').size).to eq(2) # validation and render
+      expect(events.map { |event| event.payload[:label] }.grep('Bookmarks::Queries::Exists').size).to eq(2) # validation and render
       expect(BookmarkRepository.find(account_id: user.account.id, status_id: original.id)).to be_present
       expect(BookmarkRepository.count_for_account(user.account.id)).to eq(1)
     end
@@ -63,7 +63,7 @@ RSpec.describe 'Bookmarks' do
       # Older/restored data may contain the raw key; a stored hit must not be
       # treated as proof that the original is bookmarked.
       account_id = user.account.id
-      Qsql.source.with { |db| BookmarkQueries::Insert.call(db, account_id:, status_id: boost.id, now: Time.current.floor(6)) }
+      Qsql.source.with { |db| Bookmarks::Queries::Insert.call(db, account_id:, status_id: boost.id, now: Time.current.floor(6)) }
 
       post "/api/v1/statuses/#{boost.id}/bookmark", headers: headers
 

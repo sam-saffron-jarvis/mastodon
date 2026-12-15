@@ -303,8 +303,6 @@ module Mastodon
         Web::SettingQueries::Update
         Web::SettingQueries::DeleteByUser
       ).freeze,
-      bookmark_creation: %w(BookmarkQueries::Insert).freeze,
-      unbookmark: %w(BookmarkQueries::Delete).freeze,
       trend_write: %w(
         PreviewCardProviderQueries::ReviewMany PreviewCardProviderQueries::ReviewOne
         RankedTrendQueries::UpsertStatuses RankedTrendQueries::UpsertTags RankedTrendQueries::UpsertLinks
@@ -373,8 +371,8 @@ module Mastodon
         NativeFeaturedTagQueries::DestroyForAccount
         Favourites::Queries::Insert Favourites::Queries::Lock Favourites::Queries::Delete
         Favourites::Queries::Purge Favourites::Queries::Reattribute Favourites::Queries::ChangeStat
-        BookmarkQueries::Insert BookmarkQueries::LockedFind BookmarkQueries::Delete
-        BookmarkQueries::DeleteWithLocalCleanupPolicy BookmarkQueries::Purge
+        Bookmarks::Queries::Insert Bookmarks::Queries::LockedFind Bookmarks::Queries::Delete
+        Bookmarks::Queries::DeleteWithLocalCleanupPolicy Bookmarks::Queries::Purge
       ).freeze,
       identity_write: %w(
         AccountQueries::Insert

@@ -163,7 +163,7 @@ RSpec.describe BookmarkRepository do
         expect(entry).to have_attributes(id: bookmark.id, account_id: account.id, status_id: status.id, status: status)
         expect(entry.status.attributes).to eq(expected_status)
       end
-      expect(events.map { |event| event.payload[:label] }).to eq(['BookmarkQueries::PageDown'])
+      expect(events.map { |event| event.payload[:label] }).to eq(['Bookmarks::Queries::PageDown'])
     end
 
     it 'does not cross into another account' do

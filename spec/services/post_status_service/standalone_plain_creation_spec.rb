@@ -130,7 +130,7 @@ RSpec.describe PostStatusService::StandalonePlainCreation, :clean_committed_reco
   end
 
   it 'rejects other writes and restores the default read-only policy' do
-    operation = ->(db) { BookmarkQueries::Insert.call(db, account_id: 42, status_id: 42, now: Time.current) }
+    operation = ->(db) { Bookmarks::Queries::Insert.call(db, account_id: 42, status_id: 42, now: Time.current) }
     expect { HomeTimelineDatabase.with_status_creation_writer(&operation) }.to raise_error(ActiveRecord::ReadOnlyError, /not permitted by this sidecar lease/)
 
     expect do

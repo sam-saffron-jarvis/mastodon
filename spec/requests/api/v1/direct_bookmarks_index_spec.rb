@@ -29,7 +29,7 @@ RSpec.describe 'Bookmarked status page and bearer boundaries', :clean_committed_
     ])
     expect(response).to include_pagination_headers(prev: api_v1_bookmarks_url(min_id: last_bookmark.id))
     expect(response.headers['Link']).not_to include("max_id=#{first_bookmark.id}")
-    expect(page_reads(labels)).to contain_exactly('BookmarkQueries::PageDown')
+    expect(page_reads(labels)).to contain_exactly('Bookmarks::Queries::PageDown')
     expect(labels).not_to include('StatusGraphQueries::FindStatus')
   end
 
@@ -63,7 +63,7 @@ RSpec.describe 'Bookmarked status page and bearer boundaries', :clean_committed_
     original = Fabricate(:status)
     boost = Fabricate(:status, reblog: original)
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      BookmarkQueries::Insert.call(db, account_id: viewer.id, status_id: boost.id, now: Time.current.floor(6))
+      Bookmarks::Queries::Insert.call(db, account_id: viewer.id, status_id: boost.id, now: Time.current.floor(6))
     end
 
     read_page
@@ -137,7 +137,7 @@ RSpec.describe 'Bookmarked status page and bearer boundaries', :clean_committed_
   end
 
   def page_reads(labels)
-    labels.grep(/\ABookmarkQueries::Page/)
+    labels.grep(/\ABookmarks::Queries::Page/)
   end
 
   def expect_rejection(status, **)

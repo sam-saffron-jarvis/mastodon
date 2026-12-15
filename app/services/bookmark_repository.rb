@@ -4,7 +4,7 @@
 # model; this repository keeps the same visibility, ownership, callback and
 # Chewy effects without an AR class or association.
 class BookmarkRepository
-  Queries = BookmarkQueries
+  Queries = Bookmarks::Queries
   PAIR_INDEX = 'index_bookmarks_on_account_id_and_status_id'
   PairConflict = Class.new(StandardError)
   private_constant :PAIR_INDEX, :PairConflict
@@ -95,7 +95,8 @@ class BookmarkRepository
       rows = page_rows(ascending ? Queries::PageUp : Queries::PageDown, account_id, limit, max, lower)
       rows.reverse! if ascending
       rows.map do |row|
-        BookmarkEntry.new(id: row.bookmark_id, account_id: account_id, status: Status.instantiate(row.to_h.except(:bookmark_id, :bookmark_created_at, :bookmark_updated_at)),
+        status = Status.instantiate(row.to_h.except(:bookmark_id, :bookmark_created_at, :bookmark_updated_at))
+        BookmarkEntry.new(id: row.bookmark_id, account_id:, status:,
                           created_at: row.bookmark_created_at, updated_at: row.bookmark_updated_at)
       end
     end

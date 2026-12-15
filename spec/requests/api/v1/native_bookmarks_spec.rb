@@ -41,7 +41,7 @@ RSpec.describe 'Typed bookmarks index' do
     [false, true].each do |native|
       events = capture_notifications(/\A(?:sql\.qsql|native\.web_client_read)\z/) { read_bookmarks(native:) }
       expect(events.map(&:name)).to_not include('native.web_client_read')
-      expect(events.map { |event| event.payload[:label] }).to include('BookmarkQueries::PageDown')
+      expect(events.map { |event| event.payload[:label] }).to include('Bookmarks::Queries::PageDown')
     end
   end
 
@@ -100,7 +100,7 @@ RSpec.describe 'Typed bookmarks index' do
     end
     expect(response).to have_http_status(200)
     expect(response.parsed_body.pluck('id')).to eq([second.status_id.to_s])
-    expect(events.map { |event| event.payload[:label] }).to include('BookmarkQueries::PageUp[after,before]')
+    expect(events.map { |event| event.payload[:label] }).to include('Bookmarks::Queries::PageUp[after,before]')
     expect(response).to include_pagination_headers(
       next: api_v1_bookmarks_url(limit: 1, max_id: second.id),
       prev: api_v1_bookmarks_url(limit: 1, min_id: second.id)
