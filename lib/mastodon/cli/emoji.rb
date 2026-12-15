@@ -94,8 +94,7 @@ module Mastodon::CLI
       File.open(export_file_name, 'wb') do |file|
         Zlib::GzipWriter.wrap(file) do |gzip|
           Gem::Package::TarWriter.new(gzip) do |tar|
-            scope = !options[:category] || category.nil? ? CustomEmoji.local : category.emojis
-            scope.find_each do |emoji|
+            CustomEmoji.each_for_export(category_id: category&.id) do |emoji|
               say("Adding '#{emoji.shortcode}'...")
               tar.add_file_simple(emoji.shortcode + File.extname(emoji.image_file_name), 0o644, emoji.image_file_size) do |io|
                 io.write Paperclip.io_adapters.for(emoji.image).read
@@ -121,12 +120,12 @@ module Mastodon::CLI
     def purge
       if options[:suspended_only]
         DomainBlock.where(severity: :suspend).find_each do |domain_block|
-          CustomEmoji.by_domain_and_subdomains(domain_block.domain).find_in_batches do |custom_emojis|
+          EmojiPurgeTargets.including_subdomains(domain_block.domain).each_batch do |custom_emojis|
             AttachmentBatch.new(CustomEmoji, custom_emojis).delete
           end
         end
       else
-        EmojiPurgeTargets.all(remote_only: options[:remote_only]).find_each(&:destroy!)
+        EmojiPurgeTargets.all(remote_only: options[:remote_only]).each(&:destroy!)
       end
 
       say('OK', :green)

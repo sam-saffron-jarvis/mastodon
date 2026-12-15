@@ -84,7 +84,7 @@ module Mastodon::CLI
       end
 
       custom_emojis_count = emoji_scope.count
-      emoji_scope.find_each(&:destroy!) unless dry_run?
+      emoji_scope.each(&:destroy!) unless dry_run?
 
       Instance.refresh unless dry_run?
 

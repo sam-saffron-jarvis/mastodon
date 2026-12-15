@@ -36,16 +36,12 @@ class ClearDomainMediaService < BaseService
   end
 
   def clear_emojos!
-    emojis_from_blocked_domains.find_in_batches do |custom_emojis|
+    EmojiPurgeTargets.including_subdomains(blocked_domain).each_batch do |custom_emojis|
       AttachmentBatch.new(CustomEmoji, custom_emojis).delete
     end
   end
 
   def blocked_domain
     domain_block.domain
-  end
-
-  def emojis_from_blocked_domains
-    CustomEmoji.by_domain_and_subdomains(blocked_domain)
   end
 end

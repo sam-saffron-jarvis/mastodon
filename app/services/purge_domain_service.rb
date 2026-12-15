@@ -22,6 +22,6 @@ class PurgeDomainService < BaseService
   end
 
   def purge_emojis!
-    CustomEmoji.remote.where(domain: @domain).find_each(&:destroy)
+    EmojiPurgeTargets.for_domain(@domain).each(&:destroy)
   end
 end

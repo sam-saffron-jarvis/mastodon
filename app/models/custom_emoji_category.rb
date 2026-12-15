@@ -348,14 +348,6 @@ class CustomEmojiCategory
     record.category = self if record.respond_to?(:category) && record.category_id.nil?
   end
 
-  # The retired has_many, with `dependent: nil`: destroying the category never
-  # nullifies or deletes its emoji rows.
-  def emojis
-    return CustomEmoji.none if id.nil?
-
-    CustomEmoji.where(category_id: id)
-  end
-
   # SimpleForm asks whether a form object has an attribute before it consults
   # the declared type.
   def has_attribute?(name) # rubocop:disable Naming/PredicatePrefix

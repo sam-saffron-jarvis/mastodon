@@ -9,16 +9,8 @@ class PurgeCustomEmojiWorker
     return if domain.blank?
 
     Enumerator.new do |yielder|
-      scoped = CustomEmoji.by_domain_and_subdomains(domain).to_a.sort_by(&:id)
-      after_id = cursor.to_i
-      loop do
-        batch = scoped.select { |emoji| emoji.id > after_id }.first(BATCH_SIZE)
-        break if batch.empty?
-
+      EmojiPurgeTargets.including_subdomains(domain).each_batch(after_id: cursor.to_i, batch_size: BATCH_SIZE) do |batch|
         yielder.yield(batch, batch.last.id)
-        break if batch.size < BATCH_SIZE
-
-        after_id = batch.last.id
       end
     end
   end

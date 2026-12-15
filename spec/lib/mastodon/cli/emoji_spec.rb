@@ -47,10 +47,10 @@ RSpec.describe Mastodon::CLI::Emoji do
       it 'reports a successful purge' do
         expect { subject }
           .to output_results('OK')
-          .and change { CustomEmoji.by_domain_and_subdomains(blocked_domain).count }.to(0)
-          .and change { CustomEmoji.by_domain_and_subdomains('evil.org').count }.to(0)
-          .and not_change { CustomEmoji.by_domain_and_subdomains(silenced_domain).count }
-          .and(not_change { CustomEmoji.local.count })
+          .and change { EmojiPurgeTargets.including_subdomains(blocked_domain).count }.to(0)
+          .and change { EmojiPurgeTargets.including_subdomains('evil.org').count }.to(0)
+          .and not_change { EmojiPurgeTargets.including_subdomains(silenced_domain).count }
+          .and(not_change { CustomEmoji.each_for_export.count })
       end
     end
   end
@@ -79,7 +79,7 @@ RSpec.describe Mastodon::CLI::Emoji do
           .to output_results('Imported 1')
           .and change(CustomEmojiCategory, :count).by(1)
 
-        expect(CustomEmoji.local.last.category&.name).to eq('Imported category')
+        expect(CustomEmoji.each_for_export.to_a.sole.category&.name).to eq('Imported category')
       end
     end
   end

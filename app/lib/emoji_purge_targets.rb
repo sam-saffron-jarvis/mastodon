@@ -13,6 +13,14 @@ class EmojiPurgeTargets
     new(%i(remote domains), domains: domains, subdomain_patterns: subdomain_patterns)
   end
 
+  def self.for_domain(domain)
+    domains([domain], [])
+  end
+
+  def self.including_subdomains(domain)
+    new([:family], domain:)
+  end
+
   def self.uris(uri_patterns)
     new(%i(remote uris), uri_patterns: uri_patterns)
   end
@@ -27,17 +35,22 @@ class EmojiPurgeTargets
     CustomEmoji.read { |db| query.call(db, **@binds) }
   end
 
-  def find_each(batch_size: 1000)
-    return enum_for(:find_each, batch_size: batch_size) unless block_given?
+  def each(&block)
+    return enum_for(:each) unless block
+
+    each_batch { |batch| batch.each(&block) }
+  end
+
+  def each_batch(after_id: 0, batch_size: 1000)
+    return enum_for(:each_batch, after_id:, batch_size:) unless block_given?
 
     query = @parts.empty? ? EmojiMaintenanceQueries::PurgeBatch : EmojiMaintenanceQueries::PurgeBatch.variant(*@parts)
-    after_id = 0
     loop do
       rows = CustomEmoji.read { |db| query.call(db, **@binds, limit: batch_size, after_id: after_id) }
       break if rows.empty?
 
       after_id = rows.last.id
-      rows.each { |row| yield CustomEmoji.instantiate(row.to_h) }
+      yield rows.map { |row| CustomEmoji.instantiate(row.to_h) }
       break if rows.size < batch_size
     end
   end

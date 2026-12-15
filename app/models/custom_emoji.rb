@@ -441,6 +441,21 @@ class CustomEmoji
       read { |db| StatusGraphQueries::CountCustomEmojis.call(db) }
     end
 
+    def each_for_export(category_id: nil, batch_size: 1000)
+      return enum_for(:each_for_export, category_id:, batch_size:) unless block_given?
+
+      query = category_id ? EmojiMaintenanceQueries::ExportCategory : EmojiMaintenanceQueries::ExportLocal
+      binds = category_id ? { category_id: } : {}
+      after_id = 0
+      loop do
+        rows = read { |db| query.call(db, **binds, after_id:, limit: batch_size) }
+        rows.each { |row| yield instantiate(row.to_h) }
+        break if rows.size < batch_size
+
+        after_id = rows.last.id
+      end
+    end
+
     def preload_local_counterparts(records)
       remote_records = records.reject(&:local?)
       shortcodes = remote_records.map(&:shortcode).uniq

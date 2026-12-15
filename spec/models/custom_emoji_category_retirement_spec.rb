@@ -319,13 +319,13 @@ RSpec.describe CustomEmojiCategory do
       expect(category.reload.featured_emoji_id).to be_nil
     end
 
-    it 'exposes the retired emojis relation for the CLI export' do
+    it 'exports only the selected category across multiple batches' do
       category = described_class.create!(name: 'Export')
       first = build_emoji('first', category_id: category.id)
       second = build_emoji('second', category_id: category.id)
       build_emoji('elsewhere')
 
-      expect(category.emojis.order(:id)).to contain_exactly(first, second)
+      expect(CustomEmoji.each_for_export(category_id: category.id, batch_size: 1).to_a).to eq([first, second])
     end
   end
 
