@@ -48,7 +48,7 @@ class Poll
   validates :options, presence: true
   validates :expires_at, presence: true, if: :local?
   validates_with PollOptionsValidator, if: :local?
-  validates_with PollExpirationValidator, if: :local?
+  validates_with PollExpirationValidator, if: -> { local? && changes.key?('expires_at') }
 
   before_validation :prepare_options, if: :local?
   before_validation :prepare_votes_count
@@ -68,7 +68,7 @@ class Poll
   end
 
   def account
-    return @account if defined?(@account)
+    return @account if defined?(@account) && @account&.id == account_id
 
     @account = account_id && Account.find_by(id: account_id)
   end
@@ -84,7 +84,7 @@ class Poll
   end
 
   def status
-    return @status if defined?(@status)
+    return @status if defined?(@status) && @status&.id == status_id
 
     @status = status_id && Status.find_by(id: status_id)
   end
@@ -117,7 +117,7 @@ class Poll
 
   def expires_in
     return @expires_in if defined?(@expires_in)
-    return if expires_at.nil?
+    return if expires_at.nil? || created_at.nil?
 
     (expires_at - created_at).to_i
   end
@@ -137,9 +137,7 @@ class Poll
 
   def expire!
     self.expires_at = Time.now.utc
-    self.updated_at = Time.now.utc
     save(validate: false)
-    true
   end
 
   def loaded_options
@@ -231,8 +229,10 @@ class Poll
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:account_id]
-        return read { |db| StatusGraphQueries::PollsByAccount.call(db, account_id: attrs[:account_id]) }
-          .map { |row| instantiate(row.to_h.stringify_keys) }
+        return Status::Collection.new do
+          read { |db| StatusGraphQueries::PollsByAccount.call(db, account_id: attrs[:account_id]) }
+            .map { |row| instantiate(row.to_h) }
+        end
       end
       raise ArgumentError, "Unsupported Poll condition: #{attributes.inspect}"
     end
@@ -251,32 +251,23 @@ class Poll
     self.lock_version = 0 if self[:lock_version].nil?
     return false if validate && !valid?
 
-    persist_belongs_to_records!([@account, @status])
-    self.account_id = @account.id if @account&.id
-    self.status_id = @status.id if @status&.id
-    was_new = new_record?
-    binds = {
-      account_id: account_id, status_id: status_id, cached_tallies: cached_tallies || [],
-      expires_at: expires_at&.getutc&.floor(6), hide_totals: hide_totals? || false,
-      last_fetched_at: last_fetched_at&.getutc&.floor(6), lock_version: lock_version || 0,
-      multiple: multiple? || false, options: self.options || [], voters_count: voters_count,
-      votes_count: votes_count || 0, created_at: created_at&.getutc&.floor(6),
-      updated_at: updated_at&.getutc&.floor(6),
-    }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertPoll.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdatePoll.call(db, id: id, **binds.except(:created_at)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    reset_parent_cache unless was_new
-    true
-  rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
-
-    raise
+    self.class.write do |db, transaction|
+      author = new_record? ? @account : account
+      owner = new_record? ? @status : status
+      persist_belongs_to_records!([author, owner])
+      self.account_id = author.id if author
+      self.status_id = owner.id if owner
+      was_new = new_record?
+      row = if was_new
+              StatusGraphQueries::InsertPoll.call(db, **poll_binds)
+            else
+              write_poll_columns(db, changes.keys)
+            end
+      assign_attributes(row.to_h)
+      mark_persisted
+      transaction.after_commit { reset_parent_cache } unless was_new
+      true
+    end
   end
 
   def save!(**)
@@ -295,6 +286,32 @@ class Poll
     save!
   end
 
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save(validate: false)
+  end
+
+  def update_column(name, value)
+    update_columns(name => value)
+  end
+
+  def update_columns(attributes)
+    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update an unsaved poll' unless persisted?
+
+    columns = attributes.keys.map(&:to_s)
+    raise ArgumentError, 'Unsupported poll columns' unless (columns - poll_write_columns).empty?
+    return true if columns.empty?
+
+    assign_attributes(attributes)
+    row = self.class.write { |db| write_poll_columns(db, columns) }
+    (columns + ['lock_version']).each do |column|
+      self[column] = row.public_send(column)
+      @saved_snapshot[column] = self[column].deep_dup
+    end
+    reset_association_caches_for_reload
+    true
+  end
+
   def destroy
     delete_votes
     self.class.write { |db| StatusGraphQueries::DeletePoll.call(db, id: id) } if persisted?
@@ -303,6 +320,33 @@ class Poll
   end
 
   private
+
+  def poll_binds
+    {
+      account_id: account_id, status_id: status_id, cached_tallies: cached_tallies,
+      expires_at: expires_at&.getutc&.floor(6), hide_totals: hide_totals,
+      last_fetched_at: last_fetched_at&.getutc&.floor(6), lock_version: lock_version,
+      multiple: multiple, options: options, voters_count: voters_count, votes_count: votes_count,
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+  end
+
+  def poll_write_columns
+    (poll_binds.keys - %i(created_at lock_version)).map(&:to_s)
+  end
+
+  def write_poll_columns(db, columns)
+    StatusGraphQueries::UpdatePoll.call(
+      db, id: id, columns: columns & poll_write_columns,
+      **poll_binds.except(:created_at).merge(lock_version: @saved_snapshot.fetch('lock_version'))
+    ) || raise(Mastodon::Persistence::StaleObjectError.new(self, 'update'))
+  end
+
+  def reset_association_caches_for_reload
+    %i(@account @status @expires_in @emojis).each do |variable|
+      remove_instance_variable(variable) if instance_variable_defined?(variable)
+    end
+  end
 
   def emoji_domain
     account&.domain

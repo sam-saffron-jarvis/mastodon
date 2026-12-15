@@ -847,11 +847,21 @@ module StatusGraphQueries
     RETURNING *
   SQL
   UpdatePoll = one <<~SQL
-    UPDATE polls SET account_id = :account_id, status_id = :status_id, cached_tallies = :cached_tallies::bigint[],
-      expires_at = :expires_at, hide_totals = :hide_totals, last_fetched_at = :last_fetched_at,
-      lock_version = :lock_version, multiple = :multiple, options = :options::varchar[],
-      voters_count = :voters_count, votes_count = :votes_count, updated_at = :updated_at
-    WHERE id = :id RETURNING *
+    UPDATE polls SET
+      account_id = CASE WHEN 'account_id' = ANY(:columns::text[]) THEN :account_id ELSE account_id END,
+      status_id = CASE WHEN 'status_id' = ANY(:columns::text[]) THEN :status_id ELSE status_id END,
+      cached_tallies = CASE WHEN 'cached_tallies' = ANY(:columns::text[]) THEN :cached_tallies::bigint[] ELSE cached_tallies END,
+      expires_at = CASE WHEN 'expires_at' = ANY(:columns::text[]) THEN :expires_at ELSE expires_at END,
+      hide_totals = CASE WHEN 'hide_totals' = ANY(:columns::text[]) THEN :hide_totals ELSE hide_totals END,
+      last_fetched_at = CASE WHEN 'last_fetched_at' = ANY(:columns::text[]) THEN :last_fetched_at ELSE last_fetched_at END,
+      multiple = CASE WHEN 'multiple' = ANY(:columns::text[]) THEN :multiple ELSE multiple END,
+      options = CASE WHEN 'options' = ANY(:columns::text[]) THEN :options::varchar[] ELSE options END,
+      voters_count = CASE WHEN 'voters_count' = ANY(:columns::text[]) THEN :voters_count ELSE voters_count END,
+      votes_count = CASE WHEN 'votes_count' = ANY(:columns::text[]) THEN :votes_count ELSE votes_count END,
+      updated_at = CASE WHEN 'updated_at' = ANY(:columns::text[]) THEN :updated_at ELSE updated_at END,
+      lock_version = lock_version + 1
+    WHERE id = :id AND lock_version = :lock_version
+    RETURNING *
   SQL
   DeletePoll = exec 'DELETE FROM polls WHERE id = :id'
 
