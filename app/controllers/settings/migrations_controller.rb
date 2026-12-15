@@ -8,11 +8,11 @@ class Settings::MigrationsController < Settings::BaseController
   before_action :set_cooldown
 
   def show
-    @migration = current_account.migrations.build
+    @migration = AccountMigration.new(account: current_account)
   end
 
   def create
-    @migration = current_account.migrations.build(resource_params)
+    @migration = AccountMigration.new(resource_params.to_h.merge(account: current_account))
 
     if @migration.save_with_challenge(current_user)
       MoveService.new.call(@migration)
