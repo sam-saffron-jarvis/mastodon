@@ -144,6 +144,16 @@ class Rule
       record
     end
 
+    def create!(attributes = {})
+      raise ArgumentError, 'save the rule before adding a translation' unless @rule.persisted?
+
+      records = load_records
+      translation = RuleTranslation.new(attributes.merge(rule: @rule))
+      translation.save!
+      records << translation
+      translation
+    end
+
     def pluck(*columns)
       to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
     end
