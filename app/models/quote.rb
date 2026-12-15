@@ -177,12 +177,10 @@ class Quote
   end
 
   def ensure_quoted_access(native_sql: false)
-    quotee = quoted_account
-    return unless pending? && persisted? && !legacy? && quotee&.local?
+    return unless persisted?
 
-    Mention.create!(account_id: quotee.id, status_id: status_id, silent: true)
-  rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
-    nil
+    self.class.write { |db| StatusGraphQueries::GrantQuotedAccountAccess.call(db, quote_id: id) }
+    status&.reset_mentions
   end
 
   def schedule_refresh_if_stale!
@@ -244,9 +242,10 @@ class Quote
     def find_by!(attributes)
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:status_id]
-        row = Quote.read do |db|
-          StatusGraphQueries::QuoteByQuotedStatusAndStatus.call(db, quoted_status_id: @quoted_status_id, status_id: attrs[:status_id])
-        end
+        id = Status.cast_id(attrs[:status_id])
+        query = StatusGraphQueries::QuoteByQuotedStatusAndStatus
+        query = query.variant(:accepted) if @accepted
+        row = id && Quote.read { |db| query.call(db, quoted_status_id: @quoted_status_id, status_id: id) }
         return Quote.instantiate(row.to_h.stringify_keys) if row
 
         raise Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with #{attributes.inspect}"

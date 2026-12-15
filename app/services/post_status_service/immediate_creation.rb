@@ -33,7 +33,7 @@ class PostStatusService::ImmediateCreation
       quote = status.quote
       return unless quote && quoted_status
 
-      quote.ensure_quoted_access if quote.pending?
+      quote.ensure_quoted_access
     end
 
     def check_mentions!(status, allowed_mentions)

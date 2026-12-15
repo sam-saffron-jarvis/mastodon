@@ -500,6 +500,11 @@ class Status
     @active_mentions = graph_list(StatusGraphQueries::ActiveMentionsForStatus, id, Mention)
   end
 
+  def reset_mentions
+    remove_instance_variable(:@mentions) if defined?(@mentions)
+    reset_active_mentions
+  end
+
   def reset_active_mentions
     @active_mentions = nil
     self

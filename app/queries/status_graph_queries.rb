@@ -404,7 +404,17 @@ module StatusGraphQueries
 
   QuotesForQuotedStatus = many 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id ORDER BY id'
   AcceptedQuotesForQuotedStatus = many 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id AND state = 1 ORDER BY id'
-  QuoteByQuotedStatusAndStatus = one 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id AND status_id = :status_id LIMIT 1'
+  QuoteByQuotedStatusAndStatus = one <<~SQL
+    SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id AND status_id = :status_id /*accepted*/ LIMIT 1
+  SQL
+  QuoteByQuotedStatusAndStatus.optional(:accepted, 'AND state = 1')
+
+  GrantQuotedAccountAccess = exec <<~SQL
+    INSERT INTO mentions (account_id, status_id, silent, created_at, updated_at)
+    SELECT quoted_account_id, status_id, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    FROM quotes WHERE id = :quote_id AND quoted_account_id IS NOT NULL
+    ON CONFLICT (account_id, status_id) DO NOTHING
+  SQL
   QuoteAccountIdsForQuotedStatus = many 'SELECT account_id FROM quotes WHERE quoted_status_id = :quoted_status_id ORDER BY id'
   LocalQuoteAccountIdsForQuotedStatus = many <<~SQL
     SELECT q.account_id FROM quotes q JOIN accounts a ON a.id = q.account_id
