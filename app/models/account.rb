@@ -13,6 +13,7 @@ class Account
   include ActiveSupport::Callbacks
   include Paperclip::Callbacks
   include Paperclip::Validators
+  include Attachmentable
   include Redisable
 
   BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
@@ -1640,6 +1641,8 @@ class Account
   validate :validate_attribution_domains, if: -> { local? && will_save_change_to_attribution_domains? }
   validate :validate_domain_format
   define_paperclip_callbacks :post_process, :avatar_post_process, :header_post_process, :avatar_validate, :header_validate
+  prepare_attachment_before_validation :avatar
+  prepare_attachment_before_validation :header
   validates_attachment_content_type :avatar, content_type: Avatar::AVATAR_IMAGE_MIME_TYPES
   validates_attachment_content_type :header, content_type: Header::HEADER_IMAGE_MIME_TYPES
   validates_attachment_size :avatar, less_than: Avatar::AVATAR_LIMIT

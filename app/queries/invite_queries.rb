@@ -34,5 +34,6 @@ module InviteQueries
     WHERE id = :id RETURNING id, updated_at
   SQL
   IncrementUses = value 'UPDATE invites SET uses = uses + 1 WHERE id = :id RETURNING uses'
+  DeleteUnused = exec 'DELETE FROM invites WHERE user_id = :user_id AND uses = 0'
   Delete = exec 'DELETE FROM invites WHERE id = :id'
 end

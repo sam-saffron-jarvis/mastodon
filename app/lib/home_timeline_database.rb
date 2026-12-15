@@ -163,6 +163,8 @@ module HomeTimelineDatabase
     return unless Rails.env.production?
     return if qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
     return unless default_follow_write_enabled? || (ENV['QSQL_WRITE_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_READ_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT'] == '1')
+    # Only a Rails relation can prepare the legacy Arel uniqueness compiler.
+    return unless Follow < ActiveRecord::Base
     return unless follow_creation_writer_available? && Follow.table_name == 'follows'
     return if Follow.current_scope || Follow.global_current_scope || Follow.default_scopes?
 

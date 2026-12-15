@@ -25,6 +25,10 @@ module Attachmentable
     def self.has_attached_file(name, options = {}) # rubocop:disable Naming/PredicatePrefix
       super
 
+      prepare_attachment_before_validation(name)
+    end
+
+    def self.prepare_attachment_before_validation(name)
       send(:"before_#{name}_validate", prepend: true) do
         attachment = send(name)
         check_image_dimension(attachment)

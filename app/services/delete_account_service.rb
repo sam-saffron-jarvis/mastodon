@@ -145,7 +145,7 @@ class DeleteAccountService < BaseService
 
     if keep_user_record?
       @account.user.disable!
-      @account.user.invites.where(uses: 0).destroy_all
+      Invite.write { |db| InviteQueries::DeleteUnused.call(db, user_id: @account.user.id) }
     else
       @account.user.destroy
     end

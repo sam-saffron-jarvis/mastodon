@@ -23,6 +23,7 @@ class SiteUpload
   include ActiveSupport::Callbacks
   include Paperclip::Callbacks
   include Paperclip::Validators
+  include Attachmentable
 
   FAVICON_SIZES = [16, 32, 48].freeze
   APPLE_ICON_SIZES   = [57, 60, 72, 76, 114, 120, 144, 152, 167, 180, 1024].freeze
@@ -80,6 +81,7 @@ class SiteUpload
   validates :var, presence: true
   validate :validate_var_uniqueness
   define_paperclip_callbacks :post_process, :file_post_process, :file_validate
+  prepare_attachment_before_validation :file
   validates_attachment_content_type :file, content_type: %r{\Aimage/.*\z}
   validates_media_type_spoof_detection :file, if: -> { file.dirty? }
   validates :file, presence: true

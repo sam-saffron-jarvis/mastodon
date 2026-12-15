@@ -181,9 +181,9 @@ module NativeFollowReads
     return false unless pool.equal?(ActiveRecord::Base.connection_pool) && !pool.active_connection&.transaction_open?
 
     models.all? do |model|
-      # This plain record issues its queries using ApplicationRecord's pool;
-      # the domain block lookup has no implicit model scopes.
-      next true if model == AccountDomainBlock
+      # These named qsql readers use the primary owner checked above and
+      # cannot carry a relation scope of their own.
+      next true if [AccountDomainBlock, AccountNote, AccountPin].include?(model)
 
       model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
     end

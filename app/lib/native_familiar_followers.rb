@@ -29,7 +29,8 @@ module NativeFamiliarFollowers
     return false unless HomeTimelineDatabase.status_creation_reader_available?(Account) && NativeApiAuth.account_show_connection?
 
     pool = Account.connection_pool
-    [Account, AccountStat, Follow, User, UserRole, WebauthnCredential, Doorkeeper::AccessToken, CustomEmoji, Setting].all? do |model|
+    # CustomEmoji and Setting read through ApplicationRecord, not a model pool.
+    [Account, AccountStat, Follow, User, UserRole, WebauthnCredential, Doorkeeper::AccessToken, ApplicationRecord].all? do |model|
       model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
     end
   end
