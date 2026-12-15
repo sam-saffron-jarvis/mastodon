@@ -21,7 +21,7 @@ RSpec.describe Quotes::Posting, :clean_committed_records, use_transactional_test
   end
 
   it 'refreshes an existing unsaved account counter after the pending commit' do
-    AccountStat.where(account_id: author.id).delete_all
+    AccountStat.for_account(author.id)&.destroy!
     snapshot = author.build_account_stat
     expect(snapshot).to be_new_record
     draft.save_pending_quote!

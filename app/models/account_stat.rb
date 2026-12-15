@@ -8,73 +8,6 @@ class AccountStat
 
   COLUMN_NAMES = %w(id account_id followers_count following_count statuses_count last_status_at created_at updated_at).freeze
 
-  class PreloadedAssociation
-    attr_reader :name
-
-    def initialize(name)
-      @name = name
-      @loaded = false
-      @target = nil
-    end
-
-    def target = @target
-    def target=(value)
-      @loaded = true
-      @target = value
-    end
-    def loaded? = @loaded
-    def loaded! = @loaded = true
-    def set_inverse_instance(record) = record
-    def set_strict_loading(record) = record
-    def klass = nil
-    def reflection = nil
-    def mark_unloaded
-      @loaded = false
-      @target = nil
-    end
-  end
-
-  class AttributeBuilder
-    def build_from_database(values)
-      values.transform_keys(&:to_s)
-    end
-  end
-
-  class Collection
-    def initialize(conditions)
-      @conditions = conditions.symbolize_keys
-      return if @conditions.size == 1 && %i(id account_id).include?(@conditions.keys.first)
-
-      raise ArgumentError, 'Specify one ID selection for account stats'
-    end
-
-    def delete_all
-      ids = records.map(&:id)
-      return 0 if ids.empty?
-
-      AccountStat.write { |db| AccountStatQueries::DeleteByIds.call(db, ids:) }
-    end
-
-    def update_all(attributes)
-      rows = records
-      rows.each { |stat| stat.update(attributes) }
-      rows.size
-    end
-
-    private
-
-    def records
-      if @conditions.key?(:account_id)
-        AccountStat.for_accounts(Array(@conditions[:account_id]))
-      else
-        ids = Array(@conditions[:id]).filter_map { |id| Account.cast_id(id) }
-        return [] if ids.empty?
-
-        AccountStat.read { |db| AccountStatQueries::ForStatIds.call(db, ids:) }.map { |row| AccountStat.instantiate(row.attributes) }
-      end
-    end
-  end
-
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
   attribute :followers_count, :integer, limit: 8, default: 0
@@ -92,9 +25,6 @@ class AccountStat
     def ignored_columns = []
     def primary_key = 'id'
     def record_timestamps = true
-    def attributes_builder
-      @attributes_builder ||= AttributeBuilder.new
-    end
 
     def current_scope = nil
     def global_current_scope = nil
@@ -161,34 +91,6 @@ class AccountStat
       nil
     end
 
-    def find_by(attributes)
-      return if attributes.nil?
-
-      attrs = attributes.symbolize_keys
-      case attrs.keys
-      when [:account_id]
-        for_account(attrs[:account_id])
-      when [:id]
-        id = cast_id(attrs[:id])
-        row = read { |db| AccountStatQueries::Find.call(db, id:) } if id
-        instantiate(row.attributes) if row
-      else
-        raise ArgumentError, 'Specify the stat ID or account ID'
-      end
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat")
-    end
-
-    def find_or_create_by!(attributes)
-      find_by(attributes) || create!(attributes)
-    end
-
-    def where(conditions)
-      Collection.new(conditions)
-    end
-
     def create(attributes = nil)
       record = new(attributes)
       record.save
@@ -234,7 +136,7 @@ class AccountStat
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
-    @preloaded = {}
+    @account = nil
     @saved_changes = {}
     super()
     @original_attributes = current_attributes
@@ -245,7 +147,7 @@ class AccountStat
     initialize
     @new_record = false
     @destroyed = false
-    @preloaded = {}
+    @account = nil
     @saved_changes = {}
     attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
     @original_attributes = current_attributes
@@ -258,7 +160,7 @@ class AccountStat
   def refresh_counters(row)
     transaction = ApplicationRecord.current_transaction
     if transaction.open?
-      prior = [@attributes, @original_attributes, @new_record, @destroyed, @preloaded]
+      prior = [@attributes, @original_attributes, @new_record, @destroyed, @account]
       generation = @counter_generation || 0
       @counter_generation = generation + 1
       transaction.after_rollback do
@@ -266,7 +168,7 @@ class AccountStat
         # roll back together only the earliest snapshot should survive.
         next if generation >= @counter_generation
 
-        @attributes, @original_attributes, @new_record, @destroyed, @preloaded = prior
+        @attributes, @original_attributes, @new_record, @destroyed, @account = prior
         @counter_generation = generation
       end
     end
@@ -312,26 +214,16 @@ class AccountStat
     changes.keys.map(&:to_sym)
   end
 
-  def association(name)
-    raise ArgumentError, "unsupported AccountStat association #{name}" unless name.to_sym == :account
-
-    @preloaded ||= {}
-    @preloaded[:account] ||= PreloadedAssociation.new(:account)
-  end
-
   def account
-    assoc = association(:account)
-    return assoc.target if assoc.loaded?
+    return @account if @account && @account.id == account_id
 
-    record = account_id ? Account.find_by(id: account_id) : nil
-    assoc.target = record
-    record
+    @account = Account.find_by(id: account_id) if account_id
   end
 
   def account=(record)
     remember_association(:account, record)
     self.account_id = record&.id
-    association(:account).target = record
+    @account = record
   end
 
   def following_count
@@ -381,7 +273,7 @@ class AccountStat
     row = self.class.read { |db| AccountStatQueries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}" unless row
 
-    @preloaded = {}
+    @account = nil
     init_from_row(row.attributes.to_h.transform_keys(&:to_s))
     self
   end

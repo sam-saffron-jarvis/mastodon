@@ -190,7 +190,7 @@ RSpec.describe AccountReachFilter do
       context 'with an account that does not have a reach filter' do
         let(:account) { Fabricate(:account) }
 
-        before { described_class.where(account_id: account.id).delete_all }
+        before { described_class.remove_for_account(account.id) }
 
         it 'does not create a filter nor schedule UpdateAccountReachWorker' do
           expect { subject }
@@ -220,7 +220,7 @@ RSpec.describe AccountReachFilter do
       context 'with an account that does not have a reach filter' do
         let(:account) { Fabricate(:account) }
 
-        before { described_class.where(account_id: account.id).delete_all }
+        before { described_class.remove_for_account(account.id) }
 
         it 'does not create any filter nor schedules UpdateAccountReachWorker' do
           expect { subject }

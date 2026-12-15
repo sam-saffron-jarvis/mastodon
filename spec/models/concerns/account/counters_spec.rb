@@ -94,7 +94,7 @@ RSpec.describe Account::Counters do
   end
 
   it 'unwinds a rolled back follow without retaining a phantom counter row', :aggregate_failures do
-    AccountStat.where(account_id: account.id).delete_all
+    AccountStat.for_account(account.id)&.destroy!
     snapshot = account.build_account_stat
     target = Fabricate(:account)
     Account.transaction(requires_new: true) do

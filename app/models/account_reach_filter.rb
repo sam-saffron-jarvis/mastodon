@@ -46,16 +46,6 @@ class AccountReachFilter
     end
   end
 
-  class Collection
-    def initialize(account_id)
-      @account_id = account_id
-    end
-
-    def delete_all
-      AccountReachFilter.remove_for_account(@account_id)
-    end
-  end
-
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
   attribute :bloom_filter, ByteaType.new
@@ -161,10 +151,6 @@ class AccountReachFilter
         filter.reload
         consume_queue!(filter)
       end
-    end
-
-    def where(account_id:)
-      Collection.new(account_id)
     end
 
     def exists?(id: nil, account_id: nil)

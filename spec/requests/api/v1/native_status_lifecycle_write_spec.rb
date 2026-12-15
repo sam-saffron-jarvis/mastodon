@@ -112,12 +112,12 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
     end
 
     it 'creates the missing counter row with the exact persisted status timestamp', :aggregate_failures do
-      AccountStat.where(account_id: actor.id).delete_all
+      AccountStat.for_account(actor.id)&.destroy!
 
       create_status(status: 'A post with no previous counters')
 
       expect(response).to have_http_status(:ok)
-      expect(AccountStat.find_by!(account_id: actor.id)).to have_attributes(statuses_count: 1, last_status_at: Status.account_feed_statuses(actor.id, limit: 2).sole.created_at)
+      expect(AccountStat.for_account(actor.id)).to have_attributes(statuses_count: 1, last_status_at: Status.account_feed_statuses(actor.id, limit: 2).sole.created_at)
     end
 
     it 'refreshes an already loaded account counter after the post commits', :aggregate_failures do

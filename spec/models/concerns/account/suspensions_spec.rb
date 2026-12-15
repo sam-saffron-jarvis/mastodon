@@ -5,13 +5,13 @@ require 'rails_helper'
 RSpec.describe Account::Suspensions do
   subject { Fabricate(:account) }
 
-  describe '.suspended' do
+  describe 'the suspended account filter' do
     let!(:suspended_account) { Fabricate :account, suspended: true }
 
     before { Fabricate :account, suspended: false }
 
     it 'returns accounts that are suspended' do
-      expect(Account.suspended)
+      expect(AccountFilter.new(status: 'suspended').page(1))
         .to contain_exactly(suspended_account)
     end
   end

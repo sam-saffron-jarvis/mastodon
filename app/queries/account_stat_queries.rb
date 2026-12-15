@@ -9,10 +9,6 @@ module AccountStatQueries
     SELECT to_jsonb(s) AS attributes FROM account_stats s WHERE s.account_id = ANY(:account_ids::bigint[])
   SQL
 
-  ForStatIds = many(<<~SQL).skip_if_empty(:ids)
-    SELECT to_jsonb(s) AS attributes FROM account_stats s WHERE s.id = ANY(:ids::bigint[])
-  SQL
-
   ReassignAccount = exec <<~SQL
     UPDATE account_stats SET account_id = :new_account_id, updated_at = :now
     WHERE account_id = :old_account_id
@@ -35,8 +31,6 @@ module AccountStatQueries
     WHERE id = :id RETURNING id, updated_at
   SQL
   Delete = exec 'DELETE FROM account_stats WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM account_stats WHERE id = ANY(:ids::bigint[])'
-  DeleteByAccountId = exec 'DELETE FROM account_stats WHERE account_id = :account_id'
   UpsertStatusesCount = one <<~SQL.squish
     INSERT INTO account_stats (account_id, statuses_count, last_status_at, created_at, updated_at)
     VALUES (:account_id, GREATEST(:delta, 0), CASE WHEN :delta > 0 THEN :status_created_at::timestamp ELSE NULL END, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)

@@ -659,8 +659,6 @@ module Mastodon
         AccountStatQueries::InsertWithId
         AccountStatQueries::UpdateAll
         AccountStatQueries::Delete
-        AccountStatQueries::DeleteByIds
-        AccountStatQueries::DeleteByAccountId
         AccountStatQueries::UpsertStatusesCount
         AccountStatQueries::UpsertFollowingCount
         AccountStatQueries::UpsertFollowersCount
