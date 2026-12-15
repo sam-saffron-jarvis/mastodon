@@ -6,7 +6,8 @@ RSpec.describe 'Instance metadata reads' do
   include_context 'with API authentication', oauth_scopes: 'read'
 
   def seed_site_configuration
-    account = Fabricate(:account, username: 'site_admin', display_name: 'Site Admin', note: 'Visit https://example.com/', statuses_count: 23)
+    account = Fabricate(:account, username: 'site_admin', display_name: 'Site Admin', note: 'Visit https://example.com/')
+    account.create_account_stat!(statuses_count: 23)
     Setting.site_contact_username = " @SITE_ADMIN@#{Rails.configuration.x.local_domain}/ "
     Setting.site_contact_email = 'admin@example.com'
     Setting.site_title = 'Seeded instance'
@@ -18,50 +19,14 @@ RSpec.describe 'Instance metadata reads' do
     [account, thumbnail]
   end
 
-  def read_instance(native: false, request_headers: {}, path: api_v2_instance_path)
-    dispatch = []
-    queries = []
-    observer = lambda do |name, *args|
-      payload = args.last
-      if name == 'sql.qsql'
-        queries << payload.fetch(:label).to_s
-      else
-        dispatch << payload.slice(:endpoint, :path, :reason)
-      end
-    end
-    request_headers = request_headers.merge('X-Qsql-Native' => '1') if native
-    ActiveSupport::Notifications.subscribed(observer, /\A(?:native\.web_client_read|sql\.qsql)\z/) do
-      get path, headers: request_headers
-    end
-
-    snapshot = [response.status, response.body, response.headers.values_at('Link', 'Content-Type', 'ETag', 'Cache-Control', 'Vary')]
-    [snapshot, dispatch, queries]
+  def read_instance(request_headers: {}, path: api_v2_instance_path)
+    events = capture_notifications('sql.qsql') { get path, headers: request_headers }
+    expect(response).to have_http_status(200)
+    events.filter_map { |event| event.payload[:label] }.grep(/InstanceMetadata::Queries::/)
   end
 
   def clear_instance_response_cache
     Rails.cache.delete("api/v2/instances/show:#{InstancePresenter.new.cache_key}")
-  end
-
-  def expect_instance_parity(cold: false, contact: false)
-    clear_instance_response_cache
-    stock, stock_dispatch, stock_queries = read_instance
-    clear_instance_response_cache
-    yield if block_given?
-    native, native_dispatch, native_queries = read_instance(native: true)
-
-    expect(stock.first).to eq(200)
-    expect(stock_dispatch).to be_empty
-    expect(stock_queries).to be_empty
-    expect(native).to eq(stock)
-    expect(native_dispatch).to eq([{ endpoint: :instance, path: :native, reason: :supported }])
-    expect(native_queries).to include('NativeInstanceQueries::Rules', 'NativeInstanceQueries::TermsPresent')
-    if cold
-      expect(native_queries).to include('NativeInstanceQueries::Settings', 'NativeInstanceQueries::Uploads')
-    else
-      expect(native_queries).to_not include('NativeInstanceQueries::Settings', 'NativeInstanceQueries::Uploads')
-    end
-    expect(native_queries.count('NativeInstanceQueries::Contact')).to eq(contact ? 1 : 0)
-    JSON.parse(stock[1])
   end
 
   it 'serializes persisted settings, site uploads, contact, rules, and upcoming terms' do
@@ -74,11 +39,13 @@ RSpec.describe 'Instance metadata reads' do
     Rails.cache.clear
     Rails.cache.write('active_user_count/4', 17)
 
-    body = expect_instance_parity(cold: true, contact: true) do
-      Rails.cache.clear
-      Rails.cache.write('active_user_count/4', 17)
-    end
-    expect(expect_instance_parity(contact: true)).to eq(body)
+    cold = read_instance
+    expect(cold).to contain_exactly(*%w(Rules TermsPresent Settings Uploads Contact).map { |name| "InstanceMetadata::Queries::#{name}" })
+    body = JSON.parse(response.body)
+    clear_instance_response_cache
+    warm = read_instance
+    expect(warm).to contain_exactly(*%w(Rules TermsPresent Contact).map { |name| "InstanceMetadata::Queries::#{name}" })
+    expect(JSON.parse(response.body)).to eq(body)
 
     expect(body).to include(
       'title' => 'Seeded instance',
@@ -97,99 +64,55 @@ RSpec.describe 'Instance metadata reads' do
     expect(response.headers['Cache-Control']).to include('max-age=300', 'public', 'stale-while-revalidate=30', 'stale-if-error=86400')
   end
 
-  it 'uses the same cached response with or without authentication' do
+  it 'uses the same cached response and ETag with or without authentication', :aggregate_failures do
     rule = Fabricate(:rule, text: 'Original rule')
 
-    stock, = read_instance
+    read_instance
+    public_body = response.body
     etag = response.headers.fetch('ETag')
     rule.update!(text: 'Updated rule')
 
-    snapshot, dispatch, queries = read_instance(native: true, request_headers: headers)
-    expect(snapshot).to eq(stock)
+    expect(read_instance(request_headers: headers)).to be_empty
+    expect(response.body).to eq(public_body)
     expect(response.headers['ETag']).to eq(etag)
-    expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :response_cache_hit }])
-    expect(queries).to be_empty
 
-    get api_v2_instance_path, headers: headers.merge('If-None-Match' => etag, 'X-Qsql-Native' => '1')
+    get api_v2_instance_path, headers: headers.merge('If-None-Match' => etag)
     expect(response).to have_http_status(304)
   end
 
-  context 'with committed browser fixtures', :clean_committed_records, use_transactional_tests: false do
-    before do
-      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-      token.update!(last_used_at: Time.current)
-      ApplicationRecord.connection_pool.release_connection
-    end
-
-    it 'preserves cold settings, translated rules, terms, campaign, and active users with default assets' do
-      travel_to(Time.utc(2026, 12, 10, 12)) do
-        token.update!(last_used_at: Time.current)
-        Setting.site_title = 'Browser instance'
-        Setting.site_contact_email = 'admin@example.com'
-        Setting.registrations_mode = 'none'
-        Setting.closed_registrations_message = 'Try **another** server.'
-        Setting.wrapstodon = true
-        Fabricate(:rule, priority: 1, text: 'Keep the peace').translations.create!(language: 'fr', text: 'Pas de conflit')
-        Fabricate(:rule, priority: 0, deleted_at: Time.current)
-        Fabricate(:terms_of_service, effective_date: 1.week.from_now.to_date)
-
-        Rails.cache.clear
-        Rails.cache.write('active_user_count/4', 17)
-        stock, = read_instance(request_headers: headers.merge('Cookie' => 'other=1'))
-        Rails.cache.clear
-        Rails.cache.write('active_user_count/4', 17)
-
-        ApplicationRecord.connection_pool.release_connection
-        expect(Rule).not_to receive(:instantiate)
-        expect(RuleTranslation).not_to receive(:instantiate)
-        cold, dispatch, queries = read_instance(request_headers: headers)
-        expect(cold).to eq(stock)
-        expect(dispatch).to eq([{ endpoint: :instance, path: :native, reason: :supported }])
-        expect(queries).to include('NativeApiAuthQueries::RequestToken', 'NativeInstanceQueries::Rules', 'NativeInstanceQueries::TermsPresent', 'NativeInstanceQueries::Settings', 'NativeInstanceQueries::Uploads')
-        expect(response.parsed_body).to include(title: 'Browser instance', wrapstodon: 2026, usage: { users: { active_month: 17 } })
-
-        warm, dispatch, queries = read_instance(request_headers: headers)
-        expect(warm).to eq(stock)
-        expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :response_cache_hit }])
-        expect(queries.grep(/\ANativeInstanceQueries::/)).to be_empty
-      end
-    end
-
-    it 'renders a configured contact with the stock serializer on a response cache miss' do
-      contact = Fabricate(:account, username: 'browser_contact', statuses_count: 23)
-      Setting.site_contact_username = 'browser_contact'
-      Rails.cache.clear
-      Rails.cache.write('active_user_count/4', 17)
-      stock, = read_instance(request_headers: headers.merge('Cookie' => 'other=1'))
+  it 'renders translated rules, terms, campaign, and active users with default assets', :aggregate_failures do
+    travel_to(Time.utc(2026, 12, 10, 12)) do
+      Setting.site_title = 'Browser instance'
+      Setting.site_contact_email = 'admin@example.com'
+      Setting.registrations_mode = 'none'
+      Setting.closed_registrations_message = 'Try **another** server.'
+      Setting.wrapstodon = true
+      Fabricate(:rule, priority: 1, text: 'Keep the peace').translations.create!(language: 'fr', text: 'Pas de conflit')
+      Fabricate(:rule, priority: 0, deleted_at: Time.current)
+      Fabricate(:terms_of_service, effective_date: 1.week.from_now.to_date)
       Rails.cache.clear
       Rails.cache.write('active_user_count/4', 17)
 
-      ApplicationRecord.connection_pool.release_connection
-      candidate, dispatch, queries = read_instance(request_headers: headers)
-      expect(candidate).to eq(stock)
-      expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :unsupported_instance_snapshot }])
-      expect(queries).not_to include('NativeInstanceQueries::Contact')
-      expect(response.parsed_body.dig(:contact, :account)).to include(id: contact.id.to_s, statuses_count: 23)
+      read_instance(request_headers: headers)
 
-      clear_instance_response_cache
-      ApplicationRecord.connection_pool.release_connection
-      cached, dispatch, queries = read_instance(request_headers: headers)
-      expect(cached).to eq(stock)
-      expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :unsupported_instance_snapshot }])
-      expect(queries.grep(/\ANativeInstanceQueries::/)).to be_empty
+      body = response.parsed_body
+      expect(body).to include(title: 'Browser instance', wrapstodon: 2026, usage: { users: { active_month: 17 } })
+      expect(body[:rules]).to match([include(text: 'Keep the peace', translations: { fr: { text: 'Pas de conflit', hint: '' } })])
+      expect(body[:registrations]).to include(enabled: false, message: include('<strong>another</strong>'))
+      expect(body.dig(:contact, :account)).to be_nil
+      expect(body[:icon]).to be_present
     end
   end
 
-  it 'keeps unsupported request variants on stock without issuing qsql' do
+  it 'ignores unrelated query fields and the retired renderer header' do
     Fabricate(:rule)
-    path = "#{api_v2_instance_path}?unused=1"
-    stock, = read_instance(path:)
+    read_instance
+    expected = response.parsed_body
     clear_instance_response_cache
-    candidate, dispatch, queries = read_instance(native: true, path:)
 
-    expect(candidate).to eq(stock)
-    expect(dispatch).to eq([{ endpoint: :instance, path: :fallback, reason: :unsupported_params }])
-    expect(queries).to be_empty
+    read_instance(path: "#{api_v2_instance_path}?unused=1", request_headers: { 'X-Qsql-Native' => '1' })
+
+    expect(response.parsed_body).to eq(expected)
   end
 
   context 'with limited federation' do
@@ -202,15 +125,13 @@ RSpec.describe 'Instance metadata reads' do
       config.limited_federation_mode = original
     end
 
-    it 'leaves disabled account rejection and its headers in stock callbacks' do
+    it 'rejects disabled bearer owners before reading public metadata' do
       user.account.update!(suspended_at: Time.current)
-      stock, = read_instance(request_headers: headers)
-      candidate, dispatch, queries = read_instance(native: true, request_headers: headers)
 
-      expect(stock.first).to eq(403)
-      expect(candidate).to eq(stock)
-      expect(dispatch).to be_empty
-      expect(queries).to be_empty
+      events = capture_notifications('sql.qsql') { get api_v2_instance_path, headers: headers }
+
+      expect(response).to have_http_status(403)
+      expect(events.filter_map { |event| event.payload[:label] }.grep(/InstanceMetadata::Queries::/)).to be_empty
     end
   end
 
@@ -219,10 +140,13 @@ RSpec.describe 'Instance metadata reads' do
     Fabricate(:account, username: 'site_admin')
     Setting.site_contact_username = '@SITE_ADMIN@REMOTE.EXAMPLE'
 
-    expect(expect_instance_parity(contact: true).dig('contact', 'account', 'id')).to eq(remote.id.to_s)
+    expect(read_instance).to include('InstanceMetadata::Queries::Contact')
+    expect(response.parsed_body.dig(:contact, :account, :id)).to eq(remote.id.to_s)
 
     Setting.site_contact_username = 'site_admin@handle.invalid'
-    expect(expect_instance_parity.dig('contact', 'account')).to be_nil
+    clear_instance_response_cache
+    expect(read_instance).not_to include('InstanceMetadata::Queries::Contact')
+    expect(response.parsed_body.dig(:contact, :account)).to be_nil
   end
 
   it 'serializes kept rules and translations in stock order across seeded variations' do
@@ -236,10 +160,11 @@ RSpec.describe 'Instance metadata reads' do
         rule
       end
       expected = rules.reject(&:discarded?).sort_by { |rule| [rule.priority, rule.id] }
-      body = expect_instance_parity
+      read_instance
+      body = JSON.parse(response.body)
 
       expect(body.fetch('rules').pluck('id')).to eq(expected.map { |rule| rule.id.to_s })
-      expect(body.fetch('rules').map { |rule| rule.fetch('translations').keys }).to eq(expected.map { |rule| rule.translations.pluck(:language) })
+      expect(body.fetch('rules').map { |rule| rule.fetch('translations').keys }).to eq(expected.map { |rule| rule.translations.pluck(:language).sort })
 
       Rule.destroy_all
       Rails.cache.clear
