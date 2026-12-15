@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ProcessHashtagsService < BaseService
-  def call(status, raw_tags = [], empty_tags_source: nil, quote_reconciliation: false)
+  def call(status, raw_tags = [])
     @status = status
     @account = status.account
     @raw_tags = status.local? ? Extractor.extract_hashtags(status.text) : raw_tags

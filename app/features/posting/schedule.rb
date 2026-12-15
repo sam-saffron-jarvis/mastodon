@@ -25,7 +25,7 @@ module Posting::Schedule
   private_class_method :validate_draft!
 
   def publication_options(options)
-    options.except(:native_plain_commit, :native_poll_commit, :native_plain_schedule, :native_keyed_create, :native_photo_commit).tap do |attributes|
+    options.dup.tap do |attributes|
       attributes[:in_reply_to_id] = attributes.delete(:thread)&.id
       attributes[:application_id] = attributes.delete(:application)&.id
       attributes[:quoted_status_id] = attributes.delete(:quoted_status)&.id

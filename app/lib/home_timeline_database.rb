@@ -34,14 +34,6 @@ module HomeTimelineDatabase
     with_write(:everyone_role, UserRole) { |db| NativeApiAuthQueries::InsertEveryone.call(db, ...) }
   end
 
-  def with_status_creation_writer(&block)
-    unless ar_free? || (direct_available? && ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes)
-      raise Mastodon::Persistence::ReadOnlyError, 'status creation requires the direct writer'
-    end
-
-    with_write(:status_creation, Status, &block)
-  end
-
   def read_status_creation(model)
     return unless status_creation_reader_available?(model)
 
@@ -64,10 +56,6 @@ module HomeTimelineDatabase
     !pool.query_cache_enabled || pool.query_cache.empty?
   end
 
-  def writes_validated_source?
-    ar_free? ? Qsql.source.writes_validated? : Qsql.direct_source.writes_validated?
-  end
-
   def unleased_status_creation_reader_available?(model)
     return true if ar_free?
     return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
@@ -77,46 +65,6 @@ module HomeTimelineDatabase
     pool.equal?(ApplicationRecord.connection_pool) && primary_config?(pool.db_config) && !pool.active_connection?
   end
   private_class_method :unleased_status_creation_reader_available?
-
-  def status_photo_creation_writer_available?
-    standalone_primary_writer_available?
-  end
-
-  def with_status_photo_creation_writer(&block)
-    raise Mastodon::Persistence::ReadOnlyError, 'photo status creation requires the direct writer' unless status_photo_creation_writer_available?
-
-    with_write(:status_photo_creation, Status, &block)
-  end
-
-  def scheduled_status_creation_writer_available?
-    standalone_primary_writer_available?
-  end
-
-  def standalone_primary_writer_available?
-    return true if ar_free?
-
-    pool = standalone_primary_pool
-    !pool.nil? && !pool.active_connection?
-  end
-
-  def standalone_primary_pool
-    return unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
-    return unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
-
-    pool = ApplicationRecord.connection_pool
-    pool if primary_config?(pool.db_config)
-  end
-  private_class_method :standalone_primary_writer_available?, :standalone_primary_pool
-
-  def with_scheduled_status_creation_writer(&block)
-    raise Mastodon::Persistence::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?
-
-    unless ar_free?
-      pool = ApplicationRecord.connection_pool
-      ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
-    end
-    with_write(:scheduled_status_creation, ApplicationRecord, &block)
-  end
 
   def write_grants
     @write_grants || Rails.application.config.x.qsql_direct_write_grants

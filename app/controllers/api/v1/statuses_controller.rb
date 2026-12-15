@@ -139,7 +139,6 @@ class Api::V1::StatusesController < Api::BaseController
       id = NativeStatusShow.request_id(request, anonymous: true)
       return unless id && doorkeeper_token.nil? && current_user.nil?
     end
-    return unless NativeStatusShow.connection?
 
     ActiveSupport::Notifications.instrument('native.status_show', path: :fallback) do |event|
       NativeStatusShow.load(id, viewer).tap { |result| event[:path] = :typed if result }

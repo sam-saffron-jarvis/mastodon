@@ -47,10 +47,6 @@ module NativeStatusShow
   end
   private_class_method :bodyless?
 
-  def self.connection?
-    true
-  end
-
   def self.load(id, viewer)
     read = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       begin
@@ -71,8 +67,8 @@ module NativeStatusShow
     return unless HomeStatusPage.preload_singleton(status) { |payload| supported_payload?(payload) }
     return if status.account.nil? || status.account.unavailable? || status.account.moved?
 
-    [status, viewer && NativeWriteStatusRelationships.new(status, viewer, preloaded_render: true)]
-  rescue NativeWriteStatusRelationships::ReadError
+    [status, viewer && StatusShowRelationships.new(status, viewer)]
+  rescue StatusShowRelationships::ReadError
     nil
   end
 

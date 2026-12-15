@@ -11,16 +11,16 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
 
   let(:attributes) { { id: -901, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.current } }
 
-  it 'keeps the default Rails source and validates exact parent-stat labels', :aggregate_failures do
+  it 'keeps the default Rails source and validates exact attachment lock permissions', :aggregate_failures do
     settings = Rails.configuration.qsql
-    query = NativeStatusCreationQueries::UpdateParentStatusStat
-    labels = query.combinations(8).map { |parts| query.variant(*parts).label }
+    query = StatusGraphQueries::AccountMediaForUpdate
+    labels = [query.variant(:lock).label]
 
     expect(Qsql.source).to be_a(Qsql::Rails::Source)
     expect(Qsql.direct_source).to be_a(Qsql::Rails::DirectSource)
     expect(settings.direct_pool_size).to eq(2)
     expect(settings.allowed_writes.grep(/\A#{Regexp.escape(query.name)}/)).to match_array(labels)
-    expect(Rails.configuration.x.qsql_direct_write_grants.fetch(:status_creation)).to include(*labels)
+    expect(Rails.configuration.x.qsql_direct_write_grants.fetch(:status_graph_write)).to include(*labels)
   end
 
   it 'uses the default Rails source outside production' do

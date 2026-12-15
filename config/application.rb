@@ -91,36 +91,8 @@ module Mastodon
     config.x.qsql_direct_write_grants = {
       token_tracking: %w(NativeApiAuthQueries::TrackLastUse).freeze,
       everyone_role: %w(NativeApiAuthQueries::InsertEveryone).freeze,
-      status_creation: %w(
-        NativeStatusCreationQueries::InsertRootConversation
-        NativeStatusCreationQueries::InsertStandalonePlainStatus
-        NativeStatusCreationQueries::InsertStandalonePoll
-        NativeStatusCreationQueries::LinkStandalonePoll
-        NativeStatusCreationQueries::LinkRootConversation[timestamp]
-        NativeStatusCreationQueries::IncrementAccountStatusCount
-        NativeStatusCreationQueries::StoreLocalUri
-        NativeStatusCreationQueries::InsertStandalonePlainReply
-        NativeStatusCreationQueries::InsertParentStatusStat
-        NativeStatusCreationQueries::UpdateParentStatusStat
-        NativeStatusCreationQueries::UpdateParentStatusStat[untrusted_favourites_count]
-        NativeStatusCreationQueries::UpdateParentStatusStat[untrusted_reblogs_count]
-        NativeStatusCreationQueries::UpdateParentStatusStat[untrusted_favourites_count,untrusted_reblogs_count]
-        NativeStatusCreationQueries::UpdateParentStatusStat[updated_at]
-        NativeStatusCreationQueries::UpdateParentStatusStat[untrusted_favourites_count,updated_at]
-        NativeStatusCreationQueries::UpdateParentStatusStat[untrusted_reblogs_count,updated_at]
-        NativeStatusCreationQueries::UpdateParentStatusStat[untrusted_favourites_count,untrusted_reblogs_count,updated_at]
-      ).freeze,
-      status_photo_creation: %w(
-        NativeStatusCreationQueries::AttachPhoto
-        NativeStatusCreationQueries::AttachPhoto[timestamp]
-        NativeStatusCreationQueries::InsertRootConversation
-        NativeStatusCreationQueries::InsertStandalonePlainStatus[photo]
-        NativeStatusCreationQueries::LinkRootConversation[timestamp]
-        NativeStatusCreationQueries::IncrementAccountStatusCount
-        NativeStatusCreationQueries::StoreLocalUri
-      ).freeze,
-      scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
       scheduled_status_lifecycle: %w(
+        NativeScheduledStatusQueries::Insert
         NativeScheduledStatusQueries::Update NativeScheduledStatusQueries::NullifyMedia
         NativeScheduledStatusQueries::Delete NativeScheduledStatusQueries::DeleteBatch
       ).freeze,
