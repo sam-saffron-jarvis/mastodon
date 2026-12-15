@@ -156,9 +156,14 @@ class RuleTranslation
   end
 
   def rule
-    return nil if rule_id.nil?
+    return @rule if @rule && @rule.id == rule_id
 
-    @rule ||= Rule.find_by(id: rule_id)
+    @rule = Rule.find_by(id: rule_id) if rule_id
+  end
+
+  def rule=(value)
+    @rule = value
+    self.rule_id = value&.id
   end
 
   def save

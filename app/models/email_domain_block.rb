@@ -15,6 +15,7 @@
 class EmailDomainBlock
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Serialization
   extend ActiveModel::Naming
 
   INSERT_LABEL = 'EmailDomainBlockQueries::Insert'.freeze

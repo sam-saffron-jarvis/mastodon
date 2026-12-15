@@ -20,6 +20,7 @@
 class Appeal
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Serialization
   include ActiveModel::Validations::Callbacks
   extend ActiveModel::Naming
 

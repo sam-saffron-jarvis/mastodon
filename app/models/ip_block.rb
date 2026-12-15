@@ -17,6 +17,7 @@
 class IpBlock
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Serialization
   extend ActiveModel::Naming
 
   CACHE_KEY = 'blocked_ips'

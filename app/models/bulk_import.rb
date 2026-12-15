@@ -382,6 +382,14 @@ class BulkImport
     processed_items == total_items
   end
 
+  def likely_mismatched?
+    !!likely_mismatched
+  end
+
+  def missing_status?
+    !!missing_status
+  end
+
   def overwrite?
     !!overwrite
   end
