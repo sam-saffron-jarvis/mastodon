@@ -22,6 +22,8 @@ class Admin::Metrics::Measure::InstanceStatusesMeasure < Admin::Metrics::Measure
   end
 
   def perform_data_query
+    return [] unless @start_at && @end_at
+
     instance_days(AdminMetricQueries::StatusesDaily, earliest_status_id:, latest_status_id:)
   end
 end

@@ -33,6 +33,17 @@ module AdminMetricQueries
     ) AS value FROM {axis} ORDER BY d.day
   SQL
 
+  ReportsTotal = value <<~SQL
+    SELECT COUNT(*) FROM reports r JOIN accounts a ON a.id = r.target_account_id
+    WHERE {domain}
+  SQL
+  ReportsDaily = many <<~SQL
+    SELECT d.day AS period, (
+      SELECT COUNT(*) FROM reports r JOIN accounts a ON a.id = r.target_account_id
+      WHERE {domain} AND r.created_at >= d.day AND r.created_at < d.day + interval '1 day'
+    ) AS value FROM {axis} ORDER BY d.day
+  SQL
+
   FollowsTotal = value <<~SQL
     SELECT COUNT(*) FROM follows f JOIN accounts a ON a.id = f.target_account_id
     WHERE {domain}

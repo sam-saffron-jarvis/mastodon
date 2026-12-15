@@ -37,13 +37,17 @@ class AccountFilter
   private
 
   def relevant_params
-    params.tap do |args|
-      args.delete(:origin) if origin_is_remote_and_domain_present?
+    filters = params.dup
+    # The last explicit domain predicate wins; a remote origin is redundant
+    # when an exact remote domain is present.
+    if filters[:by_domain].present? && filters[:origin].present?
+      if filters[:origin] == 'remote' || (filters[:origin] == 'local' && filters.keys.index(:origin) < filters.keys.index(:by_domain))
+        filters.delete(:origin)
+      elsif filters[:origin] == 'local'
+        filters.delete(:by_domain)
+      end
     end
-  end
-
-  def origin_is_remote_and_domain_present?
-    params[:origin] == 'remote' && params[:by_domain].present?
+    filters
   end
 
   def scope_for(key, value)
@@ -61,9 +65,9 @@ class AccountFilter
     when 'display_name'
       Account.matches_display_name(value.to_s.strip)
     when 'email'
-      accounts_with_users.merge(User.matches_email(value.to_s.strip))
+      Account::Collection.new(parts: [:user_email], binds: { user_email: "#{value.to_s.strip}%" })
     when 'ip'
-      valid_ip?(value) ? accounts_with_users.merge(User.matches_ip(value).group(users: [:id], accounts: [:id])) : Account.none
+      valid_ip?(value) ? Account::Collection.new(parts: [:user_ip], binds: { ip: value.to_s }) : Account.where(id: [])
     when 'invited_by'
       invited_by_scope(value)
     when 'order'
@@ -89,11 +93,11 @@ class AccountFilter
     when 'active'
       Account.without_suspended
     when 'pending'
-      accounts_with_users.merge(User.pending)
+      Account::Collection.new(parts: [:user_pending])
     when 'suspended'
       Account.suspended
     when 'disabled'
-      accounts_with_users.merge(User.disabled).without_suspended
+      Account::Collection.new(parts: [:user_disabled]).without_suspended
     when 'silenced'
       Account.silenced
     when 'sensitized'
@@ -115,15 +119,11 @@ class AccountFilter
   end
 
   def invited_by_scope(value)
-    Account.left_joins(user: :invite).merge(Invite.where(user_id: value.to_s))
+    Account::Collection.new(parts: [:invited_by], binds: { inviter_id: value.to_i })
   end
 
   def role_scope(value)
-    accounts_with_users.merge(User.where(role_id: Array(value).map(&:to_s)))
-  end
-
-  def accounts_with_users
-    Account.left_joins(:user)
+    Account::Collection.new(parts: [:user_role], binds: { role_ids: Array(value).map(&:to_i) })
   end
 
   def valid_ip?(value)

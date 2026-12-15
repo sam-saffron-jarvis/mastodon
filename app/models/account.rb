@@ -236,6 +236,8 @@ class Account
     }.freeze
 
     ORDERINGS = {
+      active: :by_activity,
+      partitioned: :partitioned,
       id_asc: :by_id_asc,
       id_desc: :recent,
     }.freeze
@@ -274,6 +276,7 @@ class Account
     end
 
     def recent = order(:id_desc)
+    def partitioned = order(:partitioned)
 
     def limit(value)
       dup_collection.tap do |c|
@@ -580,6 +583,9 @@ class Account
         when :domain
           if value.nil?
             parts << :domain_null
+          elsif value.is_a?(Array)
+            parts << :domains
+            binds[:domains] = value
           elsif value.respond_to?(:to_sql)
             raise NotImplementedError, 'subquery values require an explicit named query'
           else
@@ -980,9 +986,7 @@ class Account
     end
 
     def by_recent_activity
-      where.order(Arel.sql('COALESCE(users.current_sign_in_at, account_stats.last_status_at, to_timestamp(0)) DESC'))
-    rescue NotImplementedError
-      where
+      where.order(:active)
     end
 
     def dormant
@@ -1004,11 +1008,11 @@ class Account
     end
 
     def matches_username(value)
-      where
+      Collection.new(parts: [:username_prefix], binds: { username_prefix: "#{value}%" })
     end
 
     def matches_display_name(value)
-      where
+      Collection.new(parts: [:display_name_prefix], binds: { display_name_prefix: "#{value}%" })
     end
 
     def matches_uri_prefix(value)

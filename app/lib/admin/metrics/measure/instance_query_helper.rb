@@ -20,6 +20,8 @@ module Admin::Metrics::Measure::InstanceQueryHelper
   end
 
   def instance_days(query, **extra)
+    return [] unless @start_at && @end_at
+
     rows = Account.read do |db|
       query.call(db, start_at: @start_at.to_date, end_at: @end_at.to_date, **instance_filter, **extra)
     end
