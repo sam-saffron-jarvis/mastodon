@@ -1872,7 +1872,8 @@ class User
   end
 
   def ips
-    UserIp.for_user(id)
+    loaded, value = preloaded_value(:ips)
+    loaded ? value : UserIp.for_user(id)
   end
 
   def recent_ips

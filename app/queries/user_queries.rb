@@ -23,6 +23,21 @@ module UserQueries
     SELECT {user_json} FROM users u WHERE u.account_id = :account_id ORDER BY u.id ASC LIMIT 1
   SQL
 
+  AdminAccountAccessDetails = many <<~SQL
+    SELECT input.account_id, to_jsonb(u) AS user_attributes, to_jsonb(r) AS request_attributes,
+           history.ip_attributes
+    FROM unnest(:account_ids::bigint[]) AS input(account_id)
+    LEFT JOIN LATERAL (
+      SELECT * FROM users WHERE account_id = input.account_id ORDER BY id LIMIT 1
+    ) u ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT * FROM user_invite_requests WHERE user_id = u.id LIMIT 1
+    ) r ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT jsonb_agg(to_jsonb(ip)) AS ip_attributes FROM user_ips ip WHERE ip.user_id = u.id
+    ) history ON TRUE
+  SQL
+
   FindByConfirmationToken = one <<~SQL.squish
     SELECT {user_json} FROM users u WHERE u.confirmation_token = :confirmation_token LIMIT 1
   SQL

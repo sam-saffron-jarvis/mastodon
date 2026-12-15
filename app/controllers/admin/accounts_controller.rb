@@ -10,6 +10,7 @@ module Admin
       authorize :account, :index?
 
       @accounts = filtered_accounts.page(params[:page])
+      Admin::AccountAccessDetails.load(@accounts.to_a)
       @form     = Form::AccountBatch.new
     end
 
