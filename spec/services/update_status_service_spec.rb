@@ -137,6 +137,34 @@ RSpec.describe UpdateStatusService do
       expect(original.edits.ordered.pluck(:text)).to eq(['Original #before', 'Changed'])
     end
 
+    it 'snapshots the most recently committed version rather than a stale request object', :aggregate_failures do
+      stale_status = status
+      status_id = stale_status.id
+      on_separate_database_connection(ApplicationRecord) do
+        current = Status.find(status_id)
+        described_class.new.call(current, current.account_id, text: 'Earlier edit')
+      end
+      expect(stale_status.text).to eq('Original #before')
+
+      subject.call(stale_status, stale_status.account_id, text: 'Later edit')
+
+      expect(stale_status.reload.text).to eq('Later edit')
+      expect(stale_status.edits.ordered.pluck(:text)).to eq(['Original #before', 'Earlier edit', 'Later edit'])
+    end
+
+    it 'does not update or create history when a concurrent delete has discarded the loaded post', :aggregate_failures do
+      stale_status = status
+      status_id = stale_status.id
+      on_separate_database_connection(ApplicationRecord) { Posting::Delete.call(Status.find(status_id), redraft: true) }
+
+      expect { subject.call(stale_status, stale_status.account_id, text: 'Must not return') }
+        .to raise_error(Mastodon::Persistence::RecordNotFound)
+      removed = Status.with_discarded.find(status_id)
+      expect(removed).to have_attributes(text: 'Original #before', discarded?: true)
+      expect(removed.edits).to be_empty
+      expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
+    end
+
     it 'rejects media owned by another account without changing the post or history', :aggregate_failures do
       other_media = Fabricate(:media_attachment)
 
