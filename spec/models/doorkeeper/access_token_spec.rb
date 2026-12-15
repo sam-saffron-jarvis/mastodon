@@ -3,8 +3,20 @@
 require 'rails_helper'
 
 RSpec.describe Doorkeeper::AccessToken do
-  describe 'Associations' do
-    it { is_expected.to have_many(:web_push_subscriptions).class_name('Web::PushSubscription').inverse_of(:access_token) }
+  describe '#web_push_subscriptions' do
+    it 'reads and removes only the subscriptions for this token', :aggregate_failures do
+      user = Fabricate(:user)
+      token = Fabricate(:access_token, resource_owner_id: user.id)
+      own = Fabricate(:web_push_subscription, user:, access_token: token)
+      other = Fabricate(:web_push_subscription, user:)
+
+      loaded = token.web_push_subscriptions.to_a.sole
+      expect(loaded.id).to eq(own.id)
+      expect(loaded.access_token).to eq(token)
+      token.web_push_subscriptions.destroy_all
+      expect(token.web_push_subscriptions.to_a).to be_empty
+      expect(other.reload.user_id).to eq(user.id)
+    end
   end
 
   describe 'Validations' do
@@ -54,7 +66,7 @@ RSpec.describe Doorkeeper::AccessToken do
     let(:record) { Fabricate :access_token, last_used_at: nil, last_used_ip: nil }
     let(:request) { instance_double(ActionDispatch::Request, remote_ip: '1.1.1.1') }
 
-    it 'marks the record as revoked' do
+    it 'records the request time and address' do
       expect { record.update_last_used(request) }
         .to change(record, :last_used_at).to(be_within(1).of(Time.now.utc))
         .and change(record, :last_used_ip).to(IPAddr.new('1.1.1.1'))
