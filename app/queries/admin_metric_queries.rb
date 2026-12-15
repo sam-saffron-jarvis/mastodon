@@ -12,7 +12,7 @@ module AdminMetricQueries
          + (SELECT COALESCE(SUM(image_file_size), 0) FROM preview_cards)
          + (SELECT COALESCE(SUM(COALESCE(avatar_file_size, 0)::bigint + COALESCE(header_file_size, 0)), 0) FROM accounts)
          + (SELECT COALESCE(SUM(dump_file_size), 0) FROM backups)
-         + (SELECT COALESCE(SUM(file_file_size), 0) FROM site_uploads)
+         + (SELECT COALESCE(SUM(file_file_size), 0) FROM site_uploads) AS bytes
   SQL
 
   fragment :domain, <<~SQL.squish
@@ -68,7 +68,7 @@ module AdminMetricQueries
   SQL
 
   MediaTotal = value <<~SQL
-    SELECT COALESCE(SUM({media_bytes}), 0)::bigint FROM media_attachments m JOIN accounts a ON a.id = m.account_id
+    SELECT COALESCE(SUM({media_bytes}), 0)::bigint AS bytes FROM media_attachments m JOIN accounts a ON a.id = m.account_id
     WHERE {domain}
   SQL
   MediaDaily = many <<~SQL
