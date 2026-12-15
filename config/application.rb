@@ -119,25 +119,6 @@ module Mastodon
         NativeStatusCreationQueries::IncrementAccountStatusCount
         NativeStatusCreationQueries::StoreLocalUri
       ).freeze,
-      quote_silent_access: %w(NativeStatusCreationQueries::InsertQuoteSilentMention).freeze,
-      quote_pending_creation: %w(
-        NativeStatusCreationQueries::InsertRootConversation
-        NativeStatusCreationQueries::InsertPlainStatus
-        NativeStatusCreationQueries::LinkRootConversation
-        NativeStatusCreationQueries::LinkRootConversation[timestamp]
-        NativeStatusCreationQueries::InsertPendingQuote
-        NativeStatusCreationQueries::IncrementAccountStatusCount
-        NativeStatusCreationQueries::StoreLocalUri
-      ).freeze,
-      quote_acceptance: %w(
-        NativeStatusCreationQueries::AcceptPendingQuote
-        NativeStatusCreationQueries::AcceptPendingQuote[updated_at]
-      ).freeze,
-      quote_counter: %w(
-        NativeStatusCreationQueries::InsertQuoteTargetStat
-        NativeStatusCreationQueries::UpdateQuoteTargetStat
-        NativeStatusCreationQueries::UpdateQuoteTargetStat[updated_at]
-      ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
       scheduled_status_lifecycle: %w(
         NativeScheduledStatusQueries::Update NativeScheduledStatusQueries::NullifyMedia
