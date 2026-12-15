@@ -1,75 +1,79 @@
 # frozen_string_literal: true
 
-module Relationships::Follows::Queries
-  extend Qsql::Queries
+module Relationships
+  module Follows
+    module Queries
+      extend Qsql::Queries
 
-  fragment :follow_columns, 'f.id, f.languages, f.notify, f.show_reblogs, f.uri, f.created_at, f.updated_at, f.account_id, f.target_account_id'
+      fragment :follow_columns, 'f.id, f.languages, f.notify, f.show_reblogs, f.uri, f.created_at, f.updated_at, f.account_id, f.target_account_id'
 
-  Find = one 'SELECT {follow_columns} FROM follows f WHERE f.id = :id'
-  FindPair = one <<~SQL
-    SELECT {follow_columns}
-    FROM follows f
-    WHERE f.account_id = :account_id AND f.target_account_id = :target_account_id
-  SQL
-  ExistsPair = value 'SELECT 1 AS one FROM follows WHERE account_id = :account_id AND target_account_id = :target_account_id /*except_id*/ LIMIT 1'
-  ExistsPair.optional(:except_id, 'AND id <> :id')
+      Find = one 'SELECT {follow_columns} FROM follows f WHERE f.id = :id'
+      FindPair = one <<~SQL
+        SELECT {follow_columns}
+        FROM follows f
+        WHERE f.account_id = :account_id AND f.target_account_id = :target_account_id
+      SQL
+      ExistsPair = value 'SELECT 1 AS one FROM follows WHERE account_id = :account_id AND target_account_id = :target_account_id /*except_id*/ LIMIT 1'
+      ExistsPair.optional(:except_id, 'AND id <> :id')
 
-  fragment :collection_source, <<~SQL.squish
-    FROM follows f
-    WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
-      /*uri*/ /*show_reblogs_false*/ /*notify*/ /*created_year*/ /*id_lt*/ /*id_gt*/
-      /*except_account_ids*/ /*except_target_account_ids*/
-  SQL
-  Collection = many 'SELECT {follow_columns} {collection_source} /*order*/ /*limit*/ /*offset*/'
-  CountCollection = value 'SELECT count(*) {collection_source}'
+      fragment :collection_source, <<~SQL.squish
+        FROM follows f
+        WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
+          /*uri*/ /*show_reblogs_false*/ /*notify*/ /*created_year*/ /*id_lt*/ /*id_gt*/
+          /*except_account_ids*/ /*except_target_account_ids*/
+      SQL
+      Collection = many 'SELECT {follow_columns} {collection_source} /*order*/ /*limit*/ /*offset*/'
+      CountCollection = value 'SELECT count(*) {collection_source}'
 
-  [Collection, CountCollection].each do |query|
-    query.optional(:id, 'AND f.id = :id')
-      .optional(:id_null, 'AND FALSE')
-      .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
-      .optional(:account_id, 'AND f.account_id = :account_id')
-      .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
-      .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
-      .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
-      .optional(:uri, 'AND f.uri = :uri')
-      .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
-      .optional(:notify, 'AND f.notify = :notify')
-      .optional(:except_account_ids, 'AND f.account_id <> ALL(:except_account_ids::bigint[])')
-      .optional(:except_target_account_ids, 'AND f.target_account_id <> ALL(:except_target_account_ids::bigint[])')
-      .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
-      .optional(:id_lt, 'AND f.id < :max_id')
-      .optional(:id_gt, 'AND f.id > :since_id')
+      [Collection, CountCollection].each do |query|
+        query.optional(:id, 'AND f.id = :id')
+          .optional(:id_null, 'AND FALSE')
+          .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
+          .optional(:account_id, 'AND f.account_id = :account_id')
+          .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
+          .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
+          .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
+          .optional(:uri, 'AND f.uri = :uri')
+          .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
+          .optional(:notify, 'AND f.notify = :notify')
+          .optional(:except_account_ids, 'AND f.account_id <> ALL(:except_account_ids::bigint[])')
+          .optional(:except_target_account_ids, 'AND f.target_account_id <> ALL(:except_target_account_ids::bigint[])')
+          .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
+          .optional(:id_lt, 'AND f.id < :max_id')
+          .optional(:id_gt, 'AND f.id > :since_id')
+      end
+      Collection.optional(:latest, order: 'ORDER BY f.id DESC')
+        .optional(:ascending, order: 'ORDER BY f.id ASC')
+        .optional(:limit, 'LIMIT :limit')
+        .optional(:offset, 'OFFSET :offset')
+      Insert = one <<~SQL.squish
+        INSERT INTO follows (languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
+        VALUES (:languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
+        RETURNING id, created_at, updated_at
+      SQL
+      InsertWithId = one <<~SQL.squish
+        INSERT INTO follows (id, languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
+        VALUES (:id, :languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
+        RETURNING id, created_at, updated_at
+      SQL
+      UpdateAll = one <<~SQL.squish
+        UPDATE follows SET
+          languages = CASE WHEN 'languages' = ANY(:changed::text[]) THEN :languages::varchar[] ELSE languages END,
+          notify = CASE WHEN 'notify' = ANY(:changed::text[]) THEN :notify ELSE notify END,
+          show_reblogs = CASE WHEN 'show_reblogs' = ANY(:changed::text[]) THEN :show_reblogs ELSE show_reblogs END,
+          uri = CASE WHEN 'uri' = ANY(:changed::text[]) THEN :uri ELSE uri END,
+          account_id = CASE WHEN 'account_id' = ANY(:changed::text[]) THEN :account_id ELSE account_id END,
+          target_account_id = CASE WHEN 'target_account_id' = ANY(:changed::text[]) THEN :target_account_id ELSE target_account_id END,
+          updated_at = :updated_at
+        WHERE id = :id AND account_id = :original_account_id AND target_account_id = :original_target_account_id
+        RETURNING id, updated_at
+      SQL
+      LockForRevocation = value <<~SQL.squish
+        SELECT id FROM follows WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id
+          AND uri IS NOT DISTINCT FROM :uri FOR UPDATE
+      SQL
+      Delete = exec 'DELETE FROM follows WHERE id = :id'
+      DeleteSelected = exec 'DELETE FROM follows WHERE id = ANY(:ids::bigint[])'
+    end
   end
-  Collection.optional(:latest, order: 'ORDER BY f.id DESC')
-    .optional(:ascending, order: 'ORDER BY f.id ASC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
-  Insert = one <<~SQL.squish
-    INSERT INTO follows (languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
-    VALUES (:languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
-    RETURNING id, created_at, updated_at
-  SQL
-  InsertWithId = one <<~SQL.squish
-    INSERT INTO follows (id, languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
-    VALUES (:id, :languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
-    RETURNING id, created_at, updated_at
-  SQL
-  UpdateAll = one <<~SQL.squish
-    UPDATE follows SET
-      languages = CASE WHEN 'languages' = ANY(:changed::text[]) THEN :languages::varchar[] ELSE languages END,
-      notify = CASE WHEN 'notify' = ANY(:changed::text[]) THEN :notify ELSE notify END,
-      show_reblogs = CASE WHEN 'show_reblogs' = ANY(:changed::text[]) THEN :show_reblogs ELSE show_reblogs END,
-      uri = CASE WHEN 'uri' = ANY(:changed::text[]) THEN :uri ELSE uri END,
-      account_id = CASE WHEN 'account_id' = ANY(:changed::text[]) THEN :account_id ELSE account_id END,
-      target_account_id = CASE WHEN 'target_account_id' = ANY(:changed::text[]) THEN :target_account_id ELSE target_account_id END,
-      updated_at = :updated_at
-    WHERE id = :id AND account_id = :original_account_id AND target_account_id = :original_target_account_id
-    RETURNING id, updated_at
-  SQL
-  LockForRevocation = value <<~SQL.squish
-    SELECT id FROM follows WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id
-      AND uri IS NOT DISTINCT FROM :uri FOR UPDATE
-  SQL
-  Delete = exec 'DELETE FROM follows WHERE id = :id'
-  DeleteSelected = exec 'DELETE FROM follows WHERE id = ANY(:ids::bigint[])'
 end
