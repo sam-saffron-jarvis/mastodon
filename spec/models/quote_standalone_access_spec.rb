@@ -4,10 +4,15 @@ require 'rails_helper'
 
 RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false do
   let(:status) { Fabricate(:status) }
-  let!(:quote) { described_class.create!(status:, quoted_status: Fabricate(:status)) }
+  let(:quote) { described_class.create!(status:, quoted_status: Fabricate(:status)) }
   let(:quotee) { quote.quoted_account }
   let(:pair_query) { StatusGraphQueries::MentionExists }
   let(:insert) { StatusGraphQueries::InsertMention }
+
+  before do
+    expect(ApplicationRecord.lease_connection.open_transactions).to eq(0), 'quote access examples require committed fixtures'
+    quote
+  end
 
   it 'commits a silent mention for the quoted author without changing the pending quote', :aggregate_failures do
     time = Time.current.change(usec: 123_456)
@@ -120,7 +125,10 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   def commit_active_mention(pair)
     now = Time.current.getutc.floor(6)
     Qsql.direct_source.with(connection_owner: ApplicationRecord, allowed_writes: [insert.label]) do |db|
-      insert.call(db, **pair, silent: false, created_at: now, updated_at: now)
+      db.transaction do
+        db.pg.exec("SET LOCAL lock_timeout = '2s'").clear
+        insert.call(db, **pair, silent: false, created_at: now, updated_at: now)
+      end
     end
   end
 

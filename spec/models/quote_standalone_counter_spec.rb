@@ -5,10 +5,15 @@ require 'rails_helper'
 RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_tests: false do
   let(:status) { Fabricate(:status) }
   let(:target) { Fabricate(:status, visibility: :public) }
-  let!(:quote) { Quote.create!(status:, quoted_status: target) }
+  let(:quote) { Quote.create!(status:, quoted_status: target) }
   let(:sample) { StatusGraphQueries::StatusStatForStatus }
   let(:insert) { StatusGraphQueries::InsertStatusStat }
   let(:update) { StatusGraphQueries::UpdateStatusStat }
+
+  before do
+    expect(ApplicationRecord.lease_connection.open_transactions).to eq(0), 'quote counter examples require committed fixtures'
+    quote
+  end
 
   it 'samples after the quote commits, independently commits the counter insert, then invalidates both caches', :aggregate_failures do
     expect(sample).to receive(:call).with(anything, status_id: target.id).once.ordered.and_wrap_original do |read, db, **binds|
@@ -175,7 +180,16 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
   end
 
   def independently(allowed_writes: nil, &block)
-    Qsql.direct_source.with(connection_owner: ApplicationRecord, allowed_writes: allowed_writes, &block)
+    Qsql.direct_source.with(connection_owner: ApplicationRecord, allowed_writes: allowed_writes) do |db|
+      if allowed_writes
+        db.transaction do
+          db.pg.exec("SET LOCAL lock_timeout = '2s'").clear
+          block.call(db)
+        end
+      else
+        block.call(db)
+      end
+    end
   end
 
   def committed_count
