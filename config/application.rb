@@ -315,6 +315,7 @@ module Mastodon
       ).freeze,
       status_graph_write: %w(
         StatusGraphQueries::InsertStatus StatusGraphQueries::InsertStatusWithId
+        StatusGraphQueries::InsertStatusWithId[ignore_id_collision]
         StatusGraphQueries::UpdateStatus StatusGraphQueries::DeleteStatus
         StatusGraphQueries::DiscardStatus[updated_at] StatusGraphQueries::DiscardReblogs
         StatusGraphQueries::UpdateStatusUri StatusGraphQueries::UpdateStatusPollId
@@ -336,7 +337,7 @@ module Mastodon
         StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
         StatusGraphQueries::InsertStatusEdit StatusGraphQueries::DeleteStatusEdit
         StatusGraphQueries::InsertStatusPin StatusGraphQueries::DeleteStatusPin
-        ActivityPubReplyFilterQueries::TouchFetchedReplies
+        ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch
         PreviewCardAttributionQueries::UpdateAttribution
         StatusGraphQueries::InsertStatusTrend StatusGraphQueries::UpdateStatusTrend StatusGraphQueries::DeleteStatusTrend
         StatusGraphQueries::InsertTagTrend StatusGraphQueries::UpdateTagTrend StatusGraphQueries::DeleteTagTrend

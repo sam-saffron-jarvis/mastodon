@@ -18,13 +18,12 @@ class ActivityPub::FetchAllRepliesWorker
 
   def perform(root_status_id, options = {})
     @batch = WorkerBatch.new(options['batch_id'])
-    @root_status = Status.find_by(id: root_status_id)
-    return unless @root_status && !@root_status.local? && !@root_status.uri.nil? && @root_status.should_fetch_replies?
+    @root_uri = Status.claim_reply_fetch(root_status_id)
+    return unless @root_uri
 
-    @root_status.update!(fetched_replies_at: Time.now.utc)
-    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_status.uri}: Fetching all replies for status: #{@root_status}" }
+    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_uri}: Fetching replies for status #{root_status_id}" }
 
-    uris_to_fetch, n_pages = get_root_replies(@root_status.uri, options)
+    uris_to_fetch, n_pages = get_root_replies(@root_uri, options)
     return if uris_to_fetch.nil?
 
     fetched_uris = uris_to_fetch.clone.to_set
@@ -43,7 +42,7 @@ class ActivityPub::FetchAllRepliesWorker
       n_pages += new_n_pages
     end
 
-    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_status.uri}: fetched #{fetched_uris.length} replies" }
+    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_uri}: fetched #{fetched_uris.length} replies" }
 
     # Workers shouldn't be returning anything, but this is used in tests
     fetched_uris
@@ -71,9 +70,9 @@ class ActivityPub::FetchAllRepliesWorker
     resource = parent_status.is_a?(Hash) ? parent_status : fetch_resource(parent_status)
     resource&.fetch('replies', nil)
   rescue => e
-    Rails.logger.info { "FetchAllRepliesWorker - #{@root_status.uri}: Caught exception while resolving replies URI #{parent_status}: #{e} - #{e.message}" }
+    Rails.logger.info { "FetchAllRepliesWorker - #{@root_uri}: Caught exception while resolving replies URI #{parent_status}: #{e} - #{e.message}" }
     # Raise if we can't get the collection for top-level status to trigger retry
-    raise e if value_or_id(parent_status) == @root_status.uri
+    raise e if value_or_id(parent_status) == @root_uri
 
     nil
   end

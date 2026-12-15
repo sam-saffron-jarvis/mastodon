@@ -95,7 +95,8 @@ module StatusGraphQueries
       /*without_reblogs*/ /*reply_to_account*/ /*not_replying_to*/ /*remote*/ /*local*/
       /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
       /*without_empty_attachments*/ /*uri*/ /*text*/ /*language*/ /*visibility*/ /*in_reply_to_id*/
-      /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/ /*none*/
+      /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/
+      /*fetch_replies*/ /*do_not_fetch_replies*/ /*unsubscribed*/ /*none*/
     ORDER BY s.id DESC /*limit*/
   SQL
   StatusScoped.optional(:kept, 'AND s.deleted_at IS NULL')
@@ -125,6 +126,9 @@ module StatusGraphQueries
     .optional(:account_page, 'AND s.account_id = :account_id')
     .optional(:account_ids, 'AND s.account_id = ANY(:account_ids::bigint[])')
     .optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
+    .optional(:fetch_replies, "AND (#{ActivityPubReplyFilterQueries::ELIGIBLE})")
+    .optional(:do_not_fetch_replies, "AND NOT (#{ActivityPubReplyFilterQueries::ELIGIBLE})")
+    .optional(:unsubscribed, "AND (#{ActivityPubReplyFilterQueries::UNSUBSCRIBED})")
     .optional(:none, 'AND FALSE')
     .optional(:limit, 'LIMIT :limit')
 

@@ -37,7 +37,7 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
     #
     # Typically we assume the number of replies we *shouldn't* fetch is smaller than the
     # replies we *should* fetch, so we also minimize the number of uris we should load here.
-    uris = items.map { |item| value_or_id(item) }
+    uris = items.filter_map { |item| value_or_id(item) }.uniq
 
     # Expand collection to get replies in the DB that were
     # - not included in the collection,
@@ -52,22 +52,22 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
     end
 
     unless uris.empty?
-      created_cutoff = Status::FETCH_REPLIES_INITIAL_WAIT_MINUTES.ago
-      fetched_cutoff = Status::FETCH_REPLIES_COOLDOWN_MINUTES.ago
+      now = Time.current
+      cutoffs = Status.reply_fetch_cutoffs(now)
       dont_update = Status.read do |db|
-        ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: uris, created_cutoff: created_cutoff, fetched_cutoff: fetched_cutoff)
+        ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: uris, **cutoffs)
       end
-
-      # touch all statuses that already exist and that we're about to update
-      Status.write do |db|
-        ActivityPubReplyFilterQueries::TouchFetchedReplies.call(db, uris: uris, now: Time.now.utc, created_cutoff: created_cutoff, fetched_cutoff: fetched_cutoff)
-      end
-
-      # Reject all statuses that we already have in the db
       uris = (uris - dont_update).take(MAX_REPLIES)
+
+      # Only advance the cooldown for replies that will actually be queued.
+      unless uris.empty?
+        Status.write do |db|
+          ActivityPubReplyFilterQueries::TouchFetchedReplies.call(db, uris: uris, now: now, **cutoffs)
+        end
+      end
     end
 
-    Rails.logger.debug { "FetchAllRepliesService - #{@collection_or_uri}: Fetching filtered statuses: #{uris}" }
+    Rails.logger.debug { "FetchAllRepliesService - #{@status_uri}: Fetching filtered statuses: #{uris}" }
     uris
   end
 end

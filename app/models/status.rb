@@ -1098,7 +1098,8 @@ class Status
     PARTS_ORDER = %i(
       kept discarded reblog_only poll_only no_polls without_replies not_reply without_reblogs reply_to_account
       not_replying_to remote local tagged_any tagged_all tagged_none excluded_accounts excluded_domains
-      without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page account_ids ids none
+      without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page account_ids ids
+      fetch_replies do_not_fetch_replies unsubscribed none
     ).freeze
 
     def initialize(parts = [], binds = {}, kept: true)
@@ -1130,6 +1131,8 @@ class Status
       rows = self.class.load_rows(query_parts + [:limit], @binds.merge(limit: limit))
       number.nil? ? rows.first : rows
     end
+
+    def all = self
 
     def with_discarded = ScopedCollection.new(@parts, @binds, kept: false)
     def kept = ScopedCollection.new(@parts, @binds)
@@ -1744,6 +1747,7 @@ class Status
     assign_attributes(row.to_h.stringify_keys)
     @saved_snapshot = attributes.deep_dup
     @previous_snapshot = nil
+    @previously_new_record = false
     self
   end
 
@@ -1761,6 +1765,10 @@ class Status
     return false unless @saved_snapshot
 
     attributes != @saved_snapshot
+  end
+
+  def previously_new_record?
+    persisted? && @previously_new_record == true
   end
 
   def has_changes_to_save?
@@ -1918,6 +1926,7 @@ class Status
     mark_persisted
     persist_children(db)
     @previous_snapshot = nil
+    @previously_new_record = true
     @saved_snapshot = attributes.deep_dup
     self
   end
@@ -1947,6 +1956,7 @@ class Status
 
   def update_record(db)
     @previous_snapshot = @saved_snapshot
+    @previously_new_record = false
     persist_status_associations!
     row = write_status_columns(db, changes.keys.map(&:to_sym))
     raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
