@@ -46,9 +46,9 @@ class Follow
 
     def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil, create_with = {})
       @rows = rows
-      @conditions = conditions
-      @parts = parts
-      @binds = binds
+      @conditions = conditions.dup
+      @parts = parts.dup
+      @binds = binds.dup
       @loader = loader
       @create_with = create_with
     end
@@ -105,12 +105,25 @@ class Follow
     def references(*)
       self
     end
+    def recent = reorder(id: :desc)
+
+    def page(number)
+      return Kaminari.paginate_array(to_a).page(number) unless @loader
+
+      per_page = Follow.default_per_page
+      PagedCollection.new(nil, @conditions, @parts, @binds, @loader, @create_with)
+        .limit(per_page).offset(([number.to_i, 1].max - 1) * per_page)
+    end
+
     def reorder(ordering = nil)
       return self if ordering.nil?
 
       if ordering == :id || ordering == 'id' || (ordering.is_a?(Hash) && ordering.keys.map(&:to_s) == ['id'])
         dir = ordering.is_a?(Hash) ? ordering.values.first.to_s : 'asc'
-        dup_with(dir == 'desc' ? :latest : :ascending)
+        dup_collection.tap do |scope|
+          scope.parts.reject! { |part| %i(latest ascending).include?(part) }
+          scope.parts << (dir == 'desc' ? :latest : :ascending)
+        end
       else
         self
       end
@@ -125,8 +138,7 @@ class Follow
       dup_collection.tap { |c| c.send(:parts) << :offset; c.send(:binds)[:offset] = value.to_i }
     end
     def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      c = dup_collection
-      c.send(:parts) << :latest
+      c = recent
       if max_id.present?
         c.send(:parts) << :id_lt
         c.send(:binds)[:max_id] = max_id.to_i
@@ -164,6 +176,28 @@ class Follow
 
       dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
     end
+    def not(conditions)
+      dup_collection.tap do |scope|
+        conditions.each do |key, value|
+          unless %i(account_id target_account_id).include?(key.to_sym)
+            raise NotImplementedError, "unsupported negated Follow filter #{key}"
+          end
+
+          ids = Array(value).filter_map { |id| Account.cast_id(id) }
+          next if ids.empty?
+
+          if @loader
+            part = :"except_#{key}s"
+            scope.parts << part
+            scope.binds[part] = (Array(scope.binds[part]) + ids).uniq
+          else
+            filtered = scope.to_a.reject { |follow| ids.include?(follow.public_send(key)) }
+            scope.instance_variable_set(:@rows, filtered)
+          end
+        end
+      end
+    end
+
     def create_with(attrs)
       dup_collection.tap { |c| c.instance_variable_set(:@create_with, attrs) }
     end
@@ -186,7 +220,7 @@ class Follow
       record
     end
     def build(attrs = {})
-      Follow.new(normalize_attributes(@conditions.merge(@create_with).merge(attrs)))
+      Follow.new(normalize_attributes(@create_with.merge(attrs).merge(@conditions)))
     end
     def create(attrs = {}, &block)
       record = build(attrs)
@@ -224,14 +258,10 @@ class Follow
     attr_reader :loader
 
     def dup_collection
-      Collection.new(@rows, @conditions, @parts, @binds, @loader, @create_with)
+      self.class.new(@loader ? nil : @rows, @conditions, @parts, @binds, @loader, @create_with)
     end
 
     private
-
-    def dup_with(part)
-      dup_collection.tap { |c| c.send(:parts) << part }
-    end
 
     def build_record(conditions)
       build(conditions)
@@ -297,6 +327,9 @@ class Follow
         when :uri
           parts << :uri
           binds[:uri] = value
+        when :notify
+          parts << :notify
+          binds[:notify] = ActiveModel::Type::Boolean.new.cast(value)
         when :show_reblogs
           raise NotImplementedError unless value == false
 
@@ -306,6 +339,21 @@ class Follow
         end
       end
       @rows = nil
+    end
+  end
+
+  class PagedCollection < Collection
+    include Kaminari::PageScopeMethods
+
+    def default_per_page = Follow.default_per_page
+    def max_per_page = Kaminari.config.max_per_page
+    def max_pages = Kaminari.config.max_pages
+    def limit_value = binds[:limit]
+    def offset_value = binds[:offset]
+
+    def total_count
+      filters = parts.uniq - %i(latest ascending limit offset)
+      Follow.read { |db| FollowQueries::CountCollection.variant(*filters).call(db, **binds.except(:limit, :offset)) }
     end
   end
 
@@ -352,13 +400,16 @@ class Follow
     end
 
     def find(id)
-      row = read { |db| FollowQueries::Find.call(db, id: id.to_i) }
+      cast = Account.cast_id(id)
+      row = cast && read { |db| FollowQueries::Find.call(db, id: cast) }
       return instantiate(row.attributes) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}"
     end
 
     def find_by(attributes)
+      return find(attributes) unless attributes.is_a?(Hash)
+
       attrs = attributes.transform_keys(&:to_sym)
       if attrs.size == 1 && attrs.key?(:id)
         return nil if attrs[:id].nil?
@@ -469,6 +520,7 @@ class Follow
     baseline = @original_attributes || {}
     current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
   end
+  alias changes_to_save changes
   def changed? = changes.any?
   def read_attribute_for_serialization(name)
     public_send(name)
@@ -624,6 +676,21 @@ class Follow
     names.each { |n| attrs[n] = now if has_attribute?(n) }
     attrs[:updated_at] = now
     update!(attrs)
+  end
+
+  def reload
+    row = self.class.read { |db| FollowQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}" unless row
+
+    @assigned_associations = nil
+    @previously_new_record = false
+    init_from_row(row.attributes.to_h.stringify_keys)
+  end
+
+  def delete
+    self.class.write { |db| FollowQueries::Delete.call(db, id: id) } if persisted?
+    @destroyed = true
+    self
   end
 
   def destroy

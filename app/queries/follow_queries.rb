@@ -4,25 +4,33 @@ module FollowQueries
   extend Qsql::Queries
 
   Find = one 'SELECT to_jsonb(f) AS attributes FROM follows f WHERE f.id = :id LIMIT 1'
-  Collection = many <<~SQL.squish
-    SELECT to_jsonb(f) AS attributes FROM follows f
+  fragment :collection_source, <<~SQL.squish
+    FROM follows f
     WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
-      /*uri*/ /*show_reblogs_false*/ /*created_year*/ /*id_lt*/ /*id_gt*/
-      /*order*/ /*limit*/ /*offset*/
+      /*uri*/ /*show_reblogs_false*/ /*notify*/ /*created_year*/ /*id_lt*/ /*id_gt*/
+      /*except_account_ids*/ /*except_target_account_ids*/
   SQL
-  Collection.optional(:id, 'AND f.id = :id')
-    .optional(:id_null, 'AND FALSE')
-    .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND f.account_id = :account_id')
-    .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
-    .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
-    .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
-    .optional(:uri, 'AND f.uri = :uri')
-    .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
-    .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
-    .optional(:id_lt, 'AND f.id < :max_id')
-    .optional(:id_gt, 'AND f.id > :since_id')
-    .optional(:latest, order: 'ORDER BY f.id DESC')
+  Collection = many 'SELECT to_jsonb(f) AS attributes {collection_source} /*order*/ /*limit*/ /*offset*/'
+  CountCollection = value 'SELECT count(*) {collection_source}'
+
+  [Collection, CountCollection].each do |query|
+    query.optional(:id, 'AND f.id = :id')
+      .optional(:id_null, 'AND FALSE')
+      .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
+      .optional(:account_id, 'AND f.account_id = :account_id')
+      .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
+      .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
+      .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
+      .optional(:uri, 'AND f.uri = :uri')
+      .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
+      .optional(:notify, 'AND f.notify = :notify')
+      .optional(:except_account_ids, 'AND f.account_id <> ALL(:except_account_ids::bigint[])')
+      .optional(:except_target_account_ids, 'AND f.target_account_id <> ALL(:except_target_account_ids::bigint[])')
+      .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
+      .optional(:id_lt, 'AND f.id < :max_id')
+      .optional(:id_gt, 'AND f.id > :since_id')
+  end
+  Collection.optional(:latest, order: 'ORDER BY f.id DESC')
     .optional(:ascending, order: 'ORDER BY f.id ASC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
