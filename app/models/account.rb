@@ -2050,7 +2050,7 @@ class Account
     return value if loaded && !value.nil?
     return build_account_stat if loaded && value.nil?
 
-    live = id ? AccountStat.find_by(account_id: id) : nil
+    live = AccountStat.for_account(id)
     if live
       association(:account_stat).target = live
       live

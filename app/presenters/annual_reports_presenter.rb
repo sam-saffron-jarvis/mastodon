@@ -10,7 +10,10 @@ class AnnualReportsPresenter
   end
 
   def accounts
-    @accounts ||= Account.where(id: @annual_reports.flat_map(&:account_ids)).includes(:account_stat, :moved_to_account, user: :role)
+    @accounts ||= begin
+      accounts = Account.where(id: @annual_reports.flat_map(&:account_ids)).to_a
+      AccountStat.preload_for_accounts(accounts)
+    end
   end
 
   def statuses

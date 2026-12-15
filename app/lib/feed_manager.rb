@@ -339,7 +339,7 @@ class FeedManager
       add_to_feed(:home, account.id, status, aggregate_reblogs: aggregate)
     end
 
-    account.following.includes(:account_stat).reorder(nil).find_each do |target_account|
+    each_account_with_stat(account.following) do |target_account|
       after_id = nil
       over_limit ||= redis.zcard(timeline_key) >= limit
       if over_limit
@@ -375,7 +375,7 @@ class FeedManager
     timeline_key = key(:list, list.id)
     over_limit = false
 
-    list.active_accounts.includes(:account_stat).reorder(nil).find_each do |target_account|
+    each_account_with_stat(list.active_accounts) do |target_account|
       after_id = nil
       over_limit ||= redis.zcard(timeline_key) >= limit
       if over_limit
@@ -433,6 +433,12 @@ class FeedManager
   end
 
   private
+
+  def each_account_with_stat(scope, &block)
+    scope.find_in_batches do |accounts|
+      AccountStat.preload_for_accounts(accounts).each(&block)
+    end
+  end
 
   # Trim a feed to maximum size by removing older items
   # @param [Symbol] type

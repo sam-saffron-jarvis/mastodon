@@ -36,7 +36,8 @@ class Api::V1::DirectoriesController < Api::BaseController
 
   def set_accounts
     with_read_replica do
-      @accounts = accounts_scope.offset(params[:offset]).limit(limit_param(DEFAULT_ACCOUNTS_LIMIT))
+      accounts = accounts_scope.offset(params[:offset]).limit(limit_param(DEFAULT_ACCOUNTS_LIMIT)).to_a
+      @accounts = AccountStat.preload_for_accounts(accounts)
     end
   end
 
@@ -46,7 +47,7 @@ class Api::V1::DirectoriesController < Api::BaseController
       scope.merge!(local_account_scope) if local_accounts?
       scope.merge!(account_exclusion_scope) if current_account
       scope.merge!(account_domain_block_scope) if current_account && !local_accounts?
-    end.includes(:account_stat, user: :role)
+    end
   end
 
   def local_accounts?

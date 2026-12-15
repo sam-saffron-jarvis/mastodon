@@ -41,179 +41,37 @@ class AccountStat
   end
 
   class Collection
-    include Enumerable
+    def initialize(conditions)
+      @conditions = conditions.symbolize_keys
+      return if @conditions.size == 1 && %i(id account_id).include?(@conditions.keys.first)
 
-    attr_reader :conditions
-
-    def initialize(parts: [], binds: {}, conditions: {}, rows: nil)
-      @parts = parts.dup
-      @binds = binds.dup
-      @conditions = conditions.dup
-      @rows = rows
+      raise ArgumentError, 'Specify one ID selection for account stats'
     end
 
-    def where(conditions = nil)
-      return self if conditions.nil? || conditions.empty?
-
-      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-    end
-
-    def order(ordering)
-      dup_collection.tap do |c|
-        h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
-        raise NotImplementedError, 'multi-column AccountStat order is not supported' unless h.size == 1
-
-        column, direction = h.first
-        raise NotImplementedError, "unsupported AccountStat order #{ordering.inspect}" unless column.to_sym == :id
-
-        c.parts << (direction.to_s.downcase == 'desc' ? :by_id_desc : :by_id_asc)
-      end
-    end
-
-    def limit(value)
-      dup_collection.tap do |c|
-        c.parts << :limit
-        c.binds[:limit] = value.to_i
-      end
-    end
-
-    def offset(value)
-      dup_collection.tap do |c|
-        c.parts << :offset
-        c.binds[:offset] = value.to_i
-      end
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def each(&block) = to_a.each(&block)
-    def to_a
-      @rows ||= self.class.load_rows(@parts, @binds)
-    end
-    alias to_ary to_a
-    alias all to_a
-    alias load to_a
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block)
-      return to_a.count(*args, &block) if args.any? || block
-
-      @rows = nil
-      to_a.size
-    end
-    def first(*) = to_a.first(*)
-    def last = to_a.last
-    def find_each(&block) = to_a.each(&block)
-    def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-    def ids = pluck(:id)
-    def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
-
-    def find(id)
-      cast = Integer(id.to_s, 10)
-      record = to_a.find { |r| r.id == cast }
-      return record if record
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
-    rescue ArgumentError, TypeError
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
-    end
-
-    def find_by(conditions)
-      where(conditions).first
-    end
-
-    def find_by!(conditions)
-      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat")
-    end
-
-    def destroy_all
-      ids = self.ids
+    def delete_all
+      ids = records.map(&:id)
       return 0 if ids.empty?
 
-      AccountStat.write { |db| AccountStatQueries::DeleteByIds.call(db, ids: ids) }
-      @rows = []
-      ids.size
+      AccountStat.write { |db| AccountStatQueries::DeleteByIds.call(db, ids:) }
     end
-    alias delete_all destroy_all
+
     def update_all(attributes)
-      records = to_a
-      records.each { |record| record.update(attributes) }
-      records.size
+      rows = records
+      rows.each { |stat| stat.update(attributes) }
+      rows.size
     end
-    def touch_all(*names, **attrs)
-      names = [:updated_at] if names.empty? && attrs.empty?
-      timestamp = Time.current
-      update_all(names.each_with_object({}) { |name, out| out[name.to_sym] = timestamp }.merge(attrs))
-    end
-
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-
-    def self.load_rows(parts, binds)
-      binds = binds.dup
-      rows = AccountStat.read do |db|
-        AccountStatQueries::Collection.variant(*parts.uniq).call(db, **binds)
-      end
-      rows.map { |row| AccountStat.instantiate(row.attributes) }
-    end
-
-    protected
-
-    attr_reader :parts, :binds
 
     private
 
-    def dup_collection
-      self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
-    end
+    def records
+      if @conditions.key?(:account_id)
+        AccountStat.for_accounts(Array(@conditions[:account_id]))
+      else
+        ids = Array(@conditions[:id]).filter_map { |id| Account.cast_id(id) }
+        return [] if ids.empty?
 
-    def apply_conditions(conditions)
-      conditions.each do |key, value|
-        case key.to_sym
-        when :account_id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :account_ids
-            binds[:account_ids] = value.filter_map { |item| Account.cast_id(item) }
-          else
-            parts << :account_id
-            binds[:account_id] = value.to_i
-          end
-        when :account
-          parts << :account_id
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :last_status_at
-          if value.nil?
-            parts << :last_status_null
-          elsif value.is_a?(Range)
-            raise NotImplementedError, 'AccountStat bounded last_status_at range is not supported' unless value.begin.nil? && value.end
-
-            parts << :last_status_before
-            binds[:cutoff] = value.end
-          elsif value.is_a?(Array) && value.include?(nil) && value.any? { |v| v.is_a?(Range) && v.begin.nil? && v.end }
-            parts << :without_recent_activity
-            binds[:cutoff] = value.find { |v| v.is_a?(Range) }.end
-          else
-            raise NotImplementedError, 'unsupported AccountStat last_status_at filter'
-          end
-        else
-          raise NotImplementedError, "unsupported AccountStat filter #{key}"
-        end
+        AccountStat.read { |db| AccountStatQueries::ForStatIds.call(db, ids:) }.map { |row| AccountStat.instantiate(row.attributes) }
       end
-      @conditions.merge!(conditions.transform_keys(&:to_sym))
-      @rows = nil
     end
   end
 
@@ -270,73 +128,65 @@ class AccountStat
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      return nil if attributes.nil?
+    def for_account(account_id)
+      id = Account.cast_id(account_id)
+      return unless id
 
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.size == 1
-        key, value = attrs.first
-        case key
-        when :account_id
-          return nil if value.nil?
+      row = read { |db| AccountStatQueries::FindByAccountId.call(db, account_id: id) }
+      instantiate(row.attributes) if row
+    end
 
-          row = read { |db| AccountStatQueries::FindByAccountId.call(db, account_id: value.to_i) }
-          return row && instantiate(row.attributes)
-        when :id
-          return nil if value.nil?
+    def for_accounts(account_ids)
+      ids = account_ids.filter_map { |id| Account.cast_id(id) }
+      return [] if ids.empty?
 
-          cast = cast_id(value)
-          return nil unless cast
+      read { |db| AccountStatQueries::ForAccountIds.call(db, account_ids: ids) }.map { |row| instantiate(row.attributes) }
+    end
 
-          row = read { |db| AccountStatQueries::Find.call(db, id: cast) }
-          return row && instantiate(row.attributes)
+    def preload_for_accounts(accounts)
+      unloaded = accounts.reject { |account| account.association_cached?(:account_stat) }
+      stats = for_accounts(unloaded.filter_map(&:id).uniq).index_by(&:account_id)
+      unloaded.each { |account| account.preload_account_stat(stats[account.id]) }
+      accounts
+    end
+
+    def reassign_account!(old_account_id, new_account_id)
+      Account.translate_errors do
+        Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
+          AccountStatQueries::ReassignAccount.call(db, old_account_id:, new_account_id:, now: Time.current.floor(6))
         end
       end
-      where(attrs).first
+    rescue Mastodon::Persistence::RecordNotUnique
+      # Keep the survivor's counters if both accounts already have a row.
+      nil
+    end
+
+    def find_by(attributes)
+      return if attributes.nil?
+
+      attrs = attributes.symbolize_keys
+      case attrs.keys
+      when [:account_id]
+        for_account(attrs[:account_id])
+      when [:id]
+        id = cast_id(attrs[:id])
+        row = read { |db| AccountStatQueries::Find.call(db, id:) } if id
+        instantiate(row.attributes) if row
+      else
+        raise ArgumentError, 'Specify the stat ID or account ID'
+      end
     end
 
     def find_by!(attributes)
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat")
     end
 
-    def find_or_create_by(attributes = nil)
-      find_by(attributes) || create(attributes)
-    end
-
-    def find_or_create_by!(attributes = nil)
+    def find_or_create_by!(attributes)
       find_by(attributes) || create!(attributes)
     end
 
-    def where(conditions = nil)
-      Collection.new.where(conditions)
-    end
-
-    def all = Collection.new
-
-    def delete_all
-      all.delete_all
-    end
-
-    def destroy_all
-      all.destroy_all
-    end
-
-    def update_all(attributes)
-      all.update_all(attributes)
-    end
-
-    def count(conditions = nil)
-      return where(conditions).count unless conditions.nil?
-
-      read { |db| AccountStatQueries::Count.call(db) }
-    end
-
-    def by_recent_status
-      Collection.new(parts: [:recent])
-    end
-
-    def without_recent_activity
-      Collection.new(parts: [:without_recent_activity], binds: { cutoff: 1.month.ago })
+    def where(conditions)
+      Collection.new(conditions)
     end
 
     def create(attributes = nil)
@@ -362,14 +212,6 @@ class AccountStat
       binds[:status_created_at] = (status_created_at || Time.now.utc) if key.to_sym == :statuses_count
       row = write { |db| query.call(db, **binds) }
       instantiate(row.to_h.transform_keys(&:to_s))
-    end
-
-    def upsert(values, on_duplicate: nil, unique_by: nil)
-      attrs = values.transform_keys(&:to_sym)
-      key = (attrs.keys & %i[statuses_count following_count followers_count]).first
-      raise NotImplementedError, 'unsupported AccountStat upsert' unless key && attrs[:account_id]
-
-      apply_delta(account_id: attrs[:account_id], key: key, delta: attrs[key], status_created_at: attrs[:last_status_at])
     end
 
     private

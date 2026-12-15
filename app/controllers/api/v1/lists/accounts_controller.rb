@@ -75,11 +75,9 @@ class Api::V1::Lists::AccountsController < Api::BaseController
     return accounts if accounts.empty?
 
     ids = accounts.map(&:id)
-    stats = AccountStat.read { |db| AccountStatQueries::Collection.variant(:account_ids).call(db, account_ids: ids) }
-    stats_by_account = stats.map { |row| AccountStat.instantiate(row.attributes) }.index_by(&:account_id)
+    AccountStat.preload_for_accounts(accounts)
     users_by_account = User.where(account_id: ids).index_by(&:account_id)
     accounts.each do |account|
-      account.preload_account_stat(stats_by_account[account.id])
       account.preload_user(users_by_account[account.id])
     end
   end

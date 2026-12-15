@@ -23,7 +23,7 @@ module Account::Merging
     move(Block, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     NativeMute.reattribute(:account_id, old_id, id)
     AccountPin.reassign_outgoing!(old_id, id)
-    move(AccountStat, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    AccountStat.reassign_account!(old_id, id)
     AccountMerge::Transfer.call(from_id: old_id, into: id)
     PollVoteRepository.reassign_account(old_id, id)
     move(Mention, account_id: old_id) { |row| row.update_attribute(:account_id, id) }

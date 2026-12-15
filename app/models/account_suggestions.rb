@@ -35,7 +35,8 @@ class AccountSuggestions
       yield account_ids if block_given? && account_ids.present?
       return [] if account_ids.empty?
 
-      accounts_map = Account.where(id: account_ids.map(&:first)).includes(:account_stat, :user).index_by(&:id)
+      accounts = Account.where(id: account_ids.map(&:first)).to_a
+      accounts_map = AccountStat.preload_for_accounts(accounts).index_by(&:id)
 
       account_ids.filter_map do |(account_id, sources)|
         next unless accounts_map.key?(account_id)

@@ -80,4 +80,38 @@ RSpec.describe Account::Counters do
         .and not_change(account_stat.reload, :last_status_at)
     end
   end
+
+  it 'loads stored stats in batch without replacing loaded counters or creating missing rows' do
+    stats = Fabricate(:account_stat, account: account, followers_count: 42)
+    fresh = Account.find(account.id)
+    absent = Fabricate(:account)
+    staged = Fabricate(:account)
+    staged_stat = staged.account_stat
+    staged_stat.followers_count = 18
+
+    expect(AccountStat.preload_for_accounts([fresh, absent, staged])).to eq([fresh, absent, staged])
+
+    expect(fresh.association_cached?(:account_stat)).to be(true)
+    expect(fresh.account_stat).to eq(stats)
+    expect(fresh.followers_count).to eq(42)
+    expect(absent.association_cached?(:account_stat)).to be(true)
+    expect(absent.followers_count).to eq(0)
+    expect(AccountStat.for_account(absent.id)).to be_nil
+    expect(staged.account_stat).to equal(staged_stat)
+    expect(staged.followers_count).to eq(18)
+  end
+
+  it 'moves stats without rewriting counters and leaves both rows intact on a collision' do
+    old_stats = Fabricate(:account_stat, account: account, followers_count: 25)
+    survivor = Fabricate(:account)
+    conflicting = Fabricate(:account_stat, followers_count: 40)
+
+    AccountStat.reassign_account!(account.id, survivor.id)
+    conflict_owner_id = conflicting.account_id
+    AccountStat.reassign_account!(conflict_owner_id, survivor.id)
+
+    expect(old_stats.reload).to have_attributes(account_id: survivor.id, followers_count: 25)
+    expect(conflicting.reload).to have_attributes(account_id: conflict_owner_id, followers_count: 40)
+    expect(AccountStat.for_account(survivor.id)).to eq(old_stats)
+  end
 end
