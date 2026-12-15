@@ -527,8 +527,9 @@ class CustomEmoji
     end
 
     def listed
-      read { |db| StatusGraphQueries::ListedCustomEmojis.call(db) }
-        .map { |row| parse_data(row.to_h.stringify_keys) }
+      records = read { |db| NativeCustomEmojiQueries::Listed.call(db, **NativeCustomEmojiQueries::LISTED_FILTERS) }
+                .map { |row| instantiate(row.to_h) }
+      CustomEmojiCategory.preload(records)
     end
 
     def search(shortcode)

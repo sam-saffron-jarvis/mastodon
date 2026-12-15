@@ -7,8 +7,12 @@ module NativeCustomEmojiQueries
 
   # Keep the stock unjoined, unordered scan of listed emojis.
   Listed = many(<<~SQL.squish)
-    SELECT e.* FROM custom_emojis e WHERE {listed}
+    SELECT "custom_emojis".* FROM "custom_emojis"
+    WHERE "custom_emojis"."domain" IS NULL AND "custom_emojis"."disabled" = :disabled
+      AND "custom_emojis"."visible_in_picker" = :visible_in_picker
   SQL
+
+  LISTED_FILTERS = { disabled: false, visible_in_picker: true }.freeze
 
   OwnedActivation = one <<~SQL
     SELECT to_jsonb(s) AS attributes

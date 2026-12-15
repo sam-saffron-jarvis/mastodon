@@ -7,7 +7,7 @@ module NativeCustomEmojis
 
   def load(direct: false)
     read = lambda do |db|
-      db.pipeline { |batch| [batch.call(Queries::Listed), batch.call(Queries::Categories)] }.map(&:value)
+      db.pipeline { |batch| [batch.call(Queries::Listed, **Queries::LISTED_FILTERS), batch.call(Queries::Categories)] }.map(&:value)
     end
     rows = direct ? HomeTimelineDatabase.read_status_creation(CustomEmoji, &read) : Qsql.with(&read)
     return unless rows

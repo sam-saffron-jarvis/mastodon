@@ -46,7 +46,7 @@ class Api::V1::CustomEmojisController < Api::BaseController
       return catalog
     end
 
-    CustomEmojiCategory.preload(CustomEmoji.listed.to_a)
+    CustomEmoji.listed
   end
 
   def render_native_emojis
