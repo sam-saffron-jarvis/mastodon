@@ -457,6 +457,8 @@ module StatusGraphQueries
     LIMIT 1
   SQL
 
+  LockKeptReblogTarget = one 'SELECT id FROM statuses WHERE id = :id AND deleted_at IS NULL FOR SHARE'
+
   InsertStatus = one <<~SQL
     INSERT INTO statuses (
       account_id, application_id, conversation_id, created_at, deleted_at, edited_at,

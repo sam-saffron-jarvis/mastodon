@@ -1591,10 +1591,10 @@ class Status
   def discard_with_reblogs
     discard_time = Time.current
     self.class.write do |db|
+      StatusGraphQueries::DiscardStatus.variant(:updated_at).call(db, id: id, deleted_at: discard_time, updated_at: discard_time)
       unless reblog?
         StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: discard_time, old_deleted_at: deleted_at)
       end
-      StatusGraphQueries::DiscardStatus.variant(:updated_at).call(db, id: id, deleted_at: discard_time, updated_at: discard_time)
     end
     self.deleted_at = discard_time
     self.updated_at = discard_time
@@ -1736,6 +1736,7 @@ class Status
 
   def insert_record(db)
     persist_status_associations!
+    lock_reblog_target!(db) if reblog?
     binds = status_binds
     row = if backdated_id?
             insert_with_backdated_id(db, binds)
@@ -1750,6 +1751,12 @@ class Status
     @previous_snapshot = nil
     @saved_snapshot = attributes
     self
+  end
+
+  def lock_reblog_target!(db)
+    return if StatusGraphQueries::LockKeptReblogTarget.call(db, id: reblog_of_id)
+
+    raise Mastodon::Persistence::InvalidForeignKey, "(reblog_of_id)=(#{reblog_of_id}) is not present in table \"statuses\""
   end
 
   def backdated_id?
@@ -1929,7 +1936,10 @@ class Status
     return unless reblog?
 
     target = @reblog || Status.find_by(id: reblog_of_id)
-    self.reblog_of_id = target.reblog_of_id if target&.reblog?
+    return unless target&.reblog?
+
+    self.reblog_of_id = target.reblog_of_id
+    remove_instance_variable(:@reblog) if defined?(@reblog)
   end
 
   def set_conversation
