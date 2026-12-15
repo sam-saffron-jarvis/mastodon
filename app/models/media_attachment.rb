@@ -289,6 +289,13 @@ class MediaAttachment
       to_a.each(&block)
     end
     def empty? = to_a.empty?
+    def exists?(conditions = nil)
+      case conditions
+      when nil then !empty?
+      when Hash then !where(conditions).empty?
+      else !where(id: conditions).empty?
+      end
+    end
     def any?(*a, &b) = to_a.any?(*a, &b)
     def size = to_a.size
     alias length size
@@ -672,6 +679,15 @@ class MediaAttachment
     @thumbnail_assigned = false
   end
 
+  def paths_to_cache_bust
+    self.class.attachment_definitions.keys.flat_map do |name|
+      attachment = public_send(name)
+      next [] if attachment.blank?
+
+      (DEFAULT_STYLES | attachment.styles.keys).filter_map { |style| attachment.url(style) }
+    end
+  end
+
   def clean_attachment_files
     begin
       file.destroy if file_file_name.present? || file.queued_for_write.any?
@@ -798,6 +814,11 @@ class MediaAttachment
       read { |db| StatusGraphQueries::CountMediaAttachments.call(db) }
     end
 
+    def first
+      row = read { |db| StatusGraphQueries::FirstMediaAttachment.call(db) }
+      row && instantiate(row.to_h)
+    end
+
     def attached = Collection.new.attached
     def local = Collection.new.local
 
@@ -847,6 +868,8 @@ class MediaAttachment
         return read { |db| StatusGraphQueries::MediaByScheduledStatus.call(db, scheduled_status_id: attrs[:scheduled_status_id]) }
           .map { |row| instantiate(row.to_h.stringify_keys) }
       end
+      return Collection.new(conditions: attrs) if attrs.keys == [:shortcode]
+
       if attrs.keys == [:id]
         ids = Array(attrs[:id]).filter_map { |id| cast_id(id.respond_to?(:id) ? id.id : id) }.uniq
         return Collection.new(conditions: { id: ids })
@@ -973,8 +996,14 @@ class MediaAttachment
 
   def destroy
     if persisted?
-      clean_attachment_files
-      self.class.write { |db| StatusGraphQueries::DeleteMediaAttachment.call(db, id: id) }
+      paths = paths_to_cache_bust if Rails.configuration.x.cache_buster.enabled
+      self.class.write do |db, transaction|
+        StatusGraphQueries::DeleteMediaAttachment.call(db, id: id)
+        transaction.after_commit do
+          clean_attachment_files
+          CacheBusterWorker.push_bulk(paths) { |path| [path] } if paths.present?
+        end
+      end
     end
     mark_destroyed
     self

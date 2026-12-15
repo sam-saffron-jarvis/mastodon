@@ -150,7 +150,7 @@ class Status
     @conversation = conversation if conversation
     @preloadable_poll = poll if poll
     @poll_attributes = poll_attributes if poll_attributes
-    @media_attachments = media_attachments if media_attachments
+    preload_media_attachments(media_attachments) if media_attachments
     self.override_timestamps = override_timestamps if override_timestamps
     super(attrs)
     self.quote = quote if quote
@@ -507,6 +507,13 @@ class Status
     def initialize(owner, records = [])
       @owner = owner
       super(records)
+    end
+
+    def build(attributes = {})
+      media = MediaAttachment.new(attributes, status: @owner)
+      push(media)
+      yield media if block_given?
+      media
     end
 
     def <<(media)
@@ -1705,12 +1712,12 @@ class Status
   end
 
   def reset_media_attachments
-    @media_attachments = nil
+    remove_instance_variable(:@media_attachments) if defined?(@media_attachments)
     self
   end
 
   def reset_tags
-    @tags = nil
+    remove_instance_variable(:@tags) if defined?(@tags)
     self
   end
   
@@ -1817,7 +1824,15 @@ class Status
       StatusGraphQueries::AttachMediaAttachmentsByIds.call(db, ids: ids, status_id: id, updated_at: Time.now.utc.floor(6)) unless ids.empty?
     end
     Array(@media_attachments).each do |media|
-      next unless media&.persisted? && media.status_id != id
+      next if media.nil? || media.destroyed?
+
+      if media.new_record?
+        media.status = self
+        media.account ||= account
+        media.save!
+        next
+      end
+      next if media.status_id == id
 
       StatusGraphQueries::AttachMediaAttachment.variant(:timestamp).call(
         db, id: media.id, status_id: id, updated_at: Time.now.utc.floor(6)

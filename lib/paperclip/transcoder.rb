@@ -116,7 +116,7 @@ module Paperclip
     end
 
     def update_attachment_type(metadata)
-      @attachment.instance.type = MediaAttachment.types[:gifv] unless metadata.audio_codec
+      @attachment.instance.type = :gifv unless metadata.audio_codec
     end
   end
 end

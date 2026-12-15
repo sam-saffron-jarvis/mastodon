@@ -1035,6 +1035,7 @@ module StatusGraphQueries
   DeleteCustomEmoji = exec 'DELETE FROM custom_emojis WHERE id = :id'
 
   FindMediaAttachment = one 'SELECT * FROM media_attachments WHERE id = :id'
+  FirstMediaAttachment = one 'SELECT * FROM media_attachments ORDER BY id LIMIT 1'
   MediaForStatusIds = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments WHERE status_id = ANY(:ids::bigint[]) ORDER BY id ASC
   SQL
