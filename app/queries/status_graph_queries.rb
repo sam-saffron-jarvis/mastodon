@@ -723,6 +723,20 @@ module StatusGraphQueries
   ConversationByParentStatus = one 'SELECT * FROM conversations WHERE parent_status_id = :parent_status_id LIMIT 1'
 
   FindQuote = one 'SELECT * FROM quotes WHERE id = :id'
+  FindAcceptedQuoteAuthorization = one <<~SQL
+    SELECT * FROM quotes WHERE id = :id AND quoted_account_id = :quoted_account_id AND state = 1
+  SQL
+  LockQuote = one 'SELECT * FROM quotes WHERE id = :id FOR UPDATE'
+  IncrementQuoteCount = exec <<~SQL
+    INSERT INTO status_stats (status_id, quotes_count, created_at, updated_at)
+    VALUES (:status_id, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT (status_id) DO UPDATE
+      SET quotes_count = GREATEST(status_stats.quotes_count, 0) + 1, updated_at = CURRENT_TIMESTAMP
+  SQL
+  DecrementQuoteCount = exec <<~SQL
+    UPDATE status_stats SET quotes_count = GREATEST(quotes_count - 1, 0), updated_at = CURRENT_TIMESTAMP
+    WHERE status_id = :status_id
+  SQL
   QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'
   QuoteRequestByActivityUri = one <<~SQL
     SELECT * FROM quotes WHERE activity_uri = :activity_uri AND quoted_account_id = :quoted_account_id LIMIT 1

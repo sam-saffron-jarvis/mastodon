@@ -43,7 +43,9 @@ class Quote
   alias_method :state_value=, :state=
 
   before_validation :set_accounts
-  before_validation :set_activity_uri, if: -> { account&.local? && quoted_account&.remote? }
+  before_validation :set_activity_uri, on: :create, if: -> { account&.local? && quoted_account&.remote? }
+  validates :state, inclusion: { in: STATES }
+  validates :status, :account, presence: true
   validates :activity_uri, presence: true, if: -> { account&.local? && quoted_account&.remote? }
   validates :approval_uri, absence: true, if: -> { quoted_account&.local? }
   validate :validate_visibility
@@ -65,7 +67,7 @@ class Quote
   end
 
   def state
-    STATES[state_value || 0]
+    STATES[state_value] if state_value && state_value >= 0
   end
 
   def state=(value)
@@ -81,7 +83,7 @@ class Quote
   end
 
   def status
-    return @status if defined?(@status)
+    return @status if defined?(@status) && @status&.id == status_id
 
     @status = status_id && Status.find_by(id: status_id)
   end
@@ -97,7 +99,7 @@ class Quote
   end
 
   def quoted_status
-    return @quoted_status if defined?(@quoted_status)
+    return @quoted_status if defined?(@quoted_status) && @quoted_status&.id == quoted_status_id
 
     @quoted_status = quoted_status_id && Status.find_by(id: quoted_status_id)
   end
@@ -113,7 +115,7 @@ class Quote
   end
 
   def account
-    return @account if defined?(@account)
+    return @account if defined?(@account) && @account&.id == account_id
 
     @account = account_id && Account.find_by(id: account_id)
   end
@@ -129,7 +131,7 @@ class Quote
   end
 
   def quoted_account
-    return @quoted_account if defined?(@quoted_account)
+    return @quoted_account if defined?(@quoted_account) && @quoted_account&.id == quoted_account_id
 
     @quoted_account = quoted_account_id && Account.find_by(id: quoted_account_id)
   end
@@ -153,14 +155,16 @@ class Quote
   end
 
   def accept!(approval_uri: nil, native_sql: false)
-    previous = state
     if approval_uri.present?
-      update!(state: :accepted, approval_uri:)
+      update!(state: :accepted, approval_uri: approval_uri)
     else
       update!(state: :accepted)
     end
-    reset_parent_cache! if previous != 'accepted'
     self
+  end
+
+  def state_previously_changed?
+    !@state_before_last_save.nil? && @state_before_last_save != @saved_snapshot['state']
   end
 
   def reject!
@@ -272,6 +276,16 @@ class Quote
       row && instantiate(row.to_h.stringify_keys)
     end
 
+    def find_accepted_authorization!(id, quoted_account_id:)
+      cast = cast_id(id)
+      row = cast && read do |db|
+        StatusGraphQueries::FindAcceptedQuoteAuthorization.call(db, id: cast, quoted_account_id: quoted_account_id)
+      end
+      return instantiate(row.to_h) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find accepted Quote with 'id'=#{id.inspect}"
+    end
+
     def find_request(activity_uri, quoted_account_id:)
       row = read do |db|
         StatusGraphQueries::QuoteRequestByActivityUri.call(db, activity_uri: activity_uri, quoted_account_id: quoted_account_id)
@@ -309,88 +323,102 @@ class Quote
     end
   end
 
-  def save(**options)
-    validate = options.fetch(:validate, true)
-    now = Time.now.utc
-    self.legacy = false if self[:legacy].nil?
-    self.state_value = 0 if self[:state].nil?
-    self.created_at ||= now
-    self.updated_at = now
-    return false if validate && !valid?
-
-    persist_belongs_to_records!([@account, @quoted_account, @status, @quoted_status])
-    self.account_id = @account.id if @account&.id
-    self.quoted_account_id = @quoted_account.id if @quoted_account&.id
-    self.status_id = @status.id if @status&.id
-    self.quoted_status_id = @quoted_status.id if @quoted_status&.id
-    previous = @previous_state
-    binds = {
-      account_id: account&.id || account_id, quoted_account_id: quoted_account&.id || quoted_account_id,
-      quoted_status_id: quoted_status&.id || quoted_status_id, status_id: status&.id || status_id,
-      activity_uri: activity_uri, approval_uri: approval_uri, legacy: legacy? || false,
-      state: state_value || 0, created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
-    }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertQuote.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateQuote.call(db, id: id, **binds.except(:created_at)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    after_change(previous)
-    true
-  rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
-
-    raise
+  def valid?(context = nil)
+    super(context || (new_record? ? :create : :update))
   end
 
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
+  def save(validate: true)
+    return false if validate && !valid?
+
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at = now
+
+    self.class.write do |db, transaction|
+      previous = persisted? ? StatusGraphQueries::LockQuote.call(db, id: id) : nil
+      next false if persisted? && previous.nil?
+
+      persist_belongs_to_records!([@account, @quoted_account, @status, @quoted_status])
+      binds = quote_binds
+      row = if new_record?
+              StatusGraphQueries::InsertQuote.call(db, **binds)
+            else
+              attrs = binds.except(:created_at)
+              attrs.each_key do |key|
+                next if key == :updated_at || @saved_snapshot[key.to_s] != self[key]
+
+                attrs[key] = previous.public_send(key)
+              end
+              StatusGraphQueries::UpdateQuote.call(db, id: id, **attrs)
+            end
+      assign_attributes(row.to_h)
+      @state_before_last_save = previous&.state
+      mark_persisted
+      update_quote_counts(db, previous, row) unless previous && legacy?
+      if previous.nil? || previous.state != state_value || previous.quoted_status_id != quoted_status_id
+        transaction.after_commit { reset_parent_cache! }
+      end
+      true
+    end
+  end
+
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
 
   def update(attributes)
-    @previous_state = state
     assign_attributes(attributes)
     save
   end
 
   def update!(attributes)
-    @previous_state = state
     assign_attributes(attributes)
     save!
   end
 
   def destroy
-    was_accepted = accepted?
-    self.class.write { |db| StatusGraphQueries::DeleteQuote.call(db, id: id) } if persisted?
-    quoted_status&.decrement_count!(:quotes_count) if was_accepted
+    if persisted?
+      self.class.write do |db, transaction|
+        previous = StatusGraphQueries::LockQuote.call(db, id: id)
+        if previous
+          StatusGraphQueries::DeleteQuote.call(db, id: id)
+          update_quote_counts(db, previous, nil)
+          transaction.after_commit { reset_parent_cache! }
+        end
+      end
+    end
     mark_destroyed
     self
   end
 
   private
 
-  def after_change(previous_state)
-    if new_record_before_save = !persisted? || previous_state.nil?
-      # persisted? is already true; created rows have no previous state.
+  def quote_binds
+    {
+      account_id: account&.id || account_id, quoted_account_id: quoted_account&.id || quoted_account_id,
+      quoted_status_id: quoted_status&.id || quoted_status_id, status_id: status&.id || status_id,
+      activity_uri: activity_uri, approval_uri: approval_uri, legacy: legacy?, state: state_value,
+      created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6),
+    }
+  end
+
+  def update_quote_counts(db, previous, current)
+    accepted_state = STATES.index('accepted')
+    previous_target = previous.quoted_status_id if previous&.state == accepted_state
+    current_target = current.quoted_status_id if current&.state == accepted_state
+    return if previous_target == current_target
+
+    StatusGraphQueries::DecrementQuoteCount.call(db, status_id: previous_target) if previous_target
+    StatusGraphQueries::IncrementQuoteCount.call(db, status_id: current_target) if current_target
+    @quoted_status&.reset_status_stat
+  end
+
+  def reset_association_caches_for_reload
+    %i(@status @account @quoted_status @quoted_account @state_before_last_save).each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
     end
-    if @previous_state.nil? && @created_now
-      # handled below
-    end
-    if previous_state.nil?
-      quoted_status&.increment_count!(:quotes_count) if accepted?
-    elsif previous_state != state
-      if accepted?
-        quoted_status&.increment_count!(:quotes_count)
-      else
-        quoted_status&.decrement_count!(:quotes_count)
-      end
-    end
-    reset_parent_cache! if previous_state.nil? || previous_state != state
   end
 
   def set_accounts
