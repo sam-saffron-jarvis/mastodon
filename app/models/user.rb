@@ -1386,9 +1386,7 @@ class User
 
   def cleanup_dependents
     LoginActivity.delete_for_user(id)
-    if defined?(WebauthnCredential) && WebauthnCredential.respond_to?(:where)
-      WebauthnCredential.where(user_id: id).destroy_all
-    end
+    WebauthnCredential.remove_all_for_user(id)
     revoke_sessions!
     UserInviteRequest.delete_for_user(id)
   rescue StandardError => e
@@ -1839,12 +1837,12 @@ class User
   end
 
   def webauthn_credentials
-    return WebauthnCredential::Collection.new([]) unless persisted?
+    WebauthnCredential::Collection.new(persisted? ? id : nil)
+  end
 
+  def registered_security_keys
     loaded, value = preloaded_value(:webauthn_credentials)
-    return value if loaded
-
-    WebauthnCredential.where(user_id: id)
+    loaded ? value : WebauthnCredential.for_user(persisted? ? id : nil)
   end
 
   def ips
@@ -1981,8 +1979,12 @@ class User
   def otp_provisioning_uri(account_name, otp_secret: self.otp_secret, issuer: 'Mastodon')
     ROTP::TOTP.new(otp_secret, issuer: issuer).provisioning_uri(account_name)
   end
-  def webauthn_enabled? = webauthn_credentials.any?
-  def two_factor_enabled? = otp_required_for_login? || webauthn_credentials.any?
+  def webauthn_enabled?
+    loaded, value = preloaded_value(:webauthn_credentials)
+    loaded ? value.present? : WebauthnCredential.enabled_for?(persisted? ? id : nil)
+  end
+
+  def two_factor_enabled? = otp_required_for_login? || webauthn_enabled?
 
   def disable_otp_login!
     return unless otp_required_for_login?
@@ -1993,11 +1995,15 @@ class User
   end
 
   def disable_two_factor!
-    self.otp_required_for_login = false
-    self.otp_secret = nil
-    self.otp_backup_codes = [] if otp_backup_codes
-    webauthn_credentials.destroy_all if webauthn_enabled?
-    save!
+    transaction do
+      self.otp_required_for_login = false
+      self.otp_secret = nil
+      self.otp_backup_codes = [] if otp_backup_codes
+      WebauthnCredential.remove_all_for_user(id) if persisted?
+      save!
+    end
+    association(:webauthn_credentials).target = []
+    true
   end
 
   def applications_last_used

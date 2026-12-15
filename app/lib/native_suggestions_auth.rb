@@ -20,7 +20,7 @@ module NativeSuggestionsAuth
       return true if otp_required_for_login?
 
       credentials = association(:webauthn_credentials)
-      return super if credentials.loaded? || credentials.target.any?
+      return super if credentials.loaded?
 
       rows = NativeSuggestionsAuth.read(WebauthnCredential, NativeSuggestionsAuthQueries::OwnerWebauthn, id:)
       rows ? rows.first.has_credentials : super

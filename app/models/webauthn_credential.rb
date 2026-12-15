@@ -17,31 +17,23 @@ class WebauthnCredential
   attribute :external_id, :string
   attribute :user_id, :integer, limit: 8
 
+  # The old count and fixture callers still use this owning-user view; the
+  # security-key flows read and write via named operations below.
   class Collection
-    include Enumerable
-    def initialize(rows) = @rows = rows
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    def empty? = @rows.empty?
-    def any?(*a, &b) = @rows.any?(*a, &b)
-    def first = @rows.first
-    def last = @rows.last
-    def size = @rows.size
-    alias length size
-    def count = conditions ? WebauthnCredential.count(conditions) : @rows.size
-    def take = @rows.first
-    def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def find_by(attributes)
-      filters = attributes.symbolize_keys
-      filters[:id] = WebauthnCredential.type_for_attribute(:id).cast(filters[:id]) if filters.key?(:id)
-      @rows.find { |record| filters.all? { |key, value| record.public_send(key) == value } }
+    def initialize(user_id)
+      @user_id = user_id
     end
-    def find_by!(attributes) = find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find WebauthnCredential')
-    def destroy_all = @rows.each(&:destroy)
-    def build(attrs = {}) = WebauthnCredential.new(attrs.symbolize_keys.merge(conditions.to_h.symbolize_keys))
-    def create(attrs = {}) = build(attrs).tap(&:save)
-    def create!(attrs = {}) = build(attrs).tap(&:save!)
-    attr_accessor :conditions
+
+    def take = WebauthnCredential.for_user(@user_id).first
+    def pluck(column) = WebauthnCredential.for_user(@user_id).map { |key| key.public_send(column) }
+    def count = WebauthnCredential.count_for_user(@user_id)
+    def create(**attributes) = WebauthnCredential.register_for_user(@user_id, **attributes)
+  end
+
+  ExternalIdCount = Data.define(:external_id) do
+    def count
+      WebauthnCredential.read { |db| WebauthnCredentialQueries::CountWithExternalId.call(db, external_id:) }
+    end
   end
 
   class << self
@@ -78,56 +70,65 @@ class WebauthnCredential
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential with 'id'=#{id.inspect}"
     end
 
-    def all = where
-    def first = where.first
-
-    def find_by(attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      row = if attrs.key?(:id)
-              attrs[:id] && read { |db| WebauthnCredentialQueries::Find.call(db, id: attrs[:id].to_i) }
-            elsif attrs.key?(:external_id)
-              read { |db| WebauthnCredentialQueries::FindByExternalId.call(db, external_id: attrs[:external_id]) }
-            end
-      row && instantiate(row.attributes)
+    def first
+      row = read { |db| WebauthnCredentialQueries::FirstById.call(db) }
+      instantiate(row&.attributes)
     end
 
-    def where(conditions = nil)
-      conditions ||= {}
-      rows = query_with_filters(WebauthnCredentialQueries::Collection, conditions)
-      Collection.new(rows.map { |row| instantiate(row.attributes) }).tap { |collection| collection.conditions = conditions }
+    def for_user(user_id)
+      return [] unless user_id
+
+      read { |db| WebauthnCredentialQueries::ForUser.call(db, user_id:) }.map { |row| instantiate(row.attributes) }
     end
 
-    def count(conditions = {})
-      query_with_filters(WebauthnCredentialQueries::Count, conditions)
+    def allowed_ids_for(user_id)
+      return [] unless user_id
+
+      read { |db| WebauthnCredentialQueries::AllowedIdsForUser.call(db, user_id:) }.map(&:external_id)
     end
 
-    def query_with_filters(query, conditions)
-      parts = []
-      binds = {}
-      conditions.each do |key, value|
-        case key.to_sym
-        when :user_id
-          if value.nil?
-            parts << :user_id_null
-          elsif (user_id = Account.cast_id(value))
-            parts << :user_id
-            binds[:user_id] = user_id
-          else
-            parts << :no_match
-          end
-        when :external_id
-          parts << :external_id
-          binds[:external_id] = value
-        when :nickname
-          parts << :nickname
-          binds[:nickname] = value
-        else
-          raise NotImplementedError, "unsupported WebauthnCredential filter #{key}"
-        end
-      end
-      read { |db| query.variant(*parts).call(db, **binds) }
+    def enabled_for?(user_id)
+      return false unless user_id
+
+      !!read { |db| WebauthnCredentialQueries::EnabledForUser.call(db, user_id:) }
     end
-    private :query_with_filters
+
+    def count_for_user(user_id)
+      return 0 unless user_id
+
+      read { |db| WebauthnCredentialQueries::CountForUser.call(db, user_id:) }
+    end
+
+    def find_for_authentication!(user_id, external_id)
+      row = read { |db| WebauthnCredentialQueries::OwnedForAuthentication.call(db, user_id:, external_id:) }
+      return instantiate(row.attributes) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential"
+    end
+
+    def register_for_user(user_id, external_id:, nickname:, public_key:, sign_count:)
+      new(user_id:, external_id:, nickname:, public_key:, sign_count:).tap(&:save)
+    end
+
+    def remove_owned(user_id, credential_id)
+      id = Account.cast_id(credential_id)
+      return unless user_id && id
+
+      row = write { |db| WebauthnCredentialQueries::Delete.call(db, user_id:, id:) }
+      record = instantiate(row&.attributes)
+      record&.send(:mark_destroyed)
+    end
+
+    def remove_all_for_user(user_id)
+      return unless user_id
+
+      write { |db| WebauthnCredentialQueries::DeleteByUser.call(db, user_id:) }
+    end
+
+    # The maintenance CLI's existing deduplication check needs a live count.
+    def where(external_id:)
+      ExternalIdCount.new(external_id:)
+    end
 
     def create(attributes = nil)
       record = new(attributes)
@@ -290,8 +291,15 @@ class WebauthnCredential
   end
 
   def destroy
-    self.class.write { |db| WebauthnCredentialQueries::Delete.call(db, id: id) }
-    @destroyed = true
+    self.class.write { |db| WebauthnCredentialQueries::Delete.call(db, id:, user_id:) }
+    mark_destroyed
     true
+  end
+
+  private
+
+  def mark_destroyed
+    @destroyed = true
+    self
   end
 end

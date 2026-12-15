@@ -7,10 +7,11 @@ class Auth::Sessions::SecurityKeyOptionsController < ApplicationController
 
   def show
     user = User.find_by(id: session[:attempt_user_id])
+    allowed_ids = WebauthnCredential.allowed_ids_for(user&.id)
 
-    if user&.webauthn_enabled?
+    if allowed_ids.any?
       options_for_get = WebAuthn::Credential.options_for_get(
-        allow: user.webauthn_credentials.pluck(:external_id),
+        allow: allowed_ids,
         user_verification: 'discouraged'
       )
 

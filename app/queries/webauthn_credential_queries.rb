@@ -1,21 +1,18 @@
+# frozen_string_literal: true
+
 module WebauthnCredentialQueries
   extend Qsql::Queries
 
   Find = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.id = :id LIMIT 1'
-  FindByExternalId = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.external_id = :external_id LIMIT 1'
-  fragment :credential_filters, 'WHERE TRUE /*user_id*/ /*user_id_null*/ /*no_match*/ /*external_id*/ /*nickname*/'
-  Collection = many 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w {credential_filters} /*order*/ /*limit*/ /*offset*/'
-  Count = value 'SELECT count(*) FROM webauthn_credentials w {credential_filters}'
-  [Collection, Count].each do |query|
-    query.optional(:user_id, 'AND w.user_id = :user_id')
-      .optional(:user_id_null, 'AND w.user_id IS NULL')
-      .optional(:no_match, 'AND FALSE')
-      .optional(:external_id, 'AND w.external_id = :external_id')
-      .optional(:nickname, 'AND w.nickname = :nickname')
-  end
-  Collection.optional(:by_id, order: 'ORDER BY w.id ASC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+  FirstById = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w ORDER BY w.id LIMIT 1'
+  OwnedForAuthentication = one <<~SQL
+    SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.user_id = :user_id AND w.external_id = :external_id
+  SQL
+  ForUser = many 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.user_id = :user_id ORDER BY w.id'
+  AllowedIdsForUser = many 'SELECT external_id FROM webauthn_credentials WHERE user_id = :user_id ORDER BY id'
+  EnabledForUser = value 'SELECT 1 AS one FROM webauthn_credentials WHERE user_id = :user_id LIMIT 1'
+  CountForUser = value 'SELECT count(*) AS count FROM webauthn_credentials WHERE user_id = :user_id'
+  CountWithExternalId = value 'SELECT count(*) AS count FROM webauthn_credentials WHERE external_id = :external_id'
   ExistsExternalId = value 'SELECT 1 AS one FROM webauthn_credentials WHERE external_id = :external_id /*except_id*/ LIMIT 1'
   ExistsExternalId.optional(:except_id, 'AND id <> :id')
   ExistsNickname = value 'SELECT 1 AS one FROM webauthn_credentials WHERE nickname = :nickname AND user_id IS NOT DISTINCT FROM :user_id /*except_id*/ LIMIT 1'
@@ -41,6 +38,9 @@ module WebauthnCredentialQueries
       updated_at = :updated_at, external_id = :external_id, user_id = :user_id
     WHERE id = :id RETURNING id, updated_at
   SQL
-  Delete = exec 'DELETE FROM webauthn_credentials WHERE id = :id'
+  Delete = one <<~SQL
+    DELETE FROM webauthn_credentials w WHERE w.id = :id AND w.user_id IS NOT DISTINCT FROM :user_id::bigint
+    RETURNING to_jsonb(w) AS attributes
+  SQL
   DeleteByUser = exec 'DELETE FROM webauthn_credentials WHERE user_id = :user_id'
 end
