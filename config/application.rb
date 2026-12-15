@@ -138,7 +138,8 @@ module Mastodon
       ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
       scheduled_status_lifecycle: %w(
-        NativeScheduledStatusQueries::Update NativeScheduledStatusQueries::NullifyMedia NativeScheduledStatusQueries::Delete
+        NativeScheduledStatusQueries::Update NativeScheduledStatusQueries::NullifyMedia
+        NativeScheduledStatusQueries::Delete NativeScheduledStatusQueries::DeleteBatch
       ).freeze,
       appeal_write: %w(
         AppealQueries::Insert
