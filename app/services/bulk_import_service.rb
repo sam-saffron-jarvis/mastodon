@@ -36,6 +36,16 @@ class BulkImportService < BaseService
     @import.rows.to_a.index_by { |row| row.data['acct'].delete_suffix(local_domain_suffix) }
   end
 
+  def blocking_accounts
+    Account.read { |db| AccountQueries::Blocking.call(db, account_id: @account.id) }
+      .map { |row| Account.instantiate(row.account_attributes) }
+  end
+
+  def muting_accounts
+    Account.read { |db| AccountQueries::Muting.call(db, account_id: @account.id) }
+      .map { |row| Account.instantiate(row.account_attributes) }
+  end
+
   def import_follows!
     rows_by_acct = extract_rows_by_acct
 
@@ -69,7 +79,7 @@ class BulkImportService < BaseService
     rows_by_acct = extract_rows_by_acct
 
     if @import.overwrite?
-      @account.blocking.reorder(nil).find_each do |blocked_account|
+      blocking_accounts.each do |blocked_account|
         row = rows_by_acct.delete(blocked_account.acct)
 
         if row.nil?
@@ -95,7 +105,7 @@ class BulkImportService < BaseService
     rows_by_acct = extract_rows_by_acct
 
     if @import.overwrite?
-      @account.muting.reorder(nil).find_each do |muted_account|
+      muting_accounts.each do |muted_account|
         row = rows_by_acct.delete(muted_account.acct)
 
         if row.nil?

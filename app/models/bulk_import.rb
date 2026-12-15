@@ -382,6 +382,10 @@ class BulkImport
     processed_items == total_items
   end
 
+  def overwrite?
+    !!overwrite
+  end
+
   def save(validate: true)
     if defined?(@account) && @account && @account.respond_to?(:new_record?) && @account.new_record?
       @account.save!
