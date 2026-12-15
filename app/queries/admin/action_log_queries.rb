@@ -8,15 +8,13 @@ module Admin
 
     Find = one "SELECT #{COLUMNS} FROM admin_action_logs WHERE id = :id LIMIT 1"
     Latest = one "SELECT #{COLUMNS} FROM admin_action_logs ORDER BY id DESC LIMIT 1"
-    Rows = many "SELECT #{COLUMNS} FROM admin_action_logs ORDER BY id DESC"
     LatestForTarget = one <<~SQL
       SELECT #{COLUMNS} FROM admin_action_logs
       WHERE target_type = :target_type AND target_id = :target_id ORDER BY id DESC LIMIT 1
     SQL
     Count = value 'SELECT COUNT(*) FROM admin_action_logs'
-    CountMatching = value 'SELECT COUNT(*) FROM admin_action_logs WHERE TRUE /*matching_action*/ /*specific_target*/'
-    CountMatching.optional(:matching_action, 'AND action = :action')
-      .optional(:specific_target, 'AND target_type = :target_type AND target_id = :target_id')
+    CountForAction = value 'SELECT COUNT(*) FROM admin_action_logs WHERE action = :action'
+    CountForTarget = value 'SELECT COUNT(*) FROM admin_action_logs WHERE target_type = :target_type AND target_id = :target_id'
 
     fragment :actors, <<~SQL.squish
       FROM accounts a WHERE EXISTS (SELECT 1 FROM admin_action_logs l WHERE l.account_id = a.id)

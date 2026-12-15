@@ -69,7 +69,9 @@ RSpec.describe ProcessModerationListsService do
         .and(not_change { DomainBlock.find_by(domain: 'unattributed-upgradable-block.org').severity })
         .and(not_change { DomainBlock.find_by(domain: 'downgrade-block.org').severity })
 
-      expect(Admin::ActionLog.pluck(:action, :target_type, :human_identifier, :moderation_subscription_id))
+      expect(Admin::ActionLog.count).to eq(6)
+      entries = Admin::ActionLogFilter.new({}).recent(limit: 6)
+      expect(entries.map { |entry| [entry.action.to_s, entry.target_type, entry.human_identifier, entry.moderation_subscription_id] })
         .to contain_exactly(
           ['destroy', 'DomainBlock', 'retract-me.com', low_priority_subscription.id],
           ['create', 'DomainBlock', 'automatic-block.org', subscription_with_automatic_application.id],

@@ -99,7 +99,7 @@ RSpec.describe Admin::AccountAction do
       other_report = Fabricate(:report, target_account: target_account)
 
       expect { subject }
-        .to (change(Admin::ActionLog.where(action: type), :count).by 1)
+        .to change { Admin::ActionLog.count_for_action(type) }.by(1)
         .and(change { other_report.reload.action_taken? }.from(false).to(true))
 
       expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(target_account.id, anything, 'AccountWarning', 'moderation_warning')

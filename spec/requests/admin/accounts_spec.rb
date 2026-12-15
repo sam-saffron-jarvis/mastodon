@@ -104,7 +104,7 @@ RSpec.describe 'Admin Accounts' do
 
       it 'fails to remove avatar' do
         expect { post remove_avatar_admin_account_path(id: account.id) }
-          .to_not change(Admin::ActionLog.where(action: 'remove_avatar'), :count)
+          .to_not change { Admin::ActionLog.count_for_action('remove_avatar') }
 
         expect(response)
           .to have_http_status(403)
@@ -120,7 +120,7 @@ RSpec.describe 'Admin Accounts' do
 
       it 'fails to remove header' do
         expect { post remove_header_admin_account_path(id: account.id) }
-          .to_not change(Admin::ActionLog.where(action: 'remove_header'), :count)
+          .to_not change { Admin::ActionLog.count_for_action('remove_header') }
 
         expect(response)
           .to have_http_status(403)

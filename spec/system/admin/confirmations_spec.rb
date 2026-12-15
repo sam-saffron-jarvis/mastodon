@@ -19,7 +19,7 @@ RSpec.describe 'Admin Confirmations' do
 
       # Click to confirm
       expect { click_on I18n.t('admin.accounts.confirm') }
-        .to change(Admin::ActionLog.where(action: 'confirm'), :count).by(1)
+        .to change { Admin::ActionLog.count_for_action('confirm') }.by(1)
       expect(page)
         .to have_title(I18n.t('admin.accounts.title'))
       expect(user.reload)

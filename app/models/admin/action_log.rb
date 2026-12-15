@@ -54,28 +54,6 @@ module Admin
 
     validates :account_id, presence: true
 
-    class Collection
-      def initialize(action:, target:)
-        @action = action
-        @target = target
-      end
-
-      def count
-        parts = []
-        binds = {}
-        unless @action.nil?
-          parts << :matching_action
-          binds[:action] = @action.to_s
-        end
-        if @target
-          parts << :specific_target
-          binds[:target_type] = @target.class.respond_to?(:polymorphic_name) ? @target.class.polymorphic_name : @target.class.name
-          binds[:target_id] = @target.id
-        end
-        ActionLog.read { |db| ActionLogQueries::CountMatching.variant(*parts).call(db, **binds) }
-      end
-    end
-
     class << self
       def i18n_scope = :activerecord
 
@@ -105,8 +83,13 @@ module Admin
         end
       end
 
-      def where(action: nil, target: nil)
-        Collection.new(action:, target:)
+      def count_for_action(action)
+        read { |db| ActionLogQueries::CountForAction.call(db, action: action.to_s) }
+      end
+
+      def count_for_target(target)
+        target_type = target.class.respond_to?(:polymorphic_name) ? target.class.polymorphic_name : target.class.name
+        read { |db| ActionLogQueries::CountForTarget.call(db, target_type:, target_id: target.id) }
       end
 
       def for_display(db, rows)
@@ -147,16 +130,6 @@ module Admin
       def last
         row = read { |db| ActionLogQueries::Latest.call(db) }
         row && from_row(row)
-      end
-
-      def pluck(*columns)
-        rows = read { |db| ActionLogQueries::Rows.call(db) }
-        rows.map do |row|
-          values = columns.map do |column|
-            column.to_sym == :recorded_changes ? from_row(row).recorded_changes : row.public_send(column)
-          end
-          values.size == 1 ? values.first : values
-        end
       end
 
       def count
