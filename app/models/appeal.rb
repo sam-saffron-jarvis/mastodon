@@ -47,26 +47,6 @@ class Appeal
   validate :validate_time_frame, on: :create
   validate :validate_account_warning_uniqueness
 
-  # Deferred state selections are useful to callers building an appeal list
-  # separately from rendering it. The state and order are SQL predicates.
-  class Collection
-    include Enumerable
-
-    def initialize(state: nil, newest_first: false)
-      @state = state
-      @newest_first = newest_first
-    end
-
-    def to_a
-      parts = [@newest_first ? :newest_first : :oldest_first, @state].compact
-      Appeal.read { |db| AppealQueries::InState.variant(*parts).call(db) }.map { |row| Appeal.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block) = to_a.each(&block)
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -95,10 +75,6 @@ class Appeal
         Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
     end
-
-    def approved = Collection.new(state: :approved)
-    def rejected = Collection.new(state: :rejected)
-    def pending = Collection.new(state: :pending)
 
     def pending_count
       read { |db| AppealQueries::Count.variant(:pending).call(db) }

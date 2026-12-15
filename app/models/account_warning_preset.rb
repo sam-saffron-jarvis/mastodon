@@ -72,45 +72,6 @@ class AccountWarningPreset
     super(attributes || {})
   end
 
-  # The retired model returned a lazy ActiveRecord::Relation. Keep the same
-  # load timing for callers that build the records they compare against, while
-  # exposing only the collection methods these admin surfaces use.
-  class Collection
-    include Enumerable
-
-    def initialize(&loader)
-      @loader = loader
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @to_a ||= @loader.call
-    end
-    alias to_ary to_a
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-
-    def inspect = to_a.inspect
-  end
-
   class << self
     # Keep the ActiveRecord locale so RecordInvalid renders the stock text
     # ("Validation failed: Text can't be blank").
@@ -120,20 +81,14 @@ class AccountWarningPreset
       @model_name ||= ActiveModel::Name.new(self, nil, name)
     end
 
-    # The retired model had no default order. A lazy value collection keeps
-    # the stock relation's load timing for the admin views and form.
-    def all
-      Collection.new do
-        read { |db| AccountWarningPresetQueries::All.call(db) }.map { |row| from_row(row) }
-      end
+    # Preserve the dropdown's existing database order (no explicit sorting).
+    def for_moderation_form
+      read { |db| AccountWarningPresetQueries::All.call(db) }.map { |row| from_row(row) }
     end
 
-    # The retired `alphabetic` scope: title, then text, with PostgreSQL's
-    # default collation and no additional tie breaker.
+    # PostgreSQL sorts by title, then text, using the database collation.
     def alphabetic
-      Collection.new do
-        read { |db| AccountWarningPresetQueries::Alphabetic.call(db) }.map { |row| from_row(row) }
-      end
+      read { |db| AccountWarningPresetQueries::Alphabetic.call(db) }.map { |row| from_row(row) }
     end
 
     def count

@@ -7,15 +7,13 @@ RSpec.describe AccountWarningPreset do
     it { is_expected.to validate_presence_of(:text) }
   end
 
-  describe '.alphabetical' do
-    let(:first) { Fabricate(:account_warning_preset, title: 'aaa', text: 'aaa') }
-    let(:second) { Fabricate(:account_warning_preset, title: 'bbb', text: 'aaa') }
-    let(:third) { Fabricate(:account_warning_preset, title: 'bbb', text: 'bbb') }
-
+  describe '.alphabetic' do
     it 'returns records in order of title and text' do
-      results = described_class.alphabetic
+      third = Fabricate(:account_warning_preset, title: 'bbb', text: 'bbb')
+      first = Fabricate(:account_warning_preset, title: 'aaa', text: 'aaa')
+      second = Fabricate(:account_warning_preset, title: 'bbb', text: 'aaa')
 
-      expect(results).to eq([first, second, third])
+      expect(described_class.alphabetic).to eq([first, second, third])
     end
   end
 end

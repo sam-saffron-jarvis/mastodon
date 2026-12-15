@@ -8,10 +8,6 @@ class Admin::AppealFilter
     @params = params.to_h.symbolize_keys
   end
 
-  def results
-    Appeal::Collection.new(state: filter_state, newest_first: true)
-  end
-
   def page(number)
     parts = [filter_state].compact
     limit = Kaminari.config.default_per_page

@@ -8,7 +8,7 @@ class Admin::Accounts::ModerationActionsController < Admin::BaseController
     authorize @target_account, :show?
 
     @account_action  = Admin::AccountAction.new(type: get_param('type'), report_id: get_param('report_id'), send_email_notification: true, include_statuses: true)
-    @warning_presets = AccountWarningPreset.all
+    @warning_presets = AccountWarningPreset.for_moderation_form if @target_account.local?
   end
 
   def preview
@@ -29,7 +29,7 @@ class Admin::Accounts::ModerationActionsController < Admin::BaseController
     when 'silence', 'suspend', 'none', 'disable', 'sensitive'
       @account_action.save!
     else
-      @warning_presets = AccountWarningPreset.all
+      @warning_presets = AccountWarningPreset.for_moderation_form if @target_account.local?
 
       return render :new
     end

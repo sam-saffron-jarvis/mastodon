@@ -81,36 +81,21 @@ RSpec.describe Appeal do
     end
   end
 
-  describe 'Scopes' do
-    describe '.approved' do
-      let(:approved_appeal) { Fabricate(:appeal, approved_at: 10.days.ago) }
-      let(:not_approved_appeal) { Fabricate(:appeal, approved_at: nil) }
+  describe 'appeal status filters' do
+    let!(:approved) { Fabricate(:appeal, approved_at: 10.days.ago) }
+    let!(:rejected) { Fabricate(:appeal, rejected_at: 10.days.ago) }
+    let!(:pending) { Fabricate(:appeal) }
 
-      it 'finds the correct records' do
-        results = described_class.approved
-        expect(results).to eq([approved_appeal])
-      end
+    it 'returns only approved appeals on the approved page' do
+      expect(Admin::AppealFilter.new(status: 'approved').page(1)).to eq([approved])
     end
 
-    describe '.rejected' do
-      let(:rejected_appeal) { Fabricate(:appeal, rejected_at: 10.days.ago) }
-      let(:not_rejected_appeal) { Fabricate(:appeal, rejected_at: nil) }
-
-      it 'finds the correct records' do
-        results = described_class.rejected
-        expect(results).to eq([rejected_appeal])
-      end
+    it 'returns only rejected appeals on the rejected page' do
+      expect(Admin::AppealFilter.new(status: 'rejected').page(1)).to eq([rejected])
     end
 
-    describe '.pending' do
-      let(:approved_appeal) { Fabricate(:appeal, approved_at: 10.days.ago) }
-      let(:rejected_appeal) { Fabricate(:appeal, rejected_at: 10.days.ago) }
-      let(:pending_appeal) { Fabricate(:appeal, rejected_at: nil, approved_at: nil) }
-
-      it 'finds the correct records' do
-        results = described_class.pending
-        expect(results).to eq([pending_appeal])
-      end
+    it 'excludes both decisions from the pending page' do
+      expect(Admin::AppealFilter.new(status: 'pending').page(1)).to eq([pending])
     end
   end
 
