@@ -455,6 +455,7 @@ module Mastodon
         UserRoleQueries::Insert
         UserRoleQueries::InsertWithId
         UserRoleQueries::UpdateAll
+        UserRoleQueries::EnsureEveryone
         UserRoleQueries::Delete
       ).freeze,
       federation_write: %w(

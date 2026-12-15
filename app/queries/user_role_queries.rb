@@ -15,7 +15,8 @@ module UserRoleQueries
     .optional(:name, 'AND r.name = :name')
     .optional(:permissions_any, 'AND (r.permissions & :mask) <> 0')
     .optional(:assignable, 'AND r.id <> -99')
-    .optional(:by_position, order: 'ORDER BY r.position ASC')
+    .optional(:by_position, order: 'ORDER BY r.position ASC, r.id ASC')
+    .optional(:by_position_desc, order: 'ORDER BY r.position DESC, r.id ASC')
     .optional(:by_id, order: 'ORDER BY r.id ASC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
@@ -29,18 +30,22 @@ module UserRoleQueries
     VALUES (:id, :collection_limit, :color, :highlighted, :name, :permissions, :position, :require_2fa, :created_at, :updated_at)
     RETURNING id, created_at, updated_at
   SQL
-  UpdateAll = one <<~SQL
-    UPDATE user_roles SET collection_limit = :collection_limit, color = :color, highlighted = :highlighted,
-      name = :name, permissions = :permissions, position = :position, require_2fa = :require_2fa, updated_at = :updated_at
+  SELECTED_COLUMNS = %i(collection_limit color highlighted name permissions position require_2fa).freeze
+  UpdateAssignments = [*SELECTED_COLUMNS, :updated_at].map do |column|
+    "#{column} = CASE WHEN '#{column}' = ANY(:changed::text[]) THEN :#{column} ELSE #{column} END"
+  end.join(', ').freeze
+
+  UpdateAll = one <<~SQL.squish
+    UPDATE user_roles SET #{UpdateAssignments}
     WHERE id = :id RETURNING id, updated_at
   SQL
-  SELECTED_COLUMNS = %i(collection_limit color highlighted name permissions position require_2fa).freeze
-  UpdateSelected = one <<~SQL.squish
-    UPDATE user_roles SET updated_at = CASE WHEN :write_updated_at THEN :updated_at ELSE updated_at END
-      /*collection_limit*/ /*color*/ /*highlighted*/ /*name*/ /*permissions*/ /*position*/ /*require_2fa*/
-    WHERE id = :id RETURNING updated_at
+
+  EnsureEveryone = one <<~SQL.squish
+    INSERT INTO user_roles (id, permissions, position, created_at, updated_at)
+    VALUES (-99, :permissions, :position, :now, :now)
+    ON CONFLICT (id) DO NOTHING
+    RETURNING to_jsonb(user_roles) AS attributes
   SQL
-  SELECTED_COLUMNS.each { |column| UpdateSelected.optional(column, ", #{column} = :#{column}") }
 
   Delete = exec 'DELETE FROM user_roles WHERE id = :id'
 end

@@ -78,9 +78,9 @@ class UserRole
 
     def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil)
       @rows = rows
-      @conditions = conditions
-      @parts = parts
-      @binds = binds
+      @conditions = conditions.dup
+      @parts = parts.dup
+      @binds = binds.dup
       @loader = loader
     end
 
@@ -122,12 +122,15 @@ class UserRole
       self
     end
     def order(ordering)
-      dup_collection.tap do |c|
-        if ordering == { position: :asc } || ordering == { position: 'asc' }
-          c.send(:parts) << :by_position
-        elsif ordering == { id: :asc } || ordering == { id: 'asc' }
-          c.send(:parts) << :by_id
-        end
+      order_part = case ordering
+                   when { position: :asc }, { position: 'asc' } then :by_position
+                   when { position: :desc }, { position: 'desc' } then :by_position_desc
+                   when { id: :asc }, { id: 'asc' } then :by_id
+                   else raise ArgumentError, "unsupported UserRole order #{ordering.inspect}"
+                   end
+      dup_collection.tap do |scope|
+        scope.parts.reject! { |part| %i(by_position by_position_desc by_id).include?(part) }
+        scope.parts << order_part
       end
     end
     def limit(value)
@@ -204,7 +207,7 @@ class UserRole
     attr_reader :loader
 
     def dup_collection
-      Collection.new(@rows, @conditions, @parts, @binds, @loader)
+      Collection.new(@loader ? nil : @rows, @conditions, @parts, @binds, @loader)
     end
 
     private
@@ -331,7 +334,10 @@ class UserRole
     end
 
     def create_everyone!
-      UserRole.create!(id: EVERYONE_ROLE_ID, permissions: Flags::DEFAULT)
+      row = write do |db|
+        UserRoleQueries::EnsureEveryone.call(db, permissions: Flags::DEFAULT, position: NOBODY_POSITION, now: Time.current.floor(6))
+      end
+      row ? instantiate(row.attributes) : find(EVERYONE_ROLE_ID)
     end
 
     def that_can(*any_of_privileges)
@@ -533,10 +539,12 @@ class UserRole
       self.created_at = row.created_at
       self.updated_at = row.updated_at
       @new_record = false
-    else
-      self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| UserRoleQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:id, :created_at).merge(id: id, updated_at: updated_at)) }
-      self.updated_at = row&.updated_at || updated_at
+    elsif changed?
+      self.updated_at = Time.current.floor(6) unless changes.key?('updated_at')
+      row = write_changed_columns(changes.keys)
+      return false unless row
+
+      self.updated_at = row.updated_at
     end
     @original_attributes = current_attributes
     true
@@ -569,24 +577,17 @@ class UserRole
     return false unless persisted?
 
     attrs = attributes.symbolize_keys
-    column_updates = attrs.except(:updated_at)
-    unless (column_updates.keys - UserRoleQueries::SELECTED_COLUMNS).empty?
+    unless (attrs.keys - [*UserRoleQueries::SELECTED_COLUMNS, :updated_at]).empty?
       raise ArgumentError, 'unsupported UserRole column update'
     end
+    return true if attrs.empty?
 
-    binds = column_updates.to_h { |key, value| [key, self.class.type_for_attribute(key).cast(value)] }
-    row = self.class.write do |db|
-      UserRoleQueries::UpdateSelected.variant(*binds.keys).call(
-        db, id: id, write_updated_at: attrs.key?(:updated_at),
-        updated_at: self.class.type_for_attribute(:updated_at).cast(attrs[:updated_at])&.floor(6), **binds
-      )
-    end
+    assign_attributes(attrs)
+    row = write_changed_columns(attrs.keys.map(&:to_s))
     return false unless row
 
-    binds.merge(updated_at: row.updated_at).each do |key, value|
-      public_send(:"#{key}=", value)
-      @original_attributes[key.to_s] = self[key]
-    end
+    self.updated_at = row.updated_at if attrs.key?(:updated_at)
+    @original_attributes.merge!(current_attributes.slice(*attrs.keys.map(&:to_s)))
     true
   end
 
@@ -598,6 +599,11 @@ class UserRole
   alias destroy! destroy
 
   private
+
+  def write_changed_columns(columns)
+    binds = attributes.symbolize_keys.except(:created_at).merge(updated_at: updated_at&.floor(6))
+    self.class.write { |db| UserRoleQueries::UpdateAll.call(db, **binds, changed: columns) }
+  end
 
   def in_permissions?(privilege, &everyone_role)
     raise ArgumentError, "Unknown privilege: #{privilege}" unless FLAGS.key?(privilege)
