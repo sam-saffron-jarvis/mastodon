@@ -22,12 +22,12 @@ class RelationshipFilter
   end
 
   def results
-    scope = scope_for('relationship', params['relationship'].to_s.strip)
+    scope = relationship_scope(params['relationship'].to_s.strip)
 
     params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key)
+      next if IGNORED_PARAMS.include?(key.to_s) || value.blank?
 
-      scope.merge!(scope_for(key.to_s, value.to_s.strip)) if value.present?
+      scope = apply_filter(scope, key.to_s, value.to_s.strip)
     end
 
     scope
@@ -40,83 +40,41 @@ class RelationshipFilter
     params['order']        = 'recent' if params['order'].blank?
   end
 
-  def scope_for(key, value)
-    case key
-    when 'relationship'
-      relationship_scope(value)
-    when 'by_domain'
-      by_domain_scope(value)
-    when 'location'
-      location_scope(value)
-    when 'status'
-      status_scope(value)
-    when 'order'
-      order_scope(value)
-    when 'activity'
-      activity_scope(value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
-
   def relationship_scope(value)
     case value
     when 'following'
-      account.following.includes(:account_stat).reorder(nil)
+      account.following
     when 'followed_by'
-      account.followers.includes(:account_stat).reorder(nil)
+      account.followers
     when 'mutual'
-      account.followers.includes(:account_stat).reorder(nil).merge(Account.where(id: account.following))
+      account.mutual_followers
     when 'invited'
-      Account.joins(user: :invite).merge(Invite.where(user: account.user)).includes(:account_stat).reorder(nil)
+      Account::Collection.new(parts: [:invited_by], binds: { inviter_id: account.user&.id }).recent
     else
       raise Mastodon::InvalidParameterError, "Unknown relationship: #{value}"
     end
   end
 
-  def by_domain_scope(value)
-    Account.where(domain: value)
-  end
-
-  def location_scope(value)
-    case value
-    when 'local'
-      Account.local
-    when 'remote'
-      Account.remote
+  def apply_filter(scope, key, value)
+    case [key, value]
+    in ['by_domain', String]
+      scope.with_domain(value)
+    in ['location', 'local']
+      scope.local
+    in ['location', 'remote']
+      scope.remote
+    in ['status', 'moved']
+      scope.not(moved_to_account_id: nil)
+    in ['status', 'primary']
+      scope.moved_null
+    in ['order', 'active']
+      scope.order(:recent_status)
+    in ['order', 'recent']
+      scope
+    in ['activity', 'dormant']
+      scope.dormant
     else
-      raise Mastodon::InvalidParameterError, "Unknown location: #{value}"
-    end
-  end
-
-  def status_scope(value)
-    case value
-    when 'moved'
-      Account.where.not(moved_to_account_id: nil)
-    when 'primary'
-      Account.where(moved_to_account_id: nil)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown status: #{value}"
-    end
-  end
-
-  def order_scope(value)
-    case value
-    when 'active'
-      Account.by_recent_status
-    when 'recent'
-      params[:relationship] == 'invited' ? Account.recent : Follow.recent
-    else
-      raise Mastodon::InvalidParameterError, "Unknown order: #{value}"
-    end
-  end
-
-  def activity_scope(value)
-    case value
-    when 'dormant'
-      Account.dormant
-    else
-      raise Mastodon::InvalidParameterError, "Unknown activity: #{value}"
+      raise Mastodon::InvalidParameterError, "Unknown #{key}: #{value}"
     end
   end
 end

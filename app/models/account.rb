@@ -280,6 +280,13 @@ class Account
     def recent = order(:id_desc)
     def partitioned = order(:partitioned)
 
+    def dormant
+      dup_collection.tap do |scope|
+        scope.parts << :dormant
+        scope.binds[:dormant_cutoff] = 1.month.ago
+      end
+    end
+
     def limit(value)
       dup_collection.tap do |c|
         c.parts << :limit
@@ -677,6 +684,10 @@ class Account
           raise NotImplementedError, 'negated uri filter is not supported'
         when :suspended_at
           parts << :without_suspended if value.nil?
+        when :moved_to_account_id
+          raise NotImplementedError, 'unsupported negated Account moved_to_account_id value' unless value.nil?
+
+          parts << :moved_present
         else
           raise NotImplementedError, "unsupported negated Account filter #{key}"
         end
@@ -998,7 +1009,7 @@ class Account
     end
 
     def dormant
-      where
+      all.dormant
     end
 
     def auditable
@@ -2211,6 +2222,10 @@ class Account
 
   def following
     Collection.new(kind: :following, binds: { account_id: id }).without_requested_deletion
+  end
+
+  def mutual_followers
+    Collection.new(kind: :followers, parts: [:following_of], binds: { account_id: id }).without_requested_deletion
   end
 
   def blocking

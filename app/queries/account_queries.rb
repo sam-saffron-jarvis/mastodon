@@ -68,7 +68,7 @@ module AccountQueries
     WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*domain*/ /*domain_null*/ /*not_domain*/ /*uris_not*/ /*uri*/
       /*uri_null*/ /*username*/ /*username_lower*/ /*actor_type*/ /*locked*/ /*not_locked*/
       /*suspended*/ /*suspended_null*/ /*requested_deletion*/ /*without_requested_deletion*/ /*without_suspended*/
-      /*moved_null*/ /*without_internal*/ /*without_instance_actor*/ /*local*/ /*remote*/
+      /*moved_null*/ /*moved_present*/ /*dormant*/ /*without_internal*/ /*without_instance_actor*/ /*local*/ /*remote*/
       /*discoverable*/ /*not_discoverable*/ /*silenced*/ /*without_silenced*/ /*sensitized*/
       /*without_memorial*/ /*memorial*/ /*indexable*/ /*not_indexable*/ /*show_media*/ /*not_show_media*/
       /*show_featured*/ /*not_show_featured*/ /*hide_collections*/ /*not_hide_collections*/
@@ -112,6 +112,11 @@ module AccountQueries
       .optional(:without_requested_deletion, 'AND a.requested_deletion_at IS NULL')
       .optional(:without_suspended, 'AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL')
       .optional(:moved_null, 'AND a.moved_to_account_id IS NULL')
+      .optional(:moved_present, 'AND a.moved_to_account_id IS NOT NULL')
+      .optional(:dormant, <<~SQL.squish)
+        AND EXISTS (SELECT 1 FROM account_stats s WHERE s.account_id = a.id
+                    AND (s.last_status_at IS NULL OR s.last_status_at < :dormant_cutoff))
+      SQL
       .optional(:without_internal, 'AND a.id >= 1')
       .optional(:without_instance_actor, 'AND a.id <> -99')
       .optional(:local, 'AND a.domain IS NULL')
