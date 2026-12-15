@@ -709,16 +709,11 @@ class Status
   end
 
   def reblogs
-    @reblogs ||= Collection.new do
-      rows = if id
-               self.class.read do |db|
-                 StatusGraphQueries::StatusesByReblogOfWithDeletedAt.call(db, ids: [id], deleted_at: deleted_at)
-               end
-             else
-               []
-             end
-      rows.map { |row| self.class.instantiate(row.to_h.stringify_keys) }
-    end
+    Collection.new { statuses_reblogging(deleted_at: nil) }
+  end
+
+  def removal_reblogs
+    statuses_reblogging(deleted_at: deleted_at)
   end
 
   def reblogged_by_accounts
@@ -1603,7 +1598,7 @@ class Status
     if was_new
       self.class.write do |db, transaction|
         insert_record(db)
-        after_create
+        after_create(db)
         if transaction.respond_to?(:after_commit)
           transaction.after_commit do
             @rate_limit_recorded = false
@@ -1684,23 +1679,16 @@ class Status
   end
 
   def touch
-    update_column(:updated_at, Time.current)
+    self.class.write do |_db, transaction|
+      next false unless update_column(:updated_at, Time.current)
+
+      transaction.after_commit { after_update_commit }
+      true
+    end
   end
 
   def discard
-    return false if discarded?
-
-    now = Time.now.utc
-    self.deleted_at = now
-    self.updated_at = now
-    self.class.write do |db|
-      StatusGraphQueries::DiscardStatus.variant(:updated_at).call(db, id: id, deleted_at: now, updated_at: now)
-      unless reblog?
-        StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: now, old_deleted_at: nil)
-      end
-    end
-    sync_saved_snapshot!(:deleted_at, :updated_at)
-    true
+    persist_discard(include_already_discarded: false)
   end
 
   def discard!
@@ -1708,16 +1696,7 @@ class Status
   end
 
   def discard_with_reblogs
-    discard_time = Time.current
-    self.class.write do |db|
-      StatusGraphQueries::DiscardStatus.variant(:updated_at).call(db, id: id, deleted_at: discard_time, updated_at: discard_time)
-      unless reblog?
-        StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: discard_time, old_deleted_at: deleted_at)
-      end
-    end
-    self.deleted_at = discard_time
-    self.updated_at = discard_time
-    sync_saved_snapshot!(:deleted_at, :updated_at)
+    persist_discard(include_already_discarded: true)
     self
   end
 
@@ -1725,15 +1704,21 @@ class Status
     return self if destroyed?
 
     if persisted?
-      self.class.write do |db|
+      self.class.write do |db, transaction|
+        row = StatusGraphQueries::LockStatus.call(db, id: id)
+        next unless row
+
+        assign_from_row(row)
+        invalidate_stale_associations
         unlink_from_conversations!
         quote&.destroy
         destroy_favourite_entries
         destroy_bookmark_entries
         StatusGraphQueries::DeleteStatus.call(db, id: id)
         delete_children(db)
+        decrement_counter_caches(db)
+        transaction.after_commit { announce_deleted_content_to_subscribed_fasp }
       end
-      decrement_counter_caches
     end
     mark_destroyed
     self
@@ -1829,6 +1814,36 @@ class Status
   
 
   private
+
+  def statuses_reblogging(deleted_at:)
+    return [] unless persisted?
+
+    self.class.read do |db|
+      StatusGraphQueries::StatusesByReblogOfWithDeletedAt.call(db, ids: [id], deleted_at: cast_bind_time(deleted_at))
+    end.map { |row| self.class.instantiate(row.to_h).preload_reblog(self) }
+  end
+
+  def persist_discard(include_already_discarded:)
+    return false unless persisted?
+
+    discard_time = self.class.write do |db|
+      current = StatusGraphQueries::LockStatus.call(db, id: id)
+      next if current.nil? || (current.deleted_at && !include_already_discarded)
+
+      now = Time.now.utc.floor(6)
+      StatusGraphQueries::DiscardStatus.variant(:updated_at).call(db, id: id, deleted_at: now, updated_at: now)
+      if current.reblog_of_id.nil?
+        StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: now, old_deleted_at: current.deleted_at)
+      end
+      now
+    end
+    return false unless discard_time
+
+    self.deleted_at = discard_time
+    self.updated_at = discard_time
+    sync_saved_snapshot!(:deleted_at, :updated_at)
+    true
+  end
 
   def sync_saved_snapshot!(*names)
     return unless @saved_snapshot
@@ -2064,15 +2079,15 @@ class Status
     value
   end
 
-  def after_create
+  def after_create(db)
     update_conversation if conversation && in_reply_to_id.nil?
+    store_uri if local? && uri.nil?
+    increment_counter_caches(db)
     record_rate_limit if rate_limit? && account&.local?
   end
 
   def after_create_commit
-    store_uri if local? && uri.nil?
     update_statistics if local?
-    increment_counter_caches
     trigger_create_webhooks if local?
     announce_new_content_to_subscribed_fasp
     announce_trends_to_subscribed_fasp
@@ -2166,55 +2181,37 @@ class Status
     ActivityTracker.increment('activity:statuses:local')
   end
 
-  def increment_counter_caches
+  def increment_counter_caches(db)
     return if direct_visibility?
 
-    if account
-      self.class.write { |db| StatusGraphQueries::IncrementAccountStatusCount.call(db, account_id: account.id, status_created_at: created_at) }
-    end
-    increment_count_for(reblog, :reblogs_count) if reblog?
-    increment_count_for(thread, :replies_count) if in_reply_to_id.present? && distributable?
-  end
-
-  def increment_count_for(record, key)
-    return unless record
-
-    self.class.write do |db|
-      StatusGraphQueries::IncrementStatusStatCount.call(db, status_id: record.id, replies_delta: key == :replies_count ? 1 : 0,
-                                                       reblogs_delta: key == :reblogs_count ? 1 : 0)
-    end
-    record.reset_status_stat if record.respond_to?(:reset_status_stat)
+    StatusGraphQueries::IncrementAccountStatusCount.call(db, account_id: account_id, status_created_at: created_at)
+    adjust_related_status_counters(db, StatusGraphQueries::IncrementStatusStatCount)
   end
 
   def destroy_favourite_entries
-    FavouriteRepository.destroy_for_status(self) unless new_record? && id.nil?
+    FavouriteRepository.destroy_for_status(self)
   end
 
   def destroy_bookmark_entries
-    BookmarkRepository.destroy_for_status(self) unless new_record? && id.nil?
+    BookmarkRepository.destroy_for_status(self)
   end
 
-  def decrement_counter_caches
-    return if direct_visibility? || new_record?
+  def decrement_counter_caches(db)
+    return if direct_visibility?
 
-    if account
-      self.class.write { |db| StatusGraphQueries::DecrementAccountStatusCount.call(db, account_id: account.id) }
-    end
-    decrement_count_for(reblog, :reblogs_count) if reblog?
-    decrement_count_for(thread, :replies_count) if in_reply_to_id.present? && distributable?
+    StatusGraphQueries::DecrementAccountStatusCount.call(db, account_id: account_id)
+    adjust_related_status_counters(db, StatusGraphQueries::DecrementStatusStatCount)
   end
 
-  def decrement_count_for(record, key)
-    return unless record&.id
-
-    self.class.write do |db|
-      StatusGraphQueries::DecrementStatusStatCount.call(
-        db, status_id: record.id,
-        replies_delta: key == :replies_count ? 1 : 0,
-        reblogs_delta: key == :reblogs_count ? 1 : 0
-      )
+  def adjust_related_status_counters(db, query)
+    if reblog_of_id
+      query.call(db, status_id: reblog_of_id, replies_delta: 0, reblogs_delta: 1)
+      @reblog.reset_status_stat if @reblog.respond_to?(:reset_status_stat)
     end
-    record.reset_status_stat if record.respond_to?(:reset_status_stat)
+    return unless in_reply_to_id && distributable?
+
+    query.call(db, status_id: in_reply_to_id, replies_delta: 1, reblogs_delta: 0)
+    @thread.reset_status_stat if @thread.respond_to?(:reset_status_stat)
   end
 
   def trigger_create_webhooks

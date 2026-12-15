@@ -493,6 +493,7 @@ module StatusGraphQueries
   SQL
 
   LockKeptReblogTarget = one 'SELECT id FROM statuses WHERE id = :id AND deleted_at IS NULL FOR SHARE'
+  LockStatus = one 'SELECT * FROM statuses WHERE id = :id FOR UPDATE'
 
   InsertStatus = one <<~SQL
     INSERT INTO statuses (
