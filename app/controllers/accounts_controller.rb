@@ -5,7 +5,6 @@ class AccountsController < ApplicationController
   PAGE_SIZE_MAX = 200
 
   include AccountControllerConcern
-  include NativeFederationAccount
   include SignatureAuthentication
   include Redisable
 
@@ -27,9 +26,8 @@ class AccountsController < ApplicationController
       format.rss do
         expires_in 1.minute, public: true
 
-        limit     = params[:limit].present? ? [params[:limit].to_i, PAGE_SIZE_MAX].min : PAGE_SIZE
-        @statuses = filtered_statuses.without_reblogs.limit(limit)
-        @statuses = preload_collection(@statuses, Status)
+        limit = params[:limit].present? ? params[:limit].to_i.clamp(0, PAGE_SIZE_MAX) : PAGE_SIZE
+        @statuses = rss_statuses(limit)
       end
 
       format.json do
@@ -44,42 +42,27 @@ class AccountsController < ApplicationController
 
   private
 
-  def set_account
-    @account = federation_account(:actor, username_param, account_id_param) || super
-  end
-
   def record_reach!
     AccountReachFilter.record_reach_for(@account.id, signed_request_account&.preferred_inbox_url)
   end
 
-  def filtered_statuses
-    default_statuses.tap do |statuses|
-      statuses.merge!(hashtag_scope)    if tag_requested?
-      statuses.merge!(only_media_scope) if media_requested?
-      statuses.merge!(no_replies_scope) unless replies_requested?
+  def rss_statuses(limit)
+    parts = []
+    binds = { account_id: @account.id, limit: }
+    parts << :without_replies unless replies_requested?
+    parts << :only_media if media_requested?
+
+    if tag_requested?
+      tag = Tag.find_normalized(params[:tag])
+      return [] unless tag
+
+      parts << :tagged
+      binds[:tag_id] = tag.id
     end
-  end
 
-  def default_statuses
-    @account.statuses.distributable_visibility
-  end
-
-  def only_media_scope
-    Status.joins(:media_attachments).merge(@account.media_attachments).group(:id)
-  end
-
-  def no_replies_scope
-    Status.without_replies
-  end
-
-  def hashtag_scope
-    tag = Tag.find_normalized(params[:tag])
-
-    if tag
-      Status.tagged_with(tag.id)
-    else
-      Status.none
-    end
+    Status.read do |db|
+      AccountProfiles::Queries::RssStatuses.variant(*parts).call(db, **binds)
+    end.map { |row| Status.instantiate(row.to_h).preload_account(@account) }
   end
 
   def username_param

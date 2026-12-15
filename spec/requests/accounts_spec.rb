@@ -291,6 +291,27 @@ RSpec.describe 'Accounts show response' do
           end
         end
 
+        it 'applies the RSS limit after excluding hidden, deleted and boosted posts', :aggregate_failures do
+          newest = Fabricate(:status, account: account, visibility: :unlisted)
+          discarded = Fabricate(:status, account: account)
+          discarded.update_column(:deleted_at, Time.current)
+          Fabricate(:status, account: account, visibility: :private)
+          Fabricate(:status, account: account, reblog: Fabricate(:status))
+
+          get short_account_path(username: account.username, format: format, limit: 1)
+
+          expect(response).to have_http_status(200)
+          assert_select 'item', 1
+          expect(response.body).to include(status_tag_for(newest))
+        end
+
+        it 'returns an empty feed for an unknown tag' do
+          get short_account_tag_path(username: account.username, tag: 'unknown', format: format)
+
+          expect(response).to have_http_status(200)
+          assert_select 'item', 0
+        end
+
         context 'with replies' do
           before do
             get short_account_with_replies_path(username: account.username, format: format)
