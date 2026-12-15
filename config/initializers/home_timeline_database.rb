@@ -15,8 +15,5 @@ Rails.application.config.after_initialize do |app|
     end
   end
 
-  if Status.respond_to?(:_reflect_on_association)
-    HomeTimelineDatabase.warm_follow_metadata(app.config.qsql)
-    HomeTimelineDatabase.warm_quote_tag_metadata(app.config.qsql)
-  end
+  HomeTimelineDatabase.warm_follow_metadata(app.config.qsql) if Status.respond_to?(:_reflect_on_association)
 end

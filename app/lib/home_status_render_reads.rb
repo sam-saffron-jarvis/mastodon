@@ -28,12 +28,6 @@ module HomeStatusRenderReads
     end
   end
 
-  def self.read_quote_create(_model)
-    Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
-  rescue Qsql::SchemaMismatch, PG::InvalidSqlStatementName, PG::DuplicatePstatement, PG::QueryCanceled
-    nil
-  end
-
   def self.with(connection_owner:)
     Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
   end

@@ -65,12 +65,6 @@ module Status::NativePlainInsert
     end
   end
 
-  attr_writer :native_quote_status_insert
-
-  def native_quote_status_insert?
-    @native_quote_status_insert == true
-  end
-
   # Keep the generated nested writer and builder, including attribute
   # coercion and inverse setup. Only the draft's build scope is specialized.
   def build_poll(...)
@@ -84,7 +78,7 @@ module Status::NativePlainInsert
   # insert hook. In particular it does not follow any nested AR inserts.
   def attributes_with_values(attribute_names)
     super.tap do |values|
-      values.extend(PlainValues) if instance_of?(Status) && (@plain_commit_with_qsql || @native_quote_status_insert) && new_record?
+      values.extend(PlainValues) if instance_of?(Status) && @plain_commit_with_qsql && new_record?
     end
   end
 end
