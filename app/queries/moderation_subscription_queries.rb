@@ -17,7 +17,9 @@ module ModerationSubscriptionQueries
 
   Count = value 'SELECT COUNT(*) FROM moderation_subscriptions'
 
-  Rows = many 'SELECT {columns} FROM moderation_subscriptions ORDER BY id ASC'
+  AdminIndex = many 'SELECT {columns} FROM moderation_subscriptions ORDER BY priority ASC NULLS FIRST, id ASC'
+  ApplicationOrder = many 'SELECT {columns} FROM moderation_subscriptions ORDER BY priority DESC NULLS LAST, id DESC'
+  SynchronizationOrder = many 'SELECT {columns} FROM moderation_subscriptions ORDER BY id ASC'
 
   Insert = one <<~SQL
     INSERT INTO moderation_subscriptions

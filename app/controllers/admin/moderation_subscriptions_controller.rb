@@ -2,12 +2,12 @@
 
 class Admin::ModerationSubscriptionsController < Admin::BaseController
   before_action :check_feature_enabled
-  before_action :set_moderation_subscriptions, only: :index
   before_action :set_moderation_subscription, only: [:show, :edit, :update, :destroy]
   before_action :set_subscribed_advisories, only: :show
 
   def index
     authorize :moderation_subscription, :index?
+    @moderation_subscriptions = ModerationSubscription.for_admin_index
   end
 
   def show
@@ -81,10 +81,6 @@ class Admin::ModerationSubscriptionsController < Admin::BaseController
         :name, :url, :priority, :list_action, :apply_conditions, :retract_automatically
       ]
     )
-  end
-
-  def set_moderation_subscriptions
-    @moderation_subscriptions = ModerationSubscription.order(priority: :asc)
   end
 
   def set_moderation_subscription

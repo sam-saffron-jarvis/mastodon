@@ -9,7 +9,7 @@ class ProcessModerationListsService < BaseService
 
     @retractions = {}
 
-    ModerationSubscription.order(priority: :desc).each do |subscription|
+    ModerationSubscription.for_application.each do |subscription|
       advisories = subscription.advisories.where(action: applicable_actions).to_a
 
       # TODO: optimize this

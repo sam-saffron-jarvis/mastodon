@@ -17,7 +17,7 @@ class Scheduler::ModerationListSynchronizationScheduler
   private
 
   def update_lists!
-    ModerationSubscription.all.map do |subscription|
+    ModerationSubscription.for_synchronization.map do |subscription|
       ModerationSubscriptionSyncService.new.call(subscription)
     end.any?
   end

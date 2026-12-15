@@ -57,22 +57,6 @@ class ModerationSubscription
   validate :priority_is_valid
 
   class << self
-    def table_name = 'moderation_subscriptions'
-    def primary_key = 'id'
-    def column_names = %w(id apply_automatically last_synced_at list_action name override_unattributed preserve_relationships priority retract_automatically type url created_at updated_at)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
-    def instantiate(attributes = {})
-      record = new(attributes || {})
-      record.send(:mark_persisted)
-      record
-    end
-
     def from_row(row)
       instantiate(
         id: row.id, apply_automatically: row.apply_automatically,
@@ -87,28 +71,26 @@ class ModerationSubscription
     def type_code(value) = value.nil? ? nil : (value.is_a?(Integer) ? value : TYPE_CODES[value.to_s])
     def action_code(value) = value.nil? ? nil : (value.is_a?(Integer) ? value : LIST_ACTION_CODES[value.to_s])
 
-    def all
-      Collection.new
+    # These operations already process every configured list. Read one ordered
+    # snapshot so an edit mid-run cannot replay or reorder the remaining lists.
+    def for_admin_index
+      read { |db| ModerationSubscriptionQueries::AdminIndex.call(db) }.map { |row| from_row(row) }
     end
 
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
+    def for_application
+      read { |db| ModerationSubscriptionQueries::ApplicationOrder.call(db) }.map { |row| from_row(row) }
     end
 
-    def order(ordering)
-      all.order(ordering)
+    def for_synchronization
+      read { |db| ModerationSubscriptionQueries::SynchronizationOrder.call(db) }.map { |row| from_row(row) }
     end
 
-    def find(id)
+    def find_one(id)
       cast = cast_id(id)
       row = (read { |db| ModerationSubscriptionQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscription with 'id'=#{id.inspect}"
-    end
-
-    def find_by(attributes = nil, **keywords)
-      where((attributes || {}).merge(keywords)).first
     end
 
     def count
@@ -129,84 +111,6 @@ class ModerationSubscription
 
     def transaction(&block)
       translate_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {}, order_spec = nil)
-      @filters = filters
-      @order_spec = order_spec
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :id, :name, :type
-          @filters[key] = value
-        else
-          raise ArgumentError, "Unsupported ModerationSubscription condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def order(ordering)
-      copy = dup
-      copy.instance_variable_set(:@order_spec, ordering)
-      copy.instance_variable_set(:@loaded, nil)
-      copy
-    end
-    alias reorder order
-
-    def to_a
-      @loaded ||= begin
-        rows = ModerationSubscription.read { |db| ModerationSubscriptionQueries::Rows.call(db) }
-        list = rows.map { |row| ModerationSubscription.from_row(row) }
-        list = list.select { |record| record.id == @filters[:id].to_i } if @filters.key?(:id)
-        list = list.select { |record| record.name == @filters[:name] } if @filters.key?(:name)
-        list = list.select { |record| record.type == ModerationSubscription::TYPES[ModerationSubscription.type_code(@filters[:type])] } if @filters.key?(:type)
-        if @order_spec
-          field, direction = @order_spec.is_a?(Hash) ? @order_spec.first : [:priority, @order_spec]
-          list = list.sort_by { |record| record.public_send(field).nil? ? [0, 0] : [1, record.public_send(field)] }
-          list.reverse! if direction.to_s == 'desc'
-        end
-        list
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscription with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    private
-
-    def dup
-      self.class.new(@filters.dup, @order_spec)
     end
   end
 
