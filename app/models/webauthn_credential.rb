@@ -29,12 +29,18 @@ class WebauthnCredential
     def size = @rows.size
     alias length size
     def count = @rows.size
+    def take = @rows.first
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def find_by(attributes) = @rows.find { |r| attributes.all? { |k, v| r.public_send(k.to_s) == v } }
+    def find_by(attributes)
+      filters = attributes.symbolize_keys
+      filters[:id] = WebauthnCredential.type_for_attribute(:id).cast(filters[:id]) if filters.key?(:id)
+      @rows.find { |record| filters.all? { |key, value| record.public_send(key) == value } }
+    end
     def find_by!(attributes) = find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find WebauthnCredential')
     def destroy_all = @rows.each(&:destroy)
-    def create(attrs = {}) = WebauthnCredential.create(@conditions.merge(attrs))
-    def create!(attrs = {}) = WebauthnCredential.create!(@conditions.merge(attrs))
+    def build(attrs = {}) = WebauthnCredential.new(attrs.symbolize_keys.merge(conditions.symbolize_keys))
+    def create(attrs = {}) = build(attrs).tap(&:save)
+    def create!(attrs = {}) = build(attrs).tap(&:save!)
     attr_accessor :conditions
   end
 
