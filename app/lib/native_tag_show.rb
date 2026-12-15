@@ -16,7 +16,7 @@ module NativeTagShow
   module_function
 
   def direct_connection?
-    HomeTimelineDatabase.status_creation_reader_available?(Tag) && !Tag.current_scope && !Tag.global_current_scope && !Tag.default_scopes?
+    HomeTimelineDatabase.status_creation_reader_available?(Tag)
   end
 
   def load(input, account_id, direct: false)

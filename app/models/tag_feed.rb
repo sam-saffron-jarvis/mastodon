@@ -27,7 +27,7 @@ class TagFeed < PublicFeed
 
     parts = []
     binds = { limit: limit.to_i }
-    apply_public_filters!(parts, binds)
+    apply_topic_filters!(parts, binds)
 
     any_tag_ids = tags_for(Array(@tag.name) | Array(options[:any]))
     return [] if any_tag_ids.blank?
@@ -49,7 +49,7 @@ class TagFeed < PublicFeed
       end
     end
 
-    load_feed_rows(StatusGraphQueries::PublicTagFeedStatuses, parts, binds, limit, max_id, since_id, min_id)
+    load_feed_rows(TagFeedQueries::Statuses, parts, binds, limit, max_id, since_id, min_id)
   end
 
   private
@@ -62,24 +62,20 @@ class TagFeed < PublicFeed
     Setting.remote_topic_feed_access
   end
 
-  def tagged_with_any_scope
-    Status.group(:id).tagged_with(tags_for(Array(@tag.name) | Array(options[:any])))
-  end
+  def apply_topic_filters!(parts, binds)
+    # Hashtag discovery includes public replies and does not apply the
+    # generic live-feed language or reply filters.
+    parts << :local if local_only?
+    parts << :remote if remote_only?
+    parts << :media if media_only?
+    return unless account?
 
-  def tagged_with_all_scope
-    Status.group(:id).tagged_with_all(tags_for(options[:all]))
-  end
+    parts << :exclude_accounts
+    binds[:excluded_account_ids] = account.excluded_from_timeline_account_ids
+    return if local_only?
 
-  def tagged_with_none_scope
-    Status.group(:id).tagged_with_none(tags_for(options[:none]))
-  end
-
-  def tagged_with_cursor_scope(max_id, since_id, min_id)
-    lower_id = min_id.presence || since_id.presence
-    scope = Status.all
-    scope = scope.where(statuses_tags: { status_id: ...max_id }) if max_id.present?
-    scope = scope.where('statuses_tags.status_id > ?', lower_id) if lower_id.present?
-    scope
+    parts << :exclude_domains
+    binds[:excluded_domains] = account.excluded_from_timeline_domains
   end
 
   def tags_for(names)
