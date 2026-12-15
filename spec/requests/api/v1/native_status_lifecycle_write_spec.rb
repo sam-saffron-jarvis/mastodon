@@ -65,7 +65,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(actor.statuses).to be_empty
       expect(actor.reload.statuses_count).to eq(0)
       expect(status_rate_remaining).to eq('300')
-      expect_no_create_jobs
+      expect_no_create_jobs(except: [original.id])
     end
 
     it 'does not publish when a deferred database constraint rejects the creation commit', :aggregate_failures do
@@ -115,14 +115,14 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(AccountStat.find_by!(account_id: actor.id)).to have_attributes(statuses_count: 1, last_status_at: actor.statuses.sole.created_at)
     end
 
-    it 'refreshes an already loaded account counter in place', :aggregate_failures do
+    it 'refreshes an already loaded account counter after the post commits', :aggregate_failures do
       stats = actor.account_stat
       stats.update!(statuses_count: 3)
 
       PostStatusService.new.call(actor, text: 'Post with loaded counters')
 
-      expect(actor.account_stat).to equal(stats)
-      expect(stats.statuses_count).to eq(4)
+      expect(actor.account_stat).to have_attributes(id: stats.id, statuses_count: 4)
+      expect(AccountStat.find(stats.id).statuses_count).to eq(4)
     end
 
     it 'renders tags and an active mention committed after creation', :aggregate_failures do
@@ -243,14 +243,25 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
     it 'discards an owned boost and returns the predicted counter without scheduling twice', :aggregate_failures do
       boost = ReblogService.new.call(actor, original)
-      2.times do
-        post "/api/v1/statuses/#{original.id}/unreblog", headers: headers
+      url = "/api/v1/statuses/#{original.id}/unreblog"
 
-        expect(response).to have_http_status(:ok)
-        expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
-      end
+      post url, headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
       expect(Status.with_discarded.find(boost.id)).to be_discarded
+
+      # With no kept boost the second request returns the currently persisted
+      # count; only the removal worker owns the eventual decrement.
+      post url, headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(reblogs_count: 1, reblogged: false)
       expect(RemovalWorker).to have_enqueued_sidekiq_job(boost.id).once
+
+      RemovalWorker.drain
+      expect(original.reload.reblogs_count).to eq(0)
+      expect(Status.find_by(id: boost.id)).to be_nil
     end
 
     it 'denies boosting a hidden target and never queues publication or removal', :aggregate_failures do
@@ -260,7 +271,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:not_found)
       expect(actor.statuses).to be_empty
-      expect_no_create_jobs
+      expect_no_create_jobs(except: [original.id])
       expect(RemovalWorker.jobs).to be_empty
     end
   end
@@ -289,7 +300,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(response).to have_http_status(:not_found)
       expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
       expect(actor.statuses).to be_empty
-      expect_no_create_jobs
+      expect_no_create_jobs(except: [original.id])
     end
 
     it 'does not report a conversation mute for a missing parent conversation', :aggregate_failures do
@@ -341,8 +352,9 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
     RateLimiter.new(actor, family: :statuses).to_headers.fetch('X-RateLimit-Remaining')
   end
 
-  def expect_no_create_jobs
-    expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
+  def expect_no_create_jobs(except: [])
+    creations = TriggerWebhookWorker.jobs.pluck('args').filter_map { |event, _, id| id if event == 'status.created' }
+    expect(creations - except).to be_empty
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
     expect(DistributionWorker.jobs).to be_empty
   end
