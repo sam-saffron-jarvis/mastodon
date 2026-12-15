@@ -2272,8 +2272,8 @@ class Account
   ).freeze
 
   DELEGATED_USER_METHODS.each do |method_name|
-    define_method(:"user_#{method_name}") do
-      user&.public_send(method_name)
+    define_method(:"user_#{method_name}") do |*args, **kwargs, &block|
+      user&.public_send(method_name, *args, **kwargs, &block)
     end
   end
 
