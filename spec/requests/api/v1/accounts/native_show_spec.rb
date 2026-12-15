@@ -91,9 +91,9 @@ RSpec.describe 'Public account API profile' do
   it 'initializes Everyone when the local profile needs a role and there is none', :aggregate_failures do
     target = account
     everyone_id = UserRole::EVERYONE_ROLE_ID
-    UserRole.where(id: everyone_id).delete_all
+    UserRole.delete(everyone_id)
 
-    expect { read_account("/api/v1/accounts/#{target.id}") }.to change { UserRole.exists?(everyone_id) }.from(false).to(true)
+    expect { read_account("/api/v1/accounts/#{target.id}") }.to change { UserRole.lookup(everyone_id).present? }.from(false).to(true)
     expect(response).to have_http_status(:ok)
   end
 

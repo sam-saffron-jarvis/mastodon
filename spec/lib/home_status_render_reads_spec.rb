@@ -48,7 +48,7 @@ RSpec.describe HomeStatusRenderReads do
     end
 
     it 'creates a missing Everyone through the conflict-safe model write', :aggregate_failures do
-      UserRole.where(id: UserRole::EVERYONE_ROLE_ID).delete_all
+      UserRole.delete(UserRole::EVERYONE_ROLE_ID)
       expect(UserRoleQueries::EnsureEveryone).to receive(:call).once.and_call_original
       expect(HomeTimelineDatabase).not_to receive(:insert_everyone)
 

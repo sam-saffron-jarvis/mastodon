@@ -5,21 +5,12 @@ module UserRoleQueries
 
   Count = value 'SELECT count(*) FROM user_roles'
   Find = one 'SELECT to_jsonb(r) AS attributes FROM user_roles r WHERE r.id = :id LIMIT 1'
-  ByIds = many 'SELECT to_jsonb(r) AS attributes FROM user_roles r WHERE r.id = ANY(:ids::bigint[]) ORDER BY r.id ASC'
-  Collection = many <<~SQL.squish
-    SELECT to_jsonb(r) AS attributes FROM user_roles r
-    WHERE TRUE /*ids*/ /*id*/ /*name*/ /*permissions_any*/ /*assignable*/ /*order*/ /*limit*/ /*offset*/
-  SQL
-  Collection.optional(:ids, 'AND r.id = ANY(:ids::bigint[])')
-    .optional(:id, 'AND r.id = :id')
-    .optional(:name, 'AND r.name = :name')
-    .optional(:permissions_any, 'AND (r.permissions & :mask) <> 0')
-    .optional(:assignable, 'AND r.id <> -99')
-    .optional(:by_position, order: 'ORDER BY r.position ASC, r.id ASC')
-    .optional(:by_position_desc, order: 'ORDER BY r.position DESC, r.id ASC')
-    .optional(:by_id, order: 'ORDER BY r.id ASC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+  FindByName = one 'SELECT to_jsonb(r) AS attributes FROM user_roles r WHERE r.name = :name LIMIT 1'
+  All = many 'SELECT to_jsonb(r) AS attributes FROM user_roles r'
+  ByDescendingPosition = many 'SELECT to_jsonb(r) AS attributes FROM user_roles r ORDER BY r.position DESC, r.id ASC'
+  Assignable = many 'SELECT to_jsonb(r) AS attributes FROM user_roles r WHERE r.id <> :everyone_id ORDER BY r.position ASC, r.id ASC'
+  WithAnyPermission = many 'SELECT to_jsonb(r) AS attributes FROM user_roles r WHERE (r.permissions & :mask) <> 0'
+
   Insert = one <<~SQL
     INSERT INTO user_roles (collection_limit, color, highlighted, name, permissions, position, require_2fa, created_at, updated_at)
     VALUES (:collection_limit, :color, :highlighted, :name, :permissions, :position, :require_2fa, :created_at, :updated_at)

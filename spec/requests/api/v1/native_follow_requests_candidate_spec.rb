@@ -194,17 +194,17 @@ RSpec.describe 'Browser follow requests authentication and pagination', :clean_c
 
   it 'creates a missing Everyone role lazily, after token tracking and before the page read', :aggregate_failures do
     id = UserRole::EVERYONE_ROLE_ID
-    saved_role = UserRole.find_by(id:)&.attributes
+    saved_role = UserRole.lookup(id)&.attributes
     travel_to(Time.at(1_800_000_000, 123_456, :microsecond), with_usec: true) do
       user.update_columns(role_id: nil, otp_required_for_login: false)
       token.update_column(:last_used_at, nil)
-      UserRole.where(id:).delete_all
+      UserRole.delete(id)
       baseline = read_requests(headers: { 'Cookie' => 'unrelated=1' })
       expect(baseline.first).to eq(200)
       stock_role = UserRole.find(id).attributes
 
       token.update_column(:last_used_at, nil)
-      UserRole.where(id:).delete_all
+      UserRole.delete(id)
       expect(read_requests).to eq(baseline)
       expected = [token_read, owner_read, 'NativeApiAuthQueries::TrackLastUse', 'NativeApiAuthQueries::FindEveryone', 'NativeApiAuthQueries::InsertEveryone', page_read]
       expect(query_labels.select { |label| expected.include?(label) }).to eq(expected)
@@ -212,7 +212,7 @@ RSpec.describe 'Browser follow requests authentication and pagination', :clean_c
       expect(token.reload.last_used_at).to eq(Time.now.utc)
     end
   ensure
-    saved_role ? UserRole.upsert(saved_role) : UserRole.where(id:).delete_all
+    saved_role ? UserRole.upsert(saved_role) : UserRole.delete(id)
   end
 
   private

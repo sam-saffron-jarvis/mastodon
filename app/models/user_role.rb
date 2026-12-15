@@ -72,168 +72,6 @@ class UserRole
 
   attr_writer :current_account
 
-  class Collection
-    include Enumerable
-    attr_reader :conditions, :parts, :binds
-
-    def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil)
-      @rows = rows
-      @conditions = conditions.dup
-      @parts = parts.dup
-      @binds = binds.dup
-      @loader = loader
-    end
-
-    def each(&b) = to_a.each(&b)
-    def to_a
-      @rows ||= @loader ? @loader.call(self) : []
-    end
-    alias to_ary to_a
-    alias all to_a
-    alias load to_a
-    def empty? = to_a.empty?
-    def any?(*a, &b) = to_a.any?(*a, &b)
-    def first = to_a.first
-    def last = to_a.last
-    def take(n = nil) = n.nil? ? to_a.first : to_a.first(n)
-    def size = to_a.size
-    alias length size
-    def count(*a, &b)
-      return to_a.count(*a, &b) if a.any? || b
-      @rows = nil if @loader
-
-      to_a.size
-    end
-    def find(id)
-      to_a.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}")
-    end
-    def find_by(conditions)
-      where(conditions).first
-    end
-    def find_by!(conditions)
-      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find UserRole')
-    end
-    def find_each(&b) = to_a.each(&b)
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def includes(*)
-      self
-    end
-    def preload(*)
-      self
-    end
-    def order(ordering)
-      order_part = case ordering
-                   when { position: :asc }, { position: 'asc' } then :by_position
-                   when { position: :desc }, { position: 'desc' } then :by_position_desc
-                   when { id: :asc }, { id: 'asc' } then :by_id
-                   else raise ArgumentError, "unsupported UserRole order #{ordering.inspect}"
-                   end
-      dup_collection.tap do |scope|
-        scope.parts.reject! { |part| %i(by_position by_position_desc by_id).include?(part) }
-        scope.parts << order_part
-      end
-    end
-    def limit(value)
-      dup_collection.tap { |c| c.send(:parts) << :limit; c.send(:binds)[:limit] = value.to_i }
-    end
-    def where(conditions = nil, *args)
-      return self if conditions.nil?
-
-      if conditions.is_a?(String)
-        unless conditions.include?('permissions &') && conditions.include?('!= 0')
-          raise NotImplementedError, "unsupported UserRole SQL condition #{conditions}"
-        end
-
-        return dup_collection.tap do |c|
-          c.instance_variable_set(:@rows, nil)
-          c.send(:parts) << :permissions_any
-          c.send(:binds)[:mask] = args.first.to_i
-        end
-      end
-
-      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-    end
-    def not(conditions = nil)
-      dup_collection.tap do |c|
-        if conditions.is_a?(Hash) && conditions.key?(:id) && conditions[:id] == EVERYONE_ROLE_ID
-          c.send(:parts) << :assignable
-        else
-          raise NotImplementedError, 'unsupported negated UserRole filter'
-        end
-      end
-    end
-    def create(attrs = {})
-      record = UserRole.new(attrs)
-      record.save
-      record
-    end
-    def create!(attrs = {})
-      record = UserRole.new(attrs)
-      record.save!
-      record
-    end
-    def ids = pluck(:id)
-    def destroy_all
-      records = to_a
-      records.each(&:destroy)
-      records.size
-    end
-    def delete_all
-      ids = self.ids
-      return 0 if ids.empty?
-
-      UserRole.write { |db| ids.each { |id| UserRoleQueries::Delete.call(db, id: id) } }
-      @rows = []
-      ids.size
-    end
-    def update_all(attributes)
-      records = to_a
-      records.each { |record| record.update(attributes) }
-      records.size
-    end
-    def touch_all(*names, **attrs)
-      names = [:updated_at] if names.empty? && attrs.empty?
-      timestamp = Time.current
-      update_all(names.each_with_object({}) { |name, out| out[name.to_sym] = timestamp }.merge(attrs))
-    end
-
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    protected
-
-    attr_reader :loader
-
-    def dup_collection
-      Collection.new(@loader ? nil : @rows, @conditions, @parts, @binds, @loader)
-    end
-
-    private
-
-    def apply_conditions(conditions)
-      conditions.each do |key, value|
-        case key.to_sym
-        when :id
-          if value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :name
-          parts << :name
-          binds[:name] = value.to_s
-        else
-          raise NotImplementedError, "unsupported UserRole filter #{key}"
-        end
-      end
-      @rows = nil
-    end
-  end
-
   class << self
     def table_name = 'user_roles'
     def i18n_scope = :activerecord
@@ -264,63 +102,42 @@ class UserRole
     end
 
     def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
       row = read { |db| UserRoleQueries::Find.call(db, id: id.to_i) }
-      return instantiate(row.attributes) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}"
+      instantiate(row&.attributes)
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def find_by(name:)
+      row = read { |db| UserRoleQueries::FindByName.call(db, name: name.to_s) }
+      instantiate(row&.attributes)
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find UserRole')
-    end
-
-    def where(conditions = nil, *args)
-      if conditions.is_a?(String)
-        return Collection.new(nil, {}, [], {}, method(:load_collection)).where(conditions, *args)
-      end
-
-      normalized = (conditions || {}).transform_keys(&:to_sym)
-      base = Collection.new(nil, normalized, [], {}, method(:load_collection))
-      base = base.where(conditions) if conditions && !conditions.empty?
-      base
+    def find_by!(name:)
+      find_by(name:) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find UserRole')
     end
 
     def all
-      Collection.new(nil, {}, [], {}, method(:load_collection))
+      read { |db| UserRoleQueries::All.call(db) }.map { |row| instantiate(row.attributes) }
     end
 
-    def order(ordering)
-      all.order(ordering)
+    def by_descending_position
+      read { |db| UserRoleQueries::ByDescendingPosition.call(db) }.map { |row| instantiate(row.attributes) }
     end
 
     def count
       read { |db| UserRoleQueries::Count.call(db) }
     end
 
-    def exists?(conditions = nil)
-      return false if conditions == false
-
-      conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
-      where(conditions).limit(1).any?
-    end
-
     def assignable
-      all.not(id: EVERYONE_ROLE_ID).order(position: :asc)
+      read { |db| UserRoleQueries::Assignable.call(db, everyone_id: EVERYONE_ROLE_ID) }.map { |row| instantiate(row.attributes) }
     end
 
-    def load_collection(collection)
-      parts = collection.send(:parts).uniq
-      binds = collection.send(:binds)
-      rows = if parts.empty?
-               read { |db| UserRoleQueries::Collection.call(db) }
-             else
-               read { |db| UserRoleQueries::Collection.variant(*parts).call(db, **binds) }
-             end
-      rows.map { |row| instantiate(row.attributes) }
+    def with_email_subscription_permissions
+      mask = FLAGS.fetch(:manage_email_subscriptions) | FLAGS.fetch(:administrator)
+      read { |db| UserRoleQueries::WithAnyPermission.call(db, mask:) }.map { |row| instantiate(row.attributes) }
     end
 
     def nobody
@@ -341,7 +158,9 @@ class UserRole
     end
 
     def that_can(*any_of_privileges)
-      all.select { |role| role.can?(*any_of_privileges) }
+      roles = all
+      everyone_role = roles.find(&:everyone?)
+      roles.select { |role| role.can?(*any_of_privileges) { everyone_role ||= everyone } }
     end
 
     def create(attributes = nil)
@@ -358,7 +177,7 @@ class UserRole
 
     def upsert(attributes, **_options)
       attrs = attributes.to_h.symbolize_keys
-      existing = attrs[:id] ? find_by(id: attrs[:id]) : nil
+      existing = attrs[:id] ? lookup(attrs[:id]) : nil
       if existing
         existing.update!(attrs.except(:id, :created_at))
       else
@@ -368,16 +187,8 @@ class UserRole
       end
     end
 
-    def delete_all
-      all.delete_all
-    end
-
-    def destroy_all
-      all.destroy_all
-    end
-
-    def update_all(attributes)
-      all.update_all(attributes)
+    def delete(id)
+      write { |db| UserRoleQueries::Delete.call(db, id: id.to_i) }
     end
   end
 

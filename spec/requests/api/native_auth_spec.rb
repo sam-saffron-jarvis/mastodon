@@ -400,10 +400,10 @@ RSpec.describe 'Native API authentication' do
       user.update_column(:role_id, nil)
       token.update!(scopes: 'write:statuses')
       id = UserRole::EVERYONE_ROLE_ID
-      saved = UserRole.where(id:).take&.attributes
-      UserRole.where(id:).delete_all
+      saved = UserRole.lookup(id)&.attributes
+      UserRole.delete(id)
       stock = UserRole.everyone.attributes.except('created_at', 'updated_at')
-      UserRole.where(id:).delete_all
+      UserRole.delete(id)
 
       events = capture_notifications('sql.qsql') do
         post '/api/v1/statuses', headers: { 'Authorization' => "Bearer #{token.token}" }, params: { status: 'Needs the default role' }
@@ -420,10 +420,10 @@ RSpec.describe 'Native API authentication' do
       user.update_column(:role_id, nil)
       credential = token
       id = UserRole::EVERYONE_ROLE_ID
-      saved = UserRole.where(id:).take&.attributes
-      UserRole.where(id:).delete_all
+      saved = UserRole.lookup(id)&.attributes
+      UserRole.delete(id)
       stock = UserRole.everyone.attributes.except('created_at', 'updated_at')
-      UserRole.where(id:).delete_all
+      UserRole.delete(id)
 
       events = capture_notifications('sql.qsql') do
         expect(request_with_auth('/api/v1/timelines/home', credential).first).to eq(200)

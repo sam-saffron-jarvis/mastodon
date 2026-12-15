@@ -804,7 +804,7 @@ RSpec.describe User do
     before { Fabricate(:moderator_user) }
 
     context 'when there are not any user roles' do
-      before { UserRole.destroy_all }
+      before { UserRole.all.each(&:destroy) }
 
       it 'returns an empty list' do
         expect(described_class.those_who_can(:manage_blocks)).to eq([])

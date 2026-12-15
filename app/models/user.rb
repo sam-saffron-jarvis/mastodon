@@ -1825,7 +1825,7 @@ class User
     if role_id.nil?
       UserRole.everyone
     else
-      UserRole.find_by(id: role_id)
+      UserRole.lookup(role_id)
     end
   end
 

@@ -7,7 +7,7 @@ module Admin
     def index
       authorize :user_role, :index?
 
-      @roles = Kaminari.paginate_array(UserRole.order(position: :desc).to_a).page(params[:page])
+      @roles = Kaminari.paginate_array(UserRole.by_descending_position).page(params[:page])
     end
 
     def new
