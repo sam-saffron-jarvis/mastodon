@@ -17,30 +17,7 @@ module NativeScheduledStatus
   # and values outside int8 raise ActiveModel::RangeError.
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
-  # The type the model had for `scheduled_at`: user input is converted to the
-  # configured zone and serializers keep the stock precision.
-  SCHEDULED_AT_TYPE = if defined?(ActiveRecord::AttributeMethods::TimeZoneConversion::TimeZoneConverter)
-                        ActiveRecord::AttributeMethods::TimeZoneConversion::TimeZoneConverter.new(
-                          ActiveRecord::Type::DateTime.new
-                        )
-                      else
-                        ActiveModel::Type::DateTime.new
-                      end
-
-  class JsonParamType < ActiveModel::Type::Value
-    def cast(value)
-      return value if value.nil? || value.is_a?(Hash) || value.is_a?(Array)
-      return JSON.parse(value) if value.is_a?(String)
-
-      value
-    rescue JSON::ParserError
-      nil
-    end
-  end
-
-  # The model's jsonb type cast user input through JSON, so the in-memory
-  # params hash has string keys in assignment order before any reload.
-  PARAMS_TYPE = defined?(ActiveRecord::Type::Json) ? ActiveRecord::Type::Json.new : JsonParamType.new
+  SCHEDULED_AT_TYPE = ActiveModel::Type::DateTime.new
 
   # The readers REST::ScheduledStatusSerializer needs. `media_attachments` is
   # lazy with no explicit order, like the retired has_many association.
@@ -178,8 +155,8 @@ module NativeScheduledStatus
     # The insert, the per-attachment foreign-key update and both limit checks
     # share one Rails-owned transaction, exactly like the retired save.
     def create!(account_id:, scheduled_at:, params:, media_attachments: [])
-      scheduled_at = SCHEDULED_AT_TYPE.cast(scheduled_at)
-      params = PARAMS_TYPE.cast(params)
+      scheduled_at = cast_time(scheduled_at)
+      params = cast_params(params)
       media = Array(media_attachments)
       draft = Draft.new(account_id: account_id, scheduled_at: scheduled_at, params: params, media_attachments: media)
 
@@ -191,7 +168,7 @@ module NativeScheduledStatus
     # The standalone path accepts no media and cannot enlist in a Rails
     # transaction. If the direct transaction fails, let the error propagate.
     def create_standalone!(account_id:, scheduled_at:, params:)
-      draft = Draft.new(account_id: account_id, scheduled_at: SCHEDULED_AT_TYPE.cast(scheduled_at), params: PARAMS_TYPE.cast(params))
+      draft = Draft.new(account_id: account_id, scheduled_at: cast_time(scheduled_at), params: cast_params(params))
 
       HomeTimelineDatabase.with_scheduled_status_creation_writer do |db|
         db.transaction { insert_draft!(db, draft) }
@@ -203,7 +180,7 @@ module NativeScheduledStatus
     def update!(status, attributes)
       attributes = attributes.to_h.symbolize_keys
       provided = attributes.key?(:scheduled_at)
-      scheduled_at = provided ? SCHEDULED_AT_TYPE.cast(attributes[:scheduled_at]) : status.scheduled_at
+      scheduled_at = provided ? cast_time(attributes[:scheduled_at]) : status.scheduled_at
       draft = Draft.new(account_id: status.account_id, scheduled_at: scheduled_at, params: status.params)
 
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, _transaction|
@@ -282,8 +259,8 @@ module NativeScheduledStatus
     # Stock builds and deletes an unpersisted owner for the silent response.
     # Association assignment clears its inverse only in memory, never in SQL.
     def unsaved(account_id:, scheduled_at:, params:, media_attachments: [])
-      scheduled_at = SCHEDULED_AT_TYPE.cast(scheduled_at)
-      params = PARAMS_TYPE.cast(params)
+      scheduled_at = cast_time(scheduled_at)
+      params = cast_params(params)
       media = Array(media_attachments)
       media.each { |attachment| attachment.scheduled_status_id = nil }
 
@@ -297,11 +274,22 @@ module NativeScheduledStatus
       draft.validate_with(db)
       draft.validate!
 
+      attachments = Posting::Media.claimed(db, draft.account_id, draft.media_attachments)
       id = Queries::Insert.call(db, account_id: draft.account_id, params: draft.params, scheduled_at: draft.scheduled_at).id
-      draft.media_attachments.each { |attachment| attachment.update!(scheduled_status_id: id) }
+      attachments.each { |attachment| attachment.update!(scheduled_status_id: id) }
 
       Status.new(id: id, account_id: draft.account_id, params: draft.params, scheduled_at: draft.scheduled_at,
-                 media_attachments: draft.media_attachments)
+                 media_attachments: attachments)
+    end
+
+    def cast_time(value)
+      SCHEDULED_AT_TYPE.cast(value)&.in_time_zone
+    end
+
+    def cast_params(value)
+      value && JSON.parse(value.is_a?(String) ? value : ActiveSupport::JSON.encode(value))
+    rescue JSON::ParserError
+      nil
     end
 
     def page_rows(parts, args)
