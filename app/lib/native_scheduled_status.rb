@@ -165,16 +165,6 @@ module NativeScheduledStatus
       end
     end
 
-    # The standalone path accepts no media and cannot enlist in a Rails
-    # transaction. If the direct transaction fails, let the error propagate.
-    def create_standalone!(account_id:, scheduled_at:, params:)
-      draft = Draft.new(account_id: account_id, scheduled_at: cast_time(scheduled_at), params: cast_params(params))
-
-      HomeTimelineDatabase.with_scheduled_status_creation_writer do |db|
-        db.transaction { insert_draft!(db, draft) }
-      end
-    end
-
     # `@status.update!(scheduled_status_params)`. Only a changed cast value
     # writes, but the limit checks run for every update, like `valid?` did.
     def update!(status, attributes)
