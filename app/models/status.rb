@@ -910,11 +910,10 @@ class Status
     def ==(other) = other.respond_to?(:to_a) ? to_a == other.to_a : to_a == other
     def size = to_a.size
     alias length size
-    def count(*args, &block) = args.any? || block ? to_a.count(*args, &block) : to_a.size
+    def count(*args, &block) = @loader.call.count(*args, &block)
     def first(*) = to_a.first(*)
     def last(*) = to_a.last(*)
     def [](index) = to_a[index]
-    def find(*args, &block) = to_a.find(*args, &block)
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
       if attrs.key?(:account) && !attrs.key?(:account_id)
@@ -931,7 +930,9 @@ class Status
       end
       to_a.find { |r| attrs.all? { |key, value| r.public_send(key) == value } }
     end
-    def find(*ids)
+    def find(*ids, &block)
+      return to_a.find(*ids, &block) if block
+
       expects_array = ids.first.is_a?(Array)
       ids = ids.first if expects_array
       return [] if expects_array && ids.empty?
@@ -1030,15 +1031,16 @@ class Status
 
   class ScopedCollection < Collection
     PARTS_ORDER = %i(
-      reblog_only poll_only no_polls without_replies not_reply without_reblogs reply_to_account
+      kept discarded reblog_only poll_only no_polls without_replies not_reply without_reblogs reply_to_account
       not_replying_to remote local tagged_any tagged_all tagged_none excluded_accounts excluded_domains
       without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page account_ids ids none
     ).freeze
 
-    def initialize(parts = [], binds = {})
+    def initialize(parts = [], binds = {}, kept: true)
       @parts = self.class.normalize_parts(parts)
       @binds = binds.dup
-      super() { self.class.load_rows(@parts, @binds) }
+      @kept = kept
+      super(account_id: (@parts.include?(:account_page) ? binds[:account_id] : nil)) { self.class.load_rows(query_parts, @binds) }
     end
 
     attr_reader :parts, :binds
@@ -1047,16 +1049,33 @@ class Status
       parts.uniq.sort_by { |part| PARTS_ORDER.index(part) || PARTS_ORDER.size }
     end
 
+    def count(*args, &block)
+      return super unless args.empty? && !block && @parts == [:account_page]
+
+      query = @kept ? StatusGraphQueries::CountAccountStatuses.variant(:kept) : StatusGraphQueries::CountAccountStatuses
+      Status.read { |db| query.call(db, account_id: @binds[:account_id]) }
+    end
+
+    def with_discarded = ScopedCollection.new(@parts, @binds, kept: false)
+    def kept = ScopedCollection.new(@parts, @binds)
+    def discarded = ScopedCollection.new(@parts + [:discarded], @binds, kept: false)
+
+    def find(*ids, &block)
+      return super if block
+
+      expects_array = ids.first.is_a?(Array)
+      ids = ids.first if expects_array
+      matches = where(id: ids).index_by(&:id)
+      found = ids.map do |id|
+        matches[Status.cast_id(id)] || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
+      end
+      expects_array ? found : found.first
+    end
+
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:uri]
-        uris = Array(attrs[:uri]).compact
-        return nil if uris.empty?
+      return where(attrs).first if attrs.keys.in?([[:uri], [:id]])
 
-        query = StatusGraphQueries::StatusScoped.variant(*self.class.normalize_parts(@parts + [:uri]))
-        row = Status.read { |db| query.call(db, **@binds.merge(uris: uris)) }.first
-        return row && Status.instantiate(row.to_h.stringify_keys)
-      end
       super
     end
 
@@ -1064,7 +1083,13 @@ class Status
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:uri]
         uris = Array(attrs[:uri]).compact
-        return Collection.new { uris.empty? ? [] : self.class.load_rows(@parts + [:uri], @binds.merge(uris: uris)) }
+        uris &= @binds[:uris] if @parts.include?(:uri)
+        return ScopedCollection.new(@parts + [:uri], @binds.merge(uris: uris), kept: @kept)
+      end
+      if attrs.keys == [:id]
+        ids = Array(attrs[:id]).filter_map { |id| Status.cast_id(id.is_a?(Status) ? id.id : id) }
+        ids &= @binds[:ids] if @parts.include?(:ids)
+        return ScopedCollection.new(@parts + [:ids], @binds.merge(ids: ids), kept: @kept)
       end
       super
     end
@@ -1079,6 +1104,11 @@ class Status
         super
       end
     end
+
+    def query_parts
+      @kept ? [:kept, *@parts] : @parts
+    end
+    private :query_parts
 
     def self.load_rows(parts, binds)
       normalized = normalize_parts(parts)
@@ -1180,16 +1210,6 @@ class Status
       if attrs.keys == [:uri]
         uris = Array(attrs[:uri]).compact
         return Collection.new { read { |db| StatusGraphQueries::StatusesByUri.call(db, uris: uris) }.map { |row| instantiate(row.to_h.stringify_keys) } }
-      end
-      if (attrs.keys == [:account_id] && !attrs[:account_id].is_a?(Array)) || (attrs.keys.sort == %i(account_id deleted_at))
-        include_discarded = attrs.key?(:deleted_at)
-        account_id = attrs[:account_id]
-        loader = lambda do |discarded|
-          read { |db| StatusGraphQueries::StatusesByAccountIncludingDiscarded.call(db, account_id: account_id, limit: 10_000) }
-            .map { |row| instantiate(row.to_h.stringify_keys) }
-            .then { |rows| discarded ? rows : rows.reject(&:discarded?) }
-        end
-        return Collection.new(with_discarded: -> { loader.call(true) }, account_id: account_id) { loader.call(include_discarded) }
       end
       if attrs.keys == [:reblog_of_id]
         ids = Array(attrs[:reblog_of_id]).compact
@@ -1360,9 +1380,8 @@ class Status
       record
     end
 
-    def unscoped
-      Collection.new { read { |db| StatusGraphQueries::FindStatusesAny.call(db, ids: []) } }
-    end
+    def with_discarded = ScopedCollection.new(kept: false)
+    alias unscoped with_discarded
 
     def with_accounts(ids)
       Collection.new { find_many(ids) }

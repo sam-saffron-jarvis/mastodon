@@ -38,6 +38,8 @@ module StatusGraphQueries
   SQL
 
   CountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE deleted_at IS NULL'
+  CountAccountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE account_id = :account_id /*kept*/'
+  CountAccountStatuses.optional(:kept, 'AND deleted_at IS NULL')
   CountConversations = value 'SELECT COUNT(*) FROM conversations'
   CountPolls = value 'SELECT COUNT(*) FROM polls'
   ExpiredPolls = many 'SELECT * FROM polls WHERE expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP ORDER BY id'
@@ -74,7 +76,7 @@ module StatusGraphQueries
 
   StatusScoped = many <<~SQL
     SELECT s.* FROM statuses s
-    WHERE s.deleted_at IS NULL
+    WHERE TRUE /*kept*/ /*discarded*/
       /*reblog_only*/ /*poll_only*/ /*no_polls*/ /*without_replies*/ /*not_reply*/
       /*without_reblogs*/ /*reply_to_account*/ /*not_replying_to*/ /*remote*/ /*local*/
       /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
@@ -82,7 +84,9 @@ module StatusGraphQueries
       /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/ /*none*/
     ORDER BY s.id DESC
   SQL
-  StatusScoped.optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
+  StatusScoped.optional(:kept, 'AND s.deleted_at IS NULL')
+    .optional(:discarded, 'AND s.deleted_at IS NOT NULL')
+    .optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
     .optional(:poll_only, 'AND s.poll_id IS NOT NULL')
     .optional(:no_polls, 'AND s.poll_id IS NULL')
     .optional(:without_replies, 'AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)')
