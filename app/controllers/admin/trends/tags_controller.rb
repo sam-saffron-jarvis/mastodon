@@ -4,8 +4,8 @@ class Admin::Trends::TagsController < Admin::BaseController
   def index
     authorize :tag, :review?
 
-    @pending_tags_count = pending_tags.async_count
-    @tags = filtered_tags.page(params[:page])
+    @pending_tags_count = Trends::TagFilter.new(status: :pending_review).review_count
+    @tags = filtered_tags_page
     @form = Trends::TagBatch.new
   end
 
@@ -22,12 +22,8 @@ class Admin::Trends::TagsController < Admin::BaseController
 
   private
 
-  def pending_tags
-    Trends::TagFilter.new(status: :pending_review).results
-  end
-
-  def filtered_tags
-    Trends::TagFilter.new(filter_params).results
+  def filtered_tags_page
+    Trends::TagFilter.new(filter_params).review_page(params[:page])
   end
 
   def filter_params

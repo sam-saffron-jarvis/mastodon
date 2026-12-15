@@ -5,7 +5,7 @@ class Admin::Trends::LinksController < Admin::BaseController
     authorize :preview_card, :review?
 
     @locales       = PreviewCardTrend.locales
-    @preview_cards = filtered_preview_cards.page(params[:page])
+    @preview_cards = filtered_preview_cards_page
     @form          = Trends::PreviewCardBatch.new
   end
 
@@ -22,8 +22,8 @@ class Admin::Trends::LinksController < Admin::BaseController
 
   private
 
-  def filtered_preview_cards
-    Trends::PreviewCardFilter.new(filter_params.with_defaults(trending: 'all')).results
+  def filtered_preview_cards_page
+    Trends::PreviewCardFilter.new(filter_params.with_defaults(trending: 'all')).review_page(params[:page])
   end
 
   def filter_params

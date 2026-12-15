@@ -9,7 +9,26 @@ class Trends::TagFilter
     @params = params
   end
 
-  def results
+  def review_count
+    binds = review_binds
+    Tag.read { |db| RankedTrendQueries::CountTagReview.call(db, **binds) }
+  end
+
+  def review_page(number)
+    binds = review_binds
+    limit = Tag.default_per_page
+    offset = ([number.to_i, 1].max - 1) * limit
+    rows, total = Tag.read do |db|
+      count = RankedTrendQueries::CountTagReview.call(db, **binds)
+      page = offset < count ? RankedTrendQueries::PageTagReview.call(db, **binds, limit:, offset:) : []
+      [page, count]
+    end
+    Kaminari.paginate_array(rows.map { |row| hydrate(row) }, total_count: total, limit:, offset:)
+  end
+
+  private
+
+  def review_binds
     filters = {}
     params.each do |key, value|
       next if key.to_s == 'page' || value.blank?
@@ -22,12 +41,12 @@ class Trends::TagFilter
       raise Mastodon::InvalidParameterError, "Unknown status: #{review_status}"
     end
 
-    binds = { allowed_only: filters['trending'] == 'allowed', review_status: review_status, trendable_by_default: Setting.trendable_by_default }
+    { allowed_only: filters['trending'] == 'allowed', review_status: review_status, trendable_by_default: Setting.trendable_by_default }
+  end
 
-    Trends::ReviewResults.new(Tag, page_query: RankedTrendQueries::PageTagReview, count_query: RankedTrendQueries::CountTagReview, binds: binds) do |row|
-      tag = Tag.instantiate(row.to_h.except(:trend_data))
-      tag.preload_trend(TagTrend.instantiate(row.trend_data))
-      tag
-    end
+  def hydrate(row)
+    tag = Tag.instantiate(row.to_h.except(:trend_data))
+    tag.preload_trend(TagTrend.instantiate(row.trend_data))
+    tag
   end
 end

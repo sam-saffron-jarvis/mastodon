@@ -9,7 +9,21 @@ class Trends::PreviewCardFilter
     @params = params
   end
 
-  def results
+  def review_page(number)
+    binds = review_binds
+    limit = PreviewCard.default_per_page
+    offset = ([number.to_i, 1].max - 1) * limit
+    rows, total = PreviewCard.read do |db|
+      count = RankedTrendQueries::CountLinkReview.call(db, **binds)
+      page = offset < count ? RankedTrendQueries::PageLinkReview.call(db, **binds, limit:, offset:) : []
+      [page, count]
+    end
+    Kaminari.paginate_array(rows.map { |row| hydrate(row) }, total_count: total, limit:, offset:)
+  end
+
+  private
+
+  def review_binds
     filters = {}
     params.each do |key, value|
       next if key.to_s == 'page' || value.blank?
@@ -17,12 +31,12 @@ class Trends::PreviewCardFilter
 
       filters[key.to_s] = value.to_s.strip
     end
-    binds = { allowed_only: filters['trending'] == 'allowed', language: filters['locale'] }
+    { allowed_only: filters['trending'] == 'allowed', language: filters['locale'] }
+  end
 
-    Trends::ReviewResults.new(PreviewCard, page_query: RankedTrendQueries::PageLinkReview, count_query: RankedTrendQueries::CountLinkReview, binds: binds) do |row|
-      preview_card = PreviewCard.instantiate(row.to_h.except(:trend_data))
-      preview_card.preload_trend(PreviewCardTrend.instantiate(row.trend_data))
-      preview_card
-    end
+  def hydrate(row)
+    preview_card = PreviewCard.instantiate(row.to_h.except(:trend_data))
+    preview_card.preload_trend(PreviewCardTrend.instantiate(row.trend_data))
+    preview_card
   end
 end
