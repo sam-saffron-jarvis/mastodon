@@ -27,15 +27,18 @@ module AppealQueries
   Insert = one <<~SQL
     INSERT INTO appeals (account_id, account_warning_id, approved_at, approved_by_account_id, rejected_at, rejected_by_account_id, text, created_at, updated_at)
     VALUES (:account_id, :account_warning_id, :approved_at, :approved_by_account_id, :rejected_at, :rejected_by_account_id, :text, :created_at, :updated_at)
+    ON CONFLICT (account_warning_id) DO NOTHING
     RETURNING #{COLUMNS}
   SQL
 
   Approve = exec <<~SQL
-    UPDATE appeals SET approved_at = :approved_at, approved_by_account_id = :approved_by_account_id, updated_at = :updated_at WHERE id = :id
+    UPDATE appeals SET approved_at = :approved_at, approved_by_account_id = :approved_by_account_id, updated_at = :updated_at
+    WHERE id = :id AND approved_at IS NULL AND rejected_at IS NULL
   SQL
 
   Reject = exec <<~SQL
-    UPDATE appeals SET rejected_at = :rejected_at, rejected_by_account_id = :rejected_by_account_id, updated_at = :updated_at WHERE id = :id
+    UPDATE appeals SET rejected_at = :rejected_at, rejected_by_account_id = :rejected_by_account_id, updated_at = :updated_at
+    WHERE id = :id AND approved_at IS NULL AND rejected_at IS NULL
   SQL
 
   ReassignAccountId = exec <<~SQL

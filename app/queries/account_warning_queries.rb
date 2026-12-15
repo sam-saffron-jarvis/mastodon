@@ -40,5 +40,6 @@ module AccountWarningQueries
       updated_at = :updated_at, account_id = :account_id, report_id = :report_id, target_account_id = :target_account_id
     WHERE id = :id RETURNING id, updated_at
   SQL
+  Overrule = exec 'UPDATE account_warnings SET overruled_at = :now, updated_at = :now WHERE id = :id'
   Delete = exec 'DELETE FROM account_warnings WHERE id = :id'
 end

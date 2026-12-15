@@ -12,15 +12,16 @@ class Admin::Disputes::AppealsController < Admin::BaseController
 
   def approve
     authorize @appeal, :approve?
-    log_action :approve, @appeal
-    ApproveAppealService.new.call(@appeal, current_account)
+    ApproveAppealService.new.call(@appeal, current_account) { log_action :approve, @appeal }
     redirect_to admin_disputes_strike_path(@appeal.strike)
   end
 
   def reject
     authorize @appeal, :reject?
-    log_action :reject, @appeal
-    @appeal.reject!(current_account)
+    ApplicationRecord.transaction do
+      @appeal.reject!(current_account)
+      log_action :reject, @appeal
+    end
     UserMailer.appeal_rejected(@appeal.account.user, @appeal).deliver_later
     redirect_to admin_disputes_strike_path(@appeal.strike)
   end

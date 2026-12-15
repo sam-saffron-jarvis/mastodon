@@ -131,4 +131,17 @@ RSpec.describe Appeal do
       expect(filter.page(2).to_a).to eq [oldest]
     end
   end
+
+  describe 'competing moderation decisions' do
+    it 'does not let a stale moderator reject an already approved appeal' do
+      appeal = Fabricate(:appeal)
+      stale = described_class.find(appeal.id)
+      approver = Fabricate(:account)
+
+      appeal.approve!(approver)
+
+      expect { stale.reject!(Fabricate(:account)) }.to raise_error(Mastodon::NotPermittedError)
+      expect(appeal.reload).to have_attributes(approved_by_account_id: approver.id, rejected_at: nil)
+    end
+  end
 end

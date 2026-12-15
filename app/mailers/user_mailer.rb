@@ -164,7 +164,7 @@ class UserMailer < Devise::Mailer
   def warning(user, warning)
     @resource = user
     @warning  = warning
-    @statuses = @warning.statuses.includes(:account, :preloadable_poll, :media_attachments, active_mentions: [:account])
+    @statuses = @warning.statuses_for_review
 
     I18n.with_locale(locale) do
       mail subject: I18n.t("user_mailer.warning.subject.#{@warning.action}", acct: "@#{user.account.local_username_and_domain}")

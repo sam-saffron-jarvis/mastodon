@@ -352,8 +352,32 @@ class AccountWarning
     Appeal.new(attributes.merge(strike_id: id))
   end
 
-  def statuses
-    Status.with_discarded.where(id: status_ids || [])
+  def statuses_for_review
+    Report.review_status_evidence(Array(status_ids))
+  end
+
+  def kept_statuses_for_restoration
+    ids = Array(status_ids).filter_map { |id| Status.cast_id(id) }.uniq
+    return [] if ids.empty?
+
+    Status.read do |db|
+      statuses = StatusGraphQueries::FindStatuses.call(db, ids:).map { |row| Status.instantiate(row.to_h) }
+      attachments = StatusGraphQueries::MediaForStatusIds.call(db, ids: statuses.map(&:id)).group_by(&:status_id)
+      statuses.sort_by(&:id).each do |status|
+        media = Array(attachments[status.id]).map { |row| MediaAttachment.instantiate(row.to_h).preload_status(status) }
+        status.preload_media_attachments(media)
+      end
+    end
+  end
+
+  def overrule!
+    now = Time.current.floor(6)
+    changed = self.class.write { |db| AccountWarningQueries::Overrule.call(db, id:, now:) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountWarning with 'id'=#{id.inspect}" if changed.zero?
+
+    self.overruled_at = now
+    self.updated_at = now
+    self
   end
 
   def include_rule_violations? = include_rule_violations == true
@@ -404,14 +428,6 @@ class AccountWarning
   def update!(attrs = {})
     assign_attributes(attrs)
     save!
-  end
-
-  def touch(*names)
-    now = Time.now.utc
-    attrs = {}
-    names.each { |n| attrs[n] = now if has_attribute?(n) }
-    attrs[:updated_at] = now
-    update!(attrs)
   end
 
   def destroy

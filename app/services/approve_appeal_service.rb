@@ -4,11 +4,14 @@ class ApproveAppealService < BaseService
   def call(appeal, current_account)
     @appeal          = appeal
     @strike          = appeal.strike
-    @current_account = current_account
 
     ApplicationRecord.transaction do
+      # Claim the pending decision before performing any reversal. If another
+      # moderator handled it first, no strike or audit log should be changed.
+      @appeal.approve!(current_account)
       undo_strike_action!
-      mark_strike_as_appealed!
+      @strike.overrule!
+      yield if block_given?
     end
 
     queue_workers!
@@ -38,11 +41,6 @@ class ApproveAppealService < BaseService
     end
   end
 
-  def mark_strike_as_appealed!
-    @appeal.approve!(@current_account)
-    @strike.touch(:overruled_at)
-  end
-
   def undo_disable!
     target_account.user.enable!
   end
@@ -53,7 +51,7 @@ class ApproveAppealService < BaseService
 
   def undo_mark_statuses_as_sensitive!
     representative_account = Account.representative
-    @strike.statuses.kept.includes(:media_attachments).reorder(nil).find_each do |status|
+    @strike.kept_statuses_for_restoration.each do |status|
       UpdateStatusService.new.call(status, representative_account.id, sensitive: false) if status.with_media?
     end
   end

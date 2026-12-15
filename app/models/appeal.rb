@@ -366,35 +366,29 @@ class Appeal
   def pending? = !approved? && !rejected?
 
   def approve!(current_account)
-    now = Time.now.utc
-    self.class.write(APPROVE_LABEL) do |db|
+    now = Time.current.floor(6)
+    decided = self.class.write(APPROVE_LABEL) do |db|
       AppealQueries::Approve.call(db, id:, approved_at: now, approved_by_account_id: current_account.id, updated_at: now)
     end
+    raise Mastodon::NotPermittedError if decided.zero?
+
     self.approved_at = now
     self.approved_by_account_id = current_account.id
     self.updated_at = now
-    true
+    self
   end
 
   def reject!(current_account)
-    now = Time.now.utc
-    self.class.write(REJECT_LABEL) do |db|
+    now = Time.current.floor(6)
+    decided = self.class.write(REJECT_LABEL) do |db|
       AppealQueries::Reject.call(db, id:, rejected_at: now, rejected_by_account_id: current_account.id, updated_at: now)
     end
+    raise Mastodon::NotPermittedError if decided.zero?
+
     self.rejected_at = now
     self.rejected_by_account_id = current_account.id
     self.updated_at = now
-    true
-  end
-
-  def update(attributes = nil, **keywords)
-    attrs = attributes.nil? ? keywords : (keywords.empty? ? attributes : attributes.to_h.merge(keywords))
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(ActiveModel::ValidationError, self)
+    self
   end
 
   def update_attribute(attribute, value)
@@ -417,14 +411,15 @@ class Appeal
   end
 
   def save
-    return false unless valid?
-
     save!
     true
+  rescue Mastodon::Persistence::RecordInvalid
+    false
   end
 
   def save!
-    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordNotSaved.new('Appeals are submitted only once', self) unless new_record?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?(:create)
 
     now = Time.now.utc
     row = self.class.write(INSERT_LABEL) do |db|
@@ -435,6 +430,11 @@ class Appeal
         text: text.to_s, created_at: created_at || now, updated_at: now
       )
     end
+    unless row
+      errors.add(:account_warning_id, :taken)
+      raise Mastodon::Persistence::RecordInvalid.new(self)
+    end
+
     self.id = row.id
     self.created_at = row.created_at
     self.updated_at = row.updated_at
