@@ -38,73 +38,11 @@ class Rule
   class Collection
     include Enumerable
 
-    def initialize(mode: :kept, ids: nil)
-      @mode = mode
-      @ids = ids
-    end
-
-    def kept
-      Collection.new(mode: :kept, ids: @ids)
-    end
-
-    def with_discarded
-      Collection.new(mode: :all, ids: @ids)
-    end
-
-    def ordered
-      self
-    end
-
-    def includes(*) = self
-
-    def where(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      raise ArgumentError, "unsupported Rule conditions #{attrs.inspect}" unless attrs.keys == [:id]
-
-      Collection.new(mode: @mode, ids: Array(attrs[:id]).map(&:to_i))
-    end
-
-    def exists?
-      if @ids.nil? && @mode == :kept
-        !Rule.read { |db| RuleQueries::KeptExists.call(db) }.nil?
-      else
-        !to_a.empty?
-      end
-    end
-
-    def pluck(*columns)
-      to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
-    end
-
-    def to_a
-      rows = Rule.read do |db|
-        if @ids
-          RuleQueries::WithDiscardedByIds.call(db, ids: @ids)
-        elsif @mode == :kept
-          RuleQueries::Kept.call(db)
-        else
-          RuleQueries::All.call(db)
-        end
-      end
-      records = rows.map { |row| Rule.from_row(row) }
-      records.select!(&:kept?) if @ids && @mode == :kept
-      records
-    end
+    def to_a = Rule.ordered_records
     alias to_ary to_a
 
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
+    def each(&block) = to_a.each(&block)
     def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def first = to_a.first
-    def last = to_a.last
-    def include?(record) = to_a.include?(record)
   end
 
   class Translations
@@ -169,32 +107,6 @@ class Rule
     def size = to_a.size
     def include?(record) = to_a.include?(record)
 
-    def for_locale(locale)
-      language = I18n::Locale::Tag.tag(locale).to_a.first
-      Collection.new(@rule, to_a.select { |t| t.language == language })
-    end
-
-    def by_language_length = self
-
-    class Collection
-      include Enumerable
-
-      def initialize(rule, records)
-        @rule = rule
-        @records = records
-      end
-
-      def by_language_length
-        @records = @records.sort_by { |t| -t.language.to_s.length }
-        self
-      end
-
-      def first = @records.first
-      def to_a = @records
-      def each(&block) = @records.each(&block)
-      def empty? = @records.empty?
-      def size = @records.size
-    end
   end
 
   class << self
@@ -226,40 +138,56 @@ class Rule
       end
     end
 
-    def all
-      Collection.new(mode: :all)
-    end
-    alias unscoped all
-
-    def with_discarded
-      Collection.new(mode: :all)
-    end
-
-    def kept
-      Collection.new(mode: :kept)
-    end
-
     def ordered
-      Collection.new(mode: :kept)
+      Collection.new
     end
 
-    def where(conditions = {})
-      Collection.new(mode: :all).where(conditions)
+    def ordered_records
+      read { |db| RuleQueries::Kept.call(db) }.map { |row| from_row(row) }
     end
+
+    def ordered_with_translations
+      read { |db| load_with_translations(db, RuleQueries::Kept.call(db)) }
+    end
+
+    def referenced_rules(ids, translations: false)
+      read do |db|
+        rows = RuleQueries::WithDiscardedByIds.call(db, ids:)
+        translations ? load_with_translations(db, rows) : rows.map { |row| from_row(row) }
+      end
+    end
+
+    def referenced_count(ids)
+      return 0 if ids.empty?
+
+      read { |db| RuleQueries::CountReferenced.call(db, ids:) }
+    end
+
+    def kept_rules?
+      !read { |db| RuleQueries::KeptExists.call(db) }.nil?
+    end
+
+    def destroy_all
+      read { |db| RuleQueries::All.call(db) }.each { |row| from_row(row).destroy }
+    end
+
+    def load_with_translations(db, rows)
+      translations = RuleTranslationQueries::ForRules.call(db, ids: rows.map(&:id))
+      rows.map do |row|
+        records = Array(translations[row.id]).map { |translation| RuleTranslation.from_row(translation) }
+        from_row(row).preload_translations(records)
+      end
+    end
+    private :load_with_translations
 
     def find(id)
       row = read { |db| RuleQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Rule with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:id)
-        row = read { |db| RuleQueries::Find.call(db, id: attrs[:id]) }
-        row ? from_row(row) : nil
-      else
-        ordered.to_a.find { |r| attrs.all? { |k, v| r.public_send(k) == v } }
-      end
+    def find_by(id:)
+      row = read { |db| RuleQueries::Find.call(db, id:) }
+      row && from_row(row)
     end
 
     def count
@@ -295,6 +223,7 @@ class Rule
     @new_record = false
     @destroyed = false
     @translations = nil
+    @translations_by_language = nil
     @translations_save = nil
     @translations_destroy = nil
     self
@@ -317,6 +246,7 @@ class Rule
 
   def preload_translations(records)
     translations.preload(records)
+    @translations_by_language = Array(records).index_by(&:language)
     self
   end
 
@@ -354,7 +284,10 @@ class Rule
 
   def translation_for(locale)
     language = I18n::Locale::Tag.tag(locale).to_a.first
-    if id
+    if @translations_by_language
+      translation = @translations_by_language[language]
+      return translation if translation
+    elsif id
       rows = self.class.read { |db| RuleTranslationQueries::ByRuleIdForLocale.call(db, rule_id: id, language:) }
       return RuleTranslation.from_row(rows.first) if rows.any?
     end
@@ -363,7 +296,7 @@ class Rule
   end
 
   def move!(offset)
-    rules = self.class.ordered.to_a
+    rules = self.class.ordered_records
     position = rules.index(self)
     raise ArgumentError, 'rule is not in the kept list' if position.nil?
 
@@ -409,6 +342,7 @@ class Rule
     @new_record = false
     persist_nested_translations!
     @translations = nil
+    @translations_by_language = nil
     self
   end
 

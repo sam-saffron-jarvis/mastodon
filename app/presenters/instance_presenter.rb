@@ -64,7 +64,7 @@ class InstancePresenter < ActiveModelSerializers::Model
   end
 
   def rules
-    Rule.ordered.includes(:translations)
+    Rule.ordered_with_translations
   end
 
   def user_count

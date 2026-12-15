@@ -47,4 +47,20 @@ RSpec.describe Rule do
       expect(rule.translation_for(:'fr-CA')).to have_attributes(text: translation.text, hint: translation.hint)
     end
   end
+
+  describe '.ordered_with_translations' do
+    it 'orders kept rules and retains translations from the same load' do
+      later = Fabricate(:rule, priority: 10)
+      earlier = Fabricate(:rule, priority: 1)
+      Fabricate(:rule, priority: 0, deleted_at: 1.day.ago)
+      translation = Fabricate(:rule_translation, rule: earlier, language: 'fr')
+
+      rules = described_class.ordered_with_translations
+      translation.destroy!
+
+      expect(rules).to eq [earlier, later]
+      expect(rules.first.translation_for(:'fr-CA').text).to eq translation.text
+      expect(rules.last.translation_for(:'fr-CA').text).to eq later.text
+    end
+  end
 end

@@ -178,7 +178,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
   end
 
   def set_rules
-    @rules = Rule.ordered.includes(:translations)
+    @rules = Rule.ordered_with_translations
   end
 
   def require_rules_acceptance!

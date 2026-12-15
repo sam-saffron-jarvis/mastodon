@@ -898,7 +898,7 @@ class Report
   end
 
   def rules
-    Rule.with_discarded.where(id: Array(rule_ids))
+    Rule.referenced_rules(Array(rule_ids))
   end
 
   def assign_to_self!(current_account)
@@ -1150,7 +1150,7 @@ class Report
     return unless (category_changed? || rule_ids_changed?) && violation?
 
     ids = Array(rule_ids).map(&:to_i)
-    errors.add(:rule_ids, I18n.t('reports.errors.invalid_rules')) unless Rule.with_discarded.where(id: ids).size == ids.size
+    errors.add(:rule_ids, I18n.t('reports.errors.invalid_rules')) unless Rule.referenced_count(ids) == ids.size
   end
 
   def valid?(context = nil)

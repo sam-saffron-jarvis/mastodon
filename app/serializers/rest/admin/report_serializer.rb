@@ -19,4 +19,8 @@ class REST::Admin::ReportSerializer < ActiveModel::Serializer
   def statuses
     object.statuses_for_review
   end
+
+  def rules
+    Rule.referenced_rules(Array(object.rule_ids), translations: true)
+  end
 end

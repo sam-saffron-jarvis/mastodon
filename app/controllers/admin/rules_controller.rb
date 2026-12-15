@@ -7,7 +7,7 @@ module Admin
     def index
       authorize :rule, :index?
 
-      @rules = Rule.ordered.includes(:translations)
+      @rules = Rule.ordered_with_translations
     end
 
     def new
