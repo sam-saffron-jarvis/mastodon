@@ -908,7 +908,12 @@ module StatusGraphQueries
   StatusTrendsOrdered = many <<~SQL
     SELECT * FROM status_trends WHERE TRUE /*allowed*/ ORDER BY score DESC, id DESC
   SQL
-  StatusTrendsOrdered.optional(:allowed, 'AND allowed = TRUE')
+  StatusTrendsOrdered.optional(:allowed, <<~SQL.squish)
+    AND allowed AND NOT EXISTS (
+      SELECT 1 FROM status_trends AS rival
+      WHERE rival.account_id = status_trends.account_id AND rival.score > status_trends.score
+    )
+  SQL
   TagTrendsOrdered = many <<~SQL
     SELECT * FROM tag_trends WHERE TRUE /*allowed*/ ORDER BY score DESC, id DESC
   SQL

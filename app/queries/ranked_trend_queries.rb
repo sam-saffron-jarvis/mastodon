@@ -65,6 +65,50 @@ module RankedTrendQueries
     WHERE preview_card_trends.id = ranked.id AND preview_card_trends.rank <> ranked.position
   SQL
 
+  StatusLocales = many 'SELECT DISTINCT language FROM status_trends'
+  StatusRankOrder = many 'SELECT * FROM status_trends WHERE TRUE /*cutoff*/ ORDER BY rank DESC, id DESC'
+  StatusRankOrder.optional(:cutoff, 'AND rank <= :rank')
+
+  TagLocales = many 'SELECT DISTINCT language FROM tag_trends'
+  TagRankOrder = many 'SELECT * FROM tag_trends WHERE TRUE /*cutoff*/ ORDER BY rank DESC, id DESC'
+  TagRankOrder.optional(:cutoff, 'AND rank <= :rank')
+
+  LinkLocales = many 'SELECT DISTINCT language FROM preview_card_trends'
+  LinkRankOrder = many 'SELECT * FROM preview_card_trends WHERE TRUE /*cutoff*/ ORDER BY rank DESC, id DESC'
+  LinkRankOrder.optional(:cutoff, 'AND rank <= :rank')
+
+  StatusesNeedingReview = many <<~SQL
+    SELECT statuses.* FROM status_trends AS candidate
+    JOIN statuses ON statuses.id = candidate.status_id AND statuses.deleted_at IS NULL
+    WHERE NOT candidate.allowed AND candidate.score > COALESCE((
+      SELECT score FROM status_trends
+      WHERE allowed AND language IS NOT DISTINCT FROM candidate.language AND rank <= :review_threshold
+      ORDER BY rank DESC LIMIT 1
+    ), 0)
+  SQL
+
+  TagsNeedingReview = many <<~SQL
+    SELECT tags.* FROM tag_trends AS candidate
+    JOIN tags ON tags.id = candidate.tag_id
+    WHERE NOT candidate.allowed AND candidate.score > COALESCE((
+      SELECT score FROM tag_trends WHERE allowed AND rank <= :review_threshold ORDER BY rank DESC LIMIT 1
+    ), 0)
+  SQL
+
+  LinksNeedingReview = many <<~SQL
+    SELECT preview_cards.* FROM preview_card_trends AS candidate
+    JOIN preview_cards ON preview_cards.id = candidate.preview_card_id
+    WHERE NOT candidate.allowed AND candidate.score > COALESCE((
+      SELECT score FROM preview_card_trends
+      WHERE allowed AND language IS NOT DISTINCT FROM candidate.language AND rank <= :review_threshold
+      ORDER BY rank DESC LIMIT 1
+    ), 0)
+  SQL
+
+  RequestProviderReview = exec <<~SQL
+    UPDATE preview_card_providers SET requested_review_at = :at_time, updated_at = :at_time WHERE id = :id
+  SQL
+
   UpdateTagPeak = exec 'UPDATE tags SET max_score = :score, max_score_at = :at_time WHERE id = :id'
   UpdateLinkPeak = exec 'UPDATE preview_cards SET max_score = :score, max_score_at = :at_time WHERE id = :id'
 end

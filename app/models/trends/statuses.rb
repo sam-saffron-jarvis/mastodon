@@ -75,18 +75,13 @@ class Trends::Statuses < Trends::Base
   end
 
   def request_review
-    StatusTrend.locales.flat_map do |language|
-      score_at_threshold = StatusTrend.where(language: language, allowed: true).by_rank.ranked_below(options[:review_threshold]).first&.score || 0
-      status_trends      = StatusTrend.where(language: language, allowed: false).joins(:status).includes(status: :account)
+    rows = Status.read { |db| RankedTrendQueries::StatusesNeedingReview.call(db, review_threshold: options[:review_threshold]) }
+    rows.filter_map do |row|
+      status = Status.instantiate(row.to_h)
+      next if status.trendable? || !status.requires_review_notification?
 
-      status_trends.filter_map do |trend|
-        status = trend.status
-
-        if trend.score > score_at_threshold && !status.trendable? && status.requires_review_notification?
-          status.account.touch(:requested_review_at)
-          status
-        end
-      end
+      status.account.touch(:requested_review_at)
+      status
     end
   end
 

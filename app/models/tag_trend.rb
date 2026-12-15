@@ -44,6 +44,18 @@ class TagTrend
   end
 
   class << self
+    def locales
+      read { |db| RankedTrendQueries::TagLocales.call(db) }.map(&:language)
+    end
+
+    def by_rank
+      read { |db| RankedTrendQueries::TagRankOrder.call(db) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def ranked_below(rank)
+      read { |db| RankedTrendQueries::TagRankOrder.variant(:cutoff).call(db, rank: rank) }.map { |row| instantiate(row.to_h) }
+    end
+
     def recalculate_ordered_rank
       write { |db| RankedTrendQueries::RecalculateTagRanks.call(db) }
     end

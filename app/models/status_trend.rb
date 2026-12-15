@@ -57,6 +57,22 @@ class StatusTrend
   end
 
   class << self
+    def locales
+      read { |db| RankedTrendQueries::StatusLocales.call(db) }.map(&:language)
+    end
+
+    def by_rank
+      read { |db| RankedTrendQueries::StatusRankOrder.call(db) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def ranked_below(rank)
+      read { |db| RankedTrendQueries::StatusRankOrder.variant(:cutoff).call(db, rank: rank) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def allowed
+      read { |db| StatusGraphQueries::StatusTrendsOrdered.variant(:allowed).call(db) }.map { |row| instantiate(row.to_h) }
+    end
+
     def recalculate_ordered_rank
       write { |db| RankedTrendQueries::RecalculateStatusRanks.call(db) }
     end

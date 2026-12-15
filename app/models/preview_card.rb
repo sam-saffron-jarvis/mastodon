@@ -189,6 +189,8 @@ class PreviewCard
     @domain ||= Addressable::URI.parse(url).normalized_host
   end
 
+  attr_writer :provider
+
   def provider
     @provider ||= PreviewCardProvider.matching_domain(domain)
   end

@@ -76,23 +76,17 @@ class Trends::Links < Trends::Base
   end
 
   def request_review
-    PreviewCardTrend.locales.flat_map do |language|
-      score_at_threshold  = PreviewCardTrend.where(language: language).allowed.by_rank.ranked_below(options[:review_threshold]).first&.score || 0
-      preview_card_trends = PreviewCardTrend.where(language: language).not_allowed.joins(:preview_card)
+    rows = PreviewCard.read { |db| RankedTrendQueries::LinksNeedingReview.call(db, review_threshold: options[:review_threshold]) }
+    rows.filter_map do |row|
+      preview_card = PreviewCard.instantiate(row.to_h)
+      next if preview_card.trendable? || !preview_card.requires_review_notification?
 
-      preview_card_trends.filter_map do |trend|
-        preview_card = trend.preview_card
-
-        next unless trend.score > score_at_threshold && !preview_card.trendable? && preview_card.requires_review_notification?
-
-        if preview_card.provider.nil?
-          preview_card.provider = PreviewCardProvider.create(domain: preview_card.domain, requested_review_at: Time.now.utc)
-        else
-          preview_card.provider.touch(:requested_review_at)
-        end
-
-        preview_card
+      if preview_card.provider.nil?
+        preview_card.provider = PreviewCardProvider.create(domain: preview_card.domain, requested_review_at: Time.now.utc)
+      else
+        preview_card.provider.request_review!
       end
+      preview_card
     end
   end
 

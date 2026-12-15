@@ -39,6 +39,18 @@ class PreviewCardTrend
   end
 
   class << self
+    def locales
+      read { |db| RankedTrendQueries::LinkLocales.call(db) }.map(&:language)
+    end
+
+    def by_rank
+      read { |db| RankedTrendQueries::LinkRankOrder.call(db) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def ranked_below(rank)
+      read { |db| RankedTrendQueries::LinkRankOrder.variant(:cutoff).call(db, rank: rank) }.map { |row| instantiate(row.to_h) }
+    end
+
     def recalculate_ordered_rank
       write { |db| RankedTrendQueries::RecalculateLinkRanks.call(db) }
     end

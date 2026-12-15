@@ -49,6 +49,13 @@ class PreviewCardProvider
   def requested_review? = requested_review_at.present?
   def requires_review_notification? = requires_review? && !requested_review?
 
+  def request_review!
+    at_time = Time.now.utc.floor(6)
+    self.class.write { |db| RankedTrendQueries::RequestProviderReview.call(db, id: id, at_time: at_time) }
+    self.requested_review_at = at_time
+    self.updated_at = at_time
+  end
+
   class << self
     def find_one(id)
       cast = cast_id(id)

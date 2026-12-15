@@ -67,16 +67,13 @@ class Trends::Tags < Trends::Base
   end
 
   def request_review
-    score_at_threshold = TagTrend.allowed.by_rank.ranked_below(options[:review_threshold]).first&.score || 0
-    tag_trends = TagTrend.not_allowed.includes(:tag)
+    rows = Tag.read { |db| RankedTrendQueries::TagsNeedingReview.call(db, review_threshold: options[:review_threshold]) }
+    rows.filter_map do |row|
+      tag = Tag.instantiate(row.to_h)
+      next if tag.trendable? || !tag.requires_review_notification?
 
-    tag_trends.filter_map do |trend|
-      tag = trend.tag
-
-      if trend.score > score_at_threshold && !tag.trendable? && tag.requires_review_notification?
-        tag.touch(:requested_review_at)
-        tag
-      end
+      tag.touch(:requested_review_at)
+      tag
     end
   end
 
