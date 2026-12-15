@@ -44,7 +44,7 @@ RSpec.describe StatusPolicy, type: :model do
       it 'grants access when direct and non-owner viewer is mentioned and mentions are loaded' do
         status.visibility = :direct
         status.mentions = [Fabricate(:mention, account: bob)]
-        status.mentions.load
+        status.preload_mentions(status.mentions.to_a)
 
         expect(subject).to permit(bob, status)
       end
@@ -94,17 +94,17 @@ RSpec.describe StatusPolicy, type: :model do
         expect(subject).to_not permit(status.account, status)
       end
 
-      it 'does not grant access access when direct and viewer is mentioned but not explicitly allowed' do
+      it 'does not grant access when direct and viewer is mentioned but not explicitly allowed' do
         status.visibility = :direct
         status.mentions = [Fabricate(:mention, account: bob)]
 
         expect(subject).to_not permit(bob, status)
       end
 
-      it 'does not grant access access when direct and viewer is mentioned but not explicitly allowed and mentions are loaded' do
+      it 'does not grant access when direct and viewer is mentioned but not explicitly allowed and mentions are loaded' do
         status.visibility = :direct
         status.mentions = [Fabricate(:mention, account: bob)]
-        status.active_mentions.load
+        status.preload_active_mentions(status.active_mentions.to_a)
 
         expect(subject).to_not permit(bob, status)
       end

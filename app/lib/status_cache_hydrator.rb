@@ -109,7 +109,7 @@ class StatusCacheHydrator
           payload[nested ? :quoted_status_id : :quoted_status] = nil
           payload[:state] = 'deleted'
         else
-          filter_state = StatusFilter.new(quote.quoted_status, account).filter_state_for_quote
+          filter_state = Quotes::Visibility.filter_state(quote.quoted_status, account)
           payload[:state] = filter_state || 'accepted'
           if filter_state == 'unauthorized'
             payload[nested ? :quoted_status_id : :quoted_status] = nil

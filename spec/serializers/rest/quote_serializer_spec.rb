@@ -10,12 +10,14 @@ RSpec.describe REST::QuoteSerializer do
       options: {
         scope: current_user,
         scope_name: :current_user,
+        source_requested: source_requested,
       }
     )
   end
 
   let(:current_user) { Fabricate(:user) }
   let(:quote) { Fabricate(:quote) }
+  let(:source_requested) { false }
 
   context 'with a pending quote' do
     it 'returns expected values' do
@@ -69,6 +71,65 @@ RSpec.describe REST::QuoteSerializer do
           quoted_status: nil,
           state: 'unauthorized'
         )
+    end
+  end
+
+  context 'when the viewer blocks and mutes the quoted author' do
+    let(:quote) { Fabricate(:quote, state: :accepted) }
+
+    it 'prioritizes the account block, but still includes the visible post' do
+      current_user.account.block!(quote.quoted_account)
+      current_user.account.mute!(quote.quoted_account)
+
+      expect(subject).to include(
+        'state' => 'blocked_account',
+        'quoted_status' => include('id' => quote.quoted_status_id.to_s)
+      )
+    end
+  end
+
+  context 'with a blocked quoted domain' do
+    let(:quoted_author) { Fabricate(:remote_account) }
+    let(:quote) { Fabricate(:quote, quoted_status: Fabricate(:status, account: quoted_author), status: Fabricate(:status), state: :accepted) }
+
+    it 'labels the domain block without hiding an otherwise visible post' do
+      current_user.account.block_domain!(quoted_author.domain)
+      current_user.account.block!(quoted_author)
+
+      expect(subject).to include(
+        'state' => 'blocked_domain',
+        'quoted_status' => include('id' => quote.quoted_status_id.to_s)
+      )
+    end
+  end
+
+  context 'when the viewer mutes the quoted author' do
+    let(:quote) { Fabricate(:quote, state: :accepted) }
+
+    it 'labels the mute while keeping the visible post' do
+      current_user.account.mute!(quote.quoted_account)
+
+      expect(subject).to include(
+        'state' => 'muted_account',
+        'quoted_status' => include('id' => quote.quoted_status_id.to_s)
+      )
+    end
+  end
+
+  context 'when rendering the source of a pending quote' do
+    let(:source_requested) { true }
+
+    it 'includes the source of a visible pending quote' do
+      expect(subject).to include(
+        'state' => 'pending',
+        'quoted_status' => include('id' => quote.quoted_status_id.to_s)
+      )
+    end
+
+    it 'does not show the quoted post to an unauthorized viewer' do
+      quote.quoted_account.block!(current_user.account)
+
+      expect(subject).to include('state' => 'pending', 'quoted_status' => nil)
     end
   end
 
