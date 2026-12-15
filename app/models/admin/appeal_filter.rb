@@ -8,15 +8,12 @@ class Admin::AppealFilter
     @params = params.to_h.symbolize_keys
   end
 
+  def results
+    Appeal::Collection.new(state: filter_state, newest_first: true)
+  end
+
   def page(number)
-    filters = @params.except(:page)
-    unknown = filters.keys - KEYS
-    raise Mastodon::InvalidParameterError, "Unknown filter: #{unknown.first}" if unknown.any?
-
-    status = filters[:status].presence&.to_s&.strip
-    raise Mastodon::InvalidParameterError, "Unknown status: #{status}" if status && !STATES.include?(status)
-
-    parts = status ? [status.to_sym] : []
+    parts = [filter_state].compact
     limit = Kaminari.config.default_per_page
     offset = ([number.to_i, 1].max - 1) * limit
     total, records = Appeal.read do |db|
@@ -30,5 +27,18 @@ class Admin::AppealFilter
       [count, records]
     end
     Kaminari.paginate_array(records, total_count: total, limit:, offset:)
+  end
+
+  private
+
+  def filter_state
+    filters = @params.except(:page)
+    unknown = filters.keys - KEYS
+    raise Mastodon::InvalidParameterError, "Unknown filter: #{unknown.first}" if unknown.any?
+
+    status = filters[:status].presence&.to_s&.strip
+    raise Mastodon::InvalidParameterError, "Unknown status: #{status}" if status && !STATES.include?(status)
+
+    status&.to_sym
   end
 end

@@ -523,11 +523,6 @@ class Account
     def distinct = self
     def reorder(ordering = nil) = ordering.nil? ? self : order(ordering)
     def where_not(conditions) = not(conditions)
-    def auditable
-      read { |db| Admin::ActionLogQueries::ActorAccounts.call(db) }
-        .map { |row| instantiate(row.account_attributes) }
-    end
-
     def not_excluded_by_account(account)
       excluded = account.excluded_from_timeline_account_ids
       excluded.empty? ? self : send(:not, id: excluded)
@@ -1066,6 +1061,11 @@ class Account
 
     def dormant
       all.dormant
+    end
+
+    def auditable
+      read { |db| Admin::ActionLogQueries::ActorAccounts.call(db) }
+        .map { |row| instantiate(row.account_attributes) }
     end
 
     def not_excluded_by_account(account)

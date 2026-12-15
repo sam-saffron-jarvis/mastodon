@@ -49,114 +49,24 @@ class Appeal
   validate :validate_time_frame, on: :create
   validate :validate_account_warning_uniqueness
 
+  # Deferred state selections are useful to callers building an appeal list
+  # separately from rendering it. The state and order are SQL predicates.
   class Collection
     include Enumerable
 
-    def initialize(conditions: {}, order_dir: :asc)
-      @conditions = conditions
-      @order_dir = order_dir
-    end
-
-    def where(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      attrs[:account_warning_id] ||= attrs.delete(:strike_id) if attrs.key?(:strike_id)
-      unknown = attrs.keys - %i[account_warning_id account_id]
-      raise ArgumentError, "unsupported Appeal conditions #{unknown.inspect}" unless unknown.empty?
-
-      Collection.new(conditions: @conditions.merge(attrs), order_dir: @order_dir)
-    end
-    def merge(other)
-      raise ArgumentError, 'expected an appeal selection' unless other.is_a?(Collection)
-
-      self.class.new(conditions: @conditions.merge(other.conditions), order_dir: @order_dir)
-    end
-
-    protected attr_reader :conditions
-
-    def approved = where_status(:approved)
-    def rejected = where_status(:rejected)
-    def pending = where_status(:pending)
-
-    def order(ordering = {})
-      desc = ordering.is_a?(Hash) ? ordering.values.first.to_s == 'desc' : ordering.to_s == 'desc'
-      Collection.new(conditions: @conditions, order_dir: desc ? :desc : :asc)
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-    def reorder(*) = self
-
-    def find(id)
-      record = Appeal.find(id)
-      matches_conditions?(record) ? record : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}")
-    end
-
-    def count(*args, &block)
-      args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    end
-
-    def async_count = count
-
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
+    def initialize(state: nil, newest_first: false)
+      @state = state
+      @newest_first = newest_first
     end
 
     def to_a
-      rows = if @conditions[:account_warning_id].is_a?(Array)
-               []
-             elsif @conditions.key?(:account_warning_id)
-               Appeal.read { |db| AppealQueries::ByAccountWarningId.call(db, account_warning_id: @conditions[:account_warning_id]) }
-             else
-               Appeal.read { |db| AppealQueries::All.call(db) }
-             end
-      records = rows.map { |row| Appeal.from_row(row) }.select { |r| matches_conditions?(r) }
-      records.reverse! if @order_dir == :desc
-      records
+      parts = [@newest_first ? :newest_first : :oldest_first, @state].compact
+      Appeal.read { |db| AppealQueries::InState.variant(*parts).call(db) }.map { |row| Appeal.from_row(row) }
     end
     alias to_ary to_a
+
+    def each(&block) = to_a.each(&block)
     def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def exists? = !to_a.empty?
-
-    private
-
-    def where_status(status)
-      Collection.new(conditions: @conditions.merge(status:), order_dir: @order_dir)
-    end
-
-    def matches_conditions?(record)
-      @conditions.all? do |key, value|
-        case key
-        when :status
-          case value
-          when :approved then record.approved?
-          when :rejected then record.rejected?
-          when :pending then record.pending?
-          else false
-          end
-        else
-          record.public_send(key) == value
-        end
-      end
-    end
   end
 
   class << self
@@ -188,13 +98,13 @@ class Appeal
       end
     end
 
-    def where(conditions = {})
-      Collection.new(conditions: conditions.to_h.symbolize_keys)
+    def where(account_id:)
+      filed_by_account(account_id)
     end
 
-    def approved = in_state(:approved)
-    def rejected = in_state(:rejected)
-    def pending = in_state(:pending)
+    def approved = Collection.new(state: :approved)
+    def rejected = Collection.new(state: :rejected)
+    def pending = Collection.new(state: :pending)
 
     def pending_count
       read { |db| AppealQueries::Count.variant(:pending).call(db) }
@@ -259,12 +169,6 @@ class Appeal
       record = new(attributes)
       record.save
       record
-    end
-
-    private
-
-    def in_state(state)
-      read { |db| AppealQueries::InState.variant(state).call(db) }.map { |row| from_row(row) }
     end
   end
 
