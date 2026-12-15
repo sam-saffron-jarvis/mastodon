@@ -74,6 +74,20 @@ module StatusGraphQueries
     ORDER BY COUNT(statuses.id) DESC, tags.id DESC
   SQL
 
+  TagSuggestionsForAccount = many <<~SQL
+    SELECT tags.* FROM tags
+    JOIN statuses_tags ON statuses_tags.tag_id = tags.id
+    WHERE statuses_tags.status_id IN (
+      SELECT id FROM statuses WHERE account_id = :account_id AND deleted_at IS NULL AND id >= :min_id
+      ORDER BY id DESC LIMIT :scan_limit
+    )
+      AND NOT EXISTS (SELECT 1 FROM featured_tags WHERE account_id = :account_id AND tag_id = tags.id)
+    GROUP BY tags.id
+    HAVING COUNT(*) > 1
+    ORDER BY COUNT(*) DESC, tags.id DESC
+    LIMIT :limit
+  SQL
+
   StatusScoped = many <<~SQL
     SELECT s.* FROM statuses s
     WHERE TRUE /*kept*/ /*discarded*/
@@ -812,6 +826,7 @@ module StatusGraphQueries
     SELECT * FROM tags WHERE id = ANY(:ids::bigint[])
   SQL
   TagByName = one 'SELECT * FROM tags WHERE lower(name) = lower(:name) LIMIT 1'
+  UsableTagByName = one 'SELECT * FROM tags WHERE lower(name) = lower(:name) AND usable IS NOT FALSE LIMIT 1'
   InsertTag = one <<~SQL
     INSERT INTO tags (display_name, last_status_at, listable, max_score, max_score_at, name,
                       requested_review_at, reviewed_at, trendable, usable, created_at, updated_at)
