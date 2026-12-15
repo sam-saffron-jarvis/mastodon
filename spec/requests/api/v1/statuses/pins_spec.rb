@@ -8,6 +8,25 @@ RSpec.describe 'Pins' do
   let(:token)   { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: scopes) }
   let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
 
+  it 'pins and unpins normally with the retired write flags enabled', :aggregate_failures do
+    status = Fabricate(:status, account: user.account)
+    legacy_headers = headers.merge('X-Qsql-Write' => '1')
+
+    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+      expect { post "/api/v1/statuses/#{status.id}/pin", headers: legacy_headers }
+        .to enqueue_sidekiq_job(ActivityPub::RawDistributionWorker).with(match_json_values(type: 'Add'), user.account.id).once
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: status.id.to_s, pinned: true)
+      expect(user.account.pinned?(status)).to be true
+
+      expect { post "/api/v1/statuses/#{status.id}/unpin", headers: legacy_headers }
+        .to enqueue_sidekiq_job(ActivityPub::RawDistributionWorker).with(match_json_values(type: 'Remove'), user.account.id).once
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: status.id.to_s, pinned: false)
+      expect(user.account.pinned?(status)).to be false
+    end
+  end
+
   describe 'POST /api/v1/statuses/:status_id/pin' do
     subject do
       post "/api/v1/statuses/#{status.id}/pin", headers: headers
@@ -62,13 +81,10 @@ RSpec.describe 'Pins' do
     context 'when the status is already pinned', use_transactional_tests: false, clean_committed_records: true do
       before { Fabricate(:status_pin, status: status, account: user.account) }
 
-      it 'rejects the duplicate without distributing a second Add' do
+      it 'rejects the duplicate without distributing a second Add even with the retired write flags' do
         ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
-          events = capture_notifications('native.write_spike') do
-            expect { post "/api/v1/statuses/#{status.id}/pin", headers: headers.merge('X-Qsql-Write' => '1') }
-              .to_not enqueue_sidekiq_job(ActivityPub::RawDistributionWorker)
-          end
-          expect(events.map(&:payload)).to eq([{ endpoint: :status_pin, path: :stock, reason: :unsupported_shape }])
+          expect { post "/api/v1/statuses/#{status.id}/pin", headers: headers.merge('X-Qsql-Write' => '1') }
+            .to_not enqueue_sidekiq_job(ActivityPub::RawDistributionWorker)
         end
 
         expect(response).to have_http_status(:unprocessable_content)
@@ -152,10 +168,7 @@ RSpec.describe 'Pins' do
       end
 
       ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
-        events = capture_notifications('native.write_spike') do
-          post "/api/v1/statuses/#{status.id}/unpin", headers: headers.merge('X-Qsql-Write' => '1')
-        end
-        expect(events.map(&:payload)).to eq([{ endpoint: :status_unpin, path: :stock, reason: :unsupported_shape }])
+        post "/api/v1/statuses/#{status.id}/unpin", headers: headers.merge('X-Qsql-Write' => '1')
       end
 
       expect(response).to have_http_status(:ok)
