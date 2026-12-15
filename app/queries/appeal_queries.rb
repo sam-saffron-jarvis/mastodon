@@ -23,8 +23,6 @@ module AppealQueries
   InState.optional(:oldest_first, order: 'ORDER BY id ASC')
     .optional(:newest_first, order: 'ORDER BY id DESC')
 
-  FiledByAccount = many "SELECT #{COLUMNS} FROM appeals WHERE account_id = :account_id ORDER BY id ASC"
-
   Insert = one <<~SQL
     INSERT INTO appeals (account_id, account_warning_id, approved_at, approved_by_account_id, rejected_at, rejected_by_account_id, text, created_at, updated_at)
     VALUES (:account_id, :account_warning_id, :approved_at, :approved_by_account_id, :rejected_at, :rejected_by_account_id, :text, :created_at, :updated_at)

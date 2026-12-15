@@ -732,6 +732,7 @@ class Notification
     end
 
     return @activity_record = load_account_relationship_severance_event if activity_type == 'AccountRelationshipSeveranceEvent'
+    return @activity_record = load_account_warning if activity_type == 'AccountWarning'
 
     klass = activity_class
     @activity_record = klass && klass.respond_to?(:find_by) ? klass.find_by(id: activity_id) : nil

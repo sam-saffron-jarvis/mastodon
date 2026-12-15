@@ -48,4 +48,13 @@ RSpec.describe AccountWarning do
       expect { described_class.find_for_target!(warning.id, other_account.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
     end
   end
+
+  it 'counts only strikes that still stand for the account' do
+    account = Fabricate(:account)
+    Fabricate(:account_warning, target_account: account)
+    Fabricate(:account_warning, target_account: account, overruled_at: 1.day.ago)
+    Fabricate(:account_warning)
+
+    expect(account.previous_strikes_count).to eq 1
+  end
 end

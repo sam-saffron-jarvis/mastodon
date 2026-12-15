@@ -47,69 +47,6 @@ class AccountWarning
   attribute :report_id, :integer, limit: 8
   attribute :target_account_id, :integer, limit: 8
 
-  class Collection
-    include Enumerable
-    attr_reader :conditions, :parts, :binds
-
-    def initialize(rows, conditions = {}, parts = [], binds = {})
-      @rows = rows
-      @conditions = conditions
-      @parts = parts
-      @binds = binds
-    end
-
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    alias to_ary to_a
-    def empty? = @rows.empty?
-    def any?(*a, &b) = @rows.any?(*a, &b)
-    def exists? = @rows.any?
-    def first = @rows.first
-    def last = @rows.last
-    def size = @rows.size
-    alias length size
-    def count = @rows.size
-    def find_each(&b) = @rows.each(&b)
-    def latest = self.class.new(@rows.sort_by(&:id).reverse, conditions, parts, binds)
-    def recent = self.class.new(@rows.select { |row| row.created_at >= RECENT_PERIOD.ago }, conditions, parts, binds)
-    def custom = self.class.new(@rows.reject { |row| row.text.empty? }, conditions, parts, binds)
-    def limit(n) = self.class.new(@rows.take(n), conditions, parts, binds)
-    def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def find(id)
-      @rows.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountWarning with 'id'=#{id.inspect}")
-    end
-    def destroy_all
-      @rows.each(&:destroy)
-      0
-    end
-    def delete_all
-      @rows.each(&:destroy)
-      0
-    end
-    def create(attrs = {}) = AccountWarning.create(@conditions.merge(attrs))
-    def create!(attrs = {}) = AccountWarning.create!(@conditions.merge(attrs))
-
-    def where(overruled_at:)
-      self.class.new(@rows.select { |row| row.overruled_at == overruled_at }, conditions, parts, binds)
-    end
-
-    def not(conditions = {})
-      extra_parts = []
-      extra_binds = {}
-      conditions.each do |key, value|
-        case key.to_sym
-        when :text
-          raise NotImplementedError unless value == ''
-          extra_parts << :custom
-        else
-          raise NotImplementedError, "unsupported negated AccountWarning filter #{key}"
-        end
-      end
-      rows = AccountWarning.read { |db| AccountWarningQueries::Collection.variant(*(parts + extra_parts).uniq).call(db, **binds.merge(extra_binds)) }
-      Collection.new(rows.map { |row| AccountWarning.instantiate(row.attributes) })
-    end
-  end
-
   class << self
     def table_name = 'account_warnings'
     def i18n_scope = :activerecord
@@ -157,10 +94,6 @@ class AccountWarning
       row && instantiate(row.attributes)
     end
 
-    def find_by(id:)
-      lookup(id)
-    end
-
     def find_for_target!(id, target_account_id)
       row = read { |db| AccountWarningQueries::FindForTarget.call(db, id: id.to_i, target_account_id:) }
       return instantiate(row.attributes) if row
@@ -189,57 +122,16 @@ class AccountWarning
       end
     end
 
-    def where(conditions = nil)
-      conditions = (conditions || {}).transform_keys(&:to_sym)
-      parts = []
-      binds = {}
-      conditions.each do |key, value|
-        case key
-        when :id
-          if value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :account_id
-          parts << :account_id
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :target_account_id
-          parts << :target_account_id
-          binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :report_id
-          parts << :report_id
-          binds[:report_id] = value.to_i
-        when :created_at
-          if value.is_a?(Range) && value.begin
-            parts << :created_at_gte
-            binds[:since] = value.begin
-          else
-            raise NotImplementedError, 'unsupported AccountWarning created_at filter'
-          end
-        else
-          raise NotImplementedError, "unsupported AccountWarning filter #{key}"
-        end
-      end
-      rows = parts.empty? ? read { |db| AccountWarningQueries::Collection.call(db) } : read { |db| AccountWarningQueries::Collection.variant(*parts).call(db, **binds) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions, parts, binds)
+    def issued_by(account_id)
+      read { |db| AccountWarningQueries::IssuedBy.call(db, account_id:) }.map { |row| instantiate(row.attributes) }
     end
 
-    def latest
-      rows = read { |db| AccountWarningQueries::Collection.variant(:latest).call(db) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
+    def targeting_account(account_id)
+      read { |db| AccountWarningQueries::Targeting.call(db, account_id:) }.map { |row| instantiate(row.attributes) }
     end
 
-    def custom
-      rows = read { |db| AccountWarningQueries::Collection.variant(:custom).call(db) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
-    end
-
-    def recent
-      rows = read { |db| AccountWarningQueries::Collection.variant(:recent).call(db, since: RECENT_PERIOD.ago) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
+    def unoverruled_count(target_account_id)
+      read { |db| AccountWarningQueries::UnoverruledCount.call(db, target_account_id:) }
     end
 
     def create(attributes = nil)
@@ -266,13 +158,11 @@ class AccountWarning
       end
       assign_attributes(attrs)
     end
-    @original_attributes = current_attributes
   end
 
   def init_from_row(attributes)
     initialize(attributes.slice(*COLUMN_NAMES))
     @new_record = false
-    @original_attributes = current_attributes
     self
   end
   private :init_from_row
@@ -293,17 +183,11 @@ class AccountWarning
     [self.class, id].hash
   end
 
-  def current_attributes = COLUMN_NAMES.index_with { |n| n == 'action' ? self[:action] : self[n] }
   def attributes = COLUMN_NAMES.index_with { |n| n == 'action' ? self[:action] : self[n] }
   def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
-  def changed? = true
-  def has_changes_to_save? = changed?
 
   def cast_action(value)
     return value if value.is_a?(Integer)
@@ -453,7 +337,6 @@ class AccountWarning
       row = self.class.write { |db| AccountWarningQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
     end
-    @original_attributes = current_attributes
     true
   end
 

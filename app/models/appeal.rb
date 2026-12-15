@@ -29,9 +29,7 @@ class Appeal
   INSERT_LABEL = 'AppealQueries::Insert'.freeze
   APPROVE_LABEL = 'AppealQueries::Approve'.freeze
   REJECT_LABEL = 'AppealQueries::Reject'.freeze
-  REASSIGN_ACCOUNT_LABEL = 'AppealQueries::ReassignAccountId'.freeze
   DELETE_LABEL = 'AppealQueries::Delete'.freeze
-  DELETE_BY_WARNING_LABEL = 'AppealQueries::DeleteByAccountWarningId'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
@@ -98,22 +96,12 @@ class Appeal
       end
     end
 
-    def where(ownership)
-      raise ArgumentError, 'Specify an appeal account' unless ownership.keys == [:account_id]
-
-      filed_by_account(ownership.fetch(:account_id))
-    end
-
     def approved = Collection.new(state: :approved)
     def rejected = Collection.new(state: :rejected)
     def pending = Collection.new(state: :pending)
 
     def pending_count
       read { |db| AppealQueries::Count.variant(:pending).call(db) }
-    end
-
-    def filed_by_account(account_id)
-      read { |db| AppealQueries::FiledByAccount.call(db, account_id:) }.map { |row| from_row(row) }
     end
 
     def for_strike(account_warning_id)
@@ -294,25 +282,6 @@ class Appeal
     self.rejected_at = now
     self.rejected_by_account_id = current_account.id
     self.updated_at = now
-    self
-  end
-
-  def update_attribute(attribute, value)
-    raise ArgumentError, "unsupported Appeal attribute #{attribute.inspect}" unless attribute.to_sym == :account_id
-
-    reassign_account!(value)
-  end
-
-  def reassign_account!(account_id)
-    now = Time.now.utc
-    changed = self.class.write(REASSIGN_ACCOUNT_LABEL) do |db|
-      AppealQueries::ReassignAccountId.call(db, id:, value: account_id, updated_at: now)
-    end
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}" if changed.zero?
-
-    self.account_id = account_id
-    self.updated_at = now
-    remove_instance_variable(:@account) if instance_variable_defined?(:@account)
     self
   end
 

@@ -23,23 +23,12 @@ module AccountWarningQueries
     SELECT w.id, to_jsonb(w) AS attributes FROM account_warnings w WHERE w.id = ANY(:ids::bigint[])
   SQL
 
-  Collection = many <<~SQL
-    SELECT to_jsonb(w) AS attributes FROM account_warnings w
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*target_account_id*/ /*report_id*/ /*custom*/
-      /*recent*/ /*created_at_gte*/ /*order*/ /*limit*/ /*offset*/
+  IssuedBy = many 'SELECT to_jsonb(w) AS attributes FROM account_warnings w WHERE w.account_id = :account_id ORDER BY w.id ASC'
+  Targeting = many 'SELECT to_jsonb(w) AS attributes FROM account_warnings w WHERE w.target_account_id = :account_id ORDER BY w.id ASC'
+  UnoverruledCount = value <<~SQL
+    SELECT COUNT(*) FROM account_warnings WHERE target_account_id = :target_account_id AND overruled_at IS NULL
   SQL
-  Collection.optional(:id, 'AND w.id = :id')
-    .optional(:ids, 'AND w.id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND w.account_id = :account_id')
-    .optional(:target_account_id, 'AND w.target_account_id = :target_account_id')
-    .optional(:report_id, 'AND w.report_id = :report_id')
-    .optional(:custom, "AND w.text <> ''")
-    .optional(:recent, 'AND w.created_at >= :since')
-    .optional(:created_at_gte, 'AND w.created_at >= :since')
-    .optional(:latest, order: 'ORDER BY w.id DESC')
-    .optional(:chronological, order: 'ORDER BY w.id ASC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+
   Insert = one <<~SQL
     INSERT INTO account_warnings (action, include_rule_violations, overruled_at, status_ids, text, created_at, updated_at, account_id, report_id, target_account_id)
     VALUES (:action_value, :include_rule_violations, :overruled_at, :status_ids::varchar[], :text, :created_at, :updated_at, :account_id, :report_id, :target_account_id)

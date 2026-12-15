@@ -1985,6 +1985,9 @@ class Account
         else
           AccountModerationNote.authored_by(id).each(&:destroy)
         end
+      elsif klass == AccountWarning
+        warnings = column == :account_id ? AccountWarning.issued_by(id) : AccountWarning.targeting_account(id)
+        warnings.each(&:destroy)
       elsif klass == ReportNote
         ReportNote.authored_by(id).each(&:destroy)
       elsif klass == Report
@@ -2228,8 +2231,8 @@ class Account
   def reports = Report.where(account_id: id)
   def targeted_reports = Report.targeting_account(id)
   def polls = Poll.where(account_id: id)
-  def account_warnings = AccountWarning.where(account_id: id)
-  def strikes = AccountWarning.where(target_account_id: id)
+  def account_warnings = AccountWarning.issued_by(id)
+  def strikes = AccountWarning.targeting_account(id)
   def account_moderation_notes = AccountModerationNote.authored_by(id)
   def targeted_moderation_notes = AccountModerationNote.where(target_account_id: id)
   def account_notes = AccountNote.where(account_id: id)
@@ -2474,7 +2477,7 @@ class Account
   def sign? = true
 
   def previous_strikes_count
-    strikes.where(overruled_at: nil).count
+    AccountWarning.unoverruled_count(id)
   end
 
   def keypair(type: nil)
