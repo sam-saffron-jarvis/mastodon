@@ -126,7 +126,7 @@ module UserQueries
       last_emailed_at = :last_emailed_at,
       last_sign_in_at = :last_sign_in_at,
       locale = :locale,
-      otp_backup_codes = :otp_backup_codes::varchar[],
+      /*otp_backup_codes*/
       /*otp_required_for_login*/
       /*otp_secret*/
       require_tos_interstitial = :require_tos_interstitial,
@@ -148,6 +148,7 @@ module UserQueries
   UpdateAll.optional(:consumed_timestep, 'consumed_timestep = :consumed_timestep,')
     .optional(:otp_required_for_login, 'otp_required_for_login = :otp_required_for_login,')
     .optional(:otp_secret, 'otp_secret = :otp_secret,')
+    .optional(:otp_backup_codes, 'otp_backup_codes = :otp_backup_codes::varchar[],')
 
   ConsumeOtp = one <<~SQL.squish
     UPDATE users SET consumed_timestep = :consumed_timestep, updated_at = :updated_at
@@ -155,6 +156,14 @@ module UserQueries
       AND otp_secret IS NOT DISTINCT FROM :expected_otp_secret
       AND (consumed_timestep IS NULL OR consumed_timestep < :consumed_timestep)
     RETURNING updated_at
+  SQL
+
+  ConsumeOtpBackupCode = one <<~SQL.squish
+    UPDATE users SET otp_backup_codes = array_remove(otp_backup_codes, :backup_code_hash::varchar),
+      updated_at = :updated_at
+    WHERE id = :id AND updated_at IS NOT DISTINCT FROM :expected_updated_at
+      AND :backup_code_hash::varchar = ANY(otp_backup_codes)
+    RETURNING otp_backup_codes, updated_at
   SQL
 
   Delete = exec 'DELETE FROM users WHERE id = :id'

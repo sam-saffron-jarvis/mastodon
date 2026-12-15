@@ -1506,7 +1506,7 @@ class User
   def persist_update
     binds = attributes_for_database.except(:created_at).merge(updated_at: updated_at&.floor(6))
     diff = changes
-    parts = %i(consumed_timestep otp_secret otp_required_for_login).select do |attribute|
+    parts = %i(consumed_timestep otp_secret otp_required_for_login otp_backup_codes).select do |attribute|
       next true if diff.key?(attribute.to_s)
 
       binds.delete(attribute)
@@ -1902,7 +1902,7 @@ class User
   def disable_two_factor!
     self.otp_required_for_login = false
     self.otp_secret = nil
-    otp_backup_codes&.clear
+    self.otp_backup_codes = [] if otp_backup_codes
     webauthn_credentials.destroy_all if webauthn_enabled?
     save!
   end
@@ -2256,8 +2256,7 @@ class User
     length = self.class.otp_backup_code_length.to_i
     count = self.class.otp_number_of_backup_codes.to_i
     codes = Array.new(count) { SecureRandom.hex(length) }
-    self.otp_backup_codes = codes.map { |code| BCrypt::Password.create(code, cost: Devise.stretches).to_s }
-    save(validate: false)
+    self.otp_backup_codes = codes.map { |code| Devise::Encryptor.digest(self.class, code) }
     codes
   end
 
@@ -2266,18 +2265,29 @@ class User
 
     stored_codes = otp_backup_codes || []
     matched = stored_codes.find do |stored|
-      if stored.start_with?('$2')
-        BCrypt::Password.new(stored) == code
-      else
-        Devise.secure_compare(stored, code.to_s)
-      end
-    rescue StandardError
+      Devise::Encryptor.compare(self.class, stored, code)
+    rescue BCrypt::Errors::InvalidHash
       false
     end
     return false unless matched
 
-    self.otp_backup_codes = stored_codes - [matched]
-    save(validate: false)
+    if new_record?
+      self.otp_backup_codes = stored_codes - [matched]
+      save!(validate: false)
+    else
+      return false unless persisted?
+
+      row = self.class.write do |db|
+        UserQueries::ConsumeOtpBackupCode.call(
+          db, id: id, backup_code_hash: matched, updated_at: Time.current.floor(6),
+          expected_updated_at: @original_attributes['updated_at']
+        )
+      end
+      return false unless row
+
+      self.otp_backup_codes = @original_attributes['otp_backup_codes'] = row.otp_backup_codes
+      self.updated_at = @original_attributes['updated_at'] = row.updated_at
+    end
     true
   end
 
