@@ -37,6 +37,11 @@
 #
 class PreviewCard
   include StatusGraph::Record
+  include ActiveSupport::Callbacks
+  include Paperclip::Callbacks
+  include Paperclip::Validators
+  include Attachmentable
+  include Remotable
 
   TYPES = %w(link photo video rich).freeze
   LINK_TYPES = %w(unknown article).freeze
@@ -86,9 +91,28 @@ class PreviewCard
   alias_method :link_type_value, :link_type
   alias_method :link_type_value=, :link_type=
 
-  attr_accessor :original_url, :image_remote_url
+  attribute :image_remote_url, ActiveModel::Type::String.new
+
+  attr_accessor :original_url
 
   validates :url, presence: true, url: true, length: { maximum: URL_CHARACTER_LIMIT }
+  validate :validate_unique_url
+
+  IMAGE_OPTIONS = {
+    processors: [:lazy_thumbnail, :blurhash_transcoder],
+    styles: ->(attachment) { attachment.instance.image_styles },
+    convert_options: { all: '-quality 90 +profile "!icc,*" +set date:modify +set date:create +set date:timestamp' },
+    validate_media_type: false,
+  }.freeze
+
+  def self.attachment_definitions = { image: IMAGE_OPTIONS }
+
+  define_paperclip_callbacks :post_process, :image_post_process, :image_validate
+  prepare_attachment_before_validation :image
+  validates_attachment_content_type :image, content_type: IMAGE_MIME_TYPES
+  validates_attachment_size :image, less_than: LIMIT
+  validate { @image&.send(:flush_errors) }
+  remotable_attachment :image, LIMIT
 
   def type
     TYPES[type_value || 0]
@@ -115,15 +139,17 @@ class PreviewCard
   end
 
   def image
-    @image ||= StatusGraph::Attachment.new(
-      collection: :preview_cards, attachment: :image, record: self,
-      filename: image_file_name, content_type: image_content_type,
-      local: false, storage_schema_version: image_storage_schema_version
-    )
+    @image ||= Paperclip::Attachment.new(:image, self, IMAGE_OPTIONS)
   end
 
-  def image=(_value)
-    nil
+  def image=(value)
+    image.assign(value)
+  end
+
+  def image_styles
+    original = { pixels: 230_400, file_geometry_parser: FastGeometryParser, convert_options: '-coalesce', blurhash: BLURHASH_OPTIONS }
+    original[:format] = 'jpg' if image_content_type == 'image/gif'
+    { original: original }
   end
 
   def author_account=(record)
@@ -265,7 +291,112 @@ class PreviewCard
     end
   end
 
+  class CachedImages
+    def initialize(before:, link_only:)
+      @binds = { before: before.getutc.floor(6) }
+      @parts = link_only ? [:link_only] : []
+    end
+
+    def count
+      query = @parts.empty? ? PreviewCardQueries::CachedCount : PreviewCardQueries::CachedCount.variant(*@parts)
+      PreviewCard.read { |db| query.call(db, **@binds) }
+    end
+
+    def reorder(order)
+      raise ArgumentError, 'Preview card batches order by ID' unless order.nil?
+
+      self
+    end
+
+    def find_in_batches(batch_size: 1000)
+      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
+
+      after_id = nil
+      loop do
+        parts = after_id ? @parts + [:after] : @parts
+        query = parts.empty? ? PreviewCardQueries::CachedBatch : PreviewCardQueries::CachedBatch.variant(*parts)
+        binds = @binds.merge(limit: batch_size)
+        binds[:after_id] = after_id if after_id
+        rows = PreviewCard.read { |db| query.call(db, **binds) }
+        break if rows.empty?
+
+        after_id = rows.last.id
+        yield rows.map { |row| PreviewCard.instantiate(row.to_h) }
+        break if rows.size < batch_size
+      end
+    end
+  end
+
+  class ByIds
+    include Enumerable
+
+    def initialize(ids, descending: false)
+      @ids = ids
+      @descending = descending
+    end
+
+    def each(&block)
+      return enum_for(:each) unless block
+
+      to_a.each(&block)
+    end
+
+    def to_a
+      @records ||= PreviewCard.find_many(@ids).sort_by { |record| @descending ? -record.id : record.id }
+    end
+
+    def order(id:)
+      raise ArgumentError, "Unsupported preview card order: #{id}" unless %i(asc desc).include?(id)
+
+      self.class.new(@ids, descending: id == :desc)
+    end
+
+    def update_all(attributes)
+      unless attributes.to_h.symbolize_keys == { image_file_name: nil, image_content_type: nil, image_file_size: nil, image_updated_at: nil }
+        raise ArgumentError, "Unsupported preview card batch update: #{attributes.keys.inspect}"
+      end
+      return 0 if @ids.empty?
+
+      PreviewCard.write { |db| PreviewCardQueries::ClearImages.call(db, ids: @ids) }
+    end
+  end
+
+  class Statuses
+    include Enumerable
+
+    def initialize(owner)
+      @owner = owner
+    end
+
+    def each(&block)
+      return enum_for(:each) unless block
+      return self unless @owner.persisted?
+
+      ids = PreviewCard.read { |db| PreviewCardQueries::StatusIds.call(db, preview_card_id: @owner.id) }
+      Status.find_many(ids).each(&block)
+    end
+
+    def <<(status)
+      @owner.save! if @owner.new_record?
+      status.save! if status.new_record?
+      PreviewCardsStatus.create!(status: status, preview_card: @owner)
+      self
+    end
+  end
+
+  def statuses = Statuses.new(self)
+
   class << self
+    def cached_before(time, link_only: false)
+      CachedImages.new(before: time, link_only: link_only)
+    end
+
+    def storage_bytes = read { |db| PreviewCardQueries::StorageBytes.call(db) }
+
+    def where(id:)
+      ByIds.new(Array(id).filter_map { |value| cast_id(value) }.uniq)
+    end
+
     def find_many(ids)
       ids = Array(ids).filter_map { |id| cast_id(id) }
       read { |db| StatusGraphQueries::PreviewCardsByIds.call(db, ids: ids) }.map { |row| instantiate(row.to_h) }
@@ -322,7 +453,7 @@ class PreviewCard
   end
 
   def reset_association_caches_for_reload
-    %i[@author_account @unverified_author_account @trend @history @image].each do |ivar|
+    %i[@author_account @unverified_author_account @trend @history @image @provider @domain @authors].each do |ivar|
       remove_instance_variable(ivar) if instance_variable_defined?(ivar)
     end
   end
@@ -332,7 +463,7 @@ class PreviewCard
     validate = options.fetch(:validate, true)
     now = Time.now.utc
     self.created_at ||= now
-    self.updated_at = now
+    self.updated_at = now if updated_at.nil? || (persisted? && @saved_snapshot['updated_at'] == self[:updated_at])
     self.author_name ||= ''
     self.author_url ||= ''
     self.description ||= ''
@@ -349,6 +480,7 @@ class PreviewCard
     self.height = 0 if height.nil?
     return false if validate && !valid?
 
+    extract_dimensions if link?
     binds = {
       author_name: author_name, author_url: author_url, blurhash: blurhash, description: description,
       embed_url: embed_url, height: height, html: html, image_content_type: image_content_type,
@@ -362,14 +494,19 @@ class PreviewCard
       updated_at: updated_at&.getutc&.floor(6), author_account_id: author_account_id,
       unverified_author_account_id: unverified_author_account_id,
     }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertPreviewCard.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdatePreviewCard.call(db, id: id, **binds.except(:created_at)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    true
+    self.class.write do |db|
+      row = if new_record?
+              StatusGraphQueries::InsertPreviewCard.call(db, **binds)
+            else
+              StatusGraphQueries::UpdatePreviewCard.call(db, id: id, **binds.except(:created_at))
+            end
+      next false unless row
+
+      assign_attributes(row.to_h)
+      @image&.save
+      mark_persisted
+      true
+    end
   rescue PG::Error => e
     translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
     raise translated, "#{e.class}: #{e.message}" if translated
@@ -394,12 +531,36 @@ class PreviewCard
   end
 
   def destroy
-    self.class.write { |db| StatusGraphQueries::DeletePreviewCard.call(db, id: id) } if persisted?
+    if persisted?
+      self.class.write do |db, transaction|
+        PreviewCardQueries::DeleteStatusLinks.call(db, id: id)
+        StatusGraphQueries::DeletePreviewCard.call(db, id: id)
+        transaction.after_commit { image.destroy } if image.present?
+      end
+    end
     mark_destroyed
     self
   end
 
   private
+
+  def validate_unique_url
+    return if url.blank? || errors.include?(:url)
+
+    taken = self.class.read { |db| PreviewCardQueries::UrlTaken.call(db, url: url, id: id) }
+    errors.add(:url, :taken) if taken
+  end
+
+  def extract_dimensions
+    original = @image&.queued_for_write&.[](:original)
+    return unless original
+
+    width, height = FastImage.size(original.path)
+    return unless width
+
+    self.width = width
+    self.height = height
+  end
 
   def serialized_authors
     return unless author_name.present? || author_url.present? || author_account_id.present?
