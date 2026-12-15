@@ -89,20 +89,12 @@ class Api::V2::NotificationsController < Api::BaseController
   end
 
   def clear
-    current_account.notifications.delete_all
+    NotificationInbox.clear(current_account.id)
     render_empty
   end
 
   def dismiss
-    key = @native_group_dismiss_key
-    if key&.start_with?('ungrouped-') && (selected = NativeNotificationDismiss.find(current_account, key.delete_prefix('ungrouped-').to_i))
-      # Rails destroy_all calls destroy, not destroy!, and a missing row is
-      # intentionally a successful no-op. For real groups keep Rails' row
-      # enumeration order and one destroy transaction per notification.
-      selected.first&.destroy
-    else
-      current_account.notifications.by_group_key(params[:group_key]).destroy_all
-    end
+    NotificationInbox.dismiss_group(current_account.id, params[:group_key])
     render_empty
   end
 
@@ -113,33 +105,20 @@ class Api::V2::NotificationsController < Api::BaseController
   end
 
   def doorkeeper_token
-    return @doorkeeper_token if @native_unread_auth || @native_group_dismiss_key || @native_clear_auth
-    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
-
-    case action_name
-    when 'unread_count'
-      return super unless NativeApiAuth.grouped_unread_request?(request)
-    when 'dismiss'
-      key = NativeGroupNotificationDismiss.request_key(request)
-      return super unless key
-    when 'clear'
-      return super unless NativeApiAuth.notification_clear_request?(request)
-    else
-      return super
-    end
+    return @doorkeeper_token if @native_unread_auth
+    return super unless action_name == 'unread_count' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
+    return super unless NativeApiAuth.grouped_unread_request?(request)
 
     snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
     return super unless snapshot
 
-    @native_group_dismiss_key = key
-    @native_unread_auth = action_name == 'unread_count'
-    @native_clear_auth = action_name == 'clear'
+    @native_unread_auth = true
     @native_api_auth_lookup = snapshot.lookup(status_create: true)
     @doorkeeper_token = @native_api_auth_lookup.token
   end
 
   def track_access_token_last_use(token)
-    return super unless (@native_unread_auth || @native_group_dismiss_key || @native_clear_auth) && token.resource_owner_id
+    return super unless @native_unread_auth && token.resource_owner_id
 
     NativeApiAuth.track_guarded_last_use(token, request)
   end

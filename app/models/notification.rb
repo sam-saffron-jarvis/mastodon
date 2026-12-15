@@ -892,9 +892,11 @@ class Notification
   def destroy
     return self unless persisted?
 
-    write { |db| NotificationQueries::Delete.call(db, id: id) }
+    write do |db|
+      NotificationQueries::Delete.call(db, id: id)
+      remove_from_notification_request
+    end
     mark_destroyed
-    remove_from_notification_request
     self
   rescue PG::Error => e
     self.class.translate_errors { raise e }

@@ -2,7 +2,6 @@
 
 class Api::V1::NotificationsController < Api::BaseController
   include Api::NativePolledRead
-  include Api::NativeWriteExperiment
 
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, except: [:clear, :dismiss]
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: [:clear, :dismiss]
@@ -41,55 +40,16 @@ class Api::V1::NotificationsController < Api::BaseController
   end
 
   def clear
-    deleted = native_write(:notification_clear) do
-      # Stock uses delete_all here, deliberately without per-row destroy callbacks.
-      Qsql.with { |db| NativeNotificationClearQueries::DeleteAll.call(db, account_id: current_account.id) }
-    end
-    current_account.notifications.delete_all unless deleted
+    NotificationInbox.clear(current_account.id)
     render_empty
   end
 
   def dismiss
-    if @native_notification_dismiss_id && (selected = NativeNotificationDismiss.find(current_account, @native_notification_dismiss_id))
-      notification = selected.first || raise(Mastodon::Persistence::RecordNotFound)
-      notification.destroy!
-    else
-      dismissed = native_write(:notification_dismiss) { NativeNotificationDismiss.call(current_account.id, params[:id]) }
-      current_account.notifications.find(params[:id]).destroy! unless dismissed
-    end
+    NotificationInbox.dismiss(current_account.id, params[:id])
     render_empty
   end
 
   private
-
-  def doorkeeper_token
-    return @doorkeeper_token if @native_notification_dismiss_id || @native_notification_clear_auth
-    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
-
-    case action_name
-    when 'dismiss'
-      id = NativeNotificationDismiss.request_id(request)
-      return super unless id
-    when 'clear'
-      return super unless NativeApiAuth.notification_clear_request?(request)
-    else
-      return super
-    end
-
-    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
-    return super unless snapshot
-
-    @native_notification_dismiss_id = id
-    @native_notification_clear_auth = id.nil?
-    @native_api_auth_lookup = snapshot.lookup(status_create: true)
-    @doorkeeper_token = @native_api_auth_lookup.token
-  end
-
-  def track_access_token_last_use(token)
-    return super unless (@native_notification_dismiss_id || @native_notification_clear_auth) && token.resource_owner_id
-
-    NativeApiAuth.track_guarded_last_use(token, request)
-  end
 
   def load_notifications
     notifications = browserable_account_notifications.includes(from_account: [:account_stat, :user]).to_a_paginated_by_id(

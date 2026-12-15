@@ -2,79 +2,87 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Notification dismiss write', use_transactional_tests: false, clean_committed_records: true do
+RSpec.describe 'Notification dismissal' do
   include_context 'with API authentication', oauth_scopes: 'write:notifications'
 
-  before { Setting.registrations_mode = 'open' }
+  let(:sender) { Fabricate(:remote_account) }
+  let(:status) { Fabricate(:status, account: sender) }
+  let!(:notification) { Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true) }
+  let!(:pending) { NotificationRequest.create!(account: user.account, from_account: sender, last_status: status) }
 
-  let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
-
-  def dismiss(id, native:)
-    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: (native ? '1' : nil)) do
-      capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/) { post "/api/v1/notifications/#{id}/dismiss", headers: write_headers }
-    end
+  def dismiss(id = notification.id, params: nil, request_headers: headers)
+    post "/api/v1/notifications/#{id}/dismiss", params: params, headers: request_headers
   end
 
-  [false, true].each do |native|
-    it "dismisses and reconciles the sender with native=#{native}", :aggregate_failures do
-      sender = Fabricate(:remote_account)
-      status = Fabricate(:status, account: sender)
-      notification = Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
-      other = Fabricate(:notification, account: user.account)
-      pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
+  it 'updates the sender’s request count, deleting it after the last filtered mention', :aggregate_failures do
+    remaining = Fabricate(:notification, account: user.account, activity: Fabricate(:status, account: sender), type: :mention, filtered: true)
+    other = Fabricate(:notification, account: user.account)
+    pending.reconsider_existence!
+    expect(pending.reload.notifications_count).to eq(2)
 
-      events = dismiss(notification.id, native:)
-
-      expect(events.filter_map { |event| event.payload[:label] }).to eq(native ? ['NativeNotificationDismissQueries::OwnedNotification'] : [])
-      expect(events.select { |event| event.name == 'native.write_spike' }.map(&:payload)).to eq(native ? [{ endpoint: :notification_dismiss, path: :native, reason: :supported }] : [])
-      expect(response).to have_http_status(:ok)
-      expect(response.parsed_body).to eq({})
-      expect(Notification.exists?(notification.id)).to be(false)
-      expect(Notification.exists?(other.id)).to be(true)
-      expect(NotificationRequest.exists?(pending.id)).to be(false)
-    end
-  end
-
-  it 'reconciles the sender on the default bearer path without diagnostic headers', :aggregate_failures do
-    sender = Fabricate(:remote_account)
-    status = Fabricate(:status, account: sender)
-    notification = Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
-    pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    UserRole.everyone
-    auth_headers = headers
-    path = "/api/v1/notifications/#{notification.id}/dismiss"
-    ApplicationRecord.connection_pool.release_connection
-    expect(NativeNotificationDismissQueries::OwnedNotification).to receive(:call).with(anything, account_id: user.account_id, id: notification.id).once.and_call_original
-
-    post path, headers: auth_headers, env: { 'REQUEST_URI' => path }
+    dismiss
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to eq({})
     expect(Notification.exists?(notification.id)).to be(false)
+    expect(pending.reload.notifications_count).to eq(1)
+
+    dismiss(remaining.id)
+
+    expect(response).to have_http_status(:ok)
     expect(NotificationRequest.exists?(pending.id)).to be(false)
+    expect(Notification.exists?(other.id)).to be(true)
   end
 
   it 'returns the same 404 for another account’s notification as for a missing one', :aggregate_failures do
     foreign = Fabricate(:notification)
-    events = dismiss(foreign.id, native: true)
-    expect(events.filter_map { |event| event.payload[:label] }).to eq(['NativeNotificationDismissQueries::OwnedNotification'])
-    expect(events.map(&:payload)).not_to include(a_hash_including(endpoint: :notification_dismiss, path: :stock))
+    dismiss(foreign.id)
     expect(response).to have_http_status(:not_found)
     foreign_body = response.body
 
-    dismiss(9_223_372_036_854_775_807, native: false)
+    dismiss(9_223_372_036_854_775_807)
     expect(response).to have_http_status(:not_found)
     expect(response.body).to eq(foreign_body)
     expect(Notification.exists?(foreign.id)).to be(true)
   end
 
-  it 'keeps noncanonical IDs on the stock parser', :aggregate_failures do
-    notification = Fabricate(:notification, account: user.account)
-    events = dismiss("0#{notification.id}", native: true)
+  it 'retains integer ID casting and takes the notification ID from the route', :aggregate_failures do
+    other = Fabricate(:notification, account: user.account)
+
+    dismiss("0#{notification.id}", params: { id: other.id }, request_headers: headers.merge('X-Qsql-Write' => '1'))
 
     expect(response).to have_http_status(:ok)
-    expect(events.map(&:payload)).to eq([{ endpoint: :notification_dismiss, path: :stock, reason: :unsupported_shape }])
     expect(Notification.exists?(notification.id)).to be(false)
+    expect(Notification.exists?(other.id)).to be(true)
+  end
+
+  it 'returns 404 for IDs outside the database range' do
+    dismiss(9_223_372_036_854_775_808)
+
+    expect(response).to have_http_status(:not_found)
+  end
+
+  it 'rolls back the notification and request together if reconciliation fails', :aggregate_failures do
+    allow(NotificationRequestQueries::Delete).to receive(:call).and_wrap_original do |original, db, **binds|
+      original.call(db, **binds)
+      raise 'notification request reconciliation failed'
+    end
+
+    expect { dismiss }.to raise_error('notification request reconciliation failed')
+    expect(Notification.exists?(notification.id)).to be(true)
+    expect(pending.reload.notifications_count).to eq(1)
+  end
+
+  context 'with a read-only bearer and a signed-in session' do
+    let(:scopes) { 'read:notifications' }
+
+    it 'does not bypass the bearer’s missing scope', :aggregate_failures do
+      sign_in(user)
+      dismiss
+
+      expect(response).to have_http_status(:forbidden)
+      expect(Notification.exists?(notification.id)).to be(true)
+      expect(pending.reload.notifications_count).to eq(1)
+    end
   end
 end

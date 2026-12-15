@@ -2,24 +2,19 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Typed v2 notification clear', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe 'Clearing v2 notifications' do
   include_context 'with API authentication', oauth_scopes: 'write:notifications'
 
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    UserRole.everyone
-  end
-
-  it 'clears only owned rows without reconciling notification requests', :aggregate_failures do
+  it 'clears only the bearer owner’s rows without reconciling requests, even with a different signed-in session', :aggregate_failures do
     sender = Fabricate(:remote_account)
     status = Fabricate(:status, account: sender)
+    session_user = Fabricate(:user)
+    sign_in(session_user)
     Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
-    foreign = Fabricate(:notification)
+    foreign = Fabricate(:notification, account: session_user.account)
     pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
-    expect(NativeApiAuthQueries::RequestToken).to receive(:call).with(anything, token: token.token).once.and_call_original
-    expect(NativeNotificationClearQueries::DeleteAll).not_to receive(:call)
 
-    clear_notifications
+    post "/api/v2/notifications/clear?account_id=#{foreign.account_id}", headers: headers
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to eq({})
@@ -28,18 +23,16 @@ RSpec.describe 'Typed v2 notification clear', :clean_committed_records, use_tran
     expect(pending.reload.notifications_count).to eq(1)
   end
 
-  it 'leaves a noncanonical query on stock authorization' do
-    expect(NativeApiAuthQueries::RequestToken).not_to receive(:call)
+  context 'with a read-only token' do
+    let(:scopes) { 'read:notifications' }
 
-    clear_notifications('?unused=1')
+    it 'does not clear the owner’s notifications', :aggregate_failures do
+      notice = Fabricate(:notification, account: user.account)
 
-    expect(response).to have_http_status(:ok)
-  end
+      post '/api/v2/notifications/clear', headers: headers
 
-  def clear_notifications(query = '')
-    path = "/api/v2/notifications/clear#{query}"
-    auth_headers = headers
-    ApplicationRecord.connection_pool.release_connection
-    post path, headers: auth_headers, env: { 'REQUEST_URI' => path }
+      expect(response).to have_http_status(:forbidden)
+      expect(Notification.exists?(notice.id)).to be(true)
+    end
   end
 end
