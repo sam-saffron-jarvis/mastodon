@@ -12,10 +12,10 @@ class Scheduler::CollectionItemCleanupScheduler
     states = %w(rejected revoked).map { |state| CollectionItem::STATES.index(state) }
     loop do
       size = CollectionItem.write do |db|
-        rows = StatusGraphQueries::ExpiredCollectionItems.call(db, states:, cutoff:)
-        rows.each { |row| StatusGraphQueries::DeleteCollectionItem.call(db, id: row.id) }
+        rows = FeaturedCollections::Queries::ExpiredCollectionItems.call(db, states:, cutoff:)
+        rows.each { |row| FeaturedCollections::Queries::DeleteCollectionItem.call(db, id: row.id) }
         rows.map(&:collection_id).tally.each do |collection_id, count|
-          StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id:, delta: -count)
+          FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id:, delta: -count)
         end
         rows.size
       end

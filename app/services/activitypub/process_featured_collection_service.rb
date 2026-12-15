@@ -17,7 +17,7 @@ class ActivityPub::ProcessFeaturedCollectionService
 
     with_redis_lock("collection:#{@json['id']}") do
       ApplicationRecord.transaction do
-        @collection = Collection.where(account_id: @account.id).find_by(uri: @json['id']) || Collection.new(account_id: @account.id, uri: @json['id'])
+        @collection = Collection.owned_by_uri(account_id: @account.id, uri: @json['id']) || Collection.new(account_id: @account.id, uri: @json['id'])
         was_new = @collection.new_record?
         before = TRACKED_ATTRIBUTES.to_h { |attribute| [attribute, @collection.public_send(attribute)] }
 
@@ -26,7 +26,7 @@ class ActivityPub::ProcessFeaturedCollectionService
 
         @items = (@json['orderedItems'] || [])[0, ITEMS_LIMIT]
         item_uris = @items.filter_map { |i| value_or_id(i) }
-        @collection.collection_items.where.not(uri: item_uris).delete_all
+        @collection.collection_items.prune_missing!(item_uris)
       end
 
       process_items!

@@ -15,7 +15,7 @@ class ActivityPub::Activity::Add < ActivityPub::Activity
     when @account.collections_url
       add_collection
     else
-      @collection = Collection.where(account_id: @account.id).find_by(uri: value_or_id(@json['target']))
+      @collection = Collection.owned_by_uri(account_id: @account.id, uri: value_or_id(@json['target']))
       add_collection_item if @collection
     end
   end

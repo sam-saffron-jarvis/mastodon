@@ -126,168 +126,47 @@ class CollectionItem
   def sign? = true
 
 
-  class Relation
-    include Enumerable
-
-    def initialize(records = nil, collection: nil, loader: nil)
-      @records = records
-      @collection = collection
-      @loader = loader
-      @built = []
-    end
-
-    def to_a
-      rows = @loader ? @loader.call : @records
-      @built.reject!(&:persisted?) if @loader
-      rows + @built
-    end
-    alias to_ary to_a
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-    def empty? = to_a.empty?
-    def any?(*a, &b) = to_a.any?(*a, &b)
-    def size = to_a.size
-    alias length size
-    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-    def find(*ids)
-      expects_array = ids.first.is_a?(Array)
-      ids = ids.first if expects_array
-      return [] if expects_array && ids.empty?
-
-      found = ids.map do |id|
-        cast = CollectionItem.cast_id(id)
-        to_a.find { |record| record.id == cast } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}")
-      end
-      expects_array ? found : found.first
-    end
-    def find_by(attributes)
-      attrs = normalize(attributes)
-      to_a.find { |record| attrs.all? { |key, value| record.public_send(key) == value } }
-    end
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionItem with #{attributes.inspect}")
-    end
-    def where(attributes = nil)
-      return self if attributes.nil?
-
-      attrs = normalize(attributes)
-      Relation.new(to_a.select { |record| attrs.all? { |key, value| value.is_a?(Array) ? value.map { |v| cast_value(key, v) }.include?(record.public_send(key)) : record.public_send(key) == cast_value(key, value) } }, collection: @collection)
-    end
-    def not(attributes = nil)
-      return self if attributes.nil?
-
-      attrs = normalize(attributes)
-      Relation.new(to_a.reject { |record| attrs.all? { |key, value| value.is_a?(Array) ? value.map { |v| cast_value(key, v) }.include?(record.public_send(key)) : record.public_send(key) == cast_value(key, value) } }, collection: @collection)
-    end
-    def accepted = Relation.new(to_a.select(&:accepted?), collection: @collection)
-    def accepted_partial(account) = Relation.new(to_a.select { |item| item.accepted? && (item.local? || item.account_id == account&.id) }, collection: @collection)
-    def pending = Relation.new(to_a.select(&:pending?), collection: @collection)
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-    def merge(*) = self
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size) { |batch| yield batch }
-    end
-    def pluck(*columns)
-      to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
-    end
-    def delete_all
-      to_a.each(&:destroy)
-      0
-    end
-    def new(attributes = {})
-      record = CollectionItem.new(attributes, collection: @collection)
-      @built << record
-      record
-    end
-    alias build new
-    def create(attributes = {})
-      new(attributes).tap(&:save)
-    end
-    def create!(attributes = {})
-      new(attributes).tap(&:save!)
-    end
-
-    private
-
-    def normalize(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
-      attrs[:collection_id] ||= attrs.delete(:collection)&.id if attrs.key?(:collection)
-      attrs
-    end
-
-    def cast_value(key, value)
-      return value.to_s if key == :state && (value.is_a?(String) || value.is_a?(Symbol))
-      return value.id if value.respond_to?(:id) && !value.is_a?(Integer)
-
-      value
-    end
-  end
-
   class << self
     def count
-      read { |db| StatusGraphQueries::CountCollectionItems.call(db) }
+      read { |db| FeaturedCollections::Queries::CountCollectionItems.call(db) }
     end
 
     def local_request(account_id:, activity_uri:)
       return if account_id.blank? || activity_uri.blank?
 
-      row = read { |db| StatusGraphQueries::LocalFeatureRequest.call(db, account_id:, activity_uri:) }
+      row = read { |db| FeaturedCollections::Queries::LocalFeatureRequest.call(db, account_id:, activity_uri:) }
       instantiate(row.to_h) if row
     end
 
     def local_authorization(account_id:, approval_uri:)
       return if account_id.blank? || approval_uri.blank?
 
-      row = read { |db| StatusGraphQueries::LocalFeatureAuthorization.call(db, account_id:, approval_uri:) }
+      row = read { |db| FeaturedCollections::Queries::LocalFeatureAuthorization.call(db, account_id:, approval_uri:) }
       instantiate(row.to_h) if row
     end
 
     def find_one(id)
       cast = cast_id(id)
-      row = (read { |db| StatusGraphQueries::FindCollectionItem.call(db, id: cast) } if cast)
+      row = (read { |db| FeaturedCollections::Queries::FindCollectionItem.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionItem with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys.sort == %i[account_id collection_id]
-        row = read { |db| StatusGraphQueries::CollectionItemByAccount.call(db, collection_id: attrs[:collection_id], account_id: attrs[:account_id]) }
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-      super
+    def find_curated!(account_id:, id:)
+      key = cast_id(id)
+      row = read { |db| FeaturedCollections::Queries::CuratedMember.call(db, account_id:, id: key) } if key
+      raise Mastodon::Persistence::RecordNotFound unless row
+
+      instantiate(row.to_h)
     end
 
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:collection_id]
-        return read { |db| StatusGraphQueries::CollectionItemsFor.call(db, collection_id: attrs[:collection_id]) }
-          .map { |row| instantiate(row.to_h.stringify_keys) }
-      end
-      raise ArgumentError, "Unsupported CollectionItem condition: #{attributes.inspect}"
-    end
+    def find_accepted!(account_id:, id:)
+      key = cast_id(id)
+      row = read { |db| FeaturedCollections::Queries::AcceptedMember.call(db, account_id:, id: key, accepted: STATES.index('accepted')) } if key
+      raise Mastodon::Persistence::RecordNotFound unless row
 
-    def ordered
-      where({})
-    end
-
-    def pending_or_accepted
-      where({}).select { |item| item.pending? || item.accepted? }
+      instantiate(row.to_h)
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -321,7 +200,7 @@ class CollectionItem
     self.collection_id = @collection.id if @collection&.id
     self.account_id = @account.id if @account&.id
     if new_record? && (position.blank? || position == 1)
-      self.position = self.class.read { |db| StatusGraphQueries::CollectionItemMaxPosition.call(db, collection_id: collection_id) }.to_i + 1
+      self.position = self.class.read { |db| FeaturedCollections::Queries::CollectionItemMaxPosition.call(db, collection_id: collection_id) }.to_i + 1
     end
     if new_record? && local_item_with_remote_account? && activity_uri.blank? && collection&.account
       self.activity_uri = [ActivityPub::TagManager.instance.uri_for(collection.account), '/feature_requests/', SecureRandom.uuid].join
@@ -337,11 +216,11 @@ class CollectionItem
     was_new = new_record?
     row = self.class.write do |db|
       if was_new
-        result = StatusGraphQueries::InsertCollectionItem.call(db, id:, **binds)
-        StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id:, delta: 1)
+        result = FeaturedCollections::Queries::InsertCollectionItem.call(db, id:, **binds)
+        FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id:, delta: 1)
         result
       else
-        StatusGraphQueries::UpdateCollectionItem.call(db, id:, **binds.except(:created_at))
+        FeaturedCollections::Queries::UpdateCollectionItem.call(db, id:, **binds.except(:created_at))
       end
     end
     raise Mastodon::Persistence::RecordNotFound unless row
@@ -379,8 +258,8 @@ class CollectionItem
   def destroy
     if persisted?
       self.class.write do |db|
-        deleted = StatusGraphQueries::DeleteCollectionItem.call(db, id: id)
-        StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: -1) if deleted.positive?
+        deleted = FeaturedCollections::Queries::DeleteCollectionItem.call(db, id: id)
+        FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: -1) if deleted.positive?
       end
     end
     mark_destroyed
@@ -392,7 +271,7 @@ class CollectionItem
   def unique_member
     return unless collection_id && account_id
 
-    existing = self.class.find_by(collection_id:, account_id:)
+    existing = self.class.read { |db| FeaturedCollections::Queries::CollectionItemByAccount.call(db, collection_id:, account_id:) }
     errors.add(:account_id, :taken) if existing && existing.id != id
   end
 end

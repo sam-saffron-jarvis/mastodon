@@ -51,6 +51,6 @@ class Api::V1::CollectionItemsController < Api::BaseController
   end
 
   def set_collection_item
-    @collection_item = @collection.collection_items.find(params[:id])
+    @collection_item = @collection.collection_items.fetch!(params[:id])
   end
 end

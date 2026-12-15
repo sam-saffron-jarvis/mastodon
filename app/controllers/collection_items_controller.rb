@@ -29,7 +29,7 @@ class CollectionItemsController < ApplicationController
   private
 
   def set_collection_item
-    @collection_item = @account.curated_collection_items.find(params[:id])
+    @collection_item = CollectionItem.find_curated!(account_id: @account.id, id: params[:id])
     authorize @collection_item.collection, :show?
   rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found

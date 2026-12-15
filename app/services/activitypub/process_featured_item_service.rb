@@ -36,19 +36,19 @@ class ActivityPub::ProcessFeaturedItemService
   private
 
   def existing_item
-    @collection.collection_items.find_by(uri: @item_json['id'])
+    @collection.collection_items.by_uri(@item_json['id'])
   end
 
   def pre_approved_item
     # This is a local account that has authorized this item already
     local_account = ActivityPub::TagManager.instance.uris_to_local_accounts([@actor_uri]).first
-    @collection.collection_items.accepted_partial(local_account).first if local_account.present?
+    @collection.collection_items.approved_for(local_account) if local_account.present?
   end
 
   def new_item
     return if @collection.collection_items.count >= ActivityPub::ProcessFeaturedCollectionService::ITEMS_LIMIT
 
-    @collection.collection_items.new(
+    @collection.collection_items.build(
       created_at: @item_json['published']
     )
   end

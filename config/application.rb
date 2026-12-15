@@ -373,9 +373,10 @@ module Mastodon
         StatusGraphQueries::InsertPreviewCardProvider StatusGraphQueries::UpdatePreviewCardProvider StatusGraphQueries::DeletePreviewCardProvider
         StatusGraphQueries::InsertCustomEmoji StatusGraphQueries::UpdateCustomEmoji StatusGraphQueries::DeleteCustomEmoji
         StatusGraphQueries::InsertAccountConversation StatusGraphQueries::UpdateAccountConversation StatusGraphQueries::DeleteAccountConversation
-        StatusGraphQueries::InsertCollection StatusGraphQueries::UpdateCollection StatusGraphQueries::DeleteCollection
-        StatusGraphQueries::InsertCollectionItem StatusGraphQueries::UpdateCollectionItem StatusGraphQueries::DeleteCollectionItem
-        StatusGraphQueries::IncrementCollectionItemCount
+        FeaturedCollections::Queries::InsertCollection FeaturedCollections::Queries::UpdateCollection FeaturedCollections::Queries::DeleteCollection
+        FeaturedCollections::Queries::InsertCollectionItem FeaturedCollections::Queries::UpdateCollectionItem FeaturedCollections::Queries::DeleteCollectionItem
+        FeaturedCollections::Queries::IncrementCollectionItemCount FeaturedCollections::Queries::PruneMissing
+        FeaturedCollections::Queries::ExpiredCollectionItems
         StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
         MediaAttachmentQueries::SetAccount MediaAttachmentQueries::SetStatus MediaAttachmentQueries::SetDescription
         MediaAttachmentQueries::SetMetadata MediaAttachmentQueries::SetProcessing MediaAttachmentQueries::SetUpdatedAt

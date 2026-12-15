@@ -5,7 +5,7 @@ class NotifyOfCollectionUpdateService
     changed = significantly_changed?(collection) if changed.nil?
     return unless changed
 
-    collection.collection_items.accepted.find_each do |collection_item|
+    collection.accepted_collection_items.each do |collection_item|
       next unless collection_item.account&.local?
 
       LocalNotificationWorker.perform_async(collection_item.account_id, collection.id, collection.class.name, 'collection_update')

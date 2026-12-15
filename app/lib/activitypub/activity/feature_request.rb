@@ -39,7 +39,7 @@ class ActivityPub::Activity::FeatureRequest < ActivityPub::Activity
 
   def find_or_fetch_collection
     uri = value_or_id(@json['instrument'])
-    collection = Collection.where(account_id: @account.id).find_by(uri:)
+    collection = Collection.owned_by_uri(account_id: @account.id, uri:)
     return collection if collection.present?
 
     collection = ActivityPub::FetchRemoteFeaturedCollectionService.new.call(uri)

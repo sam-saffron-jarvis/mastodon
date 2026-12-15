@@ -1946,8 +1946,8 @@ class Account
     BookmarkRepository.destroy_for_account(self)
     FavouriteRepository.destroy_for_account(self)
     InstanceModerationNote.delete_for_account(id)
-    collections.find_each(&:destroy!)
-    collection_items.find_each(&:destroy!)
+    collections.each(&:destroy!)
+    collection_items.each(&:destroy!)
     AccountPin.delete_links_for_account(id)
     AccountNote.delete_links_for_account(id)
     AccountReachFilter.remove_for_account(id)
@@ -2225,34 +2225,23 @@ class Account
   def endorsed_accounts
     Collection.new(kind: :endorsed, binds: { account_id: id })
   end
-  def collections = ::Collection.where(account_id: id)
+  def collections
+    rows = self.class.read { |db| FeaturedCollections::Queries::CollectionsByAccount.call(db, account_id: id) }
+    rows.map { |row| ::Collection.instantiate(row.to_h).preload_account(self) }
+  end
 
   def collection_items
-    CollectionItem::Relation.new(loader: lambda do
-      rows = self.class.read { |db| AccountQueries::CollectionItemsFeaturingAccount.call(db, account_id: id) }
-      rows.map { |row| CollectionItem.instantiate(row.to_h.stringify_keys).preload_account(self) }
-    end)
+    rows = self.class.read { |db| FeaturedCollections::Queries::CollectionItemsFeaturingAccount.call(db, account_id: id) }
+    rows.map { |row| CollectionItem.instantiate(row.to_h).preload_account(self) }
   end
 
-  def curated_collection_items(featured_account: nil)
-    CollectionItem::Relation.new(loader: lambda do
-      rows = self.class.read do |db|
-        if featured_account
-          AccountQueries::CuratedCollectionItems.variant(:featured_account).call(db, account_id: id, featured_account_id: featured_account.id)
-        else
-          AccountQueries::CuratedCollectionItems.call(db, account_id: id)
-        end
-      end
-      rows.map { |row| CollectionItem.instantiate(row.to_h.stringify_keys) }
-    end)
+  def curated_collection_items(featured_account:)
+    rows = self.class.read do |db|
+      FeaturedCollections::Queries::CuratedCollectionItems.call(db, account_id: id, featured_account_id: featured_account.id)
+    end
+    rows.map { |row| CollectionItem.instantiate(row.to_h).preload_account(featured_account) }
   end
 
-  def featured_in_collections
-    ::Collection::Relation.new(loader: lambda do
-      rows = self.class.read { |db| AccountQueries::FeaturingCollections.call(db, account_id: id) }
-      rows.map { |row| ::Collection.instantiate(row.to_h.stringify_keys) }
-    end)
-  end
   def conversations = AccountConversation.where(account_id: id)
   def keypairs
     loaded, value = preloaded_value(:keypairs)

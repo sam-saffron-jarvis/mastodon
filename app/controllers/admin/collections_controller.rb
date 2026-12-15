@@ -51,7 +51,7 @@ module Admin
     end
 
     def set_collection
-      @collection = @account.collections.includes(accepted_collection_items: { account: [:account_stat, user: [:ips, :invite_request]] }).find(params[:id])
+      @collection = Collection.find_owned!(account_id: @account.id, id: params[:id])
     end
 
     def set_collections

@@ -37,12 +37,12 @@ class BlockService < BaseService
 
   def handle_collections
     # Remove account from target_account's collections
-    @target_account.curated_collection_items(featured_account: @account).find_each do |collection_item|
+    @target_account.curated_collection_items(featured_account: @account).each do |collection_item|
       RevokeCollectionItemService.new.call(collection_item)
     end
 
     # Remove target_account from account's collections
-    @account.curated_collection_items(featured_account: @target_account).find_each do |collection_item|
+    @account.curated_collection_items(featured_account: @target_account).each do |collection_item|
       DeleteCollectionItemService.new.call(collection_item)
     end
   end

@@ -242,4 +242,35 @@ RSpec.describe Collection do
         .and change(Notification, :count).by(-2)
     end
   end
+
+  describe 'featured collection boundaries' do
+    it 'restricts ID and URI lookups to the supplied owner' do
+      collection = Fabricate(:remote_collection)
+      stranger = Fabricate(:account)
+      expect(Collection.find_owned!(account_id: collection.account_id, id: collection.id)).to eq(collection)
+      expect { Collection.find_owned!(account_id: stranger.id, id: collection.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(Collection.owned_by_uri(account_id: stranger.id, uri: collection.uri)).to be_nil
+    end
+
+    it 'does not reveal hidden rows through next page links' do
+      owner = Fabricate(:account)
+      Fabricate(:collection, account: owner, discoverable: false)
+      visible = Fabricate(:collection, account: owner)
+      page = FeaturedCollections::Page.owned(account_id: owner.id, public_only: true, offset: 0, limit: 1)
+      expect(page.records).to eq([visible])
+      expect(page.more).to be(false)
+      expect(FeaturedCollections::Page.owned(account_id: owner.id, public_only: false, offset: 0, limit: 1).more).to be(true)
+    end
+
+    it 'does not mix up the curator, the featured account and the accepted member' do
+      item = Fabricate(:collection_item)
+      owner = item.collection.account_id
+      expect(CollectionItem.find_curated!(account_id: owner, id: item.id)).to eq(item)
+      expect(CollectionItem.find_accepted!(account_id: item.account_id, id: item.id)).to eq(item)
+      expect { CollectionItem.find_accepted!(account_id: owner, id: item.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { Fabricate(:collection).collection_items.fetch!(item.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      item.update!(state: :pending)
+      expect { CollectionItem.find_accepted!(account_id: item.account_id, id: item.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    end
+  end
 end

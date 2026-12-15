@@ -259,21 +259,6 @@ module AccountQueries
     WHERE m.account_id = :account_id ORDER BY m.id DESC
   SQL
 
-  CollectionItemsFeaturingAccount = many <<~SQL.squish
-    SELECT ci.* FROM collection_items ci WHERE ci.account_id = :account_id ORDER BY ci.id ASC
-  SQL
-
-  CuratedCollectionItems = many <<~SQL.squish
-    SELECT ci.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id
-    WHERE c.account_id = :account_id /*featured_account*/ ORDER BY ci.id ASC
-  SQL
-  CuratedCollectionItems.optional(:featured_account, 'AND ci.account_id = :featured_account_id')
-
-  FeaturingCollections = many <<~SQL.squish
-    SELECT c.* FROM collection_items ci JOIN collections c ON c.id = ci.collection_id
-    WHERE ci.account_id = :account_id ORDER BY c.id ASC
-  SQL
-
   Tags = many <<~SQL.squish
     SELECT t.* FROM tags t JOIN accounts_tags at ON at.tag_id = t.id
     WHERE at.account_id = :account_id

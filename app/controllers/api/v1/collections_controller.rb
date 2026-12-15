@@ -70,13 +70,10 @@ class Api::V1::CollectionsController < Api::BaseController
   end
 
   def set_collections
-    collections = @account.collections
-    collections = collections.discoverable unless @account == current_account
-    @collections = collections
-      .order(created_at: :desc)
-      .offset(offset_param)
-      .limit(limit_param(DEFAULT_COLLECTIONS_LIMIT, MAX_COLLECTIONS_LIMIT))
-      .with_tag
+    page = FeaturedCollections::Page.owned(account_id: @account.id, public_only: @account != current_account,
+                                          offset: offset_param, limit: limit_param(DEFAULT_COLLECTIONS_LIMIT, MAX_COLLECTIONS_LIMIT))
+    @collections = page.records
+    @has_more = page.more
   end
 
   def set_collection
@@ -92,7 +89,7 @@ class Api::V1::CollectionsController < Api::BaseController
   end
 
   def next_path
-    return unless records_continue?
+    return unless @has_more
 
     api_v1_account_collections_url(@account, pagination_params(offset: offset_param + limit_param(DEFAULT_COLLECTIONS_LIMIT)))
   end
@@ -103,11 +100,7 @@ class Api::V1::CollectionsController < Api::BaseController
     api_v1_account_collections_url(@account, pagination_params(offset: offset_param - limit_param(DEFAULT_COLLECTIONS_LIMIT)))
   end
 
-  def records_continue?
-    ((offset_param * limit_param(DEFAULT_COLLECTIONS_LIMIT)) + @collections.size) < @account.collections.size
-  end
-
   def offset_param
-    params[:offset].to_i
+    [params[:offset].to_i, 0].max
   end
 end

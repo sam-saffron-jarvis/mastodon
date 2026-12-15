@@ -774,7 +774,7 @@ class Report
 
   def reported_collections
     rows = if new_record?
-             self.class.read { |db| StatusGraphQueries::CollectionsByIds.call(db, ids: Array(@pending_collection_ids)) }
+             self.class.read { |db| FeaturedCollections::Queries::CollectionsByIds.call(db, ids: Array(@pending_collection_ids)) }
            else
              self.class.read { |db| ReportQueries::ReportedCollections.call(db, report_id: id) }
            end
@@ -813,7 +813,7 @@ class Report
     ids = Array(value).flatten.compact.map(&:to_i)
     @collection_ids_cache = nil
     if persisted?
-      allowed = self.class.read { |db| StatusGraphQueries::CollectionsByIds.call(db, ids:) }.map(&:id)
+      allowed = self.class.read { |db| FeaturedCollections::Queries::CollectionsByIds.call(db, ids:) }.map(&:id)
       links = CollectionReport.links_for_report(id)
       links.each { |link| link.destroy! unless allowed.include?(link.collection_id) }
       (ids.uniq & allowed).difference(links.map(&:collection_id)).each do |cid|
