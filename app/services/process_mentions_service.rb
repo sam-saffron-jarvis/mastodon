@@ -54,7 +54,7 @@ class ProcessMentionsService < BaseService
       "@#{mentioned_account.acct}"
     end
 
-    @status.save! if @status.persisted? && @status.changed?
+    @status.commit_mention_scan! if @status.persisted?
   end
 
   def build_mention(mentioned_account)

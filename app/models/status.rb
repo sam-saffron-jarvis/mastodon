@@ -1621,6 +1621,15 @@ class Status
 
   # --- persistence ---
 
+  # Stock saves a persisted status again after scanning mentions. Even if
+  # no mention changed, the successful save fires the update callbacks. Do
+  # not rewrite a concurrent edit or bump updated_at for a no-op scan.
+  def commit_mention_scan!
+    return save! if changed?
+
+    self.class.write { |_, transaction| transaction.after_commit { after_update_commit } }
+  end
+
   def save(**options)
     validate = options.fetch(:validate, true)
     prepare_timestamps

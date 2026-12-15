@@ -18,14 +18,9 @@ module Posting::Schedule
   end
 
   def validate_draft!(draft)
-    draft.valid?
-    poll = draft.preloadable_poll
-    if poll && !poll.valid?
-      poll.errors.each do |error|
-        draft.errors.import(error, attribute: :"poll.#{error.attribute}")
-      end
-    end
-    raise Mastodon::Persistence::RecordInvalid, draft if draft.errors.any?
+    # Like stock, a rejected validation draft is not a persisted resource;
+    # the API reports a generic error, not the underlying poll fields.
+    raise Mastodon::Persistence::RecordInvalid unless draft.valid? && (draft.preloadable_poll.nil? || draft.preloadable_poll.valid?)
   end
   private_class_method :validate_draft!
 

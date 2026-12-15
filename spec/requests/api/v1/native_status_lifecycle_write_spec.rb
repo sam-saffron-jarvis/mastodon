@@ -201,6 +201,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(content: '<p>Revised status</p>')
+      expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.updated', 'Status', status_id).twice
       expect(owned_status.reload).to have_attributes(text: 'Revised status', edited_at: be_present)
     end
 
@@ -229,6 +230,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(id: status_id.to_s, text: 'Original status')
       expect(Status.with_discarded.find(status_id)).to be_discarded
+      expect(StatusStat.find_by(status_id: status_id)).to have_attributes(reblogs_count: 0, replies_count: 0)
       expect(RemovalWorker).to have_enqueued_sidekiq_job(status_id, { 'redraft' => true }).once
     end
   end

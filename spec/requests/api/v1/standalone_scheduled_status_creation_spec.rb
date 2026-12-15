@@ -43,7 +43,12 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
 
     request_schedule(params.merge(poll: { options: %w(Same Same), expires_in: 60 }))
     expect(response).to have_http_status(:unprocessable_content)
-    expect(response.parsed_body.fetch(:error)).to include(I18n.t('polls.errors.duplicate_options'), I18n.t('polls.errors.duration_too_short'))
+    expect(response.parsed_body.fetch(:error)).to eq('Record invalid')
+
+    request_schedule(params.merge(poll: { options: %w(Same Same), expires_in: 3600 }))
+    expect(response).to have_http_status(:unprocessable_content)
+    request_schedule(params.merge(poll: { options: %w(One Two), expires_in: 60 }))
+    expect(response).to have_http_status(:unprocessable_content)
     expect(scheduled_status_count(user.account)).to eq(0)
     expect(Poll.where(account_id: user.account_id)).to be_empty
   end

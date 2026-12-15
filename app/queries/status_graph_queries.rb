@@ -601,6 +601,10 @@ module StatusGraphQueries
 
   StatusStatForStatus = one 'SELECT * FROM status_stats WHERE status_id = :status_id LIMIT 1'
   StatusStatById = one 'SELECT * FROM status_stats WHERE id = :id'
+  EnsureDiscardedStatusStat = exec <<~SQL
+    INSERT INTO status_stats (status_id, created_at, updated_at)
+    VALUES (:status_id, :now, :now) ON CONFLICT (status_id) DO NOTHING
+  SQL
   InsertStatusStat = one <<~SQL
     INSERT INTO status_stats (
       status_id, replies_count, favourites_count, reblogs_count, quotes_count,

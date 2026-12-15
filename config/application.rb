@@ -320,6 +320,7 @@ module Mastodon
         Reblogs::Queries::LockKeptTarget StatusGraphQueries::LockStatus
         StatusGraphQueries::UpdateStatusUri StatusGraphQueries::UpdateStatusPollId
         StatusGraphQueries::UpdateStatusConversation
+        StatusGraphQueries::EnsureDiscardedStatusStat
         StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat
         StatusGraphQueries::SetRemoteStatusCounts
         StatusGraphQueries::DecrementAccountStatusCount
