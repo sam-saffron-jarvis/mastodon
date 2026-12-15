@@ -611,14 +611,27 @@ module StatusGraphQueries
   SQL
   UpdateStatusStat = one <<~SQL
     UPDATE status_stats SET
-      replies_count = :replies_count, favourites_count = :favourites_count,
-      reblogs_count = :reblogs_count, quotes_count = :quotes_count,
-      untrusted_favourites_count = :untrusted_favourites_count,
-      untrusted_reblogs_count = :untrusted_reblogs_count, updated_at = :updated_at
+      replies_count = CASE WHEN :write_replies_count THEN :replies_count ELSE replies_count END,
+      favourites_count = CASE WHEN :write_favourites_count THEN :favourites_count ELSE favourites_count END,
+      reblogs_count = CASE WHEN :write_reblogs_count THEN :reblogs_count ELSE reblogs_count END,
+      quotes_count = CASE WHEN :write_quotes_count THEN :quotes_count ELSE quotes_count END,
+      untrusted_favourites_count = CASE WHEN :write_untrusted_favourites_count THEN :untrusted_favourites_count ELSE untrusted_favourites_count END,
+      untrusted_reblogs_count = CASE WHEN :write_untrusted_reblogs_count THEN :untrusted_reblogs_count ELSE untrusted_reblogs_count END,
+      updated_at = :updated_at
     WHERE id = :id
     RETURNING *
   SQL
   DeleteStatusStat = exec 'DELETE FROM status_stats WHERE id = :id'
+
+  SetRemoteStatusCounts = one <<~SQL
+    INSERT INTO status_stats (status_id, untrusted_favourites_count, untrusted_reblogs_count, created_at, updated_at)
+    VALUES (:status_id, :likes, :shares, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT (status_id) DO UPDATE SET
+      untrusted_favourites_count = COALESCE(EXCLUDED.untrusted_favourites_count, status_stats.untrusted_favourites_count),
+      untrusted_reblogs_count = COALESCE(EXCLUDED.untrusted_reblogs_count, status_stats.untrusted_reblogs_count),
+      updated_at = CURRENT_TIMESTAMP
+    RETURNING *
+  SQL
 
   IncrementAccountStatusCount = exec <<~SQL
     INSERT INTO account_stats (account_id, statuses_count, last_status_at, created_at, updated_at)

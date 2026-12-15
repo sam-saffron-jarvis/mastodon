@@ -461,11 +461,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
     return if likes.nil? && shares.nil?
 
-    status_stat = @status.status_stat || StatusStat.new(status_id: @status.id)
-    status_stat.untrusted_reblogs_count = shares unless shares.nil?
-    status_stat.untrusted_favourites_count = likes unless likes.nil?
-    status_stat.save!
-    @status.preload_status_stat(status_stat)
+    @status.update_remote_counts!(likes: likes, shares: shares)
   end
 
   def expected_type?

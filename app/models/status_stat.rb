@@ -34,9 +34,18 @@ class StatusStat
   attribute :created_at, T
   attribute :updated_at, T
 
+  validates :status, presence: true
+
   before_validation :clamp_untrusted_counts
 
   class << self
+    def create!(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      yield record if block_given?
+      record.save!
+      record
+    end
+
     def count
       read { |db| StatusGraphQueries::CountStatusStats.call(db) }
     end
@@ -79,6 +88,11 @@ class StatusStat
     @status = status_id && Status.find_by(id: status_id)
   end
 
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
+  end
+
   def preload_status(record)
     @status = record
     self
@@ -97,12 +111,19 @@ class StatusStat
     return false if validate && !valid?
 
     if new_record?
+      persist_belongs_to_records!([@status])
+      self.status_id = @status.id if @status
       row = self.class.write { |db| StatusGraphQueries::InsertStatusStat.call(db, **binds) }
     else
-      row = self.class.write { |db| StatusGraphQueries::UpdateStatusStat.call(db, id: id, **binds.except(:status_id, :created_at)) }
+      changed = changes
+      attrs = binds.except(:status_id, :created_at)
+      attrs.except(:updated_at).each_key { |key| attrs[:"write_#{key}"] = changed.key?(key.to_s) }
+      row = self.class.write { |db| StatusGraphQueries::UpdateStatusStat.call(db, id: id, **attrs) }
+      return false unless row
     end
     row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
     mark_persisted
+    @status&.preload_status_stat(self)
     true
   rescue PG::Error => e
     translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
@@ -134,6 +155,10 @@ class StatusStat
   end
 
   private
+
+  def reset_association_caches_for_reload
+    remove_instance_variable(:@status) if defined?(@status)
+  end
 
   def binds
     {
