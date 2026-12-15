@@ -28,6 +28,18 @@ RSpec.describe 'API V1 Annual Reports' do
     context 'with correct scope' do
       let(:scopes) { 'read:accounts' }
 
+      it 'returns only the owner’s pending reports even without linked statuses', :aggregate_failures do
+        pending = Fabricate(:generated_annual_report, account: user.account)
+        Fabricate(:generated_annual_report, account: user.account, viewed_at: Time.current)
+        Fabricate(:generated_annual_report)
+
+        get api_v1_annual_reports_path, headers: headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body[:annual_reports]).to match([include(year: pending.year, account_id: user.account_id.to_s)])
+        expect(response.parsed_body[:statuses]).to be_empty
+      end
+
       it 'returns http success' do
         get api_v1_annual_reports_path, headers: headers
 
@@ -198,6 +210,16 @@ RSpec.describe 'API V1 Annual Reports' do
   describe 'POST /api/v1/annual_reports/:id/read' do
     context 'with correct scope' do
       let(:scopes) { 'write:accounts' }
+
+      it 'cannot mark another account’s report as read or bind an out-of-range year', :aggregate_failures do
+        foreign = Fabricate(:generated_annual_report)
+        post read_api_v1_annual_report_path(id: foreign.year), headers: headers
+        expect(response).to have_http_status(:not_found)
+        expect(foreign.reload).not_to be_viewed
+
+        post read_api_v1_annual_report_path(id: 2**31), headers: headers
+        expect(response).to have_http_status(:not_found)
+      end
 
       it 'returns success and marks the report as read' do
         annual_report = Fabricate :generated_annual_report, account: user.account

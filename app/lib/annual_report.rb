@@ -54,18 +54,27 @@ class AnnualReport
   end
 
   def generate
-    return if GeneratedAnnualReport.exists?(account: @account, year: @year)
+    return if report_exists?
 
-    GeneratedAnnualReport.create(
-      account: @account,
-      year: @year,
-      schema_version: SCHEMA,
-      data: data,
-      share_key: SecureRandom.hex(8)
-    )
+    persist(data)
   end
 
   private
+
+  def report_exists?
+    GeneratedAnnualReport.exists?(account_id: @account.id, year: @year)
+  end
+
+  def persist(report_data)
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do
+      GeneratedAnnualReport.create(account_id: @account.id, year: @year, schema_version: SCHEMA,
+                                   data: report_data, share_key: SecureRandom.hex(8))
+    end
+  rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
+    # Only a confirmed winner for the original owner/year is success. Do not
+    # retry an insert of uncertain outcome or hide a different unique failure.
+    raise unless report_exists?
+  end
 
   def data
     with_read_replica do

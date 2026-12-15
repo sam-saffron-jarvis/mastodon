@@ -50,8 +50,7 @@ class GeneratedAnnualReport
     end
 
     def pending
-      @pending ||= GeneratedAnnualReport.read { |db| GeneratedAnnualReportQueries::PendingForAccount.call(db, account_id: @account_id) }
-                          .map { |row| GeneratedAnnualReport.from_row(row) }
+      @pending ||= GeneratedAnnualReport.pending_for_account(@account_id)
     end
 
     def destroy_all
@@ -100,6 +99,10 @@ class GeneratedAnnualReport
     def where(account_id: nil, account: nil, **attributes)
       id = account_id || account&.id || attributes[:account_id]
       Collection.new(account_id: id)
+    end
+
+    def pending_for_account(account_id)
+      read { |db| GeneratedAnnualReportQueries::PendingForAccount.call(db, account_id:) }.map { |row| from_row(row) }
     end
 
     def count
@@ -233,7 +236,7 @@ class GeneratedAnnualReport
   end
 
   def status_ids
-    data['top_statuses'].values
+    (data['top_statuses'] || {}).values.compact
   end
 
   private
