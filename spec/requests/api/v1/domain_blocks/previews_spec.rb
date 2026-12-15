@@ -7,7 +7,7 @@ RSpec.describe 'Domain Blocks Previews API' do
   let(:token)   { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: scopes) }
   let(:scopes)  { 'write:blocks' }
   let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
-  let(:account) { Fabricate(:account, user: user) }
+  let(:account) { user.account }
 
   describe 'GET /api/v1/domain_blocks/preview' do
     subject { get '/api/v1/domain_blocks/preview', params: { domain: domain }, headers: headers }
