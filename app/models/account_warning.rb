@@ -3,6 +3,7 @@
 class AccountWarning
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   ACTIONS = {
     'none' => 0,
@@ -60,6 +61,7 @@ class AccountWarning
     def to_a = @rows
     def empty? = @rows.empty?
     def any?(*a, &b) = @rows.any?(*a, &b)
+    def exists? = @rows.any?
     def first = @rows.first
     def last = @rows.last
     def size = @rows.size
@@ -87,6 +89,11 @@ class AccountWarning
     end
     def create(attrs = {}) = AccountWarning.create(@conditions.merge(attrs))
     def create!(attrs = {}) = AccountWarning.create!(@conditions.merge(attrs))
+
+    def where(overruled_at:)
+      self.class.new(@rows.select { |row| row.overruled_at == overruled_at }, conditions, parts, binds)
+    end
+
     def not(conditions = {})
       extra_parts = []
       extra_binds = {}
@@ -266,13 +273,27 @@ class AccountWarning
     define_method(:"#{name}_action?") { self[:action] == ACTIONS[name] }
   end
 
-  def account = Account.find_by(id: account_id)
-  def target_account = Account.find_by(id: target_account_id)
+  def account
+    assigned = assigned_association(:account)
+    return assigned if assigned && assigned.id == account_id
+
+    Account.find_by(id: account_id) if account_id
+  end
+
+  def target_account
+    assigned = assigned_association(:target_account)
+    return assigned if assigned && assigned.id == target_account_id
+
+    Account.find_by(id: target_account_id) if target_account_id
+  end
+
   def report = report_id ? Report.find_by(id: report_id) : nil
   def account=(value)
+    remember_association(:account, value)
     self.account_id = value&.id
   end
   def target_account=(value)
+    remember_association(:target_account, value)
     self.target_account_id = value&.id
   end
   def report=(value)
@@ -299,6 +320,9 @@ class AccountWarning
     self.text = text.to_s if text.nil?
     self.include_rule_violations = true if include_rule_violations.nil?
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    persist_assigned_association(:account, :account_id)
+    persist_assigned_association(:target_account, :target_account_id)
 
     if @new_record
       self.created_at ||= Time.current.floor(6)

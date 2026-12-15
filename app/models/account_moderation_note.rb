@@ -3,6 +3,7 @@
 class AccountModerationNote
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   CONTENT_SIZE_LIMIT = 2_000
   COLUMN_NAMES = %w(id content created_at updated_at account_id target_account_id).freeze
@@ -174,17 +175,34 @@ class AccountModerationNote
   def changed? = true
   def has_changes_to_save? = changed?
 
-  def account = Account.find_by(id: account_id)
-  def target_account = Account.find_by(id: target_account_id)
+  def account
+    assigned = assigned_association(:account)
+    return assigned if assigned && assigned.id == account_id
+
+    Account.find_by(id: account_id) if account_id
+  end
+
+  def target_account
+    assigned = assigned_association(:target_account)
+    return assigned if assigned && assigned.id == target_account_id
+
+    Account.find_by(id: target_account_id) if target_account_id
+  end
+
   def account=(value)
+    remember_association(:account, value)
     self.account_id = value&.id
   end
   def target_account=(value)
+    remember_association(:target_account, value)
     self.target_account_id = value&.id
   end
 
   def save(**options)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    persist_assigned_association(:account, :account_id)
+    persist_assigned_association(:target_account, :target_account_id)
 
     if @new_record
       self.created_at ||= Time.current.floor(6)
