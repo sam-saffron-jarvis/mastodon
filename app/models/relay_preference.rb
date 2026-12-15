@@ -29,6 +29,8 @@ class RelayPreference
   attribute :created_at, :datetime
   attribute :updated_at, :datetime
 
+  validates :account, :relay, presence: true
+
   attr_writer :account, :relay
 
   def initialize(attributes = nil)
@@ -42,6 +44,10 @@ class RelayPreference
 
     def model_name
       @model_name ||= ActiveModel::Name.new(self, nil, name)
+    end
+
+    def for_account(account_id)
+      read { |db| RelayPreferenceQueries::Rows.variant(:account).call(db, account_id:) }.map { |row| from_row(row) }
     end
 
     def where(attributes = {})
@@ -317,7 +323,7 @@ class RelayPreference
   end
 
   def save
-    return false if persisted?
+    return false if persisted? || !valid?
 
     insert_record
   end

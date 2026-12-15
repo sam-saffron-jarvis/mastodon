@@ -8,7 +8,7 @@ RSpec.describe Form::RelayPreferencesBatch do
   describe '#save' do
     subject { batch.save }
 
-    let!(:relay) { Fabricate(:relay, requires_opt_in: true) }
+    let!(:relay) { Fabricate(:relay, requires_opt_in: true, state: :accepted) }
     let(:relay_ids) { [] }
     let(:current_account) { Fabricate(:account) }
 
@@ -17,6 +17,25 @@ RSpec.describe Form::RelayPreferencesBatch do
         current_account:,
         relay_ids:
       )
+    end
+
+    it 'does not change an existing preference when the submitted relay is not offered' do
+      pending = Fabricate(:relay, requires_opt_in: true, state: :pending)
+      opted_in = RelayPreference.create!(account: current_account, relay:, enabled: true)
+      batch.relay_ids = [pending.id.to_s]
+
+      expect { subject }.to not_change(RelayPreference, :count)
+      expect(subject).to be false
+      expect(opted_in.reload).to be_enabled
+      expect(current_account).to_not be_blocking(relay.account)
+    end
+
+    it 'does not opt out of an unavailable relay that was not rendered in settings' do
+      pending = Fabricate(:relay, requires_opt_in: true, state: :pending)
+      preference = RelayPreference.create!(account: current_account, relay: pending, enabled: true)
+
+      expect { subject }.to not_change { preference.reload.enabled? }
+      expect(current_account).to_not be_blocking(pending.account)
     end
 
     context 'when user has not been opted-in before' do

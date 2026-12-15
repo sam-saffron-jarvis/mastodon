@@ -5,6 +5,7 @@
   %h1= t('relay_preferences.title')
 
 = simple_form_for @batch, url: settings_relay_preferences_path, method: :put do |f|
+  = render 'shared/error_messages', object: @batch
   %p.lead= t('relay_preferences.explanation_html', domain: site_hostname)
 
   .table-wrapper

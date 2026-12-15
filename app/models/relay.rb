@@ -67,6 +67,8 @@ class Relay
   validates :uri, presence: true, on: :create
   validate :uri_uniqueness, on: :create
   validates :inbox_url, :account_id, presence: true, on: :create
+  validates :direction, inclusion: { in: DIRECTIONS.keys }
+  validates :state, inclusion: { in: STATES.keys }
 
   normalizes :acct, with: ->(str) { str.strip.gsub(/\A@/, '') }
 
@@ -85,6 +87,10 @@ class Relay
 
     def states = STATES
     def directions = DIRECTIONS
+
+    def enabled_opt_in
+      rows_for(accepted: true, requires_opt_in: true, bidirectional: false, account_id: nil).map { |row| from_row(row) }
+    end
 
     def enabled
       Collection.new.tap { |c| c.enabled! }
@@ -374,6 +380,10 @@ class Relay
 
   def to_log_human_identifier
     uri
+  end
+
+  def valid?(context = nil)
+    super(context || (new_record? ? :create : :update))
   end
 
   def save(validate: true)

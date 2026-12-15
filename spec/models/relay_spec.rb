@@ -16,12 +16,30 @@ RSpec.describe Relay do
     it { is_expected.to validate_presence_of(:inbox_url).on(:create) }
     it { is_expected.to validate_presence_of(:uri).on(:create) }
     it { is_expected.to validate_presence_of(:account_id).on(:create) }
-    it { is_expected.to validate_uniqueness_of(:uri).on(:create) }
+    it 'rejects a duplicate URI without changing the existing relay' do
+      existing = Fabricate(:relay)
+      duplicate = Fabricate.build(:relay, uri: existing.uri)
+
+      expect { duplicate.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(duplicate.errors.added?(:uri, :taken)).to be true
+      expect(existing.reload).to be_persisted
+    end
   end
 
-  describe 'Enumerations' do
-    it { is_expected.to define_enum_for(:state) }
-    it { is_expected.to define_enum_for(:direction) }
+  describe 'State and direction' do
+    it 'persists accepted broadcast relays without making them bidirectional' do
+      relay = Fabricate(:relay, state: :accepted, direction: :broadcast)
+
+      expect(relay.reload).to be_enabled.and be_broadcast
+      expect(described_class.may_forward_to_mastodon.find_by(account: relay.account)).to be_nil
+    end
+
+    it 'rejects unknown states and directions rather than using defaults' do
+      relay = Fabricate.build(:relay, state: :invented, direction: :outward)
+
+      expect { relay.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(relay.errors.attribute_names).to include(:state, :direction)
+    end
   end
 
   describe 'Scopes' do
@@ -31,8 +49,8 @@ RSpec.describe Relay do
 
       it 'returns records in accepted state' do
         expect(described_class.enabled)
-          .to include(accepted_relay)
-          .and not_include(pending_relay)
+          .to contain_exactly(have_attributes(id: accepted_relay.id))
+        expect(described_class.find(pending_relay.id)).to be_pending
       end
     end
   end
