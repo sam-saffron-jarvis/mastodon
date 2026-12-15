@@ -24,7 +24,6 @@ module KeypairQueries
     SELECT id FROM keypairs
     WHERE account_id = :account_id AND (uri IS NULL OR uri <> ALL(:published_uris::text[]))
   SQL
-  Count = value 'SELECT count(*) FROM keypairs k'
   ExistsUri = value 'SELECT 1 AS one FROM keypairs WHERE uri = :uri /*except_id*/ LIMIT 1'
   ExistsUri.optional(:except_id, 'AND id <> :id')
   ExistsLocalFragment = value 'SELECT 1 AS one FROM keypairs WHERE account_id = :account_id AND local_fragment = :local_fragment /*except_id*/ LIMIT 1'

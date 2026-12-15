@@ -48,7 +48,6 @@ module RuleTranslationQueries
     WHERE r.deleted_at IS NULL
     ORDER BY t.language ASC
   SQL
-  Count = value 'SELECT COUNT(*) FROM rule_translations'
 
   ExistsByRuleAndLanguage = value <<~SQL
     SELECT 1 AS one FROM rule_translations WHERE rule_id = :rule_id AND language = :language AND id <> :except_id LIMIT 1

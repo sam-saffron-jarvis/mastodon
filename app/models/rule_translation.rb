@@ -72,10 +72,6 @@ class RuleTranslation
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find RuleTranslation with 'id'=#{id.inspect}")
     end
 
-    def count
-      read { |db| RuleTranslationQueries::Count.call(db) }
-    end
-
     def for_rule(rule_id)
       return [] unless rule_id
 

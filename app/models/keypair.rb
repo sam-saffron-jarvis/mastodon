@@ -43,11 +43,6 @@ class Keypair
     def ignored_columns = []
     def primary_key = 'id'
 
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def scope_attributes? = false
-
     def instantiate(attributes)
       return if attributes.nil?
 
@@ -180,10 +175,6 @@ class Keypair
       write { |db| KeypairQueries::DeleteByAccountId.call(db, account_id:) }
     end
 
-    def count
-      read { |db| KeypairQueries::Count.call(db) }
-    end
-
     def create(attributes = nil)
       record = new(attributes)
       record.save
@@ -301,17 +292,12 @@ class Keypair
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
 
   def changes
     baseline = @original_attributes || {}
     current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
   end
   def changed? = changes.any?
-  def has_changes_to_save? = changed?
-  def changed_attribute_names_to_save = changes.keys.map(&:to_sym)
 
   def account
     return @cached_account if @cached_account_id == account_id
@@ -421,11 +407,6 @@ class Keypair
   def update!(attributes = {})
     assign_attributes(attributes)
     save!
-  end
-
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    save(validate: false)
   end
 
   def reload

@@ -28,6 +28,20 @@ RSpec.describe Keypair do
       expect(keypair.reload.account).to eq(owner)
     end
 
+    it 'caches a missing owner until the foreign key changes' do
+      owner = Fabricate(:account)
+      keypair = described_class.new(account_id: -1)
+
+      reads = capture_notifications('sql.qsql') do
+        expect(keypair.account).to be_nil
+        expect(keypair.actor).to be_nil
+      end
+      expect(reads.count { |event| event.payload[:label] == 'AccountQueries::Find' }).to eq(1)
+
+      keypair.account_id = owner.id
+      expect(keypair.account).to eq(owner)
+    end
+
     it 'uses the assigned owner without reading it again' do
       owner = Fabricate(:account)
       keypair = described_class.new(account: owner)
