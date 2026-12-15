@@ -18,13 +18,13 @@ module Admin
     CountMatching.optional(:matching_action, 'AND action = :action')
       .optional(:specific_target, 'AND target_type = :target_type AND target_id = :target_id')
 
-    Actors = many <<~SQL
-      SELECT a.id, a.username /*account_attributes*/ FROM accounts a
-      WHERE EXISTS (SELECT 1 FROM admin_action_logs l WHERE l.account_id = a.id)
+    fragment :actors, <<~SQL.squish
+      FROM accounts a WHERE EXISTS (SELECT 1 FROM admin_action_logs l WHERE l.account_id = a.id)
       ORDER BY a.username ASC, a.id DESC
     SQL
 
-    Actors.optional(:account_attributes, ", to_jsonb(a) - 'private_key' AS account_attributes")
+    Actors = many 'SELECT a.id, a.username {actors}'
+    ActorAccounts = many "SELECT to_jsonb(a) - 'private_key' AS account_attributes {actors}"
 
     fragment :review_filter, <<~SQL.squish
       FROM admin_action_logs WHERE TRUE /*by_actor*/ /*by_action_type*/ /*about_account*/

@@ -524,7 +524,7 @@ class Account
     def reorder(ordering = nil) = ordering.nil? ? self : order(ordering)
     def where_not(conditions) = not(conditions)
     def auditable
-      read { |db| Admin::ActionLogQueries::Actors.variant(:account_attributes).call(db) }
+      read { |db| Admin::ActionLogQueries::ActorAccounts.call(db) }
         .map { |row| instantiate(row.account_attributes) }
     end
 
