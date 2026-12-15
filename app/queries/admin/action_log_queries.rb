@@ -19,10 +19,12 @@ module Admin
       .optional(:specific_target, 'AND target_type = :target_type AND target_id = :target_id')
 
     Actors = many <<~SQL
-      SELECT a.id, a.username FROM accounts a
+      SELECT a.id, a.username /*account_attributes*/ FROM accounts a
       WHERE EXISTS (SELECT 1 FROM admin_action_logs l WHERE l.account_id = a.id)
       ORDER BY a.username ASC, a.id DESC
     SQL
+
+    Actors.optional(:account_attributes, ", to_jsonb(a) - 'private_key' AS account_attributes")
 
     fragment :review_filter, <<~SQL.squish
       FROM admin_action_logs WHERE TRUE /*by_actor*/ /*by_action_type*/ /*about_account*/

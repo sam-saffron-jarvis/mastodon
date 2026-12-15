@@ -152,8 +152,10 @@ module Admin
       def pluck(*columns)
         rows = read { |db| ActionLogQueries::Rows.call(db) }
         rows.map do |row|
-          values = columns.map { |column| row.public_send(column) }
-          values.one? ? values.first : values
+          values = columns.map do |column|
+            column.to_sym == :recorded_changes ? from_row(row).recorded_changes : row.public_send(column)
+          end
+          values.size == 1 ? values.first : values
         end
       end
 
