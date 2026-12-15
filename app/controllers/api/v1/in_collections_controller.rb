@@ -19,7 +19,7 @@ class Api::V1::InCollectionsController < Api::BaseController
     cache_if_unauthenticated!
     authorize @account, :index_featured_in_collections?
 
-    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json
+    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json, root: :collections
   end
 
   private

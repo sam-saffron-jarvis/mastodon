@@ -27,7 +27,7 @@ class Api::V1::CollectionsController < Api::BaseController
     cache_if_unauthenticated!
     authorize @account, :index_collections?
 
-    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json
+    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json, root: :collections
   rescue Mastodon::NotPermittedError
     render json: { collections: [] }
   end
