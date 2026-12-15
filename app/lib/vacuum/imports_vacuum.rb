@@ -4,8 +4,8 @@ class Vacuum::ImportsVacuum
   BATCH_SIZE = 1000
 
   def perform
-    prune(BulkImportQueries::ExpireBatch.variant(:unconfirmed), BulkImport::CONFIRM_PERIOD.ago, state: BulkImport.state_code(:unconfirmed))
-    prune(BulkImportQueries::ExpireBatch, BulkImport::ARCHIVE_PERIOD.ago)
+    prune(BulkImports::Queries::ExpireBatch.variant(:unconfirmed), BulkImport::CONFIRM_PERIOD.ago, state: BulkImport.state_code(:unconfirmed))
+    prune(BulkImports::Queries::ExpireBatch, BulkImport::ARCHIVE_PERIOD.ago)
   end
 
   private

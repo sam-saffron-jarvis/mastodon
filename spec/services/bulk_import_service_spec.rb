@@ -35,8 +35,7 @@ RSpec.describe BulkImportService do
 
         stub_resolve_account_and_drain_workers
 
-        expect(Account.joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id').where(follow_requests: { account_id: account.id }).map(&:acct))
-          .to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
+        expect(pending_follow_handles).to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
       end
     end
 
@@ -72,8 +71,7 @@ RSpec.describe BulkImportService do
 
         stub_resolve_account_and_drain_workers
 
-        expect(Account.joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id').where(follow_requests: { account_id: account.id }).map(&:acct))
-          .to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
+        expect(pending_follow_handles).to contain_exactly('user@foo.bar', 'unknown@unknown.bar')
       end
     end
 
@@ -456,6 +454,11 @@ RSpec.describe BulkImportService do
         .jobs
         .pluck('args')
         .flatten
+    end
+
+    def pending_follow_handles
+      targets = [Account.find_remote!('user', 'foo.bar'), Account.find_remote!('unknown', 'unknown.bar')]
+      FollowRequests.outgoing(account.id, targets.map(&:id)).map { |request| request.target_account.acct }
     end
 
     def bookmark_uris

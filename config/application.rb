@@ -632,21 +632,20 @@ module Mastodon
         BackupQueries::Update
         BackupQueries::Delete
         BackupQueries::DeleteWhere
-        BulkImportQueries::Insert
-        BulkImportQueries::Update
-        BulkImportQueries::Schedule
-        BulkImportQueries::Cancel
-        BulkImportQueries::StartScheduled
-        BulkImportQueries::FinishProcessing
-        BulkImportQueries::FailedRow
-        BulkImportQueries::ImportedRow
-        BulkImportQueries::ExpireBatch BulkImportQueries::ExpireBatch[unconfirmed]
-        BulkImportQueries::Delete
-        BulkImportQueries::DeleteWhere
+        BulkImports::Queries::Insert
+        BulkImports::Queries::Update
+        BulkImports::Queries::Schedule
+        BulkImports::Queries::Cancel
+        BulkImports::Queries::StartScheduled
+        BulkImports::Queries::FinishProcessing
+        BulkImports::Queries::FailedRow
+        BulkImports::Queries::ImportedRow
+        BulkImports::Queries::ExpireBatch BulkImports::Queries::ExpireBatch[unconfirmed]
+        BulkImports::Queries::Delete
+        BulkImports::Queries::DeleteWhere
         BulkImportRowQueries::Insert
         BulkImportRowQueries::Delete
         BulkImportRowQueries::DeleteWhere
-        BulkImportRowQueries::DeleteForImport
       ).freeze,
       user_invite_request_write: %w(
         UserInviteRequestQueries::Insert

@@ -3,9 +3,93 @@
 require 'rails_helper'
 
 RSpec.describe BulkImport do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:account).required }
-    it { is_expected.to have_many(:rows).class_name('BulkImportRow').inverse_of(:bulk_import).dependent(:delete_all) }
+  describe 'ownership' do
+    it 'rejects an import without an owner before inserting a row' do
+      import = described_class.new(type: :lists, state: :unconfirmed)
+
+      expect { import.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(import.errors.of_kind?(:account, :required)).to be(true)
+      expect(import).not_to be_persisted
+    end
+
+    it 'keeps a scoped builder and reused history on the same owner', :aggregate_failures do
+      owner = Fabricate(:account)
+      other = Fabricate(:account)
+      history = described_class.where(account_id: owner.id)
+      unconfirmed = history.create!(account: other, account_id: other.id, type: :lists, state: :unconfirmed)
+      finished = history.create!(type: :lists, state: :finished)
+      foreign = Fabricate(:bulk_import, account: other)
+
+      expect(history.state_unconfirmed.to_a).to contain_exactly(unconfirmed)
+      expect(history.state_finished.to_a).to contain_exactly(finished)
+      expect { history.find(foreign.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(history.to_a).to contain_exactly(unconfirmed, finished)
+      expect(unconfirmed.reload.account).to eq(owner)
+    end
+
+    it 'does not mutate a persisted identity or delete another import’s rows' do
+      original = Fabricate(:bulk_import)
+      other = Fabricate(:bulk_import)
+      row = other.rows.create!(data: { 'acct' => 'member@example.com' })
+      original.id = other.id
+
+      expect { original.update!(original_filename: 'forged.csv') }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { original.destroy! }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(other.reload.rows.to_a).to contain_exactly(row)
+      expect(other.original_filename).not_to eq('forged.csv')
+    end
+  end
+
+  describe 'standalone lifecycle', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'claims a scheduled import once and consumes successful rows exactly once', :aggregate_failures do
+      import = Fabricate(:bulk_import, state: :unconfirmed, total_items: 2)
+      first = import.rows.create!(data: { 'acct' => 'first@example.com' })
+      second = import.rows.create!(data: { 'acct' => 'second@example.com' })
+      other = Fabricate(:bulk_import)
+      foreign = other.rows.create!(data: { 'acct' => 'foreign@example.com' })
+      owner = import.account
+
+      with_standalone_writer do
+        expect { import.schedule_for!(other.account) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        import.schedule_for!(owner)
+        expect { import.cancel_for!(owner) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(described_class.start_scheduled(import.id)).to be_state_in_progress
+        expect(described_class.start_scheduled(import.id)).to be_nil
+        expect(described_class.progress!(import.id, row_id: foreign.id, imported: true)).to eq(0)
+        expect(described_class.progress!(import.id, row_id: first.id, imported: true)).to eq(1)
+        expect(described_class.progress!(import.id, row_id: first.id, imported: true)).to eq(0)
+        expect(described_class.progress!(import.id, row_id: second.id, imported: false)).to eq(1)
+      end
+
+      expect(import.reload).to have_attributes(state: 'finished', processed_items: 2, imported_items: 1, finished_at: be_present)
+      expect(import.rows.to_a).to contain_exactly(second)
+      expect(other.rows.to_a).to contain_exactly(foreign)
+    end
+
+    it 'deletes its rows with the parent and keeps all rows on rollback', :aggregate_failures do
+      import = Fabricate(:bulk_import)
+      row = import.rows.create!(data: { 'acct' => 'member@example.com' })
+      other = Fabricate(:bulk_import)
+      foreign = other.rows.create!(data: { 'acct' => 'foreign@example.com' })
+
+      with_standalone_writer do |source|
+        source.transaction do
+          import.destroy!
+          expect(BulkImportRow.exists?(row.id)).to be(false)
+          raise Mastodon::Persistence::Rollback
+        end
+        expect(described_class.exists?(import.id)).to be(true)
+        expect(BulkImportRow.exists?(row.id)).to be(true)
+        expect(import).to be_persisted
+        import.destroy!
+      end
+
+      expect(described_class.exists?(import.id)).to be(false)
+      expect(BulkImportRow.exists?(row.id)).to be(false)
+      expect(BulkImportRow.exists?(foreign.id)).to be(true)
+    end
   end
 
   describe 'Validations' do

@@ -30,6 +30,4 @@ module BulkImportRowQueries
     WHERE (:bulk_import_id::bigint IS NULL OR bulk_import_id = :bulk_import_id::bigint)
       AND (:ids::bigint[] IS NULL OR id = ANY(:ids::bigint[]))
   SQL
-
-  DeleteForImport = exec 'DELETE FROM bulk_import_rows WHERE bulk_import_id = :bulk_import_id'
 end

@@ -48,6 +48,10 @@ module Lists
         end
       end
 
+      def clear_owned_lists(account_id)
+        ListQueries.db { |db| ListQueries::DeleteMembershipsForOwnedLists.call(db, account_id:) }
+      end
+
       def all
         rows = ListQueries.db { |db| ListQueries::AllMemberships.call(db) }
         rows.map { |row| from_row(row) }

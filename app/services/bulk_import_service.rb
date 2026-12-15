@@ -185,9 +185,7 @@ class BulkImportService < BaseService
 
       # As list membership changes do not retroactively change timeline
       # contents, simplify things by just clearing everything
-      ListQueries.db do |db|
-        ListQueries::DeleteMembershipsForOwnedLists.call(db, account_id: @account.id)
-      end
+      Lists::Membership.clear_owned_lists(@account.id)
     end
 
     included_lists.each do |title|
