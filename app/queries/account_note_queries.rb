@@ -48,7 +48,6 @@ module AccountNoteQueries
 
   Delete = exec 'DELETE FROM account_notes WHERE id = :id'
   DeleteByIds = exec 'DELETE FROM account_notes WHERE id = ANY(:ids::bigint[])'
-  DeleteByAccountId = exec 'DELETE FROM account_notes WHERE account_id = :account_id'
   ExistsPair = value 'SELECT 1 AS one FROM account_notes WHERE account_id = :account_id AND target_account_id = :target_account_id LIMIT 1'
   ExistsPairExcept = value 'SELECT 1 AS one FROM account_notes WHERE account_id = :account_id AND target_account_id = :target_account_id AND id <> :except_id LIMIT 1'
 end

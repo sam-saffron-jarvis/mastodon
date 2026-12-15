@@ -147,9 +147,7 @@ module Mastodon
         AppealQueries::Insert
         AppealQueries::Approve
         AppealQueries::Reject
-        AppealQueries::ReassignAccountId
         AppealQueries::Delete
-        AppealQueries::DeleteByAccountWarningId
       ).freeze,
       terms_of_service_write: %w(
         InstanceTerms::Queries::Insert
@@ -211,7 +209,6 @@ module Mastodon
         AccountDomainBlockQueries::Insert
         AccountDomainBlockQueries::Update
         AccountDomainBlockQueries::Delete
-        AccountDomainBlockQueries::DeleteByIds
         AccountDomainBlockQueries::DeleteByAccountId
       ).freeze,
       account_note_write: %w(
@@ -220,14 +217,12 @@ module Mastodon
         AccountNoteQueries::Update
         AccountNoteQueries::Delete
         AccountNoteQueries::DeleteByIds
-        AccountNoteQueries::DeleteByAccountId
       ).freeze,
       account_pin_write: %w(
         AccountPinQueries::Insert
         AccountPinQueries::ReassignOwner AccountPinQueries::ReassignTarget
         AccountPinQueries::Delete
         AccountPinQueries::DeleteByIds
-        AccountPinQueries::DeleteByAccountId
       ).freeze,
       account_deletion_request_write: %w(
         AccountDeletionRequestQueries::Insert
@@ -430,7 +425,6 @@ module Mastodon
         WebauthnCredentialQueries::AdvanceVerifiedSignCount
         WebauthnCredentialQueries::Insert
         WebauthnCredentialQueries::InsertWithId
-        WebauthnCredentialQueries::UpdateAll
         WebauthnCredentialQueries::Delete
         WebauthnCredentialQueries::DeleteByUser
         SessionActivationQueries::Insert
@@ -647,7 +641,6 @@ module Mastodon
         AccountReachFilterQueries::InsertWithId
         AccountReachFilterQueries::UpdateAll
         AccountReachFilterQueries::Delete
-        AccountReachFilterQueries::DeleteByIds
         AccountReachFilterQueries::DeleteByAccountId
       ).freeze,
       keypair_write: %w(
@@ -667,6 +660,7 @@ module Mastodon
         StatusCleanup::Queries::DeleteByAccountId
       ).freeze,
       account_stat_write: %w(
+        AccountStatQueries::ReassignAccount
         AccountStatQueries::Insert
         AccountStatQueries::InsertWithId
         AccountStatQueries::UpdateAll

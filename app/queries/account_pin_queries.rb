@@ -53,5 +53,4 @@ module AccountPinQueries
 
   Delete = exec 'DELETE FROM account_pins WHERE id = :id'
   DeleteByIds = exec 'DELETE FROM account_pins WHERE id = ANY(:ids::bigint[])'
-  DeleteByAccountId = exec 'DELETE FROM account_pins WHERE account_id = :account_id'
 end

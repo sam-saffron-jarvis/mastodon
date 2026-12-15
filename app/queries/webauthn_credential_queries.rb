@@ -34,11 +34,6 @@ module WebauthnCredentialQueries
       AND sign_count = :verified_count AND (:new_count > sign_count OR (sign_count = 0 AND :new_count = 0))
     RETURNING sign_count, updated_at
   SQL
-  UpdateAll = one <<~SQL
-    UPDATE webauthn_credentials SET nickname = :nickname, public_key = :public_key, sign_count = :sign_count,
-      updated_at = :updated_at, external_id = :external_id, user_id = :user_id
-    WHERE id = :id RETURNING id, updated_at
-  SQL
   Delete = one <<~SQL
     DELETE FROM webauthn_credentials w WHERE w.id = :id AND w.user_id IS NOT DISTINCT FROM :user_id::bigint
     RETURNING to_jsonb(w) AS attributes

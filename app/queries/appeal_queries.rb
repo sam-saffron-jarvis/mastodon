@@ -40,10 +40,6 @@ module AppealQueries
     WHERE id = :id AND approved_at IS NULL AND rejected_at IS NULL
   SQL
 
-  ReassignAccountId = exec <<~SQL
-    UPDATE appeals SET account_id = :value, updated_at = :updated_at WHERE id = :id
-  SQL
 
   Delete = exec 'DELETE FROM appeals WHERE id = :id'
-  DeleteByAccountWarningId = exec 'DELETE FROM appeals WHERE account_warning_id = :account_warning_id'
 end

@@ -59,7 +59,6 @@ module AccountDomainBlockQueries
   SQL
 
   Delete = exec 'DELETE FROM account_domain_blocks WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM account_domain_blocks WHERE id = ANY(:ids::bigint[])'
   DeleteByAccountId = exec 'DELETE FROM account_domain_blocks WHERE account_id = :account_id'
   ExistsByAccountAndDomain = value 'SELECT 1 AS one FROM account_domain_blocks WHERE account_id = :account_id AND domain = :domain LIMIT 1'
   ExistsByAccountAndDomainExcept = value 'SELECT 1 AS one FROM account_domain_blocks WHERE account_id = :account_id AND domain = :domain AND id <> :except_id LIMIT 1'

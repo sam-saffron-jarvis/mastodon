@@ -25,6 +25,5 @@ module AccountReachFilterQueries
     WHERE id = :id RETURNING id, updated_at
   SQL
   Delete = exec 'DELETE FROM account_reach_filters WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM account_reach_filters WHERE id = ANY(:ids::bigint[])'
   DeleteByAccountId = exec 'DELETE FROM account_reach_filters WHERE account_id = :account_id'
 end
