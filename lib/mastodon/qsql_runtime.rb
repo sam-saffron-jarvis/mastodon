@@ -532,7 +532,9 @@ module Mastodon
               value
             rescue Exception
               begin
-                if db.pg.transaction_status == PG::PQTRANS_INERROR
+                # Ruby failures leave PostgreSQL in a valid transaction, but the
+                # inner writes must still be undone before the caller can rescue.
+                if [PG::PQTRANS_INTRANS, PG::PQTRANS_INERROR].include?(db.pg.transaction_status)
                   db.pg.exec("ROLLBACK TO SAVEPOINT #{savepoint}").clear
                 end
                 db.pg.exec("RELEASE SAVEPOINT #{savepoint}").clear if db.pg.transaction_status == PG::PQTRANS_INTRANS
