@@ -1580,7 +1580,14 @@ class Account
 
   def touch(*names, time: Time.current)
     stamp = time.floor(6)
-    update_columns(names.index_with(stamp).merge(updated_at: stamp))
+    attributes = names.index_with(stamp).merge(updated_at: stamp)
+    return update_columns(attributes) unless Mastodon::Feature.fasp_enabled?
+
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
+      touched = update_columns(attributes)
+      announce_fasp(:update, transaction:) if touched && saved_changes.any?
+      touched
+    end
   end
 
   def delete
@@ -1885,7 +1892,7 @@ class Account
   end
 
   def run_after_commit(action)
-    announce_fasp(action)
+    announce_fasp_after_commit(action)
     if action == :create
       refresh_instances_view
     end
@@ -1963,7 +1970,7 @@ class Account
 
   def run_after_destroy_commit
     enqueue_remove_from_public_statuses_index if indexable?
-    announce_fasp(:destroy)
+    announce_fasp_after_commit(:destroy)
   end
 
   # ---------------------------------------------------------------------------
@@ -2594,12 +2601,21 @@ class Account
     TriggerWebhookWorker.perform_async('account.updated', 'Account', id) if local?
   end
 
-  def announce_fasp(action)
+  def announce_fasp_after_commit(action)
+    return unless Mastodon::Feature.fasp_enabled?
+
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
+      announce_fasp(action, transaction:)
+    end
+  end
+
+  def announce_fasp(action, transaction:)
     return unless Mastodon::Feature.fasp_enabled?
     return unless discoverable? || (action == :update && saved_change_to_discoverable?)
 
     uri = ActivityPub::TagManager.instance.uri_for(self)
-    Fasp::AnnounceAccountLifecycleEventWorker.perform_async(uri, action.to_s == 'destroy' ? 'delete' : (action == :create ? 'new' : 'update'))
+    event = { create: 'new', update: 'update', destroy: 'delete' }.fetch(action)
+    transaction.after_commit { Fasp::AnnounceAccountLifecycleEventWorker.perform_async(uri, event) }
   end
 
   def create_canonical_email_block!

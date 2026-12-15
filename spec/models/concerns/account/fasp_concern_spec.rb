@@ -39,8 +39,21 @@ RSpec.describe Account::FaspConcern, feature: :fasp do
     context 'when account is discoverable' do
       let(:account) { Fabricate(:account, domain: 'example.com') }
 
-      it 'queues a job to notify provider' do
-        expect { account.touch }.to enqueue_sidekiq_job(Fasp::AnnounceAccountLifecycleEventWorker)
+      it 'queues a job to notify provider when the touch commits' do
+        uri = ActivityPub::TagManager.instance.uri_for(account)
+
+        expect { account.touch }.to enqueue_sidekiq_job(Fasp::AnnounceAccountLifecycleEventWorker).with(uri, 'update')
+      end
+
+      it 'does not announce a profile change or touch that rolls back' do
+        Account.transaction(requires_new: true) do
+          account.update!(display_name: 'Not committed')
+          account.touch
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(Fasp::AnnounceAccountLifecycleEventWorker).to_not have_enqueued_sidekiq_job
+        expect(account.reload.display_name).not_to eq('Not committed')
       end
     end
 
