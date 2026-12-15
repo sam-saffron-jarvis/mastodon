@@ -194,7 +194,7 @@ class PostStatusService < BaseService
       raise Mastodon::Persistence::RecordInvalid, draft unless draft.valid?
 
       draft.delete
-      return @status = NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
+      return @status = persist_scheduled_status!
     end
     standalone = standalone_schedule?(attributes)
     status_for_validation = if standalone
@@ -220,6 +220,18 @@ class PostStatusService < BaseService
     end
   rescue Antispam::SilentlyDrop
     @status = NativeScheduledStatus.unsaved(account_id: @account.id, **scheduled_status_attributes)
+  end
+
+  def persist_scheduled_status!
+    return NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes) if @media.empty?
+
+    Status.write do |db|
+      ids = @media.map(&:id)
+      locked = read_unattached_media(ids, db: db)
+      validate_media_claim!(ids, locked)
+      @media = locked
+      NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
+    end
   end
 
   def standalone_schedule?(attributes)
@@ -376,19 +388,27 @@ class PostStatusService < BaseService
                @account.media_attachments.where(status_id: nil).where(id: ids.take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:to_i))
              end
 
-    not_found_ids = ids.map(&:to_i) - @media.map(&:id)
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_found', ids: not_found_ids.join(', ')) if not_found_ids.any?
-
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video') if @media.size > 1 && @media.find(&:audio_or_video?)
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready') if @media.any?(&:not_processed?)
+    validate_media_claim!(ids.map(&:to_i), @media)
   end
 
-  def read_unattached_media(ids)
+  def validate_media_claim!(ids, media)
+    not_found_ids = ids - media.map(&:id)
+    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_found', ids: not_found_ids.join(', ')) if not_found_ids.any?
+
+    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video') if media.size > 1 && media.any?(&:audio_or_video?)
+    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready') if media.any?(&:not_processed?)
+  end
+
+  def read_unattached_media(ids, db: nil)
     return [] if ids.empty?
 
-    rows = Status.read do |db|
-      StatusGraphQueries::UnattachedMediaForAccount.call(db, account_id: @account.id, ids: ids)
-    end
+    query = StatusGraphQueries::UnattachedMediaForAccount
+    args = { account_id: @account.id, ids: ids }
+    rows = if db
+             query.variant(:lock).call(db, **args)
+           else
+             Status.read { |reader| query.call(reader, **args) }
+           end
     rows.map do |row|
       MediaAttachment.instantiate(row.to_h.stringify_keys).tap { |media| media.preload_account(@account) }
     end
