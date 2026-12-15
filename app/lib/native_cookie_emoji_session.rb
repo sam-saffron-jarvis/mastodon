@@ -38,6 +38,11 @@ module NativeCookieEmojiSession
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
   end
 
+  def stock_user_deserializer?
+    serializer = User.method(:serialize_from_session)
+    serializer.owner == User.singleton_class && serializer.source_location&.first == Rails.root.join('app/models/user.rb').to_s
+  end
+
   def deserialize(env, data)
     return unless env[KEY] == :ready && data.is_a?(Array) && data.size == 2
 
@@ -48,7 +53,8 @@ module NativeCookieEmojiSession
     return unless rows
 
     user = NativeApiAuth.instantiate(User, rows.first&.attributes)
-    return [nil] unless user && user.authenticatable_salt == salt
+    actual_salt = user&.authenticatable_salt
+    return [nil] unless actual_salt.present? && Devise.secure_compare(actual_salt.to_s, salt)
 
     env[KEY] = :user
     [user.extend(AccountRead)]
@@ -76,8 +82,10 @@ module NativeCookieEmojiSession
   end
 
   def read(model, query, **binds)
-    return unless ActiveRecord.query_transformers.empty?
-    return if model.current_scope || model.global_current_scope || model.default_scopes?
+    unless Mastodon::QsqlRuntime.ar_free?
+      return unless ActiveRecord.query_transformers.empty?
+      return if model.respond_to?(:current_scope) && (model.current_scope || model.global_current_scope || model.default_scopes?)
+    end
 
     HomeTimelineDatabase.read_status_creation(model) { |db| [query.call(db, **binds)] }
   end

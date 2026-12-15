@@ -421,7 +421,7 @@ Warden::SessionSerializer.prepend(Module.new do
     return super unless respond_to?(:user_deserialize) &&
                         method(:user_deserialize).source_location&.first == Devise.method(:configure_warden!).source_location&.first &&
                         Devise.mappings[:user]&.to.equal?(User) &&
-                        User.method(:serialize_from_session).owner == Devise::Models::Authenticatable::ClassMethods
+                        NativeCookieEmojiSession.stock_user_deserializer?
 
     data = session[key_for(scope)]
     return unless data
