@@ -32,7 +32,7 @@ module Auth::TwoFactorAuthenticationConcern
   def valid_otp_attempt?(user)
     user.validate_and_consume_otp!(user_params[:otp_attempt]) ||
       user.invalidate_otp_backup_code!(user_params[:otp_attempt])
-  rescue OpenSSL::Cipher::CipherError
+  rescue OpenSSL::Cipher::CipherError, ActiveRecord::Encryption::Errors::Decryption
     false
   end
 

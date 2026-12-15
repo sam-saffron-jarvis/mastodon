@@ -1058,7 +1058,8 @@ class User
     attributes.each do |key, value|
       next unless COLUMN_NAMES.include?(key)
 
-      self[key] = value
+      # Database rows already hold ciphertext for otp_secret.
+      @attributes.write_from_user(key, value)
     end
     @original_attributes = current_attributes
     @saved_changes = {}
@@ -1068,15 +1069,17 @@ class User
   private :init_from_row
 
   def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
+    value = raw_attribute(attribute)
+    attribute.to_s == 'otp_secret' && value ? Keypair.encryption_type.deserialize(value) : value
   end
 
   def []=(attribute, value)
+    value = Keypair.encryption_type.serialize(value) if attribute.to_s == 'otp_secret' && !value.nil?
     @attributes.write_from_user(attribute.to_s, value)
   end
 
   def raw_attribute(name)
-    self[name]
+    @attributes.fetch_value(name.to_s)
   end
   private :raw_attribute
 
@@ -1498,13 +1501,14 @@ class User
 
   def persist_update
     binds = attributes_for_database.except(:created_at).merge(updated_at: updated_at&.floor(6))
-    query = if changes.key?('consumed_timestep')
-              UserQueries::UpdateAll.variant(:consumed_timestep)
-            else
-              binds.delete(:consumed_timestep)
-              UserQueries::UpdateAll
-            end
-    self.class.write { |db| query.call(db, **binds) }
+    diff = changes
+    parts = %i(consumed_timestep otp_secret otp_required_for_login).select do |attribute|
+      next true if diff.key?(attribute.to_s)
+
+      binds.delete(attribute)
+      false
+    end
+    self.class.write { |db| UserQueries::UpdateAll.variant(*parts).call(db, **binds) }
   end
   private :persist_update
 
@@ -1865,6 +1869,14 @@ class User
 
   def otp_enabled? = otp_required_for_login?
 
+  # Store the ciphertext in the model snapshot and decrypt only for OTP use.
+  # The same encryption type as Keypair keeps Rails' encrypted format and key rotation support.
+  def otp_secret = self[:otp_secret]
+
+  def otp_secret=(value)
+    self[:otp_secret] = value
+  end
+
   def current_otp
     ROTP::TOTP.new(otp_secret).now
   end
@@ -2224,7 +2236,10 @@ class User
 
     timestep = timestamp / totp.interval
     row = self.class.write do |db|
-      UserQueries::ConsumeOtp.call(db, id: id, consumed_timestep: timestep, updated_at: Time.current.floor(6), expected_updated_at: @original_attributes['updated_at'])
+      UserQueries::ConsumeOtp.call(
+        db, id: id, consumed_timestep: timestep, updated_at: Time.current.floor(6),
+        expected_updated_at: @original_attributes['updated_at'], expected_otp_secret: @original_attributes['otp_secret']
+      )
     end
     return false unless row
 

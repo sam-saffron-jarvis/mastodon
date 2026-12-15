@@ -127,8 +127,8 @@ module UserQueries
       last_sign_in_at = :last_sign_in_at,
       locale = :locale,
       otp_backup_codes = :otp_backup_codes::varchar[],
-      otp_required_for_login = :otp_required_for_login,
-      otp_secret = :otp_secret,
+      /*otp_required_for_login*/
+      /*otp_secret*/
       require_tos_interstitial = :require_tos_interstitial,
       reset_password_sent_at = :reset_password_sent_at,
       reset_password_token = :reset_password_token,
@@ -146,10 +146,13 @@ module UserQueries
     RETURNING id, updated_at
   SQL
   UpdateAll.optional(:consumed_timestep, 'consumed_timestep = :consumed_timestep,')
+    .optional(:otp_required_for_login, 'otp_required_for_login = :otp_required_for_login,')
+    .optional(:otp_secret, 'otp_secret = :otp_secret,')
 
   ConsumeOtp = one <<~SQL.squish
     UPDATE users SET consumed_timestep = :consumed_timestep, updated_at = :updated_at
     WHERE id = :id AND updated_at IS NOT DISTINCT FROM :expected_updated_at
+      AND otp_secret IS NOT DISTINCT FROM :expected_otp_secret
       AND (consumed_timestep IS NULL OR consumed_timestep < :consumed_timestep)
     RETURNING updated_at
   SQL
