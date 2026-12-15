@@ -352,6 +352,7 @@ class MediaAttachment
     def cast_record_id(value)
       MediaAttachment.cast_id(value.respond_to?(:id) ? value.id : value)
     end
+
     public
 
     alias to_ary to_a
@@ -372,9 +373,14 @@ class MediaAttachment
     def size = to_a.size
     alias length size
     def count(*a, &b) = a.empty? && !b ? (@to_a&.size || run_query(MediaAttachmentQueries::Count)) : to_a.count(*a, &b)
-    def first(*) = to_a.first(*)
+    def first(count = nil)
+      return load_records(limit: count.to_i) unless count.nil?
+
+      load_records(limit: 1).first
+    end
+    alias take first
+
     def last(*) = to_a.last(*)
-    def take(n = 1) = to_a.take(n)
     def [](index) = to_a[index]
     def find(id)
       cast = MediaAttachment.cast_id(id)
@@ -1050,6 +1056,10 @@ class MediaAttachment
     remove_instance_variable(:@account) if name == 'account_id' && defined?(@account)
     remove_instance_variable(:@status) if name == 'status_id' && defined?(@status)
     true
+  end
+
+  def touch
+    update_column(:updated_at, Time.now.utc)
   end
 
   def set_processing_state!(state)

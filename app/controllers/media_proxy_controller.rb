@@ -52,7 +52,8 @@ class MediaProxyController < ApplicationController
   end
 
   def reject_media?
-    @media_attachment.account.remote? && DomainBlock.reject_media?(@media_attachment.account.domain)
+    owner = @media_attachment.account
+    owner.nil? || (owner.remote? && DomainBlock.reject_media?(owner.domain))
   end
 
   def media_attachment_file_path
