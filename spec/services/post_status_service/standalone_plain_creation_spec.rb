@@ -6,15 +6,15 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
   let(:account) { Fabricate(:account) }
   let(:service) { PostStatusService.new }
 
-  it 'commits the post, conversation, URI and counters before webhook and distribution', :aggregate_failures do
+  it 'commits the post and conversation before the webhook, then sets URI and counters before distribution', :aggregate_failures do
     account
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).ordered.and_wrap_original do |enqueue, event, model, id|
       expect(ApplicationRecord.current_transaction).not_to be_open
       on_separate_database_connection(ApplicationRecord) do
         status = Status.find(id)
         expect(status.conversation.parent_status_id).to eq(id)
-        expect(status.uri).to be_present
-        expect(Account.find(account.id).statuses_count).to eq(1)
+        expect(status.uri).to be_nil
+        expect(Account.find(account.id).statuses_count).to eq(0)
       end
       enqueue.call(event, model, id)
     end
@@ -37,9 +37,9 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
       parent
       account
       expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).and_wrap_original do |enqueue, event, model, id|
-        expect(Status.find(id)).to have_attributes(reply: true, in_reply_to_id: parent.id, uri: be_present)
-        expect(parent.reload.replies_count).to eq(1)
-        expect(account.reload.statuses_count).to eq(1)
+        expect(Status.find(id)).to have_attributes(reply: true, in_reply_to_id: parent.id, uri: nil)
+        expect(parent.reload.replies_count).to eq(0)
+        expect(account.reload.statuses_count).to eq(0)
         enqueue.call(event, model, id)
       end
       previous_conversations = Conversation.count
@@ -108,7 +108,7 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
       ApplicationRecord.transaction do
         status = publish(text: 'A rolled-back post #also_rolled_back')
         expect(Status.find(status.id)).to eq(status)
-        expect(account.reload.statuses_count).to eq(1)
+        expect(account.reload.statuses_count).to eq(0)
         expect(remaining).to eq('299')
         expect_no_publication
         raise Mastodon::Persistence::Rollback
@@ -151,8 +151,9 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
     expect { publish(idempotency: 'ambiguous') }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost status COMMIT acknowledgement')
 
     status = account.statuses.sole
-    expect(status.uri).to be_present
-    expect(account.reload.statuses_count).to eq(1)
+    expect(status.uri).to be_nil
+    expect(account.reload.statuses_count).to eq(0)
+    expect(remaining).to eq('299')
     expect(redis.get("idempotency:status:#{account.id}:ambiguous")).to be_nil
     expect_no_publication
   end

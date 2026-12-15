@@ -50,22 +50,27 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
     end
 
-    it 'rolls back the status and conversation when its generated URI violates uniqueness', :aggregate_failures do
+    it 'keeps a committed post but never retries or distributes if its later URI write violates uniqueness', :aggregate_failures do
       conflict = original.uri
       headers
       expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.and_wrap_original do |update, db, id:, **|
+        expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
         update.call(db, id:, uri: conflict)
       end
 
       expect { create_status(status: 'New status with a colliding URI') }
-        .to not_change(Status, :count).and not_change(Conversation, :count)
+        .to change(Status, :count).by(1).and change(Conversation, :count).by(1)
 
       expect(response).to have_http_status(:unprocessable_content)
       expect(response.parsed_body).to include(error: 'Duplicate record')
-      expect(actor.statuses).to be_empty
-      expect(actor.reload.statuses_count).to eq(0)
-      expect(status_rate_remaining).to eq('300')
-      expect_no_create_jobs(except: [original.id])
+      status = actor.statuses.sole
+      expect(status.uri).to be_nil
+      expect(status.conversation.parent_status_id).to eq(status.id)
+      expect(actor.reload.statuses_count).to eq(1)
+      expect(status_rate_remaining).to eq('299')
+      expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', status.id).once
+      expect(ActivityPub::DistributionWorker.jobs).to be_empty
+      expect(DistributionWorker.jobs).to be_empty
     end
 
     it 'does not publish when a deferred database constraint rejects the creation commit', :aggregate_failures do
@@ -301,6 +306,21 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
       expect(actor.statuses).to be_empty
       expect_no_create_jobs(except: [original.id])
+    end
+
+    it 'continues once for a visible parent after a recoverable read failure', :aggregate_failures do
+      parent_id = original.id
+      expect(NativeStatusContextQueries::RootStatus).to receive(:call).once do
+        raise Mastodon::Persistence::QueryCanceled, cause: PG::QueryCanceled.new
+      end
+
+      reply_to(parent_id)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(in_reply_to_id: parent_id.to_s)
+      reply = actor.statuses.sole
+      expect(reply.conversation_id).to eq(original.conversation_id)
+      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[reply.id]])
     end
 
     it 'does not report a conversation mute for a missing parent conversation', :aggregate_failures do
