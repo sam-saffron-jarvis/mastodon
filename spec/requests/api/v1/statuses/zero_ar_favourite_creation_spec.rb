@@ -155,6 +155,37 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
     expect(LocalNotificationWorker.jobs.size).to eq(1)
   end
 
+  it 'does not authorize a favourite when the bearer is revoked after throttle classification', :aggregate_failures do
+    token_id = token.id
+    after_token_throttle { Doorkeeper::AccessToken.where(id: token_id).update_all(revoked_at: Time.current) }
+
+    request_favourite
+
+    expect(response).to have_http_status(:unauthorized)
+    expect(token.reload.revoked_at).to be_present
+    expect_no_favourite
+  end
+
+  it 'does not authorize with the throttled token if the controller receives a different bearer', :aggregate_failures do
+    key = "throttle_per_token_api:#{token.id}"
+    changed = false
+    allow(MastodonRequestThrottle.cache).to receive(:count).and_wrap_original do |count, discriminator, period|
+      count.call(discriminator, period).tap { changed = true if discriminator == key }
+    end
+    # Rack classified the request using its first credential. Supply the new
+    # header at the controller extraction checkpoint of the real auth path.
+    allow(Doorkeeper::OAuth::Token).to receive(:from_request).and_wrap_original do |extract, request, *methods|
+      request.set_header('HTTP_AUTHORIZATION', 'Bearer missing-favourite-token') if changed && request.is_a?(ActionDispatch::Request)
+      extract.call(request, *methods)
+    end
+
+    request_favourite
+
+    expect(changed).to be(true)
+    expect(response).to have_http_status(:unauthorized)
+    expect_no_favourite
+  end
+
   it 'reads a suspended owner even if the account changed after throttle classification', :aggregate_failures do
     owner_id = user.account_id
     after_token_throttle { Account.where(id: owner_id).update_all(suspended_at: Time.current) }
