@@ -159,6 +159,11 @@ module Mastodon
         TermsOfServiceQueries::RequireInterstitial
         TermsOfServiceQueries::Delete
       ).freeze,
+      account_merge: %w(
+        AccountMerge::Queries::LockAccounts AccountMerge::Queries::Collections
+        AccountMerge::Queries::CollectionMemberships AccountMerge::Queries::DeletionRequests
+        AccountMerge::Queries::ListMemberships
+      ).freeze,
       announcement_write: %w(
         Announcements::Queries::Insert
         Announcements::Queries::Edit
@@ -206,6 +211,7 @@ module Mastodon
       ).freeze,
       account_note_write: %w(
         AccountNoteQueries::Insert
+        AccountNoteQueries::ReassignOwner AccountNoteQueries::ReassignTarget
         AccountNoteQueries::Update
         AccountNoteQueries::Delete
         AccountNoteQueries::DeleteByIds
@@ -213,6 +219,7 @@ module Mastodon
       ).freeze,
       account_pin_write: %w(
         AccountPinQueries::Insert
+        AccountPinQueries::ReassignOwner AccountPinQueries::ReassignTarget
         AccountPinQueries::Delete
         AccountPinQueries::DeleteByIds
         AccountPinQueries::DeleteByAccountId
@@ -225,6 +232,7 @@ module Mastodon
       ).freeze,
       report_write: %w(
         ReportQueries::Insert
+        ReportQueries::SetAssignment ReportQueries::SetResolution ReportQueries::SetReason
         ReportQueries::Update
         ReportQueries::Delete
         ReportQueries::Touch
@@ -415,12 +423,9 @@ module Mastodon
         WebauthnCredentialQueries::Delete
         WebauthnCredentialQueries::DeleteByUser
         SessionActivationQueries::Insert
+        SessionActivationQueries::RecordActivity SessionActivationQueries::LockForPushReplacement SessionActivationQueries::SetPushSubscription
         SessionActivationQueries::InsertWithId
         SessionActivationQueries::UpdateAll
-        SessionActivationQueries::Delete
-        SessionActivationQueries::DeleteByUser
-        SessionActivationQueries::DeleteBySessionId
-        SessionActivationQueries::DeleteByIds
         SessionActivationQueries::DestroySelected
         SessionActivationQueries::DestroyOwnedToken
         SessionActivationQueries::DestroyOwnedSubscription
@@ -619,9 +624,7 @@ module Mastodon
       user_invite_request_write: %w(
         UserInviteRequestQueries::Insert
         UserInviteRequestQueries::InsertWithId
-        UserInviteRequestQueries::UpdateAll
         UserInviteRequestQueries::Delete
-        UserInviteRequestQueries::DeleteByIds
         UserInviteRequestQueries::DeleteByUser
       ).freeze,
       account_reach_filter_write: %w(

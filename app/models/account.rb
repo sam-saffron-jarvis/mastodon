@@ -2996,68 +2996,7 @@ class Account
   end
 
   def merge_with!(other_account)
-    Account::Merging::ACCOUNT_MERGING_CLASSES.each do |attribute, classes|
-      classes.each do |klass|
-        if klass == :follow_requests
-          FollowRequests.reassign!(other_account.id, id, attribute == :account_id ? :outgoing : :incoming)
-        elsif klass == :list_accounts
-          merge_list_accounts!(other_account)
-        elsif klass == FavouriteRepository
-          FavouriteRepository.reattribute(other_account.id, id)
-        elsif klass == NativeMute
-          NativeMute.reattribute(attribute, other_account.id, id)
-        elsif klass == AccountPin
-          if attribute == :account_id
-            AccountPin.reassign_outgoing!(other_account.id, id)
-          else
-            AccountPin.reassign_incoming!(other_account.id, id)
-          end
-        elsif klass == AccountNote
-          if attribute == :account_id
-            AccountNote.reassign_outgoing!(other_account.id, id)
-          else
-            AccountNote.reassign_incoming!(other_account.id, id)
-          end
-        elsif klass == :poll_votes
-          PollVoteRepository.reassign_account(other_account.id, id)
-        elsif klass == :tag_follows
-          TagFollows.merge_to!(from: other_account, into: self)
-        else
-          merge_owned_records!(klass.where(attribute => other_account.id), attribute, other_account.id)
-        end
-      end
-    end
-    Rails.cache.delete_matched("followers_hash:#{id}:*")
-    Rails.cache.delete_matched("relationships:#{id}:*")
-    Rails.cache.delete_matched("relationships:*:#{id}")
-  end
-
-  def merge_owned_records!(scope, foreign_key, previous_id)
-    scope = scope.reorder(nil) if scope.respond_to?(:reorder)
-    iterator = scope.respond_to?(:find_each) ? :find_each : :each
-    scope.public_send(iterator) do |record|
-      next unless record.public_send(foreign_key) == previous_id
-
-      Account.transaction(requires_new: true) do
-        if record.respond_to?(:update_attribute)
-          record.update_attribute(foreign_key, id)
-        else
-          record.update!(foreign_key => id)
-        end
-      end
-    rescue Mastodon::Persistence::RecordNotUnique
-      next
-    end
-  end
-  private :merge_owned_records!
-
-  def merge_list_accounts!(other_account)
-    rows = ListQueries.db { |db| ListQueries::MembershipRowsForAccount.call(db, account_id: other_account.id) }
-    rows.each do |row|
-      ListQueries.db { |db| ListQueries::ReassignMembershipAccount.call(db, id: row.id, account_id: id) }
-    rescue Mastodon::Persistence::RecordNotUnique
-      next
-    end
+    Account::Merging.call(from: other_account, into: self)
   end
 
   def preloaded_relation(type, key)

@@ -49,4 +49,19 @@ RSpec.describe Account::Merging do
     expect(conflicting.reload.account_id).to eq(duplicate.id)
     expect(kept.reload.comment).to eq('Keep this private note')
   end
+
+  it 'moves collection ownership and membership, leaving conflicting rows for duplicate cleanup' do
+    duplicate = Fabricate(:account)
+    owned = Fabricate(:collection, account: duplicate)
+    single = Fabricate(:collection_item, account: duplicate)
+    conflicting = Fabricate(:collection_item, account: duplicate, collection: owned)
+    existing = Fabricate(:collection_item, account: account, collection: owned)
+
+    account.merge_with!(duplicate)
+
+    expect(owned.reload.account_id).to eq(account.id)
+    expect(single.reload.account_id).to eq(account.id)
+    expect(conflicting.reload.account_id).to eq(duplicate.id)
+    expect(existing.reload.account_id).to eq(account.id)
+  end
 end
