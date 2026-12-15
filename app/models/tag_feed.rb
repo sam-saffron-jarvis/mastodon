@@ -32,7 +32,6 @@ class TagFeed < PublicFeed
     any_tag_ids = tags_for(Array(@tag.name) | Array(options[:any]))
     return [] if any_tag_ids.blank?
 
-    parts << :any_tags
     binds[:any_tag_ids] = any_tag_ids
     if options[:all].present?
       all_ids = tags_for(options[:all])

@@ -70,7 +70,7 @@ class Tag
   end
 
   def name=(value)
-    self.name_value = value.nil? ? nil : HashtagNormalizer.new.normalize(value)
+    self.name_value = self.class.normalize_value_for(:name, value)
   end
 
   def display_name
@@ -78,7 +78,7 @@ class Tag
   end
 
   def display_name=(value)
-    self.display_name_value = value.nil? ? nil : value.gsub(HASHTAG_INVALID_CHARS_RE, '')
+    self.display_name_value = self.class.normalize_value_for(:display_name, value)
   end
 
   validates :name, presence: true, format: { with: HASHTAG_NAME_RE }
@@ -321,22 +321,20 @@ class Tag
 
     def find_or_create_by(attributes = nil, **kwargs, &block)
       attrs = (attributes || {}).to_h.merge(kwargs).symbolize_keys
-      existing = find_by(attrs.slice(:id, :name).compact) rescue nil
-      return existing if existing
-
-      create(attrs, &block)
+      key = attrs[:id] ? attrs.slice(:id) : attrs.slice(:name).compact
+      existing = find_by(key) if key.present?
+      existing || create(attrs, &block)
     rescue Mastodon::Persistence::RecordNotUnique
-      find_by(attrs.slice(:id, :name)) || raise
+      (find_by(key) if key.present?) || raise
     end
 
     def find_or_create_by!(attributes = nil, **kwargs, &block)
       attrs = (attributes || {}).to_h.merge(kwargs).symbolize_keys
-      existing = find_by(attrs.slice(:id, :name).compact) rescue nil
-      return existing if existing
-
-      create!(attrs, &block)
+      key = attrs[:id] ? attrs.slice(:id) : attrs.slice(:name).compact
+      existing = find_by(key) if key.present?
+      existing || create!(attrs, &block)
     rescue Mastodon::Persistence::RecordNotUnique
-      find_by(attrs.slice(:id, :name)) || raise
+      (find_by(key) if key.present?) || raise
     end
 
     def find_or_create_by_names(name_or_names)
