@@ -2,7 +2,8 @@
 
 module FollowRecommendationMutes
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
-  private_constant :ID_TYPE
+  INSERT_GRANTS = %w(FollowRecommendationMuteQueries::Insert).freeze
+  private_constant :ID_TYPE, :INSERT_GRANTS
 
   # AccountSuggestions#remove uses non-bang create: a rejected dismissal is
   # not an exception. Keep its validation result without an AR model.
@@ -57,9 +58,7 @@ module FollowRecommendationMutes
         validate_pair(db, dismissal)
         raise Mastodon::Persistence::Rollback if dismissal.errors.any?
 
-        # Rails truncates sub-microsecond precision; PostgreSQL rounds it.
-        now = Time.now.utc.floor(6)
-        dismissal.id = FollowRecommendationMuteQueries::Insert.call(db, account_id: dismissal.account_id, target_account_id: dismissal.target_account_id, now:)
+        dismissal.id = insert(db, dismissal)
         connection.add_transaction_record(CacheInvalidation.new(dismissal))
       end
     end
@@ -76,6 +75,19 @@ module FollowRecommendationMutes
   rescue PG::TRDeadlockDetected => e
     raise Mastodon::Persistence::Deadlocked, "#{e.class}: #{e.message}"
   end
+
+  def insert(db, dismissal)
+    # Rails truncates sub-microsecond precision; PostgreSQL rounds it.
+    binds = { account_id: dismissal.account_id, target_account_id: dismissal.target_account_id, now: Time.now.utc.floor(6) }
+    query = FollowRecommendationMuteQueries::Insert
+    return query.call(db, **binds) unless Mastodon::QsqlRuntime.ar_free?
+
+    # Scope only the existing transaction's connection, and only for the insert.
+    Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: INSERT_GRANTS) do |writer|
+      query.call(writer, **binds)
+    end
+  end
+  private_class_method :insert
 
   def validate_pair(db, dismissal)
     account_id = dismissal.account_id if ID_TYPE.serializable?(dismissal.account_id)

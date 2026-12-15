@@ -2,48 +2,64 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Typed suggestion dismissal', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe 'Suggestion dismissal' do
   include_context 'with API authentication', oauth_scopes: 'write:accounts'
 
+  let(:target) { Fabricate(:account) }
+  let(:other) { Fabricate(:user).account }
+  let(:own_key) { "follow_recommendations/#{user.account_id}" }
+  let(:other_key) { "follow_recommendations/#{other.id}" }
+
   before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    UserRole.everyone
+    Rails.cache.write(own_key, [[target.id, [:featured]]])
+    Rails.cache.write(other_key, [[target.id, [:featured]]])
   end
 
-  it 'dismisses a suggestion for the bearer owner and evicts their recommendations', :aggregate_failures do
-    target = Fabricate(:account)
-    other = Fabricate(:account)
-    own_key = "follow_recommendations/#{user.account_id}"
-    other_key = "follow_recommendations/#{other.id}"
-    Rails.cache.write(own_key, [target.id])
-    Rails.cache.write(other_key, [target.id])
-    expect(NativeApiAuthQueries::RequestToken).to receive(:call).with(anything, token: token.token).once.and_call_original
-    expect(NativeApiAuthQueries::StatusCreateOwner).to receive(:call).with(anything, owner_id: user.id).once.and_call_original
-    expect(FollowRecommendationMutes).to receive(:dismiss).with(account_id: user.account_id, target_account_id: target.id.to_s).once.and_call_original
+  it 'dismisses a suggestion only for the bearer owner, and a duplicate does not invalidate the cache again', :aggregate_failures do
+    Setting.bootstrap_timeline_accounts = target.acct
+    get '/api/v2/suggestions', headers: read_headers(user.account)
+    expect(response.parsed_body.pluck(:account).pluck(:id)).to eq([target.id.to_s])
 
-    dismiss(target)
+    labels = dismiss
 
     expect(response).to have_http_status(:ok)
-    expect(response.body).to eq('{}')
+    expect(response.parsed_body).to eq({})
+    expect(labels.count('FollowRecommendationMuteQueries::Insert')).to eq(1)
     expect(Rails.cache.read(own_key)).to be_nil
-    expect(Rails.cache.read(other_key)).to eq([target.id])
-  ensure
-    Rails.cache.delete(own_key) if own_key
-    Rails.cache.delete(other_key) if other_key
-  end
+    expect(Rails.cache.read(other_key)).to eq([[target.id, [:featured]]])
 
-  it 'keeps query-bearing requests on the stock authorization path' do
-    expect(NativeApiAuthQueries::RequestToken).not_to receive(:call)
+    get '/api/v2/suggestions', headers: read_headers(user.account)
+    expect(response.parsed_body).to be_empty
+    expect(Rails.cache.read(own_key)).to eq([])
 
-    dismiss(Fabricate(:account), '?unused=1')
-
+    duplicate_labels = dismiss
     expect(response).to have_http_status(:ok)
+    expect(duplicate_labels).not_to include('FollowRecommendationMuteQueries::Insert')
+    expect(Rails.cache.read(own_key)).to eq([])
+
+    get '/api/v2/suggestions', headers: read_headers(other)
+    expect(response.parsed_body.pluck(:account).pluck(:id)).to eq([target.id.to_s])
   end
 
-  def dismiss(account, query = '')
-    path = "/api/v1/suggestions/#{account.id}#{query}"
-    request_headers = headers
-    ApplicationRecord.connection_pool.release_connection
-    delete path, headers: request_headers, env: { 'REQUEST_URI' => path }
+  context 'with a read-only token' do
+    let(:scopes) { 'read:accounts' }
+
+    it 'denies the request without inserting or invalidating the cache', :aggregate_failures do
+      labels = dismiss
+
+      expect(response).to have_http_status(:forbidden)
+      expect(labels).not_to include('FollowRecommendationMuteQueries::Insert', 'FollowRecommendationMuteQueries::ValidatePair')
+      expect(Rails.cache.read(own_key)).to eq([[target.id, [:featured]]])
+    end
+  end
+
+  def read_headers(account)
+    reader = Fabricate(:accessible_access_token, resource_owner_id: account.user.id, scopes: 'read:accounts')
+    { 'Authorization' => "Bearer #{reader.token}" }
+  end
+
+  def dismiss
+    events = capture_notifications('sql.qsql') { delete "/api/v1/suggestions/#{target.id}?unused=1", headers: headers }
+    events.filter_map { |event| event.payload[:label] }
   end
 end

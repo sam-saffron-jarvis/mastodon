@@ -712,6 +712,7 @@ module Mastodon
         ModerationSubscriptionAdvisoryQueries::DeleteWhere
         ModerationSubscriptionAdvisoryQueries::DeleteForSubscription
       ).freeze,
+      suggestion_dismissal_write: %w(FollowRecommendationMuteQueries::Insert).freeze,
       follow_recommendation_write: %w(
         FollowRecommendationQueries::Insert
         FollowRecommendationQueries::Upsert
