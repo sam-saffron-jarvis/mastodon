@@ -8,7 +8,7 @@ class Admin::EmailSubscriptionsController < Admin::BaseController
 
     @enabled = Setting.email_subscriptions
     @roles = UserRole.where('permissions & ? != 0', UserRole::FLAGS[:manage_email_subscriptions] | UserRole::FLAGS[:administrator])
-    @accounts = Account.local.where.associated(:email_subscriptions).includes(:user)
+    @accounts = EmailSubscription.admin_accounts_with_subscribers if @enabled
   end
 
   def destroy

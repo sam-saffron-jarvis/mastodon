@@ -24,7 +24,8 @@
           %th= t('.last_email')
           %th
       %tbody
-        - accounts.each do |account|
+        - accounts.each do |summary|
+          - account = summary.account
           %tr
             %td.valign-middle.avatar-column
               = image_tag(full_asset_url(account.avatar_original_url), width: 24, height: 24, alt: '', class: 'avatar')
@@ -34,7 +35,7 @@
             %td.valign-middle
               = render 'status', account: account
             %td.valign-middle
-              = account.email_subscriptions.count
+              = summary.subscriber_count
             %td.valign-middle
               - if account.last_status_at.present?
                 = l account.last_status_at

@@ -39,6 +39,8 @@ class EmailSubscription
   validate :validate_email_uniqueness
   validates :email, email_mx: true, if: :email_changed_for_validation?
 
+  AccountSummary = Data.define(:account, :subscriber_count)
+
   class BatchEnumerator
     def initialize(collection)
       @collection = collection
@@ -131,10 +133,6 @@ class EmailSubscription
     def offset(value)
       dup_collection.tap { |c| c.instance_variable_set(:@offset_value, value.to_i) }
     end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
 
     def page(number = 1, per: Kaminari.config.default_per_page)
       Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
@@ -296,7 +294,6 @@ class EmailSubscription
     def all
       Collection.new
     end
-    alias unscoped all
 
     def confirmed
       Collection.new.confirmed
@@ -338,6 +335,25 @@ class EmailSubscription
 
     def find_by!(attributes)
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailSubscription")
+    end
+
+    def admin_accounts_with_subscribers
+      read { |db| EmailSubscriptionQueries::AdminAccountsWithSubscribers.call(db) }.map do |row|
+        account = Account.instantiate(row.account_attributes)
+        account.preload_user(User.instantiate(row.user_attributes))
+        AccountSummary.new(account:, subscriber_count: row.subscriber_count)
+      end
+    end
+
+    def admin_page_for(account_id, page:)
+      limit = Kaminari.config.default_per_page
+      offset = ([page.to_i, 1].max - 1) * limit
+      count, rows = read do |db|
+        count = EmailSubscriptionQueries::CountForAccount.call(db, account_id:)
+        entries = offset < count ? EmailSubscriptionQueries::AdminPageForAccount.call(db, account_id:, limit:, offset:) : []
+        [count, entries]
+      end
+      Kaminari.paginate_array(rows.map { |row| from_row(row) }, total_count: count, limit:, offset:)
     end
 
     def count
@@ -499,7 +515,7 @@ class EmailSubscription
   end
 
   def send_confirmation_email
-    EmailSubscriptionMailer.with(subscription: self).confirmation.deliver_later
+    EmailSubscriptionMailer.with(subscription_id: id).confirmation.deliver_later
   end
 
   def validate_email_uniqueness

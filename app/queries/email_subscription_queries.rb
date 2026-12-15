@@ -9,6 +9,21 @@ module EmailSubscriptionQueries
   FindByToken = one "SELECT #{COLUMNS} FROM email_subscriptions WHERE confirmation_token = :confirmation_token ORDER BY id ASC LIMIT 1"
   Count = value 'SELECT COUNT(*) FROM email_subscriptions'
 
+  AdminAccountsWithSubscribers = many <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(u) AS user_attributes,
+           subscriptions.subscriber_count
+    FROM accounts a
+    JOIN (SELECT account_id, count(*) AS subscriber_count FROM email_subscriptions GROUP BY account_id) subscriptions
+      ON subscriptions.account_id = a.id
+    LEFT JOIN LATERAL (SELECT * FROM users WHERE account_id = a.id ORDER BY id LIMIT 1) u ON TRUE
+    WHERE a.domain IS NULL ORDER BY a.id
+  SQL
+  CountForAccount = value 'SELECT count(*) AS count FROM email_subscriptions WHERE account_id = :account_id'
+  AdminPageForAccount = many <<~SQL
+    SELECT #{COLUMNS} FROM email_subscriptions WHERE account_id = :account_id
+    ORDER BY id ASC LIMIT :limit OFFSET :offset
+  SQL
+
   Collection = many <<~SQL
     SELECT #{COLUMNS} FROM email_subscriptions
     WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*confirmed*/ /*unconfirmed*/ /*token*/

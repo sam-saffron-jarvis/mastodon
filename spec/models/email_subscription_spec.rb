@@ -40,4 +40,18 @@ RSpec.describe EmailSubscription do
         )
     end
   end
+
+  describe '.admin_accounts_with_subscribers' do
+    it 'counts subscriptions per local account and excludes remote and unsubscribed accounts' do
+      local = Fabricate(:account)
+      remote = Fabricate(:account, domain: 'example.com')
+      Fabricate(:account)
+      Fabricate(:email_subscription, account: local)
+      Fabricate(:email_subscription, account: local, confirmed_at: Time.current)
+      Fabricate(:email_subscription, account: remote)
+
+      expect(described_class.admin_accounts_with_subscribers)
+        .to contain_exactly(have_attributes(account: local, subscriber_count: 2))
+    end
+  end
 end
