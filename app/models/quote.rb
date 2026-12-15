@@ -154,12 +154,11 @@ class Quote
     accepted? || !legacy?
   end
 
-  def accept!(approval_uri: nil, native_sql: false)
-    if approval_uri.present?
-      update!(state: :accepted, approval_uri: approval_uri)
-    else
-      update!(state: :accepted)
-    end
+  def accept!(approval_uri: nil)
+    attributes = { state: :accepted }
+    attributes[:approval_uri] = approval_uri if approval_uri.present?
+    update!(attributes)
+    Quotes::Lifecycle.invalidate_parent_cache(status_id) if state_previously_changed?
     self
   end
 
@@ -276,15 +275,9 @@ class Quote
 
   def save(validate: true)
     return false if validate && !valid?
-
-    now = Time.now.utc
-    self.created_at ||= now
-    self.updated_at = now if updated_at.nil? || (persisted? && changed? && !changes.key?('updated_at'))
+    return false if destroyed?
 
     self.class.write do |db, transaction|
-      previous = persisted? ? StatusGraphQueries::LockQuote.call(db, id: id) : nil
-      next false if persisted? && previous.nil?
-
       # Hold the associated objects while autosave assigns their new IDs. A
       # lookup using the old foreign keys would otherwise discard those objects.
       author, quoted_author, parent, target = account, quoted_account, status, quoted_status
@@ -294,27 +287,23 @@ class Quote
       self.quoted_account_id = quoted_author.id if quoted_author
       self.status_id = parent.id if parent
       self.quoted_status_id = target.id if target
-      binds = quote_binds
-      row = if new_record?
-              StatusGraphQueries::InsertQuote.call(db, **binds)
-            else
-              attrs = binds.except(:created_at)
-              attrs.each_key do |key|
-                next if @saved_snapshot[key.to_s] != self[key]
 
-                attrs[key] = previous.public_send(key)
-              end
-              StatusGraphQueries::UpdateQuote.call(db, id: id, **attrs)
-            end
       created = new_record?
-      @state_before_last_save = @saved_snapshot&.fetch('state')
-      assign_attributes(row.to_h)
+      set_write_timestamps
+      columns = changes.keys - ['id']
+      previous_state = @saved_snapshot&.fetch('state')
+
+      written = if created
+                  assign_attributes(Quotes::Persistence.insert(db, self).to_h)
+                  true
+                elsif columns.any?
+                  Quotes::Persistence.update(db, self, columns: columns)
+                end
+
+      @state_before_last_save = previous_state
       mark_persisted
       parent.preload_quote(self) if parent && parent.id == status_id
-      Quotes::Lifecycle.saved(transaction, self, previous_state: @state_before_last_save, created: created)
-      if previous ? previous.state != state_value || previous.quoted_status_id != quoted_status_id : accepted?
-        transaction.after_commit { reset_parent_cache! }
-      end
+      Quotes::Lifecycle.saved(transaction, self, previous_state:, created:) if written
       true
     end
   end
@@ -351,25 +340,19 @@ class Quote
   def touch
     return false unless persisted?
 
-    row = self.class.write do |db|
-      StatusGraphQueries::TouchQuote.call(db, id: id, updated_at: Time.current.getutc.floor(6))
-    end
+    row = Quotes::Persistence.touch(self)
     return false unless row
 
     self.updated_at = row.updated_at
     @saved_snapshot['updated_at'] = updated_at
+    @state_before_last_save = state_value
     true
   end
 
   def destroy
     if persisted?
       self.class.write do |db, transaction|
-        previous = StatusGraphQueries::LockQuote.call(db, id: id)
-        if previous
-          StatusGraphQueries::DeleteQuote.call(db, id: id)
-          Quotes::Lifecycle.destroyed(transaction, self)
-          transaction.after_commit { reset_parent_cache! }
-        end
+        Quotes::Lifecycle.destroyed(transaction, self) if Quotes::Persistence.delete(db, self)
       end
     end
     mark_destroyed
@@ -378,12 +361,10 @@ class Quote
 
   private
 
-  def quote_binds
-    {
-      account_id: account_id, quoted_account_id: quoted_account_id, quoted_status_id: quoted_status_id, status_id: status_id,
-      activity_uri: activity_uri, approval_uri: approval_uri, legacy: legacy?, state: state_value,
-      created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6),
-    }
+  def set_write_timestamps
+    now = Time.current.getutc.floor(6)
+    self.created_at ||= now
+    self.updated_at = now if updated_at.nil? || (persisted? && changed? && !changes.key?('updated_at'))
   end
 
   def reset_association_caches_for_reload
@@ -413,12 +394,5 @@ class Quote
     return if activity_uri.present?
 
     self.activity_uri = [ActivityPub::TagManager.instance.uri_for(account), '/quote_requests/', SecureRandom.uuid].join
-  end
-
-  def reset_parent_cache!
-    return if status_id.nil?
-
-    Rails.cache.delete("v3:statuses/#{status_id}")
-    Rails.cache.delete("statuses/show:v3:statuses/#{status_id}")
   end
 end

@@ -816,7 +816,6 @@ module StatusGraphQueries
   FindAcceptedQuoteAuthorization = one <<~SQL
     SELECT * FROM quotes WHERE id = :id AND quoted_account_id = :quoted_account_id AND state = 1
   SQL
-  LockQuote = one 'SELECT * FROM quotes WHERE id = :id FOR UPDATE'
   TouchQuote = one 'UPDATE quotes SET updated_at = :updated_at WHERE id = :id RETURNING updated_at'
   QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'
   QuoteRequestByActivityUri = one <<~SQL
@@ -837,11 +836,19 @@ module StatusGraphQueries
             :quoted_account_id, :quoted_status_id, :status_id)
     RETURNING *
   SQL
-  UpdateQuote = one <<~SQL
-    UPDATE quotes SET account_id = :account_id, activity_uri = :activity_uri, approval_uri = :approval_uri,
-      legacy = :legacy, state = :state, updated_at = :updated_at, quoted_account_id = :quoted_account_id,
-      quoted_status_id = :quoted_status_id, status_id = :status_id
-    WHERE id = :id RETURNING *
+  UpdateQuote = exec <<~SQL
+    UPDATE quotes SET
+      account_id = CASE WHEN 'account_id' = ANY(:columns::text[]) THEN :account_id ELSE account_id END,
+      activity_uri = CASE WHEN 'activity_uri' = ANY(:columns::text[]) THEN :activity_uri ELSE activity_uri END,
+      approval_uri = CASE WHEN 'approval_uri' = ANY(:columns::text[]) THEN :approval_uri ELSE approval_uri END,
+      legacy = CASE WHEN 'legacy' = ANY(:columns::text[]) THEN :legacy ELSE legacy END,
+      state = CASE WHEN 'state' = ANY(:columns::text[]) THEN :state ELSE state END,
+      created_at = CASE WHEN 'created_at' = ANY(:columns::text[]) THEN :created_at ELSE created_at END,
+      updated_at = CASE WHEN 'updated_at' = ANY(:columns::text[]) THEN :updated_at ELSE updated_at END,
+      quoted_account_id = CASE WHEN 'quoted_account_id' = ANY(:columns::text[]) THEN :quoted_account_id ELSE quoted_account_id END,
+      quoted_status_id = CASE WHEN 'quoted_status_id' = ANY(:columns::text[]) THEN :quoted_status_id ELSE quoted_status_id END,
+      status_id = CASE WHEN 'status_id' = ANY(:columns::text[]) THEN :status_id ELSE status_id END
+    WHERE id = :id
   SQL
   DeleteQuote = exec 'DELETE FROM quotes WHERE id = :id'
 

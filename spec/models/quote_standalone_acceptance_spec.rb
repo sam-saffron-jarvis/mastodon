@@ -5,167 +5,172 @@ require 'rails_helper'
 RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false do
   let(:status) { Fabricate(:status) }
   let(:target) { Fabricate(:status, visibility: :public) }
-  let(:quote) { described_class.create!(status:, quoted_status: target) }
-  let(:pool) { described_class.connection_pool }
-  let(:acceptance_query) { NativeStatusCreationQueries::AcceptPendingQuote }
-  let(:timestamped_query) { acceptance_query.variant(:updated_at) }
-  let(:grants) { Rails.application.config.x.qsql_direct_write_grants.fetch(:quote_acceptance) }
+  let!(:quote) { described_class.create!(status:, quoted_status: target) }
+  let(:acceptance_query) { StatusGraphQueries::UpdateQuote }
 
-  around do |example|
-    ClimateControl.modify(QSQL_QUOTE_STANDALONE_ACCEPTANCE_EXPERIMENT: '1') { example.run }
-  end
-
-  before do
-    # Only emulate the production gate. The scoped writer and its transaction
-    # are the actual sidecar, against committed fixtures.
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    quote.status.account
-    quote.quoted_status.account
-    pool.release_connection
-  end
-
-  it 'commits the row without a Rails lease, then runs the existing counter and deletes both caches once', :aggregate_failures do
+  it 'commits acceptance before the separate counter write and invalidates both caches once', :aggregate_failures do
     time = Time.current.change(usec: 123_456) + 1.minute
-    allow(pool).to receive(:checkout).and_call_original
-    expect(timestamped_query).to receive(:call).with(anything, id: quote.id, updated_at: time.utc).once.ordered.and_wrap_original do |update, db, **binds|
+    expect(acceptance_query).to receive(:call).with(anything, hash_including(id: quote.id, columns: %w(state updated_at), state: 1, updated_at: time.utc)).once.ordered.and_wrap_original do |update, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
-      expect(pool.active_connection?).to be_falsey
-      expect(pool).not_to have_received(:checkout)
       update.call(db, **binds)
     end
-    expect(target).to receive(:increment_count!).with(:quotes_count).once.ordered.and_wrap_original do |increment, key|
-      expect(pool.active_connection).not_to be_transaction_open
-      expect(described_class.find(quote.id)).to be_accepted
-      increment.call(key)
+    expect(Quotes::Counter).to receive(:call).with(target, 1).once.ordered.and_wrap_original do |write, *args|
+      expect(committed_quote.state).to eq(1)
+      write.call(*args)
     end
     expect_cache_deletion
 
-    travel_to(time, with_usec: true) { quote.accept!(native_sql: true) }
+    travel_to(time, with_usec: true) { quote.accept! }
 
-    expect(quote.saved_change_to_state).to eq(%w(pending accepted))
-    expect(quote.saved_change_to_updated_at.last).to eq(time)
-    expect(quote).not_to have_changes_to_save
-    expect(quote.reload.updated_at).to eq(time)
+    expect(quote).to be_state_previously_changed
+    expect(quote).not_to be_changed
+    expect(committed_quote.updated_at).to eq(time)
     expect(target.reload.quotes_count).to eq(1)
   end
 
-  it 'uses the state-only query when Rails does not mark updated_at dirty', :aggregate_failures do
+  it 'does not write updated_at when it is not dirty', :aggregate_failures do
     last_update = quote.updated_at
-    expect(acceptance_query.variant).to receive(:call).with(anything, id: quote.id).once.and_call_original
-    expect(timestamped_query).not_to receive(:call)
+    expect(acceptance_query).to receive(:call).with(anything, hash_including(id: quote.id, columns: ['state'], state: 1)).once.and_call_original
 
-    travel_to(last_update, with_usec: true) { quote.accept!(native_sql: true) }
+    travel_to(last_update, with_usec: true) { quote.accept! }
 
-    expect(quote.saved_changes.keys).to eq(['state'])
-    expect(quote.reload.updated_at).to eq(last_update)
+    expect(quote).to be_state_previously_changed
+    expect(committed_quote.updated_at).to eq(last_update)
     expect(target.reload.quotes_count).to eq(1)
   end
 
-  it 'surfaces a stock validation failure without a row write, counter, or cache deletion', :aggregate_failures do
+  it 'cannot accept a cross-author private target and does not write or invalidate caches', :aggregate_failures do
     target.update!(visibility: :private)
-    pool.release_connection
-    expect(Qsql.direct_source).to receive(:with).with(connection_owner: described_class, allowed_writes: grants).once.and_call_original
-    expect(timestamped_query).not_to receive(:call)
-    expect(acceptance_query.variant).not_to receive(:call)
-    expect(target).not_to receive(:increment_count!)
+    expect(acceptance_query).not_to receive(:call)
+    expect(Quotes::Counter).not_to receive(:call)
     expect_no_cache_deletion
 
-    expect { quote.accept!(native_sql: true) }.to raise_error(ActiveRecord::RecordInvalid) { |error| expect(error.record).to equal(quote) }
+    expect { quote.accept! }.to raise_error(ActiveRecord::RecordInvalid) { |error| expect(error.record).to equal(quote) }
 
     expect(quote.errors.of_kind?(:quoted_status_id, :visibility_mismatch)).to be(true)
-    expect(quote.state_change_to_be_saved).to eq(%w(pending accepted))
-    expect(described_class.find(quote.id)).to be_pending
+    expect(quote.changes.fetch('state')).to eq([0, 1])
+    expect(committed_quote.state).to eq(0)
   end
 
-  it 'keeps Rails dirty-state and cache behavior when the update affects zero rows', :aggregate_failures do
-    described_class.where(id: quote.id).delete_all
-    pool.release_connection
-    expect(timestamped_query).to receive(:call).once.ordered.and_call_original
-    expect(target).not_to receive(:increment_count!)
+  it 'leaves independently persisted unrelated values intact', :aggregate_failures do
+    described_class.find(quote.id).update!(activity_uri: 'https://example.invalid/new-activity')
+    expect(acceptance_query).to receive(:call).with(anything, hash_including(id: quote.id, columns: %w(state updated_at))).once.and_call_original
+
+    travel(1.minute) { quote.accept! }
+
+    expect(quote.activity_uri).to be_nil
+    expect(committed_quote).to have_attributes(state: 1, activity_uri: 'https://example.invalid/new-activity')
+    expect(target.reload.quotes_count).to eq(1)
+  end
+
+  it 'handles a zero-row result without running the counter or restoring the deleted quote', :aggregate_failures do
+    described_class.find(quote.id).destroy
+    expect(acceptance_query).to receive(:call).once.ordered.and_wrap_original do |update, db, **binds|
+      update.call(db, **binds).tap { |affected| expect(affected).to eq(0) }
+    end
+    expect(Quotes::Counter).not_to receive(:call)
     expect_cache_deletion
 
-    travel(1.minute) { quote.accept!(native_sql: true) }
+    travel(1.minute) { quote.accept! }
 
-    expect(quote.saved_change_to_state).to eq(%w(pending accepted))
-    expect(quote).not_to have_changes_to_save
-    expect(described_class.exists?(quote.id)).to be(false)
+    expect(quote).to be_accepted
+    expect(quote).to be_state_previously_changed
+    expect(quote).not_to be_changed
+    expect(committed_quote).to be_nil
     expect(target.reload.quotes_count).to eq(0)
   end
 
-  it 'rolls back a failed UPDATE without replaying or running commit effects', :aggregate_failures do
-    expect(timestamped_query).to receive(:call).once.and_wrap_original do |update, db, **binds|
+  it 'rolls back a failed UPDATE without replay or commit effects', :aggregate_failures do
+    expect(acceptance_query).to receive(:call).once.and_wrap_original do |update, db, **binds|
       update.call(db, **binds)
       raise IOError, 'lost the update result before commit'
     end
-    expect(target).not_to receive(:increment_count!)
+    expect(Quotes::Counter).not_to receive(:call)
     expect_no_cache_deletion
 
-    travel(1.minute) do
-      expect { quote.accept!(native_sql: true) }.to raise_error(IOError, /lost the update result/)
-    end
+    expect { quote.accept! }.to raise_error(IOError, /lost the update result/)
 
-    expect(quote.state_change_to_be_saved).to eq(%w(pending accepted))
-    expect(described_class.find(quote.id)).to be_pending
-  end
-
-  it 'does not replay the update, run the counter, or delete caches after lost COMMIT acknowledgement', :aggregate_failures do
-    expect(timestamped_query).to receive(:call).once.and_call_original
-    expect(target).not_to receive(:increment_count!)
-    expect_no_cache_deletion
-    expect(Qsql.direct_source).to receive(:with).with(connection_owner: described_class, allowed_writes: grants).once.and_wrap_original do |with, **options, &save|
-      with.call(**options) do |db|
-        allow(db.pg).to receive(:exec).and_call_original
-        expect(db.pg).to receive(:exec).with('COMMIT').once.and_wrap_original do |exec, sql, &result|
-          exec.call(sql, &result)
-          raise PG::ConnectionBad, "simulated loss of acknowledgement\n"
-        end
-        save.call(db)
-      end
-    end
-
-    travel(1.minute) do
-      expect { quote.accept!(native_sql: true) }.to raise_error(ActiveRecord::ConnectionFailed, /simulated loss/)
-    end
-
-    expect(quote.saved_change_to_state).to eq(%w(pending accepted))
-    expect(described_class.find(quote.id)).to be_accepted
+    expect(quote.changes.fetch('state')).to eq([0, 1])
+    expect(committed_quote.state).to eq(0)
     expect(target.reload.quotes_count).to eq(0)
   end
 
-  it 'keeps the original path when the opt-in is disabled' do
-    expect_no_sidecar_write
+  it 'does not replay the update, run the counter, or delete caches after lost COMMIT acknowledgement', :aggregate_failures do
+    expect(acceptance_query).to receive(:call).once.and_call_original
+    expect(Quotes::Counter).not_to receive(:call)
+    expect_no_cache_deletion
+    allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+      commit.call
+      raise ActiveRecord::ConnectionFailed, 'lost acceptance COMMIT acknowledgement'
+    end
 
-    ClimateControl.modify(QSQL_QUOTE_STANDALONE_ACCEPTANCE_EXPERIMENT: nil) { quote.accept!(native_sql: true) }
+    expect { quote.accept! }.to raise_error(ActiveRecord::ConnectionFailed, /lost acceptance COMMIT acknowledgement/)
 
-    expect(quote.reload).to be_accepted
+    expect(quote).to be_state_previously_changed
+    expect(committed_quote.state).to eq(1)
+    expect(target.reload.quotes_count).to eq(0)
   end
 
-  it 'keeps the original path in an enclosing Rails transaction' do
-    expect_no_sidecar_write
+  it 'joins an enclosing transaction and defers the counter until its commit', :aggregate_failures do
+    expect(Quotes::Counter).to receive(:call).with(target, 1).once.and_wrap_original do |write, *args|
+      expect(committed_quote.state).to eq(1)
+      write.call(*args)
+    end
 
-    described_class.transaction do
-      quote.accept!(native_sql: true)
+    ApplicationRecord.transaction do
+      quote.accept!
+
+      expect(described_class.find(quote.id)).to be_accepted
+      expect(committed_quote.state).to eq(0)
+      expect(target.quotes_count).to eq(0)
+    end
+
+    expect(target.reload.quotes_count).to eq(1)
+  end
+
+  it 'rolls back acceptance without running deferred counters', :aggregate_failures do
+    expect(Quotes::Counter).not_to receive(:call)
+
+    ApplicationRecord.transaction do
+      quote.accept!
+      expect(described_class.find(quote.id)).to be_accepted
       raise ActiveRecord::Rollback
     end
 
-    expect(quote.reload).to be_pending
+    expect(committed_quote.state).to eq(0)
+    expect(target.reload.quotes_count).to eq(0)
   end
 
-  it 'keeps the original path with an extra callback', :aggregate_failures do
-    expect_no_sidecar_write
-    callback = -> { raise 'after_update must run inside the Rails transaction' unless Quote.current_transaction.open? }
-    described_class.after_update(callback)
+  it 'does not write, recalculate, or invalidate caches when already accepted', :aggregate_failures do
+    quote.accept!
+    updated_at = quote.updated_at
+    expect(acceptance_query).not_to receive(:call)
+    expect(Quotes::Counter).not_to receive(:call)
+    expect_no_cache_deletion
 
-    quote.accept!(native_sql: true)
+    travel(1.minute) { quote.accept! }
 
-    expect(quote.reload).to be_accepted
+    expect(quote).not_to be_state_previously_changed
+    expect(committed_quote).to have_attributes(state: 1, updated_at: updated_at)
     expect(target.reload.quotes_count).to eq(1)
-  ensure
-    described_class.skip_callback(:update, :after, callback) if callback
   end
 
-  def expect_no_sidecar_write
-    expect(Qsql.direct_source).not_to receive(:with).with(connection_owner: described_class, allowed_writes: grants)
+  it 'stores and refreshes an approval URI for a remote quote without incrementing twice', :aggregate_failures do
+    remote = Fabricate(:status, account: Fabricate(:account, domain: 'example.invalid'))
+    quote.update!(quoted_status: remote, activity_uri: 'https://example.invalid/request')
+    quote.accept!(approval_uri: 'https://example.invalid/approval/1')
+    expect(committed_quote.approval_uri).to eq('https://example.invalid/approval/1')
+
+    expect(Quotes::Counter).not_to receive(:call)
+    expect_no_cache_deletion
+    quote.accept!(approval_uri: 'https://example.invalid/approval/2')
+
+    expect(committed_quote).to have_attributes(state: 1, approval_uri: 'https://example.invalid/approval/2')
+    expect(remote.reload.quotes_count).to eq(1)
+  end
+
+  def committed_quote
+    Qsql.direct_source.with(connection_owner: ApplicationRecord) { |db| StatusGraphQueries::FindQuote.call(db, id: quote.id) }
   end
 
   def expect_cache_deletion
