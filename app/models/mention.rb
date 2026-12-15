@@ -78,8 +78,6 @@ class Mention
       record
     end
 
-    def native_quote_access_available? = false
-
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       key = attrs.keys.sole if attrs.size == 1

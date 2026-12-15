@@ -176,13 +176,8 @@ class Quote
     self
   end
 
-  def ensure_quoted_access(native_sql: false)
-    return unless persisted?
-
-    row = self.class.write { |db| StatusGraphQueries::GrantQuotedAccountAccess.call(db, quote_id: id) }
-    parent = status
-    parent&.reset_mentions
-    Mention.instantiate(row.to_h).preload_status(parent) if row
+  def ensure_quoted_access
+    Quotes::Access.grant(self)
   end
 
   def schedule_refresh_if_stale!
