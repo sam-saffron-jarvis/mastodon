@@ -13,7 +13,7 @@ RSpec.describe CustomEmojiCategory do
     expect(described_class.ancestors).to_not include(ApplicationRecord)
     expect(described_class.superclass).to eq(Object)
     expect(described_class).to_not respond_to(:reflect_on_all_associations)
-    expect(CustomEmoji.reflect_on_association(:category)).to be_nil
+    expect(CustomEmoji).to_not respond_to(:reflect_on_association)
   end
 
   describe 'validations' do
@@ -173,12 +173,13 @@ RSpec.describe CustomEmojiCategory do
       expect(invalid).to_not be_persisted
       expect(invalid.errors.full_messages).to eq(["Name can't be blank"])
     end
+
     it 'recovers from a unique-index conflict on the caller’s transaction' do
       existing = described_class.create!(name: 'Concurrent')
 
       # Model the reads just before another transaction's insert became
       # visible, then let PostgreSQL raise the real uniqueness error.
-      allow(described_class).to receive(:find_by).with(name: existing.name).and_return(nil)
+      allow(described_class).to receive(:find_by).with({ name: existing.name }).and_return(nil)
       allow(CustomEmojiCategoryQueries::Uniqueness).to receive(:call).and_return(nil)
 
       ApplicationRecord.transaction do
