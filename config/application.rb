@@ -126,6 +126,10 @@ module Mastodon
         InstanceTerms::Queries::RequireInterstitial
         InstanceTerms::Queries::Delete
       ).freeze,
+      cache_recount: %w(
+        CounterRecount::Queries::RecountAccounts
+        CounterRecount::Queries::RecountStatuses
+      ).freeze,
       account_merge: %w(
         AccountMerge::Queries::LockAccounts AccountMerge::Queries::Collections
         AccountMerge::Queries::CollectionMemberships AccountMerge::Queries::DeletionRequests

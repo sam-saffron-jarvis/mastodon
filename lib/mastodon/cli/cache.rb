@@ -23,13 +23,9 @@ module Mastodon::CLI
     def recount(type)
       case type
       when 'accounts'
-        processed, = parallelize_with_progress(accounts_with_stats) do |account|
-          recount_account_stats(account)
-        end
+        processed = recount_batches(CounterRecount.each_account_page) { |ids| CounterRecount.recount_accounts(ids) }
       when 'statuses'
-        processed, = parallelize_with_progress(statuses_with_stats) do |status|
-          recount_status_stats(status)
-        end
+        processed = recount_batches(CounterRecount.each_status_page) { |ids| CounterRecount.recount_statuses(ids) }
       else
         fail_with_message "Unknown type: #{type}"
       end
@@ -40,33 +36,16 @@ module Mastodon::CLI
 
     private
 
-    def accounts_with_stats
-      Account.local.includes(:account_stat)
-    end
-
-    def statuses_with_stats
-      Status.includes(:status_stat)
-    end
-
-    def recount_account_stats(account)
-      account.account_stat.tap do |account_stat|
-        account_stat.following_count = account.active_relationships.count
-        account_stat.followers_count = account.passive_relationships.count
-        account_stat.statuses_count  = account.statuses.not_direct_visibility.count
-
-        account_stat.save if account_stat.changed?
+    def recount_batches(pages)
+      batches = pages.lazy.map do |ids|
+        size = ids.size.fdiv(options[:concurrency]).ceil
+        ids.each_slice(size).map { |slice| CounterRecount::Batch.new(slice) }
       end
-    end
-
-    def recount_status_stats(status)
-      status.status_stat.tap do |status_stat|
-        status_stat.replies_count    = status.replies.not_direct_visibility.count
-        status_stat.reblogs_count    = status.reblogs.count
-        status_stat.favourites_count = FavouriteRepository.count_for(status.id)
-        status_stat.quotes_count     = Quotes::Accepted.count(status.id)
-
-        status_stat.save if status_stat.changed?
+      _, processed = parallelize_batches_with_progress(count: -> {}, batches:) do |batch|
+        yield batch.ids
+        batch.ids.size
       end
+      processed
     end
   end
 end
