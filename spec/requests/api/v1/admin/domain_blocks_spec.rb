@@ -221,7 +221,8 @@ RSpec.describe 'Domain Blocks' do
       let(:params) { { domain: 'bar.com', severity: :bar } }
 
       it 'returns http unprocessable entity' do
-        subject
+        expect { subject }.to not_change(DomainBlock, :count)
+        expect(DomainBlockWorker).to_not have_enqueued_sidekiq_job
 
         expect(response).to have_http_status(422)
         expect(response.content_type)
@@ -260,6 +261,17 @@ RSpec.describe 'Domain Blocks' do
           severity: 'suspend',
         }
       )
+    end
+
+    context 'when attempting to update with an invalid severity' do
+      let(:params) { { severity: '1invalid' } }
+
+      it 'preserves the existing block without queueing domain processing', :aggregate_failures do
+        expect { subject }.to not_change { domain_block.reload.severity }
+        expect(DomainBlockWorker).to_not have_enqueued_sidekiq_job
+
+        expect(response).to have_http_status(422)
+      end
     end
 
     context 'when domain block does not exist' do

@@ -38,7 +38,7 @@ class DomainBlock
       key = value.to_s
       return key if @map.key?(key)
 
-      @map.key(value.to_i) || key
+      @map.key(value) || value.presence
     end
 
     def serialize(value)
