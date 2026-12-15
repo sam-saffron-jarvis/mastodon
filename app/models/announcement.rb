@@ -207,20 +207,6 @@ class Announcement
     AnnouncementReactions.counts(announcement_id: id, account_id: account&.id, source:)
   end
 
-  def scope_for_notification
-    User.confirmed.joins(:account).merge(Account.without_suspended)
-  end
-
-  def mark_notified!
-    row = self.class.write('Announcements::Queries::MarkNotified') do |db|
-      Announcements::Queries::MarkNotified.call(db, id:, now: Time.now.utc)
-    end
-    raise Mastodon::Persistence::RecordNotFound unless row
-
-    self.notification_sent_at = row.notification_sent_at
-    self.updated_at = row.updated_at
-  end
-
   def save
     return false unless valid?
 

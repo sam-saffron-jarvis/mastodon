@@ -5,8 +5,7 @@ class Admin::Announcements::DistributionsController < Admin::BaseController
 
   def create
     authorize @announcement, :distribute?
-    @announcement.mark_notified!
-    Admin::DistributeAnnouncementNotificationWorker.perform_async(@announcement.id)
+    Announcements::Distribution.enqueue!(@announcement.id)
     redirect_to admin_announcements_path
   end
 

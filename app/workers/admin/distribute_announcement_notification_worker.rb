@@ -5,14 +5,10 @@ class Admin::DistributeAnnouncementNotificationWorker
   include BulkMailingConcern
 
   def build_enumerator(announcement_id, cursor:)
-    @announcement = Announcement.find(announcement_id)
-
-    array_enumerator(@announcement.scope_for_notification.to_a.each_slice(1_000).to_a, cursor: cursor || 0)
-  rescue Mastodon::Persistence::RecordNotFound
-    nil
+    Announcements::Distribution.batches(cursor:) if Announcement.exists?(announcement_id)
   end
 
-  def each_iteration(batch_of_users, _announcement_id)
-    push_bulk_mailer(UserMailer, :announcement_published, batch_of_users.map { |user| [user.id, @announcement.id] })
+  def each_iteration(user_ids, announcement_id)
+    push_bulk_mailer(UserMailer, :announcement_published, user_ids.map { |id| [id, announcement_id] })
   end
 end

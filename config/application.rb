@@ -163,7 +163,7 @@ module Mastodon
         Announcements::Queries::Insert
         Announcements::Queries::Update
         Announcements::Queries::Expire
-        Announcements::Queries::MarkNotified
+        Announcements::Queries::ClaimDistribution
         Announcements::Queries::Delete
         AnnouncementMuteQueries::Insert AnnouncementMuteQueries::LockedFindId
         AnnouncementMuteQueries::DeleteForAnnouncement AnnouncementMuteQueries::DeleteForAccount

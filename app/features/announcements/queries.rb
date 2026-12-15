@@ -36,10 +36,17 @@ module Announcements::Queries
     WHERE published AND ends_at <= :now
   SQL
 
-  MarkNotified = one <<~SQL
+  ClaimDistribution = value <<~SQL
     UPDATE announcements SET notification_sent_at = :now, updated_at = :now
-    WHERE id = :id RETURNING notification_sent_at, updated_at
+    WHERE id = :id AND published AND notification_sent_at IS NULL RETURNING id
   SQL
+
+  fragment :recipients, <<~SQL
+    FROM users u JOIN accounts a ON a.id = u.account_id
+    WHERE u.confirmed_at IS NOT NULL AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
+  SQL
+  RecipientCount = value 'SELECT COUNT(*) {recipients}'
+  RecipientBatch = column 'SELECT u.id {recipients} AND u.id > :after_id ORDER BY u.id LIMIT :limit'
 
   Insert = one <<~SQL
     INSERT INTO announcements (all_day, ends_at, notification_sent_at, published, published_at, scheduled_at, starts_at, status_ids, text, created_at, updated_at)

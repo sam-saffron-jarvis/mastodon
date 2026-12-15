@@ -5,7 +5,7 @@ class Admin::Announcements::PreviewsController < Admin::BaseController
 
   def show
     authorize @announcement, :distribute?
-    @user_count = @announcement.scope_for_notification.count
+    @user_count = Announcements::Distribution.recipient_count
   end
 
   private
