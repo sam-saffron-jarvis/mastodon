@@ -66,7 +66,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     process_audience
 
     Status.write do
-      @status = Status.create!(@params.merge(quote: @quote), media_attachments: @attachments)
+      conversation = conversation_from_uri(@object['conversation'])
+      @status = Status.create!(@params.merge(quote: @quote, conversation: conversation), media_attachments: @attachments)
       attach_tags(@status)
       attach_tagged_objects(@status)
       attach_mentions(@status)
@@ -114,7 +115,6 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
       sensitive: @account.sensitized? || @status_parser.sensitive || false,
       visibility: @status_parser.visibility,
       thread: replied_to_status,
-      conversation: conversation_from_uri(@object['conversation']),
       media_attachment_ids: attachment_ids,
       ordered_media_attachment_ids: attachment_ids,
       poll: process_poll,
@@ -425,11 +425,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     return Conversation.find_by(id: OStatus::TagManager.instance.unique_tag_to_local_id(uri, 'Conversation')) if OStatus::TagManager.instance.local_id?(uri)
     return ActivityPub::TagManager.instance.uri_to_resource(uri, Conversation) if ActivityPub::TagManager.instance.local_uri?(uri)
 
-    begin
-      Conversation.find_or_create_by!(uri: uri)
-    rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
-      retry
-    end
+    Conversation.find_or_create_by_uri!(uri)
   end
 
   def replied_to_status

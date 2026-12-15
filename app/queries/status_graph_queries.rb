@@ -780,6 +780,22 @@ module StatusGraphQueries
     SELECT * FROM conversations WHERE parent_account_id = :parent_account_id AND id = :id
   SQL
   ConversationByUri = one 'SELECT * FROM conversations WHERE uri = :uri LIMIT 1'
+  ConversationsByUri = many 'SELECT * FROM conversations WHERE uri = :uri ORDER BY id'
+  ConversationsByIds = many('SELECT * FROM conversations WHERE id = ANY(:ids::bigint[])').skip_if_empty(:ids)
+  StatusesForConversation = many <<~SQL
+    SELECT * FROM statuses WHERE conversation_id = :conversation_id AND deleted_at IS NULL ORDER BY id DESC
+  SQL
+  InsertConversationForUri = one <<~SQL
+    INSERT INTO conversations (uri, created_at, updated_at) VALUES (:uri, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT (uri) WHERE uri IS NOT NULL DO NOTHING
+    RETURNING *
+  SQL
+  SetConversationRoot = one <<~SQL
+    UPDATE conversations SET parent_status_id = :parent_status_id, parent_account_id = :parent_account_id,
+      updated_at = CURRENT_TIMESTAMP
+    WHERE id = :id AND parent_status_id IS NULL
+    RETURNING *
+  SQL
   LocalConversations = many 'SELECT * FROM conversations WHERE uri IS NULL'
   InsertConversation = one <<~SQL
     INSERT INTO conversations (created_at, parent_account_id, parent_status_id, updated_at, uri)

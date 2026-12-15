@@ -32,7 +32,7 @@ class Conversation
   def native_root_insert? = @native_root_insert == true
 
   def parent_status
-    return @parent_status if defined?(@parent_status)
+    return @parent_status if defined?(@parent_status) && @parent_status&.id == parent_status_id
 
     @parent_status = parent_status_id && Status.find_by(id: parent_status_id)
   end
@@ -48,7 +48,7 @@ class Conversation
   end
 
   def parent_account
-    return @parent_account if defined?(@parent_account)
+    return @parent_account if defined?(@parent_account) && @parent_account&.id == parent_account_id
 
     @parent_account = parent_account_id && Account.find_by(id: parent_account_id)
   end
@@ -64,10 +64,23 @@ class Conversation
   end
 
   def statuses
-    return @statuses if defined?(@statuses)
+    Status::Collection.new do
+      next [] unless persisted?
 
-    ids = parent_status_id ? [parent_status_id] : []
-    @statuses = ids.empty? ? [] : Status.find_many(ids)
+      Status.read { |db| StatusGraphQueries::StatusesForConversation.call(db, conversation_id: id) }
+        .map { |row| Status.instantiate(row.to_h).preload_conversation(self) }
+    end
+  end
+
+  def set_root!(status)
+    row = self.class.write do |db|
+      StatusGraphQueries::SetConversationRoot.call(db, id: id, parent_status_id: status.id, parent_account_id: status.account_id)
+    end
+    return unless row
+
+    assign_attributes(row.to_h)
+    preload_parent_status(status)
+    mark_persisted
   end
 
   def to_param
@@ -105,6 +118,8 @@ class Conversation
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
       case attrs.keys.sort
+      when [:uri]
+        row = read { |db| StatusGraphQueries::ConversationByUri.call(db, uri: attrs[:uri]) }
       when [:parent_status_id]
         row = read { |db| StatusGraphQueries::ConversationByParentStatus.call(db, parent_status_id: attrs[:parent_status_id]) }
       when %i(id parent_account_id)
@@ -122,7 +137,38 @@ class Conversation
     end
 
     def local
-      Collection.new { read { |db| StatusGraphQueries::LocalConversations.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) } }
+      Status::Collection.new { read { |db| StatusGraphQueries::LocalConversations.call(db) }.map { |row| instantiate(row.to_h) } }
+    end
+
+    def where(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      case attrs.keys
+      when [:id]
+        ids = Array(attrs[:id]).filter_map { |id| cast_id(id) }
+        query = StatusGraphQueries::ConversationsByIds
+        binds = { ids: ids }
+      when [:uri]
+        return local if attrs[:uri].nil?
+
+        query = StatusGraphQueries::ConversationsByUri
+        binds = attrs
+      else
+        raise ArgumentError, "Unsupported Conversation condition: #{attributes.inspect}"
+      end
+      Status::Collection.new { read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h) } }
+    end
+
+    def find_or_create_by_uri!(uri)
+      find_by(uri: uri) || write do |db|
+        row = StatusGraphQueries::InsertConversationForUri.call(db, uri: uri) || StatusGraphQueries::ConversationByUri.call(db, uri: uri)
+        raise Mastodon::Persistence::RecordNotFound, 'Conversation disappeared during creation' unless row
+
+        instantiate(row.to_h)
+      end
+    end
+
+    def delete(id)
+      find_one(id).destroy
     end
 
     def count
@@ -144,6 +190,10 @@ class Conversation
     end
   end
 
+  def valid?(context = nil)
+    super(context || (new_record? ? :create : :update))
+  end
+
   def save(**options)
     validate = options.fetch(:validate, true)
     now = Time.now.utc
@@ -162,7 +212,9 @@ class Conversation
           else
             self.class.write { |db| StatusGraphQueries::UpdateConversation.call(db, id: id, **binds.except(:created_at)) }
           end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    return false unless row
+
+    assign_attributes(row.to_h)
     mark_persisted
     true
   rescue PG::Error => e
@@ -195,6 +247,11 @@ class Conversation
   end
 
   private
+
+  def reset_association_caches_for_reload
+    remove_instance_variable(:@parent_status) if defined?(@parent_status)
+    remove_instance_variable(:@parent_account) if defined?(@parent_account)
+  end
 
   def set_parent_account
     self.parent_account = parent_status.account if parent_status.present? && parent_account_id.nil?

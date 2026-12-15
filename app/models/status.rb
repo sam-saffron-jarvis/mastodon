@@ -2186,7 +2186,7 @@ class Status
   def update_conversation
     return if reply? || conversation.nil? || conversation.parent_status_id.present?
 
-    conversation.update!(parent_status: self, parent_account: account)
+    conversation.set_root!(self)
   end
 
   def set_visibility
