@@ -6,7 +6,6 @@ module RuleQueries
   COLUMNS = 'id, deleted_at, hint, priority, text, created_at, updated_at'
 
   Find = one "SELECT #{COLUMNS} FROM rules WHERE id = :id LIMIT 1"
-  All = many "SELECT #{COLUMNS} FROM rules ORDER BY priority ASC, id ASC"
   Kept = many "SELECT #{COLUMNS} FROM rules WHERE deleted_at IS NULL ORDER BY priority ASC, id ASC"
   WithDiscardedByIds = many("SELECT #{COLUMNS} FROM rules WHERE id = ANY(:ids::bigint[]) ORDER BY priority ASC, id ASC").skip_if_empty(:ids)
   CountReferenced = value 'SELECT COUNT(*) FROM rules WHERE id = ANY(:ids::bigint[])'
@@ -38,12 +37,10 @@ module RuleTranslationQueries
     SELECT #{COLUMNS} FROM rule_translations WHERE rule_id = ANY(:ids::bigint[])
     ORDER BY rule_id ASC, language ASC, id ASC
   SQL
-  ByLanguageLength = many "SELECT #{COLUMNS} FROM rule_translations ORDER BY LENGTH(language) DESC, id ASC"
-  ForLocale = many "SELECT #{COLUMNS} FROM rule_translations WHERE language = :language ORDER BY id ASC"
-  ByRuleIdForLocale = many <<~SQL
+  ByRuleIdForLocale = one <<~SQL
     SELECT #{COLUMNS} FROM rule_translations
     WHERE rule_id = :rule_id AND language = :language
-    ORDER BY LENGTH(language) DESC, id ASC
+    ORDER BY id ASC LIMIT 1
   SQL
   Languages = column <<~SQL
     SELECT DISTINCT t.language FROM rule_translations t
@@ -69,5 +66,4 @@ module RuleTranslationQueries
   SQL
 
   Delete = exec 'DELETE FROM rule_translations WHERE id = :id'
-  DeleteByRuleId = exec 'DELETE FROM rule_translations WHERE rule_id = :rule_id'
 end

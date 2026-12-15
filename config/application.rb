@@ -302,7 +302,6 @@ module Mastodon
         RuleTranslationQueries::Insert
         RuleTranslationQueries::Update
         RuleTranslationQueries::Delete
-        RuleTranslationQueries::DeleteByRuleId
       ).freeze,
       software_write: %w(
         SoftwareUpdateQueries::Insert

@@ -3,14 +3,14 @@
 require 'rails_helper'
 
 RSpec.describe Rule do
-  describe 'scopes' do
-    describe 'ordered' do
-      let(:deleted_rule) { Fabricate(:rule, deleted_at: 10.days.ago) }
-      let(:first_rule) { Fabricate(:rule, deleted_at: nil, priority: 1) }
-      let(:last_rule) { Fabricate(:rule, deleted_at: nil, priority: 10) }
+  describe '.ordered_records' do
+    context 'with kept and discarded rules' do
+      let!(:deleted_rule) { Fabricate(:rule, deleted_at: 10.days.ago) }
+      let!(:first_rule) { Fabricate(:rule, deleted_at: nil, priority: 1) }
+      let!(:last_rule) { Fabricate(:rule, deleted_at: nil, priority: 10) }
 
       it 'finds the correct records' do
-        results = described_class.ordered
+        results = described_class.ordered_records
 
         expect(results).to eq([first_rule, last_rule])
       end
@@ -24,16 +24,16 @@ RSpec.describe Rule do
 
     it 'moves the rules as expected' do
       expect { first_rule.move!(+1) }
-        .to change { described_class.ordered.pluck(:text) }.from(%w(foo bar baz)).to(%w(bar foo baz))
+        .to change { described_class.ordered_records.map(&:text) }.from(%w(foo bar baz)).to(%w(bar foo baz))
 
       expect { first_rule.move!(-1) }
-        .to change { described_class.ordered.pluck(:text) }.from(%w(bar foo baz)).to(%w(foo bar baz))
+        .to change { described_class.ordered_records.map(&:text) }.from(%w(bar foo baz)).to(%w(foo bar baz))
 
       expect { third_rule.move!(-1) }
-        .to change { described_class.ordered.pluck(:text) }.from(%w(foo bar baz)).to(%w(foo baz bar))
+        .to change { described_class.ordered_records.map(&:text) }.from(%w(foo bar baz)).to(%w(foo baz bar))
 
       expect { second_rule.move!(-1) }
-        .to change { described_class.ordered.pluck(:text) }.from(%w(foo baz bar)).to(%w(foo bar baz))
+        .to change { described_class.ordered_records.map(&:text) }.from(%w(foo baz bar)).to(%w(foo bar baz))
     end
   end
 

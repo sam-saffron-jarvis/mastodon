@@ -19,7 +19,7 @@
           %th= t('admin.rules.translation')
           %th
       %tbody
-        = form.simple_fields_for :translations do |translation|
+        = form.simple_fields_for :translations, (@translations_for_edit || @rule.translations) do |translation|
           = render 'translation_fields', f: translation
       %tfoot
         %tr

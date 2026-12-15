@@ -58,7 +58,7 @@ RSpec.describe 'Admin Rules' do
         expect(page)
           .to have_text(I18n.t('admin.rules.title'))
 
-        expect(Rule.ordered.pluck(:text)).to eq ['This is another rule', 'This is a rule']
+        expect(Rule.ordered_records.map(&:text)).to eq ['This is another rule', 'This is a rule']
 
         click_on(I18n.t('admin.rules.move_down'))
 
@@ -67,7 +67,7 @@ RSpec.describe 'Admin Rules' do
           .and have_text(first_rule.text)
           .and have_text(second_rule.text)
 
-        expect(Rule.ordered.pluck(:text)).to eq ['This is a rule', 'This is another rule']
+        expect(Rule.ordered_records.map(&:text)).to eq ['This is a rule', 'This is another rule']
       end
     end
 
@@ -115,7 +115,7 @@ RSpec.describe 'Admin Rules' do
         end
 
         expect { submit_form }
-          .to(change { rule.translations.count }.by(2))
+          .to(change { rule.reload.translations.count }.by(2))
       end
 
       def submit_form

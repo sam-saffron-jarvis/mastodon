@@ -30,40 +30,24 @@ RSpec.describe RuleTranslation do
     end
   end
 
-  describe 'Scopes' do
-    describe '.for_locale' do
-      let!(:matching) { Fabricate :rule_translation, language: 'en' }
-      let!(:missing) { Fabricate :rule_translation, language: 'es' }
+  describe 'translations selected for a rule' do
+    let(:rule) { Fabricate(:rule) }
+    let!(:matching) { Fabricate(:rule_translation, rule:, language: 'en') }
+    let!(:missing) { Fabricate(:rule_translation, rule:, language: 'es') }
 
-      context 'when sent top-level string' do
-        it 'includes expected records' do
-          results = described_class.for_locale('en')
-
-          expect(results)
-            .to include(matching)
-            .and not_include(missing)
-        end
-      end
-
-      context 'when sent sub string' do
-        it 'includes expected records' do
-          results = described_class.for_locale('en-US')
-
-          expect(results)
-            .to include(matching)
-            .and not_include(missing)
-        end
-      end
+    it 'selects the base language' do
+      expect(rule.translation_for('en')).to eq(matching)
     end
 
-    describe '.by_language_length' do
-      let!(:top_level) { Fabricate :rule_translation, language: 'en' }
-      let!(:sub_level) { Fabricate :rule_translation, language: 'en-US' }
+    it 'selects the matching base language for a regional locale' do
+      expect(rule.translation_for('en-US')).to eq(matching)
+    end
 
-      it 'returns results ordered by length' do
-        expect(described_class.by_language_length)
-          .to eq([sub_level, top_level])
-      end
+    it 'presents saved translations in language order without mixing in translations of other rules' do
+      regional = Fabricate(:rule_translation, rule:, language: 'en-US')
+      Fabricate(:rule_translation, language: 'de')
+
+      expect(described_class.for_rule(rule.id)).to eq([matching, regional, missing])
     end
   end
 

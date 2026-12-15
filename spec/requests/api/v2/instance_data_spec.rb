@@ -33,8 +33,8 @@ RSpec.describe 'Instance metadata reads' do
     account, thumbnail = seed_site_configuration
     later = Fabricate(:rule, priority: 2, text: 'Second rule')
     earlier = Fabricate(:rule, priority: 1, text: 'First rule', hint: 'More details')
-    earlier.translations.create!(language: 'fr', text: 'Première règle')
-    earlier.translations.create!(language: 'de', text: 'Erste Regel', hint: 'Weitere Angaben')
+    Fabricate(:rule_translation, rule: earlier, language: 'fr', text: 'Première règle', hint: '')
+    Fabricate(:rule_translation, rule: earlier, language: 'de', text: 'Erste Regel', hint: 'Weitere Angaben')
     Fabricate(:rule, priority: 0, deleted_at: Time.current)
     Rails.cache.clear
     Rails.cache.write('active_user_count/4', 17)
@@ -87,7 +87,8 @@ RSpec.describe 'Instance metadata reads' do
       Setting.registrations_mode = 'none'
       Setting.closed_registrations_message = 'Try **another** server.'
       Setting.wrapstodon = true
-      Fabricate(:rule, priority: 1, text: 'Keep the peace').translations.create!(language: 'fr', text: 'Pas de conflit')
+      rule = Fabricate(:rule, priority: 1, text: 'Keep the peace')
+      Fabricate(:rule_translation, rule:, language: 'fr', text: 'Pas de conflit', hint: '')
       Fabricate(:rule, priority: 0, deleted_at: Time.current)
       Fabricate(:terms_of_service, effective_date: 1.week.from_now.to_date)
       Rails.cache.clear
@@ -155,7 +156,7 @@ RSpec.describe 'Instance metadata reads' do
       rules = Array.new(rng.rand(2..6)) do |index|
         rule = Fabricate(:rule, priority: rng.rand(0..2), text: "Rule #{index}: café & <tea> ☕", deleted_at: (Time.current if rng.rand(4).zero?))
         %w(de en es fr ja).sample(rng.rand(0..4), random: rng).each do |language|
-          rule.translations.create!(language:, text: "#{language}: café ☕", hint: "#{language} & tea")
+          Fabricate(:rule_translation, rule:, language:, text: "#{language}: café ☕", hint: "#{language} & tea")
         end
         rule
       end
@@ -164,9 +165,9 @@ RSpec.describe 'Instance metadata reads' do
       body = JSON.parse(response.body)
 
       expect(body.fetch('rules').pluck('id')).to eq(expected.map { |rule| rule.id.to_s })
-      expect(body.fetch('rules').map { |rule| rule.fetch('translations').keys }).to eq(expected.map { |rule| rule.translations.pluck(:language).sort })
+      expect(body.fetch('rules').map { |rule| rule.fetch('translations').keys }).to eq(expected.map { |rule| rule.translations.map(&:language).sort })
 
-      Rule.destroy_all
+      rules.each(&:destroy)
       Rails.cache.clear
     end
   end

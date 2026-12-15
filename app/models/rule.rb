@@ -35,80 +35,6 @@ class Rule
 
   validates :text, presence: true, length: { maximum: TEXT_SIZE_LIMIT }
 
-  class Collection
-    include Enumerable
-
-    def to_a = Rule.ordered_records
-    alias to_ary to_a
-
-    def each(&block) = to_a.each(&block)
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-  end
-
-  class Translations
-    include Enumerable
-
-    def initialize(rule)
-      @rule = rule
-      @records = nil
-      @preloaded = false
-    end
-
-    def preload(records)
-      @records = records || []
-      @preloaded = true
-      self
-    end
-
-    def load_records
-      return @records if @preloaded || @records
-
-      @records = if @rule.id
-                   RuleTranslation.read { |db| RuleTranslationQueries::ByRuleId.call(db, rule_id: @rule.id) }
-                                .map { |row| RuleTranslation.from_row(row) }
-                 else
-                   []
-                 end
-    end
-
-    def to_a
-      load_records.dup
-    end
-    alias to_ary to_a
-
-    def build(attributes = {})
-      record = RuleTranslation.new(attributes.merge(rule_id: @rule.id))
-      load_records
-      @records << record
-      record
-    end
-
-    def create!(attributes = {})
-      raise ArgumentError, 'save the rule before adding a translation' unless @rule.persisted?
-
-      records = load_records
-      translation = RuleTranslation.new(attributes.merge(rule: @rule))
-      translation.save!
-      records << translation
-      translation
-    end
-
-    def pluck(*columns)
-      to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def include?(record) = to_a.include?(record)
-
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -138,10 +64,6 @@ class Rule
       end
     end
 
-    def ordered
-      Collection.new
-    end
-
     def ordered_records
       read { |db| RuleQueries::Kept.call(db) }.map { |row| from_row(row) }
     end
@@ -165,10 +87,6 @@ class Rule
 
     def kept_rules?
       !read { |db| RuleQueries::KeptExists.call(db) }.nil?
-    end
-
-    def destroy_all
-      read { |db| RuleQueries::All.call(db) }.each { |row| from_row(row).destroy }
     end
 
     def load_with_translations(db, rows)
@@ -241,12 +159,18 @@ class Rule
   def discarded? = !kept?
 
   def translations
-    @translations ||= Translations.new(self)
+    translation_records.dup
+  end
+
+  def translations_for_edit
+    records = translations
+    missing_languages = RuleTranslation.languages - records.map(&:language)
+    records + missing_languages.map { |language| RuleTranslation.new(rule_id: id, language:) }
   end
 
   def preload_translations(records)
-    translations.preload(records)
-    @translations_by_language = Array(records).index_by(&:language)
+    @translations = records || []
+    @translations_by_language = @translations.index_by(&:language)
     self
   end
 
@@ -268,7 +192,7 @@ class Rule
 
       id = attrs['id'].presence&.to_i
       if id
-        record = translations.to_a.find { |t| t.id == id }
+        record = translation_records.find { |translation| translation.id == id }
         next unless record
 
         if destroy
@@ -278,7 +202,8 @@ class Rule
           @translations_save << record unless @translations_save.include?(record)
         end
       elsif !destroy
-        record = translations.build(attrs.slice('language', 'text', 'hint'))
+        record = RuleTranslation.new(attrs.slice('language', 'text', 'hint').merge(rule_id: id))
+        translation_records << record
         @translations_save << record
       end
     end
@@ -290,8 +215,8 @@ class Rule
       translation = @translations_by_language[language]
       return translation if translation
     elsif id
-      rows = self.class.read { |db| RuleTranslationQueries::ByRuleIdForLocale.call(db, rule_id: id, language:) }
-      return RuleTranslation.from_row(rows.first) if rows.any?
+      translation = RuleTranslation.for_rule_language(id, language)
+      return translation if translation
     end
 
     RuleTranslation.new(language: language.to_s, text: text, hint: hint)
@@ -395,6 +320,10 @@ class Rule
 
   def mark_persisted!
     @new_record = false
+  end
+
+  def translation_records
+    @translations ||= RuleTranslation.for_rule(id)
   end
 
   def validate_nested_translations?
