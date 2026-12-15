@@ -11,16 +11,22 @@ class FamiliarFollowersPresenter
   end
 
   def accounts
-    ids = @accounts.map(&:id)
-    loaded = ids.empty? ? [] : NativeFamiliarFollowers.load(ids, @current_account_id)
-    by_id = loaded.is_a?(Array) ? loaded.index_by(&:id) : {}
+    visible_target_ids = @accounts.reject(&:hide_collections?).map(&:id)
+    groups = if visible_target_ids.empty?
+               {}
+             else
+               Account.read do |db|
+                 AccountQueries::FamiliarFollowers.call(db, visible_target_ids:, viewer_id: @current_account_id)
+               end.group_by(&:target_account_id)
+             end
+
     @accounts.map do |account|
-      result = by_id[account.id]
-      if account.hide_collections? || result.nil?
-        Result.new(id: account.id, accounts: [])
-      else
-        result
+      followers = groups.fetch(account.id, []).map do |row|
+        Account.instantiate(row.account_attributes).tap do |follower|
+          follower.preload_account_stat(AccountStat.instantiate(row.stat_attributes))
+        end
       end
+      Result.new(id: account.id, accounts: followers)
     end
   end
 end

@@ -26,17 +26,19 @@ module NativeFamiliarFollowers
   end
 
   def direct_connection?
-    return false unless HomeTimelineDatabase.status_creation_reader_available?(Account) && NativeApiAuth.account_show_connection?
+    return false if DatabaseHelper.replica_enabled?
+    models = [Account, AccountStat, Follow, User, UserRole, WebauthnCredential, Doorkeeper::AccessToken]
+    return false if models.any? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
 
-    pool = Account.connection_pool
-    # CustomEmoji and Setting read through ApplicationRecord, not a model pool.
-    [Account, AccountStat, Follow, User, UserRole, WebauthnCredential, Doorkeeper::AccessToken, ApplicationRecord].all? do |model|
-      model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
+    if Mastodon::QsqlRuntime.ar_free?
+      Mastodon::QsqlRuntime.current_role == :writing && !Qsql.source.transaction_open?
+    else
+      NativeApiAuth.account_show_connection? && HomeTimelineDatabase.status_creation_reader_available?(ApplicationRecord)
     end
   end
 
   def load_scalar(id, viewer_id)
-    HomeTimelineDatabase.read_status_creation(Account) do |db|
+    HomeTimelineDatabase.read_status_creation(ApplicationRecord) do |db|
       targets = Queries::Target.call(db, id:)
       next [] if targets.empty?
 

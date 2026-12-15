@@ -16,19 +16,20 @@ module NativeFamiliarFollowerQueries
     WHERE follows.account_id = :viewer_id AND (accounts.hide_collections = FALSE OR accounts.hide_collections IS NULL)
   SQL
 
-  # Keep the stock predicates and scan order: equality for one ID, an
-  # unordered membership test for multiple IDs.
+  # Keep the stock target predicates: equality for one ID, membership for a batch.
   Target = many('{targets} AND id = :id').custom_plan
   Targets = many('{targets} AND id = ANY(:ids::bigint[])').custom_plan
 
   TargetFollows = many(<<~SQL).custom_plan
     SELECT follows.* FROM follows
     WHERE follows.target_account_id = :id AND follows.account_id IN ({outgoing})
+    ORDER BY follows.id ASC
   SQL
 
   Follows = many(<<~SQL).custom_plan
     SELECT follows.* FROM follows
     WHERE follows.target_account_id = ANY(:ids::bigint[]) AND follows.account_id IN ({outgoing})
+    ORDER BY follows.id ASC
   SQL
 
   Followers = many(<<~SQL).index_by(:id)

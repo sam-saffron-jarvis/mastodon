@@ -68,6 +68,15 @@ module AccountQueries
     SELECT {account_json} FROM accounts a WHERE lower(a.domain) = lower(:domain) ORDER BY a.id ASC LIMIT 1
   SQL
 
+  FamiliarFollowers = many <<~SQL.squish
+    SELECT f.target_account_id, {account_json}, to_jsonb(s) AS stat_attributes
+    FROM follows f JOIN accounts a ON a.id = f.account_id
+    LEFT JOIN account_stats s ON s.account_id = a.id
+    WHERE f.target_account_id = ANY(:visible_target_ids::bigint[]) AND a.hide_collections IS NOT TRUE
+      AND EXISTS (SELECT 1 FROM follows mine WHERE mine.account_id = :viewer_id AND mine.target_account_id = a.id)
+    ORDER BY f.id ASC
+  SQL
+
   RecentUnverifiedLinkCards = many <<~SQL.squish
     SELECT id, url FROM preview_cards
     WHERE unverified_author_account_id = :account_id

@@ -63,7 +63,12 @@ class Api::V1::Accounts::FamiliarFollowersController < Api::BaseController
 
   def familiar_followers_fallback
     return :unsupported_method unless request.get?
-    return :read_replica if replica_enabled? || ApplicationRecord.current_role != ActiveRecord::Base.current_role
+    writing = if Mastodon::QsqlRuntime.ar_free?
+                Mastodon::QsqlRuntime.current_role == :writing && !Qsql.source.transaction_open?
+              else
+                ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes
+              end
+    return :read_replica if replica_enabled? || !writing
     return :unsupported_params unless (params.keys - %w(controller action format id)).empty? && [nil, 'json'].include?(params[:format])
     return :unsupported_account_id unless Array(params[:id]).all? { |id| id.is_a?(String) && id.match?(/\A[1-9]\d{0,18}\z/) && id.to_i < 2**63 }
 
