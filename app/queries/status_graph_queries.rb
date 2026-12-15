@@ -1284,6 +1284,12 @@ module StatusGraphQueries
       AND participant_account_ids = :participant_account_ids::bigint[] LIMIT 1
   SQL
 
+  AccountConversationsContainingStatus = many <<~SQL
+    SELECT * FROM account_conversations
+    WHERE conversation_id = :conversation_id AND :status_id = ANY(status_ids)
+    ORDER BY id FOR UPDATE
+  SQL
+
   FindCollection = one 'SELECT * FROM collections WHERE id = :id'
   CollectionByUri = one 'SELECT * FROM collections WHERE uri = :uri LIMIT 1'
   InsertCollection = one <<~SQL

@@ -361,9 +361,10 @@ class Status
   end
 
   def quote
-    return @quote if @quote && !@quote.destroyed?
+    return @quote if defined?(@quote) && !@quote&.destroyed?
+    return unless persisted?
 
-    @quote = id && Quote.find_by(status_id: id)
+    @quote = Quote.find_by(status_id: id)
     @quote&.preload_status(self)
   end
 
@@ -1874,13 +1875,18 @@ class Status
   end
 
   def unlink_from_conversations!
-    return unless direct_visibility?
+    return unless direct_visibility? && conversation_id && persisted?
 
-    inbox_owners = mentioned_accounts_local
-    inbox_owners += [account] if account&.local?
-
-    inbox_owners.each do |inbox_owner|
-      AccountConversation.remove_status(inbox_owner, self)
+    # A recipient or participant list may have changed after an edit. Remove
+    # from the conversations that actually contain this status, rather than
+    # reconstructing the original inboxes from its current mentions.
+    self.class.write do |db|
+      rows = StatusGraphQueries::AccountConversationsContainingStatus.call(db, conversation_id: conversation_id, status_id: id)
+      rows.each do |row|
+        entry = AccountConversation.instantiate(row.to_h)
+        remaining = entry.status_ids - [id]
+        remaining.empty? ? entry.destroy : entry.update!(status_ids: remaining)
+      end
     end
   end
 
@@ -2351,9 +2357,9 @@ class Status
   end
 
   def validate_text_presence
-    return if with_media? || reblog? || with_quote?
+    return if text.present? || with_media? || reblog? || with_quote?
 
-    errors.add(:text, :blank) if text.blank?
+    errors.add(:text, :blank)
   end
 
   def validate_reblog_uniqueness
@@ -2367,10 +2373,6 @@ class Status
 
   def downgrade_quote_policy
     self.quote_approval_policy = 0
-  end
-
-  def mentioned_accounts_local
-    active_mentions.filter_map(&:account).select(&:local?)
   end
 
   def adjust_count!(key, delta)

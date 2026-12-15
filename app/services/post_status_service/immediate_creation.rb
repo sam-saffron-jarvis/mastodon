@@ -58,8 +58,10 @@ class PostStatusService::ImmediateCreation
     end
 
     def after_create_effects(status, quoted_status)
+      return unless quoted_status
+
       quote = status.quote
-      return unless quote && quoted_status
+      return unless quote
 
       quote.ensure_quoted_access
       return unless quoted_status.local?
