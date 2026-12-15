@@ -630,6 +630,51 @@ RSpec.describe '/api/v1/statuses' do
         expect(RemovalWorker).not_to have_enqueued_sidekiq_job
       end
 
+      it 'does not enqueue or replay DELETE when its COMMIT reply is lost', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+        token.update!(last_used_at: Time.current)
+        boost = ReblogService.new.call(Fabricate(:account), status)
+        Fabricate(:status_pin, status:, account: user.account)
+        discard = StatusGraphQueries::DiscardStatus.variant(:updated_at)
+        expect(discard).to receive(:call).once.and_wrap_original do |write, db, **binds|
+          write.call(db, **binds).tap do
+            connection = ApplicationRecord.connection_pool.active_connection
+            allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+              commit.call
+              raise ActiveRecord::ConnectionFailed, 'lost status delete COMMIT reply'
+            end
+          end
+        end
+
+        expect { subject }.to raise_error(ActiveRecord::ConnectionFailed, 'lost status delete COMMIT reply')
+        expect(Status.with_discarded.find(status.id)).to be_discarded
+        expect(Status.with_discarded.find(boost.id)).to be_discarded
+        expect(StatusPin.for_status(status.id)).to be_nil
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'does not discard a second time if another deletion wins after the owner read', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+        token.update!(last_used_at: Time.current)
+        persisted_status = status
+        caller = Thread.current
+        winner_finished = false
+        allow(StatusGraphQueries::LockStatus).to receive(:call).and_wrap_original do |lock, db, **binds|
+          if Thread.current.equal?(caller) && !winner_finished && binds[:id] == persisted_status.id
+            winner_finished = true
+            on_separate_database_connection(ApplicationRecord) do
+              Posting::Delete.call(Status.find(persisted_status.id), redraft: false)
+            end
+          end
+          lock.call(db, **binds)
+        end
+
+        subject
+
+        expect(winner_finished).to be(true)
+        expect(response).to have_http_status(:not_found)
+        expect(RemovalWorker).to have_enqueued_sidekiq_job(persisted_status.id, { 'redraft' => false }).once
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job(persisted_status.id, { 'redraft' => true })
+      end
+
       context 'when called with truthy delete_media' do
         subject do
           delete "/api/v1/statuses/#{status.id}?delete_media=true", headers: headers
