@@ -114,48 +114,22 @@ module UserQueries
     RETURNING id, created_at, updated_at
   SQL
 
+  UpdateAssignments = (InsertColumns - ['created_at']).map do |column|
+    bind = case column
+           when 'chosen_languages', 'otp_backup_codes' then ":#{column}::varchar[]"
+           when 'sign_up_ip' then ':sign_up_ip::text::inet'
+           else ":#{column}"
+           end
+    "#{column} = CASE WHEN '#{column}' = ANY(:changed::text[]) THEN #{bind} ELSE #{column} END"
+  end.join(', ').freeze
+
+  # Arbitrary profile changes must not restore stale roles, password hashes,
+  # approval status or previously consumed OTP state from the hydrated row.
   UpdateAll = one <<~SQL.squish
-    UPDATE users SET
-      account_id = :account_id,
-      age_verified_at = :age_verified_at,
-      approved = :approved,
-      chosen_languages = :chosen_languages::varchar[],
-      confirmation_sent_at = :confirmation_sent_at,
-      confirmation_token = :confirmation_token,
-      confirmed_at = :confirmed_at,
-      /*consumed_timestep*/
-      created_by_application_id = :created_by_application_id,
-      current_sign_in_at = :current_sign_in_at,
-      disabled = :disabled,
-      email = :email,
-      encrypted_password = :encrypted_password,
-      invite_id = :invite_id,
-      last_emailed_at = :last_emailed_at,
-      last_sign_in_at = :last_sign_in_at,
-      locale = :locale,
-      /*otp_backup_codes*/
-      /*otp_required_for_login*/
-      /*otp_secret*/
-      require_tos_interstitial = :require_tos_interstitial,
-      reset_password_sent_at = :reset_password_sent_at,
-      reset_password_token = :reset_password_token,
-      role_id = :role_id,
-      settings = :settings,
-      sign_in_count = :sign_in_count,
-      sign_in_token = :sign_in_token,
-      sign_in_token_sent_at = :sign_in_token_sent_at,
-      sign_up_ip = :sign_up_ip::text::inet,
-      time_zone = :time_zone,
-      unconfirmed_email = :unconfirmed_email,
-      updated_at = :updated_at,
-      webauthn_id = :webauthn_id
-    WHERE id = :id
+    UPDATE users SET #{UpdateAssignments}
+    WHERE id = :id AND (:expected_reset_token::text IS NULL OR reset_password_token = :expected_reset_token)
     RETURNING id, updated_at
   SQL
-  UpdateAll.optional(:consumed_timestep, 'consumed_timestep = :consumed_timestep,')
-    .optional(:otp_required_for_login, 'otp_required_for_login = :otp_required_for_login,')
-    .optional(:otp_secret, 'otp_secret = :otp_secret,')
-    .optional(:otp_backup_codes, 'otp_backup_codes = :otp_backup_codes::varchar[],')
 
   ConsumeOtp = one <<~SQL.squish
     UPDATE users SET consumed_timestep = :consumed_timestep, updated_at = :updated_at

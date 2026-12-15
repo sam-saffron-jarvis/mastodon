@@ -966,7 +966,7 @@ class User
       user = find_or_initialize_with_error_by(:reset_password_token, reset_password_token)
       if user.persisted?
         if user.reset_password_period_valid?
-          user.reset_password(attrs[:password], attrs[:password_confirmation])
+          user.reset_password(attrs[:password], attrs[:password_confirmation], expected_token: reset_password_token)
         else
           user.errors.add(:reset_password_token, :expired)
         end
@@ -1317,9 +1317,17 @@ class User
   end
 
   def update_columns(attributes)
+    return false unless persisted?
+
+    columns = attributes.keys.map(&:to_s)
+    raise ArgumentError, 'unsupported user column' unless (columns - (COLUMN_NAMES - %w(id created_at))).empty?
+    return true if columns.empty?
+
     assign_attributes(attributes)
-    persist_update
-    changes_applied
+    return false unless persist_update(columns)
+
+    @saved_changes = changes.slice(*columns)
+    @original_attributes.merge!(current_attributes.slice(*columns))
     true
   end
 
@@ -1499,9 +1507,7 @@ class User
   end
 
   def sanitize_role
-    self.role_id = nil if role_id.present? && defined?(UserRole) && UserRole.respond_to?(:everyone) && UserRole.everyone&.id == role_id
-  rescue StandardError
-    nil
+    self.role_id = nil if role_id == UserRole::EVERYONE_ROLE_ID
   end
 
   def insert_record(validate: true)
@@ -1532,16 +1538,23 @@ class User
   end
 
   def update_record
+    clear_reset_token = will_save_change_to_encrypted_password? || will_save_change_to_email?
     prepare_update_security_fields
-    diff = changes
-    if diff.empty?
+    if !changed? && !clear_reset_token
       run_after_commit(:update)
       return true
     end
 
-    self.updated_at = Time.current.floor(6)
-    row = persist_update
-    self.updated_at = row&.updated_at || updated_at
+    self.updated_at = Time.current.floor(6) unless will_save_change_to_updated_at?
+    changed = changes.keys - %w(id created_at)
+    changed |= %w(reset_password_token reset_password_sent_at) if clear_reset_token
+    row = persist_update(changed)
+    unless row
+      errors.add(@expected_reset_token ? :reset_password_token : :base, :invalid)
+      return false
+    end
+
+    self.updated_at = row.updated_at
     @previously_new_record = false
     changes_applied
     run_after_update
@@ -1549,16 +1562,12 @@ class User
     true
   end
 
-  def persist_update
-    binds = attributes_for_database.except(:created_at).merge(updated_at: updated_at&.floor(6))
-    diff = changes
-    parts = %i(consumed_timestep otp_secret otp_required_for_login otp_backup_codes).select do |attribute|
-      next true if diff.key?(attribute.to_s)
-
-      binds.delete(attribute)
-      false
+  def persist_update(columns)
+    binds = attributes_for_database.except(:created_at)
+    binds[:updated_at] = updated_at&.floor(6)
+    self.class.write do |db|
+      UserQueries::UpdateAll.call(db, **binds, changed: columns, expected_reset_token: @expected_reset_token)
     end
-    self.class.write { |db| UserQueries::UpdateAll.variant(*parts).call(db, **binds) }
   end
   private :persist_update
 
@@ -1763,9 +1772,15 @@ class User
     end
   end
 
+  def role_id=(value)
+    previous_id = role_id
+    self[:role_id] = value
+    @preloaded.delete(:role) if previous_id != role_id
+  end
+
   def role=(value)
-    association(:role).target = value
     self.role_id = value&.id
+    association(:role).target = value if value
   end
 
   def preloaded_role
@@ -2094,8 +2109,10 @@ class User
     reset_password_sent_at.present? && reset_password_sent_at >= (self.class.reset_password_within || 6.hours).ago
   end
 
-  def reset_password(new_password, new_password_confirmation)
+  def reset_password(new_password, new_password_confirmation, expected_token: nil)
     return false if encrypted_password.blank? && !external?
+
+    @expected_reset_token = expected_token
 
     if new_password.present?
       self.password = new_password
@@ -2105,6 +2122,8 @@ class User
       errors.add(:password, :blank)
       false
     end
+  ensure
+    @expected_reset_token = nil
   end
 
   def reset_password!
