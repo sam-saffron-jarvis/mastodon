@@ -1977,6 +1977,12 @@ class Account
     ].each do |klass, column|
       if klass == Admin::ActionLog
         Admin::ActionLog.delete_for_account(id)
+      elsif klass == AccountModerationNote
+        if column == :target_account_id
+          AccountModerationNote.delete_about_accounts([id])
+        else
+          AccountModerationNote.authored_by(id).each(&:destroy)
+        end
       elsif klass.respond_to?(:where)
         klass.where(column => id).destroy_all
       end
@@ -2218,7 +2224,7 @@ class Account
   def status_pins = StatusPin.where(account_id: id)
   def account_warnings = AccountWarning.where(account_id: id)
   def strikes = AccountWarning.where(target_account_id: id)
-  def account_moderation_notes = AccountModerationNote.where(account_id: id)
+  def account_moderation_notes = AccountModerationNote.authored_by(id)
   def targeted_moderation_notes = AccountModerationNote.where(target_account_id: id)
   def account_notes = AccountNote.where(account_id: id)
   def endorsed_accounts

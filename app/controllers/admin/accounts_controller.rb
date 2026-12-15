@@ -35,8 +35,8 @@ module Admin
       authorize @account, :show?
 
       @deletion_request        = @account.deletion_request
-      @account_moderation_note = current_account.account_moderation_notes.new(target_account: @account)
-      @moderation_notes        = @account.targeted_moderation_notes.chronological.includes(:account)
+      @account_moderation_note = AccountModerationNote.new(account: current_account, target_account: @account)
+      @moderation_notes        = AccountModerationNote.for_account_review(@account.id)
       @warnings                = AccountWarning.for_account_review(@account)
       @domain_block            = DomainBlock.rule_for(@account.domain)
     end

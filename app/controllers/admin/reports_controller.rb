@@ -6,7 +6,7 @@ module Admin
 
     def index
       authorize :report, :index?
-      @reports, @evidence_counts = ReportFilter.new(filter_params).review_page(params[:page])
+      @reports, @evidence_counts, @moderation_note_counts = ReportFilter.new(filter_params).review_page(params[:page])
     end
 
     def show

@@ -17,44 +17,13 @@ class AccountModerationNote
 
   class Collection
     include Enumerable
-    attr_reader :conditions
-    def initialize(rows, conditions = {})
-      @rows = rows
-      @conditions = conditions
+
+    def initialize(notes)
+      @notes = notes
     end
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    alias to_ary to_a
-    def ==(other) = other.respond_to?(:to_ary) && @rows == other.to_ary
-    def empty? = @rows.empty?
-    def any?(*a, &b) = @rows.any?(*a, &b)
-    def first = @rows.first
-    def last = @rows.last
-    def size = @rows.size
-    alias length size
-    def count = @rows.size
-    def find_each(&b) = @rows.each(&b)
-    def includes(*) = self
-    def reorder(*) = self
-    def order(*) = self
-    def chronological = self.class.new(@rows.sort_by(&:id), conditions)
-    def select(*) = self
-    def limit(*) = self
-    def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def find(id)
-      @rows.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountModerationNote with 'id'=#{id.inspect}")
-    end
-    def destroy_all
-      @rows.each(&:destroy)
-      0
-    end
-    def delete_all
-      @rows.each(&:destroy)
-      0
-    end
-    def new(attrs = {}) = AccountModerationNote.new(attrs.to_h.symbolize_keys.merge(@conditions))
-    def create(attrs = {}) = AccountModerationNote.create(@conditions.merge(attrs))
-    def create!(attrs = {}) = AccountModerationNote.create!(@conditions.merge(attrs))
+
+    def each(&block) = @notes.each(&block)
+    def chronological = @notes.sort_by(&:id)
   end
 
   class << self
@@ -85,41 +54,41 @@ class AccountModerationNote
 
     def find(id)
       row = read { |db| AccountModerationNoteQueries::Find.call(db, id: id.to_i) }
-      return instantiate(row_attributes(row)) if row
+      return instantiate(row.to_h) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountModerationNote with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      where(attributes).first
-    end
-
-    def where(conditions = nil)
-      conditions = (conditions || {}).transform_keys(&:to_sym)
-      parts = []
-      binds = {}
-      conditions.each do |key, value|
-        case key
-        when :id
-          parts << :id
-          binds[:id] = value.to_i
-        when :account_id
-          parts << :account_id
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :target_account_id
-          parts << :target_account_id
-          binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        else
-          raise NotImplementedError, "unsupported AccountModerationNote filter #{key}"
-        end
+    def where(account_id: nil, target_account_id: nil)
+      if account_id && !target_account_id
+        Collection.new(authored_by(account_id))
+      elsif target_account_id && !account_id
+        Collection.new(about_account(target_account_id))
+      else
+        raise ArgumentError, 'Specify one account for moderation notes'
       end
-      rows = parts.empty? ? read { |db| AccountModerationNoteQueries::Collection.call(db) } : read { |db| AccountModerationNoteQueries::Collection.variant(*parts).call(db, **binds) }
-      Collection.new(rows.map { |row| instantiate(row_attributes(row)) }, conditions)
     end
 
-    def chronological
-      rows = read { |db| AccountModerationNoteQueries::Collection.variant(:chronological).call(db) }
-      Collection.new(rows.map { |row| instantiate(row_attributes(row)) })
+    def authored_by(account_id)
+      read { |db| AccountModerationNoteQueries::ByAccountId.call(db, account_id:) }
+        .map { |row| instantiate(row.to_h) }
+    end
+
+    def about_account(target_account_id)
+      read { |db| AccountModerationNoteQueries::ByTargetAccountId.call(db, target_account_id:) }
+        .map { |row| instantiate(row.to_h) }
+    end
+
+    def for_account_review(target_account_id)
+      read { |db| AccountModerationNoteQueries::ForReview.call(db, target_account_id:) }.map do |row|
+        instantiate(row.note).preload_author(Account.instantiate(row.author))
+      end
+    end
+
+    def delete_about_accounts(target_account_ids)
+      return if target_account_ids.empty?
+
+      write { |db| AccountModerationNoteQueries::DeleteForTargetAccounts.call(db, target_account_ids:) }
     end
 
     def create(attributes = nil)
@@ -132,13 +101,6 @@ class AccountModerationNote
       record = new(attributes)
       record.save!
       record
-    end
-  end
-
-  class << self
-    def row_attributes(row)
-      h = row.to_h.transform_keys(&:to_s)
-      h['attributes'].is_a?(Hash) ? h['attributes'] : h
     end
   end
 
@@ -179,7 +141,23 @@ class AccountModerationNote
   def changed? = true
   def has_changes_to_save? = changed?
 
+  def ==(other)
+    other.instance_of?(self.class) && !id.nil? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    [self.class, id].hash
+  end
+
+  def preload_author(record)
+    @author = record
+    self
+  end
+
   def account
+    return @author if defined?(@author) && @author&.id == account_id
+
     assigned = assigned_association(:account)
     return assigned if assigned && assigned.id == account_id
 

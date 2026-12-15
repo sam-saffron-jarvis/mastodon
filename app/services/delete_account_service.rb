@@ -372,6 +372,8 @@ class DeleteAccountService < BaseService
       NativeConversationMute.purge(@account.id)
     when *MUTE_ASSOCIATIONS
       purge_mute_association(association_name)
+    when 'targeted_moderation_notes'
+      AccountModerationNote.delete_about_accounts([@account.id])
     when 'active_relationships', 'passive_relationships'
       query = association_name == 'active_relationships' ? AccountPurgeQueries::OutgoingFollows : AccountPurgeQueries::IncomingFollows
       each_purge_batch(query, Follow) { |batch| batch.each(&:destroy) }

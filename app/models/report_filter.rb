@@ -31,7 +31,7 @@ class ReportFilter
     limit = Kaminari.config.default_per_page
     offset = ([number.to_i, 1].max - 1) * limit
 
-    records, total, evidence_counts = Report.read do |db|
+    records, total, evidence_counts, note_counts = Report.read do |db|
       count = ReportQueries::ReviewQueueCount.variant(*parts).call(db, **binds)
       rows = if offset < count
                ReportQueries::ReviewQueuePage.variant(*parts, :newest_first, :offset).call(db, **binds, limit:, offset:)
@@ -39,10 +39,12 @@ class ReportFilter
                []
              end
       reports = load_reports_with_accounts(db, rows)
-      [reports, count, ReportQueries::QueueEvidenceCounts.call(db, ids: reports.map(&:id))]
+      evidence = ReportQueries::QueueEvidenceCounts.call(db, ids: reports.map(&:id))
+      notes = AccountModerationNoteQueries::CountsForTargets.call(db, target_account_ids: reports.map(&:target_account_id).uniq)
+      [reports, count, evidence, notes]
     end
 
-    [Kaminari.paginate_array(records, total_count: total, limit:, offset:), evidence_counts]
+    [Kaminari.paginate_array(records, total_count: total, limit:, offset:), evidence_counts, note_counts]
   end
 
   def api_page(limit:, max_id: nil, since_id: nil, min_id: nil)
