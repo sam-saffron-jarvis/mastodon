@@ -140,8 +140,8 @@ class Mention
     return false if validate && !valid?
 
     self.class.write do |db|
-      owner = new_record? ? @status : status
-      author = new_record? ? @account : account
+      owner = status
+      author = account
       persist_belongs_to_records!([author, owner])
       self.account_id = author.id if author
       self.status_id = owner.id if owner
@@ -188,9 +188,19 @@ class Mention
   end
 
   def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteMention.call(db, id: id) } if persisted?
-    @status&.reset_active_mentions
-    mark_destroyed
+    return self if destroyed?
+    return mark_destroyed unless persisted?
+
+    self.class.write do |db, transaction|
+      Notification.find_by(activity_type: 'Mention', activity_id: id)&.destroy!
+      StatusGraphQueries::DeleteMention.call(db, id: id)
+      @status&.reset_active_mentions
+      mark_destroyed
+      transaction.after_rollback do
+        @destroyed = false
+        @status&.reset_active_mentions
+      end
+    end
     self
   end
 
