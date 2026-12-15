@@ -23,7 +23,7 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def statuses
-    @statuses ||= Status.with_discarded.where(id: status_ids).reorder(nil)
+    @statuses ||= report.statuses
   end
 
   def collections
@@ -92,7 +92,7 @@ class Admin::ModerationAction < Admin::BaseAction
   def mark_statuses_as_sensitive!
     representative_account = Account.representative
 
-    statuses.includes(:media_attachments, preview_cards_status: :preview_card).find_each do |status|
+    report.statuses_for_review.reverse_each do |status|
       next if status.discarded? || !(status.with_media? || status.with_preview_card?)
 
       authorize([:admin, status], :update?)

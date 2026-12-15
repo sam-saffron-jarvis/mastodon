@@ -191,4 +191,29 @@ RSpec.describe Report do
       'a' * described_class::COMMENT_SIZE_LIMIT * 2
     end
   end
+
+  describe '#statuses_for_review' do
+    it 'loads known evidence newest first, including discarded and non-public posts' do
+      private_status = Fabricate(:status, visibility: :private)
+      discarded_status = Fabricate(:status)
+      discarded_status.discard!
+      report = Fabricate(:report, status_ids: [private_status.id, -1, discarded_status.id, private_status.id])
+
+      expect(report.statuses_for_review).to eq [discarded_status, private_status]
+    end
+  end
+
+  describe '#media_attachments_count with mixed storage' do
+    it 'uses stored order lengths and counts legacy attachments only when order is absent' do
+      legacy_status = Fabricate(:status, ordered_media_attachment_ids: nil)
+      ordered_status = Fabricate(:status, ordered_media_attachment_ids: [1, 2])
+      empty_status = Fabricate(:status, ordered_media_attachment_ids: [])
+      [legacy_status, ordered_status, empty_status].each do |status|
+        Fabricate(:media_attachment, account: status.account, status_id: status.id)
+      end
+      report = Fabricate(:report, status_ids: [legacy_status.id, ordered_status.id, empty_status.id, -1])
+
+      expect(report.media_attachments_count).to eq 3
+    end
+  end
 end

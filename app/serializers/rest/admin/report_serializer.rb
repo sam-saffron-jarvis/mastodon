@@ -17,6 +17,6 @@ class REST::Admin::ReportSerializer < ActiveModel::Serializer
   end
 
   def statuses
-    object.statuses.with_includes
+    object.statuses_for_review
   end
 end

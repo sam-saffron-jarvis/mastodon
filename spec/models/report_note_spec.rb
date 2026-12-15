@@ -23,4 +23,18 @@ RSpec.describe ReportNote do
       it { is_expected.to validate_length_of(:content).is_at_most(described_class::CONTENT_SIZE_LIMIT) }
     end
   end
+
+  describe '.for_report_review' do
+    it 'returns only the notes for this report oldest first with the correct authors' do
+      report = Fabricate(:report)
+      first = Fabricate(:report_note, report: report)
+      Fabricate(:report_note)
+      last = Fabricate(:report_note, report: report)
+
+      notes = described_class.for_report_review(report.id)
+
+      expect(notes).to eq [first, last]
+      expect(notes.map(&:account)).to eq [first.account, last.account]
+    end
+  end
 end

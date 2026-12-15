@@ -52,10 +52,6 @@ class ReportNote
       Collection.new(conditions: @conditions, order: :id_asc)
     end
 
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-
     def new(attributes = nil, **kwargs)
       attrs = (attributes || {}).to_h.symbolize_keys.merge(kwargs)
       attrs[:report_id] ||= @conditions[:report_id] if @conditions[:report_id]
@@ -170,6 +166,12 @@ class ReportNote
 
     def chronological
       Collection.new.chronological
+    end
+
+    def for_report_review(report_id)
+      read { |db| ReportNoteQueries::ForReportReview.call(db, report_id:) }.map do |row|
+        instantiate(row.note).tap { |note| note.account = Account.instantiate(row.author) }
+      end
     end
 
     def find(id)

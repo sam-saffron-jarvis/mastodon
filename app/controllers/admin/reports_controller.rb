@@ -12,13 +12,13 @@ module Admin
     def show
       authorize @report, :show?
 
-      @report_note  = @report.notes.new
-      @report_notes = @report.notes.chronological.includes(:account)
-      @action_logs  = @report.history.includes(:target)
+      @report_note  = ReportNote.new(report: @report)
+      @report_notes = ReportNote.for_report_review(@report.id)
+      @action_logs  = @report.history
       @form         = Admin::StatusBatchAction.new
       @collection_form = Admin::CollectionBatchAction.new
       @collections  = @report.collections
-      @statuses     = @report.statuses.with_includes
+      @statuses     = @report.statuses_for_review
     end
 
     def assign_to_self
@@ -60,7 +60,7 @@ module Admin
     end
 
     def set_report
-      @report = Report.includes(collections: :accepted_collection_items).find(params[:id])
+      @report = Report.find(params[:id])
     end
   end
 end

@@ -576,26 +576,6 @@ class Report
     end
   end
 
-  class HistoryCollection
-    include Enumerable
-
-    def initialize(records)
-      @records = records
-    end
-
-    def each(&block) = @records.each(&block)
-    def to_a = @records
-    alias to_ary to_a
-    def includes(*) = self
-    def preload(*) = self
-    def count(*args, &block) = args.empty? && !block ? @records.size : @records.count(*args, &block)
-    def size = @records.size
-    def empty? = @records.empty?
-    def include?(record) = @records.include?(record)
-    def first(*args) = @records.first(*args)
-    def last(*args) = @records.last(*args)
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -921,56 +901,27 @@ class Report
     :flag
   end
 
-  class StatusCollection
-    include Enumerable
-
-    def initialize(records)
-      @records = records
-    end
-
-    def with_includes = self
-    def includes(*) = self
-    def preload(*) = self
-    def each(&block) = @records.each(&block)
-    def to_a = @records
-    alias to_ary to_a
-    def empty? = @records.empty?
-    def any?(*args, &block) = @records.any?(*args, &block)
-    def size = @records.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? @records.size : @records.count(*args, &block)
-    def first(*args) = @records.first(*args)
-    def last(*args) = @records.last(*args)
-    def [](index) = @records[index]
-    def include?(record) = @records.include?(record)
-    def pluck(*columns) = @records.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-    def ==(other) = @records == (other.respond_to?(:to_a) ? other.to_a : other)
+  def statuses
+    self.class.read { |db| ReportQueries::EvidenceStatuses.call(db, ids: Array(status_ids)) }
+        .map { |row| Status.instantiate(row.to_h) }
   end
 
-  def statuses
-    ids = Array(status_ids).map(&:to_i).uniq
-    return StatusCollection.new([]) if ids.empty?
-
-    rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      StatusGraphQueries::FindStatusesAny.call(db, ids:)
+  def statuses_for_review
+    self.class.read { |db| ReportQueries::EvidenceForReview.call(db, ids: Array(status_ids)) }.map do |row|
+      status = Status.instantiate(row.status)
+      status.preload_account(Account.instantiate(row.author))
+      status.preload_application(row.application && Doorkeeper::Application.instantiate(row.application))
+      status.preload_media_attachments(Array(row.media).map { |data| MediaAttachment.instantiate(data).preload_status(status.discarded? ? nil : status) })
+      card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
+      card_link&.preload_preview_card(row.card && PreviewCard.instantiate(row.card))
+      status.preload_preview_cards_status(card_link)
     end
-    StatusCollection.new(rows.map { |row| Status.instantiate(row.to_h.stringify_keys) })
   end
 
   def media_attachments_count
-    statuses_to_query = []
-    count = 0
+    return 0 if status_ids.blank?
 
-    statuses.pluck(:id, :ordered_media_attachment_ids).each do |id, ordered_ids|
-      if ordered_ids.nil?
-        statuses_to_query << id
-      else
-        count += ordered_ids.size
-      end
-    end
-
-    count += MediaAttachment.where(status_id: statuses_to_query).count unless statuses_to_query.empty?
-    count
+    self.class.read { |db| ReportQueries::EvidenceMediaCount.call(db, ids: Array(status_ids)) }
   end
 
   def rules
@@ -1004,9 +955,7 @@ class Report
   end
 
   def unresolved_siblings?
-    Report.where.not(id: id).where(target_account_id: target_account_id).unresolved.exists?
-  rescue NoMethodError
-    Report.where(target_account_id: target_account_id).unresolved.to_a.any? { |r| r.id != id }
+    self.class.read { |db| ReportQueries::HasUnresolvedSibling.call(db, id:, target_account_id:) }
   end
 
   def to_log_human_identifier
@@ -1020,7 +969,7 @@ class Report
             status_ids: Array(status_ids).map(&:to_i)
       )
     end
-    HistoryCollection.new(rows.map { |row| Admin::ActionLog.from_row(row) })
+    rows.map { |row| Admin::ActionLog.from_row(row) }
   end
 
   def save

@@ -119,6 +119,43 @@ module ReportQueries
   Delete = exec 'DELETE FROM reports WHERE id = :id'
   Touch = exec 'UPDATE reports SET updated_at = :updated_at WHERE id = :id'
 
+  # Moderators must still be able to inspect preserved statuses, including
+  # private posts and soft-deleted evidence. Access is checked on the report.
+  EvidenceStatuses = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.* FROM statuses s WHERE s.id = ANY(:ids::bigint[])
+    ORDER BY s.id DESC
+  SQL
+
+  EvidenceForReview = many(<<~SQL).skip_if_empty(:ids)
+    SELECT to_jsonb(s) AS status, to_jsonb(author) - 'private_key' AS author,
+           CASE WHEN app.id IS NOT NULL THEN jsonb_build_object('id', app.id, 'name', app.name, 'website', app.website) END AS application,
+           to_jsonb(card_link) AS card_link, to_jsonb(card) AS card,
+           (SELECT jsonb_agg(m ORDER BY m.id) FROM media_attachments m WHERE m.status_id = s.id) AS media
+    FROM statuses s
+    JOIN accounts author ON author.id = s.account_id
+    LEFT JOIN oauth_applications app ON app.id = s.application_id
+    LEFT JOIN LATERAL (
+      SELECT * FROM preview_cards_statuses WHERE status_id = s.id LIMIT 1
+    ) card_link ON TRUE
+    LEFT JOIN preview_cards card ON card.id = card_link.preview_card_id
+    WHERE s.id = ANY(:ids::bigint[])
+    ORDER BY s.id DESC
+  SQL
+
+  EvidenceMediaCount = value(<<~SQL).skip_if_empty(:ids)
+    SELECT COALESCE(SUM(COALESCE(cardinality(s.ordered_media_attachment_ids), (
+      SELECT COUNT(*) FROM media_attachments m WHERE m.status_id = s.id
+    ))), 0)::bigint
+    FROM statuses s WHERE s.id = ANY(:ids::bigint[])
+  SQL
+
+  HasUnresolvedSibling = value <<~SQL
+    SELECT EXISTS (
+      SELECT 1 FROM reports WHERE target_account_id = :target_account_id
+        AND id IS DISTINCT FROM :id::bigint AND action_taken_at IS NULL
+    )
+  SQL
+
   History = many <<~SQL
     SELECT #{ACTION_LOG_COLUMNS.split(', ').map { |c| "a.#{c}" }.join(', ')}
     FROM admin_action_logs a
