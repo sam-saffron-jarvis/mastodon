@@ -59,7 +59,7 @@ class UnsuspendAccountService < BaseService
   end
 
   def publish_media_attachments!
-    UpdateMediaAttachmentsPermissionsService.new.call(@account.media_attachments, :public)
+    UpdateMediaAttachmentsPermissionsService.new.call(MediaAttachment.each_for_account(@account.id), :public)
   end
 
   def signed_activity_json

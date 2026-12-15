@@ -3,6 +3,19 @@
 require 'rails_helper'
 
 RSpec.describe MediaAttachment, :attachment_processing do
+  describe '.file_bytes_for_account' do
+    it 'sums original file bytes for just that account', :aggregate_failures do
+      owner = Fabricate(:account)
+      first = Fabricate(:media_attachment, account: owner)
+      second = Fabricate(:media_attachment, account: owner)
+      foreign = Fabricate(:media_attachment)
+
+      expect(described_class.file_bytes_for_account(owner.id)).to eq(first.file_file_size + second.file_file_size)
+      expect(described_class.file_bytes_for_account(foreign.account_id)).to eq(foreign.file_file_size)
+      expect(described_class.file_bytes_for_account(Fabricate(:account).id)).to eq(0)
+    end
+  end
+
   describe '.find_owned!' do
     it 'allows an owner to find their upload but excludes posted media from editing', :aggregate_failures do
       owner = Fabricate(:account)

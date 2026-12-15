@@ -666,6 +666,10 @@ class MediaAttachment
       read { |db| MediaAttachmentQueries::ForScheduledStatus.call(db, id:) }.map { |row| instantiate(row.to_h) }
     end
 
+    def file_bytes_for_account(account_id)
+      read { |db| MediaAttachmentQueries::AccountFileBytes.call(db, account_id:) }
+    end
+
     def first_for_account(account_id)
       row = read { |db| MediaAttachmentQueries::AccountBatch.call(db, account_id:, limit: 1) }.first
       instantiate(row.to_h) if row

@@ -21,6 +21,10 @@ module MediaAttachmentQueries
   SQL
   ForScheduledStatus = many 'SELECT * FROM media_attachments WHERE scheduled_status_id = :id ORDER BY id'
 
+  AccountFileBytes = value <<~SQL
+    SELECT COALESCE(SUM(file_file_size), 0) FROM media_attachments WHERE account_id = :account_id
+  SQL
+
   AccountBatch = many <<~SQL
     SELECT * FROM media_attachments WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT :limit
   SQL
