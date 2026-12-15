@@ -345,7 +345,12 @@ class Account
 
     def find(id)
       cast = ActiveModel::Type::Integer.new(limit: 8).cast(id)
-      record = cast && to_a.find { |r| r.id == cast }
+      # Preserve membership of materialized collections and SQL pages.
+      record = if cast && (@loaded || kind != :base || parts.intersect?(%i(limit offset)))
+                 to_a.find { |account| account.id == cast }
+               elsif cast && (!parts.include?(:id) || binds[:id] == cast)
+                 where(id: cast).first
+               end
       return record if record
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Account with 'id'=#{id.inspect}"
