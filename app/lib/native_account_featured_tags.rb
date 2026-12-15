@@ -26,10 +26,12 @@ module NativeAccountFeaturedTags
   end
 
   def direct_connection?
-    # FeaturedTags.for_account uses the Base-owned source and Tag attributes.
-    HomeTimelineDatabase.status_creation_reader_available?(Account) && NativeApiAuth.account_show_connection? &&
-      ActiveRecord::Base.connection_pool.equal?(Account.connection_pool) && Tag.connection_pool.equal?(Account.connection_pool) &&
-      [Account, Tag].none? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
+    return false unless HomeTimelineDatabase.status_creation_reader_available?(Account)
+    return true if Mastodon::QsqlRuntime.ar_free?
+
+    # The plain Tag has no relation state to guard. Retain the Rails session
+    # and connection checks only in the harness that still has an AR pool.
+    NativeApiAuth.account_show_connection? && ActiveRecord::Base.connection_pool.equal?(Account.connection_pool)
   end
 
   def load(account_id)
