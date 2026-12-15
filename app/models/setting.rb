@@ -184,11 +184,12 @@ class Setting
       raise ArgumentError, 'Setting.where.update_all supports value: only' unless (attributes.keys - [:value]).empty?
 
       now = Time.now.utc
-      encoded = attributes[:value].to_yaml
+      # This is the raw column update, not Setting[key]=. Keep serialized
+      # values serialized once and leave the existing cache snapshot intact.
+      encoded = attributes[:value]&.to_s
       Setting.write(Setting::UPDATE_BY_VAR_LABEL) do |db|
         SettingQueries::UpdateByVar.call(db, var: key.to_s, value: encoded, updated_at: now)
       end
-      Rails.cache.delete(Setting.cache_key(key.to_s))
       true
     end
   end

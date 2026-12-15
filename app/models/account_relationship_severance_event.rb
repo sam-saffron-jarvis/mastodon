@@ -4,6 +4,7 @@ class AccountRelationshipSeveranceEvent
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
 
   COLUMN_NAMES = %w(id followers_count following_count created_at updated_at account_id relationship_severance_event_id).freeze
 
@@ -178,12 +179,16 @@ class AccountRelationshipSeveranceEvent
   def changed? = true
   def has_changes_to_save? = changed?
 
-  def account = Account.find_by(id: account_id)
+  def account = assigned_association(:account) || Account.find_by(id: account_id)
   def account=(value)
+    remember_association(:account, value)
     self.account_id = value&.id
   end
-  def relationship_severance_event = RelationshipSeveranceEvent.find_by(id: relationship_severance_event_id)
+  def relationship_severance_event
+    assigned_association(:relationship_severance_event) || (RelationshipSeveranceEvent.find_by(id: relationship_severance_event_id) if relationship_severance_event_id)
+  end
   def relationship_severance_event=(value)
+    remember_association(:relationship_severance_event, value)
     self.relationship_severance_event_id = value&.id
   end
 
@@ -207,6 +212,8 @@ class AccountRelationshipSeveranceEvent
   end
 
   def save(**options)
+    persist_assigned_association(:account, :account_id)
+    persist_assigned_association(:relationship_severance_event, :relationship_severance_event_id)
     set_relationships_count! if new_record?
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
