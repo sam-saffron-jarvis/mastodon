@@ -1983,7 +1983,7 @@ class Account
 
   def deletion_request
     loaded, value = preloaded_value(:deletion_request)
-    return value if loaded
+    return value if loaded && !value&.destroyed?
 
     live = id ? AccountDeletionRequest.find_by(account_id: id) : nil
     association(:deletion_request).target = live
@@ -1991,7 +1991,11 @@ class Account
   end
 
   def create_deletion_request!
-    deletion_request || AccountDeletionRequest.create!(account_id: id)
+    deletion_request || AccountDeletionRequest.create!(account: self).tap do
+      # Creating the request invalidates the cached miss. Read it through qsql
+      # on the next access rather than retaining a row that could roll back.
+      @preloaded.delete(:deletion_request)
+    end
   end
 
   def statuses_cleanup_policy
