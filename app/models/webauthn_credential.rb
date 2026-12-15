@@ -125,8 +125,24 @@ class WebauthnCredential
   end
 
   validates :external_id, :public_key, :nickname, :sign_count, presence: true
-  validate :validate_uniqueness
   validates :sign_count, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than: SIGN_COUNT_LIMIT }
+
+  # Explicit qsql uniqueness validator. In Rails mode it inherits the stock
+  # validator so schemas/reflection see the same scope metadata, while the
+  # actual check still uses WebauthnCredentialQueries.
+  validator_base = if defined?(ActiveRecord::Validations::UniquenessValidator)
+                     ActiveRecord::Validations::UniquenessValidator
+                   else
+                     ActiveModel::EachValidator
+                   end
+  class UniquenessValidator < validator_base
+    def validate_each(record, attribute, _value)
+      record.validate_plain_uniqueness(attribute)
+    end
+  end
+
+  validates_with UniquenessValidator, attributes: [:external_id]
+  validates_with UniquenessValidator, attributes: [:nickname], scope: :user_id
 
   def sign_count_before_type_cast
     @attributes['sign_count']&.value_before_type_cast
@@ -197,13 +213,20 @@ class WebauthnCredential
   def marked_for_destruction? = false
   def has_changes_to_save? = changed?
 
-  def validate_uniqueness
-    if persisted?
-      errors.add(:external_id, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsExternalId.variant(:except_id).call(db, external_id: external_id, id: id) }
-      errors.add(:nickname, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsNickname.variant(:except_id).call(db, nickname: nickname, user_id: user_id.to_i, id: id) }
-    else
-      errors.add(:external_id, :taken) if self.class.find_by(external_id: external_id)
-      errors.add(:nickname, :taken) if self.class.where(user_id: user_id, nickname: nickname).any?
+  def validate_plain_uniqueness(attribute)
+    case attribute.to_sym
+    when :external_id
+      if persisted?
+        errors.add(:external_id, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsExternalId.variant(:except_id).call(db, external_id: external_id, id: id) }
+      else
+        errors.add(:external_id, :taken) if self.class.find_by(external_id: external_id)
+      end
+    when :nickname
+      if persisted?
+        errors.add(:nickname, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsNickname.variant(:except_id).call(db, nickname: nickname, user_id: user_id.to_i, id: id) }
+      else
+        errors.add(:nickname, :taken) if self.class.where(user_id: user_id, nickname: nickname).any?
+      end
     end
   end
 
