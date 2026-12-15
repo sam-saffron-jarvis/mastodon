@@ -680,8 +680,8 @@ class Follow
     self
   end
 
-  def destroy
-    destroy_row
+  def destroy(&after_commit)
+    destroy_row(&after_commit)
   end
   alias destroy! destroy
 
@@ -765,7 +765,7 @@ class Follow
     pg_error.is_a?(PG::ConnectionBad) || sqlstate&.start_with?('08') || sqlstate == '40003'
   end
 
-  def destroy_row
+  def destroy_row(&after_commit)
     return self if destroyed?
 
     self.class.transaction do |db, transaction|
@@ -776,6 +776,7 @@ class Follow
         account&.decrement_count!(:following_count)
         target_account&.decrement_count!(:followers_count)
         transaction.after_commit { invalidate_caches }
+        transaction.after_commit(&after_commit) if after_commit
       end
       @destroyed = true
       transaction.after_rollback { @destroyed = false }

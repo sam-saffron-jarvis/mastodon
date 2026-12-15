@@ -84,20 +84,17 @@ class FollowService < BaseService
   end
 
   def direct_follow!
+    source_id = @source_account.id
+    target_id = @target_account.id
     options = follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit])
-    follow = @source_account.follow!(@target_account, **options)
 
-    LocalNotificationWorker.perform_async(@target_account.id, follow.id, follow.class.name, 'follow')
-    MergeWorker.perform_async(@target_account.id, @source_account.id, 'home')
-    MergeWorker.push_bulk(affected_list_ids) do |list_id|
-      [@target_account.id, list_id, 'list']
+    Relationships::Follow::Write.call(@source_account, @target_account, **options) do |created|
+      LocalNotificationWorker.perform_async(target_id, created.id, 'Follow', 'follow')
+      MergeWorker.perform_async(target_id, source_id, 'home')
+      MergeWorker.push_bulk(Lists::List.owned_ids_with_member(source_id, target_id)) do |list_id|
+        [target_id, list_id, 'list']
+      end
     end
-
-    follow
-  end
-
-  def affected_list_ids
-    Lists::List.owned_ids_with_member(@source_account.id, @target_account.id)
   end
 
   def build_json(follow_request)

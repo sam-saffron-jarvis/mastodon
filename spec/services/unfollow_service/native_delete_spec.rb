@@ -74,7 +74,8 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     expect(Rails.cache).to_not receive(:delete).with(relationship_cache_key)
 
     expect(unfollow).to have_attributes(id: follow_id, destroyed?: true)
-    expect(UnmergeWorker.jobs.pluck('args')).to eq([[followee.id, follower.id, 'home']])
+    expect(UnmergeWorker.jobs).to be_empty
+    expect(ActivityPub::DeliveryWorker.jobs).to be_empty
   end
 
   it 'checks the pending request when there is no follow', :aggregate_failures do
@@ -95,15 +96,25 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     expect(UnmergeWorker.jobs).to be_empty
   end
 
-  it 'joins an enclosing transaction' do
+  it 'restores the relationship and dependent data on outer rollback without publishing', :aggregate_failures do
     follow_id = follow.id
+    notification = Notification.create!(account: followee, activity: follow, type: :follow)
+    membership = list.list_accounts.create!(account: followee)
 
     Follow.transaction do
       expect(unfollow).to have_attributes(id: follow_id, destroyed?: true)
-      raise ActiveRecord::Rollback
+      expect(Follow.exists?(follow_id)).to be(false)
+      expect(UnmergeWorker.jobs).to be_empty
+      raise Mastodon::Persistence::Rollback
     end
 
     expect(Follow.exists?(follow_id)).to be(true)
+    expect(Notification.exists?(notification.id)).to be(true)
+    expect(Lists::Membership.exists?(id: membership.id)).to be(true)
+    expect(follower.reload.following_count).to eq(1)
+    expect(followee.reload.followers_count).to eq(1)
+    expect(UnmergeWorker.jobs).to be_empty
+    expect(ActivityPub::DeliveryWorker.jobs).to be_empty
   end
 
   context 'when the target is remote' do
