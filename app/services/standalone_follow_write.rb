@@ -13,6 +13,9 @@ class StandaloneFollowWrite
 
   def supported?
     return false unless HomeTimelineDatabase.follow_creation_writer_available?
+    if Mastodon::QsqlRuntime.ar_free?
+      return false unless Mastodon::QsqlRuntime.current_role == :writing && !Qsql.source.transaction_open?
+    end
     return false unless [Account, Follow, AccountStat].none? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
     return false unless [@actor, @target].all? { |account| ordinary_account?(account) }
     return false if @actor.association_cached?(:active_relationships) && @actor.association(:active_relationships).loaded?
@@ -33,17 +36,6 @@ class StandaloneFollowWrite
                  scope.find_by(pair)
                end
     existing || create!(scope.build(pair)) { scope.find_by!(pair) }
-  end
-
-  def find_or_create_without_scope!(create_options, stock_scope)
-    return unless @read_source
-
-    result = @read_source.find_direct_pair(@actor, @target)
-    return unless result
-
-    result.first || create!(Follow.new(create_options.merge(account_id: @actor.id, target_account_id: @target.id))) do
-      stock_scope.call.find_by!(target_account: @target)
-    end
   end
 
   private
@@ -112,6 +104,8 @@ class StandaloneFollowWrite
       return :conflict
     end
     raise unless e.equal?(pg_error)
+
+    raise Mastodon::Persistence::ConnectionFailed, e.message if e.is_a?(PG::ConnectionBad)
 
     Account.translate_errors { raise e }
   ensure

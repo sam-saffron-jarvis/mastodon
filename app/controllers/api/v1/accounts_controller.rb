@@ -218,8 +218,7 @@ class Api::V1::AccountsController < Api::BaseController
 
       # Account#follow! still owns option application on a finder hit or a
       # recovered conflict. Neither is a standalone insert for read dispatch.
-      persist_direct_follow = writer.method(:find_or_create_without_scope!) if read_source && HomeTimelineDatabase.follow_metadata_warmed?
-      follow = actor.follow!(@account, **options, persist_follow: writer.method(:find_or_create!), persist_direct_follow:)
+      follow = actor.follow!(@account, **options, persist_follow: writer.method(:find_or_create!))
       writer.inserted?
     end
     @native_follow_inserted = written && @direct_api_auth

@@ -60,6 +60,11 @@ class Follow
       @rows ||= @loader ? @loader.call(self) : []
     end
     alias to_ary to_a
+    def loaded? = !@rows.nil?
+    def load
+      to_a
+      self
+    end
     def empty? = to_a.empty?
     def any?(*a, &b) = to_a.any?(*a, &b)
     def first = to_a.first
@@ -555,7 +560,9 @@ class Follow
       binds[:id] = id
       query = query.variant(:except_id)
     end
-    duplicate = if standalone_pair_read_db
+    duplicate = if standalone_pair_read_db && new_record?
+                  NativeFollowReadQueries::ValidatePair.call(standalone_pair_read_db, **binds, limit: 1).any?
+                elsif standalone_pair_read_db
                   query.call(standalone_pair_read_db, **binds)
                 else
                   self.class.read { |db| query.call(db, **binds) }
