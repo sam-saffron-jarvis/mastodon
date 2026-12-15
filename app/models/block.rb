@@ -521,7 +521,7 @@ class Block
       @previously_new_record = true
     else
       self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| BlockQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      row = self.class.write { |db| BlockQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
       self.updated_at = row&.updated_at || updated_at
       @previously_new_record = false
     end
