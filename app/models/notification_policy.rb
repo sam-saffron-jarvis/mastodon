@@ -32,12 +32,12 @@ class NotificationPolicy
     def type = :string
 
     def cast(value)
-      return if value.nil?
+      return if value.nil? || value == ''
 
       key = value.to_s
       return key if ENUM_VALUES.key?(key)
 
-      if value.is_a?(Integer) || key.match?(/\A\d+\z/)
+      if value.is_a?(Integer)
         found = ENUM_VALUES.key(value.to_i)
         return found if found
       end
@@ -96,6 +96,15 @@ class NotificationPolicy
 
     def model_name
       @model_name ||= ActiveModel::Name.new(self, nil, name)
+    end
+
+    def count
+      read { |db| NotificationPolicyQueries::Count.call(db) }
+    end
+
+    # There is at most one notification policy per account.
+    def where(account:)
+      Array.wrap(find_by(account:))
     end
 
     def find_by(attributes = nil, **keywords)
@@ -323,7 +332,7 @@ class NotificationPolicy
   private
 
   def enum_value(name)
-    ENUM_VALUES.fetch(name.to_s, 0)
+    ENUM_VALUES.fetch(name.to_s) unless name.nil?
   end
 
   def enum_binds

@@ -860,6 +860,19 @@ class Notification
     save! && self
   end
 
+  # A legacy notification has a null type and derives its public type from
+  # activity_type. Do not save a stale copy of the other columns or touch it.
+  def update_column(name, value)
+    raise ArgumentError, "unsupported notification column #{name}" unless name.to_s == 'type'
+    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update an unsaved notification' unless persisted?
+
+    row = write { |db| NotificationQueries::UpdateType.call(db, id:, type: value&.to_s) }
+    return false unless row
+
+    self.type = row.type
+    true
+  end
+
   def update_attribute(name, value)
     public_send(:"#{name}=", value)
     self.updated_at = Time.current.floor(6)

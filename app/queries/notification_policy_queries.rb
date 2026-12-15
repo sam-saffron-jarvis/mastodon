@@ -11,6 +11,8 @@ module NotificationPolicyQueries
     for_not_followers, for_not_following, for_private_mentions, created_at, updated_at
   SQL
 
+  Count = value 'SELECT count(*) FROM notification_policies'
+
   FindByAccount = one 'SELECT {columns} FROM notification_policies WHERE account_id = :account_id LIMIT 1'
 
   Find = one 'SELECT {columns} FROM notification_policies WHERE id = :id LIMIT 1'
