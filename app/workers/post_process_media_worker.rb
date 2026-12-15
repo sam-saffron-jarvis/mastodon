@@ -28,7 +28,7 @@ class PostProcessMediaWorker
 
     media_attachment.file.reprocess!(:original)
     media_attachment.processing = :complete
-    media_attachment.file_meta = previous_meta.merge(media_attachment.file_meta).with_indifferent_access.slice(*MediaAttachment::META_KEYS)
+    media_attachment.file_meta = previous_meta.to_h.merge(media_attachment.file_meta.to_h).with_indifferent_access.slice(*MediaAttachment::META_KEYS)
     media_attachment.save
   rescue Mastodon::Persistence::RecordNotFound
     true

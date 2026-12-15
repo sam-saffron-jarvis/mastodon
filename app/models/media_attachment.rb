@@ -31,6 +31,10 @@
 #
 class MediaAttachment
   include StatusGraph::Record
+  include ActiveSupport::Callbacks
+  include Paperclip::Callbacks
+  include Paperclip::Validators
+  include Attachmentable
 
   TYPES = %w(image gifv video unknown audio).freeze
   PROCESSING_STATES = %w(queued in_progress complete failed).freeze
@@ -52,8 +56,6 @@ class MediaAttachment
   MAX_VIDEO_MATRIX_LIMIT = 8_294_400
   MAX_VIDEO_FRAME_RATE = 120
   MAX_VIDEO_FRAMES = 36_000
-  MAX_MATRIX_LIMIT = 33_177_600
-  GIF_MATRIX_LIMIT = 921_600
 
   META_KEYS = %i(focus colors original small).freeze
   IMAGE_CONVERTIBLE_MIME_TYPES = [].freeze
@@ -142,6 +144,17 @@ class MediaAttachment
   DEFAULT_STYLES = [:original].freeze
   GLOBAL_CONVERT_OPTIONS = {
     all: '-quality 90 +profile "!icc,*" +set date:modify +set date:create +set date:timestamp -define jpeg:dct-method=float',
+  }.freeze
+
+  FILE_OPTIONS = {
+    styles: ->(attachment) { attachment.instance.file_styles(attachment) },
+    processors: ->(instance) { instance.file_processors(instance) },
+    convert_options: GLOBAL_CONVERT_OPTIONS,
+  }.freeze
+  THUMBNAIL_OPTIONS = {
+    styles: THUMBNAIL_STYLES,
+    processors: [:lazy_thumbnail, :blurhash_transcoder, :color_extractor],
+    convert_options: GLOBAL_CONVERT_OPTIONS,
   }.freeze
 
   I = ActiveModel::Type::Integer.new(limit: 8)
@@ -385,13 +398,24 @@ class MediaAttachment
     end
   end
 
-  class PlainPaperclipAttachment < Paperclip::Attachment
-    def self.default_options = Paperclip::Attachment.default_options
-    def ensure_required_validations!; end
-  end
+  def self.attachment_definitions = { file: FILE_OPTIONS, thumbnail: THUMBNAIL_OPTIONS }
 
-  def self.attachment_definitions
-    { file: {}, thumbnail: {} }
+  define_paperclip_callbacks :post_process, :file_post_process, :file_validate, :thumbnail_post_process, :thumbnail_validate
+  prepare_attachment_before_validation :file
+  prepare_attachment_before_validation :thumbnail
+  before_file_validate :classify_file
+  before_file_validate :check_video_dimensions
+  after_post_process :set_meta
+
+  validates_attachment_content_type :file, content_type: IMAGE_MIME_TYPES + VIDEO_MIME_TYPES + AUDIO_MIME_TYPES
+  validates_attachment_size :file, less_than: ->(media) { media.larger_media_format? ? VIDEO_LIMIT : IMAGE_LIMIT }
+  validates_media_type_spoof_detection :file, if: -> { @file_attachment&.dirty? }
+  validates_attachment_content_type :thumbnail, content_type: IMAGE_MIME_TYPES
+  validates_attachment_size :thumbnail, less_than: IMAGE_LIMIT
+  validates_media_type_spoof_detection :thumbnail, if: -> { @thumbnail_attachment&.dirty? }
+  validate do
+    @file_attachment&.send(:flush_errors)
+    @thumbnail_attachment&.send(:flush_errors)
   end
 
   def self.combined_media_file_size
@@ -424,46 +448,21 @@ class MediaAttachment
     status.preload_draft_media_attachment(self) if status&.new_record?
   end
 
-  def run_paperclip_callbacks(_callback)
-    yield if block_given?
-  end
-
   def file
-    @file_attachment ||= PlainPaperclipAttachment.new(
-      :file, self,
-      styles: ->(attachment) { file_styles(attachment) },
-      processors: ->(instance) { file_processors(instance) },
-      convert_options: GLOBAL_CONVERT_OPTIONS
-    )
+    @file_attachment ||= Paperclip::Attachment.new(:file, self, FILE_OPTIONS)
   end
 
   def file=(io)
-    if io.nil?
-      clear_attachment(:file)
-    else
-      file.assign(io)
-      prepare_uploaded_file!
-      set_meta
-    end
+    io.nil? ? clear_attachment(:file) : file.assign(io)
     @file_assigned = true
   end
 
   def thumbnail
-    @thumbnail_attachment ||= PlainPaperclipAttachment.new(
-      :thumbnail, self,
-      styles: THUMBNAIL_STYLES,
-      processors: [:lazy_thumbnail, :blurhash_transcoder, :color_extractor],
-      convert_options: GLOBAL_CONVERT_OPTIONS
-    )
+    @thumbnail_attachment ||= Paperclip::Attachment.new(:thumbnail, self, THUMBNAIL_OPTIONS)
   end
 
   def thumbnail=(io)
-    if io.nil?
-      clear_attachment(:thumbnail)
-    else
-      thumbnail.assign(io)
-      set_meta
-    end
+    io.nil? ? clear_attachment(:thumbnail) : thumbnail.assign(io)
     @thumbnail_assigned = true
   end
 
@@ -663,18 +662,6 @@ class MediaAttachment
       errors.add(:thumbnail, :present) if thumbnail_file_name.present? && !audio_or_video?
     end
 
-    if file_content_type.present? && !self.class.supported_mime_types.include?(file_content_type)
-      errors.add(:file_content_type, :invalid)
-    end
-    if thumbnail_content_type.present? && !IMAGE_MIME_TYPES.include?(thumbnail_content_type)
-      errors.add(:thumbnail_content_type, :invalid)
-    end
-    limit = larger_media_format? ? VIDEO_LIMIT : IMAGE_LIMIT
-    errors.add(:file_file_size, :too_long) if file_file_size.to_i > limit
-    errors.add(:thumbnail_file_size, :too_long) if thumbnail_file_size.to_i > IMAGE_LIMIT
-    check_video_dimensions
-  rescue Mastodon::DimensionsValidationError, Mastodon::StreamValidationError => e
-    errors.add(:base, e.message)
   end
 
   def check_video_dimensions
@@ -735,17 +722,7 @@ class MediaAttachment
     nil
   end
 
-  def prepare_uploaded_file!
-    set_type_and_extension
-    check_image_dimension(file)
-    set_file_content_type(file)
-    obfuscate_file_name(file)
-    set_file_extension(file)
-  rescue StandardError
-    raise
-  end
-
-  def set_type_and_extension
+  def classify_file
     self.type = if VIDEO_MIME_TYPES.include?(file_content_type)
                   :video
                 elsif AUDIO_MIME_TYPES.include?(file_content_type)
@@ -753,49 +730,6 @@ class MediaAttachment
                 else
                   :image
                 end
-  end
-
-  def check_image_dimension(attachment)
-    return if attachment.blank? || !/image.*/.match?(attachment.content_type.to_s) || attachment.queued_for_write[:original].blank?
-
-    width, height = FastImage.size(attachment.queued_for_write[:original].path)
-    return unless width.present? && height.present?
-
-    if attachment.content_type == 'image/gif' && width * height > GIF_MATRIX_LIMIT
-      raise Mastodon::DimensionsValidationError, "#{width}x#{height} GIF files are not supported"
-    elsif width * height > MAX_MATRIX_LIMIT
-      raise Mastodon::DimensionsValidationError, "#{width}x#{height} images are not supported"
-    end
-  end
-
-  def set_file_content_type(attachment)
-    return if attachment.blank? || attachment.queued_for_write[:original].blank? || !%w(audio/vorbis audio/opus video/ogg video/webm).include?(attachment.instance_read(:content_type))
-
-    attachment.instance_write(:content_type, calculated_content_type(attachment))
-  end
-
-  def calculated_content_type(attachment)
-    Paperclip.run('file', '-b --mime :file', file: attachment.queued_for_write[:original].path).split(/[:;\s]+/).first.chomp
-  rescue Terrapin::CommandLineError
-    ''
-  end
-
-  def set_file_extension(attachment)
-    return if attachment.blank?
-
-    mime_type = MIME::Types[attachment.content_type]
-    extensions_for_mime_type = mime_type.empty? ? [] : mime_type.first.extensions
-    original_extension = Paperclip::Interpolations.extension(attachment, :original)
-    proper_extension = extensions_for_mime_type.first.to_s
-    extension = extensions_for_mime_type.include?(original_extension) ? original_extension : proper_extension
-    extension = 'jpeg' if %w(jpe jfif).include?(extension)
-    attachment.instance_write(:file_name, [Paperclip::Interpolations.basename(attachment, :original), extension].compact_blank!.join('.'))
-  end
-
-  def obfuscate_file_name(attachment)
-    return if attachment.blank? || attachment.queued_for_write[:original].blank? || attachment.options[:preserve_files]
-
-    attachment.instance_write(:file_name, SecureRandom.hex(8) + File.extname(attachment.instance_read(:file_name)))
   end
 
   def set_meta
@@ -825,8 +759,11 @@ class MediaAttachment
     { width: movie.width, height: movie.height, frame_rate: movie.frame_rate, duration: movie.duration, bitrate: movie.bitrate }.compact
   end
 
-  def ffmpeg_data(path = nil)
-    @ffmpeg_data ||= VideoMetadataExtractor.new(path)
+  def ffmpeg_data(path)
+    return @ffmpeg_data if @ffmpeg_path == path
+
+    @ffmpeg_path = path
+    @ffmpeg_data = VideoMetadataExtractor.new(path)
   end
 
   class << self
@@ -976,25 +913,27 @@ class MediaAttachment
       thumbnail_updated_at: thumbnail_updated_at&.getutc&.floor(6), type: type_value,
       created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
-    row = if was_new
-            self.class.write do |db, transaction|
-              result = StatusGraphQueries::InsertMediaAttachment.call(db, **binds)
-              transaction.after_commit { enqueue_processing } if delay_processing? && transaction.respond_to?(:after_commit)
-              result
+    self.class.write do |db, transaction|
+      row = if was_new
+              StatusGraphQueries::InsertMediaAttachment.call(db, **binds)
+            else
+              StatusGraphQueries::UpdateMediaAttachment.call(db, id: id, **binds.except(:created_at))
             end
-          else
-            self.class.write do |db, transaction|
-              result = StatusGraphQueries::UpdateMediaAttachment.call(db, id: id, **binds.except(:created_at))
-              transaction.after_commit { Rails.cache.delete("v3:statuses/#{status_id}") } if status_id && transaction.respond_to?(:after_commit)
-              result
-            end
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    @previous_snapshot = previous_snapshot
-    flush_attachments
-    Rails.cache.delete("v3:statuses/#{status_id}") if status_id && was_new
-    true
+      next false unless row
+
+      assign_attributes(row.to_h)
+      mark_persisted
+      @previous_snapshot = previous_snapshot
+      # The worker may pick up queued media immediately after the commit.
+      # Store the source and any generated styles before making the job visible.
+      flush_attachments
+      if transaction.respond_to?(:after_commit)
+        transaction.after_commit { enqueue_processing } if was_new && delay_processing?
+        cache_key = "v3:statuses/#{status_id}" if status_id
+        transaction.after_commit { Rails.cache.delete(cache_key) } if cache_key
+      end
+      true
+    end
   rescue PG::Error => e
     translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
     raise translated, "#{e.class}: #{e.message}" if translated
