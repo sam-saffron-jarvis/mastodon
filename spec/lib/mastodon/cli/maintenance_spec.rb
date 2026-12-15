@@ -15,6 +15,12 @@ RSpec.describe Mastodon::CLI::Maintenance do
   describe '#fix_duplicates' do
     let(:action) { :fix_duplicates }
 
+    it 'refuses to run destructive historical maintenance without Active Record' do
+      allow(Mastodon::QsqlRuntime).to receive(:ar_free?).and_return(true)
+
+      expect { subject }.to raise_error(Thor::Error, /QSQL_AR_FREE=0/)
+    end
+
     context 'when the database version is too old' do
       before do
         allow(ActiveRecord::Migrator).to receive(:current_version).and_return(2000_01_01_000000) # Earlier than minimum
