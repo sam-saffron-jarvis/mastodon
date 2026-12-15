@@ -128,7 +128,7 @@ RSpec.describe TagFollows do
     it 'raises the stock finder error when a unique collision has no matching follow' do
       described_class.find_or_create!(account:, tag:)
       allow(described_class).to receive(:existing_row).and_return(nil)
-      allow(NativeTagFollowQueries::ByAccountAndTag.variant(:lock)).to receive(:call).and_return(nil)
+      allow(TagFollows::Queries::ByAccountAndTag.variant(:lock)).to receive(:call).and_return(nil)
 
       expect { described_class.find_or_create!(account:, tag:, rate_limit: true) }
         .to raise_error(ActiveRecord::RecordNotFound) { |error| expect(error.model).to eq('TagFollow') }
@@ -267,7 +267,8 @@ RSpec.describe TagFollows do
     it 'drops a follow whose tag is deleted' do
       tag = follows.first.tag
 
-      tag.destroy!
+      tag.destroy
+      expect(Tag.find_by(id: tag.id)).to be_nil
 
       page = described_class.page_for(owner, limit: 100)
       expect(page.size).to eq(3)
@@ -361,6 +362,32 @@ RSpec.describe TagFollows do
 
       expect(described_class.tag_ids_for(account)).to eq([])
       expect(described_class.tag_ids_for(other).size).to eq(1)
+    end
+  end
+
+  context 'on the standalone writer', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'keeps the caller transaction usable after a duplicate and moves later follows' do
+      from = Fabricate(:account)
+      into = Fabricate(:account)
+      shared, moved = Array.new(2) { Fabricate(:tag) }
+
+      with_standalone_writer do |source|
+        source.transaction do
+          kept = described_class.find_or_create!(account: into, tag: shared)
+          described_class.find_or_create!(account: from, tag: shared)
+          described_class.find_or_create!(account: from, tag: moved)
+          described_class.merge_to!(from:, into:)
+          expect(described_class.tag_ids_for(into)).to contain_exactly(shared.id, moved.id)
+          expect(described_class.destroy_for_account(from)).to eq(1)
+          expect(described_class.delete_for(into, moved)).to eq(1)
+          allow(described_class).to receive(:existing_row).and_return(nil)
+          expect(described_class.find_or_create!(account: into, tag: shared).id).to eq(kept.id)
+        end
+      end
+      expect(described_class.tag_ids_for(into)).to eq([shared.id])
+      expect(described_class.tag_ids_for(from)).to be_empty
     end
   end
 end

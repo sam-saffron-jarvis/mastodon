@@ -11,6 +11,9 @@ RSpec.shared_context 'with the standalone writer' do
     source.validate_allowed_writes!
     RSpec::Mocks.with_temporary_scope do
       allow(Qsql).to receive(:source).and_return(source)
+      # Qsql.with forwards through @source, not the source accessor. Both
+      # entry points must see the same lease, especially inside a transaction.
+      allow(Qsql).to receive(:with) { |&block| source.with(&block) }
       yield source
     end
   ensure

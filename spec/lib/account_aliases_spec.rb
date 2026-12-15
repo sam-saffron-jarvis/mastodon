@@ -7,7 +7,7 @@ RSpec.describe AccountAliases do
   let(:source) { Fabricate(:account) }
   let(:source_uri) { ActivityPub::TagManager.instance.uri_for(source) }
 
-  it 'normalizes the handle and persists the alias URI on the AR account' do
+  it 'normalizes the handle and persists the alias URI on the account' do
     form = described_class::Form.new(account: account, acct: "  @#{source.acct}  ")
 
     expect { form.save! }.to change { account.reload.also_known_as }.from([]).to([source_uri])
@@ -49,7 +49,7 @@ RSpec.describe AccountAliases do
       .to change { account.reload.also_known_as }.from([source_uri]).to([])
   end
 
-  it 'rolls back the alias and AR account update together' do
+  it 'rolls back the alias and account update together' do
     account
     source
 
@@ -60,5 +60,26 @@ RSpec.describe AccountAliases do
 
     expect(described_class.for_account(account.id)).to be_empty
     expect(account.reload.also_known_as).to be_empty
+  end
+
+  context 'on the standalone writer', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'scopes form removal and batch purge to the alias owner' do
+      owner = account
+      other = Fabricate(:account)
+      targets = Array.new(3) { Fabricate(:account) }
+
+      with_standalone_writer do
+        forms = targets.map { |target| described_class::Form.new(account: owner, acct: target.acct) }
+        forms.each(&:save!)
+        described_class::Form.new(account: other, acct: targets.last.acct).save!
+        described_class.destroy!(owner, forms.first.id)
+        expect(described_class.for_account(owner.id).size).to eq(2)
+        described_class.purge(owner.id)
+      end
+      expect(described_class.for_account(owner.id)).to be_empty
+      expect(described_class.for_account(other.id).sole.acct).to eq(targets.last.acct)
+    end
   end
 end

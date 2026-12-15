@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module AccountAliasQueries
+module AccountAliases::Queries
   extend Qsql::Queries
 
   PURGE_BATCH_SIZE = 1_000

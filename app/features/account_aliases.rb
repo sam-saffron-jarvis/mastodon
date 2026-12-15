@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 module AccountAliases
-  Queries = AccountAliasQueries
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
   PG_ERRORS = {

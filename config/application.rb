@@ -91,6 +91,13 @@ module Mastodon
     config.x.qsql_direct_write_grants = {
       token_tracking: %w(NativeApiAuthQueries::TrackLastUse).freeze,
       everyone_role: %w(NativeApiAuthQueries::InsertEveryone).freeze,
+      account_aliases: %w(
+        AccountAliases::Queries::Insert AccountAliases::Queries::Delete AccountAliases::Queries::PurgeBatch
+      ).freeze,
+      tag_follows: %w(
+        TagFollows::Queries::Insert TagFollows::Queries::ByAccountAndTag[lock]
+        TagFollows::Queries::DeleteById TagFollows::Queries::DeleteAccountBatch TagFollows::Queries::ReassignById
+      ).freeze,
       list_write: %w(
         ListQueries::InsertList
         ListQueries::UpdateList[title]

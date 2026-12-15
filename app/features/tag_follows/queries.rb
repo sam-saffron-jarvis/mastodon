@@ -9,7 +9,7 @@
 # statements. Shapes follow the stock ActiveRecord SQL so the same indexes and
 # plans are used: the unique (account_id, tag_id) index for follows/unfollows,
 # the tag_id index for the fan-out, and the primary key for pages.
-module NativeTagFollowQueries
+module TagFollows::Queries
   extend Qsql::Queries
 
   # Followed-tags index, stock `Paginable#to_a_paginated_by_id` descending
@@ -102,7 +102,7 @@ module NativeTagFollowQueries
   AccountBatchIds.optional(:after, 'AND id > :after_id')
 
   ReassignById = exec(<<~SQL)
-    UPDATE tag_follows SET account_id = :account_id, updated_at = :now WHERE id = :id
+    UPDATE tag_follows SET account_id = :account_id, updated_at = :now WHERE id = :id AND account_id = :from_id
   SQL
 
   DeleteAccountBatch = exec(<<~SQL)

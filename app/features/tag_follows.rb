@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Repository for tag_follows. TagFollow is a value record; every read and write
-# goes through the statements in NativeTagFollowQueries.
+# goes through the statements in TagFollows::Queries.
 #
 # The stock model's behaviour is kept explicit here instead of in ActiveRecord
 # callbacks: the follows rate limit is recorded only when a row is actually
@@ -11,7 +11,6 @@
 # destination already follows, and account deletion removes the account's own
 # rows.
 module TagFollows
-  Queries = NativeTagFollowQueries
 
   # ActiveRecord's find_in_batches default, kept so fan-out batches the same way.
   BATCH_SIZE = 1_000
@@ -130,7 +129,7 @@ module TagFollows
 
     each_account_id_batch(from.id) do |db, ids|
       ids.each do |id|
-        reassign(db, id, into.id)
+        reassign(db, id, from.id, into.id)
       rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
         next
       end
@@ -200,23 +199,23 @@ module TagFollows
   end
 
   def find_conflict_winner!(account, tag)
-    row = if tag.persisted?
-            ApplicationRecord.with_connection do |connection|
-              parts = connection.transaction_open? ? [:lock] : []
-              Qsql.with { |db| Queries::ByAccountAndTag.variant(*parts).call(db.unprepared, account_id: account.id, tag_id: tag.id) }
-            end
-          end
+    if tag.persisted?
+      row = Qsql.with do |db|
+        parts = db.pg.transaction_status == PG::PQTRANS_INTRANS ? [:lock] : []
+        Queries::ByAccountAndTag.variant(*parts).call(db.unprepared, account_id: account.id, tag_id: tag.id)
+      end
+    end
     build(row, account:, tag:) || raise(Mastodon::Persistence::RecordNotFound.new("Couldn't find TagFollow with the requested account and tag", 'TagFollow'))
   end
 
-  def reassign(db, id, account_id)
-    # update_attribute joins a caller transaction, but uses a savepoint
-    # under a non-joinable transaction (such as transactional fixtures).
-    update = ->(*) { Queries::ReassignById.call(db, id:, account_id:, now: Time.current.floor(6)) }
+  def reassign(db, id, from_id, account_id)
+    # A duplicate must roll back its own statement, not poison the caller's
+    # transaction. Outside a transaction PostgreSQL already does that for us.
+    update = ->(writer, *) { Queries::ReassignById.call(writer.unprepared, id:, from_id:, account_id:, now: Time.current.floor(6)) }
     if db.pg.transaction_status == PG::PQTRANS_IDLE
-      update.call
+      update.call(db)
     else
-      ApplicationRecord.transaction(&update)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true, &update)
     end
   rescue PG::ForeignKeyViolation => e
     raise Mastodon::Persistence::InvalidForeignKey, e.message

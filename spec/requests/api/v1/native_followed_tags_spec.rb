@@ -61,8 +61,8 @@ RSpec.describe 'Direct followed tags API' do
       expect(HomeTimelineDatabase).to receive(:with).with(connection_owner: Doorkeeper::AccessToken).once.and_call_original
       expect(Qsql.source).not_to receive(:with)
       expect(query_labels { expect(read_page).to eq(stock) }).to eq(%w(
-        NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner NativeTagFollowQueries::Page
-        NativeTagFollowQueries::TagIdsForTags NativeFeaturedTagQueries::TagIdsForTags
+        NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner TagFollows::Queries::Page
+        TagFollows::Queries::TagIdsForTags NativeFeaturedTagQueries::TagIdsForTags
       ))
       expect(response.parsed_body).to match([
         a_hash_including('name' => 'MiXeD', 'id' => mixed.id.to_s, 'following' => true, 'featuring' => true),
@@ -77,7 +77,7 @@ RSpec.describe 'Direct followed tags API' do
       stock = read_page(direct: false)
 
       expect(query_labels { expect(read_page).to eq(stock) }).to eq(%w(
-        NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner NativeTagFollowQueries::Page
+        NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner TagFollows::Queries::Page
       ))
       expect(response.body).to eq('[]')
       expect(response.headers['Link']).to be_nil
@@ -104,7 +104,7 @@ RSpec.describe 'Direct followed tags API' do
       ApplicationRecord.connection_pool.release_connection
       stock = read_page(direct: false)
       failed = false
-      allow(NativeTagFollowQueries::TagIdsForTags).to receive(:call).and_wrap_original do |query, *args, **binds|
+      allow(TagFollows::Queries::TagIdsForTags).to receive(:call).and_wrap_original do |query, *args, **binds|
         unless failed
           failed = true
           raise PG::QueryCanceled
