@@ -31,8 +31,10 @@ class AccountSuggestions
       # and so on. Since we reset the cache on follows, blocks, and so on, we don't need
       # a complicated query on this end.
 
-      account_ids = account_ids_with_sources[offset, limit]
+      account_ids = account_ids_with_sources[offset, limit] || []
       yield account_ids if block_given? && account_ids.present?
+      return [] if account_ids.empty?
+
       accounts_map = Account.where(id: account_ids.map(&:first)).includes(:account_stat, :user).index_by(&:id)
 
       account_ids.filter_map do |(account_id, sources)|

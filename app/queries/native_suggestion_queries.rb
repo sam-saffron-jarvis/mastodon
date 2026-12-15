@@ -33,6 +33,25 @@ module NativeSuggestionQueries
     AND NOT EXISTS (SELECT 1 FROM follow_recommendation_mutes m WHERE m.target_account_id = a.id AND m.account_id = :account_id)
   SQL
 
+  EligibleIds = column(<<~SQL)
+    SELECT a.id
+    FROM accounts a LEFT JOIN users u ON u.account_id = a.id
+    WHERE {eligible}
+      AND (cardinality(:ids::bigint[]) = 0 OR a.id = ANY(:ids::bigint[]))
+    ORDER BY a.id
+    LIMIT :limit
+  SQL
+
+  EligibleAccounts = many(<<~SQL)
+    SELECT to_jsonb(a) || jsonb_build_object('also_known_as', a.also_known_as::text,
+                                             'attribution_domains', a.attribution_domains::text) AS account_attributes
+    FROM accounts a LEFT JOIN users u ON u.account_id = a.id
+    WHERE {eligible}
+      AND (cardinality(:ids::bigint[]) = 0 OR a.id = ANY(:ids::bigint[]))
+    ORDER BY a.id
+    LIMIT :limit
+  SQL
+
   Featured = column(<<~SQL)
     SELECT a.id
     FROM accounts a LEFT JOIN users u ON u.account_id = a.id

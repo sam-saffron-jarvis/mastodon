@@ -2,11 +2,24 @@
 
 class AccountSuggestions::SettingSource < AccountSuggestions::Source
   def get(account, limit: DEFAULT_LIMIT)
-    if setting_enabled?
-      base_account_scope(account).merge(setting_to_where_condition).limit(limit).pluck(:id).zip([key].cycle)
-    else
-      []
+    return [] unless setting_enabled?
+
+    handles = usernames_and_domains
+    return [] if handles.empty?
+
+    usernames, domains = handles.transpose
+    ids = with_db do |db|
+      NativeSuggestionQueries::Featured.call(
+        db,
+        account_id: account.id,
+        usernames: usernames,
+        domains: domains,
+        excluded_ids: excluded_account_ids(account),
+        excluded_domains: excluded_domains(account),
+        limit: limit
+      )
     end
+    ids.map { |id| [id, key] }
   end
 
   private
@@ -23,16 +36,8 @@ class AccountSuggestions::SettingSource < AccountSuggestions::Source
     setting.present?
   end
 
-  def setting_to_where_condition
-    usernames_and_domains.map do |(username, domain)|
-      Account
-        .with_username(username)
-        .with_domain(domain)
-    end.reduce(:or)
-  end
-
   def setting_to_usernames_and_domains
-    setting.split(',').filter_map do |str|
+    setting.to_s.split(',').filter_map do |str|
       username, domain = str.strip.gsub(/\A@/, '').split('@', 2)
       domain           = nil if TagManager.instance.local_domain?(domain)
 

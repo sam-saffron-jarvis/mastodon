@@ -79,7 +79,8 @@ class Api::V2::SuggestionsController < Api::BaseController
 
   def native_suggestions_fallback
     return :unsupported_method unless request.get?
-    return :read_replica if replica_enabled? || ApplicationRecord.current_role != ActiveRecord::Base.current_role
+    return :read_replica if replica_enabled? || Mastodon::QsqlRuntime.current_role != :writing
+    return :read_replica if defined?(ActiveRecord::Base) && ApplicationRecord.current_role != ActiveRecord::Base.current_role
     return :unsupported_params unless request.fullpath == '/api/v2/suggestions?limit=20' && (params.keys - %w(controller action limit)).empty? && params[:limit] == '20'
     return :fasp if Mastodon::Feature.fasp_enabled?
 
