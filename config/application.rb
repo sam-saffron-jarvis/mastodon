@@ -457,6 +457,7 @@ module Mastodon
         FollowQueries::UpdateAll
         FollowQueries::Delete
         FollowQueries::DeleteSelected
+        FollowQueries::LockForRevocation
         FollowQueries::DeleteWhere
         NativeUnfollowQueries::DeleteFollow
         FollowRequestQueries::ByPair[locked]

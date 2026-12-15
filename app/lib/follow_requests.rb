@@ -266,7 +266,7 @@ module FollowRequests
 
   def destroy!(request)
     Qsql.source.transaction do |db|
-      next unless FollowRequestQueries::Delete.call(db, **identity_binds(request)).positive?
+      next unless FollowRequestQueries::Delete.call(db, **identity_binds(request), uri: request.uri).positive?
 
       Notification.find_by(activity_id: request.id, activity_type: ACTIVITY_TYPE)&.destroy
       enroll(request, destroyed: true)

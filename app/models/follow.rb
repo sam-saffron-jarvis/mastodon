@@ -704,7 +704,11 @@ class Follow
   end
 
   def revoke_request!
-    self.class.transaction do
+    self.class.transaction do |db|
+      # A concurrent inbound Follow can replace the activity URI without
+      # replacing the edge. Do not revoke the replacement on a stale Undo.
+      next unless FollowQueries::LockForRevocation.call(db, id:, account_id:, target_account_id:, uri:)
+
       FollowRequests.create!(account:, target_account:, show_reblogs:, notify:, languages:, uri:)
       destroy!
     end

@@ -59,6 +59,10 @@ module FollowQueries
     WHERE id = :id AND account_id = :original_account_id AND target_account_id = :original_target_account_id
     RETURNING id, updated_at
   SQL
+  LockForRevocation = value <<~SQL.squish
+    SELECT id FROM follows WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id
+      AND uri IS NOT DISTINCT FROM :uri FOR UPDATE
+  SQL
   Delete = exec 'DELETE FROM follows WHERE id = :id'
   DeleteSelected = exec 'DELETE FROM follows WHERE id = ANY(:ids::bigint[])'
   DeleteWhere = exec 'DELETE FROM follows WHERE TRUE /*account_id*/ /*target_account_id*/'
