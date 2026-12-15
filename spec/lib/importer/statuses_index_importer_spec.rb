@@ -49,6 +49,7 @@ RSpec.describe Importer::StatusesIndexImporter do
 
   describe 'local rebuild candidates' do
     let(:large_id) { 9_007_199_254_740_993 }
+    let(:batches) { [] }
     let(:importer) { described_class.new(batch_size: 2, executor: Concurrent::ImmediateExecutor.new) }
 
     before do
@@ -63,16 +64,18 @@ RSpec.describe Importer::StatusesIndexImporter do
         { id: large_id + 1, local: false, uri: nil, reblog_of_id: nil, deleted_at: nil, visibility: :direct },
       ]
       # Preserve legacy locality flags instead of letting status validation normalize them.
-      rows.each { |row| Status.new(row.merge(account: account)).save!(validate: false) }
-      allow(importer).to receive(:in_work_unit)
+      rows.each do |attributes|
+        record = Status.new(attributes.merge(account: account))
+        record.save!(validate: false)
+        record.update_column(:uri, nil) if attributes[:uri].nil? && record.uri
+      end
+      allow(importer).to receive(:in_work_unit) { |ids| batches << ids }
     end
 
     it 'uses source ID order and keeps boosts, opted-out authors, and non-public visibility' do
       importer.import!
 
-      expect(importer).to have_received(:in_work_unit).with([-8, -6]).ordered
-      expect(importer).to have_received(:in_work_unit).with([large_id, large_id + 1]).ordered
-      expect(importer).to have_received(:in_work_unit).exactly(2).times
+      expect(batches).to eq([[-8, -6], [large_id, large_id + 1]])
     end
   end
 
