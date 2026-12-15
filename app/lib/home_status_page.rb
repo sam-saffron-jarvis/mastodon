@@ -24,12 +24,13 @@ module HomeStatusPage
 
     attach_related_statuses(statuses)
     related = statuses.filter_map(&:thread).compact
-    preload_payloads(statuses + statuses.filter_map(&:reblog), related, render_media:)
+    preload_payloads(statuses + statuses.filter_map(&:reblog), related, render_media: render_media && !DatabaseHelper.replica_enabled?)
     statuses
   end
 
   # Quote author/relationship accounts for the ordinary serializer path.
   def self.preload_render_quote_accounts(statuses, render_media: false)
+    refresh_media_targets(statuses) if render_media && DatabaseHelper.replica_enabled?
     quotes = statuses.filter_map { |status| status.proper&.quote }
     return if quotes.empty?
 
@@ -39,8 +40,8 @@ module HomeStatusPage
     return if ids.empty?
 
     authors = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) { |db| load_authors(db, ids) }
-    targets.each { |status| preload_assoc(status, :account, authors[status.account_id]) }
-    quotes.each { |quote| preload_assoc(quote, :quoted_account, authors[quote.quoted_account_id]) }
+    targets.each { |status| status.preload_account(authors[status.account_id]) }
+    quotes.each { |quote| quote.preload_quoted_account(authors[quote.quoted_account_id]) }
   end
 
   def self.preload_render_quote_status(status, render_media: false)
@@ -72,7 +73,7 @@ module HomeStatusPage
       if nested_quotes
         quotes = selected.filter_map(&:quote)
         quote_targets = fetch_related(db, quotes.filter_map(&:quoted_status_id).uniq)
-        quotes.each { |quote| preload_assoc(quote, :quoted_status, quote_targets[quote.quoted_status_id]) }
+        quotes.each { |quote| quote.preload_quoted_status(quote_targets[quote.quoted_status_id]) }
       end
 
       cards = selected.filter_map { |status| status.preview_cards_status&.preview_card }
@@ -81,8 +82,8 @@ module HomeStatusPage
       author_ids = author_targets.map(&:account_id) + cards.map(&:author_account_id)
       author_ids.concat(media.filter_map { |attachment,| attachment.account_id unless attachment.account_loaded? }) if render_media
       authors = load_authors(db, author_ids.compact.uniq)
-      author_targets.each { |record| preload_assoc(record, :account, authors[record.account_id]) }
-      cards.each { |card| preload_assoc(card, :author_account, authors[card.author_account_id]) }
+      author_targets.each { |record| record.preload_account(authors[record.account_id]) }
+      cards.each { |card| card.preload_author_account(authors[card.author_account_id]) }
       attach_media_targets(media, authors) if render_media
       true
     end
@@ -97,30 +98,40 @@ module HomeStatusPage
   end
   private_class_method :read_singleton
 
-  def self.preload_assoc(record, name, value)
-    if record.respond_to?(:"preload_#{name}")
-      record.public_send(:"preload_#{name}", value)
-    elsif record.respond_to?(:association)
-      record.association(name).target = value
-    else
-      record.instance_variable_set(:"@#{name}", value)
-    end
-    value
-  end
-
+  # Media may come from an earlier snapshot (e.g. quote filters). Resolve
+  # every other owner status together, never one query per attachment.
   def self.attach_media_targets(media, authors)
+    ids = media.filter_map { |attachment, status, _| attachment.status_id unless attachment.status_id == status.id }.uniq
+    other = load_related(ids)
     media.each do |attachment, status, kept|
-      preload_assoc(attachment, :account, authors[attachment.account_id]) unless attachment.account_loaded?
+      attachment.preload_account(authors[attachment.account_id]) unless attachment.account_loaded?
       next if attachment.status_id.nil?
 
-      if attachment.status_id == status.id
-        preload_assoc(attachment, :status, kept == false ? nil : (kept && status.persisted? ? status : nil))
-      else
-        preload_assoc(attachment, :status, Status.find_by(id: attachment.status_id))
-      end
+      target = if attachment.status_id == status.id
+                 status if kept && status.persisted?
+               else
+                 other[attachment.status_id]
+               end
+      attachment.preload_status(target)
     end
   end
   private_class_method :attach_media_targets
+
+  # Never use replica state to decide whether a media URL is still public.
+  def self.refresh_media_targets(statuses)
+    media = (statuses + statuses.filter_map(&:reblog)).flat_map(&:media_attachments)
+    return if media.empty?
+
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+      owners = load_authors(db, media.filter_map(&:account_id).uniq)
+      kept = fetch_related(db, media.filter_map(&:status_id).uniq)
+      media.each do |attachment|
+        attachment.preload_account(owners[attachment.account_id])
+        attachment.preload_status(kept[attachment.status_id])
+      end
+    end
+  end
+  private_class_method :refresh_media_targets
 
   # The reader only needs these fields if keyword filters read searchable text.
   def self.preload_filter_inputs(statuses)
@@ -141,7 +152,7 @@ module HomeStatusPage
     quotes = statuses.filter_map { |status| status.proper&.quote }
     ids = quotes.filter_map(&:quoted_status_id).uniq
     related = load_related(ids)
-    quotes.each { |quote| preload_assoc(quote, :quoted_status, related[quote.quoted_status_id]) }
+    quotes.each { |quote| quote.preload_quoted_status(related[quote.quoted_status_id]) }
     statuses
   end
 
@@ -149,8 +160,8 @@ module HomeStatusPage
     ids = statuses.flat_map { |status| [status.in_reply_to_id, status.reblog_of_id] }.compact.uniq
     related = load_related(ids)
     statuses.each do |status|
-      status.preload_thread(related[status.in_reply_to_id]) if status.respond_to?(:preload_thread)
-      status.preload_reblog(related[status.reblog_of_id]) if status.respond_to?(:preload_reblog)
+      status.preload_thread(related[status.in_reply_to_id])
+      status.preload_reblog(related[status.reblog_of_id])
     end
   end
   private_class_method :attach_related_statuses
@@ -177,12 +188,12 @@ module HomeStatusPage
 
   def self.build_author(row)
     account = Account.instantiate(row.attributes)
-    preload_assoc(account, :account_stat, row.stats && AccountStat.instantiate(row.stats))
+    account.preload_account_stat(row.stats && AccountStat.instantiate(row.stats))
     user = row.owner && User.instantiate(row.owner)
-    preload_assoc(account, :user, user)
+    account.preload_user(user)
     if user
-      preload_assoc(user, :account, account)
-      preload_assoc(user, :role, row.role && UserRole.instantiate(row.role))
+      user.preload_account(account)
+      user.preload_role(row.role && UserRole.instantiate(row.role))
     end
     account
   end
@@ -190,11 +201,11 @@ module HomeStatusPage
 
   def self.attach_payload(status, row)
     quote = row.quote && Quote.instantiate(row.quote)
-    preload_assoc(quote, :status, status) if quote
+    quote.preload_status(status) if quote
     status.preload_quote(quote)
     mentions = row.mentions ? row.mentions.map do |data|
       mention = Mention.instantiate(data)
-      preload_assoc(mention, :status, status)
+      mention.preload_status(status)
       mention
     end : []
     # The page query returns only active mentions. Permission checks can
@@ -209,7 +220,7 @@ module HomeStatusPage
       'untrusted_reblogs_count' => row.untrusted_reblogs_count,
       'untrusted_favourites_count' => row.untrusted_favourites_count
     )
-    preload_assoc(stat, :status, status)
+    stat.preload_status(status)
     status.preload_status_stat(stat)
     status.preload_application(row.application && Doorkeeper::Application.instantiate(row.application))
     status.preload_conversation(row.conversation && Conversation.instantiate(row.conversation))
@@ -220,7 +231,7 @@ module HomeStatusPage
     status.preload_tags(row.tags ? row.tags.map { |data| Tag.instantiate(data) } : [])
     status.preload_tagged_objects(row.tagged_objects ? row.tagged_objects.map { |data| build_tagged_object(status, data) } : [])
     card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
-    preload_assoc(card_link, :preview_card, row.card && PreviewCard.instantiate(row.card)) if card_link
+    card_link.preload_preview_card(row.card && PreviewCard.instantiate(row.card)) if card_link
     status.preload_preview_cards_status(card_link)
     status.media_attachments
   end
@@ -229,10 +240,10 @@ module HomeStatusPage
   def self.build_tagged_object(status, data)
     data = data.transform_keys(&:to_s)
     tagged = TaggedObject.instantiate(data.except('collection'))
-    preload_assoc(tagged, :status, status)
+    tagged.preload_status(status)
     if tagged.object_type == 'Collection'
       attributes = data['collection']
-      preload_assoc(tagged, :object, attributes && Collection.instantiate(attributes))
+      tagged.preload_object(attributes && Collection.instantiate(attributes))
     end
     tagged
   end

@@ -9,6 +9,7 @@ class Api::V1::BookmarksController < Api::BaseController
     statuses = results.map(&:status)
     HomeStatusPage.preload(statuses, render_media: true)
     HomeStatusPage.preload_quote_targets(statuses)
+    HomeStatusPage.preload_render_quote_accounts(statuses, render_media: true)
     render json: statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(statuses, current_account.id)
   end
 
