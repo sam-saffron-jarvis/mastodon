@@ -1030,7 +1030,7 @@ class Status
     PARTS_ORDER = %i(
       reblog_only poll_only no_polls without_replies not_reply without_reblogs reply_to_account
       not_replying_to remote local tagged_any tagged_all tagged_none excluded_accounts excluded_domains
-      without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page ids none
+      without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page account_ids ids none
     ).freeze
 
     def initialize(parts = [], binds = {})
@@ -1179,7 +1179,7 @@ class Status
         uris = Array(attrs[:uri]).compact
         return Collection.new { read { |db| StatusGraphQueries::StatusesByUri.call(db, uris: uris) }.map { |row| instantiate(row.to_h.stringify_keys) } }
       end
-      if attrs.keys == [:account_id] || (attrs.keys.sort == %i(account_id deleted_at))
+      if (attrs.keys == [:account_id] && !attrs[:account_id].is_a?(Array)) || (attrs.keys.sort == %i(account_id deleted_at))
         include_discarded = attrs.key?(:deleted_at)
         account_id = attrs[:account_id]
         loader = lambda do |discarded|
@@ -1203,9 +1203,14 @@ class Status
       binds = {}
       if attrs.key?(:account_id)
         value = attrs.delete(:account_id)
-        value = value.id if value.respond_to?(:id)
-        parts << :account_page
-        binds[:account_id] = value
+        if value.is_a?(Array)
+          parts << :account_ids
+          binds[:account_ids] = value.map { |v| v.respond_to?(:id) ? v.id : v }.compact
+        else
+          value = value.id if value.respond_to?(:id)
+          parts << :account_page
+          binds[:account_id] = value
+        end
       end
       if attrs.key?(:id)
         parts << :ids

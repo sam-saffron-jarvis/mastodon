@@ -79,7 +79,7 @@ module StatusGraphQueries
       /*without_reblogs*/ /*reply_to_account*/ /*not_replying_to*/ /*remote*/ /*local*/
       /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
       /*without_empty_attachments*/ /*uri*/ /*text*/ /*language*/ /*visibility*/ /*in_reply_to_id*/
-      /*reblog_of_id*/ /*account_page*/ /*ids*/ /*none*/
+      /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/ /*none*/
     ORDER BY s.id DESC
   SQL
   StatusScoped.optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
@@ -105,6 +105,7 @@ module StatusGraphQueries
     .optional(:in_reply_to_id, 'AND s.in_reply_to_id = :in_reply_to_id')
     .optional(:reblog_of_id, 'AND s.reblog_of_id = ANY(:reblog_of_id::bigint[])')
     .optional(:account_page, 'AND s.account_id = :account_id')
+    .optional(:account_ids, 'AND s.account_id = ANY(:account_ids::bigint[])')
     .optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
     .optional(:none, 'AND FALSE')
 
