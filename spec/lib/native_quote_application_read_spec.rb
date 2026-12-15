@@ -23,9 +23,22 @@ RSpec.describe Doorkeeper::AccessToken, :clean_committed_records, use_transactio
       model.find(unrelated.id)
       owner = fresh_token
 
-      expect(owner.application.attributes).to eq(application.attributes)
-      expect(owner.application).to equal(owner.association(:application).target)
+      loaded = owner.application
+      expect(loaded.attributes).to eq(application.attributes)
+      expect(owner.application).to equal(loaded)
       expect(lookup).to have_received(:call).with(anything, id: application.id).once
+    end
+
+    it 'does not return an old snapshot when the application ID changes', :aggregate_failures do
+      owner = fresh_token
+      other = Fabricate(:application)
+      expect(owner.application.id).to eq(application.id)
+      owner.application_id = other.id
+      expect(owner.application.id).to eq(other.id)
+      owner.application_id = nil
+      expect(owner.application).to be_nil
+      owner.reload
+      expect(owner.application.id).to eq(application.id)
     end
 
     it 'retains a loaded token snapshot but sees a committed change on a fresh token', :aggregate_failures do
@@ -43,7 +56,7 @@ RSpec.describe Doorkeeper::AccessToken, :clean_committed_records, use_transactio
       id = -application.id
       missing_owner = fresh_token(id)
       expect(missing_owner.application).to be_nil
-      expect(missing_owner.association(:application)).to be_loaded
+      expect(lookup).to have_received(:call).with(anything, id:).once
       on_separate_database_connection(model) { Fabricate(:application, id:) }
 
       expect(missing_owner.application).to be_nil

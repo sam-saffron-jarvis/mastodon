@@ -117,7 +117,7 @@ module NativeApiAuth
 
       @token = NativeApiAuth.instantiate(Doorkeeper::AccessToken, row.token_attributes)
       if load_application
-        NativeApiAuth.preload_application(@token, NativeApiAuth.instantiate(Doorkeeper::Application, row.application_attributes))
+        @token.preload_application(NativeApiAuth.instantiate(Doorkeeper::Application, row.application_attributes))
       end
     end
 
@@ -151,10 +151,6 @@ module NativeApiAuth
 
   def instantiate(model, attributes)
     model.instantiate(attributes.except(*model.ignored_columns)) if attributes
-  end
-
-  def preload_application(token, application)
-    token.association(:application).target = application
   end
 
   def hydrate_owner(row, direct:)
@@ -251,17 +247,6 @@ module NativeApiAuth
       end
     end
     instantiate(UserRole, row.to_h.stringify_keys)
-  end
-
-  def status_create_application(token)
-    association = token.association(:application)
-    model = Doorkeeper::Application
-    return token.application if association.loaded? || association.klass != model || model.current_scope || model.default_scopes?
-    return token.application if DatabaseHelper.replica_enabled? || !supported_configuration? || !supported_connection?(load_application: true)
-
-    id = token.application_id
-    row = with_status_create_read(model) { |db| NativeApiAuthQueries::FindApplication.call(db, id:) } if id
-    preload_application(token, row && instantiate(model, row.to_h.stringify_keys))
   end
 
   def with_status_create_read(model, &block)

@@ -47,8 +47,6 @@ module NativeApiAuthQueries
     WHERE u.id = :owner_id
   SQL
 
-  FindApplication = one 'SELECT * FROM oauth_applications WHERE id = :id'
-
   FindEveryone = one <<~SQL
     SELECT * FROM user_roles WHERE id = :id
   SQL

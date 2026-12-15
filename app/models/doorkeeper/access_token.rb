@@ -35,32 +35,6 @@ module Doorkeeper
       end
     end
 
-    class PreloadedAssociation
-      attr_reader :name
-
-      def initialize(name)
-        @name = name
-        @loaded = false
-        @target = nil
-      end
-
-      def target = @target
-      def target=(value)
-        @loaded = true
-        @target = value
-      end
-      def loaded? = @loaded
-      def loaded! = @loaded = true
-      def set_inverse_instance(record) = record
-      def set_strict_loading(record) = record
-      def klass = nil
-      def reflection = nil
-      def mark_unloaded
-        @loaded = false
-        @target = nil
-      end
-    end
-
     class BatchEnumerator
       include Enumerable
 
@@ -778,7 +752,8 @@ module Doorkeeper
     def initialize(attributes = nil)
       @new_record = true
       @destroyed = false
-      @preloaded = {}
+      @application = nil
+      @loaded_application_id = nil
       @saved_changes = {}
       @use_refresh_token = false
       super()
@@ -790,7 +765,6 @@ module Doorkeeper
       initialize
       @new_record = false
       @destroyed = false
-      @preloaded = {}
       @saved_changes = {}
       attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
       @original_attributes = current_attributes
@@ -842,25 +816,21 @@ module Doorkeeper
       define_method(:"will_save_change_to_#{column}?") { changes.key?(column) }
     end
 
-    def association(name)
-      raise ArgumentError, "unsupported AccessToken association #{name}" unless name.to_sym == :application
+    # Both hits and misses belong to this token only, never the next request.
+    def application
+      return @application if @loaded_application_id == application_id
 
-      @preloaded ||= {}
-      @preloaded[:application] ||= PreloadedAssociation.new(:application)
+      preload_application(Doorkeeper::Application.find_by(id: application_id))
     end
 
-    def application
-      assoc = association(:application)
-      return assoc.target if assoc.loaded?
-
-      record = application_id ? Doorkeeper::Application.find_by(id: application_id) : nil
-      assoc.target = record
-      record
+    def preload_application(record)
+      @loaded_application_id = application_id
+      @application = record
     end
 
     def application=(record)
       self.application_id = record&.id
-      association(:application).target = record
+      preload_application(record)
     end
 
     def web_push_subscriptions
