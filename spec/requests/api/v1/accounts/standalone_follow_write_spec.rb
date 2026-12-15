@@ -177,20 +177,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'does not refund quota, retry, invalidate caches, or deliver after losing the COMMIT reply', :aggregate_failures do
-    expect(FollowQueries::Insert).to receive(:call).once.and_wrap_original do |insert, db, **binds|
-      insert.call(db, **binds).tap do
-        connection = ApplicationRecord.connection_pool.active_connection
-        lost = false
-        allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
-          commit.call.tap do
-            next if lost
-
-            lost = true
-            raise Mastodon::Persistence::ConnectionFailed, 'lost follow COMMIT acknowledgement'
-          end
-        end
-      end
-    end
+    lose_commit_reply_after(FollowQueries::Insert)
     expect_cache_unchanged
 
     expect { request_follow }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost follow COMMIT acknowledgement')
@@ -206,6 +193,36 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
     expect_counts(1)
     expect(remaining).to eq('399')
     expect_no_follow_jobs
+  end
+
+  it 'does not retry an option update after losing its COMMIT reply', :aggregate_failures do
+    previous = actor.follow!(target)
+    lose_commit_reply_after(FollowQueries::UpdateAll)
+    expect(FollowQueries::Insert).not_to receive(:call)
+    expect_cache_unchanged
+
+    expect { request_follow(notify: true) }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost follow COMMIT acknowledgement')
+
+    expect(follow).to have_attributes(id: previous.id, notify: true)
+    expect_counts(1)
+    expect(remaining).to eq('400')
+    expect_no_follow_jobs
+  end
+
+  it 'publishes only after the enclosing transaction commits', :aggregate_failures do
+    headers
+    target
+
+    Follow.transaction do
+      request_follow
+
+      expect(response).to have_http_status(:ok)
+      expect(follow).to be_present
+      expect_no_follow_jobs
+    end
+
+    expect_single_winner_delivery(follow.id)
+    expect_counts(1)
   end
 
   it 'does not publish when an outer transaction rolls back', :aggregate_failures do
@@ -346,6 +363,23 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
     expect(LocalNotificationWorker.jobs.pluck('args')).to eq([[target.id, id, 'Follow', 'follow']])
     expect(MergeWorker.jobs.pluck('args')).to eq([[target.id, actor.id, 'home']])
     expect(ActivityPub::DeliveryWorker.jobs).to be_empty
+  end
+
+  def lose_commit_reply_after(query)
+    expect(query).to receive(:call).once.and_wrap_original do |write, db, **binds|
+      write.call(db, **binds).tap do
+        connection = ApplicationRecord.connection_pool.active_connection
+        lost = false
+        allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+          commit.call.tap do
+            next if lost
+
+            lost = true
+            raise Mastodon::Persistence::ConnectionFailed, 'lost follow COMMIT acknowledgement'
+          end
+        end
+      end
+    end
   end
 
   def expect_cache_unchanged

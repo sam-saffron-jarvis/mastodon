@@ -120,6 +120,28 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
   context 'when the target is remote' do
     let(:followee) { Fabricate(:remote_account, protocol: :activitypub) }
 
+    it 'does not send Undo or unmerge after losing the delete COMMIT reply', :aggregate_failures do
+      follow_id = follow.id
+      expect(FollowQueries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+        delete.call(db, **binds).tap do
+          connection = ApplicationRecord.connection_pool.active_connection
+          allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+            commit.call
+            raise Mastodon::Persistence::ConnectionFailed, 'lost unfollow COMMIT acknowledgement'
+          end
+        end
+      end
+
+      expect { unfollow }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost unfollow COMMIT acknowledgement')
+
+      expect(Follow.exists?(follow_id)).to be(false)
+      expect(follower.reload.following_count).to eq(0)
+      expect(followee.reload.followers_count).to eq(0)
+      expect(unfollow).to be_nil
+      expect(UnmergeWorker.jobs).to be_empty
+      expect(ActivityPub::DeliveryWorker.jobs).to be_empty
+    end
+
     it 'sends an Undo after deleting a remote follow' do
       follow_id = follow.id
 
