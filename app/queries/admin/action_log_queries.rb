@@ -49,7 +49,7 @@ module Admin
     Insert = one <<~SQL
       INSERT INTO admin_action_logs (account_id, action, human_identifier, permalink, recorded_changes, recorded_changes_format,
                                      route_param, target_type, target_id, moderation_subscription_id, created_at, updated_at)
-      VALUES (:account_id, :action, :human_identifier, :permalink, CAST(:recorded_changes AS jsonb), :recorded_changes_format,
+      VALUES (:account_id, :action, :human_identifier, :permalink, :recorded_changes::text::jsonb, :recorded_changes_format,
               :route_param, :target_type, :target_id, :moderation_subscription_id, :created_at, :updated_at)
       RETURNING #{COLUMNS}
     SQL

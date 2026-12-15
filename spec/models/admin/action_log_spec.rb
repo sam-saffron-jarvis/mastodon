@@ -10,6 +10,23 @@ RSpec.describe Admin::ActionLog do
     end
   end
 
+  describe 'persisted moderation changes', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'keeps false and nested values queryable as JSON instead of a quoted string' do
+      actor = Fabricate(:account)
+      changes = { 'usable' => false, 'details' => { 'labels' => ['test'] } }
+      record = with_standalone_writer do
+        described_class.create!(account: actor, action: :update, recorded_changes: changes, recorded_changes_format: 'tags_format_1.0')
+      end
+      expect(described_class.find(record.id).recorded_changes).to eq(changes)
+      shape = ApplicationRecord.with_connection do |connection|
+        connection.raw_connection.exec_params("SELECT jsonb_typeof(recorded_changes), recorded_changes ->> 'usable' FROM admin_action_logs WHERE id = $1", [record.id]).values.first
+      end
+      expect(shape).to eq(%w(object false))
+    end
+  end
+
   describe '#target' do
     it 'loads stored targets through their explicit find methods' do
       announcement = Fabricate(:announcement)
