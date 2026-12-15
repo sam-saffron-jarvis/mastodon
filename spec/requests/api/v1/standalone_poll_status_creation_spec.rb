@@ -58,8 +58,12 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     cached_emoji = Fabricate(:custom_emoji, shortcode: 'cached_poll')
     Fabricate(:custom_emoji, shortcode: 'uncached_poll')
     EntityCache.instance.emoji(cached_emoji.shortcode, nil)
-    # Simulate an unchanged cache hit alongside a fresh lookup for another emoji.
-    CustomEmoji.where(id: cached_emoji.id).update_all(disabled: true)
+    # Model writes invalidate the emoji cache. Use a historical row change
+    # outside the app to exercise a still-live hit and a separate miss.
+    ApplicationRecord.with_connection do |connection|
+      connection.raw_connection.exec_params('UPDATE custom_emojis SET disabled = TRUE WHERE id = $1', [cached_emoji.id])
+    end
+    expect(Rails.cache.read(EntityCache.instance.to_key(:emoji, cached_emoji.shortcode, nil))).to be_a(CustomEmoji)
     FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'Poll option match', context: %w(home), action: :warn, keywords_attributes: [{ keyword: 'choose blue' }]))
 
     options = ['choose blue :cached_poll:', 'choose red :uncached_poll:']
