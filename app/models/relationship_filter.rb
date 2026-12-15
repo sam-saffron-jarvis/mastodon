@@ -10,71 +10,55 @@ class RelationshipFilter
     location
   ).freeze
 
-  IGNORED_PARAMS = %w(relationship page).freeze
-
-  attr_reader :params, :account
-
   def initialize(account, params)
     @account = account
-    @params  = params
-
-    set_defaults!
+    @params = params.to_h.symbolize_keys
   end
 
-  def results
-    scope = relationship_scope(params['relationship'].to_s.strip)
-
-    params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s) || value.blank?
-
-      scope = apply_filter(scope, key.to_s, value.to_s.strip)
+  def page(number, limit:)
+    offset = ([number.to_i, 1].max - 1) * limit
+    parts, binds = predicates
+    page_parts = @params[:order].to_s.strip == 'active' ? parts + [:active] : parts
+    total, rows = Account.read do |db|
+      [RelationshipFilterQueries::Count.variant(*parts).call(db, **binds),
+       RelationshipFilterQueries::Page.variant(*page_parts).call(db, **binds, limit:, offset:)]
     end
-
-    scope
+    accounts = rows.map { |row| Account.instantiate(row.account_attributes) }
+    Kaminari.paginate_array(accounts, total_count: total, limit:, offset:)
   end
 
   private
 
-  def set_defaults!
-    params['relationship'] = 'following' if params['relationship'].blank?
-    params['order']        = 'recent' if params['order'].blank?
-  end
-
-  def relationship_scope(value)
-    case value
-    when 'following'
-      account.following
-    when 'followed_by'
-      account.followers
-    when 'mutual'
-      account.mutual_followers
+  def predicates
+    relationship = (@params[:relationship].presence || 'following').to_s.strip
+    case relationship
+    when 'following', 'followed_by', 'mutual'
+      binds = { account_id: @account.id }
     when 'invited'
-      Account::Collection.new(parts: [:invited_by], binds: { inviter_id: account.user&.id }).recent
+      binds = { inviter_id: @account.user&.id }
     else
-      raise Mastodon::InvalidParameterError, "Unknown relationship: #{value}"
+      raise Mastodon::InvalidParameterError, "Unknown relationship: #{relationship}"
     end
-  end
+    parts = [relationship.to_sym]
+    @params.each do |key, raw|
+      next if raw.blank? || %i(page relationship).include?(key)
 
-  def apply_filter(scope, key, value)
-    case [key, value]
-    in ['by_domain', String]
-      scope.with_domain(value)
-    in ['location', 'local']
-      scope.local
-    in ['location', 'remote']
-      scope.remote
-    in ['status', 'moved']
-      scope.not(moved_to_account_id: nil)
-    in ['status', 'primary']
-      scope.moved_null
-    in ['order', 'active']
-      scope.order(:recent_status)
-    in ['order', 'recent']
-      scope
-    in ['activity', 'dormant']
-      scope.dormant
-    else
-      raise Mastodon::InvalidParameterError, "Unknown #{key}: #{value}"
+      value = raw.to_s.strip
+      case [key, value]
+      in [:by_domain, String]
+        parts << :domain
+        binds[:domain] = value
+      in [:location, 'local' | 'remote'] | [:status, 'moved' | 'primary']
+        parts << value.to_sym
+      in [:activity, 'dormant']
+        parts << :dormant
+        binds[:dormant_cutoff] = 1.month.ago
+      in [:order, 'active' | 'recent']
+        next
+      else
+        raise Mastodon::InvalidParameterError, "Unknown #{key}: #{value}"
+      end
     end
+    [parts, binds]
   end
 end

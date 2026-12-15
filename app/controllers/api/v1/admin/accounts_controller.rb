@@ -100,7 +100,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
   private
 
   def set_accounts
-    @accounts = filtered_accounts.order(id: :desc).to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    @accounts = filtered_accounts.cursor_page(limit: limit_param(LIMIT), max_id: params[:max_id], since_id: params[:since_id], min_id: params[:min_id])
   end
 
   def set_account
@@ -129,7 +129,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
   end
 
   def filtered_accounts
-    AccountFilter.new(translated_filter_params).results
+    AccountFilter.new(translated_filter_params)
   end
 
   def filter_params

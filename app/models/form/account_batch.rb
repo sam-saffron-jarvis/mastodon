@@ -59,31 +59,27 @@ class Form::AccountBatch < Form::BaseBatch
   end
 
   def account_domains
-    accounts.pluck(:domain).compact.uniq
+    accounts.filter_map(&:domain).uniq
   end
 
   def accounts
-    if select_all_matching?
-      query
-    else
-      Account.where(id: account_ids)
-    end
+    select_all_matching? ? query.each_matching : Account.by_ids(account_ids)
   end
 
   def approve!
-    accounts.includes(:user).find_each do |account|
+    accounts.each do |account|
       approve_account(account)
     end
   end
 
   def reject!
-    accounts.includes(:user).find_each do |account|
+    accounts.each do |account|
       reject_account(account)
     end
   end
 
   def suspend!
-    accounts.find_each do |account|
+    accounts.each do |account|
       if account.user_pending?
         reject_account(account)
       else
@@ -95,7 +91,7 @@ class Form::AccountBatch < Form::BaseBatch
   def suppress_follow_recommendation!
     authorize(:follow_recommendation, :suppress?)
 
-    accounts.find_each do |account|
+    accounts.each do |account|
       FollowRecommendationSuppression.create(account: account)
     end
   end

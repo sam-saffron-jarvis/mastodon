@@ -27,7 +27,7 @@ class RelationshipsController < ApplicationController
   private
 
   def set_accounts
-    @accounts = RelationshipFilter.new(current_account, filter_params).results.page(params[:page]).per(40)
+    @accounts = RelationshipFilter.new(current_account, filter_params).page(params[:page], limit: 40)
   end
 
   def set_relationships

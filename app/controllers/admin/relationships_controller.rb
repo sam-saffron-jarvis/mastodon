@@ -9,7 +9,7 @@ module Admin
     def index
       authorize @account, :show?
 
-      @accounts = RelationshipFilter.new(@account, filter_params).results.page(params[:page]).per(PER_PAGE)
+      @accounts = RelationshipFilter.new(@account, filter_params).page(params[:page], limit: PER_PAGE)
       Admin::AccountAccessDetails.load(@accounts.to_a)
       @form = Form::AccountBatch.new
     end

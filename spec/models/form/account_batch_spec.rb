@@ -10,7 +10,7 @@ RSpec.describe Form::AccountBatch do
 
     let(:account)     { Fabricate(:admin_user).account }
     let(:account_ids) { [] }
-    let(:query)       { Account.none }
+    let(:query)       { nil }
     let(:select_all_matching) { false }
 
     before do
@@ -26,8 +26,8 @@ RSpec.describe Form::AccountBatch do
     context 'when action is "suspend"' do
       let(:action) { 'suspend' }
 
-      let(:target_account)  { Fabricate(:account) }
-      let(:target_account2) { Fabricate(:account) }
+      let(:target_account)  { Fabricate(:account, username: 'batch_one') }
+      let(:target_account2) { Fabricate(:account, username: 'batch_two') }
 
       before do
         Fabricate(:report, target_account: target_account)
@@ -47,7 +47,7 @@ RSpec.describe Form::AccountBatch do
 
       context 'when accounts are passed as a query' do
         let(:select_all_matching) { '1' }
-        let(:query)               { Account.where(id: [target_account.id, target_account2.id]) }
+        let(:query)               { AccountFilter.new(username: 'batch_') }
 
         it 'suspends the expected users and closes open reports' do
           expect { subject }

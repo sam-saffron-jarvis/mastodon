@@ -362,13 +362,6 @@ class Account
       dup_collection
     end
 
-    def merge!(other)
-      parts.concat(other.parts)
-      binds.merge!(other.binds)
-      @loaded = nil
-      self
-    end
-
     def find(id)
       cast = Account.cast_id(id)
       # Preserve membership of materialized collections and SQL pages.
@@ -499,15 +492,6 @@ class Account
       domains = account.excluded_from_timeline_domains
       domains.empty? ? self : send(:not, domain: domains)
     end
-    def page(number)
-      return Kaminari.paginate_array(to_a).page(number) if kind == :static
-
-      per_page = Account.default_per_page
-      page = PagedCollection.new(kind: kind, parts: parts, binds: binds)
-      page = page.order(:id_asc) if kind == :base && !parts.intersect?(ORDERINGS.values)
-      page.limit(per_page).offset(([number.to_i, 1].max - 1) * per_page)
-    end
-
     def paginate_by_max_id(limit, max_id = nil, since_id = nil)
       cursor_page(limit, max_id: max_id, after_id: since_id, order: :id_desc)
     end
@@ -708,22 +692,6 @@ class Account
         rows = Account.read { |db| AccountQueries::Collection.variant(*parts).call(db, **binds) }
         rows.map { |row| Account.instantiate(row.account_attributes) }
       end
-    end
-  end
-
-  class PagedCollection < Collection
-    include Kaminari::PageScopeMethods
-
-    def default_per_page = Account.default_per_page
-    def max_per_page = Kaminari.config.max_per_page
-    def max_pages = Kaminari.config.max_pages
-    def limit_value = binds[:limit]
-    def offset_value = binds[:offset]
-
-    def total_count
-      filters = parts.uniq - ORDERINGS.values - %i(limit offset)
-      filters << :"#{kind}_unordered" unless kind == :base
-      Account.read { |db| AccountQueries::CountCollection.variant(*filters).call(db, **binds.except(:limit, :offset)) }
     end
   end
 
@@ -1914,7 +1882,7 @@ class Account
       [Status, :account_id], [Keypair, :account_id],
       [EmailSubscription, :account_id], [GeneratedAnnualReport, :account_id],
       [AccountDeletionRequest, :account_id], [FollowRecommendationSuppression, :account_id],
-      [User, :account_id], [Follow, :account_id], [Follow, :target_account_id],
+      [Follow, :account_id], [Follow, :target_account_id],
       [Block, :account_id], [Block, :target_account_id],
       [BulkImport, :account_id],
     ].each do |klass, column|
