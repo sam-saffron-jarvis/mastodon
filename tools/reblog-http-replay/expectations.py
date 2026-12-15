@@ -6,7 +6,7 @@ import json
 import re
 
 STOCK = '0406ba23be3de39ca5b0383ce83916e4b8645036'
-QSQL = 'f5b07b2312770e628ace30e947dd5cdf9821ada3'
+QSQL = 'b99d27d0fa61ea5ffd64cd77c3bc7a28cc4560d8'
 QSQL_ORIGIN = 'https://github.com/SamSaffron/qsql'
 QSQL_LOCK = f'''GIT
   remote: {QSQL_ORIGIN}

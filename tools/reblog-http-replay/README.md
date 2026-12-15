@@ -3,7 +3,7 @@
 A is **true stock Mastodon v5.0.0** (`0406ba23be3de39ca5b0383ce83916e4b8645036`),
 with no qsql gem. B is a separate clean checkout of the candidate's full commit
 SHA, supplied by the operator. The only lockfile delta allowed is the canonical
-qsql dependency at `f5b07b2312770e628ace30e947dd5cdf9821ada3`; the runner checks
+qsql dependency at `b99d27d0fa61ea5ffd64cd77c3bc7a28cc4560d8`; the runner checks
 the resolved bundles too. The deck commit is not the candidate.
 
 This is a bounded committed-effect diagnostic, not a timing, default-admission,
