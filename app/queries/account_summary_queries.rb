@@ -6,24 +6,7 @@ module AccountSummaryQueries
   COLUMNS = 'account_id, language, sensitive'
 
   Find = one "SELECT #{COLUMNS} FROM account_summaries WHERE account_id = :account_id LIMIT 1"
-  Count = value 'SELECT COUNT(*) FROM account_summaries'
-
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM account_summaries
-    WHERE TRUE /*account_id*/ /*account_ids*/ /*sensitive_false*/ /*sensitive_true*/ /*filtered*/ /*merge_ids*/
-    /*order_localized*/ /*order_account_id_asc*/ /*order_account_id_desc*/ /*limit*/ /*offset*/
-  SQL
-  Collection.optional(:account_id, 'AND account_id = :account_id')
-    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
-    .optional(:sensitive_false, 'AND sensitive = FALSE')
-    .optional(:sensitive_true, 'AND sensitive = TRUE')
-    .optional(:filtered, 'AND NOT EXISTS (SELECT 1 FROM follow_recommendation_suppressions s WHERE s.account_id = account_summaries.account_id)')
-    .optional(:merge_ids, 'AND account_id = ANY(:merge_ids::bigint[])')
-    .optional(:order_localized, 'ORDER BY CASE WHEN language = :locale THEN 0 ELSE 1 END ASC, account_id ASC')
-    .optional(:order_account_id_asc, 'ORDER BY account_id ASC')
-    .optional(:order_account_id_desc, 'ORDER BY account_id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+  AnySummaries = value 'SELECT 1 FROM account_summaries LIMIT 1'
 
   Upsert = one <<~SQL
     INSERT INTO account_summaries (account_id, language, sensitive)

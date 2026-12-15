@@ -208,15 +208,6 @@ class FollowRecommendation
       self
     end
 
-    def joins(name = nil)
-      if name.to_sym == :account_summary
-        @require_summary = true
-        @loaded = nil
-      end
-      self
-    end
-    alias includes joins
-
     def merge(other)
       return self unless other.respond_to?(:to_a)
 
@@ -368,10 +359,10 @@ class FollowRecommendation
   end
 
   def account_summary
-    return @account_summary if defined?(@account_summary) && @account_summary
+    return @account_summary if defined?(@account_summary)
     return nil if account_id.nil?
 
-    @account_summary = AccountSummary.find_by(account_id: account_id)
+    @account_summary = AccountSummary.for_account(account_id)
   end
 
   def preload_account_summary(record)

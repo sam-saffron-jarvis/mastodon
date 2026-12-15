@@ -37,6 +37,37 @@ module FollowRecommendationQueries
     LIMIT :limit OFFSET :offset
   SQL
 
+  fragment :admin_candidates, <<~SQL.squish
+    FROM global_follow_recommendations r
+    JOIN accounts a ON a.id = r.account_id
+    JOIN account_summaries summary ON summary.account_id = r.account_id
+    WHERE NOT EXISTS (
+      SELECT 1 FROM follow_recommendation_suppressions fs WHERE fs.account_id = r.account_id
+    )
+  SQL
+
+  fragment :admin_suppressions, <<~SQL.squish
+    FROM follow_recommendation_suppressions fs JOIN accounts a ON a.id = fs.account_id
+  SQL
+
+  AdminCandidateCount = value 'SELECT count(*) {admin_candidates}'
+  AdminSuppressedCount = value 'SELECT count(*) {admin_suppressions}'
+
+  AdminCandidates = many <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes,
+      (SELECT to_jsonb(s) FROM account_stats s WHERE s.account_id = a.id) AS stat_attributes
+    {admin_candidates}
+    ORDER BY CASE WHEN summary.language IS NOT DISTINCT FROM :locale THEN 0 ELSE 1 END, r.rank DESC, r.account_id ASC
+    LIMIT :limit OFFSET :offset
+  SQL
+
+  AdminSuppressed = many <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes,
+      (SELECT to_jsonb(s) FROM account_stats s WHERE s.account_id = a.id) AS stat_attributes
+    {admin_suppressions}
+    ORDER BY fs.id DESC LIMIT :limit OFFSET :offset
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO global_follow_recommendations (account_id, rank, reason, stale)
     VALUES (:account_id, :rank, :reason::varchar[], :stale)
