@@ -3148,10 +3148,11 @@ class Account
   end
 
   def header_remote_url=(url)
+    url = '' if url.nil?
     return if self[:header_remote_url] == url && header_file_name.present?
 
     self[:header_remote_url] = url
-    download_header!(url) unless url.nil?
+    download_header!(url) if url.present?
   end
 
   def download_attachment!(name, url = nil)
