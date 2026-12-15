@@ -30,6 +30,12 @@ module WebauthnCredentialQueries
     VALUES (:id, :nickname, :public_key, :sign_count, :created_at, :updated_at, :external_id, :user_id)
     RETURNING id, created_at, updated_at
   SQL
+  AdvanceVerifiedSignCount = one <<~SQL
+    UPDATE webauthn_credentials SET sign_count = :new_count, updated_at = :used_at
+    WHERE id = :id AND user_id = :user_id AND public_key = :verified_key
+      AND sign_count = :verified_count AND (:new_count > sign_count OR (sign_count = 0 AND :new_count = 0))
+    RETURNING sign_count, updated_at
+  SQL
   UpdateAll = one <<~SQL
     UPDATE webauthn_credentials SET nickname = :nickname, public_key = :public_key, sign_count = :sign_count,
       updated_at = :updated_at, external_id = :external_id, user_id = :user_id

@@ -86,6 +86,19 @@ module UserQueries
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
 
+  LockForAccountSecurity = one 'SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE'
+
+  InactiveSignupIpBatch = many <<~SQL
+    SELECT id FROM users
+    WHERE id <= :max_id AND sign_up_ip IS NOT NULL AND current_sign_in_at < :cutoff
+    ORDER BY id DESC LIMIT 1000
+  SQL
+
+  EraseInactiveSignupIps = exec <<~SQL
+    UPDATE users SET sign_up_ip = NULL, updated_at = GREATEST(updated_at, :erased_at::timestamp)
+    WHERE id = ANY(:ids::bigint[]) AND sign_up_ip IS NOT NULL AND current_sign_in_at < :cutoff
+  SQL
+
   LockExpiredRegistrations = many <<~SQL.squish
     SELECT u.id, u.account_id FROM users u JOIN accounts a ON a.id = u.account_id
     WHERE u.confirmed_at IS NULL AND u.confirmation_sent_at <= :cutoff
