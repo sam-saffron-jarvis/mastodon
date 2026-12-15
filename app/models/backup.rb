@@ -33,20 +33,40 @@ class Backup
   attribute :user_id, I
 
   class Attachment
+    class Adapter
+      def self.validators
+        @validators ||= [
+          Paperclip::AttachmentFileNameValidator.allocate,
+          Paperclip::AttachmentContentTypeValidator.allocate,
+          Paperclip::AttachmentFileTypeIgnoranceValidator.allocate,
+        ]
+      end
+
+      def initialize(backup)
+        @backup = backup
+      end
+
+      def instance_read(key)
+        @backup.public_send("dump_#{key}")
+      end
+
+      def instance_write(key, value)
+        @backup.public_send("dump_#{key}=", value)
+      end
+    end
+
+    %w(dump_file_name dump_content_type dump_file_size dump_updated_at).each do |attr|
+      Adapter.define_method(attr) { @backup.public_send(attr) }
+      Adapter.define_method(:"#{attr}=") { |value| @backup.public_send(:"#{attr}=", value) }
+    end
+
     def initialize(backup)
       @backup = backup
     end
 
     def paperclip
       @paperclip ||= begin
-        adapter = Object.new
-        backup = @backup
-        adapter.define_singleton_method(:instance_read) { |key| backup.public_send("dump_#{key}") }
-        adapter.define_singleton_method(:instance_write) { |key, value| backup.public_send("dump_#{key}=", value) }
-        %w(dump_file_name dump_content_type dump_file_size dump_updated_at).each do |attr|
-          adapter.define_singleton_method(attr) { backup.public_send(attr) }
-          adapter.define_singleton_method(:"#{attr}=") { |value| backup.public_send(:"#{attr}=", value) }
-        end
+        adapter = Adapter.new(@backup)
         options = Paperclip::Attachment.default_options.merge(path: ':prefix_url:class/:attachment/:id_partition/:style/:filename')
         Paperclip::Attachment.new(:dump, adapter, options)
       rescue StandardError
@@ -323,7 +343,8 @@ class Backup
   end
 
   def dump
-    @dump ||= Attachment.new(self)
+    attachment = (@dump ||= Attachment.new(self))
+    attachment.paperclip || attachment
   end
 
   def dump=(io)
