@@ -117,7 +117,7 @@ RSpec.describe 'Managing OAuth Tokens' do
       expect { subject }
         .to change { access_token.reload.revoked_at }.from(nil).to(be_present)
 
-      expect(Web::PushSubscription.where(access_token: access_token).count)
+      expect(access_token.web_push_subscriptions.size)
         .to eq(0)
       expect { web_push_subscription.reload }
         .to raise_error(ActiveRecord::RecordNotFound)

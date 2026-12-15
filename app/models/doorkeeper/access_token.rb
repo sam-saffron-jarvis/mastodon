@@ -866,7 +866,7 @@ module Doorkeeper
     def web_push_subscriptions
       return [] unless persisted?
 
-      Web::PushSubscription.where(access_token_id: id)
+      Web::PushSubscription.for_token(id)
     end
 
     def application_id? = !application_id.nil?

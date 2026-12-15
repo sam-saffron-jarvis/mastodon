@@ -10,11 +10,11 @@ RSpec.describe Doorkeeper::AccessToken do
       own = Fabricate(:web_push_subscription, user:, access_token: token)
       other = Fabricate(:web_push_subscription, user:)
 
-      loaded = token.web_push_subscriptions.to_a.sole
+      loaded = token.web_push_subscriptions.sole
       expect(loaded.id).to eq(own.id)
       expect(loaded.access_token).to eq(token)
-      token.web_push_subscriptions.destroy_all
-      expect(token.web_push_subscriptions.to_a).to be_empty
+      Web::PushSubscription.delete_for_tokens([token.id])
+      expect(token.web_push_subscriptions).to be_empty
       expect(other.reload.user_id).to eq(user.id)
     end
   end

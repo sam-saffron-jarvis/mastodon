@@ -84,10 +84,7 @@ RSpec.describe 'Auth Passwords' do
     end
 
     def push_subs_count
-      Web::PushSubscription
-        .where(user: user)
-        .or(Web::PushSubscription.where(access_token: access_token))
-        .count
+      (Web::PushSubscription.for_user(user.id) | access_token.web_push_subscriptions).size
     end
   end
 end

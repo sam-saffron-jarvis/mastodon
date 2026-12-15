@@ -12,19 +12,10 @@ module WebPushSubscriptionQueries
 
   FindOwnedById = one 'SELECT {columns} FROM web_push_subscriptions WHERE id = :id AND user_id = :user_id'
 
-  FindByEndpoint = one 'SELECT {columns} FROM web_push_subscriptions WHERE endpoint = :endpoint LIMIT 1'
+  ForUser = many 'SELECT {columns} FROM web_push_subscriptions WHERE user_id = :user_id ORDER BY id'
+  ForToken = many 'SELECT {columns} FROM web_push_subscriptions WHERE access_token_id = :token_id ORDER BY id'
 
   Count = value 'SELECT COUNT(*) FROM web_push_subscriptions'
-
-  Rows = many <<~SQL
-    SELECT {columns} FROM web_push_subscriptions
-    WHERE (:user_id::bigint IS NULL OR user_id = :user_id::bigint)
-      AND (:access_token_id::bigint IS NULL OR access_token_id = :access_token_id::bigint)
-      AND (cardinality(:access_token_ids::bigint[]) = 0 OR access_token_id = ANY(:access_token_ids::bigint[]))
-      AND (:id::bigint IS NULL OR id = :id::bigint)
-      AND (:endpoint::varchar IS NULL OR endpoint = :endpoint::varchar)
-    ORDER BY id ASC
-  SQL
 
   Insert = one <<~SQL
     INSERT INTO web_push_subscriptions
@@ -45,12 +36,16 @@ module WebPushSubscriptionQueries
 
   Delete = exec 'DELETE FROM web_push_subscriptions WHERE id = :id'
 
-  DeleteWhere = exec <<~SQL
-    DELETE FROM web_push_subscriptions
-    WHERE (:user_id::bigint IS NULL OR user_id = :user_id::bigint)
-      AND (:access_token_id::bigint IS NULL OR access_token_id = :access_token_id::bigint)
-      AND (cardinality(:access_token_ids::bigint[]) = 0 OR access_token_id = ANY(:access_token_ids::bigint[]))
-      AND (:id::bigint IS NULL OR id = :id::bigint)
-      AND (:endpoint::varchar IS NULL OR endpoint = :endpoint::varchar)
+  DeleteForTokens = exec 'DELETE FROM web_push_subscriptions WHERE access_token_id = ANY(:token_ids::bigint[])'
+
+  # Match the app and its owner at deletion time. An empty set of matching
+  # tokens must delete nothing, including when an app is revoked twice.
+  DeleteForApplication = exec <<~SQL
+    DELETE FROM web_push_subscriptions AS subscription
+    USING oauth_access_tokens AS token
+    WHERE subscription.access_token_id = token.id
+      AND token.application_id = :application_id
+      AND token.resource_owner_id = :owner_id
+      AND token.revoked_at IS NULL
   SQL
 end

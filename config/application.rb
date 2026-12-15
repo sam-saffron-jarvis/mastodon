@@ -579,7 +579,8 @@ module Mastodon
         WebPushSubscriptionQueries::Insert
         WebPushSubscriptionQueries::Update
         WebPushSubscriptionQueries::Delete
-        WebPushSubscriptionQueries::DeleteWhere
+        WebPushSubscriptionQueries::DeleteForTokens
+        WebPushSubscriptionQueries::DeleteForApplication
       ).freeze,
       backup_import_write: %w(
         BackupQueries::Insert

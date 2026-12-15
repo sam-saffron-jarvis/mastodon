@@ -2267,7 +2267,7 @@ class User
     Doorkeeper::AccessGrant.by_resource_owner(self).touch_all(:revoked_at)
     Doorkeeper::AccessToken.by_resource_owner(self).in_batches do |batch|
       batch.touch_all(:revoked_at)
-      Web::PushSubscription.where(access_token_id: batch.ids).delete_all
+      Web::PushSubscription.delete_for_tokens(batch.ids)
       payload = { event: :kill }.to_json
       redis.pipelined do |pipeline|
         batch.ids.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }

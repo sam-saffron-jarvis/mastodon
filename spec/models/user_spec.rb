@@ -718,7 +718,7 @@ RSpec.describe User do
     end
 
     def remove_user_web_subscriptions
-      change { Web::PushSubscription.where(user: user).or(Web::PushSubscription.where(access_token: access_token)).count }.to(0)
+      change { (Web::PushSubscription.for_user(user.id) | access_token.web_push_subscriptions).size }.to(0)
     end
 
     def stub_redis

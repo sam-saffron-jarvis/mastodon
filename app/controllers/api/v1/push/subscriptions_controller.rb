@@ -35,7 +35,7 @@ class Api::V1::Push::SubscriptionsController < Api::BaseController
   private
 
   def destroy_web_push_subscriptions!
-    doorkeeper_token.web_push_subscriptions.destroy_all
+    Web::PushSubscription.delete_for_tokens([doorkeeper_token.id])
   end
 
   def set_push_subscription
@@ -65,6 +65,6 @@ class Api::V1::Push::SubscriptionsController < Api::BaseController
   def data_params
     return {} if params[:data].blank?
 
-    params.expect(data: [:policy, alerts: Notification::TYPES])
+    params.expect(data: [:policy, alerts: Notification::TYPES]).to_h
   end
 end

@@ -23,6 +23,38 @@ RSpec.describe Web::PushSubscription do
     }
   end
 
+  describe '.unsubscribe_for' do
+    let(:user) { Fabricate(:user) }
+    let(:application) { Fabricate(:application) }
+
+    def subscribe(owner, app, revoked_at: nil)
+      token = Fabricate(:access_token, resource_owner_id: owner.id, application: app, revoked_at:)
+      Fabricate(:web_push_subscription, user: owner, access_token: token)
+    end
+
+    it 'leaves all other subscriptions alone when the owner has no tokens for this application' do
+      other_user = subscribe(Fabricate(:user), application)
+      other_app = subscribe(user, Fabricate(:application))
+
+      described_class.unsubscribe_for(application.id, user)
+
+      expect(other_user.reload).to be_persisted
+      expect(other_app.reload).to be_persisted
+    end
+
+    it 'removes every matching live subscription, but not revoked or unrelated rows', :aggregate_failures do
+      removed = Array.new(2) { subscribe(user, application) }
+      revoked = subscribe(user, application, revoked_at: 1.day.ago)
+      other = subscribe(Fabricate(:user), application)
+
+      2.times { described_class.unsubscribe_for(application.id.to_s, user) }
+
+      removed.each { |subscription| expect { subscription.reload }.to raise_error(Mastodon::Persistence::RecordNotFound) }
+      expect(revoked.reload).to be_persisted
+      expect(other.reload).to be_persisted
+    end
+  end
+
   describe '#pushable?' do
     let(:notification_type) { :mention }
     let(:notification) { Fabricate(:notification, account: account, type: notification_type) }

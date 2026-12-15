@@ -292,7 +292,7 @@ class NotifyService < BaseService
   end
 
   def web_push_subscriptions
-    @web_push_subscriptions ||= ::Web::PushSubscription.where(user_id: @recipient.user.id).to_a
+    @web_push_subscriptions ||= ::Web::PushSubscription.for_user(@recipient.user.id)
   end
 
   def subscribed_to_web_push?

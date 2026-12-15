@@ -141,7 +141,12 @@ RSpec.describe 'API Web Push Subscriptions' do
         get about_path
       end
 
-      let!(:prior_subscription) { Fabricate(:web_push_subscription, user:, session_activation: user.session_activations.last) }
+      let!(:prior_subscription) do
+        activation = user.session_activations.last
+        subscription = Fabricate(:web_push_subscription, user:, access_token: activation.access_token)
+        activation.update!(web_push_subscription: subscription)
+        subscription
+      end
 
       it 'destroys prior subscription when creating new one' do
         post api_web_push_subscriptions_path, params: create_payload
@@ -213,8 +218,7 @@ RSpec.describe 'API Web Push Subscriptions' do
   end
 
   def created_push_subscription
-    Web::PushSubscription
-      .find_by(endpoint: create_payload[:subscription][:endpoint])
+    Web::PushSubscription.for_user(user.id).find { |record| record.endpoint == create_payload[:subscription][:endpoint] }
   end
 
   def alert_types
@@ -222,8 +226,9 @@ RSpec.describe 'API Web Push Subscriptions' do
   end
 
   describe 'replacing a push subscription' do
+    let(:user) { Fabricate(:user) }
+
     it 'retains the prior subscription when replacement parameters are invalid', :aggregate_failures do
-      user = Fabricate(:user)
       sign_in(user)
       post api_web_push_subscriptions_path, params: create_payload
       expect(response).to have_http_status(:ok)

@@ -58,7 +58,6 @@ class Web::PushSubscription
     def current_scope = nil
     def global_current_scope = nil
     def default_scopes? = false
-    def reflect_on_association(_name) = nil
 
     def instantiate(attributes = {})
       record = new(attributes || {})
@@ -75,24 +74,24 @@ class Web::PushSubscription
       )
     end
 
-    def all
-      Collection.new
+    def for_user(user_id)
+      rows = read { |db| WebPushSubscriptionQueries::ForUser.call(db, user_id:) }
+      rows.map { |row| from_row(row) }
     end
 
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
+    def for_token(token_id)
+      rows = read { |db| WebPushSubscriptionQueries::ForToken.call(db, token_id:) }
+      rows.map { |row| from_row(row) }
     end
 
-    def includes(*)
-      all
+    def delete_for_tokens(token_ids)
+      return 0 if token_ids.empty?
+
+      write { |db| WebPushSubscriptionQueries::DeleteForTokens.call(db, token_ids:) }
     end
 
     def find(id)
-      cast = cast_id(id)
-      row = (read { |db| WebPushSubscriptionQueries::Find.call(db, id: cast) } if cast)
-      return from_row(row) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Web::PushSubscription with 'id'=#{id.inspect}"
+      find_by(id:) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Web::PushSubscription with 'id'=#{id.inspect}")
     end
 
     def find_for_user!(user_id, id)
@@ -103,22 +102,11 @@ class Web::PushSubscription
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Web::PushSubscription with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      if attrs.keys == [:id]
-        return nil if attrs[:id].nil?
+    def find_by(id:)
+      return unless (cast = cast_id(id))
 
-        begin
-          find(attrs[:id])
-        rescue Mastodon::Persistence::RecordNotFound
-          nil
-        end
-      elsif attrs.keys == [:endpoint]
-        row = read { |db| WebPushSubscriptionQueries::FindByEndpoint.call(db, endpoint: attrs[:endpoint].to_s) }
-        row && from_row(row)
-      else
-        where(attrs).first
-      end
+      row = read { |db| WebPushSubscriptionQueries::Find.call(db, id: cast) }
+      from_row(row) if row
     end
 
     def count
@@ -140,124 +128,22 @@ class Web::PushSubscription
     def find_by_token_for(purpose, token)
       return nil unless purpose.to_s == 'unsubscribe'
 
-      payload = begin
-        verifier.verify(token.to_s)
-      rescue StandardError
-        return nil
-      end
+      payload = verifier.verified(token.to_s)
       return nil unless payload.is_a?(Hash) && payload['purpose'] == 'unsubscribe'
 
       find_by(id: payload['id'])
     end
 
     def unsubscribe_for(application_id, resource_owner)
-      access_token_ids = Doorkeeper::AccessToken.where(application_id: application_id, resource_owner_id: resource_owner.id).not_revoked.pluck(:id)
-      where(access_token_id: access_token_ids).delete_all
+      return 0 unless (id = cast_id(application_id))
+
+      write do |db|
+        WebPushSubscriptionQueries::DeleteForApplication.call(db, application_id: id, owner_id: resource_owner.id)
+      end
     end
 
     def verifier
       Rails.application.message_verifier(:web_push_subscription_unsubscribe)
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :user, :user_id
-          @filters[:user_id] = value.respond_to?(:id) ? value.id : value
-        when :access_token, :access_token_id
-          if value.is_a?(Array)
-            @filters[:access_token_ids] = value.map { |v| v.respond_to?(:id) ? v.id : v.to_i }
-          else
-            @filters[:access_token_id] = value.respond_to?(:id) ? value.id : value
-          end
-        when :id, :endpoint
-          @filters[key] = value
-        else
-          raise ArgumentError, "Unsupported Web::PushSubscription condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def includes(*)
-      self
-    end
-
-    def or(other)
-      records = (to_a + (other.respond_to?(:to_a) ? other.to_a : Array(other))).uniq(&:id)
-      Collection.new.load_rows(records)
-    end
-
-    def load_rows(rows)
-      @loaded = rows
-      self
-    end
-
-    def to_a
-      @loaded ||= begin
-        binds = filter_binds
-        rows = Web::PushSubscription.read { |db| WebPushSubscriptionQueries::Rows.call(db, **binds) }
-        rows.map { |row| Web::PushSubscription.from_row(row) }
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def select(&block) = to_a.select(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Web::PushSubscription with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-
-    def delete_all
-      Web::PushSubscription.write { |db| WebPushSubscriptionQueries::DeleteWhere.call(db, **filter_binds) }
-      @loaded = []
-      self
-    end
-
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    private
-
-    def filter_binds
-      {
-        user_id: @filters[:user_id]&.to_i,
-        access_token_id: @filters[:access_token_id]&.to_i,
-        access_token_ids: @filters[:access_token_ids] || [],
-        id: @filters[:id]&.to_i,
-        endpoint: @filters[:endpoint],
-      }
     end
   end
 
