@@ -8,6 +8,7 @@ RSpec.describe ActivityPub::Activity::Announce do
   let(:sender)    { Fabricate(:account, followers_url: 'http://example.com/followers', uri: 'https://example.com/actor', domain: 'example.com') }
   let(:recipient) { Fabricate(:account) }
   let(:status)    { Fabricate(:status, account: recipient) }
+  let(:object_json) { ActivityPub::TagManager.instance.uri_for(status) }
 
   let(:json) do
     {
@@ -29,6 +30,23 @@ RSpec.describe ActivityPub::Activity::Announce do
       content: 'Hello world',
       to: 'http://example.com/followers',
     }
+  end
+
+  it 'does not notify or distribute a remote boost from a rolled-back transaction', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+    original = status
+    recipient.follow!(sender)
+    activity = described_class.new(json, sender)
+    expect(LocalNotificationWorker).not_to receive(:perform_async)
+    expect(DistributionWorker).not_to receive(:perform_async)
+
+    ApplicationRecord.transaction do
+      expect(activity.perform).to have_attributes(reblog_of_id: original.id, uri: 'foo')
+      expect(sender).to be_reblogged(original)
+      raise ActiveRecord::Rollback
+    end
+
+    expect(sender).not_to be_reblogged(original)
+    expect(original.reload.reblogs_count).to eq(0)
   end
 
   describe '#perform' do
