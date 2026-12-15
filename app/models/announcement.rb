@@ -116,7 +116,6 @@ class Announcement
     def count(*args, &block)
       args.empty? && !block ? to_a.size : to_a.count(*args, &block)
     end
-    alias async_count count
 
     def to_a
       parts = @parts.dup

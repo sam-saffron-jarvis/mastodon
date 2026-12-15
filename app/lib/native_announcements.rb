@@ -29,7 +29,7 @@ module NativeAnnouncements
 
     # Do not prefetch anything for the painter. The stock serializer still
     # formats content and reads mutes, associations and reactions in its order.
-    HomeTimelineDatabase.read_status_creation(Announcement) do |db|
+    HomeTimelineDatabase.read_status_creation(ApplicationRecord) do |db|
       Queries::PublishedRecords.call(db, published: true)
     end
   end

@@ -6,7 +6,7 @@ class Admin::AnnouncementsController < Admin::BaseController
 
   def index
     authorize :announcement, :index?
-    @published_announcements_count = Announcement.published.async_count
+    @published_announcements_count = Announcement.published.count
   end
 
   def new
