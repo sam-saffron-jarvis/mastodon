@@ -190,6 +190,11 @@ class Web::PushSubscription
       self
     end
 
+    def or(other)
+      records = (to_a + (other.respond_to?(:to_a) ? other.to_a : Array(other))).uniq(&:id)
+      Collection.new.load_rows(records)
+    end
+
     def load_rows(rows)
       @loaded = rows
       self
@@ -248,7 +253,15 @@ class Web::PushSubscription
     end
   end
 
-  attr_writer :user, :access_token
+  def user=(value)
+    @user = value
+    self.user_id = value&.id
+  end
+
+  def access_token=(value)
+    @access_token = value
+    self.access_token_id = value&.id
+  end
 
   def user
     return @user if defined?(@user) && @user
