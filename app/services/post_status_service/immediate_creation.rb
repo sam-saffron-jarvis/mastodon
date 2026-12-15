@@ -2,41 +2,38 @@
 
 class PostStatusService::ImmediateCreation
   class << self
-    def call(account, attributes, allowed_mentions:, quoted_status:, visibility:, **)
+    def call(account, attributes, allowed_mentions:, quoted_status:, visibility:, native_plain_commit: false)
       status = Status.new(attributes, account: account)
       status.rate_limit = attributes[:rate_limit] if attributes.key?(:rate_limit)
 
-      ProcessMentionsService.new.call(status)
+      # Fresh drafts have no existing mentions or links to remove. Rich text
+      # still runs both scanners before the direct-quote mention safeguard.
+      scan = !(native_plain_commit || quoted_status) || !PostStatusService::StandalonePlainCreation.plain_reply_text?(status.text)
+      ProcessMentionsService.new.call(status) if scan
       validate_mentions!(status, allowed_mentions: allowed_mentions, quoted_status: quoted_status, visibility: visibility)
-      ProcessLinksService.new.call(status)
-      attach_quote!(status, quoted_status)
-      Antispam.new(status).local_preflight_check!
+      ProcessLinksService.new.call(status) if scan
 
-      persist_status!(status)
-      after_create_effects(status, quoted_status)
+      if quoted_status
+        quote = with_claimable_media(status) { Quotes::PendingCreation.call(status, quoted_status) }
+        Quotes::Creation.finish!(status, quote)
+      else
+        Antispam.new(status).local_preflight_check!
+        with_claimable_media(status) { status.save! }
+      end
       status
     end
 
     def validate_mentions!(status, allowed_mentions:, quoted_status:, visibility:)
       check_mentions!(status, allowed_mentions)
-      check_private_mention_quote!(status, quoted_status, visibility)
-    end
-
-    def check_private_mention_quote!(status, quoted_status, visibility)
-      return if quoted_status.nil? || visibility.to_s != 'direct'
-
-      return if quoted_status.account_id == status.account_id || status.mentions.any? { |mention| mention.account_id == quoted_status.account_id && !mention.silent }
-
-      status.errors.add(:base, I18n.t('statuses.errors.quoted_user_not_mentioned'))
-      raise Mastodon::Persistence::RecordInvalid, status
+      Quotes::Draft.check_direct_mention!(status, quoted_status, visibility)
     end
 
     private
 
-    def persist_status!(status)
+    def with_claimable_media(status)
       attachments = status.media_attachments
       ids = attachments.select(&:persisted?).map(&:id).uniq
-      return status.save! if ids.empty?
+      return yield if ids.empty?
 
       # Recheck upload ownership and readiness under row locks. A concurrent
       # post can claim the same upload after the request's validation read.
@@ -57,28 +54,8 @@ class PostStatusService::ImmediateCreation
         end
 
         status.preload_media_attachments(current)
-        status.save!
+        yield
       end
-    end
-
-    def after_create_effects(status, quoted_status)
-      return unless quoted_status
-
-      quote = status.quote
-      return unless quote
-
-      quote.ensure_quoted_access
-      return unless quoted_status.local?
-
-      # The pending quote and its access mention must be durable before local
-      # acceptance. Recheck the policy so a block added after authorization
-      # cannot publish an accepted quote or send a notification.
-      unless StatusPolicy.new(status.account, quoted_status).quote?
-        status.errors.add(:base, I18n.t('statuses.errors.quoted_status_not_found'))
-        raise Mastodon::Persistence::RecordInvalid, status
-      end
-
-      quote.accept!
     end
 
     def check_mentions!(status, allowed_mentions)
@@ -89,13 +66,6 @@ class PostStatusService::ImmediateCreation
       return if unexpected_accounts.empty?
 
       raise PostStatusService::UnexpectedMentionsError.new('Post would be sent to unexpected accounts', unexpected_accounts)
-    end
-
-    def attach_quote!(status, quoted_status)
-      return if quoted_status.nil?
-
-      quote = Quote.new(status: status, quoted_status: quoted_status, account: status.account, quoted_account: quoted_status.account, legacy: false)
-      status.assign_pending_quote(quote)
     end
   end
 end

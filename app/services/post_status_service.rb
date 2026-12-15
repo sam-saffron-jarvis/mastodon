@@ -49,7 +49,7 @@ class PostStatusService < BaseService
   # @option [Enumerable] :allowed_mentions Optional array of expected mentioned account IDs, raises `UnexpectedMentionsError` if unexpected accounts end up in mentions
   # @return [Status]
   def call(account, options = {})
-    @standalone_status = @standalone_photo = @native_quote_immediate = false
+    @standalone_status = @standalone_photo = false
     @plain_runtime = Status.respond_to?(:plain_record?) && Status.plain_record?
     @native_plain_commit = false if @plain_runtime
     @account     = account
@@ -145,11 +145,8 @@ class PostStatusService < BaseService
       @native_plain_commit = true unless attributes.key?(:poll_attributes)
       StandalonePlainCreation.new(@account, attributes).call
     else
-      native_quote_insert = @options[:native_quote_status_insert] && @visibility.to_s == 'public' && !@sensitive && @account.local?
-      @native_quote_immediate = native_quote_insert && !@quoted_status.nil?
       ImmediateCreation.call(@account, attributes, allowed_mentions: @options[:allowed_mentions],
-                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit,
-                             native_quote_status_insert: native_quote_insert)
+                             quoted_status: @quoted_status, visibility: @visibility, native_plain_commit: @native_plain_commit)
     end
   end
 
@@ -189,7 +186,7 @@ class PostStatusService < BaseService
         ProcessMentionsService.new.call(draft)
         ImmediateCreation.validate_mentions!(draft, allowed_mentions: @options[:allowed_mentions], quoted_status: @quoted_status, visibility: @visibility)
       end
-      draft.assign_pending_quote(Quote.new(status: draft, quoted_status: @quoted_status)) if @quoted_status
+      Quotes::Draft.attach(draft, @quoted_status) if @quoted_status
       Antispam.new(draft).local_preflight_check!
       raise Mastodon::Persistence::RecordInvalid, draft unless draft.valid?
 
@@ -202,7 +199,7 @@ class PostStatusService < BaseService
                             else
                               @account.statuses.build(attributes)
                             end
-    ImmediateCreation.check_private_mention_quote!(status_for_validation, @quoted_status, @visibility)
+    Quotes::Draft.check_direct_mention!(status_for_validation, @quoted_status, @visibility)
     Antispam.new(status_for_validation).local_preflight_check!
     raise Mastodon::Persistence::RecordInvalid unless status_for_validation.valid?
 
@@ -263,8 +260,6 @@ class PostStatusService < BaseService
     if @native_plain_commit || @standalone_status
       source = @standalone_status && !Status.connection_pool.active_connection? ? HomeTimelineDatabase : Qsql.source
       process_hashtags_service.call(@status, empty_tags_source: source)
-    elsif @native_quote_immediate
-      process_hashtags_service.call(@status, quote_reconciliation: true)
     else
       process_hashtags_service.call(@status)
     end
@@ -363,8 +358,7 @@ class PostStatusService < BaseService
   def email_subscriptions_enabled?
     return Setting.email_subscriptions if @plain_runtime
 
-    native_quote_read = @native_quote_immediate && HomeTimelineDatabase.quote_setting_reader_available?
-    if native_quote_read || (@standalone_status && !Status.connection_pool.active_connection?)
+    if @standalone_status && !Status.connection_pool.active_connection?
       Setting['email_subscriptions', source: HomeTimelineDatabase]
     else
       Setting.email_subscriptions

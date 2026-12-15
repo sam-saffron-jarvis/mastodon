@@ -2,58 +2,40 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Direct hashtag-free quote reconciliation', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe 'Hashtag reconciliation for a new quote', :clean_committed_records, use_transactional_tests: false do
   let!(:status) { Fabricate(:status, text: 'A post with a quote', visibility: :public) }
+  let(:query) { StatusGraphQueries::TagsForStatus }
 
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    Status._reflect_on_association(:tags).through_reflection.klass.load_schema
+  it 'samples the tag set once and reuses the empty snapshot without a redundant write', :aggregate_failures do
+    expect(query).to receive(:call).once.with(anything, status_id: status.id).and_call_original
+    expect(StatusGraphQueries::AddStatusTag).not_to receive(:call)
+    expect(StatusGraphQueries::RemoveStatusTag).not_to receive(:call)
+
+    ProcessHashtagsService.new.call(status)
+
+    expect(status.tags).to be_empty
   end
 
-  it 'installs the sampled empty association without a Rails checkout', :aggregate_failures do
-    status.account
-    pool = Tag.connection_pool
-    pool.clear_query_cache
-    pool.release_connection
-    expect(NativeStatusCreationQueries::QuoteReconciliationTags).to receive(:call).once.and_call_original
-    expect(pool).not_to receive(:checkout)
-
-    ProcessHashtagsService.new.call(status, quote_reconciliation: true)
-
-    expect(status.association(:tags)).to be_loaded
-    expect(status.association(:tags).target).to be_empty
-  end
-
-  it 'populates the stock tag cache before another request attaches a tag', :aggregate_failures do
+  it 'honors the same status snapshot if another connection attaches a tag after the read', :aggregate_failures do
     tag = Fabricate(:tag, name: 'afterquotesample')
-    other_copy = Status.find(status.id)
-    status.account
-    pool = Tag.connection_pool
-    pool.clear_query_cache
-    pool.release_connection
-    expect(NativeStatusCreationQueries::QuoteReconciliationTags).to receive(:call).once.and_call_original
-
-    Tag.cache do
-      pool.query_cache.compute_if_absent([:unrelated_quote_predicate, []]) { ActiveRecord::Result.empty }
-      ProcessHashtagsService.new.call(status, quote_reconciliation: true)
-      Thread.new { Status.with_connection { Status.find(other_copy.id).tags << tag } }.value
-      events = capture_notifications('sql.active_record') { expect(other_copy.tags.to_a).to be_empty }
-      expect(events).to include(have_attributes(payload: a_hash_including(name: 'Tag Load', cached: true)))
+    expect(status.tags).to be_empty
+    Qsql.direct_source.with(connection_owner: ApplicationRecord, allowed_writes: ['StatusGraphQueries::AddStatusTag']) do |db|
+      StatusGraphQueries::AddStatusTag.call(db, status_id: status.id, tag_id: tag.id)
     end
 
-    expect(Tag.uncached { status.reload.tags.to_a }).to eq([tag])
+    events = capture_notifications('sql.qsql') { ProcessHashtagsService.new.call(status) }
+
+    expect(events.pluck(:payload).pluck(:label)).not_to include('StatusGraphQueries::TagsForStatus')
+    expect(status.tags).to be_empty
+    expect(status.reload.tags).to eq([tag])
   end
 
-  it 'reconciles tags sampled from a real attachment, not an assumed empty new post', :aggregate_failures do
+  it 'reconciles a tag attached before the first read rather than assuming the post has no tags', :aggregate_failures do
     tag = Fabricate(:tag, name: 'latequote')
     Status.find(status.id).tags << tag
-    status.account
-    pool = Tag.connection_pool
-    pool.clear_query_cache
-    pool.release_connection
-    expect(NativeStatusCreationQueries::QuoteReconciliationTags).to receive(:call).once.and_call_original
+    expect(query).to receive(:call).twice.with(anything, status_id: status.id).and_call_original
 
-    ProcessHashtagsService.new.call(status, quote_reconciliation: true)
+    ProcessHashtagsService.new.call(status)
 
     expect(status.reload.tags).to be_empty
   end

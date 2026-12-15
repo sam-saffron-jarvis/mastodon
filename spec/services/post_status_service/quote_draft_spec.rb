@@ -2,39 +2,43 @@
 
 require 'rails_helper'
 
-RSpec.describe PostStatusService::ImmediateCreation, :clean_committed_records, use_transactional_tests: false do
+RSpec.describe Quotes::Draft do
   let(:account) { Fabricate(:account) }
-  let(:attributes) { { text: 'A plain quote', visibility: :public, media_attachments: [], ordered_media_attachment_ids: [] } }
+  let(:target) { Fabricate(:status, visibility: :public) }
+  let(:draft) { Status.new(account:, text: '', visibility: :public) }
 
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-  end
+  it 'attaches an unsaved quote with the real author and target inverses without a database write', :aggregate_failures do
+    draft
+    target.account
+    query_events = capture_notifications('sql.qsql') do
+      quote = described_class.attach(draft, target)
 
-  it 'builds the same status and inverse as the unscoped account collection without a checkout', :aggregate_failures do
-    stock_owner = Account.find(account.id)
-    stock = stock_owner.statuses.new(attributes)
-    account
-    pool = Status.connection_pool
-    pool.release_connection
-    expect(pool.active_connection?).to be_falsey
-    allow(pool).to receive(:checkout).and_call_original
-
-    expect(described_class.send(:ordinary_quote_build?, account, attributes)).to be(true)
-    draft = described_class.send(:build_quote_draft, account, attributes)
-
-    expect(pool).not_to have_received(:checkout)
-    expect(draft.attributes).to eq(stock.attributes)
-    expect(draft.account).to equal(account)
-    expect(account.association(:statuses).target.sole).to equal(draft)
-    expect(account.association(:statuses)).not_to be_loaded
-  end
-
-  it 'declines an existing collection or a scoped status relation', :aggregate_failures do
-    Status.where(text: 'a custom default').scoping do
-      expect(described_class.send(:ordinary_quote_build?, account, attributes)).to be(false)
+      expect(draft.quote).to equal(quote)
+      expect(quote).to be_new_record.and be_pending
+      expect(quote.status).to equal(draft)
+      expect(quote.account).to equal(account)
+      expect(quote.quoted_status).to equal(target)
+      expect(quote.quoted_account).to equal(target.account)
+      expect(draft).to be_new_record
     end
-    expect(described_class.send(:ordinary_quote_build?, account, attributes.merge(deleted_at: Time.current))).to be(false)
-    account.statuses.build(text: 'a pending draft')
-    expect(described_class.send(:ordinary_quote_build?, account, attributes)).to be(false)
+    expect(query_events).to be_empty
+    expect(draft).to be_valid # A quote can be posted without commentary.
+  end
+
+  it 'does not replace the account or associations on another draft' do
+    existing_draft = Status.new(account:, text: 'Already composing')
+
+    described_class.attach(draft, target)
+
+    expect(existing_draft).to have_attributes(quote: nil, account:, text: 'Already composing')
+  end
+
+  it 'rejects direct quotes without an active mention of the quoted author', :aggregate_failures do
+    draft.build_mention(account: target.account, silent: true)
+
+    expect { described_class.check_direct_mention!(draft, target, :direct) }
+      .to raise_error(Mastodon::Persistence::RecordInvalid) do |error|
+        expect(error.record.errors[:base]).to include(I18n.t('statuses.errors.quoted_user_not_mentioned'))
+      end
   end
 end

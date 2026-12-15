@@ -16,7 +16,6 @@ RSpec.describe PostStatusService::ImmediateCreation do
   end
 
   it 'persists nested children with the account inverse without dispatching the post' do
-    account.statuses.load
     status = nil
 
     expect do
@@ -25,7 +24,7 @@ RSpec.describe PostStatusService::ImmediateCreation do
       .and not_change(LinkCrawlWorker.jobs, :size)
       .and not_change(ActivityPub::DistributionWorker.jobs, :size)
 
-    expect(account.statuses.last).to equal(status)
+    expect(account.statuses.last).to eq(status)
     expect(status.account).to equal(account)
     expect(status).to have_attributes(text: 'Local post', poll_id: status.poll.id)
     expect(status.conversation.reload.parent_status_id).to eq(status.id)
@@ -51,14 +50,15 @@ RSpec.describe PostStatusService::ImmediateCreation do
     end.to raise_error(PostStatusService::UnexpectedMentionsError)
   end
 
-  it 'uses stock insertion when a post attaches media even if the plain hint is set' do
-    allow(NativeStatusCreationQueries::InsertPlainStatus).to receive(:call).and_call_original
+  it 'persists both the draft and its media when the plain hint is set' do
+    attributes
+    allow(StatusGraphQueries::InsertStatus).to receive(:call).and_call_original
 
     status = described_class.call(account, attributes.except(:poll_attributes), allowed_mentions: nil, quoted_status: nil,
                                   visibility: :public, native_plain_commit: true)
 
     expect(media.reload.status_id).to eq(status.id)
-    expect(NativeStatusCreationQueries::InsertPlainStatus).not_to have_received(:call)
+    expect(StatusGraphQueries::InsertStatus).to have_received(:call).once
   end
 
   it 'keeps a reply on its existing conversation even when given the plain hint' do
@@ -69,11 +69,11 @@ RSpec.describe PostStatusService::ImmediateCreation do
       expect(status.conversation_id).to eq(thread.conversation_id)
     end
 
-    expect(events.map { |event| event.payload[:label] }).not_to include(a_string_matching(/\ANativeStatusCreationQueries::(?:InsertRootConversation|LinkRootConversation)/))
+    expect(events.map { |event| event.payload[:label] }).not_to include(a_string_matching(/\AStatusGraphQueries::(?:InsertConversation|SetConversationRoot)/))
   end
 
   it 'rolls back the plain insert with its conversation in the caller transaction' do
-    allow(NativeStatusCreationQueries::InsertPlainStatus).to receive(:call).and_call_original
+    allow(StatusGraphQueries::InsertStatus).to receive(:call).and_call_original
 
     events = capture_notifications('sql.qsql') do
       expect do
@@ -87,14 +87,14 @@ RSpec.describe PostStatusService::ImmediateCreation do
       end.to not_change(Status, :count).and not_change(Conversation, :count)
     end
 
-    expect(events.map { |event| event.payload[:label] }).to include('NativeStatusCreationQueries::InsertRootConversation',
-                                                                 a_string_matching(/\ANativeStatusCreationQueries::LinkRootConversation/))
-    expect(NativeStatusCreationQueries::InsertPlainStatus).to have_received(:call).once
+    expect(events.map { |event| event.payload[:label] }).to include('StatusGraphQueries::InsertConversation',
+                                                                 'StatusGraphQueries::SetConversationRoot')
+    expect(StatusGraphQueries::InsertStatus).to have_received(:call).once
   end
 
   it 'translates a native INSERT constraint failure and rolls back the conversation' do
     account
-    allow(NativeStatusCreationQueries::InsertPlainStatus).to receive(:call).and_wrap_original do |query, db, **binds|
+    allow(StatusGraphQueries::InsertStatus).to receive(:call).and_wrap_original do |query, db, **binds|
       query.call(db, **binds.merge(text: nil))
     end
 
@@ -104,7 +104,7 @@ RSpec.describe PostStatusService::ImmediateCreation do
           described_class.call(account, { text: 'Valid before insertion', ordered_media_attachment_ids: [] },
                                 allowed_mentions: nil, quoted_status: nil, visibility: :public, native_plain_commit: true)
         end
-      end.to raise_error(ActiveRecord::NotNullViolation) { |error| expect(error.sql).to include('INSERT INTO statuses') }
+      end.to raise_error(Mastodon::Persistence::NotNullViolation) { |error| expect(error.message).to include('text') }
     end.to not_change(Status, :count).and not_change(Conversation, :count)
   end
 
