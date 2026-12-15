@@ -46,13 +46,16 @@ RSpec.describe 'Admin Username Blocks' do
         .to redirect_to(admin_username_blocks_path)
     end
 
-    it 'deletes selected username blocks' do
+    it 'deletes selected username blocks and preserves other entries' do
+      unselected = Fabricate(:username_block)
+
       post batch_admin_username_blocks_path(form_username_block_batch: { username_block_ids: username_blocks.map(&:id) }, delete: '1')
 
       expect(response)
         .to redirect_to(admin_username_blocks_path)
-      expect(UsernameBlock.where(id: username_blocks.map(&:id)))
+      expect(UsernameBlock.selected(username_blocks.map(&:id)))
         .to be_empty
+      expect(unselected.reload).to eq(unselected)
     end
   end
 

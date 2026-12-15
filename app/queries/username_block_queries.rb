@@ -7,7 +7,7 @@ module UsernameBlockQueries
 
   Find = one "SELECT #{COLUMNS} FROM username_blocks WHERE id = :id LIMIT 1"
   FindByUsername = one "SELECT #{COLUMNS} FROM username_blocks WHERE username = :username ORDER BY id ASC LIMIT 1"
-  All = many "SELECT #{COLUMNS} FROM username_blocks ORDER BY username ASC, id ASC"
+  AlphabeticalPage = many "SELECT #{COLUMNS} FROM username_blocks ORDER BY username ASC, id ASC LIMIT :limit OFFSET :offset"
   ByIds = many "SELECT #{COLUMNS} FROM username_blocks WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM username_blocks'
 

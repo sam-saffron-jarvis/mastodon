@@ -3,6 +3,21 @@
 require 'rails_helper'
 
 RSpec.describe UsernameBlock do
+  describe '.alphabetical_page' do
+    it 'returns only the requested page in username order with the full record count' do
+      existing_count = described_class.count
+      last = Fabricate(:username_block, username: '000-charlie')
+      first = Fabricate(:username_block, username: '000-alpha')
+      second = Fabricate(:username_block, username: '000-bravo')
+
+      expect(described_class.alphabetical_page(page: 1, limit: 2).map(&:id)).to eq([first.id, second.id])
+
+      next_page = described_class.alphabetical_page(page: 2, limit: 2)
+      expect(next_page.first).to eq(last)
+      expect(next_page.total_count).to eq(existing_count + 3)
+    end
+  end
+
   describe '.matches?' do
     context 'when there is an exact block' do
       before do

@@ -51,75 +51,6 @@ class UsernameBlock
     value.to_s.downcase.gsub(HOMOGLYPH_PATTERN, HOMOGLYPHS)
   end
 
-  class Collection
-    include Enumerable
-
-    def initialize(conditions: {}, order_dir: :asc)
-      @conditions = conditions
-      @order_dir = order_dir
-    end
-
-    def where(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      unknown = attrs.keys - %i[id username]
-      raise ArgumentError, "unsupported UsernameBlock conditions #{unknown.inspect}" unless unknown.empty?
-
-      Collection.new(conditions: @conditions.merge(attrs), order_dir: @order_dir)
-    end
-
-    def order(ordering = {})
-      if ordering.is_a?(Hash) && ordering.key?(:username)
-        dir = ordering[:username].to_s == 'desc' ? :desc : :asc
-        Collection.new(conditions: @conditions, order_dir: dir)
-      else
-        self
-      end
-    end
-
-
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
-    end
-
-    def count(*args, &block)
-      args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    end
-    alias async_count count
-
-    def to_a
-      rows = UsernameBlock.read do |db|
-        if @conditions.key?(:id)
-          ids = Array(@conditions[:id]).map(&:to_i)
-          UsernameBlockQueries::ByIds.call(db, ids:)
-        elsif @conditions.key?(:username)
-          row = UsernameBlockQueries::FindByUsername.call(db, username: @conditions[:username])
-          row ? [row] : []
-        else
-          UsernameBlockQueries::All.call(db)
-        end
-      end
-      records = rows.map { |row| UsernameBlock.from_row(row) }
-      records.reject! { |r| r.id != @conditions[:id].to_i } if @conditions.key?(:id) && !@conditions[:id].is_a?(Array)
-      records.reverse! if @order_dir == :desc
-      records
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def any?(*a, &b) = to_a.any?(*a, &b)
-    def size = to_a.size
-    alias length size
-    def first = to_a.first
-    def last = to_a.last
-    def exists? = !to_a.empty?
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -149,21 +80,21 @@ class UsernameBlock
       end
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
-
-    def where(conditions = {})
-      Collection.new(conditions: conditions.to_h.symbolize_keys)
-    end
-
-    def order(ordering = {})
-      Collection.new.order(ordering)
+    def alphabetical_page(page:, limit: Kaminari.config.default_per_page)
+      offset = ([page.to_i, 1].max - 1) * limit
+      total, rows = read do |db|
+        count = UsernameBlockQueries::Count.call(db)
+        records = offset < count ? UsernameBlockQueries::AlphabeticalPage.call(db, limit:, offset:) : []
+        [count, records]
+      end
+      Kaminari.paginate_array(rows.map { |row| from_row(row) }, total_count: total, limit:, offset:)
     end
 
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      all.page(number, per:)
+    def selected(ids)
+      ids = Array(ids).map(&:to_i)
+      return [] if ids.empty?
+
+      read { |db| UsernameBlockQueries::ByIds.call(db, ids:) }.map { |row| from_row(row) }
     end
 
     def find(id)
@@ -171,12 +102,9 @@ class UsernameBlock
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UsernameBlock with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      where(attributes).first
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find UsernameBlock")
+    def find_by(username:)
+      row = read { |db| UsernameBlockQueries::FindByUsername.call(db, username:) }
+      from_row(row) if row
     end
 
     def count
