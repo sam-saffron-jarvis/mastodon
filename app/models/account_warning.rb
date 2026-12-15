@@ -60,6 +60,7 @@ class AccountWarning
 
     def each(&b) = @rows.each(&b)
     def to_a = @rows
+    alias to_ary to_a
     def empty? = @rows.empty?
     def any?(*a, &b) = @rows.any?(*a, &b)
     def exists? = @rows.any?
@@ -118,6 +119,12 @@ class AccountWarning
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'AccountWarning')
     def column_names = COLUMN_NAMES
     def ignored_columns = []
+    def normalize_value_for(name, value)
+      raise ArgumentError, "unsupported warning field: #{name}" unless name.to_sym == :text
+
+      value.to_s
+    end
+
     def actions = ACTIONS
 
     def instantiate(attributes)
@@ -267,6 +274,18 @@ class AccountWarning
     return nil if value.nil?
 
     ACTIONS[value.to_s]
+  end
+
+  def text=(value)
+    self[:text] = self.class.normalize_value_for(:text, value)
+  end
+
+  def reload
+    row = self.class.read { |db| AccountWarningQueries::Find.call(db, id:) }
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    @assigned_associations = {}
+    init_from_row(row.attributes)
   end
 
   def action

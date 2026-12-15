@@ -65,7 +65,13 @@ class Appeal
 
       Collection.new(conditions: @conditions.merge(attrs), order_dir: @order_dir)
     end
-    alias merge where
+    def merge(other)
+      raise ArgumentError, 'expected an appeal selection' unless other.is_a?(Collection)
+
+      self.class.new(conditions: @conditions.merge(other.conditions), order_dir: @order_dir)
+    end
+
+    protected attr_reader :conditions
 
     def approved = where_status(:approved)
     def rejected = where_status(:rejected)
@@ -220,6 +226,8 @@ class Appeal
     def find_by!(attributes)
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal")
     end
+
+    def last = order(id: :desc).first
 
     def count
       read { |db| AppealQueries::Count.call(db) }

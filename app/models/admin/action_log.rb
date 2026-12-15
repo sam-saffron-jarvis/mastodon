@@ -293,6 +293,8 @@ module Admin
         all.order(id: :desc).limit(1).first
       end
 
+      def pluck(*columns) = all.pluck(*columns)
+
       def count
         read { |db| ActionLogQueries::Count.call(db) }
       end
@@ -430,6 +432,8 @@ module Admin
     end
 
     def save!
+      @account.save! if @account&.new_record?
+      self.account_id = @account.id if @account
       populate_from_target!
       raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 

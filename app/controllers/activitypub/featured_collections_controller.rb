@@ -32,9 +32,7 @@ class ActivityPub::FeaturedCollectionsController < ApplicationController
 
   def set_collections
     authorize @account, :index_collections?
-    @collections = @account.collections
-      .includes(:accepted_collection_items)
-      .page(params[:page]).per(PER_PAGE)
+    @collections = Kaminari.paginate_array(@account.collections.to_a).page(params[:page]).per(PER_PAGE)
   rescue Mastodon::NotPermittedError
     not_found
   end

@@ -75,6 +75,11 @@ class AccountRelationshipSeveranceEvent
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
+    def first
+      row = read { |db| AccountRelationshipSeveranceEventQueries::Collection.variant(:chronological, :limit).call(db, limit: 1) }.first
+      instantiate(row.attributes) if row
+    end
+
     def find(id)
       row = read { |db| AccountRelationshipSeveranceEventQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row

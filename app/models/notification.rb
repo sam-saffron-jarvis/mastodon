@@ -479,6 +479,7 @@ class Notification
     alias length size
     def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
     def first(*args) = args.empty? ? to_a.first : to_a.first(*args)
+    def second = to_a.second
     def last(*args) = args.empty? ? to_a.last : to_a.last(*args)
     def take(n = 1) = to_a.take(n)
     def take! = first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")

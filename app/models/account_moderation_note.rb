@@ -24,6 +24,8 @@ class AccountModerationNote
     end
     def each(&b) = @rows.each(&b)
     def to_a = @rows
+    alias to_ary to_a
+    def ==(other) = other.respond_to?(:to_ary) && @rows == other.to_ary
     def empty? = @rows.empty?
     def any?(*a, &b) = @rows.any?(*a, &b)
     def first = @rows.first
@@ -78,6 +80,8 @@ class AccountModerationNote
     def write(&block)
       Account.translate_errors { Qsql.source.with(connection_owner: AccountModerationNote, &block) }
     end
+
+    def count = read { |db| AccountModerationNoteQueries::Count.call(db) }
 
     def find(id)
       row = read { |db| AccountModerationNoteQueries::Find.call(db, id: id.to_i) }

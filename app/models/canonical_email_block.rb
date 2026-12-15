@@ -198,6 +198,12 @@ class CanonicalEmailBlock
       end
     end
 
+    def normalize_value_for(name, value)
+      raise ArgumentError, "unsupported canonical field: #{name}" unless name.to_sym == :email
+
+      canonicalize_email(value) unless value.nil?
+    end
+
     def canonicalize_email(email)
       email
         .downcase
@@ -317,7 +323,7 @@ class CanonicalEmailBlock
   attr_reader :email
 
   def email=(value)
-    @email = value.nil? ? nil : self.class.canonicalize_email(value)
+    @email = self.class.normalize_value_for(:email, value)
     self.canonical_email_hash = self.class.digest(@email) if @email
   end
 
