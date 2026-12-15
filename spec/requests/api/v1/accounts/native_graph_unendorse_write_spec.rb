@@ -11,7 +11,7 @@ RSpec.describe 'Relationship unendorse write', use_transactional_tests: false do
   let(:reverse_key) { ['relationships', target.id, user.account_id] }
 
   after do
-    Account.where(id: [user.account_id, other_user.account_id, target.id]).delete_all
+    Account.by_ids([user.account_id, other_user.account_id, target.id]).each(&:delete)
   end
 
   it 'removes only the actor’s pin, invalidates the cache on deletion and otherwise does nothing', :aggregate_failures do

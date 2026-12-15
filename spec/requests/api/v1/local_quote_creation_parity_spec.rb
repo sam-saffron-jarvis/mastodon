@@ -65,14 +65,14 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'uses the same target and author snapshots for the separate acceptance check', :aggregate_failures do
     author_id = quoted_status.account_id
-    Account.where(id: author_id).update_all(display_name: 'Before authorization')
+    Account.find(author_id).update!(display_name: 'Before authorization')
     checks = []
     observe_target_quote_checks do |target, allowed|
       checks << [target, target.account, allowed]
       next unless checks.length == 1
 
       Status.find(target.id).update_column(:quote_approval_policy, 0)
-      Account.where(id: author_id).update_all(display_name: 'After authorization')
+      Account.find(author_id).update!(display_name: 'After authorization')
     end
 
     post_quote
@@ -166,7 +166,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     target = quoted_status
     allow(StatusGraphQueries::FindStatus).to receive(:call).and_call_original
     expect(StatusGraphQueries::FindStatus).to receive(:call).with(anything, id: target.id).once.and_wrap_original do |lookup, db, **binds|
-      lookup.call(db, **binds).tap { Account.where(id: target.account_id).update_all(suspended_at: Time.current) }
+      lookup.call(db, **binds).tap { AccountInterposition.suspend(target.account_id) }
     end
 
     post_quote

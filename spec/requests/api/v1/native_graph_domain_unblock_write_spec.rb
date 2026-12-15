@@ -15,7 +15,7 @@ RSpec.describe 'Relationship domain unblock write', use_transactional_tests: fal
   end
 
   after do
-    Account.where(id: [user.account_id, other_user.account_id]).delete_all
+    Account.by_ids([user.account_id, other_user.account_id]).each(&:delete)
   end
 
   it 'normalizes the raw domain, deletes only the actor’s block and preserves no-op caches', :aggregate_failures do

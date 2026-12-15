@@ -20,7 +20,7 @@ RSpec.describe Account::FinderConcern do
 
       it 'creates an instance actor' do
         expect { Account.representative }
-          .to change(Account.where(id: Account::INSTANCE_ACTOR_ID), :count).from(0).to(1)
+          .to change { Account.exists?(Account::INSTANCE_ACTOR_ID) }.from(false).to(true)
       end
     end
 

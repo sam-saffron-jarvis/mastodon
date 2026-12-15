@@ -91,7 +91,7 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
       issue_token(owner_id: user.id, scopes: 'read:statuses')
       account_id = @account.id
       at = clock
-      interpose_after_throttle { Account.where(id: account_id).update_all(suspended_at: at) }
+      interpose_after_throttle { AccountInterposition.suspend(account_id, at: at) }
 
       get '/api/v1/timelines/home', headers: bearer_headers
 

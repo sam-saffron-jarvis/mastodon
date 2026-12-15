@@ -156,7 +156,7 @@ RSpec.describe 'The /.well-known/webfinger endpoint' do
     end
 
     def instance_actor
-      Account.where(id: Account::INSTANCE_ACTOR_ID).first
+      Account.find_by(id: Account::INSTANCE_ACTOR_ID)
     end
   end
 

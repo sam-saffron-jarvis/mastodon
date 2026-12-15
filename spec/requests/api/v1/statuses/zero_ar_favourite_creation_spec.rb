@@ -124,7 +124,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
 
   it 'observes author suspension committed after the kept status was read', :aggregate_failures do
     author_id = status.account_id
-    after_status_lookup { Account.where(id: author_id).update_all(suspended_at: Time.current) }
+    after_status_lookup { AccountInterposition.suspend(author_id) }
 
     request_favourite
 
@@ -188,7 +188,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
 
   it 'reads a suspended owner even if the account changed after throttle classification', :aggregate_failures do
     owner_id = user.account_id
-    after_token_throttle { Account.where(id: owner_id).update_all(suspended_at: Time.current) }
+    after_token_throttle { AccountInterposition.suspend(owner_id) }
 
     request_favourite
 

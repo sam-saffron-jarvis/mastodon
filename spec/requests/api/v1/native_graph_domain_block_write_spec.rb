@@ -15,7 +15,7 @@ RSpec.describe 'Relationship domain block write', use_transactional_tests: false
   end
 
   after do
-    Account.where(id: user.account_id).delete_all
+    Account.by_ids(user.account_id).each(&:delete)
   end
 
   it 'creates a block and preserves the enqueue even when the domain is already blocked', :aggregate_failures do

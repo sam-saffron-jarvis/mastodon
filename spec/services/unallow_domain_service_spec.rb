@@ -90,6 +90,6 @@ RSpec.describe UnallowDomainService do
   end
 
   def bad_domain_account_exists
-    Account.exists?(domain: bad_domain)
+    Account.domain_present?(bad_domain)
   end
 end

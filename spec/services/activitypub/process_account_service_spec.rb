@@ -962,10 +962,10 @@ RSpec.describe ActivityPub::ProcessAccountService do
   private
 
   def create_some_remote_accounts
-    change(Account.remote, :count).by_at_least(2)
+    change { AccountMaintenance.remote_count }.by_at_least(2)
   end
 
   def create_fewer_than_rate_limit_accounts
-    change(Account.remote, :count).by_at_most(5)
+    change { AccountMaintenance.remote_count }.by_at_most(5)
   end
 end

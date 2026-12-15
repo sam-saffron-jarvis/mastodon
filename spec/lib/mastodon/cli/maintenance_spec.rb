@@ -86,11 +86,11 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_remote_accounts
-          Account.where(username: duplicate_account_username, domain: duplicate_account_domain)
+          described_class::Account.where(username: duplicate_account_username, domain: duplicate_account_domain)
         end
 
         def duplicate_local_accounts
-          Account.where(username: duplicate_account_username, domain: nil)
+          described_class::Account.where(username: duplicate_account_username, domain: nil)
         end
 
         def prepare_duplicate_data

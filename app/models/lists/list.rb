@@ -473,7 +473,7 @@ module Lists
       return if @account
       return errors.add(:account, :required) unless account_id
 
-      errors.add(:account, :required) unless Account.exists?(id: account_id)
+      errors.add(:account, :required) unless Account.exists?(account_id)
     end
 
     def validate_account_lists_limit

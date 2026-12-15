@@ -684,29 +684,39 @@ RSpec.describe Account do
     end
   end
 
-  describe 'scopes' do
+  describe 'account reads' do
     describe 'matches_uri_prefix' do
+      let(:owner) { Fabricate(:account) }
       let!(:alice) { Fabricate :account, domain: 'host.example', uri: 'https://host.example/user/a' }
       let!(:bob) { Fabricate :account, domain: 'top-level.example', uri: 'https://top-level.example' }
 
+      before do
+        alice.follow!(owner)
+        bob.follow!(owner)
+      end
+
+      def follower_uris(prefix)
+        Account.read { |db| Relationships::Follows::Queries::FollowerUris.call(db, account_id: owner.id, prefix:) }
+      end
+
       it 'returns accounts which start with the value' do
-        results = described_class.matches_uri_prefix('https://host.example')
+        results = follower_uris('https://host.example')
 
         expect(results.size)
           .to eq(1)
         expect(results)
-          .to include(alice)
-          .and not_include(bob)
+          .to include(alice.uri)
+          .and not_include(bob.uri)
       end
 
       it 'returns accounts which equal the value' do
-        results = described_class.matches_uri_prefix('https://top-level.example')
+        results = follower_uris('https://top-level.example')
 
         expect(results.size)
           .to eq(1)
         expect(results)
-          .to include(bob)
-          .and not_include(alice)
+          .to include(bob.uri)
+          .and not_include(alice.uri)
       end
     end
 
@@ -734,7 +744,7 @@ RSpec.describe Account do
         match = Fabricate(:account, display_name: 'pattern and suffix')
         Fabricate(:account, display_name: 'prefix and pattern')
 
-        expect(described_class.matches_display_name('pattern')).to eq [match]
+        expect(AccountFilter.new(display_name: 'pattern').page(1)).to eq [match]
       end
     end
 
@@ -743,24 +753,24 @@ RSpec.describe Account do
         match = Fabricate(:account, username: 'pattern_and_suffix')
         Fabricate(:account, username: 'prefix_and_pattern')
 
-        expect(described_class.matches_username('pattern')).to eq [match]
+        expect(AccountFilter.new(username: 'pattern').page(1)).to eq [match]
       end
     end
 
     describe 'by_domain_and_subdomains' do
       it 'returns exact domain matches' do
         account = Fabricate(:account, domain: 'example.com')
-        expect(described_class.by_domain_and_subdomains('example.com')).to eq [account]
+        expect(AccountMaintenance.domain_batches('example.com').flat_map(&:itself)).to eq [account]
       end
 
       it 'returns subdomains' do
         account = Fabricate(:account, domain: 'foo.example.com')
-        expect(described_class.by_domain_and_subdomains('example.com')).to eq [account]
+        expect(AccountMaintenance.domain_batches('example.com').flat_map(&:itself)).to eq [account]
       end
 
       it 'does not return partially matching domains' do
         account = Fabricate(:account, domain: 'grexample.com')
-        expect(described_class.by_domain_and_subdomains('example.com')).to_not eq [account]
+        expect(AccountMaintenance.domain_batches('example.com').flat_map(&:itself)).to_not eq [account]
       end
     end
 
@@ -768,7 +778,7 @@ RSpec.describe Account do
       it 'returns an array of accounts who have a domain' do
         _account = Fabricate(:account, domain: nil)
         account_with_domain = Fabricate(:account, domain: 'example.com')
-        expect(described_class.remote).to contain_exactly(account_with_domain)
+        expect(AccountMaintenance.remote_batches.flat_map(&:itself)).to contain_exactly(account_with_domain)
       end
     end
 
@@ -776,25 +786,27 @@ RSpec.describe Account do
       it 'returns an array of accounts who do not have a domain' do
         local_account = Fabricate(:account, domain: nil)
         _account_with_domain = Fabricate(:account, domain: 'example.com')
-        expect(described_class.without_internal.local).to contain_exactly(local_account)
+        expect(AccountFilter.new(origin: 'local').page(1)).to contain_exactly(local_account)
       end
     end
 
     describe 'partitioned' do
-      it 'returns a relation of accounts partitioned by domain' do
+      it 'alternates domains in the cull queue before taking a second account from each' do
         matches = %w(a b a b)
         matches.size.times.to_a.shuffle.each do |index|
-          matches[index] = Fabricate(:account, domain: matches[index])
+          matches[index] = Fabricate(:account, domain: matches[index], protocol: :activitypub)
         end
 
-        expect(described_class.without_internal.partitioned).to match_array(matches)
+        ordered = AccountMaintenance.cull_batches(AccountMaintenance.cull_ids([]), []).flat_map(&:itself).force
+        expect(ordered).to match_array(matches)
+        expect(ordered.map(&:domain)).to eq(%w(a b a b))
       end
     end
 
     describe 'recent' do
-      it 'returns a relation of accounts sorted by recent creation' do
+      it 'returns accounts sorted by recent creation' do
         matches = Array.new(2) { Fabricate(:account) }
-        expect(described_class.without_internal.recent).to match_array(matches)
+        expect(AccountFilter.new({}).page(1)).to eq(matches.reverse)
       end
     end
 
@@ -816,12 +828,12 @@ RSpec.describe Account do
       end
 
       it 'returns every usable non-suspended account' do
-        expect(described_class.searchable).to contain_exactly(silenced_local, silenced_remote, local_account, remote_account)
-        expect(described_class.searchable).to_not include(suspended_local, suspended_remote, unconfirmed, unapproved)
+        expect(AccountMaintenance.searchable_batches(limit: 2).flat_map(&:itself)).to contain_exactly(silenced_local, silenced_remote, local_account, remote_account)
+        expect(AccountMaintenance.searchable_batches(limit: 2).flat_map(&:itself)).to_not include(suspended_local, suspended_remote, unconfirmed, unapproved)
       end
 
-      it 'does not mess with previously-applied scopes' do
-        expect(described_class.where.not(id: remote_account.id).searchable).to contain_exactly(silenced_local, silenced_remote, local_account)
+      it 'keeps explicit exclusions in the searchable batch' do
+        expect(AccountMaintenance.searchable_batches(except_id: remote_account.id).flat_map(&:itself)).to contain_exactly(silenced_local, silenced_remote, local_account)
       end
     end
   end

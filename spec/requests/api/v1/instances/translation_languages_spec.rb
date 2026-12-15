@@ -60,7 +60,7 @@ RSpec.describe 'Translation Languages' do
           account_id = user.account_id
           Thread.new do
             Account.with_connection(prevent_permanent_checkout: true) do
-              Account.where(id: account_id).update_all(suspended_at: Time.current)
+              AccountInterposition.suspend(account_id)
             end
           end.value
         end

@@ -143,7 +143,7 @@ RSpec.describe 'Browser follow requests authentication and pagination', :clean_c
     account_id = user.account_id
     at = Time.current
     after_throttle(token) do
-      Thread.new { Account.with_connection(prevent_permanent_checkout: true) { Account.where(id: account_id).update_all(suspended_at: at) } }.value
+      Thread.new { Account.with_connection(prevent_permanent_checkout: true) { AccountInterposition.suspend(account_id, at: at) } }.value
     end
 
     expect(read_requests.first).to eq(403)

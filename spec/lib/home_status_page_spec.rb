@@ -150,7 +150,7 @@ RSpec.describe HomeStatusPage do
       second = Fabricate(:media_attachment, account: owner, status: prior_status)
       attachment_snapshot = MediaAttachment.where(id: [first.id, second.id]).to_a
       prior_status.delete
-      Account.where(id: owner.id).delete_all
+      Account.by_ids(owner.id).each(&:delete)
       status = Status.find(original.id)
       status.preload_media_attachments(attachment_snapshot)
       queries = capture_notifications('sql.qsql') { described_class.preload([status], render_media: true) }

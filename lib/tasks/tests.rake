@@ -21,17 +21,17 @@ namespace :tests do
 
     desc 'Check that database state is consistent with a successful migration from populated data'
     task check_database: :environment do
-      unless Account.find_by(username: 'admin', domain: nil)&.hide_collections? == false
+      unless Account.find_local('admin')&.hide_collections? == false
         puts 'Unexpected value for Account#hide_collections? for user @admin'
         exit(1)
       end
 
-      unless Account.find_by(username: 'user', domain: nil)&.hide_collections? == true
+      unless Account.find_local('user')&.hide_collections? == true
         puts 'Unexpected value for Account#hide_collections? for user @user'
         exit(1)
       end
 
-      unless Account.find_by(username: 'evil', domain: 'activitypub.com')&.suspended?
+      unless Account.find_remote('evil', 'activitypub.com')&.suspended?
         puts 'Unexpected value for Account#suspended? for user @evil@activitypub.com'
         exit(1)
       end
@@ -41,7 +41,7 @@ namespace :tests do
         exit(1)
       end
 
-      if Account.exists?(domain: Rails.configuration.x.local_domain)
+      if Account.domain_present?(Rails.configuration.x.local_domain)
         puts 'Faux remote accounts not properly cleaned up'
         exit(1)
       end
@@ -56,7 +56,7 @@ namespace :tests do
         exit(1)
       end
 
-      unless FilterRepository.new(Account.find_by(username: 'user', domain: nil)).categories.map { |filter| filter.keywords.map(&:keyword) } == [['test'], ['take']]
+      unless FilterRepository.new(Account.find_local('user')).categories.map { |filter| filter.keywords.map(&:keyword) } == [['test'], ['take']]
         puts 'CustomFilterKeyword records not created as expected'
         exit(1)
       end
@@ -112,17 +112,17 @@ namespace :tests do
         exit(1)
       end
 
-      unless Account.find_by(username: 'suspended', domain: nil).suspended?
+      unless Account.find_local('suspended').suspended?
         puts 'Unexpected value for Account#suspended? for user @suspended'
         exit(1)
       end
 
-      if Account.find_by(username: 'deleted', domain: nil).suspended?
+      if Account.find_local('deleted').suspended?
         puts 'Unexpected value for Account#suspended? for user @deleted'
         exit(1)
       end
 
-      unless Account.find_by(username: 'deleted', domain: nil).deleted?
+      unless Account.find_local('deleted').deleted?
         puts 'Unexpected value for Account#deleted? for user @deleted'
         exit(1)
       end
@@ -179,7 +179,7 @@ namespace :tests do
         exit(1)
       end
 
-      if Account.exists?(domain: 'example.com', username: %w(bogus1 bogus2 bogus3))
+      if %w(bogus1 bogus2 bogus3).any? { |username| Account.find_remote(username, 'example.com') }
         puts 'Bogus remote accounts not correctly purged'
         exit(1)
       end

@@ -188,7 +188,7 @@ RSpec.describe 'Typed status show API' do
       owner_id = user.account_id
       now = Time.current
       after_throttle do
-        in_another_connection { Account.where(id: owner_id).update_all(suspended_at: now) }
+        in_another_connection { AccountInterposition.suspend(owner_id, at: now) }
       end
 
       stock = read_status(stock: true)

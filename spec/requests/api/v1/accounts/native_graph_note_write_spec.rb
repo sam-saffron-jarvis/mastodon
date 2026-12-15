@@ -11,7 +11,7 @@ RSpec.describe 'Relationship account note write', use_transactional_tests: false
   let(:reverse_key) { ['relationships', target.id, user.account_id] }
 
   after do
-    Account.where(id: [user.account_id, target.id]).delete_all
+    Account.by_ids([user.account_id, target.id]).each(&:delete)
   end
 
   it 'creates, updates, and clears a private note, preserving unchanged timestamps and cache entries', :aggregate_failures do

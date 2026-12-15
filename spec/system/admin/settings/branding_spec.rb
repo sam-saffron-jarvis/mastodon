@@ -19,7 +19,7 @@ RSpec.describe 'Admin::Settings::Branding' do
             with: User.last.email
 
     fill_in site_contact_username_field,
-            with: Account.last.username
+            with: AccountFilter.new({}).cursor_page(limit: 1).first.username
 
     expect { click_on submit_button }
       .to change(Setting, :site_short_description).to('new key value')

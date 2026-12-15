@@ -168,7 +168,7 @@ RSpec.describe 'Caching behavior' do
     ActionController::Base.allow_forgery_protection = old
   end
 
-  let(:alice) { Account.find_by(username: 'alice') }
+  let(:alice) { Account.find_local('alice') }
   let(:user) { User.find_by(email: 'user@host.example') }
   let(:token) { Doorkeeper::AccessToken.find_by(resource_owner_id: user.id) }
 

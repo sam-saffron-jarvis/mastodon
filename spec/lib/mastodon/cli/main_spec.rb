@@ -50,7 +50,7 @@ RSpec.describe Mastodon::CLI::Main do
 
       context 'with sidekiq notices being processed' do
         before do
-          Account.delete_all
+          Account.with_connection { |connection| connection.execute('DELETE FROM accounts') }
           stats_double = instance_double(Sidekiq::Stats, enqueued: 5)
           allow(Sidekiq::Stats).to receive(:new).and_return(stats_double)
         end
@@ -67,7 +67,7 @@ RSpec.describe Mastodon::CLI::Main do
 
       context 'with sidekiq failed deliveries' do
         before do
-          Account.delete_all
+          Account.with_connection { |connection| connection.execute('DELETE FROM accounts') }
           stats_double = instance_double(Sidekiq::Stats, enqueued: 0, retry_size: 10)
           allow(Sidekiq::Stats).to receive(:new).and_return(stats_double)
         end

@@ -4,8 +4,7 @@
 #
 # Table name: accounts
 #
-# Explicit qsql value object replacing the Account ActiveRecord model.
-# All SQL lives in AccountQueries; public Ruby method names are preserved.
+# Profile data and account lifecycle. Paged reads live with their features.
 class Account
   extend PlainModelTransaction
   include ActiveModel::Model
@@ -214,466 +213,6 @@ class Account
     PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
   }.freeze
 
-  # Explicit, query-backed collection for Account reads. Only the named
-  # fragments in AccountQueries::Collection are exposed.
-  class Collection
-    include Enumerable
-
-    SCOPES = {
-      local: :local,
-      remote: :remote,
-      activitypub: :activitypub,
-      without_internal: :without_internal,
-      without_instance_actor: :without_instance_actor,
-      without_suspended: :without_suspended,
-      without_requested_deletion: :without_requested_deletion,
-      suspended: :suspended,
-      silenced: :silenced,
-      without_silenced: :without_silenced,
-      sensitized: :sensitized,
-      without_memorial: :without_memorial,
-      non_automated: :non_automated,
-      discoverable: :discoverable,
-      without_unapproved: :unapproved,
-      moved_null: :moved_null,
-      feature_policy_nonzero: :feature_policy_nonzero,
-      prunable: :prunable,
-      with_account_stat: :with_account_stat,
-    }.freeze
-
-    ORDERINGS = {
-      active: :by_activity,
-      partitioned: :partitioned,
-      id_asc: :by_id_asc,
-      id_desc: :recent,
-      recent_status: :by_recent_status,
-    }.freeze
-
-    def initialize(kind: :base, parts: [], binds: {})
-      @kind = kind
-      @parts = parts.dup
-      @binds = binds.dup
-      @loaded = nil
-    end
-
-    def where(conditions = nil)
-      return self if conditions.nil?
-
-      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-    end
-
-    def not(conditions = nil)
-      dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions) }
-    end
-
-    def order(ordering)
-      key = if ordering.is_a?(Hash)
-              column, direction = ordering.first
-              :"#{column}_#{direction.to_s.downcase}"
-            else
-              ordering
-            end
-      part = ORDERINGS[key]
-      return self unless part
-
-      dup_collection.tap do |c|
-        c.parts.reject! { |existing| ORDERINGS.value?(existing) }
-        c.parts << part
-      end
-    end
-
-    def recent = order(:id_desc)
-    def partitioned = order(:partitioned)
-
-    def dormant
-      dup_collection.tap do |scope|
-        scope.parts << :dormant
-        scope.binds[:dormant_cutoff] = 1.month.ago
-      end
-    end
-
-    def limit(value)
-      dup_collection.tap do |c|
-        c.parts << :limit
-        c.binds[:limit] = value.to_i
-      end
-    end
-
-    def offset(value)
-      dup_collection.tap do |c|
-        c.parts << :offset
-        c.binds[:offset] = value.to_i
-      end
-    end
-
-    def includes(*)
-      self
-    end
-
-    def references(*)
-      self
-    end
-
-    def preload(*)
-      self
-    end
-
-    SCOPES.each do |name, fragment|
-      define_method(name) do
-        dup_collection.tap { |c| c.parts << fragment }
-      end
-    end
-
-    def searchable
-      without_unapproved.without_suspended.moved_null
-    end
-
-    def matches_uri_prefix(value)
-      dup_collection.tap do |scope|
-        scope.parts << :uri_prefix
-        scope.binds[:uri_prefix] = value
-      end
-    end
-
-    def select(*_columns, &block)
-      return to_a.select(&block) if block
-
-      dup_collection
-    end
-
-    def find(id)
-      cast = Account.cast_id(id)
-      # Preserve membership of materialized collections and SQL pages.
-      record = if cast && (@loaded || kind == :static || parts.intersect?(%i(limit offset)))
-                 to_a.find { |account| account.id == cast }
-               elsif cast && (!parts.include?(:id) || binds[:id] == cast)
-                 where(id: cast).first
-               end
-      return record if record
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Account with 'id'=#{id.inspect}"
-    end
-
-    def find_by(conditions = nil)
-      return first if conditions.nil?
-
-      where(conditions).first
-    end
-
-    def find_by!(conditions = nil)
-      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Account")
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      load_rows unless @loaded
-      @loaded
-    end
-    alias to_ary to_a
-    alias all to_a
-    alias load to_a
-
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block)
-      return to_a.size if args.empty? && !block && @kind == :static
-      return to_a.count(*args, &block) if args.any? || block
-
-      @loaded = nil unless @kind == :static
-      to_a.size
-    end
-    def reload
-      @loaded = nil unless @kind == :static
-      to_a
-      self
-    end
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def take(n = 1) = to_a.take(n)
-    def [](index) = to_a[index]
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-    def index_by(&block) = to_a.index_by(&block)
-    def to_h(&block) = to_a.to_h(&block)
-    def include?(record) = to_a.include?(record)
-    def pluck(*columns) = to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
-    def pick(*columns) = pluck(*columns).first
-    def exists?(conditions = nil)
-      return false if conditions == false
-      conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
-      if kind == :static
-        return to_a.any? unless conditions
-
-        return to_a.any? do |account|
-          conditions.all? { |key, value| value.is_a?(Array) ? value.include?(account.public_send(key)) : account.public_send(key) == value }
-        end
-      end
-
-      scope = conditions ? where(conditions) : self
-      return false if scope.parts.include?(:limit) && scope.binds[:limit].zero?
-
-      scope.limit(1).any?
-    end
-    def with_domain(domain) = where(domain: domain)
-    def inboxes
-      urls = to_a.select(&:activitypub?).map(&:preferred_inbox_url).compact.uniq
-      DeliveryFailureTracker.without_unavailable(urls)
-    end
-    def ids = pluck(:id)
-    def destroy_all
-      records = to_a
-      records.each(&:destroy)
-      records.size
-    end
-    def delete_all
-      records = to_a
-      return 0 if records.empty?
-
-      Account.write { |db| records.each { |record| AccountQueries::Delete.call(db, id: record.id) } }
-      records.size
-    end
-    def update_all(attributes)
-      records = to_a
-      records.each { |record| record.update(attributes) }
-      records.size
-    end
-    def touch_all(*names, **attrs)
-      names = [:updated_at] if names.empty? && attrs.empty?
-      timestamp = Time.current
-      update_all(names.each_with_object({}) { |name, out| out[name.to_sym] = timestamp }.merge(attrs))
-    end
-    def find_each(&block) = to_a.each(&block)
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-    def in_batches(of: 1000, &block)
-      return enum_for(:in_batches, of:) unless block
-
-      find_in_batches(batch_size: of, &block)
-    end
-    def distinct = self
-    def reorder(ordering = nil) = ordering.nil? ? self : order(ordering)
-    def where_not(conditions) = not(conditions)
-    def not_excluded_by_account(account)
-      excluded = account.excluded_from_timeline_account_ids
-      excluded.empty? ? self : send(:not, id: excluded)
-    end
-    def not_domain_blocked_by_account(account)
-      domains = account.excluded_from_timeline_domains
-      domains.empty? ? self : send(:not, domain: domains)
-    end
-    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      cursor_page(limit, max_id: max_id, after_id: since_id, order: :id_desc)
-    end
-
-    def to_a_paginated_by_id(limit, options = {})
-      if options[:min_id].present?
-        cursor_page(limit, max_id: options[:max_id], after_id: options[:min_id], order: :id_asc).to_a.reverse
-      else
-        paginate_by_max_id(limit, options[:max_id], options[:since_id]).to_a
-      end
-    end
-    def current_scope = nil
-    def unscoped = self
-    def readonly = self
-    def none? = empty?
-    def dup_collection
-      self.class.new(kind: @kind, parts: @parts, binds: @binds)
-    end
-
-    def load_rows(rows = nil)
-      if rows
-        @kind = :static
-        @loaded = rows
-      else
-        @loaded = load_from_db
-      end
-      self
-    end
-
-    protected
-
-    attr_reader :kind, :parts, :binds
-
-    private
-
-    def cursor_page(limit, max_id:, after_id:, order:)
-      if kind == :static
-        records = to_a.select do |account|
-          (max_id.blank? || account.id < max_id.to_i) && (after_id.blank? || account.id > after_id.to_i)
-        end.sort_by(&:id)
-        records.reverse! if order == :id_desc
-        return self.class.new(kind: :static).load_rows(records.first(limit))
-      end
-
-      order(order).limit(limit).tap do |scope|
-        if max_id.present?
-          scope.parts << :id_lt
-          scope.binds[:max_id] = max_id.to_i
-        end
-        if after_id.present?
-          scope.parts << :id_gt
-          scope.binds[:since_id] = after_id.to_i
-        end
-      end
-    end
-
-    def apply_conditions(conditions)
-      return unless conditions.is_a?(Hash)
-
-      conditions.each do |key, value|
-        case key.to_sym
-        when :id
-          if value.is_a?(Array)
-            raise ArgumentError if value.any? { |v| v.respond_to?(:to_sql) }
-            ids = value.filter_map { |v| Account.cast_id(v) }
-            if ids.empty?
-              parts << :id_null
-            else
-              parts << :ids
-              binds[:ids] = ids
-            end
-          elsif value.respond_to?(:to_sql)
-            raise NotImplementedError, 'subquery values require an explicit named query'
-          elsif value.nil?
-            parts << :id_null
-          else
-            cast = Account.cast_id(value)
-            if cast.nil?
-              parts << :id_null
-            else
-              parts << :id
-              binds[:id] = cast
-            end
-          end
-        when :domain
-          if value.nil?
-            parts << :domain_null
-          elsif value.is_a?(Array)
-            parts << :domains
-            binds[:domains] = value
-          elsif value.respond_to?(:to_sql)
-            raise NotImplementedError, 'subquery values require an explicit named query'
-          else
-            parts << :domain
-            binds[:domain] = value
-          end
-        when :uri
-          if value.nil?
-            parts << :uri_null
-          elsif value.respond_to?(:to_sql)
-            raise NotImplementedError, 'subquery values require an explicit named query'
-          else
-            parts << :uri
-            binds[:uri] = value
-          end
-        when :username
-          if value.is_a?(Array)
-            parts << :username_lower
-            binds[:usernames] = value.map { |v| v.to_s.downcase }
-          else
-            parts << :username
-            binds[:username] = value
-          end
-        when :suspended_at
-          parts << (value.nil? ? :suspended_null : :suspended)
-        when :requested_deletion_at
-          parts << (value.nil? ? :without_requested_deletion : :requested_deletion)
-        when :moved_to_account_id
-          if value.nil?
-            parts << :moved_null
-          else
-            raise NotImplementedError, 'moved_to_account_id filter is not supported'
-          end
-        when :discoverable
-          parts << (value ? :discoverable : :not_discoverable)
-        when :locked
-          parts << (value ? :locked : :not_locked)
-        when :memorial
-          parts << (value ? :memorial : :without_memorial)
-        when :indexable
-          parts << (value ? :indexable : :not_indexable)
-        when :show_media
-          parts << (value ? :show_media : :not_show_media)
-        when :show_featured
-          parts << (value ? :show_featured : :not_show_featured)
-        when :hide_collections
-          parts << (value ? :hide_collections : :not_hide_collections)
-        when :silenced_at
-          parts << (value.nil? ? :without_silenced : :silenced)
-        when :sensitized_at
-          parts << :sensitized unless value.nil?
-        when :actor_type
-          parts << :actor_type
-          binds[:actor_type] = value
-        else
-          raise NotImplementedError, "unsupported Account filter #{key}"
-        end
-      end
-    end
-
-    def apply_negated_conditions(conditions)
-      return unless conditions.is_a?(Hash)
-
-      conditions.each do |key, value|
-        case key.to_sym
-        when :id
-          if value.is_a?(Array)
-            parts << :except_ids
-            binds[:except_ids] = value.map(&:to_i)
-          else
-            parts << :except_id
-            binds[:except_id] = value.to_i
-          end
-        when :domain
-          if value.nil?
-            parts << :remote
-          elsif value.is_a?(Array)
-            parts << :uris_not
-            binds[:except_domains] = value.map { |v| v.to_s.downcase }
-          else
-            parts << :not_domain
-            binds[:except_domain] = value
-          end
-        when :uri
-          parts << :uri
-          # negated uri is not needed by the current callers
-          raise NotImplementedError, 'negated uri filter is not supported'
-        when :suspended_at
-          parts << :without_suspended if value.nil?
-        when :moved_to_account_id
-          raise NotImplementedError, 'unsupported negated Account moved_to_account_id value' unless value.nil?
-
-          parts << :moved_present
-        else
-          raise NotImplementedError, "unsupported negated Account filter #{key}"
-        end
-      end
-    end
-
-    def load_from_db
-      if kind == :static
-        []
-      else
-        parts = self.parts.uniq
-        if kind != :base
-          parts << (parts.intersect?(ORDERINGS.values) ? :"#{kind}_unordered" : kind)
-        end
-        rows = Account.read { |db| AccountQueries::Collection.variant(*parts).call(db, **binds) }
-        rows.map { |row| Account.instantiate(row.account_attributes) }
-      end
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -771,43 +310,17 @@ class Account
       read { |db| AccountQueries::FindMany.call(db, ids: keys) }.map { |row| instantiate(row.account_attributes) }
     end
 
-    def find_by(attributes)
-      case attributes
-      when Hash
-        attrs = attributes.transform_keys(&:to_sym)
-        if attrs.size == 1
-          key, value = attrs.first
-          case key
-          when :id
-            return nil if value.nil?
+    # Polymorphic ActivityPub lookups resolve either a local numeric ID or a URI.
+    def find_by(**key)
+      case key
+      in { id:, **nil }
+        find_by_id(id)
+      in { uri:, **nil }
+        return if uri.nil?
 
-            return find_by_id(value)
-          when :uri
-            return nil if value.nil?
-
-            row = Account.read { |db| AccountQueries::FindByUri.call(db, uri: value) }
-            return row && instantiate(row.account_attributes)
-          when :username
-            return find_local(value)
-          when :domain
-            return nil if value.nil?
-
-            row = Account.read { |db| AccountQueries::FindByDomain.call(db, domain: value) }
-            return row && instantiate(row.account_attributes)
-          end
-        elsif attrs.keys.sort == %i(domain username)
-          return find_remote(attrs[:username], attrs[:domain])
-        end
-        where(attrs).first
-      when String, Integer
-        find_by_id(attributes)
-      else
-        nil
+        row = read { |db| AccountQueries::FindByUri.call(db, uri:) }
+        instantiate(row&.account_attributes)
       end
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name}")
     end
 
     def sharing_uri(uri)
@@ -824,8 +337,6 @@ class Account
       row = read { |db| AccountQueries::ByOwnerEmail.call(db, email:) }
       row && instantiate(row.account_attributes)
     end
-
-    def prunable = Collection.new.prunable
 
     def find_local(username)
       find_remote(username, nil)
@@ -858,188 +369,35 @@ class Account
       create!(id: INSTANCE_ACTOR_ID, actor_type: 'Application', locked: true, username: INSTANCE_ACTOR_USERNAME)
     end
 
-    def find_or_initialize_by(attributes)
-      where(attributes).first || new(attributes)
+    def exists?(id)
+      key = cast_id(id)
+      !key.nil? && read { |db| AccountQueries::Exists.call(db, id: key) }.present?
     end
 
-    def where(conditions = nil)
-      collection = Collection.new
-      conditions.nil? ? collection : collection.where(conditions)
+    def domain_present?(domain)
+      read { |db| AccountQueries::DomainPresent.call(db, domain:) }.present?
     end
 
-    def none
-      Collection.new(kind: :static).load_rows([])
+    def any_non_internal?
+      read { |db| AccountQueries::AnyNonInternal.call(db) }.present?
     end
 
-    def exists?(conditions = nil)
-      where.exists?(conditions)
+    def single_user_owner
+      row = read { |db| AccountQueries::SingleUserOwner.call(db) }
+      instantiate(row&.account_attributes)
     end
 
-    def all
-      Collection.new
+    def reviewed
+      read { |db| AccountQueries::Reviewed.call(db) }.map { |row| instantiate(row.account_attributes) }
     end
 
-    def order(ordering)
-      all.order(ordering)
-    end
-
-    def last
-      order(id: :desc).limit(1).first
-    end
-
-    def delete_all
-      all.delete_all
-    end
-
-    def destroy_all
-      all.destroy_all
-    end
-
-    def update_all(attributes)
-      all.update_all(attributes)
-    end
-
-    def includes(*_associations)
-      where
-    end
-
-    def eager_load(*_associations)
-      where
-    end
-
-    def preload(*_associations)
-      where
-    end
-
-    def select(*columns, &block)
-      where.select(*columns, &block)
-    end
-
-    def local
-      where.local
-    end
-
-    def remote
-      where.remote
-    end
-
-    def activitypub
-      where.activitypub
-    end
-
-    def without_internal
-      where.without_internal
-    end
-
-    def without_instance_actor
-      where.without_instance_actor
-    end
-
-    def without_suspended
-      where.without_suspended
-    end
-
-    def without_requested_deletion
-      where.without_requested_deletion
-    end
-
-    def suspended
-      where.suspended
-    end
-
-    def silenced
-      where.silenced
-    end
-
-    def without_silenced
-      where.without_silenced
-    end
-
-    def sensitized
-      where.sensitized
-    end
-
-    def recent
-      where.recent
-    end
-
-    def non_automated
-      where.non_automated
-    end
-
-    def searchable = where.searchable
-
-    def discoverable
-      searchable.without_silenced.with_account_stat.where(discoverable: true)
-    end
-
-    def without_memorial
-      where.without_memorial
-    end
-
-    def with_username(value)
-      if value.is_a?(Array)
-        where(username: value)
-      else
-        where(username: value)
-      end
-    end
-
-    def with_domain(value)
-      return where(domain: nil) if value.nil?
-
-      where(domain: value.to_s.downcase)
-    end
-
-    def by_domain_and_subdomains(domain)
-      where(domain: Instance.by_domain_and_subdomains(domain).pluck(:domain))
-    rescue NotImplementedError
-      where(domain: domain)
-    end
-
-    def by_recent_status
-      order(:recent_status)
-    end
-
-    def by_recent_activity
-      where.order(:active)
-    end
-
-    def dormant
-      all.dormant
+    def unreviewed
+      read { |db| AccountQueries::Unreviewed.call(db) }.map { |row| instantiate(row.account_attributes) }
     end
 
     def auditable
       read { |db| Admin::ActionLogQueries::ActorAccounts.call(db) }
         .map { |row| instantiate(row.account_attributes) }
-    end
-
-    def not_excluded_by_account(account)
-      excluded = account.excluded_from_timeline_account_ids
-      excluded.empty? ? where : where.not(id: excluded)
-    end
-
-    def not_domain_blocked_by_account(account)
-      domains = account.excluded_from_timeline_domains
-      domains.empty? ? where : where.not(domain: domains)
-    end
-
-    def matches_username(value)
-      Collection.new(parts: [:username_prefix], binds: { username_prefix: "#{value}%" })
-    end
-
-    def matches_display_name(value)
-      Collection.new(parts: [:display_name_prefix], binds: { display_name_prefix: "#{value}%" })
-    end
-
-    def matches_uri_prefix(value) = where.matches_uri_prefix(value)
-
-    def duplicate_uris
-      where
-    end
-
-    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      all.paginate_by_max_id(limit, max_id, since_id)
     end
 
     def search_for(terms, limit: Search::DEFAULT_LIMIT, offset: 0)
@@ -1074,37 +432,9 @@ class Account
       end
     end
 
-    def domain_char_length
-      Arel.sql('CHAR_LENGTH(domain)')
-    end
-
     def domain_variants(domain)
       segments = domain.to_s.split('.')
       Array.new(segments.size) { |i| segments[i..].join('.') }
-    end
-
-    def by_domain_length
-      where
-    end
-
-    def reviewed
-      where_not_null(:reviewed_at)
-    end
-
-    def unreviewed
-      where_null(:reviewed_at)
-    end
-
-    def where_null(column)
-      raise NotImplementedError unless %w(reviewed_at requested_review_at).include?(column.to_s)
-
-      Collection.new(parts: [:"#{column}_null"], binds: {})
-    end
-
-    def where_not_null(column)
-      raise NotImplementedError unless %w(reviewed_at requested_review_at).include?(column.to_s)
-
-      Collection.new(parts: [:"#{column}_not_null"], binds: {})
     end
 
     def read_ranked_accounts(query, **binds)
@@ -2215,7 +1545,7 @@ class Account
     return false unless feature_approval_policy.zero?
 
     Rails.cache.fetch("feature_approval_policy_availability:#{domain}", expires_in: 30.minutes) do
-      self.class.where(domain: domain).not(id: id).feature_policy_nonzero.exists?
+      self.class.read { |db| AccountQueries::DomainHasFeaturePolicy.call(db, domain:, id:) }.present?
     end
   end
 

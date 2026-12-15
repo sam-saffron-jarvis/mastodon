@@ -87,7 +87,7 @@ RSpec.describe AccountMigration do
 
     it 'keeps history but does not distribute a Move when the destination is deleted' do
       migration = Fabricate(:account_migration)
-      Account.where(id: migration.target_account_id).delete_all
+      Account.by_ids(migration.target_account_id).each(&:delete)
 
       history = described_class.history_for_account(migration.account_id)
       expect(history.sole).to have_attributes(acct: migration.acct, target_account: nil)
