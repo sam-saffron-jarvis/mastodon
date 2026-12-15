@@ -36,16 +36,6 @@ class ReportNote
   validates :account_id, presence: true, unless: -> { @account&.new_record? }
   validates :report_id, presence: true, unless: -> { @report&.new_record? }
 
-  class Collection
-    def initialize(report_id)
-      @report_id = report_id
-    end
-
-    def chronological
-      ReportNote.for_report(@report_id)
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 

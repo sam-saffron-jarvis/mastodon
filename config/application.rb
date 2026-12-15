@@ -458,7 +458,6 @@ module Mastodon
         AccountModerationNoteQueries::InsertWithId
         AccountModerationNoteQueries::UpdateAll
         AccountModerationNoteQueries::Delete
-        AccountModerationNoteQueries::DeleteWhere
         AccountModerationNoteQueries::DeleteForTargetAccounts
         AccountWarningQueries::Overrule
         AccountWarningQueries::Insert

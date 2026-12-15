@@ -9,8 +9,6 @@ module AccountModerationNoteQueries
 
   ByAccountId = many "SELECT #{COLUMNS} FROM account_moderation_notes WHERE account_id = :account_id ORDER BY id ASC"
   ByTargetAccountId = many "SELECT #{COLUMNS} FROM account_moderation_notes WHERE target_account_id = :target_account_id ORDER BY id ASC"
-  ByAccountIds = many "SELECT #{COLUMNS} FROM account_moderation_notes WHERE account_id = ANY(:account_ids::bigint[]) ORDER BY id ASC"
-  ByTargetAccountIds = many "SELECT #{COLUMNS} FROM account_moderation_notes WHERE target_account_id = ANY(:target_account_ids::bigint[]) ORDER BY id ASC"
 
   ForReview = many <<~SQL
     SELECT to_jsonb(n) AS note, to_jsonb(a) - 'private_key' AS author
@@ -48,9 +46,4 @@ module AccountModerationNoteQueries
       account_id = :account_id, target_account_id = :target_account_id
     WHERE id = :id RETURNING id, updated_at
   SQL
-
-  DeleteWhere = exec 'DELETE FROM account_moderation_notes WHERE TRUE /*account_id*/ /*target_account_id*/'
-  DeleteWhere.optional(:account_id, 'AND account_id = :account_id')
-    .optional(:target_account_id, 'AND target_account_id = ANY(:target_account_ids::bigint[])')
-
 end

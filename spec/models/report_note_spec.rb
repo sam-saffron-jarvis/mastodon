@@ -3,15 +3,14 @@
 require 'rails_helper'
 
 RSpec.describe ReportNote do
-  describe 'Scopes' do
-    describe '.chronological' do
-      it 'returns report notes oldest to newest' do
-        report = Fabricate(:report)
-        note1 = Fabricate(:report_note, report: report)
-        note2 = Fabricate(:report_note, report: report)
+  describe '.for_report' do
+    it 'returns only the selected report’s notes, oldest first' do
+      report = Fabricate(:report)
+      note1 = Fabricate(:report_note, report:)
+      Fabricate(:report_note)
+      note2 = Fabricate(:report_note, report:)
 
-        expect(report.notes.chronological).to eq [note1, note2]
-      end
+      expect(described_class.for_report(report.id)).to eq([note1, note2])
     end
   end
 

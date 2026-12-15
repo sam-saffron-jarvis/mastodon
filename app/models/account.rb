@@ -1254,8 +1254,6 @@ class Account
   def targeted_reports = Report.targeting_account(id)
   def account_warnings = AccountWarning.issued_by(id)
   def strikes = AccountWarning.targeting_account(id)
-  def account_moderation_notes = AccountModerationNote.authored_by(id)
-  def targeted_moderation_notes = AccountModerationNote.where(target_account_id: id)
   def collections
     rows = self.class.read { |db| FeaturedCollections::Queries::CollectionsByAccount.call(db, account_id: id) }
     rows.map { |row| ::Collection.instantiate(row.to_h).preload_account(self) }
@@ -1308,7 +1306,6 @@ class Account
     end
   end
   def migrations = AccountMigration::Collection.new(self)
-  def report_notes = ReportNote.authored_by(id)
   def domain_blocks = AccountDomainBlock.where(account_id: id)
   def active_relationships = Follow.where(account_id: id)
   def passive_relationships = Follow.where(target_account_id: id)

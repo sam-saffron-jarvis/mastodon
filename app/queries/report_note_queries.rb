@@ -13,7 +13,6 @@ module ReportNoteQueries
     WHERE n.report_id = :report_id ORDER BY n.id ASC
   SQL
   ByAccountId = many "SELECT #{COLUMNS} FROM report_notes WHERE account_id = :account_id ORDER BY id ASC"
-  ByIds = many "SELECT #{COLUMNS} FROM report_notes WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM report_notes'
 
   Insert = one <<~SQL

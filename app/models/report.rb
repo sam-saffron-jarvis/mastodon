@@ -561,10 +561,6 @@ class Report
     CollectionReport.where(report_id: id)
   end
 
-  def notes
-    ReportNote::Collection.new(id)
-  end
-
   def object_type
     :flag
   end

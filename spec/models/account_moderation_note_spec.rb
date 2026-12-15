@@ -3,15 +3,14 @@
 require 'rails_helper'
 
 RSpec.describe AccountModerationNote do
-  describe 'Scopes' do
-    describe '.chronological' do
-      it 'returns account moderation notes oldest to newest' do
-        account = Fabricate(:account)
-        note1 = Fabricate(:account_moderation_note, target_account: account)
-        note2 = Fabricate(:account_moderation_note, target_account: account)
+  describe '.about_account' do
+    it 'returns only notes about the selected account, oldest first' do
+      account = Fabricate(:account)
+      note1 = Fabricate(:account_moderation_note, target_account: account)
+      Fabricate(:account_moderation_note, account:)
+      note2 = Fabricate(:account_moderation_note, target_account: account)
 
-        expect(account.targeted_moderation_notes.chronological).to eq [note1, note2]
-      end
+      expect(described_class.about_account(account.id)).to eq([note1, note2])
     end
   end
 

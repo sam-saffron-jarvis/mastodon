@@ -15,17 +15,6 @@ class AccountModerationNote
   attribute :account_id, :integer, limit: 8
   attribute :target_account_id, :integer, limit: 8
 
-  class Collection
-    include Enumerable
-
-    def initialize(notes)
-      @notes = notes
-    end
-
-    def each(&block) = @notes.each(&block)
-    def chronological = @notes.sort_by(&:id)
-  end
-
   class << self
     def table_name = 'account_moderation_notes'
     def i18n_scope = :activerecord
@@ -57,15 +46,6 @@ class AccountModerationNote
       return instantiate(row.to_h) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountModerationNote with 'id'=#{id.inspect}"
-    end
-
-    def where(ownership)
-      notes = case ownership.keys
-              when [:account_id] then authored_by(ownership.fetch(:account_id))
-              when [:target_account_id] then about_account(ownership.fetch(:target_account_id))
-              else raise ArgumentError, 'Specify one account for moderation notes'
-              end
-      Collection.new(notes)
     end
 
     def authored_by(account_id)
