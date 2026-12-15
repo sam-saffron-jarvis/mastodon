@@ -12,16 +12,12 @@ class AnnualReport::TopStatuses < AnnualReport::Source
   end
 
   def eligible?
-    report_statuses.any?(&:distributable?)
+    !status_query(AnnualReport::Queries::DistributableStatus).nil?
   end
 
   private
 
   def most_reblogged_status_id
-    base_scope.max_by { |status| status.status_stat.reblogs_count.to_i }&.id
-  end
-
-  def base_scope
-    report_statuses.select(&:distributable?).select { |status| status.status_stat.present? }
+    status_query(AnnualReport::Queries::MostRebloggedStatus)
   end
 end

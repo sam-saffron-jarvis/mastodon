@@ -37,6 +37,22 @@ RSpec.describe AnnualReport::TopStatuses do
       end
     end
 
+    context 'with discarded posts or posts from other years' do
+      let(:account) { Fabricate(:account) }
+
+      it 'does not choose those posts, even with larger share counts' do
+        current = Fabricate(:status, account: account)
+        current.status_stat.update!(reblogs_count: 1)
+        old = Fabricate(:status, account: account, id: Mastodon::Snowflake.id_at(Time.utc(Time.zone.now.year - 1, 12, 31, 12)))
+        discarded = Fabricate(:status, account: account)
+        discarded.status_stat.update!(reblogs_count: 92)
+        discarded.discard!
+        old.status_stat.update!(reblogs_count: 90)
+
+        expect(subject.generate.dig(:top_statuses, :by_reblogs)).to eq(current.id.to_s)
+      end
+    end
+
     context 'with an active account' do
       let(:account) { Fabricate :account }
 

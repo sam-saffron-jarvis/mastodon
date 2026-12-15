@@ -672,8 +672,8 @@ class Follow
       notify: notify.nil? ? false : notify,
       show_reblogs: show_reblogs.nil? ? true : show_reblogs,
       uri: uri,
-      created_at: created_at&.floor(6),
-      updated_at: updated_at&.floor(6),
+      created_at: created_at&.to_time&.floor(6),
+      updated_at: updated_at&.to_time&.floor(6),
       account_id: account_id,
       target_account_id: target_account_id,
     }

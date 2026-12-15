@@ -14,34 +14,17 @@ class AnnualReport::Archetype < AnnualReport::Source
   private
 
   def archetype
-    if (standalone_count + replies_count + reblogs_count) < AVERAGE_PER_YEAR
+    counts = status_counts
+    if (counts.standalone + counts.replies + counts.reblogs) < AVERAGE_PER_YEAR
       :lurker
-    elsif reblogs_count > (standalone_count * 2)
+    elsif counts.reblogs > (counts.standalone * 2)
       :booster
-    elsif polls_count > (standalone_count * 0.1) # standalone_count includes posts with polls
+    elsif counts.polls > (counts.standalone * 0.1) # standalone includes posts with polls
       :pollster
-    elsif replies_count > (standalone_count * 2)
+    elsif counts.replies > (counts.standalone * 2)
       :replier
     else
       :oracle
-    end
-  end
-
-  def polls_count
-    @polls_count ||= report_statuses.count { |status| status.poll_id.present? }
-  end
-
-  def reblogs_count
-    @reblogs_count ||= report_statuses.count(&:reblog?)
-  end
-
-  def replies_count
-    @replies_count ||= report_statuses.count { |status| status.in_reply_to_id.present? && status.in_reply_to_account_id != @account.id }
-  end
-
-  def standalone_count
-    @standalone_count ||= report_statuses.count do |status|
-      !status.reblog? && (!status.reply? || status.in_reply_to_account_id == status.account_id)
     end
   end
 end
