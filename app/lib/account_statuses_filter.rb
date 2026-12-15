@@ -28,6 +28,7 @@ class AccountStatusesFilter
 
     ascending = min_id.present?
     parts += [ascending ? :ascending : :descending, :limit]
+    parts << :pin_order if !ascending && pinned? && !(tagged? || only_media? || exclude_replies? || exclude_reblogs?)
     binds[:limit] = limit
     if max && id_range.cover?(max)
       parts << :before

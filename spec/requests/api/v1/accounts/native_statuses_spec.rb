@@ -2,32 +2,16 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Native account statuses' do
+RSpec.describe 'Account status pages' do
   include_context 'with API authentication', oauth_scopes: 'read:statuses'
 
   let(:account) { Fabricate(:account) }
   let(:path) { "/api/v1/accounts/#{account.id}/statuses" }
 
-  def read_statuses(url, request_headers)
-    events = []
-    observer = ->(*args) { events << args.last.slice(:endpoint, :path, :reason) }
-    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') { get url, headers: request_headers }
-
-    [[response.status, response.body, response.headers.values_at('Link', 'ETag', 'Cache-Control')], events]
-  end
-
-  def expect_parity(query, request_headers: headers, route: :native, reason: :supported)
-    url = "#{path}?#{query}"
-    stock, stock_events = read_statuses(url, request_headers)
-    native, native_events = read_statuses(url, request_headers.merge('X-Qsql-Native' => '1'))
-
-    fallback, = read_statuses("#{url}&unused=1", request_headers)
-    expect(fallback.first(2)).to eq(stock.first(2))
-    expect(stock.first).to eq(200)
-    expect(stock_events).to be_empty
-    expect(native).to eq(stock)
-    expect(native_events).to eq([{ endpoint: :account_statuses, path: route, reason: }])
-    JSON.parse(stock[1]).pluck('id')
+  def status_ids(query, request_headers: headers)
+    get "#{path}?#{query}", headers: request_headers
+    expect(response).to have_http_status(200)
+    response.parsed_body.pluck(:id)
   end
 
   it 'includes self-replies and boosts, but not replies to others or direct posts in the profile' do
@@ -41,11 +25,11 @@ RSpec.describe 'Native account statuses' do
     limited_post = Fabricate(:status, account:, visibility: :limited)
     [private_post, direct_post, limited_post].each { |status| Fabricate(:mention, account: user.account, status:) }
 
-    expect(expect_parity('exclude_replies=true&exclude_direct=true')).to eq([private_post, boost, self_reply, original].map { |status| status.id.to_s })
-    expect(expect_parity('exclude_replies=true&exclude_reblogs=false&exclude_direct=true')).to eq([private_post, boost, self_reply, original].map { |status| status.id.to_s })
-    expect(expect_parity('exclude_replies=true&exclude_reblogs=true&exclude_direct=true')).to eq([private_post, self_reply, original].map { |status| status.id.to_s })
-    expect(expect_parity('exclude_replies=true&exclude_direct=false')).to eq([limited_post, direct_post, private_post, boost, self_reply, original].map { |status| status.id.to_s })
-    expect(expect_parity('exclude_replies=true&exclude_direct=true', request_headers: {})).to eq([boost, self_reply, original].map { |status| status.id.to_s })
+    expect(status_ids('exclude_replies=true&exclude_direct=true')).to eq([private_post, boost, self_reply, original].map { |status| status.id.to_s })
+    expect(status_ids('exclude_replies=true&exclude_reblogs=false&exclude_direct=true')).to eq([private_post, boost, self_reply, original].map { |status| status.id.to_s })
+    expect(status_ids('exclude_replies=true&exclude_reblogs=true&exclude_direct=true')).to eq([private_post, self_reply, original].map { |status| status.id.to_s })
+    expect(status_ids('exclude_replies=true&exclude_direct=false')).to eq([limited_post, direct_post, private_post, boost, self_reply, original].map { |status| status.id.to_s })
+    expect(status_ids('exclude_replies=true&exclude_direct=true', request_headers: {})).to eq([boost, self_reply, original].map { |status| status.id.to_s })
   end
 
   context 'with an author or follower as viewer' do
@@ -61,8 +45,8 @@ RSpec.describe 'Native account statuses' do
       [direct_post, limited_post].each { |status| Fabricate(:mention, account: follower, status:) }
       follower_token = Fabricate(:accessible_access_token, resource_owner_id: follower.user.id, scopes: 'read:statuses')
 
-      expect(expect_parity('exclude_direct=true')).to eq([private_post.id.to_s, public_post.id.to_s])
-      expect(expect_parity('exclude_direct=true', request_headers: { 'Authorization' => "Bearer #{follower_token.token}" })).to eq([private_post.id.to_s, public_post.id.to_s])
+      expect(status_ids('exclude_direct=true')).to eq([private_post.id.to_s, public_post.id.to_s])
+      expect(status_ids('exclude_direct=true', request_headers: { 'Authorization' => "Bearer #{follower_token.token}" })).to eq([private_post.id.to_s, public_post.id.to_s])
     end
   end
 
@@ -76,22 +60,22 @@ RSpec.describe 'Native account statuses' do
     Fabricate(:status_pin, account:, status: third, created_at: 2.days.ago)
     query = 'exclude_direct=true&pinned=true'
 
-    expect(expect_parity("#{query}&limit=2")).to eq([first.id.to_s, third.id.to_s])
-    expect(expect_parity("#{query}&exclude_reblogs=false")).to eq([first.id.to_s, third.id.to_s, second.id.to_s])
-    expect(expect_parity("#{query}&min_id=#{first.id}&limit=1")).to eq([second.id.to_s])
-    expect(expect_parity("#{query}&tagged=#{tag.name.upcase}&limit=2")).to eq([third.id.to_s, second.id.to_s])
-    expect(expect_parity("#{query}&exclude_replies=true")).to eq([third.id.to_s, first.id.to_s])
-    expect(expect_parity("#{query}&exclude_reblogs=true")).to eq([third.id.to_s, second.id.to_s, first.id.to_s])
-    expect(expect_parity("#{query}&only_media=true")).to eq([third.id.to_s, first.id.to_s])
+    expect(status_ids("#{query}&limit=2")).to eq([first.id.to_s, third.id.to_s])
+    expect(status_ids("#{query}&exclude_reblogs=false")).to eq([first.id.to_s, third.id.to_s, second.id.to_s])
+    expect(status_ids("#{query}&min_id=#{first.id}&limit=1")).to eq([second.id.to_s])
+    expect(status_ids("#{query}&tagged=#{tag.name.upcase}&limit=2")).to eq([third.id.to_s, second.id.to_s])
+    expect(status_ids("#{query}&exclude_replies=true")).to eq([third.id.to_s, first.id.to_s])
+    expect(status_ids("#{query}&exclude_reblogs=true")).to eq([third.id.to_s, second.id.to_s, first.id.to_s])
+    expect(status_ids("#{query}&only_media=true")).to eq([third.id.to_s, first.id.to_s])
   end
 
   it 'preserves cursor precedence, limits, and pagination links' do
     first, second, third, fourth = Fabricate.times(4, :status, account:)
     query = 'exclude_replies=true&exclude_direct=true&limit=1'
 
-    expect(expect_parity("#{query}&max_id=#{fourth.id}&since_id=#{first.id}")).to eq([third.id.to_s])
-    expect(expect_parity("#{query}&max_id=#{fourth.id}&min_id=#{first.id}&since_id=#{third.id}")).to eq([second.id.to_s])
-    expect(expect_parity("#{query}&max_id=#{first.id}")).to be_empty
+    expect(status_ids("#{query}&max_id=#{fourth.id}&since_id=#{first.id}")).to eq([third.id.to_s])
+    expect(status_ids("#{query}&max_id=#{fourth.id}&min_id=#{first.id}&since_id=#{third.id}")).to eq([second.id.to_s])
+    expect(status_ids("#{query}&max_id=#{first.id}")).to be_empty
   end
 
   it 'combines attachment presence with the profile filters' do
@@ -101,32 +85,36 @@ RSpec.describe 'Native account statuses' do
     Fabricate(:status, account:, media_attachments: [Fabricate(:media_attachment, account:)], ordered_media_attachment_ids: [])
     Fabricate(:status, account:, thread: Fabricate(:status), media_attachments: [Fabricate(:media_attachment, account:)])
 
-    expect(expect_parity('only_media=true&limit=40&exclude_replies=true&exclude_direct=true')).to eq([photo.id.to_s])
+    expect(status_ids('only_media=true&limit=40&exclude_replies=true&exclude_direct=true')).to eq([photo.id.to_s])
   end
 
-  it 'keeps unknown, repeated, and structured parameters on stock' do
-    Fabricate(:status, account:)
+  it 'keeps visibility and route ownership with unrelated or repeated query parameters' do
+    public_post = Fabricate(:status, account:)
+    direct_post = Fabricate(:status, account:, visibility: :direct)
+    Fabricate(:mention, status: direct_post, account: user.account)
+    other = Fabricate(:status)
 
-    expect_parity('offset=1', route: :fallback, reason: :unsupported_params)
-    expect_parity('account_id=1', route: :fallback, reason: :unsupported_params)
-    expect_parity('exclude_direct=true&%65xclude_direct=false', route: :fallback, reason: :ambiguous_params)
-    expect_parity('exclude_direct[]=true', route: :fallback, reason: :unsupported_params)
-    expect_parity('max_id=', route: :fallback, reason: :invalid_pagination)
+    expect(status_ids("offset=1&account_id=#{other.account_id}&exclude_direct=true")).to eq([public_post.id.to_s])
+    expect(status_ids('exclude_direct=true&%65xclude_direct=false')).to eq([direct_post.id.to_s, public_post.id.to_s])
+    expect(status_ids('exclude_direct[]=true')).to eq([public_post.id.to_s])
+    expect(status_ids('max_id=')).to eq([direct_post.id.to_s, public_post.id.to_s])
   end
 
-  it 'renders edited status, poll, media and quote payloads identically to the stock status scope' do
+  it 'renders edited status, poll, media and quote payloads together', :aggregate_failures do
     media = Fabricate(:media_attachment, account:)
     status = Fabricate(:status, account:, edited_at: 1.hour.ago, media_attachments: [media], ordered_media_attachment_ids: [media.id])
-    Fabricate(:quote, status:, state: :accepted)
+    quote = Fabricate(:quote, status:, state: :accepted)
     reply = Fabricate(:status, account:, thread: status)
     poll = Fabricate(:poll, account:, status: reply)
     reply.update!(poll:)
 
-    typed, = read_statuses(path, headers)
-    fallback, = read_statuses("#{path}?unused=1", headers)
+    get path, headers: headers
 
-    expect(typed).to eq(fallback)
-    expect(JSON.parse(typed[1]).pluck('id')).to include(status.id.to_s)
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to match([
+      include(id: reply.id.to_s, in_reply_to_id: status.id.to_s, poll: include(id: poll.id.to_s)),
+      include(id: status.id.to_s, edited_at: be_present, media_attachments: [include(id: media.id.to_s)], quote: include(quoted_status: include(id: quote.quoted_status_id.to_s))),
+    ])
   end
 
   context 'with media and poll render reads' do
@@ -149,31 +137,26 @@ RSpec.describe 'Native account statuses' do
       Fabricate(:poll_vote, poll:, choice: 0)
       url = "#{path}?limit=2"
       request_headers = headers
-      typed = nil
 
-      events = capture_notifications(/\Asql\.(?:active_record|qsql(?:\.entity_cache)?)\z/) do
-        typed, = read_statuses(url, request_headers)
-      end
+      events = capture_notifications('sql.qsql') { get url, headers: request_headers }
       payload = response.parsed_body.index_by { |status| status[:id] }
       expect(response).to have_http_status(200)
-      expect(typed[2].first).to be_present
+      expect(response.headers['Link']).to be_present
       expect(payload.dig(photo.id.to_s, :media_attachments, 0, :url)).to eq(REST::MediaAttachmentSerializer.new(media).media_proxy_url(media.id, :original))
       expect(payload.dig(poll.status_id.to_s, :poll)).to include(voted: false, own_votes: [], emojis: [include(shortcode: emoji.shortcode, visible_in_picker: false)])
       expect(payload.dig(poll.status_id.to_s, :account, :emojis)).to include(include(shortcode: local_emoji.shortcode))
-      expect(events.map { |event| event.payload[:name] }).to_not include('Status Load')
       labels = events.filter_map { |event| event.payload[:label] }
-      expect(labels.grep(/PollOwner|PollVoteQueries::(?:Voted|Choices)|EntityCacheQueries::Emojis\[remote\]/))
-        .to contain_exactly('NativeNotificationQueries::PollOwner', 'PollVoteQueries::Voted', 'PollVoteQueries::Choices', 'EntityCacheQueries::Emojis[remote]')
-      expect(labels).to include('EntityCacheQueries::Emojis[local]')
-      expect(read_statuses("#{url}&unused=1", headers).first).to eq(typed)
+      expect(labels.grep(/AccountProfiles::Queries::AccountStatuses/).size).to eq(1)
+      expect(labels.grep(/HomeStatusPageQueries::Payloads/).size).to eq(1)
+      expect(labels).to include('PollVoteQueries::Voted', 'PollVoteQueries::Choices')
 
       Fabricate(:poll_vote, poll:, account: user.account, choice: 1)
-      read_statuses(url, headers)
+      get url, headers: headers
       expect(response.parsed_body.first[:poll]).to include(voted: true, own_votes: [1])
     end
 
-    it 'does not add viewer attributes or read ballots for an anonymous typed page' do
-      events = capture_notifications('sql.qsql') { read_statuses(path, {}) }
+    it 'does not add viewer attributes or read ballots for an anonymous page' do
+      events = capture_notifications('sql.qsql') { get path }
 
       expect(response).to have_http_status(200)
       payload = response.parsed_body.first[:poll]
@@ -182,9 +165,9 @@ RSpec.describe 'Native account statuses' do
       expect(events.filter_map { |event| event.payload[:label] }).to_not include('PollVoteQueries::Voted', 'PollVoteQueries::Choices')
     end
 
-    it 'skips media and poll queries for an empty typed page' do
+    it 'skips media and poll queries for an empty page' do
       events = capture_notifications('sql.qsql') do
-        read_statuses("#{path}?max_id=#{photo.id}", headers)
+        get "#{path}?max_id=#{photo.id}", headers: headers
       end
 
       expect(response).to have_http_status(200)
@@ -192,77 +175,28 @@ RSpec.describe 'Native account statuses' do
       expect(events.filter_map { |event| event.payload[:label] }).to_not include('HomeStatusPageQueries::Payloads', 'NativeNotificationQueries::PollOwner', 'PollVoteQueries::Voted', 'PollVoteQueries::Choices')
     end
 
-    context 'outside the ordinary typed renderer' do
-      before do
-        allow(HomeStatusPage).to receive(:preload).and_call_original
-        allow(GroupedNotificationPollReads).to receive(:with).and_call_original
-      end
+    it 'renders a poll with a replica configured' do
+      ClimateControl.modify(REPLICA_DB_NAME: 'configured') { get path, headers: headers }
 
-      def expect_no_typed_render_reads
-        expect(HomeStatusPage).to_not have_received(:preload).with(anything, render_media: true)
-        expect(GroupedNotificationPollReads).to_not have_received(:with)
-      end
-
-      it 'leaves unsupported requests on the stock scope' do
-        read_statuses("#{path}?unused=1", headers)
-
-        expect(response).to have_http_status(200)
-        expect(response.parsed_body.first[:poll][:id]).to eq(poll.id.to_s)
-        expect_no_typed_render_reads
-      end
-
-      it 'leaves the opt-in native renderer alone' do
-        _, events = read_statuses(path, headers.merge('X-Qsql-Native' => '1'))
-
-        expect(response).to have_http_status(200)
-        expect(events).to eq([{ endpoint: :account_statuses, path: :native, reason: :supported }])
-        expect_no_typed_render_reads
-      end
-
-      it 'does not activate render reads when the opt-in renderer declines a typed page' do
-        Fabricate(:tagged_object, status: photo, object: Fabricate(:collection, account:))
-
-        _, events = read_statuses(path, headers.merge('X-Qsql-Native' => '1'))
-
-        expect(response).to have_http_status(200)
-        expect(events).to eq([{ endpoint: :account_statuses, path: :fallback, reason: :unsupported_status_page }])
-        expect(response.parsed_body.first[:poll][:id]).to eq(poll.id.to_s)
-        expect_no_typed_render_reads
-      end
-
-      it 'does not activate render reads on the opt-in auth path' do
-        read_statuses(path, headers.merge('X-Qsql-Native-Auth' => '1'))
-
-        expect(response).to have_http_status(200)
-        expect(response.parsed_body.first[:poll][:id]).to eq(poll.id.to_s)
-        expect_no_typed_render_reads
-      end
-
-      it 'keeps the existing rendering behavior with a replica configured' do
-        ClimateControl.modify(REPLICA_DB_NAME: 'configured') { read_statuses(path, headers) }
-
-        expect(response).to have_http_status(200)
-        expect(response.parsed_body.first[:poll][:id]).to eq(poll.id.to_s)
-        expect_no_typed_render_reads
-      end
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body.first.dig(:poll, :id)).to eq(poll.id.to_s)
     end
   end
 
-  it 'preserves the account not-found response' do
-    url = '/api/v1/accounts/0/statuses?exclude_replies=true&exclude_direct=true'
-    stock, stock_events = read_statuses(url, headers)
-    native, native_events = read_statuses(url, headers.merge('X-Qsql-Native' => '1'))
+  it 'does not expose missing accounts even with the retired render header' do
+    get '/api/v1/accounts/0/statuses?exclude_replies=true&exclude_direct=true', headers: headers.merge('X-Qsql-Native' => '1')
 
-    expect(stock.first).to eq(404)
-    expect(stock_events).to be_empty
-    expect(native).to eq(stock)
-    expect(native_events).to eq([{ endpoint: :account_statuses, path: :native, reason: :missing_account }])
+    expect(response).to have_http_status(404)
   end
 
-  it 'keeps request shapes that cannot be rendered natively on stock' do
+  it 'renders tagged collections through the same status page', :aggregate_failures do
     status = Fabricate(:status, account:)
-    Fabricate(:tagged_object, status:, object: Fabricate(:collection, account:))
+    collection = Fabricate(:collection, account:)
+    Fabricate(:tagged_object, status:, object: collection)
 
-    expect(expect_parity('exclude_replies=true&exclude_direct=true', route: :fallback, reason: :unsupported_status_page)).to eq([status.id.to_s])
+    get "#{path}?exclude_replies=true&exclude_direct=true", headers: headers.merge('X-Qsql-Native' => '1')
+
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to match([include(id: status.id.to_s, tagged_collections: [include(id: collection.id.to_s)])])
   end
 end

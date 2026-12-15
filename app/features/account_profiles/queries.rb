@@ -45,10 +45,11 @@ module AccountProfiles
     AccountStatuses = many(<<~SQL)
       SELECT s.* {account_status_filter}
         /*before*/ /*after*/
-      ORDER BY s.id /*direction*/ /*limit*/
+      ORDER BY /*pin_order*/ s.id /*direction*/ /*limit*/
     SQL
     AccountStatuses.optional(:ascending, direction: 'ASC')
       .optional(:descending, direction: 'DESC')
+      .optional(:pin_order, '(SELECT p.created_at FROM status_pins p WHERE p.account_id = :account_id AND p.status_id = s.id) DESC,')
       .optional(:before, 'AND s.id < :before_id')
       .optional(:after, 'AND s.id > :after_id')
       .optional(:limit, 'LIMIT :limit')
