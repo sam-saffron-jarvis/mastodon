@@ -9,6 +9,8 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
   let(:scheduled_at) { 2.hours.from_now.change(usec: 123_456).iso8601(6) }
   let(:params) { { status: text, scheduled_at: scheduled_at, visibility: 'public', language: 'en' } }
 
+  before { @conversation_count = Conversation.count }
+
   it 'stores the scheduled payload, not a conversation, status, or immediate jobs', :aggregate_failures do
     request_schedule
 
@@ -117,6 +119,7 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
   end
 
   it 'cannot insert a schedule through the read-only sidecar', :aggregate_failures do
+    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
     expect do
       HomeTimelineDatabase.with do |db|
         NativeScheduledStatusQueries::Insert.call(db, account_id: user.account_id, params: {}, scheduled_at: Time.iso8601(scheduled_at))
@@ -134,7 +137,7 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
 
   def expect_no_post_effects
     expect(Status.where(account_id: user.account_id)).not_to exist
-    expect(Conversation.where(parent_account_id: user.account_id)).not_to exist
+    expect(Conversation.count).to eq(@conversation_count)
     expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
     expect(DistributionWorker.jobs).to be_empty

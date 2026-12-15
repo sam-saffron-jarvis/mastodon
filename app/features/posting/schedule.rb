@@ -9,13 +9,25 @@ module Posting::Schedule
     yield draft if block_given?
     Quotes::Draft.attach(draft, quoted_status) if quoted_status
     Antispam.new(draft).local_preflight_check!
-    raise Mastodon::Persistence::RecordInvalid, draft unless draft.valid?
+    validate_draft!(draft)
 
     draft.delete # This validation draft must never be persisted with the uploads.
     NativeScheduledStatus.create!(account_id: account.id, scheduled_at:, params: publication_options(options), media_attachments: status_attributes.fetch(:media_attachments, []))
   rescue Antispam::SilentlyDrop
     NativeScheduledStatus.unsaved(account_id: account.id, scheduled_at:, params: publication_options(options), media_attachments: status_attributes.fetch(:media_attachments, []))
   end
+
+  def validate_draft!(draft)
+    draft.valid?
+    poll = draft.preloadable_poll
+    if poll && !poll.valid?
+      poll.errors.each do |error|
+        draft.errors.import(error, attribute: :"poll.#{error.attribute}")
+      end
+    end
+    raise Mastodon::Persistence::RecordInvalid, draft if draft.errors.any?
+  end
+  private_class_method :validate_draft!
 
   def publication_options(options)
     options.except(:native_plain_commit, :native_poll_commit, :native_plain_schedule, :native_keyed_create, :native_photo_commit).tap do |attributes|

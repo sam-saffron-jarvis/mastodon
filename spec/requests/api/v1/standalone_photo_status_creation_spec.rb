@@ -116,6 +116,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     request = payload
     rate = RateLimiter.new(user.account, family: :statuses)
     remaining = rate.to_headers.fetch('X-RateLimit-Remaining')
+    conversations = Conversation.count
     expect(StatusGraphQueries::AttachMediaAttachment.variant(:timestamp)).to receive(:call).once.and_wrap_original do |attach, db, **binds|
       attach.call(db, **binds)
       db.pg.exec('SELECT 1 / 0')
@@ -123,7 +124,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
 
     expect { create_status(request) }.to raise_error(PG::DivisionByZero)
     expect(user.account.statuses).to be_empty
-    expect(Conversation.where(parent_account_id: user.account_id)).not_to exist
+    expect(Conversation.count).to eq(conversations)
     expect(photo.reload.status_id).to be_nil
     expect(rate.to_headers.fetch('X-RateLimit-Remaining')).to eq(remaining)
     expect(ActivityPub::DistributionWorker.jobs).to be_empty

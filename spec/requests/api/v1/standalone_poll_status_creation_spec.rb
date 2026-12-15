@@ -57,9 +57,9 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
   it 'renders poll filters, cached and uncached emoji, and own votes', :aggregate_failures do
     cached_emoji = Fabricate(:custom_emoji, shortcode: 'cached_poll')
     Fabricate(:custom_emoji, shortcode: 'uncached_poll')
-    cached_emoji.update!(disabled: true)
-    cache_key = EntityCache.instance.to_key(:emoji, cached_emoji.shortcode, nil)
-    Rails.cache.write(cache_key, cached_emoji)
+    EntityCache.instance.emoji(cached_emoji.shortcode, nil)
+    # Simulate an unchanged cache hit alongside a fresh lookup for another emoji.
+    CustomEmoji.where(id: cached_emoji.id).update_all(disabled: true)
     FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'Poll option match', context: %w(home), action: :warn, keywords_attributes: [{ keyword: 'choose blue' }]))
 
     options = ['choose blue :cached_poll:', 'choose red :uncached_poll:']
