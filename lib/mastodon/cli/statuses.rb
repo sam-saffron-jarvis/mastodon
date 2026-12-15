@@ -164,7 +164,7 @@ module Mastodon::CLI
       scope.in_batches(of: options[:batch_size]) do |relation|
         ids        = relation.pluck(:id)
         processed += ids.count
-        removed   += Conversation.unscoped.where(id: ids).delete_all
+        removed   += remove_conversation_batch(ids)
         progress.increment
       end
 
@@ -176,6 +176,13 @@ module Mastodon::CLI
     ensure
       say('Removing temporary database indices to restore write performance...')
       ActiveRecord::Base.connection.remove_index(:statuses, name: :index_statuses_conversation_id, if_exists: true)
+    end
+
+    def remove_conversation_batch(ids)
+      ActiveRecord::Base.connection.exec_delete(<<~SQL.squish, 'Prune orphan conversations', [ids.to_json])
+        DELETE FROM conversations
+        WHERE id IN (SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb))
+      SQL
     end
 
     def vacuum_and_analyze_statuses

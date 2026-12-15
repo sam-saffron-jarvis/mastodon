@@ -24,6 +24,24 @@ RSpec.describe Mastodon::CLI::Statuses do
       end
     end
 
+    context 'with an orphan conversation' do
+      let(:options) { { skip_status_remove: true, skip_media_remove: true, batch_size: 1 } }
+
+      it 'removes selected orphans but keeps conversations referenced by a status', :aggregate_failures do
+        orphan = Fabricate(:conversation)
+        status = Fabricate(:status)
+        keep = status.conversation
+
+        expect { subject }.to output_results('Done after')
+        expect(Conversation.find_by(id: orphan.id)).to be_nil
+        expect(Conversation.find(keep.id)).to eq(keep)
+      ensure
+        status&.destroy
+        Conversation.find_by(id: keep&.id)&.destroy
+        Conversation.find_by(id: orphan&.id)&.destroy
+      end
+    end
+
     context 'with default batch size' do
       it 'removes unreferenced statuses' do
         expect { subject }
