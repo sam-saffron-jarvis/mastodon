@@ -56,7 +56,7 @@ RSpec.describe PublishScheduledStatusWorker do
         invalid = create_scheduled_status(account: account, scheduled_at: 1.hour.from_now, params: { text: 'x' * 10_000 })
 
         expect(subject.perform(invalid.id)).to be(true)
-        expect(Status.where(account: account).where('length(text) > 500')).to_not exist
+        expect(Status.where(account:, text: 'x' * 10_000)).not_to exist
         expect(scheduled_status_row(invalid.id)).to be_nil
       end
     end

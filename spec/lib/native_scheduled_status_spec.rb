@@ -29,12 +29,15 @@ RSpec.describe NativeScheduledStatus do
     SQL
   end
 
-  describe 'retirement SS-RET-01' do
-    it 'removes the model and every association read' do
-      expect(Object.const_defined?(:ScheduledStatus, false)).to be(false)
-      expect(Account.reflect_on_association(:scheduled_statuses)).to be_nil
-      expect(MediaAttachment.reflect_on_association(:scheduled_status)).to be_nil
-      expect(Rails.root.join('app', 'models', 'scheduled_status.rb', 'scheduled_status.rb')).to_not exist
+  describe 'schedule ownership' do
+    it 'does not return another owner’s record or reserved uploads in the page' do
+      other = Fabricate(:account)
+      media = Fabricate(:media_attachment, account: other)
+      row = create_scheduled_status(account: other, media: [media])
+
+      expect(described_class.page(account.id, limit: 20, options: {})).to be_empty
+      expect { described_class.find_owned!(account.id, row.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(media.reload.scheduled_status_id).to eq(row.id)
     end
   end
 
