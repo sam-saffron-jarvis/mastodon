@@ -362,6 +362,7 @@ module Mastodon
         MediaAttachmentQueries::DeleteMany MediaAttachmentQueries::ClearShortcodes MediaAttachmentQueries::ClearCachedFiles
         StatusGraphQueries::AddStatusTag StatusGraphQueries::RemoveStatusTag StatusGraphQueries::DeleteStatusTags
         StatusGraphQueries::UnattachedMediaForAccount[lock]
+        StatusGraphQueries::AccountMediaForUpdate[lock]
         StatusGraphQueries::AttachMediaAttachment[timestamp] StatusGraphQueries::AttachMediaAttachmentsByIds
         StatusGraphQueries::SilenceMentions StatusGraphQueries::DeleteTaggedObjectsByIds
         NativeFeaturedTagQueries::Insert NativeFeaturedTagQueries::InsertAll NativeFeaturedTagQueries::UpdateName
