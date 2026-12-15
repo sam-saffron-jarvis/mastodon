@@ -7,6 +7,8 @@ class Api::V1::BookmarksController < Api::BaseController
 
   def index
     statuses = results.map(&:status)
+    HomeStatusPage.preload(statuses, render_media: true)
+    HomeStatusPage.preload_quote_targets(statuses)
     render json: statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(statuses, current_account.id)
   end
 

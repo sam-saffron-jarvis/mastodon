@@ -43,7 +43,10 @@ RSpec.describe 'Bookmarked status page and bearer boundaries', :clean_committed_
 
   it 'paginates a full page using bookmark IDs and exclusive bounds', :aggregate_failures do
     older, *bookmarks = Fabricate.times(21, :bookmark, account: viewer)
-    read_page
+    labels = read_page
+    expect(labels.count('HomeStatusPageQueries::Payloads')).to eq(1)
+    expect(labels.count('HomeStatusPageQueries::Authors')).to eq(1)
+    expect(labels).not_to include('StatusGraphQueries::StatusStatForStatus')
     expect(response.parsed_body.pluck('id')).to eq(bookmarks.reverse.map { |bookmark| bookmark.status_id.to_s })
     expect(response).to include_pagination_headers(next: api_v1_bookmarks_url(max_id: bookmarks.first.id), prev: api_v1_bookmarks_url(min_id: bookmarks.last.id))
 
