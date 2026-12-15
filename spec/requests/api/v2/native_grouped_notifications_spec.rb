@@ -179,13 +179,14 @@ RSpec.describe 'Grouped notification pages' do
       cold = Fabricate(:custom_emoji, domain: poll_owner.domain, shortcode: 'grouped_cold', visible_in_picker: false)
       Fabricate(:poll_vote, poll:, choice: 0)
       EntityCache.instance.emoji([warm.shortcode], poll_owner.domain)
-      Rails.cache.delete('emoji:grouped_cold:poll-render.example')
+      cold_key = EntityCache.instance.to_key(:emoji, cold.shortcode, poll_owner.domain)
+      Rails.cache.delete(cold_key)
       allow(GroupedNotificationPollReads).to receive(:with).and_call_original
 
       labels = capture_notifications(/\Asql\.qsql(?:\.entity_cache)?\z/) { read_notifications(poll_params) }.map { |event| event.payload[:label] }
       expect(response.parsed_body.dig(:statuses, 0, :poll)).to include(voted: false, own_votes: [], emojis: [include(shortcode: warm.shortcode), include(shortcode: cold.shortcode, visible_in_picker: false)])
       expect(labels.grep(/PollVoteQueries::(?:Voted|Choices)|EntityCacheQueries::Emojis\[remote\]/)).to contain_exactly('PollVoteQueries::Voted', 'PollVoteQueries::Choices', 'EntityCacheQueries::Emojis[remote]')
-      expect(Rails.cache.read('emoji:grouped_cold:poll-render.example')).to be_a(CustomEmoji).and eq(cold)
+      expect(Rails.cache.read(cold_key)).to include('id' => cold.id, 'visible_in_picker' => false)
       expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: CustomEmoji).once
       expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: ApplicationRecord).twice
 
