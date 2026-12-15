@@ -76,8 +76,8 @@ RSpec.describe Account::Counters do
       )
 
       expect { account.decrement_count!(:statuses_count) }
-        .to change(account_stat.reload, :statuses_count).by(-1)
-        .and not_change(account_stat.reload, :last_status_at)
+        .to change { account_stat.reload.statuses_count }.by(-1)
+        .and not_change { account_stat.reload.last_status_at }
     end
   end
 

@@ -5,10 +5,38 @@ require 'rails_helper'
 RSpec.describe Account do
   it_behaves_like 'Reviewable'
 
-  describe 'Associations' do
-    it { is_expected.to have_many(:account_notes).inverse_of(:account) }
-    it { is_expected.to have_many(:action_logs).class_name('Admin::ActionLog') }
-    it { is_expected.to have_many(:targeted_account_notes).inverse_of(:target_account) }
+  describe 'account relationships' do
+    let(:owner) { Fabricate(:account) }
+    let(:other) { Fabricate(:account) }
+
+    it 'scopes private notes by author and target independently', :aggregate_failures do
+      note = Fabricate(:account_note, account: owner, target_account: other)
+      Fabricate(:account_note, account: other, target_account: owner)
+      found = AccountNote.find_pair(owner.id, other.id)
+      expect(found.id).to eq(note.id)
+      expect(found.account).to eq(owner)
+      expect(found.target_account).to eq(other)
+    end
+
+    it 'deletes only the action logs of the specified actor', :aggregate_failures do
+      log = Fabricate(:action_log, account: owner, target: other)
+      survivor = Fabricate(:action_log, account: other, target: owner)
+      expect(Admin::ActionLog.find(log.id).account).to eq(owner)
+      Admin::ActionLog.delete_for_account(owner.id)
+      expect { Admin::ActionLog.find(log.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(Admin::ActionLog.find(survivor.id).account).to eq(other)
+    end
+
+    it 'finds notes targeting the account regardless of who wrote them', :aggregate_failures do
+      third = Fabricate(:account)
+      Fabricate(:account_note, account: other, target_account: owner)
+      Fabricate(:account_note, account: third, target_account: owner)
+      Fabricate(:account_note, account: owner, target_account: other)
+      notes = []
+      AccountNote.each_targeted_note(owner.id) { |note, _locale| notes << note }
+      expect(notes.map(&:account)).to contain_exactly(other, third)
+      expect(notes.map(&:target_account)).to all(eq(owner))
+    end
   end
 
   context 'with an account record' do
@@ -386,7 +414,7 @@ RSpec.describe Account do
       status = Fabricate(:status, account: subject)
       expect(subject.reload.statuses_count).to eq 1
       clean_status = Status.find(status.id)
-      expect(clean_status.association(:account).loaded?).to be false
+      expect(clean_status.instance_variable_defined?(:@account)).to be(false)
       clean_status.destroy
       expect(subject.reload.statuses_count).to eq 0
     end
