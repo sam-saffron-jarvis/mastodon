@@ -140,7 +140,8 @@ class UserMailer < Devise::Mailer
     return unless @resource.active_for_authentication?
 
     @suggestions = AccountSuggestions.new(@resource.account).get(5)
-    @tags = Trends.tags.query.allowed.limit(5)
+    @tags = Trends.tags.query.allowed.limit(5).to_a
+    @tag_authors = welcome_tag_authors(@tags.map(&:id).uniq)
     @has_account_fields = @resource.account.display_name.present? || @resource.account.note.present? || @resource.account.avatar.present?
     @has_active_relationships = @resource.account.active_relationships.exists?
     @has_statuses = @resource.account.statuses.exists?
@@ -253,6 +254,11 @@ class UserMailer < Devise::Mailer
   end
 
   private
+
+  def welcome_tag_authors(ids)
+    rows = Account.read { |db| WelcomeMail::Queries::RecentPublicAuthors.call(db, tag_ids: ids) }
+    rows.transform_values { |authors| authors.map { |row| Account.instantiate(row.account_attributes) } }
+  end
 
   def default_devise_subject
     I18n.t(:subject, scope: ['devise.mailer', action_name])

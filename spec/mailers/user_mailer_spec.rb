@@ -339,6 +339,21 @@ RSpec.describe UserMailer do
         .and not_include("##{ranked_tags.last.display_name} ", "##{unreviewed_tag.display_name} ")
     end
 
+    it 'only renders avatars of the three most recent eligible public authors for a tag' do
+      tag = ranked_tags.first
+      excluded = %i(silenced suspended requested_deletion).map { |flag| Fabricate(:account, flag => true, avatar: attachment_fixture('avatar-high.gif')) }
+      permitted = Array.new(4) { Fabricate(:account, avatar: attachment_fixture('avatar-high.gif')) }
+      permitted.each { |account| Fabricate(:status, account:).tags << tag }
+      excluded.each { |account| Fabricate(:status, account:).tags << tag }
+      private_author = Fabricate(:account, avatar: attachment_fixture('avatar-high.gif'))
+      Fabricate(:status, account: private_author, visibility: :private).tags << tag
+
+      html = Nokogiri::HTML(mail.html_part.body.decoded)
+      hashtag = html.css('.email-mini-hashtag-td').find { |node| node.at_css('h3').text == "##{tag.display_name}" }
+      avatars = hashtag.css('.email-mini-hashtag-img-td img').map { |img| img['src'] }
+      expect(avatars.map { |url| URI.parse(url).path }).to eq(permitted.last(3).reverse.map { |account| URI.parse(account.avatar.url).path })
+    end
+
     it_behaves_like 'delivery to memorialized user'
   end
 
