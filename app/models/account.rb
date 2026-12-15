@@ -1930,7 +1930,6 @@ class Account
       [Status, :account_id], [Keypair, :account_id],
       [EmailSubscription, :account_id], [GeneratedAnnualReport, :account_id],
       [AccountDeletionRequest, :account_id], [FollowRecommendationSuppression, :account_id],
-      [NotificationPolicy, :account_id],
       [User, :account_id], [Follow, :account_id], [Follow, :target_account_id],
       [Block, :account_id], [Block, :target_account_id],
       [BulkImport, :account_id],

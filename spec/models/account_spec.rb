@@ -9,6 +9,16 @@ RSpec.describe Account do
     let(:owner) { Fabricate(:account) }
     let(:other) { Fabricate(:account) }
 
+    it 'cascades notification policies only for the deleted account', :aggregate_failures do
+      NotificationPolicy.create!(account_id: owner.id)
+      survivor = NotificationPolicy.create!(account_id: other.id)
+
+      owner.destroy!
+
+      expect(NotificationPolicy.find_by(account_id: owner.id)).to be_nil
+      expect(NotificationPolicy.find_by(account_id: other.id).id).to eq(survivor.id)
+    end
+
     it 'scopes private notes by author and target independently', :aggregate_failures do
       note = Fabricate(:account_note, account: owner, target_account: other)
       Fabricate(:account_note, account: other, target_account: owner)
