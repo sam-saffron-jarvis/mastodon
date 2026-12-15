@@ -398,16 +398,6 @@ class Quote
     self.quoted_account = quoted_status&.account unless quoted_account_id
   end
 
-  def account=(record)
-    @account = record
-    self.account_id = record&.id
-  end
-
-  def quoted_account=(record)
-    @quoted_account = record
-    self.quoted_account_id = record&.id
-  end
-
   def validate_visibility
     return if account_id == quoted_account_id || quoted_status.nil? || quoted_status.distributable?
 

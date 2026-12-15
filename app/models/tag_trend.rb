@@ -58,6 +58,7 @@ class TagTrend
 
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
+      attrs = { tag_id: attrs[:tag]&.id } if attrs.keys == [:tag]
       if attrs.keys == [:tag_id]
         row = read { |db| StatusGraphQueries::TagTrendByTag.call(db, tag_id: attrs[:tag_id]) }
         return row && instantiate(row.to_h.stringify_keys)

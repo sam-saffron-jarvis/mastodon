@@ -921,6 +921,7 @@ module StatusGraphQueries
     SELECT * FROM preview_cards WHERE id = ANY(:ids::bigint[])
   SQL
   FindStatusTrend = one 'SELECT * FROM status_trends WHERE id = :id'
+  StatusTrendByStatus = one 'SELECT * FROM status_trends WHERE status_id = :status_id'
   InsertStatusTrend = one <<~SQL
     INSERT INTO status_trends (allowed, language, rank, score, account_id, status_id)
     VALUES (:allowed, :language, :rank, :score, :account_id, :status_id) RETURNING *

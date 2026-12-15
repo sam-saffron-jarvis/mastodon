@@ -148,12 +148,12 @@ class Status
     @thread = Status.find_by(id: attrs['in_reply_to_id']) if @thread.nil? && attrs['in_reply_to_id']
     @reblog = reblog if reblog
     @conversation = conversation if conversation
-    @quote = quote if quote
     @preloadable_poll = poll if poll
     @poll_attributes = poll_attributes if poll_attributes
     @media_attachments = media_attachments if media_attachments
     self.override_timestamps = override_timestamps if override_timestamps
     super(attrs)
+    self.quote = quote if quote
     build_poll_from_attributes if @poll_attributes
   end
 
@@ -367,7 +367,7 @@ class Status
   end
 
   def quote=(record)
-    @quote = record
+    assign_pending_quote(record)
   end
 
   def assign_pending_quote(record)
@@ -780,6 +780,10 @@ class Status
     else
       update_status_stat!(key => [public_send(key) - 1, 0].max)
     end
+  end
+
+  def trend
+    id && StatusTrend.find_by(status_id: id)
   end
 
   def trendable?

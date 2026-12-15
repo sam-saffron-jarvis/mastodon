@@ -100,6 +100,11 @@ class PreviewCardTrend
     true
   end
 
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
+
   def update!(attributes)
     assign_attributes(attributes)
     save!
@@ -110,6 +115,7 @@ class PreviewCardTrend
     mark_destroyed
     self
   end
+  alias destroy! destroy
 
   def allowed?
     !!self[:allowed]

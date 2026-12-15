@@ -61,6 +61,14 @@ class StatusTrend
       write { |db| RankedTrendQueries::RecalculateStatusRanks.call(db) }
     end
 
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      return super unless attrs.keys == [:status_id]
+
+      row = read { |db| StatusGraphQueries::StatusTrendByStatus.call(db, status_id: attrs[:status_id]) }
+      row && instantiate(row.to_h)
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindStatusTrend.call(db, id: cast) } if cast)

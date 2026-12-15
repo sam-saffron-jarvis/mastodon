@@ -168,6 +168,11 @@ class PreviewCard
     @trend = id && PreviewCardTrend.find_by(preview_card_id: id)
   end
 
+  def trend=(record)
+    record.preview_card = self if record
+    @trend = record
+  end
+
   def create_trend!(attributes = {})
     unless persisted?
       raise Mastodon::Persistence::RecordNotSaved, 'Cannot create a trend for an unsaved preview card'
