@@ -185,40 +185,9 @@ class Api::V1::StatusesController < Api::BaseController
     id = status_params[:in_reply_to_id]
     return if id.blank?
 
-    if canonical_status_id?(id)
-      row = snapshot_reply_parent(id)
-      if row != :stock
-        @thread = visible_reply_parent(row)
-        return
-      end
-    end
-
-    @thread = Status.find(id)
-    authorize(@thread, :show?)
+    @thread = Posting::ReplyParent.find!(id, current_account)
   rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     render json: { error: I18n.t('statuses.errors.in_reply_not_found') }, status: 404
-  end
-
-  def snapshot_reply_parent(id)
-    viewer = current_account
-    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer.id, viewer_domain: viewer.domain)
-    rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
-      raise unless QsqlReadFallback.recoverable?(e, db)
-
-      :stock
-    end
-  end
-
-  def visible_reply_parent(row)
-    # Check visibility and hydrate the parent from the very same snapshot.
-    raise Mastodon::Persistence::RecordNotFound unless row&.allowed
-
-    Status.instantiate(row.to_h.stringify_keys.except('allowed'))
-  end
-
-  def canonical_status_id?(id)
-    (id.is_a?(String) || id.is_a?(Integer)) && id.to_s.match?(/\A[1-9]\d{0,18}\z/) && id.to_i < (2**63)
   end
 
   def set_quoted_status

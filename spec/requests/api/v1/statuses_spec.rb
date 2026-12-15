@@ -445,6 +445,49 @@ RSpec.describe '/api/v1/statuses' do
           expect { subject }.not_to change(Status, :count)
           expect(response).to have_http_status(:not_found)
         end
+
+        it 'allows a follower to reply to a private parent', :aggregate_failures do
+          parent.update!(visibility: :private)
+          user.account.follow!(parent.account)
+
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s)
+          expect(parent.reload.replies_count).to eq(1)
+        end
+
+        it 'lets a mentioned recipient reply to a private mention without forcing distribution', :aggregate_failures do
+          parent.update!(visibility: :direct)
+          Fabricate(:mention, status: parent, account: user.account)
+
+          post '/api/v1/statuses', headers: headers, params: params.merge(visibility: :direct)
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s, visibility: 'direct')
+          expect(parent.reload.replies_count).to eq(0)
+        end
+
+        it 'does not write or charge when the public parent author blocked the viewer', :aggregate_failures do
+          parent.account.block!(user.account)
+
+          expect { subject }.not_to change(Status, :count)
+
+          expect(response).to have_http_status(:not_found)
+          expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
+          expect(RateLimiter.new(user.account, family: :statuses).to_headers['X-RateLimit-Remaining']).to eq('300')
+          expect(DistributionWorker.jobs).to be_empty
+        end
+
+        it 'does not reply to a discarded parent or leak that it existed', :aggregate_failures do
+          parent.discard!
+
+          expect { subject }.not_to change(Status, :count)
+
+          expect(response).to have_http_status(:not_found)
+          expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
+          expect(ActivityPub::DistributionWorker.jobs).to be_empty
+        end
       end
 
       context 'with missing thread' do
