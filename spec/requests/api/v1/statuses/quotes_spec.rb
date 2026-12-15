@@ -8,10 +8,11 @@ RSpec.describe 'API V1 Statuses Quotes' do
 
   describe 'GET /api/v1/statuses/:status_id/quotes' do
     subject do
-      get "/api/v1/statuses/#{status.id}/quotes", headers: headers, params: { limit: 2 }
+      get "/api/v1/statuses/#{status.id}/quotes", headers: headers, params: { limit: 2 }.merge(cursors)
     end
 
     let(:scopes) { 'read:statuses' }
+    let(:cursors) { {} }
 
     let(:status) { Fabricate(:status, account: user.account) }
     let!(:accepted_quote) { Fabricate(:quote, quoted_status: status, state: :accepted) }
@@ -49,6 +50,34 @@ RSpec.describe 'API V1 Statuses Quotes' do
           )
       end
 
+      context 'with quote ID cursors' do
+        let(:cursors) { { max_id: accepted_private_quote.id, since_id: accepted_quote.id - 1 } }
+
+        it 'uses quote IDs rather than quoting status IDs as bounds' do
+          subject
+
+          expect(response).to have_http_status(200)
+          expect(response.parsed_body.pluck(:id)).to eq [accepted_quote.status.id.to_s]
+          expect(response).to include_pagination_headers(prev: api_v1_status_quotes_url(limit: 2, since_id: accepted_quote.id))
+        end
+      end
+
+      it 'excludes blocked quoting accounts before taking the page, even for the quoted author' do
+        user.account.block!(accepted_private_quote.account)
+        older_quote = Fabricate(:quote, quoted_status: status, state: :accepted)
+        blocked_quote = Fabricate(:quote, status: Fabricate(:status, account: accepted_private_quote.account), quoted_status: status, state: :accepted)
+
+        subject
+
+        expect(response).to have_http_status(200)
+        expect(response.parsed_body.pluck(:id)).to eq [older_quote.status.id.to_s, accepted_quote.status.id.to_s]
+        expect(response.parsed_body.pluck(:id)).not_to include(blocked_quote.status_id.to_s)
+        expect(response).to include_pagination_headers(
+          prev: api_v1_status_quotes_url(limit: 2, since_id: older_quote.id),
+          next: api_v1_status_quotes_url(limit: 2, max_id: accepted_quote.id)
+        )
+      end
+
       context 'with a different user than the post owner' do
         let(:status) { Fabricate(:status) }
 
@@ -73,7 +102,7 @@ RSpec.describe 'API V1 Statuses Quotes' do
             .to_not include(
               include(id: rejected_quote.status.id.to_s),
               include(id: pending_quote.status.id.to_s),
-              include(id: accepted_private_quote.id.to_s)
+              include(id: accepted_private_quote.status.id.to_s)
             )
         end
       end
@@ -117,6 +146,16 @@ RSpec.describe 'API V1 Statuses Quotes' do
           expect(response.content_type)
             .to start_with('application/json')
         end
+      end
+
+      it 'does not revoke a quote through the URL of another status by the same owner' do
+        other_status = Fabricate(:status, account: user.account)
+
+        expect do
+          post "/api/v1/statuses/#{other_status.id}/quotes/#{quote.status_id}/revoke", headers: headers
+        end.not_to(change { quote.reload.state })
+
+        expect(response).to have_http_status(404)
       end
 
       it 'revokes the quote and returns HTTP success' do

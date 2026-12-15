@@ -20,7 +20,7 @@ class ActivityPub::QuoteAuthorizationsController < ActivityPub::BaseController
   end
 
   def set_quote_authorization
-    @quote = Quote.find_accepted_authorization!(params[:id], quoted_account_id: @account.id)
+    @quote = Quotes::Read.accepted_authorization!(params[:id], quoted_account_id: @account.id)
     return not_found unless @quote.status.present? && @quote.quoted_status.present?
 
     authorize @quote.quoted_status, :show?

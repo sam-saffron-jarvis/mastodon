@@ -33,6 +33,25 @@ RSpec.describe 'ActivityPub QuoteAuthorization endpoint' do
       end
     end
 
+    context 'with an accepted self-quote of a followers-only post' do
+      let(:status) { Fabricate(:status, account: account, visibility: :private) }
+      let(:quote) { Fabricate(:quote, status: Fabricate(:status, account: account), quoted_status: status, state: :accepted) }
+
+      it 'does not disclose the authorization to an anonymous requester' do
+        get account_quote_authorization_url(quote.quoted_account, quote)
+
+        expect(response).to have_http_status(404)
+      end
+    end
+
+    it 'does not expose an authorization when the quoting status was discarded' do
+      quote.status.discard!
+
+      get account_quote_authorization_url(quote.quoted_account, quote)
+
+      expect(response).to have_http_status(404)
+    end
+
     context 'with a rejected quote' do
       before do
         quote.reject!

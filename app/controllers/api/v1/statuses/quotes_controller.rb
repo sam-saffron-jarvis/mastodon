@@ -25,7 +25,7 @@ class Api::V1::Statuses::QuotesController < Api::V1::Statuses::BaseController
   private
 
   def set_quote
-    @quote = @status.quotes.find_by!(status_id: params[:id])
+    @quote = Quotes::Read.for_revocation!(quoted_status_id: @status.id, status_id: params[:id])
   end
 
   def set_statuses
@@ -45,18 +45,13 @@ class Api::V1::Statuses::QuotesController < Api::V1::Statuses::BaseController
   end
 
   def load_statuses
-    parts = []
-    binds = { quoted_status_id: @status.id, limit: limit_param(DEFAULT_STATUSES_LIMIT) }
-    if params[:max_id].present?
-      parts << :max_id
-      binds[:max_id] = params[:max_id].to_i
-    end
-    if params[:since_id].present?
-      parts << :since_id
-      binds[:since_id] = params[:since_id].to_i
-    end
-    query = parts.empty? ? StatusGraphQueries::QuotesAcceptedStatuses : StatusGraphQueries::QuotesAcceptedStatuses.variant(*parts)
-    Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+    Quotes::Read.accepted_statuses(
+      quoted_status_id: @status.id,
+      viewer: current_account,
+      limit: limit_param(DEFAULT_STATUSES_LIMIT),
+      max_id: params[:max_id],
+      since_id: params[:since_id]
+    )
   end
 
   def next_path
