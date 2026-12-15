@@ -1098,6 +1098,10 @@ class Report
     id&.to_s
   end
 
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   def ==(other)
     other.instance_of?(self.class) && !id.nil? && other.id == id
   end

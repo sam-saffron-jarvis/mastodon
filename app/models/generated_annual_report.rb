@@ -161,6 +161,10 @@ class GeneratedAnnualReport
     self
   end
 
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
   end
