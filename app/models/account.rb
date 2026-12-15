@@ -1103,62 +1103,36 @@ class Account
 
   def destroy_dependent_rows
     # Statuses, polls, mentions, and email subscriptions cascade from the account delete.
-    [
-      [AccountModerationNote, :account_id], [AccountModerationNote, :target_account_id],
-      [AccountWarning, :account_id], [AccountWarning, :target_account_id],
-      [Admin::ActionLog, :account_id],
-      [MediaAttachment, :account_id],
-      [NotificationPermission, :account_id],
-      [NotificationRequest, :account_id], [Notification, :account_id],
-      [Notification, :from_account_id],
-      [ReportNote, :account_id], [Report, :account_id], [Report, :target_account_id],
-      [Keypair, :account_id],
-      [GeneratedAnnualReport, :account_id],
-      [AccountDeletionRequest, :account_id], [FollowRecommendationSuppression, :account_id],
-      [Follow, :account_id], [Follow, :target_account_id],
-      [Block, :account_id], [Block, :target_account_id],
-      [BulkImport, :account_id],
-    ].each do |klass, column|
-      if klass == MediaAttachment
-        MediaAttachment.each_for_account(id, &:destroy)
-      elsif klass == Admin::ActionLog
-        Admin::ActionLog.delete_for_account(id)
-      elsif klass == AccountModerationNote
-        if column == :target_account_id
-          AccountModerationNote.delete_about_accounts([id])
-        else
-          AccountModerationNote.authored_by(id).each(&:destroy)
-        end
-      elsif klass == Notification
-        column == :account_id ? Notification.destroy_received_by(id) : Notification.destroy_sent_by(id)
-      elsif klass == NotificationPermission || klass == NotificationRequest
-        klass.destroy_for_account(id)
-      elsif klass == GeneratedAnnualReport
-        GeneratedAnnualReport.delete_for_account(id)
-      elsif klass == AccountDeletionRequest
-        AccountDeletionRequest.delete_for_account(id)
-      elsif klass == FollowRecommendationSuppression
-        FollowRecommendationSuppression.remove_for_accounts([id])
-      elsif klass == AccountWarning
-        warnings = column == :account_id ? AccountWarning.issued_by(id) : AccountWarning.targeting_account(id)
-        warnings.each(&:destroy)
-      elsif klass == ReportNote
-        ReportNote.authored_by(id).each(&:destroy)
-      elsif klass == Report
-        reports = column == :account_id ? Report.filed_by_account(id) : Report.targeting_account(id)
-        reports.each(&:destroy)
-      elsif klass == Block
-        blocks = column == :account_id ? Block.outgoing(id) : Block.incoming(id)
-        blocks.each(&:destroy)
-      elsif klass == BulkImport
-        BulkImport.delete_for_account(id)
-      elsif klass.respond_to?(:where)
-        klass.where(column => id).destroy_all
-      end
-    rescue StandardError => e
-      Rails.logger.warn("account dependent cleanup #{klass} failed: #{e.class}: #{e.message}")
-    end
+    cleanup_dependency(AccountModerationNote) { AccountModerationNote.authored_by(id).each(&:destroy) }
+    cleanup_dependency(AccountModerationNote) { AccountModerationNote.delete_about_accounts([id]) }
+    cleanup_dependency(AccountWarning) { AccountWarning.issued_by(id).each(&:destroy) }
+    cleanup_dependency(AccountWarning) { AccountWarning.targeting_account(id).each(&:destroy) }
+    cleanup_dependency(Admin::ActionLog) { Admin::ActionLog.delete_for_account(id) }
+    cleanup_dependency(MediaAttachment) { MediaAttachment.each_for_account(id, &:destroy) }
+    cleanup_dependency(NotificationPermission) { NotificationPermission.destroy_for_account(id) }
+    cleanup_dependency(NotificationRequest) { NotificationRequest.destroy_for_account(id) }
+    cleanup_dependency(Notification) { Notification.destroy_received_by(id) }
+    cleanup_dependency(Notification) { Notification.destroy_sent_by(id) }
+    cleanup_dependency(ReportNote) { ReportNote.authored_by(id).each(&:destroy) }
+    cleanup_dependency(Report) { Report.filed_by_account(id).each(&:destroy) }
+    cleanup_dependency(Report) { Report.targeting_account(id).each(&:destroy) }
+    cleanup_dependency(Keypair) { Keypair.where(account_id: id).destroy_all }
+    cleanup_dependency(GeneratedAnnualReport) { GeneratedAnnualReport.delete_for_account(id) }
+    cleanup_dependency(AccountDeletionRequest) { AccountDeletionRequest.delete_for_account(id) }
+    cleanup_dependency(FollowRecommendationSuppression) { FollowRecommendationSuppression.remove_for_accounts([id]) }
+    cleanup_dependency(Follow) { Follow.where(account_id: id).destroy_all }
+    cleanup_dependency(Follow) { Follow.where(target_account_id: id).destroy_all }
+    cleanup_dependency(Block) { Block.outgoing(id).each(&:destroy) }
+    cleanup_dependency(Block) { Block.incoming(id).each(&:destroy) }
+    cleanup_dependency(BulkImport) { BulkImport.delete_for_account(id) }
   end
+
+  def cleanup_dependency(klass)
+    yield
+  rescue StandardError => e
+    Rails.logger.warn("account dependent cleanup #{klass} failed: #{e.class}: #{e.message}")
+  end
+  private :cleanup_dependency
 
   def run_after_destroy_commit
     enqueue_remove_from_public_statuses_index if indexable?

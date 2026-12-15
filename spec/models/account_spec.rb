@@ -32,6 +32,19 @@ RSpec.describe Account do
     let(:owner) { Fabricate(:account) }
     let(:other) { Fabricate(:account) }
 
+    it 'continues with subsequent dependencies after logging a cleanup failure' do
+      FollowRecommendationSuppression.create!(account: owner)
+      survivor = FollowRecommendationSuppression.create!(account: other)
+      allow(AccountDeletionRequest).to receive(:delete_for_account).with(owner.id).and_raise('cleanup interrupted')
+      allow(Rails.logger).to receive(:warn).and_call_original
+
+      owner.destroy_dependent_rows
+
+      expect(Rails.logger).to have_received(:warn).with(/account dependent cleanup AccountDeletionRequest failed: RuntimeError: cleanup interrupted/)
+      expect(owner.follow_recommendation_suppression).to be_nil
+      expect(other.follow_recommendation_suppression).to eq(survivor)
+    end
+
     it 'cascades notification policies only for the deleted account', :aggregate_failures do
       NotificationPolicy.create!(account_id: owner.id)
       survivor = NotificationPolicy.create!(account_id: other.id)
