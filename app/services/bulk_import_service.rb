@@ -132,7 +132,7 @@ class BulkImportService < BaseService
 
     if @import.overwrite?
       @account.domain_blocks.find_each do |domain_block|
-        domain = domains.delete(domain_block)
+        domain = domains.delete(domain_block.domain)
 
         @account.unblock_domain!(domain_block.domain) if domain.nil?
       end
