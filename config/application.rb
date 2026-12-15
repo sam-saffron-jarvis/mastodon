@@ -76,8 +76,10 @@ module Mastodon
     # Initialize configuration defaults for originally generated Rails version.
     config.load_defaults 8.1
 
-    # Keep Qsql.source on Rails. The separate pool is used only by the
-    # admitted HomeTimelineDatabase paths, with read-only leases by default.
+    # A feature may keep its SQL beside its commands. Both directories must be
+    # loaded before qsql checks write grants, even without Rails eager loading.
+    config.qsql.query_globs = %w(app/queries/**/*.rb app/features/**/queries.rb)
+
     if Mastodon::QsqlRuntime.ar_free?
       # Qsql.with uses our standalone Qsql::Pool source (config/initializers/qsql_runtime.rb).
       config.qsql.pools = :direct
@@ -163,6 +165,9 @@ module Mastodon
         Announcements::Queries::Expire
         Announcements::Queries::MarkNotified
         Announcements::Queries::Delete
+        AnnouncementMuteQueries::Insert AnnouncementMuteQueries::LockedFindId
+        AnnouncementMuteQueries::DeleteForAnnouncement AnnouncementMuteQueries::DeleteForAccount
+        AnnouncementReactionQueries::Insert AnnouncementReactionQueries::Delete
       ).freeze,
       site_upload_write: %w(
         SiteUploadQueries::Insert
