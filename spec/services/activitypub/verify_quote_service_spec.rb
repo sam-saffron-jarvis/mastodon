@@ -30,9 +30,12 @@ RSpec.describe ActivityPub::VerifyQuoteService do
       context 'with an already-verified quote' do
         let(:quote) { Fabricate(:quote, status: status, quoted_status: quoted_status, approval_uri: approval_uri_record, state: :accepted) }
 
-        it 'rejects the quote' do
+        it 'revokes the quote, clears its approval URI, and removes it from the target count', :aggregate_failures do
+          quote
           expect { subject.call(quote, approval_uri_arg) }
-            .to change(quote, :state).to('revoked')
+            .to change(quote, :state).from('accepted').to('revoked')
+            .and change { quoted_status.reload.quotes_count }.from(1).to(0)
+          expect(quote.reload.approval_uri).to be_nil
         end
       end
     end
@@ -81,9 +84,11 @@ RSpec.describe ActivityPub::VerifyQuoteService do
       end
 
       context 'with a valid activity for already-fetched posts' do
-        it 'updates the status' do
+        it 'updates the persisted quote and counts it exactly once', :aggregate_failures do
           expect { subject.call(quote, approval_uri_arg) }
-            .to change(quote, :state).to('accepted')
+            .to change { quote.reload.state }.from('pending').to('accepted')
+            .and change { quoted_status.reload.quotes_count }.from(0).to(1)
+          expect(quote.approval_uri).to eq(approval_uri)
 
           expect(a_request(:get, approval_uri))
             .to have_been_made.once
@@ -288,5 +293,20 @@ RSpec.describe ActivityPub::VerifyQuoteService do
     let(:approval_uri_record) { approval_uri }
 
     it_behaves_like 'common behavior'
+  end
+
+  context 'when the quoted author is local' do
+    let(:quoted_account) { Fabricate(:account) }
+    let(:approval_uri_record) { nil }
+    let(:approval_uri) { 'https://example.invalid/forged-approval' }
+
+    it 'does not fetch or accept remote approval for a local target', :aggregate_failures do
+      request = stub_request(:get, approval_uri)
+      expect { subject.call(quote, approval_uri) }
+        .to not_change { quote.reload.state }.from('pending')
+        .and not_change { quoted_status.reload.quotes_count }.from(0)
+
+      expect(request).not_to have_been_requested
+    end
   end
 end
