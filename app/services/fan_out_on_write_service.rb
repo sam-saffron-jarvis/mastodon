@@ -3,6 +3,8 @@
 class FanOutOnWriteService < BaseService
   include Redisable
 
+  BATCH_SIZE = 1_000
+
   # Push a status into home and mentions feeds
   # @param [Status] status
   # @param [Hash] options
@@ -66,8 +68,7 @@ class FanOutOnWriteService < BaseService
   end
 
   def notify_mentioned_accounts!
-    mentions = @status.active_mentions.select { |mention| mention.account&.local? }
-    mentions.each_slice(1_000) do |batch|
+    each_recipient_batch(NotificationDelivery::Queries::LocalMentionBatch, status_id: @status.id) do |batch|
       LocalNotificationWorker.push_bulk(batch) do |mention|
         options = { 'silenced' => true } if @options[:silenced_account_ids]&.include?(mention.account_id)
 
@@ -103,7 +104,7 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_all_followers!
-    @account.followers_for_local_distribution.select(:id).reorder(nil).find_in_batches do |followers|
+    each_recipient_batch(NotificationDelivery::Queries::LocalFollowerBatch, author_id: @account.id, active_since: User::Activity::ACTIVE_DURATION.ago) do |followers|
       FeedInsertWorker.push_bulk(followers) do |follower|
         [@status.id, follower.id, 'home', { 'update' => update? }]
       end
@@ -127,12 +128,30 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_mentioned_followers!
-    follower_ids = @account.followers_for_local_distribution.pluck(:id)
-    mentions = @status.active_mentions.select { |mention| follower_ids.include?(mention.account_id) }
-    mentions.each_slice(1_000) do |batch|
-      FeedInsertWorker.push_bulk(batch) do |mention|
+    each_recipient_batch(NotificationDelivery::Queries::MentionedLocalFollowerBatch, author_id: @account.id, status_id: @status.id,
+                                                                               active_since: User::Activity::ACTIVE_DURATION.ago) do |mentions|
+      FeedInsertWorker.push_bulk(mentions) do |mention|
         [@status.id, mention.account_id, 'home', { 'update' => update? }]
       end
+    end
+  end
+
+  def each_recipient_batch(query, **binds)
+    after_id = nil
+    loop do
+      rows = Notification.read do |db|
+        if after_id
+          query.variant(:after).call(db, **binds, after_id:, limit: BATCH_SIZE)
+        else
+          query.call(db, **binds, limit: BATCH_SIZE)
+        end
+      end
+      break if rows.empty?
+
+      yield rows
+      break if rows.size < BATCH_SIZE
+
+      after_id = rows.last.id
     end
   end
 

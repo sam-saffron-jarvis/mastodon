@@ -38,6 +38,46 @@ module NotificationDelivery
     SQL
     DirectMentionBatch.optional(:before, 'AND n.id < :before_id')
 
+    LocalMentionBatch = many <<~SQL
+      SELECT m.id, m.account_id
+      FROM mentions m
+      JOIN accounts a ON a.id = m.account_id
+      WHERE m.status_id = :status_id AND NOT m.silent AND a.domain IS NULL
+        /*after*/
+      ORDER BY m.id ASC
+      LIMIT :limit
+    SQL
+    LocalMentionBatch.optional(:after, 'AND m.id > :after_id')
+
+    LocalFollowerBatch = many <<~SQL
+      SELECT a.id
+      FROM follows f
+      JOIN accounts a ON a.id = f.account_id
+      JOIN users u ON u.account_id = a.id
+      WHERE f.target_account_id = :author_id AND a.domain IS NULL
+        AND a.requested_deletion_at IS NULL AND u.current_sign_in_at >= :active_since
+        /*after*/
+      ORDER BY a.id ASC
+      LIMIT :limit
+    SQL
+    LocalFollowerBatch.optional(:after, 'AND a.id > :after_id')
+
+    # Feed access for limited/direct posts includes silent mentions, unlike
+    # notification delivery, which must never alert a silent mention.
+    MentionedLocalFollowerBatch = many <<~SQL
+      SELECT m.id, m.account_id
+      FROM mentions m
+      JOIN accounts a ON a.id = m.account_id
+      JOIN users u ON u.account_id = a.id
+      JOIN follows f ON f.account_id = a.id AND f.target_account_id = :author_id
+      WHERE m.status_id = :status_id AND a.domain IS NULL
+        AND a.requested_deletion_at IS NULL AND u.current_sign_in_at >= :active_since
+        /*after*/
+      ORDER BY m.id ASC
+      LIMIT :limit
+    SQL
+    MentionedLocalFollowerBatch.optional(:after, 'AND m.id > :after_id')
+
     EmailStatusIds = column <<~SQL
       SELECT id
       FROM statuses

@@ -46,8 +46,8 @@ RSpec.describe FanOutOnWriteService do
 
     it 'adds status to home feed of author and followers and broadcasts', :inline_jobs do
       expect { subject.call(status) }
-        .to change(bob.notifications, :count).by(1)
-        .and change(eve.notifications, :count).by(1)
+        .to change { bob.notifications.count }.by(1)
+        .and change { eve.notifications.count }.by(1)
 
       expect(status.id)
         .to be_in(home_feed_of(alice))
@@ -66,6 +66,36 @@ RSpec.describe FanOutOnWriteService do
         .to have_received(:publish).with('timeline:public:local', match_json_values(expected_payload))
       expect(redis)
         .to have_received(:publish).with('timeline:public:media', match_json_values(expected_payload))
+    end
+
+    it 'fans out only to recently active local followers, in account order across batches', :aggregate_failures do
+      stub_const('FanOutOnWriteService::BATCH_SIZE', 1)
+      inactive = Fabricate(:user, current_sign_in_at: User::Activity::ACTIVE_DURATION.ago - 1.day).account
+      remote = Fabricate(:remote_account)
+      inactive.follow!(alice)
+      remote.follow!(alice)
+
+      subject.call(status)
+
+      jobs = FeedInsertWorker.jobs.pluck('args').select { |_, _, timeline| timeline == 'home' }
+      expect(jobs).to eq([bob.id, tom.id].sort.map { |id| [status.id, id, 'home', { 'update' => nil }] })
+    end
+
+    it 'enqueues only active local mentions, in mention order across batches', :aggregate_failures do
+      stub_const('FanOutOnWriteService::BATCH_SIZE', 1)
+      silent = Fabricate(:mention, status:, silent: true)
+      remote = Fabricate(:mention, status:, account: Fabricate(:remote_account))
+      active = status.active_mentions.to_a.reject { |mention| mention.id == remote.id }.sort_by(&:id)
+
+      subject.call(status, silenced_account_ids: [eve.id])
+
+      expected = active.map do |mention|
+        payload = [mention.account_id, mention.id, 'Mention', 'mention']
+        mention.account_id == eve.id ? payload << { 'silenced' => true } : payload
+      end
+      expect(expected.size).to eq(2)
+      expect(LocalNotificationWorker.jobs.pluck('args')).to eq(expected)
+      expect(LocalNotificationWorker).not_to have_enqueued_sidekiq_job(silent.account_id, silent.id, 'Mention', 'mention')
     end
 
     it 'pushes ordered list batches and sees a newly eligible ID in the next batch', :aggregate_failures do
@@ -109,6 +139,19 @@ RSpec.describe FanOutOnWriteService do
         .to_not be_in(home_feed_of(tom))
 
       expect_no_broadcasting
+    end
+  end
+
+  context 'when a follower is silently mentioned on a limited post' do
+    let(:visibility) { 'limited' }
+
+    it 'delivers the feed item without sending the silent mention a notification', :aggregate_failures do
+      silent = Fabricate(:mention, status:, account: tom, silent: true)
+
+      subject.call(status)
+
+      expect(FeedInsertWorker).to have_enqueued_sidekiq_job(status.id, tom.id, 'home', { 'update' => nil })
+      expect(LocalNotificationWorker).not_to have_enqueued_sidekiq_job(tom.id, silent.id, 'Mention', 'mention')
     end
   end
 
