@@ -101,20 +101,20 @@ class MoveWorker
   end
 
   def copy_account_notes!
-    @source_account.targeted_account_notes.find_each do |note|
-      text = I18n.with_locale(note.account.user_locale.presence || I18n.default_locale) do
+    AccountNote.each_targeted_note(@source_account.id) do |note, locale|
+      text = I18n.with_locale(locale.presence || I18n.default_locale) do
         I18n.t('move_handler.copy_account_note_text', acct: @source_account.acct)
       end
 
-      new_note = @target_account.targeted_account_notes.find_by(account: note.account)
+      new_note = AccountNote.find_pair(note.account_id, @target_account.id)
       if new_note.nil?
         begin
-          @target_account.targeted_account_notes.create!(account: note.account, comment: [text, note.comment].join("\n"))
+          AccountNote.create_for!(account_id: note.account_id, target_account_id: @target_account.id, comment: [text, note.comment].join("\n"))
         rescue Mastodon::Persistence::RecordInvalid
-          @target_account.targeted_account_notes.create!(account: note.account, comment: note.comment)
+          AccountNote.create_for!(account_id: note.account_id, target_account_id: @target_account.id, comment: note.comment)
         end
       else
-        new_note.update!(comment: [text, note.comment, "\n", new_note.comment].join("\n"))
+        new_note.change_comment!([text, note.comment, "\n", new_note.comment].join("\n"))
       end
     rescue Mastodon::Persistence::RecordInvalid
       nil
@@ -146,10 +146,10 @@ class MoveWorker
   end
 
   def add_account_note_if_needed!(account, &block)
-    return if @target_account.targeted_account_notes.exists?(account:)
+    return if AccountNote.exists_between?(account.id, @target_account.id)
 
     text = I18n.with_locale(account.user_locale.presence || I18n.default_locale, &block)
-    AccountNote.create!(account: account, target_account: @target_account, comment: text)
+    AccountNote.create_for!(account_id: account.id, target_account_id: @target_account.id, comment: text)
   end
 
   def skip_mute_move?(mute)

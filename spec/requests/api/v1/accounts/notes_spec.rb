@@ -39,4 +39,25 @@ RSpec.describe 'Accounts Notes API' do
       end
     end
   end
+
+  it 'writes and clears only the caller’s private note, leaving an identical write unchanged' do
+    another_author = Fabricate(:account)
+    other_note = Fabricate(:account_note, account: another_author, target_account: account, comment: 'Other private note')
+    url = "/api/v1/accounts/#{account.id}/note"
+
+    post url, params: { comment: 'My private note' }, headers: headers
+    expect(response.parsed_body).to include('note' => 'My private note')
+    original = AccountNote.find_pair(user.account_id, account.id)
+
+    travel 1.minute do
+      post url, params: { comment: 'My private note' }, headers: headers
+      expect(AccountNote.find_pair(user.account_id, account.id).updated_at).to eq(original.updated_at)
+
+      post url, params: { comment: '  ' }, headers: headers
+      expect(response.parsed_body).to include('note' => '')
+    end
+
+    expect(AccountNote.find_pair(user.account_id, account.id)).to be_nil
+    expect(other_note.reload.comment).to eq('Other private note')
+  end
 end

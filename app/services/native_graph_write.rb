@@ -50,7 +50,7 @@ class NativeGraphWrite
       return true
     end
 
-    note = @account.account_notes.find_or_initialize_by(target_account: target)
+    note = AccountNote.find_pair(@account.id, target.id) || AccountNote.new(account: @account, target_account: target)
     note.comment = comment
     return true unless note.changed?
     return unless note.valid?

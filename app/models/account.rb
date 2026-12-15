@@ -1164,12 +1164,7 @@ class Account
     end
 
     def account_note_map(target_account_ids, account_id)
-      ids = Array(target_account_ids).map(&:to_i)
-      return {} if ids.empty?
-
-      AccountNote.where(account_id: account_id).to_a.filter_map do |note|
-        [note.target_account_id, { comment: note.comment }] if ids.include?(note.target_account_id)
-      end.to_h
+      AccountNote.comments_for_targets(account_id, target_account_ids)
     end
 
     def domain_blocking_map_by_domain(target_domains, account_id)
@@ -1954,6 +1949,7 @@ class Account
     collections.find_each(&:destroy!)
     collection_items.find_each(&:destroy!)
     AccountPin.delete_links_for_account(id)
+    AccountNote.delete_links_for_account(id)
     destroy_dependent_rows
     true
   end
@@ -1961,7 +1957,6 @@ class Account
   def destroy_dependent_rows
     [
       [AccountModerationNote, :account_id], [AccountModerationNote, :target_account_id],
-      [AccountNote, :account_id], [AccountNote, :target_account_id],
       [AccountWarning, :account_id], [AccountWarning, :target_account_id],
       [Admin::ActionLog, :account_id], [AccountConversation, :account_id],
       [MediaAttachment, :account_id], [Mention, :account_id],
@@ -2223,7 +2218,6 @@ class Account
   def account_moderation_notes = AccountModerationNote.where(account_id: id)
   def targeted_moderation_notes = AccountModerationNote.where(target_account_id: id)
   def account_notes = AccountNote.where(account_id: id)
-  def targeted_account_notes = AccountNote.where(target_account_id: id)
   def endorsed_accounts
     Collection.new(kind: :endorsed, binds: { account_id: id })
   end
@@ -3019,6 +3013,12 @@ class Account
             AccountPin.reassign_outgoing!(other_account.id, id)
           else
             AccountPin.reassign_incoming!(other_account.id, id)
+          end
+        elsif klass == AccountNote
+          if attribute == :account_id
+            AccountNote.reassign_outgoing!(other_account.id, id)
+          else
+            AccountNote.reassign_incoming!(other_account.id, id)
           end
         elsif klass == :poll_votes
           PollVoteRepository.reassign_account(other_account.id, id)

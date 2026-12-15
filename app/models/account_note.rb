@@ -23,7 +23,7 @@ class AccountNote
   UPDATE_LABEL = 'AccountNoteQueries::Update'.freeze
   DELETE_LABEL = 'AccountNoteQueries::Delete'.freeze
   DELETE_BY_IDS_LABEL = 'AccountNoteQueries::DeleteByIds'.freeze
-  DELETE_BY_ACCOUNT_LABEL = 'AccountNoteQueries::DeleteByAccountId'.freeze
+  MOVE_BATCH_SIZE = 1_000
 
   attribute :id, :integer, limit: 8
   attribute :comment, :string, default: ''
@@ -38,192 +38,26 @@ class AccountNote
   validate :validate_account_uniqueness
 
   class Collection
-    include Enumerable
-
-    def initialize(conditions = {}, order_part: nil, limit_value: nil)
-      @conditions = conditions.dup
-      @order_part = order_part
-      @limit_value = limit_value
+    def initialize(account_id:, target_account_id:)
+      @account_id = account_id
+      @target_account_id = target_account_id
     end
 
-    def where(conditions = nil, **kwargs)
-      conds = (conditions || {}).to_h.symbolize_keys.merge(kwargs)
-      dup_collection.tap { |c| c.send(:apply_conditions, conds) }
+    def where(target_account:)
+      raise ArgumentError, 'target already specified' if @target_account_id
+
+      self.class.new(account_id: @account_id, target_account_id: target_account.id)
     end
 
-    def order(ordering = nil)
-      return self if ordering.nil?
-
-      key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-      part = key.to_sym == :id && dir.to_s.downcase == 'desc' ? :order_id_desc : :order_id_asc
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@limit_value, value.to_i) }
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-
-    def build(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] ||= @conditions[:account_id] if @conditions[:account_id]
-      attrs[:target_account_id] ||= @conditions[:target_account_id] if @conditions[:target_account_id]
-      AccountNote.new(attrs)
-    end
-    alias new build
-
-    def create(attributes = {})
-      record = build(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = {})
-      record = build(attributes)
-      record.save!
-      record
-    end
-
-    def find_or_initialize_by(attributes = {})
-      find_by(attributes) || build(attributes)
-    end
-
-    def find_or_create_by!(attributes = {})
-      find_by(attributes) || create!(attributes)
-    end
-
-    def find_by(attributes = {})
-      where(attributes).first
-    end
-
-    def find_by!(attributes = {})
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote")
-    end
-
-    def find(id)
-      record = AccountNote.find(id)
-      if @conditions.empty? || matches?(record)
-        record
-      else
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}"
-      end
-    end
-
-    def exists?(conditions = nil)
-      if conditions.is_a?(Hash)
-        where(conditions).exists?
-      elsif conditions.nil?
-        !to_a.empty?
-      else
-        AccountNote.exists?(id: conditions)
-      end
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-
-    def delete_all
-      ids = to_a.map(&:id)
-      return 0 if ids.empty?
-
-      AccountNote.write(DELETE_BY_IDS_LABEL) { |db| AccountNoteQueries::DeleteByIds.call(db, ids:) }
-      ids.size
-    end
-    alias destroy_all delete_all
-
-    def to_a
-      parts, binds = filter_parts_and_binds
-      parts << @order_part if @order_part
-      if @limit_value
-        parts << :limit
-        binds[:limit] = @limit_value
-      end
-      rows = AccountNote.read { |db| AccountNoteQueries::Collection.variant(*parts).call(db, **binds) }
-      rows.map { |row| AccountNote.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def select(*cols) = cols.size == 1 ? pluck(cols.first) : to_a
-    def to_h(&block) = to_a.to_h(&block)
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+    def exists? = !note.nil?
+    def sole = Array(note).sole
 
     private
 
-    def dup_collection
-      Collection.new(@conditions, order_part: @order_part, limit_value: @limit_value)
-    end
+    def note
+      raise ArgumentError, 'an account and target account are required' unless @account_id && @target_account_id
 
-    def apply_conditions(conds)
-      conds.each do |key, value|
-        case key
-        when :id then @conditions[:id] = value.to_i
-        when :ids then @conditions[:ids] = Array(value).map(&:to_i)
-        when :account_id then @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :account then @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :target_account_id then @conditions[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :target_account then @conditions[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        else raise ArgumentError, "unsupported AccountNote condition #{key.inspect}"
-        end
-      end
-    end
-
-    def filter_parts_and_binds
-      parts = []
-      binds = {}
-      conds = @conditions
-      if conds.key?(:id)
-        parts << :id
-        binds[:id] = conds[:id].to_i
-      end
-      if conds.key?(:ids)
-        parts << :ids
-        binds[:ids] = Array(conds[:ids]).map(&:to_i)
-      end
-      if conds.key?(:account_id)
-        parts << :account_id
-        binds[:account_id] = conds[:account_id].to_i
-      end
-      if conds.key?(:target_account_id)
-        parts << :target_account_id
-        binds[:target_account_id] = conds[:target_account_id].to_i
-      end
-      [parts, binds]
-    end
-
-    def matches?(record)
-      @conditions.all? do |key, value|
-        case key
-        when :id then record.id == value.to_i
-        when :ids then Array(value).map(&:to_i).include?(record.id)
-        when :account_id then record.account_id == value.to_i
-        when :target_account_id then record.target_account_id == value.to_i
-        else true
-        end
-      end
+      AccountNote.find_pair(@account_id, @target_account_id)
     end
   end
 
@@ -257,58 +91,109 @@ class AccountNote
       end
     end
 
-    def all = Collection.new
-    alias unscoped all
-
-    def where(conditions = nil, **kwargs)
-      Collection.new.where(conditions || {}, **kwargs)
-    end
-
     def find(id)
       row = read { |db| AccountNoteQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def find_pair(account_id, target_account_id)
+      row = read { |db| AccountNoteQueries::FindPair.call(db, account_id:, target_account_id:) }
+      from_row(row) if row
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote")
+    def comments_for_targets(account_id, target_account_ids)
+      ids = Array(target_account_ids).filter_map { |id| Account.cast_id(id) }
+      return {} if ids.empty?
+
+      rows = read { |db| AccountNoteQueries::CommentsForTargets.call(db, account_id:, target_account_ids: ids) }
+      rows.to_h { |row| [row.target_account_id, { comment: row.comment }] }
     end
 
-    def find_or_initialize_by(attributes)
-      find_by(attributes) || new(attributes)
+    def write_private_comment!(account:, target_account:, comment:)
+      note = find_pair(account.id, target_account.id)
+      return note&.destroy if comment.blank?
+
+      note ||= new(account:, target_account:)
+      note.change_comment!(comment)
     end
 
-    def find_or_create_by!(attributes)
-      find_by(attributes) || create!(attributes)
+    def create_for!(account_id:, target_account_id:, comment:)
+      create!(account_id:, target_account_id:, comment:)
     end
 
-    def exists?(attributes = {})
-      where(attributes).exists?
+    def exists_between?(account_id, target_account_id)
+      !read { |db| AccountNoteQueries::ExistsPair.call(db, account_id:, target_account_id:) }.nil?
     end
 
-    def create(attributes = {})
-      record = new(attributes)
-      record.save
-      record
+    # MoveWorker consumes one page at a time. Page by note ID to avoid
+    # skipping a note when someone deletes an earlier row between reads.
+    def each_targeted_note(target_account_id)
+      after_id = nil
+      loop do
+        rows = read do |db|
+          if after_id
+            AccountNoteQueries::TargetedNotesPage.variant(:after).call(db, target_account_id:, limit: MOVE_BATCH_SIZE, after_id:)
+          else
+            AccountNoteQueries::TargetedNotesPage.call(db, target_account_id:, limit: MOVE_BATCH_SIZE)
+          end
+        end
+        rows.each { |row| yield from_row(row), row.author_locale }
+        break if rows.size < MOVE_BATCH_SIZE
+
+        after_id = rows.last.id
+      end
+    end
+
+    def delete_links_for_account(account_id)
+      write(DELETE_BY_IDS_LABEL) do |db|
+        ids = AccountNoteQueries::TouchingAccountIds.call(db, account_id:)
+        AccountNoteQueries::DeleteByIds.call(db, ids:) unless ids.empty?
+      end
+    end
+
+    def reassign_outgoing!(old_account_id, new_account_id)
+      reassign!(AccountNoteQueries::OutgoingIds, AccountNoteQueries::ReassignOwner, old_account_id, new_account_id)
+    end
+
+    def reassign_incoming!(old_account_id, new_account_id)
+      reassign!(AccountNoteQueries::IncomingIds, AccountNoteQueries::ReassignTarget, old_account_id, new_account_id)
     end
 
     def create!(attributes = {})
-      record = new(attributes)
-      record.save!
-      record
+      new(attributes).save!
     end
 
-    def count
-      read { |db| AccountNoteQueries::Count.call(db) }
+    def where(account_id:, target_account_id: nil)
+      Collection.new(account_id:, target_account_id:)
     end
 
-    def delete_all
-      all.delete_all
+    def find_by(account: nil, target_account: nil, account_id: account&.id, target_account_id: target_account&.id)
+      find_pair(account_id, target_account_id)
     end
-    alias destroy_all delete_all
+
+    def invalidate_relationship_cache(account_id, target_account_id)
+      Rails.cache.delete(['relationships', account_id, target_account_id])
+      Rails.cache.delete(['relationships', target_account_id, account_id])
+    end
+
+    private
+
+    def reassign!(ids_query, update_query, old_account_id, new_account_id)
+      ids = read { |db| ids_query.call(db, account_id: old_account_id) }
+      ids.each do |id|
+        Account.translate_errors do
+          Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
+            row = update_query.call(db, id:, old_account_id:, new_account_id:, now: Time.current.floor(6))
+            if row
+              transaction.after_commit { invalidate_relationship_cache(row.account_id, row.target_account_id) }
+            end
+          end
+        end
+      rescue Mastodon::Persistence::RecordNotUnique
+        # The note on the survivor takes precedence; keep the duplicate untouched.
+        next
+      end
+    end
   end
 
   def initialize(attributes = nil)
@@ -398,18 +283,14 @@ class AccountNote
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    invalidate_caches!
+    self.class.invalidate_relationship_cache(account_id, target_account_id)
     self
   end
 
-  def update(attributes = nil, **keywords)
-    attrs = attributes.nil? ? keywords : (keywords.empty? ? attributes : attributes.to_h.merge(keywords))
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
+  def change_comment!(comment)
+    self.comment = comment
+    save! if changed?
+    self
   end
 
   def destroy
@@ -417,7 +298,7 @@ class AccountNote
 
     self.class.write(DELETE_LABEL) { |db| AccountNoteQueries::Delete.call(db, id:) }
     @destroyed = true
-    invalidate_caches!
+    self.class.invalidate_relationship_cache(account_id, target_account_id)
     self
   end
 
@@ -472,10 +353,5 @@ class AccountNote
     @new_record = false
     @destroyed = false
     @original_values = tracked_values
-  end
-
-  def invalidate_caches!
-    Rails.cache.delete(['relationships', account_id, target_account_id])
-    Rails.cache.delete(['relationships', target_account_id, account_id])
   end
 end

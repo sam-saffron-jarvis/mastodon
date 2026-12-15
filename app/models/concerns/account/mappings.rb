@@ -58,11 +58,7 @@ module Account::Mappings
     end
 
     def account_note_map(target_account_ids, account_id)
-      AccountNote.where(target_account_id: target_account_ids, account_id: account_id).to_h do |note|
-        [note.target_account_id, {
-          comment: note.comment,
-        }]
-      end
+      AccountNote.comments_for_targets(account_id, target_account_ids)
     end
 
     def domain_blocking_map_by_domain(target_domains, account_id)

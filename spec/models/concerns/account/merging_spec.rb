@@ -33,4 +33,20 @@ RSpec.describe Account::Merging do
       expect(TagFollows.tag_ids_for(other_account)).to eq([shared_tag.id])
     end
   end
+
+  it 'reattributes notes on both sides without overwriting notes on the surviving account' do
+    duplicate = Fabricate(:account)
+    target = Fabricate(:account)
+    outgoing = Fabricate(:account_note, account: duplicate)
+    incoming = Fabricate(:account_note, target_account: duplicate)
+    conflicting = Fabricate(:account_note, account: duplicate, target_account: target, comment: 'Duplicate note')
+    kept = Fabricate(:account_note, account: account, target_account: target, comment: 'Keep this private note')
+
+    account.merge_with!(duplicate)
+
+    expect(outgoing.reload.account_id).to eq(account.id)
+    expect(incoming.reload.target_account_id).to eq(account.id)
+    expect(conflicting.reload.account_id).to eq(duplicate.id)
+    expect(kept.reload.comment).to eq('Keep this private note')
+  end
 end

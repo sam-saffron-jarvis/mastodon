@@ -6,22 +6,34 @@ module AccountNoteQueries
   COLUMNS = 'id, comment, account_id, target_account_id, created_at, updated_at'
 
   Find = one "SELECT #{COLUMNS} FROM account_notes WHERE id = :id LIMIT 1"
-  Count = value 'SELECT COUNT(*) FROM account_notes'
-
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM account_notes
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
-    /*order_id_asc*/ /*order_id_desc*/ /*limit*/
+  FindPair = one "SELECT #{COLUMNS} FROM account_notes WHERE account_id = :account_id AND target_account_id = :target_account_id"
+  CommentsForTargets = many(<<~SQL).skip_if_empty(:target_account_ids)
+    SELECT target_account_id, comment FROM account_notes
+    WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
   SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND account_id = :account_id')
-    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
-    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
-    .optional(:target_account_ids, 'AND target_account_id = ANY(:target_account_ids::bigint[])')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:limit, 'LIMIT :limit')
+
+  TargetedNotesPage = many(<<~SQL).optional(:after, 'AND n.id > :after_id')
+    SELECT n.*, u.locale AS author_locale
+    FROM account_notes n
+    LEFT JOIN users u ON u.account_id = n.account_id
+    WHERE n.target_account_id = :target_account_id /*after*/
+    ORDER BY n.id ASC LIMIT :limit
+  SQL
+
+  TouchingAccountIds = column 'SELECT id FROM account_notes WHERE account_id = :account_id OR target_account_id = :account_id'
+  OutgoingIds = column 'SELECT id FROM account_notes WHERE account_id = :account_id ORDER BY id'
+  IncomingIds = column 'SELECT id FROM account_notes WHERE target_account_id = :account_id ORDER BY id'
+
+  ReassignOwner = one <<~SQL
+    UPDATE account_notes SET account_id = :new_account_id, updated_at = :now
+    WHERE id = :id AND account_id = :old_account_id
+    RETURNING account_id, target_account_id
+  SQL
+  ReassignTarget = one <<~SQL
+    UPDATE account_notes SET target_account_id = :new_account_id, updated_at = :now
+    WHERE id = :id AND target_account_id = :old_account_id
+    RETURNING account_id, target_account_id
+  SQL
 
   Insert = one <<~SQL
     INSERT INTO account_notes (comment, account_id, target_account_id, created_at, updated_at)
