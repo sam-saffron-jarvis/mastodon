@@ -52,6 +52,14 @@ RSpec.describe 'ActivityPub QuoteAuthorization endpoint' do
       expect(response).to have_http_status(404)
     end
 
+    it 'does not expose an authorization when the quoted status was discarded' do
+      quote.quoted_status.discard!
+
+      get account_quote_authorization_url(quote.quoted_account, quote)
+
+      expect(response).to have_http_status(404)
+    end
+
     context 'with authorized fetch enabled' do
       let(:signer) { Fabricate(:remote_account) }
       let(:path) { account_quote_authorization_path(quote.quoted_account, quote) }

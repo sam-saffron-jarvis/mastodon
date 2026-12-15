@@ -22,7 +22,10 @@ module Quotes::Read::Queries
   SQL
 
   AcceptedAuthorization = one <<~SQL
-    SELECT q.* FROM quotes q
+    SELECT q.*, to_jsonb(quoting) AS quoting_status, to_jsonb(quoted) AS quoted_status
+    FROM quotes q
+    JOIN statuses quoting ON quoting.id = q.status_id AND quoting.deleted_at IS NULL
+    JOIN statuses quoted ON quoted.id = q.quoted_status_id AND quoted.deleted_at IS NULL
     WHERE q.id = :id AND q.quoted_account_id = :quoted_account_id AND q.state = 1
   SQL
 end

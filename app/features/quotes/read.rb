@@ -18,10 +18,23 @@ module Quotes::Read
       binds[:since_id] = Quote.cast_id(since_id)
     end
 
-    Quote.read { |db| Quotes::Read::Queries::AcceptedPage.variant(*parts).call(db, **binds) }.map do |row|
+    rows, authors = Quote.read do |db|
+      page = Quotes::Read::Queries::AcceptedPage.variant(*parts).call(db, **binds)
+      next [page, {}] if page.empty?
+
+      ids = page.map(&:account_id).uniq
+      authors = AccountQueries::FindMany.call(db, ids:).to_h do |row|
+        author = Account.instantiate(row.account_attributes)
+        [author.id, author]
+      end
+      [page, authors]
+    end
+
+    rows.map do |row|
       # Keep the quote and its status in one snapshot: the quote supplies the
       # pagination cursor even if the status is later filtered for this viewer.
       status = Status.instantiate(row.to_h.except(:quote_record))
+      status.preload_account(authors[row.account_id]) if authors.key?(row.account_id)
       quote = Quote.instantiate(row.quote_record).preload_status(status)
       status.preload_quote(quote)
     end
@@ -40,6 +53,8 @@ module Quotes::Read
     row = Quote.read { |db| Quotes::Read::Queries::AcceptedAuthorization.call(db, id:, quoted_account_id:) } if id
     raise Mastodon::Persistence::RecordNotFound unless row
 
-    Quote.instantiate(row.to_h)
+    quote = Quote.instantiate(row.to_h.except(:quoting_status, :quoted_status))
+    quote.preload_status(Status.instantiate(row.quoting_status))
+    quote.preload_quoted_status(Status.instantiate(row.quoted_status))
   end
 end

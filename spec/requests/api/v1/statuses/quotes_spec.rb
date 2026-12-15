@@ -50,6 +50,20 @@ RSpec.describe 'API V1 Statuses Quotes' do
           )
       end
 
+      it 'loads the current page authors in one batch' do
+        expect(AccountQueries::FindMany).to receive(:call).with(
+          anything, ids: [accepted_private_quote.account_id, accepted_quote.account_id]
+        ).once.and_call_original
+
+        subject
+
+        expect(response).to have_http_status(200)
+        expect(response.parsed_body.pluck(:account)).to match([
+          a_hash_including(id: accepted_private_quote.account_id.to_s),
+          a_hash_including(id: accepted_quote.account_id.to_s),
+        ])
+      end
+
       context 'with quote ID cursors' do
         let(:cursors) { { max_id: accepted_private_quote.id, since_id: accepted_quote.id - 1 } }
 
