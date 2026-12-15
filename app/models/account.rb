@@ -226,7 +226,6 @@ class Account
       non_automated: :non_automated,
       discoverable: :discoverable,
       searchable: :unapproved,
-      recent: :recent,
       without_unapproved: :unapproved,
       moved_null: :moved_null,
       feature_policy_nonzero: :feature_policy_nonzero,
@@ -255,15 +254,22 @@ class Account
     end
 
     def order(ordering)
+      key = if ordering.is_a?(Hash)
+              column, direction = ordering.first
+              :"#{column}_#{direction.to_s.downcase}"
+            else
+              ordering
+            end
+      part = ORDERINGS[key]
+      return self unless part
+
       dup_collection.tap do |c|
-        key = ordering.is_a?(Hash) ? ordering.first : ordering
-        if ordering.is_a?(Hash) && ordering.values.first.to_s.downcase == 'desc'
-          c.parts << :recent
-        elsif key.respond_to?(:to_sym) && ORDERINGS.key?(key.to_sym)
-          c.parts << ORDERINGS[key.to_sym]
-        end
+        c.parts.reject! { |existing| ORDERINGS.value?(existing) }
+        c.parts << part
       end
     end
+
+    def recent = order(:id_desc)
 
     def limit(value)
       dup_collection.tap do |c|
@@ -475,18 +481,25 @@ class Account
       domains = account.excluded_from_timeline_domains
       domains.empty? ? self : send(:not, domain: domains)
     end
+    def page(number)
+      return Kaminari.paginate_array(to_a).page(number) if kind == :static
+
+      per_page = Account.default_per_page
+      page = PagedCollection.new(kind: kind, parts: parts, binds: binds)
+      page = page.order(:id_asc) if kind == :base && !parts.intersect?(ORDERINGS.values)
+      page.limit(per_page).offset(([number.to_i, 1].max - 1) * per_page)
+    end
+
     def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      c = dup_collection
-      c.parts << :recent
-      if max_id.present?
-        c.parts << :id_lt
-        c.binds[:max_id] = max_id.to_i
+      cursor_page(limit, max_id: max_id, after_id: since_id, order: :id_desc)
+    end
+
+    def to_a_paginated_by_id(limit, options = {})
+      if options[:min_id].present?
+        cursor_page(limit, max_id: options[:max_id], after_id: options[:min_id], order: :id_asc).to_a.reverse
+      else
+        paginate_by_max_id(limit, options[:max_id], options[:since_id]).to_a
       end
-      if since_id.present?
-        c.parts << :id_gt
-        c.binds[:since_id] = since_id.to_i
-      end
-      c.limit(limit)
     end
     def current_scope = nil
     def unscoped = self
@@ -511,6 +524,27 @@ class Account
     attr_reader :kind, :parts, :binds
 
     private
+
+    def cursor_page(limit, max_id:, after_id:, order:)
+      if kind == :static
+        records = to_a.select do |account|
+          (max_id.blank? || account.id < max_id.to_i) && (after_id.blank? || account.id > after_id.to_i)
+        end.sort_by(&:id)
+        records.reverse! if order == :id_desc
+        return self.class.new(kind: :static).load_rows(records.first(limit))
+      end
+
+      order(order).limit(limit).tap do |scope|
+        if max_id.present?
+          scope.parts << :id_lt
+          scope.binds[:max_id] = max_id.to_i
+        end
+        if after_id.present?
+          scope.parts << :id_gt
+          scope.binds[:since_id] = after_id.to_i
+        end
+      end
+    end
 
     def apply_conditions(conditions)
       return unless conditions.is_a?(Hash)
@@ -649,6 +683,22 @@ class Account
         rows = Account.read { |db| AccountQueries::Collection.variant(*parts).call(db, **binds) }
         rows.map { |row| Account.instantiate(row.account_attributes) }
       end
+    end
+  end
+
+  class PagedCollection < Collection
+    include Kaminari::PageScopeMethods
+
+    def default_per_page = Account.default_per_page
+    def max_per_page = Kaminari.config.max_per_page
+    def max_pages = Kaminari.config.max_pages
+    def limit_value = binds[:limit]
+    def offset_value = binds[:offset]
+
+    def total_count
+      filters = parts.uniq - ORDERINGS.values - %i(limit offset)
+      filters << :"#{kind}_unordered" unless kind == :base
+      Account.read { |db| AccountQueries::CountCollection.variant(*filters).call(db, **binds.except(:limit, :offset)) }
     end
   end
 
@@ -961,7 +1011,7 @@ class Account
     end
 
     def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      where
+      all.paginate_by_max_id(limit, max_id, since_id)
     end
 
     def search_for(terms, limit: 10, offset: 0)
