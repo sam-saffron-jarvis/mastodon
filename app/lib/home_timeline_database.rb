@@ -104,73 +104,11 @@ module HomeTimelineDatabase
     !connection&.transaction_open? && !connection&.preventing_writes?
   end
 
-  def follow_creation_writer_available?
-    return true if ar_free?
-    return false unless direct_available? && ActiveRecord.default_timezone == :utc && !DatabaseHelper.replica_enabled?
-    return false unless ApplicationRecord.current_role == :writing && !ApplicationRecord.current_preventing_writes && ApplicationRecord.current_shard == :default
-
-    pool = ApplicationRecord.connection_pool
-    return false unless primary_config?(pool.db_config) && pool.equal?(ActiveRecord::Base.connection_pool)
-    return false unless [Account, Follow, AccountStat].all? { |model| model.connection_pool.equal?(pool) }
-
-    # These requests can already have a Rails lease for auth and policy reads.
-    connection = pool.active_connection
-    !connection&.transaction_open? && !connection&.preventing_writes?
-  end
-
   def with_favourite_creation_writer
     raise Mastodon::Persistence::ReadOnlyError, 'favourite creation requires the direct writer' unless favourite_creation_writer_available?
 
     with_write(:favourite_creation, ApplicationRecord) do |db|
       raise Qsql::Error, 'favourite creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
-
-      yield db
-    end
-  end
-
-  def warm_follow_metadata(qsql)
-    @follow_metadata_warmed = false
-    return if ar_free?
-    return unless Rails.env.production?
-    return if qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
-    return unless default_follow_write_enabled? || (ENV['QSQL_WRITE_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_READ_EXPERIMENT'] == '1' && ENV['QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT'] == '1')
-    # Only a Rails relation can prepare the legacy Arel uniqueness compiler.
-    return unless Follow < ActiveRecord::Base
-    return unless follow_creation_writer_available? && Follow.table_name == 'follows'
-    return if Follow.current_scope || Follow.global_current_scope || Follow.default_scopes?
-
-    # Same real Rails metadata as Home, on its boot writer lease when called
-    # by the initializer. No association targets or request rows are loaded.
-    Follow.connection_pool.with_connection(prevent_permanent_checkout: true) do |connection|
-      next unless Follow.table_exists?
-
-      Follow.load_schema
-      @follow_metadata_warmed = Follow.primary_key == 'id'
-      NativeFollowPairValidation.prepare_unleased(connection) if @follow_metadata_warmed
-    end
-  rescue Mastodon::Persistence::ConnectionNotEstablished, Mastodon::Persistence::StatementInvalid => e
-    # Optional warmup only. Leave normal lazy Rails discovery available.
-    Rails.logger.warn("Standalone follow metadata warmup skipped (#{e.class})")
-  end
-
-  def default_follow_write_enabled?
-    ENV.fetch('QSQL_FOLLOW_DEFAULT_WRITE', '1') == '1'
-  end
-
-  def default_follow_write_available?
-    default_follow_write_enabled? && !Rails.application.config.qsql.skip_boot && ENV['QSQL_SKIP_BOOT'] != '1' &&
-      follow_metadata_warmed? && NativeFollowPairValidation.unleased_ready?
-  end
-
-  def follow_metadata_warmed?
-    @follow_metadata_warmed == true && Follow.send(:schema_loaded?) && Follow.primary_key == 'id'
-  end
-
-  def with_follow_creation_writer
-    raise Mastodon::Persistence::ReadOnlyError, 'follow creation requires the direct writer' unless follow_creation_writer_available?
-
-    with_write(:follow_creation, Follow) do |db|
-      raise Qsql::Error, 'follow creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
 
       yield db
     end

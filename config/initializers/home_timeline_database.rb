@@ -14,6 +14,4 @@ Rails.application.config.after_initialize do |app|
       Status.schema_cache.primary_keys(join)
     end
   end
-
-  HomeTimelineDatabase.warm_follow_metadata(app.config.qsql) if Status.respond_to?(:_reflect_on_association)
 end

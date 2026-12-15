@@ -306,11 +306,6 @@ module Mastodon
       bookmark_creation: %w(BookmarkQueries::Insert).freeze,
       unbookmark: %w(BookmarkQueries::Delete).freeze,
       favourite_creation: %w(FavouriteQueries::Insert FavouriteQueries::ChangeStat).freeze,
-      follow_creation: %w(
-        NativeGraphWriteQueries::InsertFollow
-        NativeGraphWriteQueries::IncrementFollowingCount
-        NativeGraphWriteQueries::IncrementFollowersCount
-      ).freeze,
       trend_write: %w(
         PreviewCardProviderQueries::ReviewMany PreviewCardProviderQueries::ReviewOne
         RankedTrendQueries::UpsertStatuses RankedTrendQueries::UpsertTags RankedTrendQueries::UpsertLinks
@@ -462,7 +457,6 @@ module Mastodon
         FollowQueries::DeleteSelected
         FollowQueries::LockForRevocation
         FollowQueries::DeleteWhere
-        NativeUnfollowQueries::DeleteFollow
         FollowRequestQueries::ByPair[locked]
         FollowRequestQueries::LockForAuthorization
         FollowRequestQueries::Insert

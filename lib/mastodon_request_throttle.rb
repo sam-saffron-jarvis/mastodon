@@ -137,8 +137,7 @@ class MastodonRequestThrottle
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         return @authenticated_token = nil if credential.nil? && !follow_requests
         if NativeApiAuth.supported_token?(credential)
-          # Keep the older follow read-only experiment on its independent lookup.
-          snapshot = NativeApiAuth.capture_request_token(self, credential) if !@native_follow_discriminator || ENV['QSQL_FOLLOW_STANDALONE_WRITE_EXPERIMENT'] == '1'
+          snapshot = NativeApiAuth.capture_request_token(self, credential)
           return @authenticated_token = snapshot if snapshot
           # When no token snapshot can be shared, preserve the stock cached
           # bearer lookup on this endpoint rather than adding a separate read.
@@ -148,12 +147,7 @@ class MastodonRequestThrottle
 
       # These default lanes require a shareable snapshot. Do not add an
       # independent discriminator read when the snapshot is unavailable.
-      if !defined?(@path_was_normalized) && NativeApiAuth.default_follow_request?(self)
-        credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
-        if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
-          return @authenticated_token = snapshot
-        end
-      elsif NativeApiAuth.bookmark_creation_request?(self)
+      if NativeApiAuth.bookmark_creation_request?(self)
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         if NativeApiAuth.supported_token?(credential)
           snapshot = NativeApiAuth.capture_request_token(self, credential)
@@ -193,14 +187,9 @@ class MastodonRequestThrottle
         (NativeApiAuth.account_show_request?(self) && NativeApiAuth.account_show_connection?) ||
         NativeApiAuth.account_statuses_request?(self) ||
         NativeApiAuth.public_timeline_request?(self) || NativeApiAuth.tag_timeline_request?(self) || NativeApiAuth.status_creation_request?(self) ||
-        (NativeApiAuth.account_relationships_request?(self) && NativeApiAuth.account_relationships_connection?) || (post? && native_follow_discriminator_request?)
+        (NativeApiAuth.account_relationships_request?(self) && NativeApiAuth.account_relationships_connection?)
     end
     private :native_discriminator_request?
-
-    def native_follow_discriminator_request?
-      @native_follow_discriminator = NativeApiAuth.account_follow_request?(self)
-    end
-    private :native_follow_discriminator_request?
 
     def remote_ip
       @remote_ip ||= (@env['action_dispatch.remote_ip'] || ip).to_s
