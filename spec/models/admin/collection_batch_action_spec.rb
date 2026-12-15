@@ -57,4 +57,16 @@ RSpec.describe Admin::CollectionBatchAction do
       end
     end
   end
+
+  it 'adds submitted string IDs only for the target account without replacing other evidence' do
+    another_collection = Fabricate(:collection, account: account)
+    foreign_collection = Fabricate(:collection)
+    action = described_class.new(current_account:, type: 'report', report_id: report.id,
+                                 collection_ids: [another_collection.id, foreign_collection.id].map(&:to_s))
+
+    action.save!
+    action.save!
+
+    expect(report.reported_collections).to eq [collection, another_collection]
+  end
 end

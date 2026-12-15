@@ -193,6 +193,16 @@ module ReportQueries
   OpenedCount = value 'SELECT COUNT(*) FROM reports WHERE created_at BETWEEN :start_at AND :end_at'
   ResolvedCount = value 'SELECT COUNT(*) FROM reports WHERE action_taken_at BETWEEN :start_at AND :end_at'
 
+  ReportedCollections = many <<~SQL
+    SELECT c.* FROM collection_reports r JOIN collections c ON c.id = r.collection_id
+    WHERE r.report_id = :report_id ORDER BY r.id ASC
+  SQL
+
+  OwnedCollectionIds = column <<~SQL
+    SELECT id FROM collections WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
+    ORDER BY id DESC
+  SQL
+
   # Moderators must still be able to inspect preserved statuses, including
   # private posts and soft-deleted evidence. Access is checked on the report.
   EvidenceStatuses = many(<<~SQL).skip_if_empty(:ids)

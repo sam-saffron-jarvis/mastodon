@@ -25,7 +25,7 @@ module Admin
         @action_logs  = @report.history
         @form         = Admin::StatusBatchAction.new
         @statuses     = @report.statuses_for_review
-        @collections  = @report.collections
+        @collections  = @report.reported_collections
         @collection_form = Admin::CollectionBatchAction.new
 
         render 'admin/reports/show'

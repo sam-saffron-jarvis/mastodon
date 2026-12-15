@@ -105,6 +105,14 @@ class CollectionReport
       end
     end
 
+    def links_for_report(report_id)
+      read { |db| CollectionReportQueries::ByReportId.call(db, report_id:) }.map { |row| from_row(row) }
+    end
+
+    def delete_for_report(report_id)
+      write(DELETE_BY_REPORT_LABEL) { |db| CollectionReportQueries::DeleteByReportId.call(db, report_id:) }
+    end
+
     def where(conditions = {})
       attrs = conditions.to_h.symbolize_keys
       attrs[:report_id] ||= attrs.delete(:report).id if attrs.key?(:report)

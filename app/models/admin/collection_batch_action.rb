@@ -11,7 +11,7 @@ class Admin::CollectionBatchAction < Admin::BaseAction
   private
 
   def process_action!
-    return unless collection_ids
+    return if collection_ids.blank?
 
     case type
     when 'report'
@@ -22,33 +22,22 @@ class Admin::CollectionBatchAction < Admin::BaseAction
   end
 
   def add_to_report!
-    @report = Report.new(report_params) unless with_report?
-
-    @report.collections = (@report.collections + selected_collections).uniq
-    @report.save!
+    if with_report?
+      @report.add_collection_evidence!(selected_ids(@report.target_account_id))
+    else
+      account = Collection.find_one(collection_ids.first).account
+      @report = Report.create!(account: current_account, target_account: account, collection_ids: selected_ids(account.id))
+    end
     @report_id = @report.id
   end
 
   def handle_remove_from_report!
     return unless with_report?
 
-    @report.collections = (@report.collections - selected_collections)
-    @report.save!
+    @report.remove_collection_evidence!(selected_ids(@report.target_account_id))
   end
 
-  def selected_collections
-    @report.target_account.collections.where(id: collection_ids)
-  end
-
-  def report_params
-    { account: current_account, target_account: target_account }
-  end
-
-  def collection
-    @collection ||= Collection.where(id: collection_ids.first)
-  end
-
-  def target_account
-    @target_account ||= collection.first.account
+  def selected_ids(target_account_id)
+    Report.owned_collection_ids(target_account_id, collection_ids)
   end
 end

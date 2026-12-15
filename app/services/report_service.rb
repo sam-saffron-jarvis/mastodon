@@ -94,7 +94,7 @@ class ReportService < BaseService
   end
 
   def reported_collection_ids
-    @target_account.collections.find(Array(@collection_ids)).pluck(:id)
+    Report.owned_collection_ids(@target_account.id, Array(@collection_ids), require_all: true)
   end
 
   def payload

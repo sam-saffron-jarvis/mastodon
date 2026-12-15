@@ -90,54 +90,23 @@ class Report
 
     def initialize(report)
       @report = report
+      @records = report.reported_collections
     end
 
-    def to_a
-      return @records if defined?(@records) && @records
-
-      @records = if @report.new_record?
-                   []
-                 else
-                   ids = CollectionReport.where(report_id: @report.id).to_a.map(&:collection_id)
-                   ids.filter_map do |cid|
-                     ::Collection.find_one(cid)
-                   rescue Mastodon::Persistence::RecordNotFound
-                     nil
-                   end
-                 end
-    end
+    def to_a = @records
     alias to_ary to_a
 
     def each(&block) = to_a.each(&block)
     def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
     def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def include?(record) = to_a.include?(record)
-    def [](index) = to_a[index]
-    def inspect = to_a.inspect
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    def +(other) = to_a + (other.respond_to?(:to_a) ? other.to_a : Array(other))
-    def -(other) = to_a - (other.respond_to?(:to_a) ? other.to_a : Array(other))
-    def uniq = to_a.uniq
-    def map(&block) = to_a.map(&block)
-    def reject(&block) = to_a.reject(&block)
-    def select(&block) = to_a.select(&block)
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
 
     def <<(items)
       Array(items).flatten.compact.each do |collection|
         @report.append_collection!(collection)
-        current = to_a
-        current << collection unless current.include?(collection)
+        @records << collection unless @records.include?(collection)
       end
       self
-    end
-
-    def invalidate!
-      remove_instance_variable(:@records) if defined?(@records)
     end
   end
 
@@ -631,6 +600,21 @@ class Report
         .map { |row| Status.instantiate(row.to_h) }
     end
 
+    def owned_collection_ids(account_id, ids, require_all: false)
+      return [] if ids.empty?
+
+      cast_ids = ids.map { |id| ::Collection.cast_id(id) }
+      found = read { |db| ReportQueries::OwnedCollectionIds.call(db, account_id:, ids: cast_ids.compact.uniq) }
+      return found unless require_all
+
+      permitted = found.to_set
+      cast_ids.zip(ids).map do |id, submitted|
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Collection with 'id'=#{submitted.inspect}" unless permitted.include?(id)
+
+        id
+      end
+    end
+
     def touch(id)
       return if id.nil?
 
@@ -775,63 +759,64 @@ class Report
     self.application_id = value&.id
   end
 
+  def reported_collections
+    rows = if new_record?
+             self.class.read { |db| StatusGraphQueries::CollectionsByIds.call(db, ids: Array(@pending_collection_ids)) }
+           else
+             self.class.read { |db| ReportQueries::ReportedCollections.call(db, report_id: id) }
+           end
+    rows.map { |row| ::Collection.instantiate(row.to_h) }
+  end
+
+  def add_collection_evidence!(ids)
+    change_collection_evidence! do |links|
+      (ids - links.map(&:collection_id)).each { |cid| CollectionReport.create!(collection_id: cid, report_id: id) }
+    end
+  end
+
+  def remove_collection_evidence!(ids)
+    removed = ids.to_set
+    change_collection_evidence! do |links|
+      links.each { |link| link.destroy! if removed.include?(link.collection_id) }
+    end
+  end
+
   def collections
-    @collections_proxy ||= CollectionsProxy.new(self)
+    CollectionsProxy.new(self)
   end
 
   def collections=(value)
-    desired = Array(value).flatten.compact
-    @collections_proxy = CollectionsProxy.new(self)
-    @collections_proxy.to_a.replace(desired)
-    desired_ids = desired.map(&:id)
-    if persisted?
-      existing = CollectionReport.where(report_id: id).to_a
-      existing.each do |cr|
-        cr.destroy! unless desired_ids.include?(cr.collection_id)
-      end
-      existing_ids = existing.map(&:collection_id)
-      desired_ids.each do |cid|
-        next if existing_ids.include?(cid)
-
-        CollectionReport.create!(collection_id: cid, report_id: id)
-      end
-    else
-      @pending_collection_ids = desired_ids
-    end
+    self.collection_ids = Array(value).flatten.compact.map(&:id)
   end
 
   def collection_ids
     return @collection_ids_cache if @collection_ids_cache
-    return @pending_collection_ids if new_record? && @pending_collection_ids
+    return Array(@pending_collection_ids) if new_record?
 
-    if persisted?
-      CollectionReport.where(report_id: id).to_a.map(&:collection_id)
-    else
-      collections.to_a.map(&:id)
-    end
+    CollectionReport.links_for_report(id).map(&:collection_id)
   end
 
   def collection_ids=(value)
     ids = Array(value).flatten.compact.map(&:to_i)
+    @collection_ids_cache = nil
     if persisted?
-      self.collections = ids.filter_map do |cid|
-        ::Collection.find_one(cid)
-      rescue Mastodon::Persistence::RecordNotFound
-        nil
+      allowed = self.class.read { |db| StatusGraphQueries::CollectionsByIds.call(db, ids:) }.map(&:id)
+      links = CollectionReport.links_for_report(id)
+      links.each { |link| link.destroy! unless allowed.include?(link.collection_id) }
+      (ids.uniq & allowed).difference(links.map(&:collection_id)).each do |cid|
+        CollectionReport.create!(collection_id: cid, report_id: id)
       end
     else
       @pending_collection_ids = ids
-      @collection_ids_cache = nil
-      collections.invalidate!
-      @collections_proxy = CollectionsProxy.new(self)
     end
   end
 
   def append_collection!(collection)
+    @collection_ids_cache = nil
     if persisted?
       CollectionReport.find_or_create_by!(collection_id: collection.id, report_id: id)
     else
-      @pending_collection_ids = ((@pending_collection_ids || []) + [collection.id]).uniq
+      @pending_collection_ids = (Array(@pending_collection_ids) + [collection.id]).uniq
     end
   end
 
@@ -968,8 +953,15 @@ class Report
       assigned_account_id:, target_account_id:,
     }
     row = if was_new
-            self.class.write(INSERT_LABEL) do |db|
-              ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
+            # The report and its collection evidence must commit together.
+            ApplicationRecord.transaction(requires_new: true) do
+              inserted = self.class.write(INSERT_LABEL) do |db|
+                ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
+              end
+              Array(@pending_collection_ids).each do |cid|
+                CollectionReport.create!(collection_id: cid, report_id: inserted.id)
+              end
+              inserted
             end
           else
             self.class.write(UPDATE_LABEL) do |db|
@@ -979,16 +971,11 @@ class Report
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    if was_new && @pending_collection_ids.present?
-      @pending_collection_ids.each do |cid|
-        CollectionReport.create!(collection_id: cid, report_id: id)
-      end
-      @pending_collection_ids = nil
-    end
+    @pending_collection_ids = nil if was_new
     @collection_ids_cache = nil
     @category_changed = false
     @rule_ids_changed = false
-    trigger_webhooks(was_new)
+    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(was_new) }
     self
   end
 
@@ -1006,7 +993,7 @@ class Report
     return if new_record? || @destroyed
 
     notes.to_a.each(&:destroy)
-    CollectionReport.where(report_id: id).delete_all
+    CollectionReport.delete_for_report(id)
     notifications.to_a.each(&:destroy) if notifications.respond_to?(:to_a)
     delete
   end
@@ -1031,7 +1018,6 @@ class Report
     %i[@account @target_account @assigned_account @action_taken_by_account @application].each do |name|
       remove_instance_variable(name) if instance_variable_defined?(name)
     end
-    @collections_proxy = CollectionsProxy.new(self)
     @collection_ids_cache = nil
     self
   end
@@ -1054,6 +1040,22 @@ class Report
   end
 
   private
+
+  def change_collection_evidence!
+    now = Time.now.utc
+    ApplicationRecord.transaction(requires_new: true) do
+      # Touch first to serialize edits to links of the same report, including
+      # when it does not have any links yet. No whole-report update is needed.
+      count = self.class.write(TOUCH_LABEL) { |db| ReportQueries::Touch.call(db, id:, updated_at: now) }
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" if count.zero?
+
+      yield CollectionReport.links_for_report(id)
+    end
+    @collection_ids_cache = nil
+    self.updated_at = now
+    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(false) }
+    self
+  end
 
   def write_review_change!(statement, **binds)
     row = self.class.write(statement.name) do |db|

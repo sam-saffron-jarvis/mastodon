@@ -27,7 +27,7 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def collections
-    report.collections
+    report.reported_collections
   end
 
   def process_action!
