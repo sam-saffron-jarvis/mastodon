@@ -613,7 +613,7 @@ module StatusGraphQueries
   PinnedStatusesForAccount = many <<~SQL
     SELECT s.* FROM status_pins p JOIN statuses s ON s.id = p.status_id
     WHERE p.account_id = :account_id AND s.deleted_at IS NULL
-    ORDER BY s.id DESC
+    ORDER BY p.created_at DESC, p.id DESC
   SQL
 
   MentionsForStatus = many <<~SQL

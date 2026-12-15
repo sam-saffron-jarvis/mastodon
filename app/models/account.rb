@@ -2328,7 +2328,7 @@ class Account
   end
 
   def pinned_statuses
-    Status.where(id: StatusPin.where(account_id: id).select(:status_id))
+    StatusPin::PinnedStatuses.new(self)
   end
 
   def featured_tags
