@@ -22,21 +22,16 @@ module FaspSubscriptionQueries
     LIMIT 1
   SQL
 
-  Rows = many <<~SQL
+  Active = many <<~SQL
     SELECT {columns} FROM fasp_subscriptions
-    WHERE TRUE /*category*/ /*subscription_type*/ /*active*/
-    ORDER BY id ASC
-  SQL
-  Rows.optional(:category, 'AND category = :category')
-    .optional(:subscription_type, 'AND subscription_type = :subscription_type')
-    .optional(:active, <<~SQL)
+    WHERE category = :category AND subscription_type = :subscription_type
       AND EXISTS (
         SELECT 1 FROM fasp_capabilities c
         WHERE c.fasp_provider_id = fasp_subscriptions.fasp_provider_id
-          AND c.name = 'data_sharing'
-          AND c.enabled = true
+          AND c.name = 'data_sharing' AND c.enabled
       )
-    SQL
+    ORDER BY id
+  SQL
 
   Insert = one <<~SQL
     INSERT INTO fasp_subscriptions

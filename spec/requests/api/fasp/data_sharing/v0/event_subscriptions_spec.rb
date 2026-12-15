@@ -55,6 +55,15 @@ RSpec.describe 'Api::Fasp::DataSharing::V0::EventSubscriptions', feature: :fasp 
 
     it_behaves_like 'forbidden for unconfirmed provider'
 
+    context 'when the subscription belongs to another provider' do
+      let!(:subscription) { Fabricate(:fasp_subscription, fasp_provider: Fabricate(:confirmed_fasp)) }
+
+      it 'refuses to remove the other subscription' do
+        expect { subject }.not_to change(Fasp::Subscription, :count)
+        expect(response).to have_http_status(:not_found)
+      end
+    end
+
     it 'deletes the subscription' do
       expect { subject }.to change(Fasp::Subscription, :count).by(-1)
       expect(response).to have_http_status(204)

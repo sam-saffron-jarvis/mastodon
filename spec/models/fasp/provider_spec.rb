@@ -5,6 +5,17 @@ require 'rails_helper'
 RSpec.describe Fasp::Provider do
   include ProviderRequestHelper
 
+  describe '.confirmed_signer!' do
+    it 'only accepts an exact, confirmed provider ID' do
+      confirmed = Fabricate(:confirmed_fasp)
+      pending = Fabricate(:fasp_provider)
+      expect(described_class.confirmed_signer!(confirmed.id.to_s)).to eq(confirmed)
+      [pending.id, nil, "#{confirmed.id}-suffix", 2**64].each do |key|
+        expect { described_class.confirmed_signer!(key) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      end
+    end
+  end
+
   describe '#capability_enabled?' do
     subject { Fabricate(:fasp_provider, confirmed:, fasp_capabilities:) }
 

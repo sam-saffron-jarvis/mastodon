@@ -53,8 +53,6 @@ module Fasp
     attribute :created_at, :datetime
     attribute :updated_at, :datetime
 
-    attr_writer :fasp_provider
-
     validates :fasp_provider_id, presence: true
     validates :category, presence: true, inclusion: Fasp::DATA_CATEGORIES
     validates :subscription_type, presence: true, inclusion: TYPES
@@ -74,32 +72,25 @@ module Fasp
 
       def count = read { |db| FaspSubscriptionQueries::Count.call(db) }
 
-      def includes(*)
-        Collection.new.tap { |c| c.preload_provider! }
+      def active_for(category:, subscription_type:)
+        rows = read { |db| FaspSubscriptionQueries::Active.call(db, category:, subscription_type:) }
+        return [] if rows.empty?
+
+        providers = Fasp::Provider.indexed_by_id(rows.map(&:fasp_provider_id).uniq)
+        rows.filter_map do |row|
+          provider = providers[row.fasp_provider_id]
+          from_row(row).tap { |record| record.fasp_provider = provider } if provider
+        end
       end
 
-      def where(attributes = {})
-        Collection.new.tap { |c| c.apply_where(attributes) }
-      end
+      def find_owned!(provider_id, id)
+        cast = cast_id(id)
+        if cast && ID_RANGE.cover?(cast)
+          row = read { |db| FaspSubscriptionQueries::FindOwned.call(db, id: cast, fasp_provider_id: provider_id) }
+          return from_row(row) if row
+        end
 
-      def active
-        Collection.new.tap(&:active!)
-      end
-
-      def category_content
-        Collection.new.tap { |c| c.category!('content') }
-      end
-
-      def category_account
-        Collection.new.tap { |c| c.category!('account') }
-      end
-
-      def lifecycle
-        Collection.new.tap { |c| c.subscription_type!('lifecycle') }
-      end
-
-      def trends
-        Collection.new.tap { |c| c.subscription_type!('trends') }
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Subscription with 'id'=#{id.inspect}"
       end
 
       def find(id)
@@ -170,154 +161,6 @@ module Fasp
 
         raise target, "#{e.class}: #{e.message}"
       end
-    end
-
-    class Collection
-      include Enumerable
-
-      def initialize
-        @provider_id = nil
-        @category = nil
-        @subscription_type = nil
-        @active = false
-        @preload_provider = false
-      end
-
-      def apply_where(attributes)
-        attrs = attributes.to_h.symbolize_keys
-        if attrs.key?(:fasp_provider_id)
-          @provider_id = attrs[:fasp_provider_id]
-        elsif attrs[:fasp_provider].respond_to?(:id)
-          @provider_id = attrs[:fasp_provider].id
-        end
-        @category = attrs[:category] if attrs.key?(:category)
-        @subscription_type = attrs[:subscription_type] if attrs.key?(:subscription_type)
-        self
-      end
-
-      def active!
-        @active = true
-        self
-      end
-
-      def active
-        @active = true
-        self
-      end
-
-      def category!(category)
-        @category = category
-        self
-      end
-
-      def category_content
-        @category = 'content'
-        self
-      end
-
-      def category_account
-        @category = 'account'
-        self
-      end
-
-      def subscription_type!(type)
-        @subscription_type = type
-        self
-      end
-
-      def lifecycle
-        @subscription_type = 'lifecycle'
-        self
-      end
-
-      def trends
-        @subscription_type = 'trends'
-        self
-      end
-
-      def includes(*names)
-        @preload_provider = true if names.map(&:to_sym).include?(:fasp_provider)
-        self
-      end
-
-      def preload_provider!
-        @preload_provider = true
-        self
-      end
-
-      def where(attributes = {})
-        apply_where(attributes) unless attributes.empty?
-        self
-      end
-
-      def new(attributes = nil)
-        attrs = (attributes || {}).to_h.symbolize_keys
-        attrs[:fasp_provider_id] ||= @provider_id
-        Fasp::Subscription.new(attrs)
-      end
-
-      def create!(attributes = nil)
-        record = new(attributes)
-        record.save!
-        record
-      end
-
-      def find(id)
-        cast = Fasp::Subscription.cast_id(id)
-        row = if cast && ID_RANGE.cover?(cast)
-                Fasp::Subscription.read do |db|
-                  FaspSubscriptionQueries::FindOwned.call(db, id: cast, fasp_provider_id: @provider_id)
-                end
-              end
-        return Fasp::Subscription.from_row(row) if row
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Subscription with 'id'=#{id.inspect}"
-      end
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def to_a
-        @loaded ||= begin
-          parts = []
-          binds = {}
-          if @category
-            parts << :category
-            binds[:category] = @category
-          end
-          if @subscription_type
-            parts << :subscription_type
-            binds[:subscription_type] = @subscription_type
-          end
-          parts << :active if @active
-          rows = Fasp::Subscription.read { |db| FaspSubscriptionQueries::Rows.variant(*parts).call(db, **binds) }
-          records = rows.map { |row| Fasp::Subscription.from_row(row) }
-          if @preload_provider && records.any?
-            providers = records.map(&:fasp_provider_id).uniq.filter_map { |id| Fasp::Provider.find_by(id: id) }.index_by(&:id)
-            records.each { |record| record.send(:assign_provider, providers[record.fasp_provider_id]) }
-          end
-          records = records.select { |record| @provider_id.nil? || record.fasp_provider_id == @provider_id } unless @provider_id.nil?
-          records
-        end
-      end
-      alias to_ary to_a
-
-      def empty? = to_a.empty?
-      def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-      def size = to_a.size
-      alias length size
-      def count = to_a.size
-
-      def ==(other)
-        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-      end
-      alias eql? ==
-
-      def hash = to_a.hash
-      def inspect = to_a.inspect
     end
 
     def threshold=(threshold)
@@ -404,10 +247,6 @@ module Fasp
     end
 
     private
-
-    def assign_provider(value)
-      @fasp_provider = value
-    end
 
     def assign_row(row)
       self.id = row.id

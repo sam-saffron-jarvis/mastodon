@@ -61,16 +61,6 @@ class Fasp::Provider
   validates :remote_identifier, presence: true
 
   class << self
-    def table_name = 'fasp_providers'
-    def primary_key = 'id'
-    def column_names = %w(id base_url confirmed contact_email delivery_last_failed_at fediverse_account name privacy_policy provider_public_key_pem remote_identifier server_private_key_pem sign_in_url created_at updated_at)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
     def instantiate(attributes = {})
       record = new(attributes || {})
       record.send(:mark_persisted)
@@ -93,60 +83,37 @@ class Fasp::Provider
       read { |db| FaspProviderQueries::AdminList.call(db) }.map { |row| from_row(row) }
     end
 
-    def all
-      Collection.new
-    end
-
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
-    end
-
-    def confirmed
-      where(confirmed: true)
-    end
-
     def with_capability(capability_name)
-      Collection.new.tap { |c| c.capability_name = capability_name }
+      read { |db| FaspProviderQueries::WithCapability.call(db, capability_name:) }.map { |row| from_row(row) }
     end
 
-    def includes(*)
-      all
+    def indexed_by_id(ids)
+      rows = read { |db| FaspProviderQueries::ByIds.call(db, ids:) }
+      rows.to_h { |row| [row.id, from_row(row)] }
     end
 
     def cast_id(value)
-      return value if value.is_a?(Integer)
-      return nil if value.nil?
-
-      Integer(value.to_s, 10)
+      id = value.is_a?(Integer) ? value : Integer(value.to_s, 10)
+      id if StatusGraph::Record::ID_RANGE.cover?(id)
     rescue ArgumentError, TypeError
       nil
     end
 
-    def find(id)
+    def find_one(id)
       cast = cast_id(id)
-      row = (read { |db| FaspProviderQueries::Find.call(db, id: cast) } if cast)
+      row = read { |db| FaspProviderQueries::Find.call(db, id: cast) } if cast
       return from_row(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Provider with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      if attrs.keys == [:id]
-        return nil if attrs[:id].nil?
+    # Signed API requests must never resolve an unconfirmed provider.
+    def confirmed_signer!(key_id)
+      id = cast_id(key_id)
+      row = read { |db| FaspProviderQueries::ConfirmedSigner.call(db, id:) } if id
+      return from_row(row) if row
 
-        begin
-          find(attrs[:id])
-        rescue Mastodon::Persistence::RecordNotFound
-          nil
-        end
-      else
-        where(attrs).first
-      end
-    end
-
-    def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Provider")
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find confirmed Fasp::Provider"
     end
 
     def count
@@ -169,113 +136,6 @@ class Fasp::Provider
       translate_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
     end
   end
-
-  class Collection
-    include Enumerable
-
-    attr_writer :capability_name
-
-    def initialize
-      @filters = {}
-      @order = nil
-      @capability_name = nil
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :id, :confirmed, :name, :remote_identifier
-          @filters[key] = value
-        else
-          raise ArgumentError, "Unsupported Fasp::Provider condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def order(ordering)
-      @order = ordering.is_a?(Array) ? ordering : [[ordering, :asc]]
-      @loaded = nil
-      self
-    end
-
-    def to_a
-      @loaded ||= begin
-        # The signature verifier resolves a key through the confirmed scope.
-        # Looking up an ID must never discard that or a capability restriction.
-        id = Fasp::Provider.cast_id(@filters[:id]) if @filters.key?(:id)
-        return [] if @filters.key?(:id) && !id
-
-        binds = { confirmed: @filters[:confirmed], id: }
-        query = FaspProviderQueries::Rows
-        if @capability_name
-          binds[:capability_name] = @capability_name.to_s
-          query = FaspProviderQueries::WithCapability
-        end
-        rows = Fasp::Provider.read { |db| query.call(db, **binds) }
-        list = rows.map { |row| Fasp::Provider.from_row(row) }
-        list = list.select { |provider| provider.name == @filters[:name] } if @filters.key?(:name)
-        list = list.select { |provider| provider.remote_identifier == @filters[:remote_identifier] } if @filters.key?(:remote_identifier)
-        if @order
-          list = list.sort do |left, right|
-            cmp = 0
-            @order.each do |field, direction|
-              a = left.public_send(field)
-              b = right.public_send(field)
-              cmp = if a.nil? && b.nil?
-                      0
-                    elsif a.nil?
-                      -1
-                    elsif b.nil?
-                      1
-                    else
-                      a <=> b
-                    end
-              cmp = -cmp if direction.to_s == 'desc'
-              break unless cmp.zero?
-            end
-            cmp
-          end
-        end
-        list
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def none? = empty?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def select(&block) = to_a.select(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find(id)
-      where(id: id).to_a.first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Provider with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-  end
-
-  attr_writer :fasp_capabilities
 
   def initialize(attributes = nil, **kwargs)
     attrs = {}
@@ -402,10 +262,6 @@ class Fasp::Provider
     new_value = Time.current unless delivery_failure_tracker.available?
     self.delivery_last_failed_at = new_value
     save!
-  end
-
-  def fasp_subscriptions
-    Fasp::Subscription.where(fasp_provider_id: id)
   end
 
   def saved_changes?

@@ -7,7 +7,7 @@ class Fasp::AnnounceTrendWorker < Fasp::BaseWorker
     status = ::Status.find(status_id)
     return unless status.public_visibility? && status.account.indexable?
 
-    Fasp::Subscription.includes(:fasp_provider).active.category_content.trends.each do |subscription|
+    Fasp::Subscription.active_for(category: 'content', subscription_type: 'trends').each do |subscription|
       with_provider(subscription.fasp_provider) do
         announce(subscription, status.uri) if trending?(subscription, status, trend_source)
       end

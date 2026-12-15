@@ -2,13 +2,13 @@
 
 class Api::Fasp::DataSharing::V0::EventSubscriptionsController < Api::Fasp::BaseController
   def create
-    subscription = current_provider.fasp_subscriptions.create!(subscription_params)
+    subscription = Fasp::Subscription.create!(subscription_params.merge(fasp_provider: current_provider))
 
     render json: { subscription: { id: subscription.id } }, status: 201
   end
 
   def destroy
-    subscription = current_provider.fasp_subscriptions.find(params[:id])
+    subscription = Fasp::Subscription.find_owned!(current_provider.id, params[:id])
     subscription.destroy
 
     head 204
