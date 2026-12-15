@@ -25,10 +25,17 @@ class TagTrend
   attribute :score, F, default: 0.0
   attribute :tag_id, I
 
+  validates :tag, presence: true
+
   def tag
-    return @tag if defined?(@tag)
+    return @tag if defined?(@tag) && @tag&.id == tag_id
 
     @tag = tag_id && Tag.find_by(id: tag_id)
+  end
+
+  def tag=(record)
+    @tag = record
+    self.tag_id = record&.id
   end
 
   def preload_tag(record)
@@ -69,22 +76,35 @@ class TagTrend
     end
   end
 
-  def save(**)
-    binds = { allowed: allowed? || false, language: language || '', rank: rank || 0, score: score || 0.0, tag_id: tag_id }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertTagTrend.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateTagTrend.call(db, id: id, **binds) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+  def save(validate: true)
+    return false if validate && !valid?
+
+    row = self.class.write do |db|
+      persist_belongs_to_records!([@tag])
+      self.tag_id = @tag.id if @tag
+      binds = { allowed: allowed?, language: language, rank: rank, score: score, tag_id: tag_id }
+      if new_record?
+        StatusGraphQueries::InsertTagTrend.call(db, **binds)
+      else
+        StatusGraphQueries::UpdateTagTrend.call(db, id: id, **binds)
+      end
+    end
+    return false unless row
+
+    assign_attributes(row.to_h)
     mark_persisted
     true
   end
 
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
   end
 
   def destroy
@@ -97,4 +117,11 @@ class TagTrend
     !!self[:allowed]
   end
 
+  private
+
+  def reset_association_caches_for_reload
+    %i(@tag).each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+  end
 end

@@ -27,10 +27,17 @@ class StatusTrend
   attribute :account_id, I
   attribute :status_id, I
 
+  validates :status, :account, presence: true
+
   def status
-    return @status if defined?(@status)
+    return @status if defined?(@status) && @status&.id == status_id
 
     @status = status_id && Status.find_by(id: status_id)
+  end
+
+  def status=(record)
+    @status = record
+    self.status_id = record&.id
   end
 
   def preload_status(record)
@@ -39,9 +46,14 @@ class StatusTrend
   end
 
   def account
-    return @account if defined?(@account)
+    return @account if defined?(@account) && @account&.id == account_id
 
     @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
   end
 
   class << self
@@ -68,23 +80,36 @@ class StatusTrend
     end
   end
 
-  def save(**)
-    binds = { allowed: allowed? || false, language: language, rank: rank || 0, score: score || 0.0,
-              account_id: account_id, status_id: status_id }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertStatusTrend.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateStatusTrend.call(db, id: id, **binds) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+  def save(validate: true)
+    return false if validate && !valid?
+
+    row = self.class.write do |db|
+      persist_belongs_to_records!([@status, @account])
+      self.status_id = @status.id if @status
+      self.account_id = @account.id if @account
+      binds = { allowed: allowed?, language: language, rank: rank, score: score, status_id: status_id, account_id: account_id }
+      if new_record?
+        StatusGraphQueries::InsertStatusTrend.call(db, **binds)
+      else
+        StatusGraphQueries::UpdateStatusTrend.call(db, id: id, **binds)
+      end
+    end
+    return false unless row
+
+    assign_attributes(row.to_h)
     mark_persisted
     true
   end
 
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
   end
 
   def destroy
@@ -97,4 +122,11 @@ class StatusTrend
     !!self[:allowed]
   end
 
+  private
+
+  def reset_association_caches_for_reload
+    %i(@status @account).each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+  end
 end

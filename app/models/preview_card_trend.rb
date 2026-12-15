@@ -25,13 +25,28 @@ class PreviewCardTrend
   attribute :score, F, default: 0.0
   attribute :preview_card_id, I
 
+  validates :preview_card, presence: true
+
   def preview_card
-    return @preview_card if defined?(@preview_card)
+    return @preview_card if defined?(@preview_card) && @preview_card&.id == preview_card_id
 
     @preview_card = preview_card_id && PreviewCard.find_by(id: preview_card_id)
   end
 
+  def preview_card=(record)
+    @preview_card = record
+    self.preview_card_id = record&.id
+  end
+
   class << self
+    def find_by(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      return super unless attrs.keys == [:preview_card_id]
+
+      row = read { |db| StatusGraphQueries::PreviewCardTrendByCard.call(db, preview_card_id: attrs[:preview_card_id]) }
+      row && instantiate(row.to_h.stringify_keys)
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindPreviewCardTrend.call(db, id: cast) } if cast)
@@ -55,23 +70,35 @@ class PreviewCardTrend
     end
   end
 
-  def save(**options)
-    binds = { allowed: allowed? || false, language: language, rank: rank || 0, score: score || 0.0,
-              preview_card_id: preview_card_id }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertPreviewCardTrend.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdatePreviewCardTrend.call(db, id: id, **binds) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+  def save(validate: true)
+    return false if validate && !valid?
+
+    row = self.class.write do |db|
+      persist_belongs_to_records!([@preview_card])
+      self.preview_card_id = @preview_card.id if @preview_card
+      binds = { allowed: allowed?, language: language, rank: rank, score: score, preview_card_id: preview_card_id }
+      if new_record?
+        StatusGraphQueries::InsertPreviewCardTrend.call(db, **binds)
+      else
+        StatusGraphQueries::UpdatePreviewCardTrend.call(db, id: id, **binds)
+      end
+    end
+    return false unless row
+
+    assign_attributes(row.to_h)
     mark_persisted
     true
   end
 
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    save!
   end
 
   def destroy
@@ -84,4 +111,11 @@ class PreviewCardTrend
     !!self[:allowed]
   end
 
+  private
+
+  def reset_association_caches_for_reload
+    %i(@preview_card).each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+  end
 end

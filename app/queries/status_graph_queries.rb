@@ -936,6 +936,7 @@ module StatusGraphQueries
   DeleteTagTrend = exec 'DELETE FROM tag_trends WHERE id = :id'
 
   FindPreviewCardTrend = one 'SELECT * FROM preview_card_trends WHERE id = :id'
+  PreviewCardTrendByCard = one 'SELECT * FROM preview_card_trends WHERE preview_card_id = :preview_card_id LIMIT 1'
   InsertPreviewCardTrend = one <<~SQL
     INSERT INTO preview_card_trends (allowed, language, rank, score, preview_card_id)
     VALUES (:allowed, :language, :rank, :score, :preview_card_id) RETURNING *
