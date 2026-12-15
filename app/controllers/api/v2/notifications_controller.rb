@@ -25,7 +25,10 @@ class Api::V2::NotificationsController < Api::BaseController
       @presenter = GroupedNotificationsPresenter.new(@grouped_notifications, expand_accounts: expand_accounts_param)
 
       unless @notification_page_direct
-        ActiveRecord::Associations::Preloader.new(records: @presenter.accounts, associations: [:account_stat, { user: :role }]).call
+        @presenter.accounts.each do |account|
+          account.account_stat if account.respond_to?(:account_stat)
+          account.user&.role if account.respond_to?(:user)
+        end
       end
     end
 
