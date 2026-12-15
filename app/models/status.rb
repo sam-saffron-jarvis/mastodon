@@ -1741,6 +1741,17 @@ class Status
     id if persisted?
   end
 
+  def unlink_from_conversations!
+    return unless direct_visibility?
+
+    inbox_owners = mentioned_accounts_local
+    inbox_owners += [account] if account&.local?
+
+    inbox_owners.each do |inbox_owner|
+      AccountConversation.remove_status(inbox_owner, self)
+    end
+  end
+
   def reset_media_attachments
     remove_instance_variable(:@media_attachments) if defined?(@media_attachments)
     self
@@ -2162,17 +2173,6 @@ class Status
 
   def downgrade_quote_policy
     self.quote_approval_policy = 0
-  end
-
-  def unlink_from_conversations!
-    return unless direct_visibility?
-
-    inbox_owners = mentioned_accounts_local
-    inbox_owners += [account] if account&.local?
-
-    inbox_owners.each do |inbox_owner|
-      AccountConversation.remove_status(inbox_owner, self)
-    end
   end
 
   def mentioned_accounts_local
