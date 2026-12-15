@@ -588,7 +588,7 @@ class Follow
       run_after_create
     else
       self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| FollowQueries::UpdateAll.call(db, **attributes_for_db.merge(id: id, updated_at: updated_at)) }
+      row = self.class.write { |db| FollowQueries::UpdateAll.call(db, **attributes_for_db.except(:created_at).merge(id: id, updated_at: updated_at)) }
       self.updated_at = row&.updated_at || updated_at
       @previously_new_record = false
       invalidate_caches

@@ -294,6 +294,14 @@ class LoginActivity
     true
   end
 
+  def reload
+    row = self.class.read { |db| LoginActivityQueries::Find.call(db, id: id.to_i) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}" unless row
+
+    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+    self
+  end
+
   def update(attrs = {})
     assign_attributes(attrs)
     save
