@@ -1047,6 +1047,11 @@ module StatusGraphQueries
     INSERT INTO status_pins (account_id, status_id, created_at, updated_at)
     VALUES (:account_id, :status_id, :created_at, :updated_at) RETURNING *
   SQL
+  LockPinOwner = one 'SELECT id FROM accounts WHERE id = :id FOR UPDATE'
+  UpdateStatusPin = one <<~SQL
+    UPDATE status_pins SET account_id = :account_id, status_id = :status_id, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
   DeleteStatusPin = exec 'DELETE FROM status_pins WHERE id = :id'
   StatusPinsForAccount = many 'SELECT * FROM status_pins WHERE account_id = :account_id AND status_id = ANY(:ids::bigint[])'
 

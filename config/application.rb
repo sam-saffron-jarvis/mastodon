@@ -347,7 +347,7 @@ module Mastodon
         StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
         PreviewCardQueries::ClearImages PreviewCardQueries::DeleteStatusLinks
         StatusGraphQueries::InsertStatusEdit StatusGraphQueries::DeleteStatusEdit
-        StatusGraphQueries::InsertStatusPin StatusGraphQueries::DeleteStatusPin
+        StatusGraphQueries::InsertStatusPin StatusGraphQueries::UpdateStatusPin StatusGraphQueries::DeleteStatusPin
         ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch
         PreviewCardAttributionQueries::UpdateAttribution
         StatusGraphQueries::InsertStatusTrend StatusGraphQueries::UpdateStatusTrend StatusGraphQueries::DeleteStatusTrend

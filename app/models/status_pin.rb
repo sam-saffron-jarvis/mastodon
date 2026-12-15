@@ -165,9 +165,9 @@ class StatusPin
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:account_id]
-        return Pins.new(attrs[:account_id])
-      end
+      return Pins.new(attrs[:account_id]) if attrs.keys == [:account_id]
+      return Status::Collection.new { [find_by(attrs)].compact } if attrs.keys.sort == %i(account_id status_id)
+
       raise ArgumentError, "Unsupported StatusPin condition: #{attributes.inspect}"
     end
   end
@@ -205,19 +205,32 @@ class StatusPin
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now
-    persist_belongs_to_records!([@account, @status])
-    self.account_id = @account.id if @account&.id
-    self.status_id = @status.id if @status&.id
-    return false if validate && !valid?
+    self.class.write do |db|
+      persist_belongs_to_records!([@account, @status])
+      self.account_id = @account.id if @account&.id
+      self.status_id = @status.id if @status&.id
+      next false if validate && !valid_with_locked_status?(db)
 
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertStatusPin.call(db, account_id: account_id, status_id: status_id, created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6)) }
-          else
-            row = self.class.read { |db| StatusGraphQueries::FindStatusPin.call(db, id: id) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    true
+      row = if new_record?
+              StatusGraphQueries::InsertStatusPin.call(db, account_id: account_id, status_id: status_id, created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6))
+            else
+              StatusGraphQueries::UpdateStatusPin.call(db, id: id, account_id: account_id, status_id: status_id, updated_at: updated_at.getutc.floor(6))
+            end
+      next false unless row
+
+      assign_attributes(row.to_h)
+      mark_persisted
+      true
+    end
+  end
+
+  def update_attribute(name, value)
+    raise ArgumentError, 'Unsupported status pin column' unless %w(account_id status_id).include?(name.to_s)
+
+    public_send(:"#{name}=", value)
+    remove_instance_variable(:@account) if defined?(@account) && name.to_sym == :account_id
+    remove_instance_variable(:@status) if defined?(@status) && name.to_sym == :status_id
+    save(validate: false)
   end
 
   def save!(**)
@@ -238,6 +251,24 @@ class StatusPin
   alias destroy! destroy
 
   private
+
+  def valid_with_locked_status?(db)
+    unless account
+      errors.add(:account, :required)
+      return false
+    end
+
+    # Serialize local pin-limit checks for the owner across different posts.
+    StatusGraphQueries::LockPinOwner.call(db, id: account_id) if account_local?
+    row = StatusGraphQueries::LockStatus.call(db, id: status_id) if status_id
+    if row.nil? || row.deleted_at
+      errors.add(:status, :required)
+      return false
+    end
+
+    preload_status(Status.instantiate(row.to_h))
+    valid?
+  end
 
   def invalidate_cleanup_info
     return unless account_matches_status_account? && account_local?
