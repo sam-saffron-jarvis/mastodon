@@ -464,7 +464,10 @@ class MediaAttachment
     end
   end
 
-  def self.attachment_definitions = { file: FILE_OPTIONS, thumbnail: THUMBNAIL_OPTIONS }
+  Paperclip::AttachmentRegistry.register(self, :file, FILE_OPTIONS)
+  Paperclip::AttachmentRegistry.register(self, :thumbnail, THUMBNAIL_OPTIONS)
+
+  def self.attachment_definitions = Paperclip::AttachmentRegistry.definitions_for(self)
 
   define_paperclip_callbacks :post_process, :file_post_process, :file_validate, :thumbnail_post_process, :thumbnail_validate
   prepare_attachment_before_validation :file
