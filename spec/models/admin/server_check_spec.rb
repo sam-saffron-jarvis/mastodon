@@ -67,6 +67,37 @@ RSpec.describe Admin::ServerCheck do
     end
   end
 
+  describe 'stored result data' do
+    let(:data) { { 'diagnostics' => { 'attempts' => [1, 2], 'received' => true } } }
+
+    it 'stores a PostgreSQL JSON object on insert and update' do
+      check = Fabricate('Admin::ServerCheck', data: data)
+      db = ApplicationRecord.lease_connection
+      id = db.quote(check.id)
+
+      expect(db.select_value("SELECT jsonb_typeof(data) FROM admin_server_checks WHERE id = #{id}")).to eq('object')
+      expect(check.reload.data).to eq(data)
+
+      updated = { 'diagnostics' => { 'attempts' => [], 'received' => false } }
+      check.update!(data: updated)
+      expect(db.select_value("SELECT data #>> '{diagnostics,received}' FROM admin_server_checks WHERE id = #{id}")).to eq('false')
+      expect(check.reload.data).to eq(updated)
+    end
+
+    it 'reads old double-encoded results and writes them back as objects' do
+      check = Fabricate('Admin::ServerCheck')
+      db = ApplicationRecord.lease_connection
+      id = db.quote(check.id)
+      legacy = db.quote(data.to_json.to_json)
+      db.execute("UPDATE admin_server_checks SET data = #{legacy}::jsonb WHERE id = #{id}")
+
+      expect(described_class.find(check.id).data).to eq(data)
+      check.reload.update!(ignored: true)
+      expect(db.select_value("SELECT jsonb_typeof(data) FROM admin_server_checks WHERE id = #{id}")).to eq('object')
+      expect(check.reload.data).to eq(data)
+    end
+  end
+
   describe '#important?' do
     subject { check }
 

@@ -144,15 +144,17 @@ class SiteUpload
     end
 
     def instantiate(attributes)
-      record = new(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      # Older qsql writes stored an encoded object inside a JSON string.
+      meta = attrs[:meta]
+      attrs[:meta] = ActiveSupport::JSON.decode(meta) if meta.is_a?(String) && meta.start_with?('{')
+      record = new(attrs)
       record.send(:mark_persisted!)
       record
     end
 
     def from_row(row)
-      attrs = row.to_h
-      attrs[:meta] = row.meta if row.respond_to?(:meta)
-      instantiate(attrs)
+      instantiate(row.to_h)
     end
 
     def read
@@ -232,16 +234,8 @@ class SiteUpload
     _write_attribute(attribute.to_s, value)
   end
 
-  def meta
-    raw = self[:meta]
-    return nil if raw.nil?
-    return raw if raw.is_a?(Hash)
-
-    raw.to_s.empty? ? nil : ActiveSupport::JSON.decode(raw)
-  end
-
   def meta=(value)
-    self[:meta] = value.nil? || value.is_a?(String) ? value : ActiveSupport::JSON.encode(value)
+    self[:meta] = value.as_json
   end
 
   def file

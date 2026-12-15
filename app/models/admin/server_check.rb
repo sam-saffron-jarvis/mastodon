@@ -44,7 +44,7 @@ class Admin::ServerCheck
   attribute :status, :integer, default: 0
   attribute :severity, :integer, default: 0
   attribute :ignored, :boolean, default: false
-  attribute :data, :string
+  attribute :data
   attribute :checked_at, ActiveModel::Type::DateTime.new
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
@@ -98,9 +98,17 @@ class Admin::ServerCheck
     end
 
     def from_row(row)
-      attrs = row.to_h.transform_keys(&:to_s)
-      attrs['data'] = attrs['data'].is_a?(String) ? attrs['data'] : ActiveSupport::JSON.encode(attrs['data']) unless attrs['data'].nil?
-      instantiate(attrs)
+      instantiate(attributes_from_row(row))
+    end
+
+    def attributes_from_row(row)
+      attributes = row.to_h
+      # Older qsql writes stored an encoded object inside a JSON string.
+      data = attributes[:data]
+      attributes[:data] = ActiveSupport::JSON.decode(data) if data.is_a?(String) && data.start_with?('{')
+      attributes
+    rescue ActiveSupport::JSON::ParseError
+      attributes
     end
 
     def read
@@ -213,16 +221,11 @@ class Admin::ServerCheck
   end
 
   def data
-    raw = self[:data]
-    return {} if raw.nil? || raw == ''
-
-    raw.is_a?(String) ? ActiveSupport::JSON.decode(raw) : raw
-  rescue ActiveSupport::JSON::ParseError
-    {}
+    self[:data] || {}
   end
 
   def data=(value)
-    self[:data] = value.nil? ? nil : (value.is_a?(String) ? value : ActiveSupport::JSON.encode(value))
+    self[:data] = value.as_json
   end
 
   def key=(value)
@@ -267,9 +270,7 @@ class Admin::ServerCheck
     row = self.class.read { |db| Admin::ServerCheckQueries::Find.call(db, id:) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}" unless row
 
-    attrs = row.to_h.transform_keys(&:to_s)
-    assign_attributes(attrs.slice(*self.class.attribute_names))
-    assign_data_from_row(row.data)
+    assign_attributes(self.class.attributes_from_row(row))
     @new_record = false
     @destroyed = false
     @runner = nil
@@ -377,18 +378,8 @@ class Admin::ServerCheck
   end
 
   def assign_row(row)
-    attrs = row.to_h.transform_keys(&:to_s)
-    attrs['data'] = raw_data_encoding(attrs['data'])
-    assign_attributes(attrs.slice(*self.class.attribute_names))
+    assign_attributes(self.class.attributes_from_row(row))
     @new_record = false
     @destroyed = false
-  end
-
-  def assign_data_from_row(value)
-    self[:data] = raw_data_encoding(value)
-  end
-
-  def raw_data_encoding(value)
-    value.nil? || value.is_a?(String) ? value : ActiveSupport::JSON.encode(value)
   end
 end
