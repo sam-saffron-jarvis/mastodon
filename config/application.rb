@@ -380,7 +380,7 @@ module Mastodon
         StatusGraphQueries::InsertTagTrend StatusGraphQueries::UpdateTagTrend StatusGraphQueries::DeleteTagTrend
         StatusGraphQueries::InsertPreviewCardTrend StatusGraphQueries::UpdatePreviewCardTrend StatusGraphQueries::DeletePreviewCardTrend
         StatusGraphQueries::InsertPreviewCardProvider StatusGraphQueries::UpdatePreviewCardProvider StatusGraphQueries::DeletePreviewCardProvider
-        StatusGraphQueries::InsertCustomEmoji StatusGraphQueries::UpdateCustomEmoji StatusGraphQueries::DeleteCustomEmoji
+        CustomEmojiQueries::Insert CustomEmojiQueries::Update CustomEmojiQueries::Delete
         AccountConversations::Queries::AccountConversationsContainingStatus
         AccountConversations::Queries::InsertAccountConversation AccountConversations::Queries::UpdateAccountConversation AccountConversations::Queries::DeleteAccountConversation
         FeaturedCollections::Queries::InsertCollection FeaturedCollections::Queries::UpdateCollection FeaturedCollections::Queries::DeleteCollection

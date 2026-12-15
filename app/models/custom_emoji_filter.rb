@@ -13,9 +13,9 @@ class CustomEmojiFilter
     order = parts.include?(:local) ? :category_order : :alphabetic
 
     count, rows = CustomEmoji.read do |db|
-      total = StatusGraphQueries::CountFilteredCustomEmojis.variant(*parts).call(db, **binds)
+      total = CustomEmojiQueries::MatchingCount.variant(*parts).call(db, **binds)
       entries = if offset < total
-                  StatusGraphQueries::CustomEmojis.variant(*parts, order, :page).call(db, **binds, limit:, offset:)
+                  CustomEmojiQueries::Page.variant(*parts, order).call(db, **binds, limit:, offset:)
                 else
                   []
                 end

@@ -28,7 +28,7 @@ class Form::CustomEmojiBatch < Form::BaseBatch
   private
 
   def custom_emojis
-    @custom_emojis ||= CustomEmoji.where(id: custom_emoji_ids)
+    @custom_emojis ||= CustomEmoji.by_ids(custom_emoji_ids)
   end
 
   def update!

@@ -129,7 +129,7 @@ module AnnouncementReactions
     ids = rows.filter_map(&:custom_emoji_id).uniq
     return {} if ids.empty?
 
-    CustomEmoji.where(id: ids).index_by(&:id)
+    CustomEmoji.by_ids(ids).index_by(&:id)
   end
 
   # A non-persisted reaction: the grouped count row the read paths serialize, and
@@ -162,7 +162,7 @@ module AnnouncementReactions
     # The retired `before_validation`: a local, enabled custom emoji with this
     # shortcode becomes the association, otherwise the id stays nil.
     def set_custom_emoji
-      self.custom_emoji = CustomEmoji.local.enabled.find_by(shortcode: name)
+      self.custom_emoji = CustomEmoji.for_reaction(name)
       self.custom_emoji_id = custom_emoji&.id
     end
   end

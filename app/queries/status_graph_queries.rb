@@ -46,7 +46,6 @@ module StatusGraphQueries
   CountPreviewCards = value 'SELECT COUNT(*) FROM preview_cards'
   CountTaggedObjects = value 'SELECT COUNT(*) FROM tagged_objects'
   CountStatusStats = value 'SELECT COUNT(*) FROM status_stats'
-  CountCustomEmojis = value 'SELECT COUNT(*) FROM custom_emojis'
   CountTags = value 'SELECT COUNT(*) FROM tags'
   TagReviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NOT NULL ORDER BY id DESC'
   TagUnreviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NULL ORDER BY id DESC'
@@ -929,83 +928,6 @@ module StatusGraphQueries
     WHERE id = :id RETURNING *
   SQL
   DeletePreviewCardProvider = exec 'DELETE FROM preview_card_providers WHERE id = :id'
-
-  FindCustomEmoji = one 'SELECT * FROM custom_emojis WHERE id = :id'
-  EmojiByLocalShortcode = one 'SELECT * FROM custom_emojis WHERE domain IS NULL AND shortcode = :shortcode LIMIT 1'
-  EmojiByRemoteShortcode = one 'SELECT * FROM custom_emojis WHERE domain = :domain AND shortcode = :shortcode LIMIT 1'
-  LocalEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NULL ORDER BY shortcode ASC'
-  ListedCustomEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NULL AND disabled = FALSE AND visible_in_picker = TRUE ORDER BY shortcode ASC'
-  RemoteEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NOT NULL ORDER BY domain ASC, shortcode ASC'
-  EmojiSearch = many 'SELECT * FROM custom_emojis WHERE shortcode ILIKE :pattern ORDER BY shortcode ASC'
-  EmojiByShortcode = one 'SELECT * FROM custom_emojis WHERE shortcode = :shortcode LIMIT 1'
-  LocalEmojiCounterparts = many(<<~SQL).skip_if_empty(:shortcodes)
-    SELECT * FROM custom_emojis WHERE domain IS NULL AND shortcode = ANY(:shortcodes::text[])
-  SQL
-  CustomEmojis = many <<~SQL
-    SELECT * FROM custom_emojis
-    WHERE TRUE
-      /*local*/ /*remote*/ /*enabled*/ /*disabled*/
-      /*domain*/ /*domains*/ /*domain_subdomains*/ /*category_id*/ /*ids*/
-      /*shortcode*/ /*shortcode_lower*/ /*pattern*/ /*none*/
-    /*order*/ /*page*/
-  SQL
-  CustomEmojis.optional(:local, 'AND domain IS NULL')
-    .optional(:remote, 'AND domain IS NOT NULL')
-    .optional(:enabled, 'AND disabled = FALSE')
-    .optional(:disabled, 'AND disabled = TRUE')
-    .optional(:domain, 'AND domain = :domain')
-    .optional(:domains, 'AND domain = ANY(:domains::text[])')
-    .optional(:domain_subdomains, "AND (domain = :domain OR right(domain, length(:domain) + 1) = ('.' || :domain))")
-    .optional(:category_id, 'AND category_id = :category_id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:shortcode, 'AND shortcode = :shortcode')
-    .optional(:shortcode_lower, 'AND lower(shortcode) = lower(:shortcode_lower)')
-    .optional(:pattern, 'AND shortcode ILIKE :pattern')
-    .optional(:none, 'AND FALSE')
-    .optional(:alphabetic, order: 'ORDER BY domain ASC, shortcode ASC, id ASC')
-    .optional(:category_order, order: <<~SQL.squish)
-      ORDER BY (SELECT name FROM custom_emoji_categories WHERE id = custom_emojis.category_id) ASC NULLS FIRST,
-        shortcode ASC, id ASC
-    SQL
-    .optional(:page, 'LIMIT :limit OFFSET :offset')
-  CountFilteredCustomEmojis = value <<~SQL
-    SELECT COUNT(*) FROM custom_emojis
-    WHERE TRUE
-      /*local*/ /*remote*/ /*enabled*/ /*disabled*/
-      /*domain*/ /*domains*/ /*domain_subdomains*/ /*category_id*/ /*ids*/
-      /*shortcode*/ /*shortcode_lower*/ /*pattern*/ /*none*/
-  SQL
-  CountFilteredCustomEmojis.optional(:local, 'AND domain IS NULL')
-    .optional(:remote, 'AND domain IS NOT NULL')
-    .optional(:enabled, 'AND disabled = FALSE')
-    .optional(:disabled, 'AND disabled = TRUE')
-    .optional(:domain, 'AND domain = :domain')
-    .optional(:domains, 'AND domain = ANY(:domains::text[])')
-    .optional(:domain_subdomains, "AND (domain = :domain OR right(domain, length(:domain) + 1) = ('.' || :domain))")
-    .optional(:category_id, 'AND category_id = :category_id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:shortcode, 'AND shortcode = :shortcode')
-    .optional(:shortcode_lower, 'AND lower(shortcode) = lower(:shortcode_lower)')
-    .optional(:pattern, 'AND shortcode ILIKE :pattern')
-    .optional(:none, 'AND FALSE')
-  InsertCustomEmoji = one <<~SQL
-    INSERT INTO custom_emojis (disabled, domain, image_content_type, image_file_name, image_file_size,
-                               image_remote_url, image_storage_schema_version, image_updated_at,
-                               shortcode, uri, visible_in_picker, category_id, created_at, updated_at)
-    VALUES (:disabled, :domain, :image_content_type, :image_file_name, :image_file_size,
-            :image_remote_url, :image_storage_schema_version, :image_updated_at,
-            :shortcode, :uri, :visible_in_picker, :category_id, :created_at, :updated_at)
-    RETURNING *
-  SQL
-  UpdateCustomEmoji = one <<~SQL
-    UPDATE custom_emojis SET disabled = :disabled, domain = :domain, image_content_type = :image_content_type,
-      image_file_name = :image_file_name, image_file_size = :image_file_size, image_remote_url = :image_remote_url,
-      image_storage_schema_version = :image_storage_schema_version, image_updated_at = :image_updated_at,
-      shortcode = :shortcode, uri = :uri, visible_in_picker = :visible_in_picker, category_id = :category_id,
-      updated_at = :updated_at
-    WHERE id = :id RETURNING *
-  SQL
-  DeleteCustomEmoji = exec 'DELETE FROM custom_emojis WHERE id = :id'
 
   FindMediaAttachment = one 'SELECT * FROM media_attachments WHERE id = :id'
   FirstMediaAttachment = one 'SELECT * FROM media_attachments ORDER BY id LIMIT 1'

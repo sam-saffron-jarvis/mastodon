@@ -3,10 +3,10 @@
 require 'rails_helper'
 
 RSpec.describe CustomEmoji, :attachment_processing do
-  describe '#search' do
-    subject { described_class.search(search_term) }
+  describe 'admin shortcode search' do
+    subject { CustomEmojiFilter.new(shortcode: search_term).page(1) }
 
-    let(:custom_emoji) { Fabricate(:custom_emoji, shortcode: shortcode) }
+    let!(:custom_emoji) { Fabricate(:custom_emoji, shortcode: shortcode) }
 
     context 'when shortcode is exact' do
       let(:shortcode) { 'blobpats' }
@@ -89,7 +89,31 @@ RSpec.describe CustomEmoji, :attachment_processing do
   describe 'Validations' do
     subject { Fabricate.build :custom_emoji }
 
-    it { is_expected.to validate_uniqueness_of(:shortcode).scoped_to(:domain) }
+    it 'rejects a duplicate shortcode within its domain, including local emoji, but accepts the row itself' do
+      local = Fabricate(:custom_emoji, shortcode: 'wave')
+      remote = Fabricate(:custom_emoji, shortcode: 'wave', domain: 'remote.example')
+      expect(local.reload).to be_valid
+      expect(remote.reload).to be_valid
+
+      [nil, ' REMOTE.Example '].each do |domain|
+        duplicate = Fabricate.build(:custom_emoji, shortcode: 'wave', domain:)
+        expect(duplicate).not_to be_valid
+        expect(duplicate.errors.of_kind?(:shortcode, :taken)).to be(true)
+      end
+      expect(described_class.by_shortcode('wave')).to eq(local)
+      expect(described_class.by_shortcode('wave', domain: remote.domain)).to eq(remote)
+    end
+
+    it 'folds case only on local import, not when resolving a reaction' do
+      local = Fabricate(:custom_emoji, shortcode: 'Wave', disabled: true)
+      Fabricate(:custom_emoji, shortcode: 'wave', domain: 'remote.example')
+      expect(described_class.import_match('wave')).to eq(local)
+      expect(described_class.for_reaction('Wave')).to be_nil
+      local.update!(disabled: false)
+      expect(described_class.for_reaction('wave')).to be_nil
+      expect(described_class.for_reaction('Wave')).to eq(local)
+    end
+
     it { is_expected.to validate_length_of(:shortcode).is_at_least(described_class::MINIMUM_SHORTCODE_SIZE).is_at_most(described_class::MAX_SHORTCODE_SIZE) }
     it { is_expected.to allow_values('cats').for(:shortcode) }
     it { is_expected.to_not allow_values('@#$@#$', 'X').for(:shortcode) }

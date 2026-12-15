@@ -68,7 +68,7 @@ RSpec.describe 'Native custom emojis' do
     expect(candidate).to eq(stock)
     expect(candidate_events).to eq([{ endpoint: :custom_emojis, path: :native, reason: :supported }])
 
-    CustomEmoji.find_by!(shortcode: 'cat').update!(disabled: true)
+    CustomEmoji.by_shortcode('cat').update!(disabled: true)
     expect(read_emojis('/api/v1/custom_emojis', {}).first).to eq(stock)
   end
 

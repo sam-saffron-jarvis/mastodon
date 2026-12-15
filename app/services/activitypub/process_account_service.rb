@@ -579,7 +579,7 @@ class ActivityPub::ProcessAccountService < BaseService
     image_url = tag['icon']['url']
     uri       = tag['id']
     updated   = tag['updated']
-    emoji     = CustomEmoji.find_by(shortcode: shortcode, domain: @account.domain)
+    emoji     = CustomEmoji.by_shortcode(shortcode, domain: @account.domain)
 
     return unless emoji.nil? || image_url != emoji.image_remote_url || (updated && updated >= emoji.updated_at)
 

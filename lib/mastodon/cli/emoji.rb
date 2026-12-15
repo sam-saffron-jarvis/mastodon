@@ -43,7 +43,7 @@ module Mastodon::CLI
           next if filename.start_with?('._')
 
           shortcode    = [options[:prefix], filename, options[:suffix]].compact.join
-          custom_emoji = CustomEmoji.local.find_by('LOWER(shortcode) = ?', shortcode.downcase)
+          custom_emoji = CustomEmoji.import_match(shortcode)
 
           if custom_emoji && !options[:overwrite]
             skipped += 1
