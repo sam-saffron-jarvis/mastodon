@@ -15,6 +15,9 @@ module Lists
     attribute :follow_id, :integer, limit: 8
     attribute :follow_request_id, :integer, limit: 8
 
+    CURSOR_TYPE = ActiveModel::Type::Integer.new(limit: 8)
+    private_constant :CURSOR_TYPE
+
     validate :validate_account_uniqueness
     validate :validate_relationship
     before_validation :set_follow, unless: :list_owner_account_is_account?
@@ -48,6 +51,20 @@ module Lists
       def all
         rows = ListQueries.db { |db| ListQueries::AllMemberships.call(db) }
         rows.map { |row| from_row(row) }
+      end
+
+      def visible_accounts(list_id, limit:, max_id:, since_id:)
+        rows = if limit.nil?
+                 ListQueries.db { |db| ListQueries::Members.call(db, list_id:) }
+               else
+                 visible_page(list_id, limit, max_id, since_id)
+               end
+        rows.map do |row|
+          Account.instantiate(row.account_attributes).tap do |account|
+            account.preload_account_stat(AccountStat.instantiate(row.stat_attributes))
+            account.preload_user(User.instantiate(row.owner_attributes))
+          end
+        end
       end
 
       def for_list(list_id)
@@ -110,6 +127,22 @@ module Lists
       end
 
       private
+
+      def visible_page(list_id, limit, max_id, since_id)
+        parts = []
+        binds = { list_id:, limit: }
+        if max_id.present?
+          parts << :before
+          binds[:max_id] = CURSOR_TYPE.serialize(max_id)
+        end
+        if since_id.present?
+          parts << :after
+          binds[:since_id] = CURSOR_TYPE.serialize(since_id)
+        end
+        return [] if binds.value?(nil)
+
+        ListQueries.db { |db| ListQueries::MemberPage.variant(*parts).call(db, **binds) }
+      end
 
       def membership_attributes(row)
         attributes = row.to_h

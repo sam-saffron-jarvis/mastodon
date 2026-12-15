@@ -2,22 +2,17 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Direct browser list index', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe 'Owned list index', :clean_committed_records, use_transactional_tests: false do
   include_context 'with API authentication', oauth_scopes: 'read:lists'
-  include_context 'with direct browser index reads'
 
-  let(:browser_path) { '/api/v1/lists' }
-  let(:browser_gate) { :lists_index_request? }
+  let(:path) { '/api/v1/lists' }
 
-  it 'returns the same owned summaries and headers without Active Record events or a checkout', :aggregate_failures do
+  it 'returns only owned summaries in one named query', :aggregate_failures do
     list = Fabricate(:list, account: user.account, title: 'Café 🐘', replies_policy: :none, exclusive: true)
     Fabricate(:list, title: 'Not owned by the viewer')
-    stock = browser_read(stock: true)
 
-    actual = nil
-    events, checkouts = observe_browser_read { actual = browser_read }
+    labels = queries { get path, headers: headers }
 
-    expect(actual).to eq(stock)
     expect(response).to have_http_status(:ok)
     expect(response.media_type).to eq('application/json')
     expect(response.headers['Cache-Control']).to include('private', 'no-store')
@@ -25,40 +20,48 @@ RSpec.describe 'Direct browser list index', :clean_committed_records, use_transa
     expect(response.parsed_body).to eq([{
       'id' => list.id.to_s, 'title' => 'Café 🐘', 'replies_policy' => 'none', 'exclusive' => true,
     }])
-    expect(qsql_labels(events)).to eq(%w(NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner ListQueries::OwnedSummaries))
-    expect(events.map(&:name).uniq).to eq(['sql.qsql'])
-    expect(checkouts).to be_empty
+    expect(labels.count('ListQueries::OwnedSummaries')).to eq(1)
   end
 
-  it 'uses the current Rails transaction for owned summaries inside a transaction', :aggregate_failures do
+  it 'uses the current transaction to read owned summaries', :aggregate_failures do
+    auth_headers = headers
     ApplicationRecord.transaction do
       list = Fabricate(:list, account: user.account)
-      events = browser_read_events { browser_read(release: false) }
+      labels = queries { get path, headers: auth_headers }
 
       expect(response).to have_http_status(:ok)
-      expect(response.parsed_body.pluck('id')).to eq([list.id.to_s])
-      expect(qsql_labels(events)).to eq(['ListQueries::OwnedSummaries'])
+      expect(response.parsed_body.pluck(:id)).to eq([list.id.to_s])
+      expect(labels.count('ListQueries::OwnedSummaries')).to eq(1)
       raise ActiveRecord::Rollback
     end
   end
 
-  it 'does not extend the candidate to query variants or cookie requests', :aggregate_failures do
-    query_events = browser_read_events { browser_read("#{browser_path}?format=json") }
-    expect(response).to have_http_status(:ok)
-    expect(response.parsed_body).to eq([])
-    expect(qsql_labels(query_events)).to eq(['ListQueries::OwnedSummaries'])
+  it 'keeps authorization and the bounded summary query on query/cookie requests', :aggregate_failures do
+    list = Fabricate(:list, account: user.account)
+    labels = queries { get "#{path}?format=json", headers: headers.merge('Cookie' => 'other=present') }
 
-    cookie_events = browser_read_events { browser_read(request_headers: headers.merge('Cookie' => 'other=present')) }
     expect(response).to have_http_status(:ok)
-    expect(response.parsed_body).to eq([])
-    expect(qsql_labels(cookie_events)).to eq(['ListQueries::OwnedSummaries'])
+    expect(response.parsed_body.pluck(:id)).to eq([list.id.to_s])
+    expect(labels.count('ListQueries::OwnedSummaries')).to eq(1)
   end
 
-  it 'observes a same-request cache invalidation before claiming the token snapshot', :aggregate_failures do
-    revoke_after_rack_authentication
+  it 'rejects an access token revoked after rate-limit classification', :aggregate_failures do
+    token
+    bucket = "throttle_per_token_api:#{token.id}"
+    allow(MastodonRequestThrottle.cache).to receive(:count).and_wrap_original do |count, key, period|
+      count.call(key, period).tap do
+        token.update_column(:revoked_at, Time.current) if key == bucket && token.revoked_at.nil?
+      end
+    end
 
-    events = browser_read_events { browser_read }
+    labels = queries { get path, headers: headers }
+
+    expect(token.reload.revoked_at).to be_present
     expect(response).to have_http_status(:unauthorized)
-    expect(qsql_labels(events)).to eq(%w(NativeApiAuthQueries::RequestToken))
+    expect(labels).not_to include('ListQueries::OwnedSummaries')
+  end
+
+  def queries(&block)
+    capture_notifications('sql.qsql', &block).filter_map { |event| event.payload[:label] }
   end
 end

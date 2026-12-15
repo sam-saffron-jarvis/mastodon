@@ -18,16 +18,4 @@ module NativeAccountLists
 
     id.to_i
   end
-
-  def load(account_id, target_id)
-    return unless ActiveRecord.query_transformers.empty? && !Account.current_scope && !Account.global_current_scope && !Account.default_scopes?
-
-    HomeTimelineDatabase.read_status_creation(Account) do |db|
-      target = ListQueries::MembershipTarget.call(db, id: target_id) || raise(Mastodon::Persistence::RecordNotFound)
-      # Account#suspended? exempts the instance actor.
-      next [] if target.suspended_at && target.id != Account::INSTANCE_ACTOR_ID
-
-      ListQueries::OwnedWithMember.call(db, account_id:, target_id:).map { |row| Lists::List.from_row(row) }
-    end
-  end
 end

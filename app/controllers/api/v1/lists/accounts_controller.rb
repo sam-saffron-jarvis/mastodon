@@ -1,9 +1,6 @@
 # frozen_string_literal: true
 
 class Api::V1::Lists::AccountsController < Api::BaseController
-  MEMBER_CURSOR_TYPE = ActiveModel::Type::Integer.new(limit: 8)
-  private_constant :MEMBER_CURSOR_TYPE
-
   before_action -> { doorkeeper_authorize! :read, :'read:lists' }, only: [:show]
   before_action -> { doorkeeper_authorize! :write, :'write:lists' }, except: [:show]
 
@@ -13,7 +10,7 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   after_action :insert_pagination_headers, only: :show
 
   def show
-    @accounts = load_accounts
+    @accounts = Lists::Membership.visible_accounts(@list.id, limit: (limit_param(DEFAULT_ACCOUNTS_LIMIT) unless unlimited?), max_id: params[:max_id], since_id: params[:since_id])
     render json: @accounts, each_serializer: REST::AccountSerializer
   end
 
@@ -29,83 +26,8 @@ class Api::V1::Lists::AccountsController < Api::BaseController
 
   private
 
-  def doorkeeper_token
-    return @doorkeeper_token if @native_list_accounts_id
-    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
-
-    id = case action_name
-         when 'show' then NativeListAccounts.request_id(request)
-         when 'create' then NativeListAccounts.add_request_id(request)
-         when 'destroy' then NativeListAccounts.remove_request_id(request)
-         end
-    return super unless id
-
-    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
-    return super unless snapshot
-
-    @native_list_accounts_id = id
-    @native_api_auth_lookup = snapshot.lookup(status_create: true)
-    @doorkeeper_token = @native_api_auth_lookup.token
-  end
-
-  def track_access_token_last_use(token)
-    return super unless @native_list_accounts_id && token.resource_owner_id
-
-    NativeApiAuth.track_guarded_last_use(token, request)
-  end
-
   def set_list
-    account_id = current_user.account_id
-    if @native_list_accounts_id
-      owner_lookup = HomeTimelineDatabase.read_status_creation(ApplicationRecord) do |db|
-        [ListQueries::OwnedById.call(db, account_id:, id: @native_list_accounts_id)]
-      end
-      if owner_lookup
-        @list = Lists::List.from_row(owner_lookup.first) || raise(Mastodon::Persistence::RecordNotFound)
-        return
-      end
-    end
-
-    @list = Lists::List.find_owned!(account_id, params[:list_id])
-  end
-
-  def load_accounts
-    rows = unlimited? ? list_members : list_member_page
-    accounts = rows.map { |row| Account.instantiate(row.to_h.transform_keys!(&:name)) }
-    return accounts if accounts.empty?
-
-    ids = accounts.map(&:id)
-    AccountStat.preload_for_accounts(accounts)
-    users_by_account = User.where(account_id: ids).index_by(&:account_id)
-    accounts.each do |account|
-      account.preload_user(users_by_account[account.id])
-    end
-  end
-
-  # Stock limit=0 arm: no order and no limit.
-  def list_members
-    ListQueries.db { |db| ListQueries::Members.call(db, list_id: @list.id) }
-  end
-
-  def list_member_page
-    parts = []
-    binds = { list_id: @list.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT) }
-
-    if (max_id = params[:max_id]).present?
-      parts << :before
-      binds[:max_id] = MEMBER_CURSOR_TYPE.serialize(max_id)
-    end
-
-    if (since_id = params[:since_id]).present?
-      parts << :after
-      binds[:since_id] = MEMBER_CURSOR_TYPE.serialize(since_id)
-    end
-
-    # Stock serializes both cursors in order before a NULL comparison can
-    # empty the page. The second cursor can still raise an int8 range error.
-    return [] if binds.value?(nil)
-
-    ListQueries.db { |db| ListQueries::MemberPage.variant(*parts).call(db, **binds) }
+    @list = Lists::List.find_owned!(current_user.account_id, params[:list_id])
   end
 
   def account_ids

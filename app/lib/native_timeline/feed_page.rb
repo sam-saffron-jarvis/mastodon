@@ -51,24 +51,6 @@ module NativeTimeline
     end
     private :select_public_page
 
-    def list(list_id)
-      Qsql.with do |db|
-        # A missing or non-owned list must not touch Redis or render a page.
-        next false unless Queries::OwnedList.call(db, id: list_id, viewer_id: @viewer.id)
-
-        key = FeedManager.instance.key(:list, list_id)
-        max = @params[:max_id].presence || '+inf'
-        min = @params[:min_id].presence
-        ids = if min
-                redis.zrangebyscore(key, "(#{min.to_i}", "(#{max}", limit: [0, @limit])
-              else
-                since = @params[:since_id].presence || '-inf'
-                redis.zrevrangebyscore(key, "(#{max}", "(#{since}", limit: [0, @limit])
-              end.map(&:to_i)
-        load(db, ids.sort.reverse, allow_stale_ids: true)
-      end
-    end
-
     def interactions_page(bookmark:)
       Qsql.with do |db|
         @interactions = fetch_page(db, Queries::Interactions, viewer_id: @viewer.id, bookmark:)

@@ -2,16 +2,11 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Typed account list memberships', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe 'Account list memberships', :clean_committed_records, use_transactional_tests: false do
   include_context 'with API authentication', oauth_scopes: 'read:lists'
 
   let(:target) { Fabricate(:account) }
   let(:list) { Fabricate(:list, account: user.account) }
-
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    UserRole.everyone
-  end
 
   it 'includes pending memberships but only in the viewer’s lists', :aggregate_failures do
     FollowRequests.create!(account: user.account, target_account: target)
@@ -41,7 +36,6 @@ RSpec.describe 'Typed account list memberships', :clean_committed_records, use_t
   def get_memberships
     url = "/api/v1/accounts/#{target.id}/lists"
     request_headers = headers
-    ApplicationRecord.connection_pool.release_connection
     get url, headers: request_headers, env: { 'REQUEST_URI' => url }
   end
 end

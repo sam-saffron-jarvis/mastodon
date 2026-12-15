@@ -85,8 +85,6 @@ module NativeStatusReadQueries
          .optional(:after, after: 'AND tagged.status_id > :after_id')
   end
 
-  OwnedList = value('SELECT id FROM lists WHERE id = :id AND account_id = :viewer_id')
-
   Interactions = many(<<~SQL)
     WITH interactions AS (
       SELECT id, status_id FROM favourites WHERE account_id = :viewer_id AND NOT :bookmark::boolean

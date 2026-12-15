@@ -81,9 +81,14 @@ module ListQueries
   # Select Accounts in the membership query rather than fetching them again
   # by ID. Visibility is applied before the limit, like the stock association.
   fragment :members, <<~SQL.squish
-    SELECT a.*
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes,
+           to_jsonb(stats) AS stat_attributes, to_jsonb(owner) AS owner_attributes
     FROM accounts a
     INNER JOIN list_accounts m ON m.account_id = a.id
+    LEFT JOIN account_stats stats ON stats.account_id = a.id
+    LEFT JOIN LATERAL (
+      SELECT id, account_id, role_id, settings FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
+    ) owner ON a.domain IS NULL
     WHERE m.list_id = :list_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
   SQL
 

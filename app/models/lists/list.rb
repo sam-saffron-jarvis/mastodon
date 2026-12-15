@@ -106,6 +106,19 @@ module Lists
         ListQueries.db { |db| ListQueries::OwnedIdsExceptTitles.call(db, account_id:, titles:) }
       end
 
+      def owned_summaries(account_id)
+        ListQueries.db { |db| ListQueries::OwnedSummaries.call(db, account_id:) }
+      end
+
+      def owned_with_visible_member(account_id, target_id)
+        target_id = Account.cast_id(target_id)
+        target = ListQueries.db { |db| ListQueries::MembershipTarget.call(db, id: target_id) } if target_id
+        raise Mastodon::Persistence::RecordNotFound unless target
+        return [] if target.suspended_at && target.id != Account::INSTANCE_ACTOR_ID
+
+        owned_with_member(account_id, target.id)
+      end
+
       def owned_with_member(account_id, target_id)
         rows = ListQueries.db do |db|
           ListQueries::OwnedWithMember.call(db, account_id:, target_id:)
