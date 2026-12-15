@@ -116,5 +116,30 @@ RSpec.describe AppSignUpService do
         expect(user.invite_request&.text).to eq 'Foo bar'
       end
     end
+
+    it 'validates the registration reason before writing the user or account', :aggregate_failures do
+      reason = 'x' * (UserInviteRequest::TEXT_SIZE_LIMIT + 1)
+
+      expect { subject.call(app, remote_ip, good_params.merge(reason:)) }
+        .to raise_error(Mastodon::Persistence::RecordInvalid) { |error| expect(error.record.errors[:'invite_request.text']).to be_present }
+      expect(User.find_by(email: good_params[:email])).to be_nil
+      expect(Account.find_local(good_params[:username])).to be_nil
+    end
+
+    it 'rolls back the related account, user and reason on a write failure', :aggregate_failures do
+      user_id = nil
+      allow(UserInviteRequestQueries::Insert).to receive(:call).and_wrap_original do |query, db, **binds|
+        user_id = binds.fetch(:user_id)
+        query.call(db, **binds)
+        raise IOError, 'registration reason write interrupted'
+      end
+
+      expect { subject.call(app, remote_ip, good_params.merge(reason: 'A registration reason')) }
+        .to raise_error(IOError, 'registration reason write interrupted')
+      expect(user_id).to be_present
+      expect(UserInviteRequest.for_user(user_id)).to be_nil
+      expect(User.find_by(email: good_params[:email])).to be_nil
+      expect(Account.find_local(good_params[:username])).to be_nil
+    end
   end
 end

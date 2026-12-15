@@ -1390,7 +1390,7 @@ class User
       WebauthnCredential.where(user_id: id).destroy_all
     end
     revoke_sessions!
-    UserInviteRequest.where(user_id: id).destroy_all if defined?(UserInviteRequest) && UserInviteRequest.respond_to?(:where)
+    UserInviteRequest.delete_for_user(id)
   rescue StandardError => e
     Rails.logger.warn("user dependent cleanup failed: #{e.class}: #{e.message}")
   end
@@ -1412,7 +1412,7 @@ class User
   validates :date_of_birth, presence: true, date_of_birth: true, on: :create, if: -> { Setting.min_age.present? && !bypass_registration_checks? }
   validate :validate_role_elevation
   validate :validate_account
-  validate :validate_invite_request_presence
+  validate :validate_registration_reason
   validate :validate_password_confirmation
 
   def validate_email_uniqueness
@@ -1445,12 +1445,14 @@ class User
     errors.add(:password, :too_long, count: length.end) if length.end && password.length > length.end
   end
 
-  def validate_invite_request_presence
-    return unless new_record? && invite_text_required?
-    return if @invite_request_attributes.is_a?(Hash) && @invite_request_attributes['text'].present?
-    return if invite_request&.text.present?
+  def validate_registration_reason
+    return unless new_record?
 
-    errors.add(:invite_request, :blank)
+    if @registration_reason&.text.blank?
+      errors.add(:invite_request, :blank) if invite_text_required?
+    elsif !@registration_reason.valid?
+      @registration_reason.errors.each { |error| errors.import(error, attribute: :"invite_request.#{error.attribute}") }
+    end
   end
 
   def validate_role_elevation
@@ -1531,21 +1533,26 @@ class User
   def insert_record(validate: true)
     self.created_at ||= Time.current.floor(6)
     self.updated_at ||= Time.current.floor(6)
-    run_before_create
-    prepare_for_validation if password.present? && password_required?
-    return false if validate && !valid?(new_record? ? :create : :update)
 
-    binds = attributes_for_database
-    row = self.class.write do |db|
-      if id.present?
-        UserQueries::InsertWithId.call(db, **binds)
-      else
-        UserQueries::Insert.call(db, **binds.except(:id))
+    if @registration_reason&.text.present?
+      # A registration reason, new account and user must be committed together.
+      row, request = Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
+        new_user = insert_user_row(validate:)
+        raise Mastodon::Persistence::Rollback unless new_user
+
+        reason = UserInviteRequest.record_for_registration!(db, user_id: new_user.id, text: @registration_reason.text)
+        [new_user, reason]
       end
+    else
+      row = insert_user_row(validate:)
     end
+    return false unless row
+
     self.id = row.id
     self.created_at = row.created_at
     self.updated_at = row.updated_at
+    self.invite_request = request if @registration_reason
+    @registration_reason = nil
     @new_record = false
     @destroyed = false
     @previously_new_record = true
@@ -1553,6 +1560,21 @@ class User
     run_after_create
     run_after_commit(:create)
     true
+  end
+
+  def insert_user_row(validate:)
+    run_before_create
+    prepare_for_validation if password.present? && password_required?
+    return if validate && !valid?(:create)
+
+    binds = attributes_for_database
+    self.class.write do |db|
+      if id.present?
+        UserQueries::InsertWithId.call(db, **binds)
+      else
+        UserQueries::Insert.call(db, **binds.except(:id))
+      end
+    end
   end
 
   def update_record
@@ -1656,21 +1678,12 @@ class User
 
   def run_after_create
     increment_invite_uses
-    materialize_invite_request
     trigger_webhooks
     if saved_change_to_settings
       reload_home_feed
     end
     send_pending_devise_notifications
     send_on_create_confirmation_instructions if confirmation_required? && !@skip_confirmation_notification && email.present?
-  end
-
-  def materialize_invite_request
-    return unless @invite_request_attributes.is_a?(Hash)
-    return if @invite_request_attributes['text'].blank? && !Setting.require_invite_text
-
-    UserInviteRequest.create!(user_id: id, text: @invite_request_attributes['text'])
-    @invite_request_attributes = nil
   end
 
   def run_after_update
@@ -1846,22 +1859,21 @@ class User
     loaded, value = preloaded_value(:invite_request)
     return value if loaded
 
-    UserInviteRequest.find_by(user_id: id)
+    UserInviteRequest.for_user(id)
   end
 
   def build_invite_request(attributes = {})
-    request = UserInviteRequest.new({ user_id: id }.merge(attributes))
-    association(:invite_request).target = request
-    request
+    self.invite_request = UserInviteRequest.new(attributes)
   end
 
   def invite_request=(value)
+    @registration_reason = value if new_record?
     association(:invite_request).target = value
-    value.association(:user).target = self if value.respond_to?(:association)
+    value.user = self if value
   end
 
   def invite_request_attributes=(attributes)
-    @invite_request_attributes = attributes.to_h.transform_keys(&:to_s)
+    build_invite_request(text: attributes.to_h.with_indifferent_access[:text])
   end
 
   def session_activations
