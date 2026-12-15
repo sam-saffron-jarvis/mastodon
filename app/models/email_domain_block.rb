@@ -18,6 +18,9 @@ class EmailDomainBlock
   include ActiveModel::Serialization
   extend ActiveModel::Naming
 
+  READ_BATCH_SIZE = 1_000
+  ID_RANGE = (-(2**63)..((2**63) - 1))
+
   INSERT_LABEL = 'EmailDomainBlockQueries::Insert'.freeze
   UPDATE_LABEL = 'EmailDomainBlockQueries::Update'.freeze
   DELETE_LABEL = 'EmailDomainBlockQueries::Delete'.freeze
@@ -36,176 +39,6 @@ class EmailDomainBlock
   validate :normalize_domain
   validate :validate_domain_uniqueness
 
-  class Collection
-    include Enumerable
-
-    def initialize(parts: [], binds: {}, order_part: nil)
-      @parts = parts.dup
-      @binds = binds.dup
-      @order_part = order_part
-    end
-
-    def where(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      dup_collection.tap do |c|
-        attrs.each do |key, value|
-          case key
-          when :domain
-            if value.is_a?(Array)
-              c.parts << :domains
-              c.binds[:domains] = value.map(&:to_s)
-            else
-              c.parts << :domain
-              c.binds[:domain] = value.to_s
-            end
-          when :domain_variants
-            c.parts << :domains
-            c.binds[:domains] = Array(value).map(&:to_s)
-          when :allow_with_approval
-            c.parts << :allow_with_approval
-            c.binds[:allow_with_approval] = value ? true : false
-          when :parent_id
-            c.parts << :parent_id
-            c.binds[:parent_id] = value.to_i
-          when :parent
-            c.parts << :parent_id
-            c.binds[:parent_id] = value.id.to_i
-          when :id
-            if value.is_a?(Array)
-              c.parts << :ids
-              c.binds[:ids] = value.map(&:to_i)
-            else
-              c.parts << :id
-              c.binds[:id] = value.to_i
-            end
-          else
-            raise ArgumentError, "unsupported EmailDomainBlock condition #{key.inspect}"
-          end
-        end
-      end
-    end
-
-    def merge!(other)
-      raise ArgumentError, 'EmailDomainBlock merge requires a collection' unless other.is_a?(Collection)
-
-      @parts.concat(other.parts)
-      @binds.merge!(other.binds)
-      @order_part = other.order_part if other.order_part
-      self
-    end
-
-    def merge(other)
-      dup_collection.tap { |c| c.merge!(other) }
-    end
-
-    def parents
-      dup_collection.tap { |c| c.parts << :parents }
-    end
-
-    def matches_domain(value)
-      dup_collection.tap do |c|
-        c.parts << :match
-        c.binds[:match] = value.to_s
-      end
-    end
-
-    def by_domain_length
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, :order_length_desc) }
-    end
-
-    def order(ordering = {})
-      key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-      part = key.to_sym == :id && dir.to_s == 'desc' ? :order_id_desc : :order_id_asc
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-    end
-
-
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
-    end
-
-    def to_a_paginated_by_id(limit, options = {})
-      records = to_a
-      if options[:min_id].present?
-        records = records.select { |r| r.id > options[:min_id].to_i }
-        records = records.select { |r| r.id < options[:max_id].to_i } if options[:max_id].present?
-        records = records.sort_by(&:id).first(limit).reverse
-      else
-        records = records.sort_by(&:id).reverse
-        records = records.select { |r| r.id < options[:max_id].to_i } if options[:max_id].present?
-        records = records.select { |r| r.id > options[:since_id].to_i } if options[:since_id].present?
-        records = records.first(limit)
-      end
-      records
-    end
-
-    def find(id)
-      record = EmailDomainBlock.find(id)
-      matches = @parts.empty? || to_a.any? { |r| r.id == record.id }
-      matches ? record : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailDomainBlock with 'id'=#{id.inspect}")
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def exists? = !to_a.empty?
-
-    def create!(attributes = {})
-      record = EmailDomainBlock.new(attributes.to_h.merge(parent_id: @binds[:parent_id]))
-      record.save!
-      record
-    end
-
-    def create(attributes = {})
-      record = EmailDomainBlock.new(attributes.to_h.merge(parent_id: @binds[:parent_id]))
-      record.save
-      record
-    end
-
-    def delete_all
-      to_a.each(&:destroy)
-    end
-
-    def to_a
-      parts = @parts.dup
-      parts << @order_part if @order_part
-      rows = if parts.empty?
-               EmailDomainBlock.read { |db| EmailDomainBlockQueries::Collection.call(db) }
-             else
-               EmailDomainBlock.read { |db| EmailDomainBlockQueries::Collection.variant(*parts.uniq).call(db, **@binds) }
-             end
-      rows.map { |row| EmailDomainBlock.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    alias async_count count
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-
-    protected
-
-    attr_reader :parts, :binds, :order_part
-
-    private
-
-    def dup_collection
-      Collection.new(parts: @parts, binds: @binds, order_part: @order_part)
-    end
-  end
-
   class Matcher
     def initialize(domain_or_domains, attempt_ip: nil)
       @uris = extract_uris(domain_or_domains)
@@ -223,7 +56,7 @@ class EmailDomainBlock
     end
 
     def blocking?(allow_with_approval: false)
-      blocks = EmailDomainBlock.where(domain_variants: domains_with_variants, allow_with_approval:).by_domain_length.to_a
+      blocks = EmailDomainBlock.matching_signup_domains(domains_with_variants, allow_with_approval:)
       blocks.each { |block| block.history.add(@attempt_ip.to_s) } if @attempt_ip.present?
       blocks.any?
     end
@@ -284,29 +117,57 @@ class EmailDomainBlock
       Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
+    def matching_signup_domains(domains, allow_with_approval:)
+      return [] if domains.empty?
 
-    def parents
-      Collection.new.parents
+      read { |db| EmailDomainBlockQueries::ByDomainVariants.call(db, domains:, allow_with_approval:) }.map { |row| from_row(row) }
     end
 
-    def where(conditions = {})
-      Collection.new.where(conditions)
+    def selected(ids)
+      ids = Array(ids).map(&:to_i)
+      return [] if ids.empty?
+
+      read { |db| EmailDomainBlockQueries::ByIds.call(db, ids:) }.map { |row| from_row(row) }
     end
 
-    def order(ordering = {})
-      Collection.new.order(ordering)
+    def api_page(limit:, max_id: nil, since_id: nil, min_id: nil)
+      forward = min_id.present?
+      before = max_id.present? ? max_id.to_i : nil
+      lower_cursor = forward ? min_id : since_id
+      after = lower_cursor.present? ? lower_cursor.to_i : nil
+      return [] if limit.zero? || (before && before <= ID_RANGE.begin) || (after && after >= ID_RANGE.end)
+
+      before = nil if before && before > ID_RANGE.end
+      after = nil if after && after < ID_RANGE.begin
+      query = EmailDomainBlockQueries::ApiPage.variant(forward ? :forward : :backward)
+      rows = read { |db| query.call(db, limit:, before:, after:) }
+      rows.reverse! if forward
+      rows.map { |row| from_row(row) }
     end
 
-    def matches_domain(value)
-      Collection.new.matches_domain(value)
+    def each_parent_with_children(allow_with_approval: nil)
+      return enum_for(__method__, allow_with_approval:) unless block_given?
+
+      after_id = nil
+      loop do
+        parents, children = read do |db|
+          parents = EmailDomainBlockQueries::ParentBatch.call(db, allow_with_approval:, after_id:, limit: READ_BATCH_SIZE)
+          children = EmailDomainBlocks::Queries::Children.call(db, ids: parents.map(&:id))
+          [parents, children]
+        end
+        grouped = children.group_by(&:parent_id)
+        parents.each do |row|
+          parent = from_row(row)
+          yield parent.preload_children(grouped.fetch(parent.id, []).map { |child| from_row(child) })
+        end
+        break if parents.size < READ_BATCH_SIZE
+
+        after_id = parents.last.id
+      end
     end
 
-    def by_domain_length
-      Collection.new.by_domain_length
+    def direct_child_count(parent_id)
+      read { |db| EmailDomainBlockQueries::CountChildren.call(db, parent_id:) }
     end
 
     def domain_variants(domain)
@@ -315,34 +176,27 @@ class EmailDomainBlock
     end
 
     def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailDomainBlock with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
+      return if id.nil?
+
       row = read { |db| EmailDomainBlockQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailDomainBlock with 'id'=#{id.inspect}")
+      from_row(row) if row
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:domain]
-        row = read { |db| EmailDomainBlockQueries::FindByDomain.call(db, domain: attrs[:domain].to_s) }
-        return row ? from_row(row) : nil
-      end
-      where(attributes).first
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find EmailDomainBlock")
+    def lookup_domain(domain)
+      row = read { |db| EmailDomainBlockQueries::FindByDomain.call(db, domain: domain.to_s) }
+      from_row(row) if row
     end
 
     def count
       read { |db| EmailDomainBlockQueries::Count.call(db) }
     end
 
-    def exists?(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      if attrs.keys == [:domain]
-        return !read { |db| EmailDomainBlockQueries::ExistsByDomain.call(db, domain: attrs[:domain].to_s) }.nil?
-      end
-
-      where(conditions).exists?
+    def domain_blocked?(domain)
+      !!read { |db| EmailDomainBlockQueries::ExistsByDomain.call(db, domain: domain.to_s) }
     end
 
     def block?(domain_or_domains, attempt_ip: nil)
@@ -400,7 +254,7 @@ class EmailDomainBlock
   def parent
     return nil if parent_id.nil?
 
-    @parent ||= EmailDomainBlock.find_by(id: parent_id)
+    @parent ||= EmailDomainBlock.lookup(parent_id)
   end
 
   def parent=(value)

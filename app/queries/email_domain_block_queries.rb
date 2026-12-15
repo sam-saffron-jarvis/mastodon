@@ -15,22 +15,23 @@ module EmailDomainBlockQueries
   ByParentId = many "SELECT #{COLUMNS} FROM email_domain_blocks WHERE parent_id = :parent_id ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM email_domain_blocks'
 
-  Collection = many <<~SQL
+  ByIds = many "SELECT #{COLUMNS} FROM email_domain_blocks WHERE id = ANY(:ids::bigint[]) ORDER BY id"
+  CountChildren = value 'SELECT COUNT(*) FROM email_domain_blocks WHERE parent_id = :parent_id'
+
+  ApiPage = many <<~SQL
     SELECT #{COLUMNS} FROM email_domain_blocks
-    WHERE TRUE /*parents*/ /*id*/ /*ids*/ /*domain*/ /*domains*/ /*parent_id*/ /*allow_with_approval*/
-      /*match*/ /*order_id_desc*/ /*order_id_asc*/ /*order_length_desc*/
+    WHERE (:before::bigint IS NULL OR id < :before) AND (:after::bigint IS NULL OR id > :after)
+    ORDER BY id /*direction*/ LIMIT :limit
   SQL
-  Collection.optional(:parents, 'AND parent_id IS NULL')
-    .optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:domain, 'AND domain = :domain')
-    .optional(:domains, 'AND domain = ANY(:domains::text[])')
-    .optional(:parent_id, 'AND parent_id = :parent_id')
-    .optional(:allow_with_approval, 'AND allow_with_approval = :allow_with_approval')
-    .optional(:match, "AND domain ILIKE '%' || :match || '%'")
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_length_desc, 'ORDER BY CHAR_LENGTH(domain) DESC, id ASC')
+  ApiPage.optional(:forward, direction: 'ASC')
+    .optional(:backward, direction: 'DESC')
+
+  ParentBatch = many <<~SQL
+    SELECT #{COLUMNS} FROM email_domain_blocks
+    WHERE parent_id IS NULL AND (:after_id::bigint IS NULL OR id > :after_id)
+      AND (:allow_with_approval::boolean IS NULL OR allow_with_approval = :allow_with_approval)
+    ORDER BY id LIMIT :limit
+  SQL
 
   ExistsByDomain = value 'SELECT 1 AS one FROM email_domain_blocks WHERE domain = :domain LIMIT 1'
   ExistsByDomainExcept = value 'SELECT 1 AS one FROM email_domain_blocks WHERE domain = :domain AND id <> :except_id LIMIT 1'

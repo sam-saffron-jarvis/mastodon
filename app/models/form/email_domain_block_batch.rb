@@ -13,7 +13,7 @@ class Form::EmailDomainBlockBatch < Form::BaseBatch
   private
 
   def email_domain_blocks
-    @email_domain_blocks ||= EmailDomainBlock.where(id: email_domain_block_ids)
+    @email_domain_blocks ||= EmailDomainBlock.selected(email_domain_block_ids)
   end
 
   def delete!

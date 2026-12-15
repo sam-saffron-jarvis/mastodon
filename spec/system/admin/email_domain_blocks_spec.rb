@@ -29,7 +29,7 @@ RSpec.describe 'Admin::EmailDomainBlocks' do
         .to have_text(I18n.t('admin.email_domain_blocks.new.title'))
 
       expect { submit_create }
-        .to change(EmailDomainBlock.where(domain: 'example.com'), :count).by(1)
+        .to change { EmailDomainBlock.domain_blocked?('example.com') }.from(false).to(true)
       expect(page)
         .to have_text(I18n.t('admin.email_domain_blocks.title'))
         .and have_text(I18n.t('admin.email_domain_blocks.created_msg'))

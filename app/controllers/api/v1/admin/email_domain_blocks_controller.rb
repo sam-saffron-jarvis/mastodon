@@ -51,7 +51,7 @@ class Api::V1::Admin::EmailDomainBlocksController < Api::BaseController
   def set_email_domain_blocks
     limit = limit_param(LIMIT)
     @native_domain_page = native_admin_domain_page(:admin_email_domain_blocks, NativeAdminDomainQueries::EmailDomainBlocks, limit)
-    @email_domain_blocks = @native_domain_page || EmailDomainBlock.order(id: :desc).to_a_paginated_by_id(limit, params_slice(:max_id, :since_id, :min_id))
+    @email_domain_blocks = @native_domain_page || EmailDomainBlock.api_page(limit:, **params_slice(:max_id, :since_id, :min_id).to_h.symbolize_keys)
   end
 
   def set_email_domain_block

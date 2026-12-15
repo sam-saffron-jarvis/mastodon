@@ -72,6 +72,19 @@ RSpec.describe EmailDomainBlock do
       end
     end
 
+    it 'records attempts for both matching suffixes without touching deny-only rules' do
+      suffix = Fabricate(:email_domain_block, domain: 'example.test', allow_with_approval: true)
+      full = Fabricate(:email_domain_block, domain: 'mail.example.test', allow_with_approval: true)
+      unrelated = Fabricate(:email_domain_block, domain: 'unrelated.example.test')
+
+      expect do
+        expect(described_class.requires_approval?('unrelated.example.test', attempt_ip: '192.0.2.2')).to be true
+        expect(described_class.requires_approval?('mail.example.test', attempt_ip: '192.0.2.3')).to be true
+      end.to change { suffix.history.get(Date.current).accounts }.by(2)
+        .and change { full.history.get(Date.current).accounts }.by(1)
+        .and not_change { unrelated.history.get(Date.current).accounts }
+    end
+
     context 'with a matching block not requiring approval' do
       before { Fabricate :email_domain_block, domain: input, allow_with_approval: false }
 
