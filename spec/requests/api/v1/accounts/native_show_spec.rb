@@ -44,7 +44,11 @@ RSpec.describe 'Public account API profile' do
 
   it 'keeps the public cache policy, the cached noindex default, and remote payloads', :aggregate_failures do
     Setting.noindex = true
-    Setting.where(var: 'noindex').update_all(value: false.to_yaml)
+    # Diverge the stored YAML from the existing cache snapshot without using
+    # the normal setting writer, which intentionally refreshes the cache.
+    ApplicationRecord.with_connection do |connection|
+      connection.raw_connection.exec_params('UPDATE settings SET value = $1 WHERE var = $2', [false.to_yaml, 'noindex'])
+    end
     remote = Fabricate(:remote_account)
 
     read_account

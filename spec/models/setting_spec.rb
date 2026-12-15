@@ -12,6 +12,37 @@ RSpec.describe Setting do
     end
   end
 
+  describe '.record_for_editing' do
+    it 'keeps an unsaved key out of storage until it is updated' do
+      record = described_class.record_for_editing(:standalone_spec_setting)
+
+      expect(record).to be_new_record
+      expect(described_class.find_by(var: :standalone_spec_setting)).to be_nil
+
+      record.update!(value: false)
+
+      saved = described_class.record_for_editing(:standalone_spec_setting)
+      expect(saved).to have_attributes(id: record.id, value: false)
+      expect(described_class['standalone_spec_setting']).to be false
+    end
+  end
+
+  describe 'the legacy registration setting migration' do
+    before { require Rails.root.join('db/migrate/20190314181829_migrate_open_registrations_setting') }
+
+    it 'migrates closed registrations in both directions using stored values' do
+      described_class['open_registrations'] = false
+      migration = MigrateOpenRegistrationsSetting.new
+
+      migration.up
+      expect(described_class.find_by(var: 'registrations_mode').value).to eq('none')
+
+      described_class['registrations_mode'] = 'open'
+      migration.down
+      expect(described_class.find_by(var: 'open_registrations').value).to be true
+    end
+  end
+
   describe '.[]' do
     let(:key)         { 'key' }
     let(:cache_key)   { 'cache-key' }

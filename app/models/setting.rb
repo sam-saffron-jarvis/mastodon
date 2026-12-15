@@ -41,7 +41,6 @@ class Setting
 
   INSERT_LABEL = 'SettingQueries::Insert'.freeze
   UPDATE_LABEL = 'SettingQueries::Update'.freeze
-  UPDATE_BY_VAR_LABEL = 'SettingQueries::UpdateByVar'.freeze
   DELETE_BY_VAR_LABEL = 'SettingQueries::DeleteByVar'.freeze
 
   attribute :id, :integer, limit: 8
@@ -59,14 +58,14 @@ class Setting
       @model_name ||= ActiveModel::Name.new(self, nil, name)
     end
 
-    def instantiate(attributes)
-      record = new(attributes)
+    def from_row(row)
+      attributes = row.to_h
+      record = new(attributes.except(:value))
+      # The database value is already YAML. The public setter encodes only
+      # values supplied by callers.
+      record[:value] = attributes[:value]
       record.send(:mark_persisted!)
       record
-    end
-
-    def from_row(row)
-      instantiate(row.to_h)
     end
 
     # get or set a variable with the variable as the called method
@@ -97,11 +96,8 @@ class Setting
       row ? from_row(row) : nil
     end
 
-    # Explicit compatibility collection for stock callers/specs:
-    #   Setting.where(var: key).first_or_initialize(var: key)
-    #   Setting.where(var: key).update_all(value: ...)
-    def where(**attributes)
-      Collection.new(attributes)
+    def record_for_editing(key)
+      find_by(var: key) || new(var: key.to_s)
     end
 
     def [](key, source: Qsql.source)
@@ -158,39 +154,6 @@ class Setting
       else
         Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
-    end
-  end
-
-  class Collection
-    def initialize(attributes)
-      @attributes = attributes.transform_keys(&:to_sym)
-    end
-
-    def first_or_initialize(attributes = {})
-      key = (@attributes[:var] || attributes[:var] || attributes['var']).to_s
-      Setting.find_by(var: key) || Setting.new(@attributes.merge(attributes).transform_keys(&:to_sym).merge(var: key))
-    end
-
-    def first
-      key = @attributes[:var]
-      return nil if key.nil?
-
-      Setting.find_by(var: key.to_s)
-    end
-
-    def update_all(attributes)
-      key = @attributes[:var]
-      raise ArgumentError, 'Setting.where.update_all requires var:' if key.nil?
-      raise ArgumentError, 'Setting.where.update_all supports value: only' unless (attributes.keys - [:value]).empty?
-
-      now = Time.now.utc
-      # This is the raw column update, not Setting[key]=. Keep serialized
-      # values serialized once and leave the existing cache snapshot intact.
-      encoded = attributes[:value]&.to_s
-      Setting.write(Setting::UPDATE_BY_VAR_LABEL) do |db|
-        SettingQueries::UpdateByVar.call(db, var: key.to_s, value: encoded, updated_at: now)
-      end
-      true
     end
   end
 

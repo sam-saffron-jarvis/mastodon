@@ -32,11 +32,5 @@ module SettingQueries
     RETURNING #{COLUMNS}
   SQL
 
-  UpdateByVar = exec <<~SQL
-    UPDATE settings
-    SET value = :value, updated_at = :updated_at
-    WHERE var = :var
-  SQL
-
   DeleteByVar = exec 'DELETE FROM settings WHERE var = :var'
 end

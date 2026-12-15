@@ -163,7 +163,7 @@ class Form::AdminSettings
       if UPLOAD_KEYS.include?(key)
         public_send(key).save
       else
-        setting = Setting.where(var: key).first_or_initialize(var: key)
+        setting = Setting.record_for_editing(key)
         setting.update(value: typecast_value(key, instance_variable_get(:"@#{key}")))
       end
     end

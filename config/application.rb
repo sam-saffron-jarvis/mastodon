@@ -328,7 +328,6 @@ module Mastodon
       settings_write: %w(
         SettingQueries::Insert
         SettingQueries::Update
-        SettingQueries::UpdateByVar
         SettingQueries::DeleteByVar
         WebSettings::Queries::Replace
       ).freeze,
