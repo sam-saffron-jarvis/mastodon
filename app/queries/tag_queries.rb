@@ -16,7 +16,7 @@ module TagQueries
 
   AdminList = many <<~SQL
     SELECT * FROM tags WHERE TRUE {admin_filters}
-    ORDER BY /*sort_by_name*/ /*sort_by_creation*/ /*pagination*/
+    ORDER BY /*sort_by_name*/ /*sort_by_creation*/ id /*direction*/ /*pagination*/
   SQL
   AdminCount = value 'SELECT COUNT(*) FROM tags WHERE TRUE {admin_filters}'
   [AdminList, AdminCount].each do |query|
@@ -31,8 +31,8 @@ module TagQueries
       .optional(:not_usable, moderation: 'AND usable IS FALSE')
   end
   AdminList.optional(:by_name, sort_by_name: 'LENGTH(name), name,')
-    .optional(:newest, sort_by_creation: 'created_at DESC, id DESC')
-    .optional(:oldest, sort_by_creation: 'created_at ASC, id ASC')
+    .optional(:newest, sort_by_creation: 'created_at DESC,', direction: 'DESC')
+    .optional(:oldest, sort_by_creation: 'created_at ASC,', direction: 'ASC')
     .optional(:page, pagination: 'LIMIT :limit OFFSET :offset')
 
   AdminCursor = many <<~SQL
