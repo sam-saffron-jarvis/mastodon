@@ -28,7 +28,7 @@ class ActivityPub::Activity::Accept < ActivityPub::Activity
     return if request.nil?
 
     is_first_follow = !request.target_account.followers.local.exists?
-    FollowRequests.authorize!(request)
+    return unless FollowRequests.authorize!(request)
 
     RemoteAccountRefreshWorker.perform_async(request.target_account_id) if is_first_follow
   end

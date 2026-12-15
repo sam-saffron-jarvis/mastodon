@@ -233,9 +233,9 @@ module FollowRequests
                              languages: changes.fetch(:languages, request.languages))
     raise Mastodon::Persistence::RecordInvalid, validation unless validation.valid?
 
-    parts = changes.keys.map { |key| key == :show_reblogs ? :reblogs : key }
     Qsql.source.transaction do |db|
-      row = FollowRequestQueries::UpdateOptions.variant(*parts).call(db, id: request.id, now: Time.current.floor(6), **changes)
+      options = { show_reblogs: nil, notify: nil, languages: nil, uri: nil }.merge(changes)
+      row = FollowRequestQueries::UpdateOptions.call(db, **identity_binds(request), now: Time.current.floor(6), changed: changes.keys.map(&:to_s), **options)
       next request unless row
 
       saved = from_row(row, account: request.account, target_account: request.target_account)
@@ -245,32 +245,47 @@ module FollowRequests
   end
 
   def authorize!(request)
-    follow = request.account.follow!(
-      request.target_account,
-      reblogs: request.show_reblogs, notify: request.notify,
-      languages: request.languages, uri: request.uri, bypass_limit: true
-    )
+    Qsql.source.transaction do |db, transaction|
+      # Only the request that was inspected can be accepted. A reject or a new
+      # request replacing it must not turn a stale approval into a new follow.
+      row = FollowRequestQueries::LockForAuthorization.call(db, **identity_binds(request), uri: request.uri)
+      next unless row
 
-    if request.account.local?
-      run(FollowRequestQueries::TransferListMemberships, id: request.id, follow_id: follow.id)
-      MergeWorker.perform_async(request.target_account_id, request.account_id, 'home')
-      MergeWorker.push_bulk(run(FollowRequestQueries::AffectedLists, account_id: request.account_id, target_account_id: request.target_account_id)) do |list_id|
-        [request.target_account_id, list_id, 'list']
+      locked = from_row(row, account: request.account, target_account: request.target_account)
+      follow = locked.account.follow!(locked.target_account, reblogs: locked.show_reblogs, notify: locked.notify,
+                                     languages: locked.languages, uri: locked.uri, bypass_limit: true)
+
+      if locked.account.local?
+        FollowRequestQueries::TransferListMemberships.call(db, id: locked.id, follow_id: follow.id)
+        transaction.after_commit { merge_into_feeds(locked) }
       end
-    end
 
-    destroy!(request)
+      destroy!(locked)
+    end
   end
 
   def destroy!(request)
-    # Keep the notification callback (which reconsiders notification requests)
-    # and the cascading list-membership deletion in the same transaction.
     Qsql.source.transaction do |db|
+      next unless FollowRequestQueries::Delete.call(db, **identity_binds(request)).positive?
+
       Notification.find_by(activity_id: request.id, activity_type: ACTIVITY_TYPE)&.destroy
-      enroll(request, destroyed: true) if FollowRequestQueries::Delete.call(db, id: request.id).positive?
+      enroll(request, destroyed: true)
+      request
     end
-    request
   end
+
+  def identity_binds(request)
+    { id: request.id, account_id: request.account_id, target_account_id: request.target_account_id }
+  end
+  private_class_method :identity_binds
+
+  def merge_into_feeds(request)
+    MergeWorker.perform_async(request.target_account_id, request.account_id, 'home')
+    MergeWorker.push_bulk(run(FollowRequestQueries::AffectedLists, account_id: request.account_id, target_account_id: request.target_account_id)) do |list_id|
+      [request.target_account_id, list_id, 'list']
+    end
+  end
+  private_class_method :merge_into_feeds
 
   def destroy_outgoing!(account_id)
     each_batch(FollowRequestQueries::BatchOutgoing, account_id:) { |request| destroy!(request) }
@@ -310,7 +325,7 @@ module FollowRequests
     batch, update = direction == :outgoing ? [FollowRequestQueries::BatchOutgoing, FollowRequestQueries::ReassignOutgoing] : [FollowRequestQueries::BatchIncoming, FollowRequestQueries::ReassignIncoming]
     each_batch(batch, account_id: previous_id) do |request|
       Qsql.source.transaction(requires_new: true) do |db|
-        next unless update.call(db, id: request.id, account_id: new_id, now: Time.current.floor(6))
+        next unless update.call(db, id: request.id, account_id: new_id, previous_id:, now: Time.current.floor(6))
 
         direction == :outgoing ? request.account_id = new_id : request.target_account_id = new_id
         enroll(request)

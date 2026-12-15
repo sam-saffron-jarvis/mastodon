@@ -55,15 +55,23 @@ module FollowRequestQueries
   SQL
 
   UpdateOptions = one <<~SQL
-    UPDATE follow_requests SET updated_at = :now /*reblogs*/ /*notify*/ /*languages*/ /*uri*/
-    WHERE id = :id RETURNING {fields}
+    UPDATE follow_requests SET updated_at = :now,
+      show_reblogs = CASE WHEN 'show_reblogs' = ANY(:changed::text[]) THEN :show_reblogs ELSE show_reblogs END,
+      notify = CASE WHEN 'notify' = ANY(:changed::text[]) THEN :notify ELSE notify END,
+      languages = CASE WHEN 'languages' = ANY(:changed::text[]) THEN :languages::varchar[] ELSE languages END,
+      uri = CASE WHEN 'uri' = ANY(:changed::text[]) THEN :uri ELSE uri END
+    WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id
+    RETURNING {fields}
   SQL
-  UpdateOptions.optional(:reblogs, ', show_reblogs = :show_reblogs')
-    .optional(:notify, ', notify = :notify')
-    .optional(:languages, ', languages = :languages')
-    .optional(:uri, ', uri = :uri')
 
-  Delete = exec 'DELETE FROM follow_requests WHERE id = :id'
+  LockForAuthorization = one <<~SQL
+    SELECT {fields} FROM follow_requests
+    WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id
+      AND uri IS NOT DISTINCT FROM :uri
+    FOR UPDATE
+  SQL
+
+  Delete = exec 'DELETE FROM follow_requests WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id'
   PurgeIds = column <<~SQL.squish
     SELECT id FROM follow_requests WHERE account_id = :account_id
     /*after*/ ORDER BY id LIMIT 1000
@@ -74,7 +82,7 @@ module FollowRequestQueries
   TransferListMemberships = exec 'UPDATE list_accounts SET follow_request_id = NULL, follow_id = :follow_id WHERE follow_request_id = :id'
   AffectedLists = column 'SELECT l.id FROM lists l JOIN list_accounts la ON la.list_id = l.id WHERE l.account_id = :account_id AND la.account_id = :target_account_id'
 
-  ReassignOutgoing = value 'UPDATE follow_requests SET updated_at = :now, account_id = :account_id WHERE id = :id RETURNING id'
-  ReassignIncoming = value 'UPDATE follow_requests SET updated_at = :now, target_account_id = :account_id WHERE id = :id RETURNING id'
+  ReassignOutgoing = value 'UPDATE follow_requests SET updated_at = :now, account_id = :account_id WHERE id = :id AND account_id = :previous_id RETURNING id'
+  ReassignIncoming = value 'UPDATE follow_requests SET updated_at = :now, target_account_id = :account_id WHERE id = :id AND target_account_id = :previous_id RETURNING id'
   # rubocop:enable Rails/SquishedSQLHeredocs
 end

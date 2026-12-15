@@ -452,6 +452,23 @@ module Mastodon
         FollowQueries::DeleteSelected
         FollowQueries::DeleteWhere
         NativeUnfollowQueries::DeleteFollow
+        FollowRequestQueries::ByPair[locked]
+        FollowRequestQueries::LockForAuthorization
+        FollowRequestQueries::Insert
+        FollowRequestQueries::UpdateOptions
+        FollowRequestQueries::Delete
+        FollowRequestQueries::DeleteOutgoing
+        FollowRequestQueries::TransferListMemberships
+        FollowRequestQueries::ReassignOutgoing
+        FollowRequestQueries::ReassignIncoming
+        MuteQueries::Insert
+        MuteQueries::UpdateExpiry
+        MuteQueries::UpdateNotifications
+        MuteQueries::Delete
+        MuteQueries::ReattributeAccount
+        MuteQueries::ReattributeTarget
+        MuteQueries::PurgeOwner
+        MuteQueries::PurgeTarget
         UserRoleQueries::Insert
         UserRoleQueries::InsertWithId
         UserRoleQueries::UpdateAll
