@@ -133,7 +133,7 @@ module Admin
     def unblock_email
       authorize @account, :unblock_email?
 
-      CanonicalEmailBlock.where(reference_account: @account).delete_all
+      CanonicalEmailBlock.unblock_account(@account.id)
 
       log_action :unblock_email, @account
 

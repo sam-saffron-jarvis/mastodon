@@ -2785,7 +2785,7 @@ class Account
   def destroy_canonical_email_block!
     return unless local?
 
-    CanonicalEmailBlock.where(reference_account: self).delete_all
+    CanonicalEmailBlock.unblock_account(id)
   end
 
   def searchable_text

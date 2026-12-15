@@ -308,11 +308,10 @@ module Mastodon
         UsernameBlockQueries::Insert
         UsernameBlockQueries::Update
         UsernameBlockQueries::Delete
-        CanonicalEmailBlockQueries::Insert
-        CanonicalEmailBlockQueries::Delete
-        CanonicalEmailBlockQueries::DeleteByReferenceAccountId
-        CanonicalEmailBlockQueries::DeleteByHash
-        CanonicalEmailBlockQueries::ReassignReferenceAccountId
+        CanonicalEmailBlocks::Queries::Insert
+        CanonicalEmailBlocks::Queries::Delete
+        CanonicalEmailBlocks::Queries::DeleteByReferenceAccountId
+        CanonicalEmailBlocks::Queries::DeleteByHash
       ).freeze,
       annual_report_write: %w(
         GeneratedAnnualReportQueries::Insert

@@ -13,9 +13,7 @@ module Mastodon::CLI
       This command can be used to find whether a known email address is blocked.
     LONG_DESC
     def find(email)
-      accts = CanonicalEmailBlock.matching_email(email)
-
-      if accts.empty?
+      unless CanonicalEmailBlock.block?(email)
         say("#{email} is not blocked", :green)
       else
         say("#{email} is blocked", :red)
@@ -30,12 +28,9 @@ module Mastodon::CLI
       This command allows removing a canonical email block.
     LONG_DESC
     def remove(email)
-      blocks = CanonicalEmailBlock.matching_email(email)
-
-      if blocks.empty?
+      if CanonicalEmailBlock.unblock_email(email).zero?
         say("#{email} is not blocked", :green)
       else
-        blocks.destroy_all
         say("Unblocked #{email}", :green)
       end
     end

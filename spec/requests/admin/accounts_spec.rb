@@ -138,7 +138,7 @@ RSpec.describe 'Admin Accounts' do
 
       it 'fails to unblock email' do
         expect { post unblock_email_admin_account_path(id: account.id) }
-          .to_not change(CanonicalEmailBlock.where(reference_account: account), :count)
+          .to_not change { CanonicalEmailBlock.count_for_account(account.id) }
 
         expect(response)
           .to have_http_status(403)

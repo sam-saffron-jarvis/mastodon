@@ -254,7 +254,7 @@ RSpec.describe 'Admin::Accounts' do
       visit admin_account_path(account.id)
 
       expect { click_on I18n.t('admin.accounts.unblock_email') }
-        .to change { CanonicalEmailBlock.where(reference_account: account).count }.from(1).to(0)
+        .to change { CanonicalEmailBlock.count_for_account(account.id) }.from(1).to(0)
 
       expect(page)
         .to have_current_path(admin_account_path(account.id))
