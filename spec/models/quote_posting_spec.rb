@@ -20,6 +20,19 @@ RSpec.describe Quotes::Posting, :clean_committed_records, use_transactional_test
     expect(stored.quote.quoted_status_id).to eq(target.id)
   end
 
+  it 'refreshes an existing unsaved account counter after the pending commit' do
+    AccountStat.where(account_id: author.id).delete_all
+    snapshot = author.build_account_stat
+    expect(snapshot).to be_new_record
+    draft.save_pending_quote!
+    expect(author.account_stat).to equal(snapshot)
+    expect(snapshot).to be_persisted
+    expect(snapshot).not_to be_changed
+    expect(snapshot.statuses_count).to eq(1)
+    expect(snapshot.last_status_at).to be_within(0.000001).of(draft.created_at)
+    expect(AccountStat.find(snapshot.id).statuses_count).to eq(1)
+  end
+
   it 'unwinds the rate reservation and restores a draft on outer rollback' do
     limiter = RateLimiter.new(author, family: :statuses)
     remaining = -> { limiter.to_headers.fetch('X-RateLimit-Remaining').to_i }

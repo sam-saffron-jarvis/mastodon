@@ -361,7 +361,8 @@ class AccountStat
   end
 
   def reload
-    return self if new_record?
+    # The counter upsert can assign an ID to a previously empty snapshot.
+    return self if id.nil?
 
     row = self.class.read { |db| AccountStatQueries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStat with 'id'=#{id.inspect}" unless row
