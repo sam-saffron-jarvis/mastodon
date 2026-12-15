@@ -16,6 +16,17 @@ RSpec.describe AccountDeletionRequest do
     end
   end
 
+  describe '.delete_for_account' do
+    it 'removes only requests for the selected account' do
+      request = Fabricate(:account_deletion_request)
+      other = Fabricate(:account_deletion_request)
+
+      expect { described_class.delete_for_account(request.account_id) }
+        .to change { described_class.for_account(request.account_id) }.from(request).to(nil)
+      expect(described_class.for_account(other.account_id)).to eq(other)
+    end
+  end
+
   describe '#due_at' do
     before { stub_const 'AccountDeletionRequest::DELAY_TO_DELETION', 1.day }
 

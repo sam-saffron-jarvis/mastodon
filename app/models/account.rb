@@ -1880,6 +1880,8 @@ class Account
         klass.destroy_for_account(id)
       elsif klass == GeneratedAnnualReport
         GeneratedAnnualReport.delete_for_account(id)
+      elsif klass == AccountDeletionRequest
+        AccountDeletionRequest.delete_for_account(id)
       elsif klass == AccountWarning
         warnings = column == :account_id ? AccountWarning.issued_by(id) : AccountWarning.targeting_account(id)
         warnings.each(&:destroy)
@@ -1947,7 +1949,7 @@ class Account
     loaded, value = preloaded_value(:deletion_request)
     return value if loaded && !value&.destroyed?
 
-    live = id ? AccountDeletionRequest.find_by(account_id: id) : nil
+    live = id ? AccountDeletionRequest.for_account(id) : nil
     association(:deletion_request).target = live
     live
   end

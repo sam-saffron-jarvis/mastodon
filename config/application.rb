@@ -244,7 +244,6 @@ module Mastodon
         AccountDeletionRequestQueries::Insert
         AccountDeletionRequestQueries::Delete
         AccountDeletionRequestQueries::DeleteByAccountId
-        AccountDeletionRequestQueries::DeleteAll
       ).freeze,
       report_write: %w(
         ReportQueries::RemoveStatusEvidence

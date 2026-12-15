@@ -39,7 +39,7 @@ RSpec.describe Account::Suspensions do
       expect { subject.suspend! }
         .to change(subject, :suspended?).from(false).to(true)
         .and change(subject, :suspended_locally?).from(false).to(true)
-        .and(change { AccountDeletionRequest.exists?(account: subject) }.from(false).to(true))
+        .and(change { AccountDeletionRequest.for_account(subject.id).present? }.from(false).to(true))
     end
 
     context 'when the account is of a local user' do
