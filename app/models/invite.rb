@@ -218,6 +218,8 @@ class Invite
     user&.role&.can?(:invite_bypass_approval)
   end
 
+  def autofollow? = !!autofollow
+
   def expires?
     !expires_at.nil?
   end

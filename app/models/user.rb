@@ -570,6 +570,10 @@ class User
     end
 
     class OrmAdapter
+      def get!(key)
+        User.find(Array(key).first)
+      end
+
       def get(key)
         keys = Array(key)
         records = keys.map { |id| User.find_by(id: id) }

@@ -46,12 +46,15 @@ class UserIp
       end
     end
 
+    def by_latest_used = order(used_at: :desc)
+
     def order(ordering)
       dup_collection.tap do |c|
         h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
         column, direction = h.first
         raise NotImplementedError, "unsupported UserIp order #{ordering.inspect}" unless column.to_sym == :used_at
 
+        c.parts.delete_if { |part| %i(by_used_at_desc by_used_at_asc).include?(part) }
         c.parts << (direction.to_s.downcase == 'desc' ? :by_used_at_desc : :by_used_at_asc)
       end
     end
@@ -99,7 +102,7 @@ class UserIp
     private
 
     def dup_collection
-      self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
+      self.class.new(parts: @parts, binds: @binds, conditions: @conditions)
     end
 
     def apply_conditions(conditions)
@@ -166,6 +169,8 @@ class UserIp
       Collection.new
     end
     alias unscoped all
+
+    def by_latest_used = all.by_latest_used
 
     def count(conditions = nil)
       return where(conditions).count unless conditions.nil?
