@@ -12,7 +12,7 @@ module Admin
     def index
       authorize :custom_emoji, :index?
 
-      @custom_emojis = filtered_custom_emojis.page(params[:page])
+      @custom_emojis = CustomEmojiFilter.new(filter_params).page(params[:page])
       CustomEmoji.preload_local_counterparts(@custom_emojis)
       if params[:local] == '1'
         @custom_emoji_categories = CustomEmojiCategory.alphabetic
@@ -78,10 +78,6 @@ module Admin
     def resource_params
       params
         .expect(custom_emoji: [:shortcode, :image, :visible_in_picker])
-    end
-
-    def filtered_custom_emojis
-      CustomEmojiFilter.new(filter_params).results
     end
 
     def filter_params

@@ -3,19 +3,27 @@
 require 'rails_helper'
 
 RSpec.describe CustomEmojiFilter do
-  describe '#results' do
-    subject { described_class.new(params).results }
+  describe '#page' do
+    subject { described_class.new(params).page(1) }
 
     let!(:custom_emoji_domain_a) { Fabricate(:custom_emoji, domain: 'a') }
     let!(:custom_emoji_domain_b) { Fabricate(:custom_emoji, domain: 'b') }
     let!(:custom_emoji_domain_nil) { Fabricate(:custom_emoji, domain: nil, shortcode: 'hoge') }
 
+    it 'keeps remote domain and shortcode filters when counting later pages' do
+      query = described_class.new(remote: true, shortcode: 'code_', page: 2)
+
+      items = query.page(2, limit: 1)
+
+      expect(items).to contain_exactly(custom_emoji_domain_b)
+      expect(items.total_count).to eq(2)
+    end
+
     context 'when params have values' do
       context 'when local' do
         let(:params) { { local: true, by_domain: 'a' } }
 
-        it 'ignores domain and returns ActiveRecord::Relation' do
-          expect(subject).to be_a(ActiveRecord::Relation)
+        it 'returns local emoji and ignores the domain' do
           expect(subject).to contain_exactly(custom_emoji_domain_nil)
         end
       end
@@ -23,8 +31,7 @@ RSpec.describe CustomEmojiFilter do
       context 'when remote' do
         let(:params) { { remote: true } }
 
-        it 'returns ActiveRecord::Relation' do
-          expect(subject).to be_a(ActiveRecord::Relation)
+        it 'returns only remote emoji' do
           expect(subject).to contain_exactly(custom_emoji_domain_a, custom_emoji_domain_b)
         end
       end
@@ -32,8 +39,7 @@ RSpec.describe CustomEmojiFilter do
       context 'with by_domain' do
         let(:params) { { by_domain: 'a' } }
 
-        it 'returns ActiveRecord::Relation' do
-          expect(subject).to be_a(ActiveRecord::Relation)
+        it 'returns only emoji from the requested domain' do
           expect(subject).to contain_exactly(custom_emoji_domain_a)
         end
       end
@@ -41,8 +47,7 @@ RSpec.describe CustomEmojiFilter do
       context 'when shortcode' do
         let(:params) { { shortcode: 'hoge' } }
 
-        it 'returns ActiveRecord::Relation' do
-          expect(subject).to be_a(ActiveRecord::Relation)
+        it 'matches the shortcode' do
           expect(subject).to contain_exactly(custom_emoji_domain_nil)
         end
       end
@@ -61,8 +66,7 @@ RSpec.describe CustomEmojiFilter do
     context 'when params without value' do
       let(:params) { { hoge: nil } }
 
-      it 'returns ActiveRecord::Relation' do
-        expect(subject).to be_a(ActiveRecord::Relation)
+      it 'returns emoji regardless of their domain' do
         expect(subject).to contain_exactly(custom_emoji_domain_a, custom_emoji_domain_b, custom_emoji_domain_nil)
       end
     end
