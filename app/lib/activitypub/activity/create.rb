@@ -65,9 +65,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     process_quote
     process_audience
 
-    ApplicationRecord.transaction do
+    Status.write do
       @status = Status.create!(@params.merge(quote: @quote), media_attachments: @attachments)
-      attach_quote(@status)
       attach_tags(@status)
       attach_tagged_objects(@status)
       attach_mentions(@status)
@@ -189,16 +188,6 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     FeaturedTags.increment_for(@account, @tags.pluck(:id), status.created_at)
   end
 
-  def attach_quote(status)
-    return if @quote.nil?
-
-    @quote.status_id = status.id
-    @quote.preload_status(status)
-    @quote.account_id ||= status.account_id
-    @quote.save!
-    status.preload_quote(@quote)
-  end
-
   def attach_tagged_objects(status)
     @tagged_objects.each do |tagged_object|
       tagged_object.status = status
@@ -267,7 +256,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     account = account_from_uri(tag['href'])
     account = ActivityPub::FetchRemoteAccountService.new.call(tag['href'], request_id: @options[:request_id]) if account.nil?
 
-    return if account.nil?
+    return if account.nil? || @mentions.any? { |mention| mention.account_id == account.id }
 
     mention = Mention.new(account_id: account.id, silent: false)
     mention.preload_account(account)
