@@ -231,6 +231,8 @@ module Mastodon
         AccountDeletionRequestQueries::DeleteAll
       ).freeze,
       report_write: %w(
+        ReportQueries::RemoveStatusEvidence
+        ReportQueries::AppendStatusEvidence
         ReportQueries::Insert
         ReportQueries::SetAssignment ReportQueries::SetResolution ReportQueries::SetReason
         ReportQueries::Update
@@ -402,6 +404,8 @@ module Mastodon
         AccountQueries::InsertWithId
         AccountQueries::UpdateAll
         AccountQueries::Delete
+        UserQueries::EraseInactiveSignupIps
+        UserQueries::LockForAccountSecurity
         UserQueries::Insert
         UserQueries::InsertWithId
         UserQueries::UpdateAll
@@ -418,6 +422,7 @@ module Mastodon
         LoginActivityQueries::Delete
         LoginActivityQueries::DeleteByUser
         LoginActivityQueries::DeleteByIds
+        WebauthnCredentialQueries::AdvanceVerifiedSignCount
         WebauthnCredentialQueries::Insert
         WebauthnCredentialQueries::InsertWithId
         WebauthnCredentialQueries::UpdateAll
@@ -445,15 +450,19 @@ module Mastodon
         AccountModerationNoteQueries::Delete
         AccountModerationNoteQueries::DeleteWhere
         AccountModerationNoteQueries::DeleteForTargetAccounts
+        AccountWarningQueries::Overrule
         AccountWarningQueries::Insert
         AccountWarningQueries::InsertWithId
         AccountWarningQueries::UpdateAll
         AccountWarningQueries::Delete
+        SeveredRelationshipQueries::ReassignRemoteAccount
+        SeveredRelationshipQueries::ReassignLocalAccount
         SeveredRelationshipQueries::Insert
         SeveredRelationshipQueries::InsertWithId
         SeveredRelationshipQueries::UpdateAll
         SeveredRelationshipQueries::InsertAll
         SeveredRelationshipQueries::Delete
+        RelationshipSeveranceEventQueries::MarkDomainPurged
         RelationshipSeveranceEventQueries::Insert
         RelationshipSeveranceEventQueries::InsertWithId
         RelationshipSeveranceEventQueries::UpdateAll
