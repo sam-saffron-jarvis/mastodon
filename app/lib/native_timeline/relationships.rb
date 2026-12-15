@@ -194,18 +194,14 @@ module NativeTimeline
     end
 
     def quote_policy_for_viewer(status, policy)
-      return 'denied' if @viewer_id.nil? || status.visibility == 'direct' || status.reblog?
-      return 'automatic' if @viewer_id == status.account_id || sub_policy_allows_viewer?(status, policy.automatic)
-      return 'manual' if sub_policy_allows_viewer?(status, policy.manual)
-      return 'unknown' if policy.automatic.unsupported_policy? || policy.manual.unsupported_policy?
-
-      'denied'
-    end
-
-    def sub_policy_allows_viewer?(status, policy)
-      policy.public? ||
-        (policy.followers? && @accounts.following?(status.account_id)) ||
-        (policy.following? && @accounts[status.account_id]&.follows_viewer)
+      decision = Quotes::Approval.decision(status, @viewer_id, policy) do |group|
+        if group == :followers
+          @accounts.following?(status.account_id)
+        else
+          @accounts[status.account_id]&.follows_viewer
+        end
+      end
+      decision.to_s
     end
   end
 end

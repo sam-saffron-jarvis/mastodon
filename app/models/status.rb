@@ -857,41 +857,13 @@ class Status
   end
 
   def quote_policy_for_account(other_account, follow_source: nil)
-    return :denied if other_account.nil? || direct_visibility? || reblog?
-    return :automatic if account_id == other_account.id
-
-    following_author = nil
-    followed_by_author = nil
-
-    automatic_policy = quote_interaction_policy.automatic
-    return :automatic if automatic_policy.public?
-
-    if automatic_policy.followers?
-      following_author = other_account.following?(account, source: follow_source) if following_author.nil?
-      return :automatic if following_author
+    Quotes::Approval.decision(self, other_account&.id, quote_interaction_policy) do |group|
+      if group == :followers
+        other_account.following?(account, source: follow_source)
+      else
+        account.following?(other_account, source: follow_source)
+      end
     end
-
-    if automatic_policy.following?
-      followed_by_author = account.following?(other_account, source: follow_source) if followed_by_author.nil?
-      return :automatic if followed_by_author
-    end
-
-    manual_policy = quote_interaction_policy.manual
-    return :manual if manual_policy.public?
-
-    if manual_policy.followers?
-      following_author = other_account.following?(account, source: follow_source) if following_author.nil?
-      return :manual if following_author
-    end
-
-    if manual_policy.following?
-      followed_by_author = account.following?(other_account, source: follow_source) if followed_by_author.nil?
-      return :manual if followed_by_author
-    end
-
-    return :unknown if [automatic_policy, manual_policy].any?(&:unsupported_policy?)
-
-    :denied
   end
 
   # --- class methods ---
