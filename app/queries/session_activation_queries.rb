@@ -49,6 +49,23 @@ module SessionActivationQueries
       web_push_subscription_id = :web_push_subscription_id
     WHERE id = :id RETURNING id, updated_at
   SQL
+  RecordActivity = one <<~SQL
+    UPDATE session_activations
+    SET ip = CASE WHEN :replace_ip::boolean THEN :ip::inet ELSE ip END,
+        updated_at = GREATEST(updated_at, :observed_at::timestamp)
+    WHERE id = :id AND user_id = :user_id
+    RETURNING to_jsonb(ip) AS ip, updated_at
+  SQL
+  LockForPushReplacement = one <<~SQL
+    SELECT id, user_id, access_token_id, web_push_subscription_id
+    FROM session_activations WHERE id = :id AND user_id = :user_id FOR NO KEY UPDATE
+  SQL
+  SetPushSubscription = one <<~SQL
+    UPDATE session_activations
+    SET web_push_subscription_id = :subscription_id, updated_at = GREATEST(updated_at, :attached_at::timestamp)
+    WHERE id = :id AND user_id = :user_id AND access_token_id = :access_token_id
+    RETURNING updated_at
+  SQL
   Count = value 'SELECT count(*) AS count FROM session_activations'
   DestroySelected = many <<~SQL
     DELETE FROM session_activations s
