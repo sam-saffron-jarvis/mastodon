@@ -1759,7 +1759,11 @@ class Status
   end
 
   def delete
-    return destroy if persisted?
+    if persisted?
+      # Antispam assigns a synthetic response ID before deleting the stored row.
+      # Like a raw delete, this must not run destroy callbacks or rewrite the response.
+      self.class.write { |db| StatusGraphQueries::DeleteStatus.call(db, id: @saved_snapshot.fetch('id')) }
+    end
 
     mark_destroyed
     self

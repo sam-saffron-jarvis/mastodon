@@ -829,6 +829,30 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(remote.reload.quotes_count).to eq(0)
   end
 
+  it 'silently drops an already committed spam quote instead of leaving a visible post behind', :aggregate_failures do
+    spam = 'qsql-quote-fixture-spam'
+    redis.sadd('antispam:spammy_texts', spam)
+    committed_id = nil
+    allow(TriggerWebhookWorker).to receive(:perform_async).and_call_original
+    expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).once.and_wrap_original do |enqueue, event, model, id|
+      committed_id = id
+      expect(Quote.find_by!(status_id: id)).to be_pending
+      enqueue.call(event, model, id)
+    end
+    expect(ActivityPub::DistributionWorker).not_to receive(:perform_async)
+    expect(DistributionWorker).not_to receive(:perform_async)
+    expect(LinkCrawlWorker).not_to receive(:perform_async)
+    expect(TriggerWebhookWorker).not_to receive(:perform_async).with('status.updated', 'Status', kind_of(Integer))
+
+    post_quote(status: spam)
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body[:id]).not_to eq(committed_id.to_s)
+    expect(actor.statuses).to be_empty
+    expect(Quote.find_by(status_id: committed_id)).to be_nil
+    expect(Mention.where(status_id: committed_id)).to be_empty
+  end
+
   it 'returns the existing quote for the same idempotency key without replaying access, counters, or dispatch', :aggregate_failures do
     request_headers = headers.merge('Idempotency-Key' => 'quote-post-once')
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
