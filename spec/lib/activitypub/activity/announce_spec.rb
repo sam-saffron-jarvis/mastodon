@@ -71,7 +71,7 @@ RSpec.describe ActivityPub::Activity::Announce do
         let(:object_json) { 'https://example.com/actor/hello-world' }
 
         it 'creates a reblog by sender of status' do
-          reblog = sender.statuses.first
+          reblog = Status.latest_for_account(sender.id)
 
           expect(reblog).to_not be_nil
           expect(reblog.reblog.text).to eq 'Hello world'
@@ -90,7 +90,7 @@ RSpec.describe ActivityPub::Activity::Announce do
         end
 
         it 'creates a reblog by sender of status' do
-          expect(sender.reblogged?(sender.statuses.first)).to be true
+          expect(sender.reblogged?(Status.latest_for_account(sender.id))).to be true
         end
       end
 
@@ -110,7 +110,7 @@ RSpec.describe ActivityPub::Activity::Announce do
         end
 
         it 'creates a reblog by sender of status' do
-          expect(sender.reblogged?(sender.statuses.first)).to be true
+          expect(sender.reblogged?(Status.latest_for_account(sender.id))).to be true
         end
       end
     end
@@ -164,7 +164,7 @@ RSpec.describe ActivityPub::Activity::Announce do
         end
 
         it 'does not create anything' do
-          expect(sender.statuses.count).to eq 0
+          expect(Status.kept_count_for_account(sender.id)).to eq 0
         end
       end
     end
@@ -185,7 +185,7 @@ RSpec.describe ActivityPub::Activity::Announce do
       end
 
       it 'does not create anything' do
-        expect(sender.statuses.count).to eq 0
+        expect(Status.kept_count_for_account(sender.id)).to eq 0
       end
     end
   end

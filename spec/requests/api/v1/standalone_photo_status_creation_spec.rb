@@ -18,7 +18,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     create_status(payload.merge(media_ids: [" #{photo.id}suffix"]))
 
     expect(response).to have_http_status(:ok)
-    status = user.account.statuses.sole
+    status = Status.account_feed_statuses(user.account.id, limit: 2).sole
     expect(status).to have_attributes(ordered_media_attachment_ids: [photo.id], uri: be_present)
     expect(status.conversation.parent_status_id).to eq(status.id)
     expect(photo.reload).to have_attributes(status_id: status.id, scheduled_status_id: nil, updated_at: be >= status.created_at)
@@ -34,7 +34,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.fetch(:media_attachments).pluck(:id)).to eq([second.id.to_s, photo.id.to_s])
-    expect(user.account.statuses.sole.ordered_media_attachment_ids).to eq([second.id, photo.id])
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).sole.ordered_media_attachment_ids).to eq([second.id, photo.id])
   end
 
   it 'rejects queued, excessive, and mixed audio or video uploads without persistence', :aggregate_failures do
@@ -50,7 +50,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     video = photo_upload(type: :video)
     create_status(payload.merge(media_ids: [photo.id.to_s, video.id.to_s]))
     expect_error('images_and_video')
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
     expect(photo.reload.status_id).to be_nil
     expect(video.reload.status_id).to be_nil
   end
@@ -68,7 +68,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     create_status
     expect_error('not_found', ids: photo.id.to_s)
     expect(photo.reload.status_id).to eq(existing.id)
-    expect(user.account.statuses.map(&:id)).to eq([existing.id])
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).map(&:id)).to eq([existing.id])
   end
 
   it 'does not steal an upload claimed after its initial read', :aggregate_failures do
@@ -82,7 +82,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
 
     expect(other.response).to have_http_status(:ok)
     expect_error('not_found', ids: photo.id.to_s)
-    winner = user.account.statuses.sole
+    winner = Status.account_feed_statuses(user.account.id, limit: 2).sole
     expect(winner.text).to eq('The earlier claim')
     expect(photo.reload.status_id).to eq(winner.id)
     expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to include([winner.id])
@@ -99,7 +99,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     after_initial_upload_read { MediaAttachment.where(id: photo.id).delete_all }
     create_status
     expect_error('not_found', ids: photo.id.to_s)
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
   end
 
   it 'does not overwrite concurrent edits between the first read and the locked claim', :aggregate_failures do
@@ -109,7 +109,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.fetch(:media_attachments)).to contain_exactly(include(description: 'Updated before claim'))
-    expect(photo.reload).to have_attributes(description: 'Updated before claim', status_id: user.account.statuses.sole.id)
+    expect(photo.reload).to have_attributes(description: 'Updated before claim', status_id: Status.account_feed_statuses(user.account.id, limit: 2).sole.id)
   end
 
   it 'rolls back the attachment and root rows when the attachment write fails', :aggregate_failures do
@@ -123,7 +123,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     end
 
     expect { create_status(request) }.to raise_error(PG::DivisionByZero)
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
     expect(Conversation.count).to eq(conversations)
     expect(photo.reload.status_id).to be_nil
     expect(rate.to_headers.fetch('X-RateLimit-Remaining')).to eq(remaining)
@@ -148,7 +148,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     end
 
     expect { create_status(request) }.to raise_error(Mastodon::Persistence::ConnectionFailed, /lost photo COMMIT/)
-    expect(photo.reload.status_id).to eq(user.account.statuses.sole.id)
+    expect(photo.reload.status_id).to eq(Status.account_feed_statuses(user.account.id, limit: 2).sole.id)
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
     expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
   end

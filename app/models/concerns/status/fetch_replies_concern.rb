@@ -11,18 +11,6 @@ module Status::FetchRepliesConcern
       { created_cutoff: now - FETCH_REPLIES_INITIAL_WAIT_MINUTES, fetched_cutoff: now - FETCH_REPLIES_COOLDOWN_MINUTES }
     end
 
-    def should_fetch_replies
-      scoped(:fetch_replies, **reply_fetch_cutoffs)
-    end
-
-    def should_not_fetch_replies
-      scoped(:do_not_fetch_replies, **reply_fetch_cutoffs)
-    end
-
-    def unsubscribed
-      scoped(:unsubscribed)
-    end
-
     def claim_reply_fetch(id, now: Time.current)
       cast = cast_id(id)
       return unless cast

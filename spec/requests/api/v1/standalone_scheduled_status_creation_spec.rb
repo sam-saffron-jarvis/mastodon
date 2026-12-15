@@ -114,11 +114,11 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
     travel_to(Time.iso8601(scheduled_at)) do
       worker = PublishScheduledStatusWorker.new
       worker.perform(id)
-      post = user.account.statuses.sole
+      post = Status.account_feed_statuses(user.account.id, limit: 2).sole
       expect(post.poll).to have_attributes(options: %w(One Two), expires_at: 1.hour.from_now.floor(6))
       expect(PollExpirationNotifyWorker).to have_enqueued_sidekiq_job(post.poll_id)
       expect(worker.perform(id)).to be true
-      expect(user.account.statuses.map(&:id)).to eq([post.id])
+      expect(Status.account_feed_statuses(user.account.id, limit: 2).map(&:id)).to eq([post.id])
       expect(PollExpirationNotifyWorker.jobs.size).to eq(1)
     end
   end
@@ -141,7 +141,7 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
   end
 
   def expect_no_post_effects
-    expect(Status.where(account_id: user.account_id)).not_to exist
+    expect(Status.kept_count_for_account(user.account_id)).to eq(0)
     expect(Conversation.count).to eq(@conversation_count)
     expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
     expect(ActivityPub::DistributionWorker.jobs).to be_empty

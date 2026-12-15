@@ -99,7 +99,7 @@ RSpec.describe 'Native API authentication' do
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body[:application]).to include(name: 'Status API client')
-    expect(user.account.statuses.sole.application_id).to eq(application.id)
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).sole.application_id).to eq(application.id)
     labels = events.map { |event| event.payload[:label] }
     expect(labels).to include('DoorkeeperQueries::ApplicationQueries::Find')
     expect(labels.index('NativeApiAuthQueries::Lookup')).to be < labels.index('DoorkeeperQueries::ApplicationQueries::Find')
@@ -138,7 +138,7 @@ RSpec.describe 'Native API authentication' do
     post '/api/v1/statuses', headers: { 'Authorization' => "Bearer #{token.token}" }, params: { status: 'Do not accept a revoked token' }
 
     expect(response).to have_http_status(:unauthorized)
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
   end
 
   it 'uses the existing application serializer for ownerless credentials' do
@@ -451,7 +451,7 @@ RSpec.describe 'Native API authentication' do
 
         expect(response).to have_http_status(:unauthorized)
         expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::TrackLastUse')
-        expect(user.account.statuses).to be_empty
+        expect(Status.kept_count_for_account(user.account.id)).to eq(0)
         expect(redis).to have_received(:publish).with(channel, { event: :kill }.to_json).once
       end
     end

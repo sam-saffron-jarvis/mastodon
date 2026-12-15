@@ -21,7 +21,7 @@ RSpec.describe 'API V1 Statuses Reblogs' do
       post "/api/v1/statuses/#{original.id}/reblog", headers: headers
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(id: boost_id, visibility: 'unlisted')
-      expect(user.account.statuses.map { |status| status.id.to_s }).to eq([boost_id])
+      expect(Status.account_feed_statuses(user.account_id, limit: 2).map { |status| status.id.to_s }).to eq([boost_id])
       expect(original.reload.reblogs_count).to eq(2)
     end
 
@@ -70,7 +70,7 @@ RSpec.describe 'API V1 Statuses Reblogs' do
         post "/api/v1/statuses/#{status.id}/unreblog", headers: headers
         expect(response).to have_http_status(:not_found)
       end
-      expect(user.account.statuses).to be_empty
+      expect(Status.kept_count_for_account(user.account.id)).to eq(0)
       expect(RemovalWorker).not_to have_enqueued_sidekiq_job
     end
   end

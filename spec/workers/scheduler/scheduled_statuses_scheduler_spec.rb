@@ -30,7 +30,7 @@ RSpec.describe Scheduler::ScheduledStatusesScheduler do
     it 'SS-JOB-02 does not deliver or execute the publisher' do
       create_scheduled_status(account: account, scheduled_at: Time.now.utc - 1.minute, params: { text: 'not yet' })
 
-      expect { worker.perform }.to_not(change { Status.where(text: 'not yet').count })
+      expect { worker.perform }.to_not(change { Status.kept_count_for_account(account.id) })
       expect(PublishScheduledStatusWorker.jobs.size).to eq 1
     end
   end

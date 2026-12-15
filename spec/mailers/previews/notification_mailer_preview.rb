@@ -29,7 +29,7 @@ class NotificationMailerPreview < ActionMailer::Preview
 
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/reblog
   def reblog
-    activity = Status.where.not(reblog_of_id: nil).first
+    activity = Status.latest_kept_boost
     mailer_for(activity.reblog.account, activity).reblog
   end
 

@@ -147,7 +147,7 @@ RSpec.describe 'Notifications' do
     context 'when there are numerous notifications for the same final group' do
       before do
         Notification.destroy_received_by(user.account_id)
-        5.times.each { FavouriteService.new.call(Fabricate(:account), user.account.statuses.first) }
+        5.times.each { FavouriteService.new.call(Fabricate(:account), Status.latest_for_account(user.account_id)) }
       end
 
       context 'with no options' do
@@ -314,7 +314,7 @@ RSpec.describe 'Notifications' do
       let(:recent_account) { Fabricate(:account) }
 
       before do
-        FavouriteService.new.call(recent_account, user.account.statuses.first)
+        FavouriteService.new.call(recent_account, Status.latest_for_account(user.account.id))
       end
 
       it 'returns an account in "partial_accounts", with the expected keys', :aggregate_failures do

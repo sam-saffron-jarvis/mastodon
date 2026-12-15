@@ -46,7 +46,7 @@ RSpec.describe PostStatusService do
           )
         )
       expect(media.reload.status).to be_nil
-      expect(Status.where(text: 'Hi future!')).to_not exist
+      expect(Status.account_feed_statuses(account.id, limit: 2)).to eq([previous_status])
     end
 
     it 'does not query persisted favourites or bookmarks when discarding the validation draft' do

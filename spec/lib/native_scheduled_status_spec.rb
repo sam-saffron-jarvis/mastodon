@@ -162,7 +162,7 @@ RSpec.describe NativeScheduledStatus do
       expect(media.reload.scheduled_status_id).to eq(status.id)
       expect(other_media.reload.scheduled_status_id).to eq(status.id)
       expect(media.updated_at).to be > previous_updated_at
-      expect(Status.where(text: 'hello')).to be_empty
+      expect(Status.kept_count_for_account(account.id)).to eq(0)
     end
 
     it 'SS-WR-02 rejects too soon without inserting a row' do

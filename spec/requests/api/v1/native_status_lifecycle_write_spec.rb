@@ -25,7 +25,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       create_status(status: '  New status  ')
 
       expect(response).to have_http_status(:ok)
-      status = actor.statuses.sole
+      status = Status.account_feed_statuses(actor.id, limit: 2).sole
       expect(response.parsed_body).to include(id: status.id.to_s, uri: status.uri, content: '<p>New status</p>',
                                               favourited: false, reblogged: false, bookmarked: false, muted: false, pinned: false,
                                               replies_count: 0, reblogs_count: 0, favourites_count: 0, quotes_count: 0,
@@ -43,7 +43,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       create_status(request_headers:, status: 'Replacement text')
 
       expect(response).to have_http_status(:ok)
-      status = actor.statuses.sole
+      status = Status.account_feed_statuses(actor.id, limit: 2).sole
       expect(response.parsed_body).to eq(original_response)
       expect(status).to have_attributes(text: 'First text', uri: original_response.fetch(:uri))
       expect(status.uri).to be_present
@@ -63,7 +63,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:unprocessable_content)
       expect(response.parsed_body).to include(error: 'Duplicate record')
-      status = actor.statuses.sole
+      status = Status.account_feed_statuses(actor.id, limit: 2).sole
       expect(status.uri).to be_nil
       expect(status.conversation.parent_status_id).to eq(status.id)
       expect(actor.reload.statuses_count).to eq(1)
@@ -108,7 +108,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       Time.use_zone('Pacific/Auckland') { create_status(status: 'A newer post') }
 
       expect(response).to have_http_status(:ok)
-      expect(actor.reload.account_stat.last_status_at).to eq(actor.statuses.sole.created_at)
+      expect(actor.reload.account_stat.last_status_at).to eq(Status.account_feed_statuses(actor.id, limit: 2).sole.created_at)
     end
 
     it 'creates the missing counter row with the exact persisted status timestamp', :aggregate_failures do
@@ -117,7 +117,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       create_status(status: 'A post with no previous counters')
 
       expect(response).to have_http_status(:ok)
-      expect(AccountStat.find_by!(account_id: actor.id)).to have_attributes(statuses_count: 1, last_status_at: actor.statuses.sole.created_at)
+      expect(AccountStat.find_by!(account_id: actor.id)).to have_attributes(statuses_count: 1, last_status_at: Status.account_feed_statuses(actor.id, limit: 2).sole.created_at)
     end
 
     it 'refreshes an already loaded account counter after the post commits', :aggregate_failures do
@@ -143,7 +143,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(tags: [include(name: 'tagged')], mentions: [include(id: mention_account.id.to_s)])
-      expect(actor.statuses.sole.tags.map(&:name)).to eq(['tagged'])
+      expect(Status.account_feed_statuses(actor.id, limit: 2).sole.tags.map(&:name)).to eq(['tagged'])
     end
 
     it 'schedules expiry for a poll attached by a committed distribution hook', :aggregate_failures do
@@ -158,7 +158,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       create_status(status: 'Post with a late poll')
 
       expect(response).to have_http_status(:ok)
-      poll = Poll.find_by!(status_id: actor.statuses.sole.id)
+      poll = Poll.find_by!(status_id: Status.account_feed_statuses(actor.id, limit: 2).sole.id)
       expect(PollExpirationNotifyWorker.jobs.pluck('args')).to eq([[poll.id]])
     end
 
@@ -174,7 +174,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       end
 
       expect { create_status(request_headers:, status: 'Committed before rendering') }.to raise_error(PG::ConnectionBad, 'response connection lost')
-      status = actor.statuses.sole
+      status = Status.account_feed_statuses(actor.id, limit: 2).sole
       expect(status.uri).to be_present
       expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
 
@@ -240,7 +240,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       post "/api/v1/statuses/#{original.id}/reblog", headers: headers
 
       expect(response).to have_http_status(:ok)
-      boost = actor.statuses.sole
+      boost = Status.account_feed_statuses(actor.id, limit: 2).sole
       expect(boost).to have_attributes(reblog_of_id: original.id, uri: be_present)
       expect(original.reload.reblogs_count).to eq(1)
       expect(response.parsed_body).to include(reblog: include(id: original.id.to_s, reblogs_count: 1))
@@ -277,7 +277,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       post "/api/v1/statuses/#{original.id}/reblog", headers: headers
 
       expect(response).to have_http_status(:not_found)
-      expect(actor.statuses).to be_empty
+      expect(Status.kept_count_for_account(actor.id)).to eq(0)
       expect_no_create_jobs(except: [original.id])
       expect(RemovalWorker.jobs).to be_empty
     end
@@ -293,7 +293,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(response.parsed_body).to include(content: '<p>A reply</p>', in_reply_to_id: original.id.to_s,
                                               in_reply_to_account_id: original.account_id.to_s, muted: true,
                                               mentions: [], tags: [], media_attachments: [], poll: nil, card: nil, quote: nil)
-      expect(actor.statuses.sole.conversation_id).to eq(original.conversation_id)
+      expect(Status.account_feed_statuses(actor.id, limit: 2).sole.conversation_id).to eq(original.conversation_id)
     end
 
     it 'recovers a cancelled typed parent read through the same visibility policy', :aggregate_failures do
@@ -306,7 +306,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:not_found)
       expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
-      expect(actor.statuses).to be_empty
+      expect(Status.kept_count_for_account(actor.id)).to eq(0)
       expect_no_create_jobs(except: [original.id])
     end
 
@@ -320,7 +320,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(in_reply_to_id: parent_id.to_s)
-      reply = actor.statuses.sole
+      reply = Status.account_feed_statuses(actor.id, limit: 2).sole
       expect(reply.conversation_id).to eq(original.conversation_id)
       expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[reply.id]])
     end
@@ -335,7 +335,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(muted: false)
-      expect(actor.statuses.sole.conversation_id).to eq(conversation_id)
+      expect(Status.account_feed_statuses(actor.id, limit: 2).sole.conversation_id).to eq(conversation_id)
     end
 
     it 'keeps a forbidden parent indistinguishable from a missing parent', :aggregate_failures do
@@ -347,7 +347,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(hidden).to eq([404, response.parsed_body])
       expect(response).to have_http_status(:not_found)
-      expect(actor.statuses).to be_empty
+      expect(Status.kept_count_for_account(actor.id)).to eq(0)
     end
 
     it 'accepts rich replies and compatible noncanonical IDs', :aggregate_failures do

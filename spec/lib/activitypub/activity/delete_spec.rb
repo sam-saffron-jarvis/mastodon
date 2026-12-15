@@ -72,7 +72,7 @@ RSpec.describe ActivityPub::Activity::Delete do
       end
 
       it 'actually keeps a copy for inspection' do
-        expect(Status.find_unscoped(status.id)).to_not be_nil
+        expect(Status.find_including_discarded(status.id)).to_not be_nil
       end
     end
 

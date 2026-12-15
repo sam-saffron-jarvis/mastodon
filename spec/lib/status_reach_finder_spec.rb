@@ -44,7 +44,7 @@ RSpec.describe StatusReachFinder do
         let(:bob) { Fabricate(:account, username: 'bob', domain: 'foo.bar', protocol: :activitypub, inbox_url: 'https://foo.bar/inbox') }
 
         before do
-          bob.statuses.create!(reblog: status)
+          Status.create!(account: bob, reblog: status)
         end
 
         it 'includes the inbox of the reblogger' do
@@ -84,7 +84,7 @@ RSpec.describe StatusReachFinder do
         let(:bob) { Fabricate(:account, username: 'bob', domain: 'foo.bar', protocol: :activitypub, inbox_url: 'https://foo.bar/inbox') }
 
         before do
-          bob.statuses.create!(thread: status, text: 'Hoge')
+          Status.create!(account: bob, thread: status, text: 'Hoge')
         end
 
         it 'includes the inbox of the replier' do

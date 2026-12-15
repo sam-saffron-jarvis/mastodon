@@ -29,7 +29,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
     expect(response.parsed_body).to eq(original)
     expect(response.headers['X-RateLimit-Remaining']).to eq('299')
     id = original.fetch(:id).to_i
-    expect(user.account.statuses.pluck(:id)).to eq([id])
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).map(&:id)).to eq([id])
     expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[id]])
     expect(DistributionWorker.jobs.pluck('args')).to eq([[id]])
     expect(redis.get(redis_key)).to eq(id.to_s)
@@ -45,7 +45,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: status.id.to_s, tags: [include(name: tag.name)])
-    expect(user.account.statuses.pluck(:id)).to eq([status.id])
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).map(&:id)).to eq([status.id])
     expect(DistributionWorker.jobs).to be_empty
   end
 
@@ -58,7 +58,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: status.id.to_s)
-    expect(user.account.statuses.pluck(:id)).to eq([status.id])
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).map(&:id)).to eq([status.id])
   end
 
   it 'does not return or replace a status owned by another account', :aggregate_failures do
@@ -68,7 +68,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
     create_status(status: 'Replacement text')
 
     expect(response).to have_http_status(:not_found)
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
 
@@ -80,7 +80,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
     create_status(status: 'Replacement text')
 
     expect(response).to have_http_status(:not_found)
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
     expect(redis.get(redis_key)).to eq(status.id.to_s)
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
@@ -92,7 +92,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
     create_status(status: 'Replacement text', scheduled_at: 2.hours.from_now.iso8601)
 
     expect(response).to have_http_status(:not_found)
-    expect(user.account.statuses.pluck(:id)).to eq([status.id])
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).map(&:id)).to eq([status.id])
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
 
@@ -126,7 +126,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
       expect(response).to have_http_status(:service_unavailable)
     end
 
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
     expect(redis.get(redis_key)).to be_nil
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
@@ -137,12 +137,12 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
     expect(response).to have_http_status(:unprocessable_content)
     expect(redis.get(redis_key)).to be_nil
     expect(RateLimiter.new(user.account, family: :statuses).to_headers['X-RateLimit-Remaining']).to eq('300')
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
 
     create_status(status: 'Valid retry')
 
     expect(response).to have_http_status(:ok)
-    expect(user.account.statuses.sole.text).to eq('Valid retry')
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).sole.text).to eq('Valid retry')
     expect(ActivityPub::DistributionWorker.jobs.size).to eq(1)
   end
 

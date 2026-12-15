@@ -24,7 +24,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
       create_status
 
       expect(response).to have_http_status(:ok)
-      status = user.account.statuses.sole
+      status = Status.account_feed_statuses(user.account.id, limit: 2).sole
       poll = status.poll
       expect(status).to have_attributes(text: 'Which option would you choose?', poll_id: poll.id, uri: be_present, updated_at: status.created_at)
       expect(status.conversation.parent_status_id).to eq(status.id)
@@ -48,7 +48,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     create_status
 
     expect(response).to have_http_status(:ok)
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
     expect(Poll.where(account_id: user.account_id)).to be_empty
     expect(PollExpirationNotifyWorker.jobs).to be_empty
     expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
@@ -82,7 +82,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
 
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.parsed_body.fetch(:error)).to include(I18n.t('polls.errors.duplicate_options'), I18n.t('polls.errors.duration_too_short'))
-    expect(Status.where(account_id: user.account_id)).not_to exist
+    expect(Status.kept_count_for_account(user.account_id)).to eq(0)
     expect(Poll.where(account_id: user.account_id)).not_to exist
     expect(PollExpirationNotifyWorker.jobs).to be_empty
   end
@@ -92,7 +92,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.fetch(:poll)).to include(multiple: false)
-    expect(user.account.statuses.sole.poll).to have_attributes(multiple: false, hide_totals: false)
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).sole.poll).to have_attributes(multiple: false, hide_totals: false)
   end
 
   it 'posts a poll reply in the parent conversation and increments its reply count', :aggregate_failures do
@@ -100,7 +100,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     create_status(params.merge(in_reply_to_id: parent.id.to_s))
 
     expect(response).to have_http_status(:ok)
-    reply = user.account.statuses.sole
+    reply = Status.account_feed_statuses(user.account.id, limit: 2).sole
     expect(reply).to have_attributes(in_reply_to_id: parent.id, conversation_id: parent.conversation_id)
     expect(parent.reload.replies_count).to eq(1)
     expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s, poll: include(id: reply.poll_id.to_s))
@@ -113,7 +113,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     create_status(params.merge(in_reply_to_id: parent.id.to_s))
 
     expect(response).to have_http_status(:not_found)
-    expect(user.account.statuses).to be_empty
+    expect(Status.kept_count_for_account(user.account.id)).to eq(0)
     expect(Poll.where(account_id: user.account_id)).to be_empty
   end
 
@@ -121,7 +121,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     create_status(params.merge(status: 'A poll with a ＃topic'))
 
     expect(response).to have_http_status(:ok)
-    status = user.account.statuses.sole
+    status = Status.account_feed_statuses(user.account.id, limit: 2).sole
     expect(status.poll.options).to eq(poll_options)
     expect(status.tags.pluck(:name)).to eq(['topic'])
     expect(PollExpirationNotifyWorker.jobs.pluck('args')).to eq([[status.poll_id]])

@@ -22,8 +22,8 @@ RSpec.describe 'API V1 Conversations' do
       expect(response)
         .to have_http_status(200)
         .and include_pagination_headers(
-          prev: api_v1_conversations_url(limit: 1, min_id: Status.first.id),
-          next: api_v1_conversations_url(limit: 1, max_id: Status.first.id)
+          prev: api_v1_conversations_url(limit: 1, min_id: Status.latest_for_account(user.account_id).id),
+          next: api_v1_conversations_url(limit: 1, max_id: Status.latest_for_account(user.account_id).id)
         )
       expect(response.content_type)
         .to start_with('application/json')

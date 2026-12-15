@@ -112,8 +112,8 @@ RSpec.describe Scheduler::AccountsStatusesCleanupScheduler do
 
         expect { subject.perform }
           .to change(Status, :count).by(-subject.compute_budget) # Cleanable statuses
-          .and not_change { account_bob.statuses.count } # No cleanup policy for account
-          .and(not_change { account_dave.statuses.count }) # Disabled cleanup policy
+          .and not_change { Status.kept_count_for_account(account_bob.id) } # No cleanup policy for account
+          .and(not_change { Status.kept_count_for_account(account_dave.id) }) # Disabled cleanup policy
       end
 
       it 'eventually deletes every deletable toot given enough runs' do
@@ -128,9 +128,9 @@ RSpec.describe Scheduler::AccountsStatusesCleanupScheduler do
 
         expect { 3.times { subject.perform } }
           .to change(Status, :count).by(-3 * 3)
-          .and change { account_alice.statuses.count }
-          .and change { account_chris.statuses.count }
-          .and(change { account_erin.statuses.count })
+          .and change { Status.kept_count_for_account(account_alice.id) }
+          .and change { Status.kept_count_for_account(account_chris.id) }
+          .and(change { Status.kept_count_for_account(account_erin.id) })
       end
 
       context 'when given a big budget' do
@@ -161,10 +161,9 @@ RSpec.describe Scheduler::AccountsStatusesCleanupScheduler do
       end
 
       def cleanable_statuses_count
-        Status
-          .where(account_id: [account_alice, account_chris, account_erin]) # Accounts with enabled policies
-          .where(created_at: ...2.weeks.ago) # Policy defaults is 2.weeks
-          .count
+        [account_alice, account_chris, account_erin].sum do |account|
+          Status.account_feed_statuses(account.id, limit: 5).count { |status| status.created_at < 2.weeks.ago }
+        end
       end
     end
   end

@@ -10,19 +10,19 @@ RSpec.describe PreloadingConcern do
       render plain: preload_collection([], Status).size
     end
 
-    def empty_relation
-      render plain: preload_collection(Status.none, Status).size
+    def empty_status_page
+      render plain: preload_collection(Status.by_ids([]), Status).size
     end
 
     def account_statuses_favourites
-      render plain: preload_collection(Status.where(account_id: params[:id]), Status).map(&:favourites_count)
+      render plain: preload_collection(Status.account_feed_statuses(params[:id], limit: 20), Status).map(&:favourites_count)
     end
   end
 
   before do
     routes.draw do
       get 'empty_array' => 'anonymous#empty_array'
-      get 'empty_relation' => 'anonymous#empty_relation'
+      get 'empty_status_page' => 'anonymous#empty_status_page'
       get 'account_statuses_favourites' => 'anonymous#account_statuses_favourites'
     end
   end
@@ -35,9 +35,9 @@ RSpec.describe PreloadingConcern do
       end
     end
 
-    context 'when given an empty relation' do
+    context 'when given an empty status page' do
       it 'returns an empty array' do
-        get :empty_relation
+        get :empty_status_page
         expect(response.body).to eq '0'
       end
     end

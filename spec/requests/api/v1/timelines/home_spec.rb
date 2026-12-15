@@ -18,7 +18,7 @@ RSpec.describe 'Home', :inline_jobs do
     it_behaves_like 'forbidden for wrong scope', 'write write:statuses'
 
     context 'when the timeline is available' do
-      let(:home_statuses) { bob.statuses + ana.statuses }
+      let(:home_statuses) { Status.account_feed_statuses(bob.id, limit: 4) + Status.account_feed_statuses(ana.id, limit: 2) }
       let!(:bob)          { Fabricate(:account) }
       let!(:tim)          { Fabricate(:account) }
       let!(:ana)          { Fabricate(:account) }
@@ -69,8 +69,8 @@ RSpec.describe 'Home', :inline_jobs do
 
           expect(response)
             .to include_pagination_headers(
-              prev: api_v1_timelines_home_url(limit: params[:limit], min_id: ana.statuses.first.id),
-              next: api_v1_timelines_home_url(limit: params[:limit], max_id: ana.statuses.first.id)
+              prev: api_v1_timelines_home_url(limit: params[:limit], min_id: Status.latest_for_account(ana.id).id),
+              next: api_v1_timelines_home_url(limit: params[:limit], max_id: Status.latest_for_account(ana.id).id)
             )
           expect(response.content_type)
             .to start_with('application/json')

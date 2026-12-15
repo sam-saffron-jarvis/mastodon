@@ -9,7 +9,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   let(:public_quote_policy) { InteractionPolicy::POLICY_FLAGS[:public] << 16 }
   let(:quoted_status) { Fabricate(:status, visibility: :public, quote_approval_policy: public_quote_policy) }
   let(:actor) { user.account }
-  let(:posted_status) { actor.statuses.sole }
+  let(:posted_status) { Status.account_feed_statuses(actor.id, limit: 2).sole }
 
   before do
     headers # Create the actor and OAuth token before observing the request.
@@ -71,7 +71,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       checks << [target, target.account, allowed]
       next unless checks.length == 1
 
-      Status.where(id: target.id).update_all(quote_approval_policy: 0)
+      Status.find(target.id).update_column(:quote_approval_policy, 0)
       Account.where(id: author_id).update_all(display_name: 'After authorization')
     end
 
@@ -95,7 +95,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
         insert_block(account_id: target.account_id, target_account_id: actor.id)
       when 2
         expect(ApplicationRecord.current_transaction).not_to be_open
-        pending = Quote.find_by!(status_id: actor.statuses.sole.id)
+        pending = Quote.find_by!(status_id: Status.account_feed_statuses(actor.id, limit: 2).sole.id)
         expect(pending).to be_pending
         expect(pending.status.uri).to be_present
         expect(pending.status.mentions.sole).to have_attributes(account_id: target.account_id, silent: true)
@@ -129,7 +129,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(response).to have_http_status(:not_found)
     expect(denied).to eq([404, response.parsed_body])
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
   end
 
   it 'authorizes and quotes the original author rather than the booster', :aggregate_failures do
@@ -159,7 +159,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(response).to have_http_status(:ok)
     expect(posted_status.quote).to be_nil
     expect(posted_status.mentions).to be_empty
-    expect(Status.find_unscoped(quoted_status.id)).to be_discarded
+    expect(Status.find_including_discarded(quoted_status.id)).to be_discarded
   end
 
   it 'observes the author suspension committed after the requested status was read', :aggregate_failures do
@@ -173,7 +173,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(response).to have_http_status(:not_found)
     expect(response.parsed_body[:error]).to eq(I18n.t('statuses.errors.quoted_status_not_found'))
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
   end
 
   it 'does not retry a discarded requested boost or substitute its original', :aggregate_failures do
@@ -187,7 +187,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(response).to have_http_status(:not_found)
     expect(response.parsed_body[:error]).to eq(I18n.t('statuses.errors.quoted_status_not_found'))
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
   end
 
   it 'casts a noncanonical status ID before the lookup' do
@@ -211,7 +211,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect { post_quote }.to raise_error(IOError, 'quote target read result lost')
 
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
 
@@ -230,7 +230,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(pairs).to eq([[quoted_status.account_id, actor.id], [actor.id, quoted_status.account_id]])
     expect(response).to have_http_status(:not_found)
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
   end
 
   it 'persists a quote with a poll and schedules expiry only after final save and dispatch', :aggregate_failures do
@@ -671,7 +671,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.parsed_body[:error]).to include(I18n.t('statuses.errors.quoted_user_not_mentioned'))
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
   end
 
   it 'rejects a quote when another post claims its upload after initial media validation', :aggregate_failures do
@@ -697,7 +697,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(claim.status_id).to eq(other_post.id)
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.parsed_body[:error]).to eq(I18n.t('media_attachments.validations.not_found', ids: upload.id))
-    expect(actor.statuses.to_a).to contain_exactly(other_post)
+    expect(Status.account_feed_statuses(actor.id, limit: 2)).to contain_exactly(other_post)
     expect(upload.reload.status_id).to eq(other_post.id)
     expect(quoted_status.reload.quotes_count).to eq(0)
   end
@@ -714,7 +714,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect { post_quote(media_ids: [upload.id.to_s]) }.to raise_error(IOError, 'pending quote result lost')
 
     expect(upload.reload.status_id).to be_nil
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
     expect(quoted_status.reload.quotes_count).to eq(0)
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
@@ -730,7 +730,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       expect { post_quote }.to raise_error(IOError, 'status insert result lost')
     end.not_to change(Conversation, :count)
 
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
     expect(quoted_status.reload.quotes_count).to eq(0)
   end
 
@@ -752,7 +752,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       expect { post_quote }.to raise_error(IOError, 'pending quote insert result lost')
     end.not_to change { [Conversation.count, Status.count, Quote.count, Mention.count, limiter.to_headers.fetch('X-RateLimit-Remaining')] }
 
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
     expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
 
@@ -848,7 +848,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body[:id]).not_to eq(committed_id.to_s)
-    expect(actor.statuses).to be_empty
+    expect(Status.kept_count_for_account(actor.id)).to eq(0)
     expect(Quote.find_by(status_id: committed_id)).to be_nil
     expect(Mention.where(status_id: committed_id)).to be_empty
   end

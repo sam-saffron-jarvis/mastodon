@@ -233,7 +233,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns a quote post, as well as rate limit headers', :aggregate_failures do
-          expect { subject }.to change(user.account.statuses, :count).by(1)
+          expect { subject }.to change { Status.kept_count_for_account(user.account.id) }.by(1)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -255,7 +255,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns an error and does not create a post', :aggregate_failures do
-          expect { subject }.to_not change(user.account.statuses, :count)
+          expect { subject }.to_not change { Status.kept_count_for_account(user.account.id) }
 
           expect(response).to have_http_status(422)
           expect(response.content_type)
@@ -274,7 +274,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns a quote post, as well as rate limit headers', :aggregate_failures do
-          expect { subject }.to change(user.account.statuses, :count).by(1)
+          expect { subject }.to change { Status.kept_count_for_account(user.account.id) }.by(1)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -296,7 +296,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns a quote post, as well as rate limit headers', :aggregate_failures do
-          expect { subject }.to change(user.account.statuses, :count).by(1)
+          expect { subject }.to change { Status.kept_count_for_account(user.account.id) }.by(1)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -312,7 +312,7 @@ RSpec.describe '/api/v1/statuses' do
           end
 
           it 'returns an error and does not create a post', :aggregate_failures do
-            expect { subject }.to_not change(user.account.statuses, :count)
+            expect { subject }.to_not change { Status.kept_count_for_account(user.account.id) }
 
             expect(response).to have_http_status(404)
             expect(response.content_type)
@@ -326,7 +326,7 @@ RSpec.describe '/api/v1/statuses' do
           end
 
           it 'returns an error and does not create a post', :aggregate_failures do
-            expect { subject }.to_not change(user.account.statuses, :count)
+            expect { subject }.to_not change { Status.kept_count_for_account(user.account.id) }
 
             expect(response).to have_http_status(404)
             expect(response.content_type)

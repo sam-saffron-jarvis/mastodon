@@ -31,19 +31,12 @@ module StatusGraphQueries
     ORDER BY s.id DESC
   SQL
 
-  StatusesByAccount = many <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE s.account_id = :account_id AND s.deleted_at IS NULL
-    ORDER BY s.id DESC LIMIT :limit
-  SQL
-
   HasKeptAccountStatuses = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM statuses WHERE account_id = :account_id AND deleted_at IS NULL)
   SQL
 
   CountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE deleted_at IS NULL'
-  CountAccountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE account_id = :account_id /*kept*/'
-  CountAccountStatuses.optional(:kept, 'AND deleted_at IS NULL')
+  CountKeptAccountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE account_id = :account_id AND deleted_at IS NULL'
   CountConversations = value 'SELECT COUNT(*) FROM conversations'
   CountPolls = value 'SELECT COUNT(*) FROM polls'
   ExpiredPolls = many 'SELECT * FROM polls WHERE expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP ORDER BY id'
@@ -85,55 +78,6 @@ module StatusGraphQueries
     LIMIT :limit
   SQL
 
-  StatusScoped = many <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE TRUE /*kept*/ /*discarded*/
-      /*reblog_only*/ /*poll_only*/ /*no_polls*/ /*without_replies*/ /*not_reply*/
-      /*without_reblogs*/ /*reply_to_account*/ /*not_replying_to*/ /*remote*/ /*local*/
-      /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
-      /*without_empty_attachments*/ /*uri*/ /*text*/ /*language*/ /*visibility*/ /*in_reply_to_id*/
-      /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/
-      /*fetch_replies*/ /*do_not_fetch_replies*/ /*unsubscribed*/
-      /*created_from*/ /*created_before*/ /*created_through*/ /*batch_before*/ /*none*/
-    ORDER BY s.id DESC /*limit*/
-  SQL
-  StatusScoped.optional(:kept, 'AND s.deleted_at IS NULL')
-    .optional(:discarded, 'AND s.deleted_at IS NOT NULL')
-    .optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
-    .optional(:poll_only, 'AND s.poll_id IS NOT NULL')
-    .optional(:no_polls, 'AND s.poll_id IS NULL')
-    .optional(:without_replies, 'AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)')
-    .optional(:not_reply, 'AND s.reply = FALSE')
-    .optional(:without_reblogs, 'AND s.reblog_of_id IS NULL')
-    .optional(:reply_to_account, 'AND s.in_reply_to_account_id = s.account_id')
-    .optional(:not_replying_to, 'AND s.in_reply_to_account_id IS NOT NULL AND s.in_reply_to_account_id <> :account_id')
-    .optional(:remote, 'AND s.local = FALSE AND s.uri IS NOT NULL')
-    .optional(:local, 'AND (s.local = TRUE OR s.uri IS NULL)')
-    .optional(:tagged_any, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:tag_ids::bigint[]))')
-    .optional(:tagged_all, 'AND (SELECT COUNT(DISTINCT st.tag_id) FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:tag_ids::bigint[])) = :tag_count')
-    .optional(:tagged_none, 'AND NOT EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = ANY(:tag_ids::bigint[]))')
-    .optional(:excluded_accounts, 'AND NOT (s.account_id = ANY(:excluded_account_ids::bigint[]))')
-    .optional(:excluded_domains, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[]))))')
-    .optional(:without_empty_attachments, 'AND (s.ordered_media_attachment_ids IS NULL OR s.ordered_media_attachment_ids <> \'{}\'::bigint[])')
-    .optional(:uri, 'AND s.uri = ANY(:uris::text[])')
-    .optional(:text, 'AND s.text = :text')
-    .optional(:language, 'AND s.language = ANY(:languages::text[])')
-    .optional(:visibility, 'AND s.visibility = ANY(:visibilities::int[])')
-    .optional(:in_reply_to_id, 'AND s.in_reply_to_id = :in_reply_to_id')
-    .optional(:reblog_of_id, 'AND s.reblog_of_id = ANY(:reblog_of_id::bigint[])')
-    .optional(:account_page, 'AND s.account_id = :account_id')
-    .optional(:account_ids, 'AND s.account_id = ANY(:account_ids::bigint[])')
-    .optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
-    .optional(:fetch_replies, "AND (#{ActivityPubReplyFilterQueries::ELIGIBLE})")
-    .optional(:do_not_fetch_replies, "AND NOT (#{ActivityPubReplyFilterQueries::ELIGIBLE})")
-    .optional(:unsubscribed, "AND (#{ActivityPubReplyFilterQueries::UNSUBSCRIBED})")
-    .optional(:created_from, 'AND s.created_at >= :created_from')
-    .optional(:created_before, 'AND s.created_at < :created_before')
-    .optional(:created_through, 'AND s.created_at <= :created_through')
-    .optional(:batch_before, 'AND s.id < :batch_before_id')
-    .optional(:none, 'AND FALSE')
-    .optional(:limit, 'LIMIT :limit')
-
   StatusHasWarning = value <<~SQL
     SELECT EXISTS (
       SELECT 1 FROM account_warnings
@@ -157,6 +101,19 @@ module StatusGraphQueries
     .optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
     .optional(:before_id, 'AND s.id < :before_id')
     .optional(:after_id, 'AND s.id > :after_id')
+
+  LatestKeptBoost = one <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NOT NULL
+    ORDER BY s.id DESC LIMIT 1
+  SQL
+
+  RecentPublicPostsForEmail = many <<~SQL
+    SELECT s.* FROM statuses s
+    WHERE s.deleted_at IS NULL AND s.visibility = 0 AND s.reblog_of_id IS NULL
+      AND (NOT s.reply OR s.in_reply_to_account_id = s.account_id)
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
 
   StatusesByIdsAndAccount = many(<<~SQL).skip_if_empty(:ids)
     SELECT s.* FROM statuses s
@@ -493,15 +450,6 @@ module StatusGraphQueries
   SQL
 
   DeleteStatus = exec 'DELETE FROM statuses WHERE id = :id'
-
-  PatchStatusesByIds = exec <<~SQL
-    UPDATE statuses SET
-      deleted_at = CASE WHEN 'deleted_at' = ANY(:columns::text[]) THEN :deleted_at ELSE deleted_at END,
-      quote_approval_policy = CASE WHEN 'quote_approval_policy' = ANY(:columns::text[]) THEN :quote_approval_policy ELSE quote_approval_policy END,
-      text = CASE WHEN 'text' = ANY(:columns::text[]) THEN :text ELSE text END,
-      visibility = CASE WHEN 'visibility' = ANY(:columns::text[]) THEN :visibility ELSE visibility END
-    WHERE id = ANY(:ids::bigint[]) AND (:include_discarded OR deleted_at IS NULL)
-  SQL
 
   OldDiscardedStatusIds = column <<~SQL
     SELECT id FROM statuses WHERE deleted_at <= :cutoff /*after*/ ORDER BY id LIMIT :limit

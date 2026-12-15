@@ -381,7 +381,7 @@ RSpec.describe 'Typed status show API' do
       token.update!(resource_owner_id: nil)
       status_id = status.id
       before_status_lookup do
-        in_another_connection { Status.where(id: status_id).update_all(visibility: :private) }
+        in_another_connection { Status.find(status_id).update_column(:visibility, :private) }
       end
 
       stock = read_status(stock: true)

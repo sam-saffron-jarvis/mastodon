@@ -411,7 +411,7 @@ RSpec.describe ActivityPub::ProcessActivityService do
           allow(ActivityPub::Activity).to receive(:factory)
 
           expect { subject.call(json, forwarder) }
-            .to_not change(actor.reload.statuses, :count)
+            .to_not change { Status.kept_count_for_account(actor.reload.id) }
 
           expect(ActivityPub::Activity).to_not have_received(:factory).with(
             hash_including(

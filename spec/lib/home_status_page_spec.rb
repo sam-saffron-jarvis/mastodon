@@ -149,7 +149,7 @@ RSpec.describe HomeStatusPage do
       first = Fabricate(:media_attachment, account: owner, status: prior_status)
       second = Fabricate(:media_attachment, account: owner, status: prior_status)
       attachment_snapshot = MediaAttachment.where(id: [first.id, second.id]).to_a
-      Status.where(id: prior_status.id).delete_all
+      prior_status.delete
       Account.where(id: owner.id).delete_all
       status = Status.find(original.id)
       status.preload_media_attachments(attachment_snapshot)

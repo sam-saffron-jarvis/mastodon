@@ -16,7 +16,7 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
   end
 
   after do
-    @account&.statuses&.delete_all
+    clean_up_posted_statuses
     Doorkeeper::AccessToken.where(id: @token&.id).delete_all
     Doorkeeper::Application.where(id: @application&.id).delete_all
     @user&.destroy!
@@ -145,6 +145,17 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
   end
 
   private
+
+  def clean_up_posted_statuses
+    return unless @account
+
+    if defined?(StatusGraph::Record)
+      ids = Status.account_feed_statuses(@account.id, limit: 100).map(&:id)
+      Status.purge_ids(ids)
+    else
+      @account.statuses.delete_all
+    end
+  end
 
   def token_read_events(&block)
     capture_notifications(/\Asql\.(?:qsql|active_record)\z/, &block).filter_map do |event|

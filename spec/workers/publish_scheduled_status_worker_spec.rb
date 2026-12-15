@@ -30,12 +30,16 @@ RSpec.describe PublishScheduledStatusWorker do
         )
       end
 
+      def published_statuses
+        Status.account_feed_statuses(account.id, limit: 4).select { |status| status.text == 'Hello world, future!' }
+      end
+
       it 'SS-WR-06 creates the status and removes the scheduled record and media link' do
         expect { subject.perform(scheduled_status.id) }
-          .to change { Status.where(account: account, text: 'Hello world, future!').count }.from(0).to(1)
+          .to change { published_statuses.size }.from(0).to(1)
           .and change { scheduled_status_count(account) }.from(1).to(0)
 
-        status = Status.find_by(account: account, text: 'Hello world, future!')
+        status = published_statuses.sole
 
         expect(status.quote.quoted_status_id).to eq quoted_status.id
         expect(status.in_reply_to_id).to eq thread.id
@@ -49,14 +53,14 @@ RSpec.describe PublishScheduledStatusWorker do
         subject.perform(scheduled_status.id)
 
         expect { subject.perform(scheduled_status.id) }
-          .to(not_change { Status.where(account: account, text: 'Hello world, future!').count })
+          .to(not_change { published_statuses.size })
       end
 
       it 'SS-WR-06 swallows an invalid status' do
         invalid = create_scheduled_status(account: account, scheduled_at: 1.hour.from_now, params: { text: 'x' * 10_000 })
 
         expect(subject.perform(invalid.id)).to be(true)
-        expect(Status.where(account:, text: 'x' * 10_000)).not_to exist
+        expect(Status.account_feed_statuses(account.id, limit: 3).map(&:text)).not_to include('x' * 10_000)
         expect(scheduled_status_row(invalid.id)).to be_nil
       end
     end
@@ -70,7 +74,7 @@ RSpec.describe PublishScheduledStatusWorker do
 
       it 'SS-WR-06 does not create a status but removes the scheduled record' do
         expect(subject.perform(scheduled_status.id)).to be(true)
-        expect(Status.where(account: disabled_account)).to_not exist
+        expect(Status.kept_count_for_account(disabled_account.id)).to eq(0)
         expect(scheduled_status_row(scheduled_status.id)).to be_nil
       end
     end

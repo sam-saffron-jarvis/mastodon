@@ -24,7 +24,7 @@ RSpec.describe Posting::Create do
       .and not_change(LinkCrawlWorker.jobs, :size)
       .and not_change(ActivityPub::DistributionWorker.jobs, :size)
 
-    expect(account.statuses.last).to eq(status)
+    expect(Status.latest_for_account(account.id)).to eq(status)
     expect(status.account).to equal(account)
     expect(status).to have_attributes(text: 'Local post', poll_id: status.poll.id)
     expect(status.conversation.reload.parent_status_id).to eq(status.id)

@@ -89,7 +89,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   it 'does not retry a missed kept-status lookup if the target is restored afterward', :aggregate_failures do
     status.update_column(:deleted_at, Time.current)
     id = status.id
-    after_status_lookup { Status.unscoped.where(id:).update_all(deleted_at: nil) }
+    after_status_lookup { Status.find_including_discarded!(id).update_column(:deleted_at, nil) }
 
     request_favourite
 
@@ -101,7 +101,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   it 'authorizes the concealment snapshot if a private status is made public after lookup', :aggregate_failures do
     status.update_column(:visibility, :private)
     id = status.id
-    after_status_lookup { Status.where(id:).update_all(visibility: :public) }
+    after_status_lookup { Status.find(id).update_column(:visibility, :public) }
 
     request_favourite
 
@@ -113,7 +113,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   it 'returns the scope error for a status seen public before it was concealed', :aggregate_failures do
     token.update!(scopes: 'read')
     id = status.id
-    after_status_lookup { Status.where(id:).update_all(visibility: :private) }
+    after_status_lookup { Status.find(id).update_column(:visibility, :private) }
 
     request_favourite
 
@@ -266,7 +266,8 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
     expect(Status).to receive(:find).with(status.id.to_s).once.and_wrap_original do |find, id|
       find.call(id)
     ensure
-      expect(on_separate_database_connection(ApplicationRecord, &mutation)).to eq(1)
+      result = on_separate_database_connection(ApplicationRecord, &mutation)
+      expect(result).to eq(true).or eq(1)
     end
   end
 

@@ -703,7 +703,7 @@ class Status
 
   def reblogged_by_accounts
     ids = id ? self.class.read { |db| StatusGraphQueries::RebloggerAccountIdsForStatus.call(db, status_id: id) }.map(&:account_id) : []
-    ::Account.where(id: ids)
+    ::Account.by_ids(ids)
   end
 
   def replies
@@ -1027,195 +1027,6 @@ class Status
     def to_h(&block) = to_a.to_h(&block)
   end
 
-  class ScopedCollection < Collection
-    PARTS_ORDER = %i(
-      kept discarded reblog_only poll_only no_polls without_replies not_reply without_reblogs reply_to_account
-      not_replying_to remote local tagged_any tagged_all tagged_none excluded_accounts excluded_domains
-      without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page account_ids ids
-      fetch_replies do_not_fetch_replies unsubscribed created_from created_before created_through none
-    ).freeze
-
-    def initialize(parts = [], binds = {}, kept: true)
-      @parts = self.class.normalize_parts(parts)
-      @binds = binds.dup
-      @kept = kept
-      super(account_id: (@parts.include?(:account_page) ? binds[:account_id] : nil)) { self.class.load_rows(query_parts, @binds) }
-    end
-
-    attr_reader :parts, :binds
-
-    def self.normalize_parts(parts)
-      parts.uniq.sort_by { |part| PARTS_ORDER.index(part) || PARTS_ORDER.size }
-    end
-
-    def count(*args, &block)
-      return super unless args.empty? && !block && @parts == [:account_page]
-
-      query = @kept ? StatusGraphQueries::CountAccountStatuses.variant(:kept) : StatusGraphQueries::CountAccountStatuses
-      Status.read { |db| query.call(db, account_id: @binds[:account_id]) }
-    end
-
-    def first(number = nil)
-      return number ? super(number) : super() if @to_a
-
-      limit = number.nil? ? 1 : Integer(number)
-      raise ArgumentError, 'negative array size' if limit.negative?
-
-      rows = self.class.load_rows(query_parts + [:limit], @binds.merge(limit: limit))
-      number.nil? ? rows.first : rows
-    end
-
-    def exists?(conditions = nil)
-      conditions.nil? ? first.present? : where(conditions).first.present?
-    end
-
-    def find_each
-      return enum_for(:find_each) unless block_given?
-
-      find_in_batches { |batch| batch.each { |record| yield record } }
-    end
-
-    def find_in_batches(batch_size: 1000)
-      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
-      batch_size = Integer(batch_size)
-      raise ArgumentError, 'batch_size must be positive' unless batch_size.positive?
-
-      parts = query_parts + [:limit]
-      binds = @binds.merge(limit: batch_size)
-      loop do
-        batch = self.class.load_rows(parts, binds)
-        break if batch.empty?
-
-        page_size = batch.size
-        last_id = batch.last.id
-        yield batch
-        break if page_size < batch_size
-
-        parts = query_parts + %i(batch_before limit)
-        binds[:batch_before_id] = last_id
-      end
-    end
-
-    def all = self
-
-    def with_discarded = ScopedCollection.new(@parts, @binds, kept: false)
-    def kept = ScopedCollection.new(@parts, @binds)
-    def discarded = ScopedCollection.new(@parts + [:discarded], @binds, kept: false)
-
-    def find(*ids, &block)
-      return super if block
-
-      expects_array = ids.first.is_a?(Array)
-      ids = ids.first if expects_array
-      matches = where(id: ids).index_by(&:id)
-      found = ids.map do |id|
-        matches[Status.cast_id(id)] || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
-      end
-      expects_array ? found : found.first
-    end
-
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      return where(attrs).first if attrs.keys.in?([[:uri], [:id]])
-
-      super
-    end
-
-    def where(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:uri]
-        uris = Array(attrs[:uri]).compact
-        uris &= @binds[:uris] if @parts.include?(:uri)
-        return ScopedCollection.new(@parts + [:uri], @binds.merge(uris: uris), kept: @kept)
-      end
-      if attrs.keys == [:id]
-        ids = Array(attrs[:id]).filter_map { |id| Status.cast_id(id.is_a?(Status) ? id.id : id) }
-        ids &= @binds[:ids] if @parts.include?(:ids)
-        return ScopedCollection.new(@parts + [:ids], @binds.merge(ids: ids), kept: @kept)
-      end
-      if attrs.keys == [:created_at] && attrs[:created_at].is_a?(Range)
-        range = attrs[:created_at]
-        bounds = {}
-        bounds[:created_from] = [@binds[:created_from], range.begin].compact.max if range.begin
-        if range.end
-          key = range.exclude_end? ? :created_before : :created_through
-          bounds[key] = [@binds[key], range.end].compact.min
-        end
-        return ScopedCollection.new(@parts + bounds.keys, @binds.merge(bounds), kept: @kept)
-      end
-      super
-    end
-
-    def merge!(other)
-      if other.is_a?(ScopedCollection)
-        @parts = self.class.normalize_parts(@parts + other.parts)
-        @binds = @binds.merge(other.binds)
-        @to_a = nil
-        self
-      else
-        super
-      end
-    end
-
-    # Maintenance writes operate only on an explicitly selected set. They do
-    # not invoke per-status lifecycle callbacks, like the CLI's prune path.
-    def delete_all
-      selected_ids = writable_ids
-      return 0 if selected_ids.empty?
-
-      count = Status.write { |db| BatchedRemoveStatusQueries::DeleteStatusesByIds.call(db, ids: selected_ids) }
-      @to_a = nil
-      count
-    end
-
-    def update_all(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      allowed = %i(deleted_at quote_approval_policy text visibility)
-      raise ArgumentError, 'Unsupported bulk status columns' unless (attrs.keys - allowed).empty?
-      return 0 if attrs.empty?
-
-      selected_ids = writable_ids
-      return 0 if selected_ids.empty?
-
-      draft = Status.new(attrs)
-      count = Status.write do |db|
-        StatusGraphQueries::PatchStatusesByIds.call(
-          db, ids: selected_ids, include_discarded: !@kept, columns: attrs.keys.map(&:to_s),
-          deleted_at: draft.deleted_at&.getutc&.floor(6), quote_approval_policy: draft.quote_approval_policy,
-          text: draft.text, visibility: draft.visibility_value
-        )
-      end
-      @to_a = nil
-      count
-    end
-
-    def writable_ids
-      unless @parts.intersect?(%i(ids account_page account_ids))
-        raise ArgumentError, 'Status bulk writes require explicit IDs or owners'
-      end
-
-      return @binds.fetch(:ids) if @parts == [:ids] && !@kept
-
-      self.class.load_rows(query_parts, @binds).map(&:id)
-    end
-    private :writable_ids
-
-    def query_parts
-      @kept ? [:kept, *@parts] : @parts
-    end
-    private :query_parts
-
-    def self.load_rows(parts, binds)
-      normalized = normalize_parts(parts)
-      query = normalized.empty? ? StatusGraphQueries::StatusScoped : StatusGraphQueries::StatusScoped.variant(*normalized)
-      Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
-    end
-  end
-
-  def self.scoped(part, **binds)
-    ScopedCollection.new([part], binds)
-  end
-
   class << self
     def find(id)
       find_one(id)
@@ -1259,14 +1070,14 @@ class Status
         return row && instantiate(row.to_h.stringify_keys)
       end
 
-      where(attributes).first
+      raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}"
     end
 
     def find_by!(attributes)
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status")
     end
 
-    def find_unscoped(id)
+    def find_including_discarded(id)
       cast = cast_id(id)
       return unless cast
 
@@ -1295,7 +1106,7 @@ class Status
     end
 
     def find_including_discarded!(id)
-      find_unscoped(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
+      find_including_discarded(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
     end
 
     # CLI removal has already selected the IDs in a separate, bounded batch.
@@ -1312,179 +1123,26 @@ class Status
     end
 
     def kept_count_for_account(account_id)
-      read { |db| StatusGraphQueries::CountAccountStatuses.variant(:kept).call(db, account_id: account_id) }
+      read { |db| StatusGraphQueries::CountKeptAccountStatuses.call(db, account_id: account_id) }
     end
 
     def latest_for_account(account_id)
-      read { |db| StatusGraphQueries::StatusesByAccount.call(db, account_id: account_id, limit: 1) }
-        .map { |row| instantiate(row.to_h) }.first
-    end
-
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:account) && !attrs.key?(:account_id)
-        account_value = attrs.delete(:account)
-        attrs[:account_id] = account_value.respond_to?(:id) ? account_value.id : account_value
-      end
-      if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
-        attrs[:reblog_of_id] = attrs.delete(:reblog)&.id
-      end
-      if attrs.keys == [:uri]
-        uris = Array(attrs[:uri]).compact
-        return Collection.new { read { |db| StatusGraphQueries::StatusesByUri.call(db, uris: uris) }.map { |row| instantiate(row.to_h.stringify_keys) } }
-      end
-      if attrs.keys == [:reblog_of_id]
-        ids = Array(attrs[:reblog_of_id]).compact
-        return Collection.new { read { |db| StatusGraphQueries::StatusesByReblogOf.call(db, ids: ids) }.map { |row| instantiate(row.to_h.stringify_keys) } }
-      end
-      created_filter = attrs.slice(:created_at)
-      attrs.delete(:created_at)
-      parts = []
-      binds = {}
-      if attrs.key?(:account_id)
-        value = attrs.delete(:account_id)
-        if value.is_a?(Array)
-          parts << :account_ids
-          binds[:account_ids] = value.map { |v| v.respond_to?(:id) ? v.id : v }.compact
-        else
-          value = value.id if value.respond_to?(:id)
-          parts << :account_page
-          binds[:account_id] = value
-        end
-      end
-      if attrs.key?(:id)
-        parts << :ids
-        binds[:ids] = Array(attrs.delete(:id)).map { |id| cast_id(id.respond_to?(:id) ? id.id : id) }.compact
-      end
-      if attrs.key?(:text)
-        parts << :text
-        binds[:text] = attrs.delete(:text)
-      end
-      if attrs.key?(:language)
-        parts << :language
-        binds[:languages] = Array(attrs.delete(:language)).compact
-      end
-      if attrs.key?(:visibility)
-        value = attrs.delete(:visibility)
-        values = Array(value).map { |v| v.is_a?(String) || v.is_a?(Symbol) ? VISIBILITIES.index(v.to_s) : v.to_i }
-        parts << :visibility
-        binds[:visibilities] = values
-      end
-      if attrs.key?(:in_reply_to_id)
-        parts << :in_reply_to_id
-        binds[:in_reply_to_id] = attrs.delete(:in_reply_to_id)
-      end
-      if attrs.key?(:reblog_of_id)
-        parts << :reblog_of_id
-        binds[:reblog_of_id] = Array(attrs.delete(:reblog_of_id)).map { |v| v.respond_to?(:id) ? v.id : v }
-      end
-      raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}" unless attrs.empty?
-
-      scope = ScopedCollection.new(parts, binds)
-      created_filter.empty? ? scope : scope.where(created_filter)
+      account_feed_statuses(account_id, limit: 1).first
     end
 
     def count
       read { |db| StatusGraphQueries::CountStatuses.call(db) }
     end
 
-    def all
-      ScopedCollection.new
-    end
-
-    def none
-      scoped(:none)
-    end
-
-    def first(*args) = all.first(*args)
-
-    def recent
-      ScopedCollection.new
-    end
-
-    def remote
-      scoped(:remote)
-    end
-
-    def local
-      scoped(:local)
-    end
-
     def selectable_visibilities = VISIBILITIES.first(3)
-    def distributable_visibility = where(visibility: %i(public unlisted))
-    def list_eligible_visibility = where(visibility: selectable_visibilities)
-    def not_direct_visibility = where(visibility: VISIBILITIES - ['direct'])
 
-    def without_replies
-      scoped(:without_replies)
+    def latest_kept_boost
+      row = read { |db| StatusGraphQueries::LatestKeptBoost.call(db) }
+      instantiate(row.to_h) if row
     end
 
-    def not_reply
-      scoped(:not_reply)
-    end
-
-    def without_reblogs
-      scoped(:without_reblogs)
-    end
-
-    def only_reblogs
-      scoped(:reblog_only)
-    end
-
-    def only_polls
-      scoped(:poll_only)
-    end
-
-    def without_polls
-      scoped(:no_polls)
-    end
-
-    def reply_to_account
-      scoped(:reply_to_account)
-    end
-
-    def not_replying_to_account(account)
-      account_id = account.respond_to?(:id) ? account.id : account
-      scoped(:not_replying_to, account_id: account_id)
-    end
-
-    def tagged_with(tag_ids)
-      ids = Array(tag_ids).map { |id| id.respond_to?(:id) ? id.id : id.to_i }.uniq
-      return scoped(:none) if ids.empty?
-
-      scoped(:tagged_any, tag_ids: ids)
-    end
-
-    def tagged_with_all(tag_ids)
-      ids = Array(tag_ids).map { |id| id.respond_to?(:id) ? id.id : id.to_i }.uniq
-      return ScopedCollection.new if ids.empty?
-
-      scoped(:tagged_all, tag_ids: ids, tag_count: ids.size)
-    end
-
-    def tagged_with_none(tag_ids)
-      ids = Array(tag_ids).map { |id| id.respond_to?(:id) ? id.id : id.to_i }.uniq
-      return ScopedCollection.new if ids.empty?
-
-      scoped(:tagged_none, tag_ids: ids)
-    end
-
-    def without_empty_attachments
-      scoped(:without_empty_attachments)
-    end
-
-    def not_excluded_by_account(account)
-      ids = account.excluded_from_timeline_account_ids
-      return ScopedCollection.new if ids.blank?
-
-      scoped(:excluded_accounts, excluded_account_ids: ids)
-    end
-
-    def not_domain_blocked_by_account(account)
-      domains = account.excluded_from_timeline_domains
-      return ScopedCollection.new if domains.blank?
-
-      scoped(:excluded_domains, excluded_domains: domains)
+    def recent_public_posts_for_email(limit:)
+      read { |db| StatusGraphQueries::RecentPublicPostsForEmail.call(db, limit:) }.map { |row| instantiate(row.to_h) }
     end
 
     def transaction(&block)
@@ -1503,13 +1161,6 @@ class Status
       block&.call(record)
       record.save!
       record
-    end
-
-    def with_discarded = ScopedCollection.new(kept: false)
-    alias unscoped with_discarded
-
-    def with_accounts(ids)
-      Collection.new { find_many(ids) }
     end
 
     def permitted_statuses_from_ids(ids, account, stable: false)
@@ -1577,10 +1228,6 @@ class Status
       end
     end
 
-    def indexable
-      where({}).to_a.select { |s| !s.reblog? && s.distributable? && s.account&.indexable? }
-    end
-
     def account_feed_statuses(account_id, limit:, visibilities: nil, reblog: nil, before_id: nil, after_id: nil)
       parts = []
       binds = { account_id: account_id, limit: limit }
@@ -1632,12 +1279,6 @@ class Status
       rows.map { |row| instantiate(row.to_h) }
     end
     private :load_search_documents
-  end
-
-  # --- convenience collection readers ---
-
-  def where(attributes)
-    self.class.where(attributes)
   end
 
   # --- persistence ---

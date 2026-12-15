@@ -2076,7 +2076,6 @@ class Account
     association(:moved_to_account).target = value
   end
 
-  def statuses = Status.where(account_id: id)
   def media_attachments = MediaAttachment.where(account_id: id)
   def mentions = Mention.where(account_id: id)
   def reports = Report.where(account_id: id)

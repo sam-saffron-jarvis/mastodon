@@ -150,7 +150,7 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
 
     expect { publish(idempotency: 'ambiguous') }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost status COMMIT acknowledgement')
 
-    status = account.statuses.sole
+    status = Status.account_feed_statuses(account.id, limit: 2).sole
     expect(status.uri).to be_nil
     expect(account.reload.statuses_count).to eq(0)
     expect(remaining).to eq('299')

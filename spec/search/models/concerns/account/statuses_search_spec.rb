@@ -21,15 +21,15 @@ RSpec.describe Account::StatusesSearch, :inline_jobs do
           expect(public_statuses_results.count)
             .to eq(0)
           expect(statuses_results.count)
-            .to eq(account.statuses.count)
+            .to eq(Status.kept_count_for_account(account.id))
         end
       end
 
       context 'when the non-indexable account becomes indexable' do
         it 'does have public index statuses' do
           expect { account.update! indexable: true }
-            .to change(public_statuses_results, :count).to(account.statuses.public_visibility.count)
-            .and not_change(statuses_results, :count).from(account.statuses.count)
+            .to change(public_statuses_results, :count).to(Status.account_feed_statuses(account.id, limit: 2, visibilities: [:public]).size)
+            .and not_change(statuses_results, :count).from(Status.kept_count_for_account(account.id))
         end
       end
     end
@@ -40,9 +40,9 @@ RSpec.describe Account::StatusesSearch, :inline_jobs do
       context 'when picking an indexable account' do
         it 'does have public index statuses' do
           expect(public_statuses_results.count)
-            .to eq(account.statuses.public_visibility.count)
+            .to eq(Status.account_feed_statuses(account.id, limit: 2, visibilities: [:public]).size)
           expect(statuses_results.count)
-            .to eq(account.statuses.count)
+            .to eq(Status.kept_count_for_account(account.id))
         end
       end
 
@@ -50,7 +50,7 @@ RSpec.describe Account::StatusesSearch, :inline_jobs do
         it 'does not have public index statuses' do
           expect { account.update! indexable: false }
             .to change(public_statuses_results, :count).to(0)
-            .and not_change(statuses_results, :count).from(account.statuses.count)
+            .and not_change(statuses_results, :count).from(Status.kept_count_for_account(account.id))
         end
       end
     end

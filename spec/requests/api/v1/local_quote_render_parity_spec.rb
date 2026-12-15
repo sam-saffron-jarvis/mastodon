@@ -102,7 +102,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
 
         expect(response).to have_http_status(:ok)
         expect(response.parsed_body[:quote]).to eq('state' => 'unauthorized', 'quoted_status' => nil)
-        expect(user.account.statuses.sole.quote).to be_accepted
+        expect(Status.account_feed_statuses(user.account.id, limit: 2).sole.quote).to be_accepted
         expect(StatusGraphQueries::TaggedObjectsForStatus).not_to have_received(:call).with(anything, status_id: target_id)
         expect(StatusGraphQueries::ActiveMentionsForStatus).not_to have_received(:call).with(anything, status_id: target_id)
       end
@@ -159,7 +159,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
 
     expect { post_quote }.to raise_error(Mastodon::Persistence::QueryCanceled, /render SELECT failed/)
 
-    status = user.account.statuses.sole
+    status = Status.account_feed_statuses(user.account.id, limit: 2).sole
     expect(status.quote).to be_accepted
     expect(ActivityPub::DistributionWorker.jobs.count { |job| job['args'] == [status.id] }).to eq(1)
 
@@ -168,6 +168,6 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.dig(:quote, :quoted_status, :tagged_collections)).to eq([])
-    expect(user.account.statuses.sole.id).to eq(status.id)
+    expect(Status.account_feed_statuses(user.account.id, limit: 2).sole.id).to eq(status.id)
   end
 end

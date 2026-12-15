@@ -3,8 +3,6 @@
 require 'rails_helper'
 
 RSpec.describe Status::FetchRepliesConcern do
-  ActiveRecord.verbose_query_logs = true
-
   let!(:alice)  { Fabricate(:account, username: 'alice') }
   let!(:bob)    { Fabricate(:account, username: 'bob', domain: 'other.com') }
 
@@ -14,8 +12,8 @@ RSpec.describe Status::FetchRepliesConcern do
   let!(:status_created_recently) { Fabricate(:status, account: account, created_at: 1.second.ago) }
   let!(:status_never_fetched) { Fabricate(:status, account: account, created_at: 1.year.ago) }
 
-  describe 'should_fetch_replies' do
-    let!(:statuses) { Status.should_fetch_replies.all }
+  describe '#should_fetch_replies?' do
+    let(:statuses) { [status_old, status_fetched_recently, status_created_recently, status_never_fetched].select(&:should_fetch_replies?) }
 
     context 'with a local status' do
       it 'never fetches local replies' do
@@ -36,12 +34,17 @@ RSpec.describe Status::FetchRepliesConcern do
     end
   end
 
-  describe 'should_not_fetch_replies' do
-    let!(:statuses) { Status.should_not_fetch_replies.all }
+  describe 'stored replies that should not be refreshed' do
+    let(:statuses) { [status_old, status_fetched_recently, status_created_recently, status_never_fetched] }
+    let(:uris) do
+      Status.read do |db|
+        ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: statuses.map(&:uri), **Status.reply_fetch_cutoffs)
+      end
+    end
 
     context 'with a local status' do
       it 'does not fetch local statuses' do
-        expect(statuses).to include(status_old, status_never_fetched, status_fetched_recently, status_never_fetched)
+        expect(uris).to include(status_old.uri, status_never_fetched.uri, status_fetched_recently.uri, status_created_recently.uri)
       end
     end
 
@@ -49,18 +52,24 @@ RSpec.describe Status::FetchRepliesConcern do
       let(:account) { bob }
 
       it 'fetches correct statuses' do
-        expect(statuses)
-          .to not_include(status_old)
-          .and not_include(status_never_fetched)
-          .and include(status_fetched_recently)
-          .and include(status_created_recently)
+        expect(uris)
+          .to not_include(status_old.uri)
+          .and not_include(status_never_fetched.uri)
+          .and include(status_fetched_recently.uri)
+          .and include(status_created_recently.uri)
       end
     end
   end
 
-  describe 'unsubscribed' do
+  describe 'stored unsubscribed replies' do
+    let(:parent) { Fabricate(:status, account: alice) }
+    let(:unsubscribed_uris) do
+      Status.read do |db|
+        ActivityPubReplyFilterQueries::UnsubscribedReplyUris.call(db, parent_id: parent.id, uris: [], limit: 10)
+      end
+    end
     let!(:spike)  { Fabricate(:account, username: 'spike', domain: 'other.com') }
-    let!(:status) { Fabricate(:status, account: bob, updated_at: 1.day.ago) }
+    let!(:status) { Fabricate(:status, account: bob, thread: parent, updated_at: 1.day.ago) }
 
     context 'when the status is from an account with only remote followers after last update' do
       before do
@@ -68,7 +77,7 @@ RSpec.describe Status::FetchRepliesConcern do
       end
 
       it 'shows the status as unsubscribed' do
-        expect(Status.unsubscribed).to eq([status])
+        expect(unsubscribed_uris).to eq([status.uri])
       end
     end
 
@@ -78,7 +87,7 @@ RSpec.describe Status::FetchRepliesConcern do
       end
 
       it 'shows the status as unsubscribed' do
-        expect(Status.unsubscribed).to eq([status])
+        expect(unsubscribed_uris).to eq([status.uri])
       end
     end
 
@@ -88,7 +97,7 @@ RSpec.describe Status::FetchRepliesConcern do
       end
 
       it 'shows the status as unsubscribed' do
-        expect(Status.unsubscribed).to eq([status])
+        expect(unsubscribed_uris).to eq([status.uri])
       end
     end
 
@@ -98,13 +107,13 @@ RSpec.describe Status::FetchRepliesConcern do
       end
 
       it 'does not show the status as unsubscribed' do
-        expect(Status.unsubscribed).to eq([])
+        expect(unsubscribed_uris).to be_empty
       end
     end
 
     context 'when the status has no followers' do
       it 'shows the status as unsubscribed' do
-        expect(Status.unsubscribed).to eq([status])
+        expect(unsubscribed_uris).to eq([status.uri])
       end
     end
   end

@@ -20,6 +20,26 @@ RSpec.describe Status do
     end
   end
 
+  describe '.account_has_statuses?' do
+    it 'ignores discarded statuses and statuses from another account', :aggregate_failures do
+      expect(described_class.account_has_statuses?(subject.account_id)).to be(true)
+      other
+      subject.update_column(:deleted_at, Time.current)
+      expect(described_class.account_has_statuses?(subject.account_id)).to be(false)
+    end
+  end
+
+  describe '.purge_ids' do
+    it 'purges only selected ids even when already discarded', :aggregate_failures do
+      subject.update_column(:deleted_at, Time.current)
+      unrelated = other
+
+      expect(described_class.purge_ids([subject.id])).to eq(1)
+      expect(described_class.find_including_discarded(subject.id)).to be_nil
+      expect(described_class.find(unrelated.id)).to eq(unrelated)
+    end
+  end
+
   describe '#edits' do
     it 'reads new revisions in order without including edits for another status', :aggregate_failures do
       first = StatusEdit.create!(status: subject, account: alice, text: 'First')
@@ -214,16 +234,15 @@ RSpec.describe Status do
     end
   end
 
-  describe '.not_replying_to_account' do
+  describe '#in_reply_to_account' do
     let(:account) { Fabricate :account }
     let!(:status_from_account) { Fabricate :status, account: account }
     let!(:reply_to_account_status) { Fabricate :status, thread: status_from_account }
     let!(:reply_to_other) { Fabricate :status, thread: Fabricate(:status) }
 
-    it 'returns records not in reply to provided account' do
-      expect(described_class.not_replying_to_account(account))
-        .to not_include(reply_to_account_status)
-        .and include(reply_to_other)
+    it 'distinguishes replies by the account they reply to', :aggregate_failures do
+      expect(reply_to_account_status.in_reply_to_account).to eq(account)
+      expect(reply_to_other.in_reply_to_account).not_to eq(account)
     end
   end
 
@@ -399,40 +418,34 @@ RSpec.describe Status do
     end
   end
 
-  describe '.only_reblogs' do
-    let!(:status) { Fabricate :status }
-    let!(:reblog) { Fabricate :status, reblog: Fabricate(:status) }
+  describe '#reblogs' do
+    let!(:original) { Fabricate(:status) }
+    let!(:reblog) { Fabricate(:status, reblog: original) }
 
-    it 'returns the expected statuses' do
-      expect(described_class.only_reblogs)
-        .to include(reblog)
-        .and not_include(status)
+    it 'returns only kept boosts of the status', :aggregate_failures do
+      Fabricate(:status, reblog: Fabricate(:status))
+      discarded = Fabricate(:status, reblog: original)
+      discarded.update_column(:deleted_at, Time.current)
+
+      expect(original.reblogs).to contain_exactly(reblog)
+      expect(reblog.reblogs).to be_empty
     end
   end
 
-  describe '.only_polls' do
-    let!(:poll_status) { Fabricate :status, poll: Fabricate(:poll) }
-    let!(:no_poll_status) { Fabricate :status }
+  describe '#with_poll?' do
+    let!(:poll_status) { Fabricate(:status, poll: Fabricate(:poll)) }
+    let!(:no_poll_status) { Fabricate(:status) }
 
-    it 'returns the expected statuses' do
-      expect(described_class.only_polls)
-        .to include(poll_status)
-        .and not_include(no_poll_status)
+    it 'identifies the statuses with a poll' do
+      expect([poll_status, no_poll_status].select(&:with_poll?)).to eq([poll_status])
+    end
+
+    it 'identifies the statuses without a poll' do
+      expect([poll_status, no_poll_status].reject(&:with_poll?)).to eq([no_poll_status])
     end
   end
 
-  describe '.without_polls' do
-    let!(:poll_status) { Fabricate :status, poll: Fabricate(:poll) }
-    let!(:no_poll_status) { Fabricate :status }
-
-    it 'returns the expected statuses' do
-      expect(described_class.without_polls)
-        .to not_include(poll_status)
-        .and include(no_poll_status)
-    end
-  end
-
-  describe '.tagged_with' do
+  describe 'Tag feed matches on any tag' do
     let(:tag_cats) { Fabricate(:tag, name: 'cats') }
     let(:tag_dogs) { Fabricate(:tag, name: 'dogs') }
     let(:tag_zebras) { Fabricate(:tag, name: 'zebras') }
@@ -444,13 +457,13 @@ RSpec.describe Status do
 
     context 'when given one tag' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with([tag_cats.id]))
+        expect(TagFeed.new(tag_cats, nil).get(20))
           .to include(status_with_tag_cats, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_dogs.id]))
+        expect(TagFeed.new(tag_dogs, nil).get(20))
           .to include(status_with_tag_dogs, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_zebras.id]))
+        expect(TagFeed.new(tag_zebras, nil).get(20))
           .to include(status_tagged_with_zebras, status_with_all_tags)
           .and not_include(status_without_tags)
       end
@@ -458,20 +471,20 @@ RSpec.describe Status do
 
     context 'when given multiple tags' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with([tag_cats.id, tag_dogs.id]))
+        expect(TagFeed.new(tag_cats, nil, any: [tag_dogs.name]).get(20))
           .to include(status_with_tag_cats, status_with_tag_dogs, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_cats.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_cats, nil, any: [tag_zebras.name]).get(20))
           .to include(status_with_tag_cats, status_tagged_with_zebras, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_dogs.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_dogs, nil, any: [tag_zebras.name]).get(20))
           .to include(status_with_tag_dogs, status_tagged_with_zebras, status_with_all_tags)
           .and not_include(status_without_tags)
       end
     end
   end
 
-  describe '.tagged_with_all' do
+  describe 'Tag feed matches on all tags' do
     let(:tag_cats) { Fabricate(:tag, name: 'cats') }
     let(:tag_dogs) { Fabricate(:tag, name: 'dogs') }
     let(:tag_zebras) { Fabricate(:tag, name: 'zebras') }
@@ -483,13 +496,13 @@ RSpec.describe Status do
 
     context 'when given one tag' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_all([tag_cats.id]))
+        expect(TagFeed.new(tag_cats, nil).get(20))
           .to include(status_with_tag_cats, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with_all([tag_dogs.id]))
+        expect(TagFeed.new(tag_dogs, nil).get(20))
           .to include(status_with_tag_dogs, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with_all([tag_zebras.id]))
+        expect(TagFeed.new(tag_zebras, nil).get(20))
           .to include(status_tagged_with_zebras)
           .and not_include(status_without_tags)
       end
@@ -497,50 +510,51 @@ RSpec.describe Status do
 
     context 'when given multiple tags' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_all([tag_cats.id, tag_dogs.id]))
+        expect(TagFeed.new(tag_cats, nil, all: [tag_dogs.name]).get(20))
           .to include(status_with_all_tags)
-        expect(described_class.tagged_with_all([tag_cats.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_cats, nil, all: [tag_zebras.name]).get(20))
           .to eq []
-        expect(described_class.tagged_with_all([tag_dogs.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_dogs, nil, all: [tag_zebras.name]).get(20))
           .to eq []
       end
     end
   end
 
-  describe '.tagged_with_none' do
+  describe 'Tag feed excludes matching tags' do
+    let(:candidate_tag) { Fabricate(:tag, name: 'candidates') }
     let(:tag_cats) { Fabricate(:tag, name: 'cats') }
     let(:tag_dogs) { Fabricate(:tag, name: 'dogs') }
     let(:tag_zebras) { Fabricate(:tag, name: 'zebras') }
-    let!(:status_with_tag_cats) { Fabricate(:status, tags: [tag_cats]) }
-    let!(:status_with_tag_dogs) { Fabricate(:status, tags: [tag_dogs]) }
-    let!(:status_tagged_with_zebras) { Fabricate(:status, tags: [tag_zebras]) }
-    let!(:status_without_tags) { Fabricate(:status, tags: []) }
-    let!(:status_with_all_tags) { Fabricate(:status, tags: [tag_cats, tag_dogs, tag_zebras]) }
+    let!(:status_with_tag_cats) { Fabricate(:status, tags: [candidate_tag, tag_cats]) }
+    let!(:status_with_tag_dogs) { Fabricate(:status, tags: [candidate_tag, tag_dogs]) }
+    let!(:status_tagged_with_zebras) { Fabricate(:status, tags: [candidate_tag, tag_zebras]) }
+    let!(:status_without_excluded_tags) { Fabricate(:status, tags: [candidate_tag]) }
+    let!(:status_with_all_tags) { Fabricate(:status, tags: [candidate_tag, tag_cats, tag_dogs, tag_zebras]) }
 
     context 'when given one tag' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_none([tag_cats.id]))
-          .to include(status_with_tag_dogs, status_tagged_with_zebras, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_cats.name]).get(20))
+          .to include(status_with_tag_dogs, status_tagged_with_zebras, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_dogs.id]))
-          .to include(status_with_tag_cats, status_tagged_with_zebras, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_dogs.name]).get(20))
+          .to include(status_with_tag_cats, status_tagged_with_zebras, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_zebras.id]))
-          .to include(status_with_tag_cats, status_with_tag_dogs, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_zebras.name]).get(20))
+          .to include(status_with_tag_cats, status_with_tag_dogs, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
       end
     end
 
     context 'when given multiple tags' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_none([tag_cats.id, tag_dogs.id]))
-          .to include(status_tagged_with_zebras, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_cats.name, tag_dogs.name]).get(20))
+          .to include(status_tagged_with_zebras, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_cats.id, tag_zebras.id]))
-          .to include(status_with_tag_dogs, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_cats.name, tag_zebras.name]).get(20))
+          .to include(status_with_tag_dogs, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_dogs.id, tag_zebras.id]))
-          .to include(status_with_tag_cats, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_dogs.name, tag_zebras.name]).get(20))
+          .to include(status_with_tag_cats, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
       end
     end
