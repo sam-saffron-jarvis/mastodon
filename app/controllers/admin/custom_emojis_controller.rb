@@ -16,7 +16,7 @@ module Admin
       CustomEmoji.preload_local_counterparts(@custom_emojis)
       if params[:local] == '1'
         @custom_emoji_categories = CustomEmojiCategory.alphabetic
-        CustomEmojiCategory.preload(@custom_emojis.to_a, source: @custom_emoji_categories.to_a)
+        CustomEmojiCategory.preload(@custom_emojis.to_a, source: @custom_emoji_categories)
       end
       @form = Form::CustomEmojiBatch.new
     end

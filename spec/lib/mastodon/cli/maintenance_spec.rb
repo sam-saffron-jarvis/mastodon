@@ -342,7 +342,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_custom_emoji_categories
-          CustomEmojiCategory.where(name: duplicate_name)
+          described_class::CustomEmojiCategory.where(name: duplicate_name)
         end
 
         def prepare_duplicate_data

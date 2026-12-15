@@ -67,56 +67,6 @@ class CustomEmojiCategory
     super(attributes || {})
   end
 
-  # The retired model returned a lazy ActiveRecord::Relation. Keep the same
-  # load timing for callers that build the records they compare against, while
-  # exposing only the collection methods these admin surfaces use.
-  class Collection
-    include Enumerable
-
-    def initialize(&loader)
-      @loader = loader
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @to_a ||= @loader.call
-    end
-    alias to_ary to_a
-
-    def all = self
-
-    def count(*args, &block)
-      return @loader.call.count(*args, &block) if args.any? || block
-
-      # The retired relation's #count issued a fresh COUNT even after the
-      # collection had been enumerated. The maintenance CLI spec samples the
-      # same collection before and after a destructive fix.
-      @loader.call.size
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-
-    def inspect = to_a.inspect
-  end
-
   class << self
     # Keep the ActiveRecord locale so RecordInvalid renders the stock text
     # ("Validation failed: Name can't be blank").
@@ -126,57 +76,8 @@ class CustomEmojiCategory
       @model_name ||= ActiveModel::Name.new(self, nil, name)
     end
 
-    def table_name = 'custom_emoji_categories'
-
-    # The retired association's ordering join needs a table reference. This is
-    # an Arel fragment, not an ActiveRecord model or association.
-    def arel_table
-      @arel_table ||= Arel::Table.new(:custom_emoji_categories)
-    end
-
-    # The retired model had no default order. A lazy value collection keeps the
-    # stock relation's load timing for the admin views and CLI.
-    def all
-      Collection.new do
-        read { |db| CustomEmojiCategoryQueries::All.call(db) }.map { |row| from_row(row) }
-      end
-    end
-
-    # The retired `alphabetic` scope: name with PostgreSQL's default collation.
     def alphabetic
-      Collection.new do
-        read { |db| CustomEmojiCategoryQueries::Alphabetic.call(db) }.map { |row| from_row(row) }
-      end
-    end
-
-    # The maintenance CLI spec and older callers used `where(name:)`. Keep a
-    # small lazy equivalent rather than the whole ActiveRecord relation API.
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-
-      if attrs.keys == [:name]
-        name = attrs[:name]
-        Collection.new do
-          rows = if name.nil?
-                   read { |db| CustomEmojiCategoryQueries::ByNullName.call(db) }
-                 else
-                   read { |db| CustomEmojiCategoryQueries::ByName.call(db, name: name) }
-                 end
-          rows.map { |row| from_row(row) }
-        end
-      elsif attrs.keys == [:id]
-        id = ID_TYPE.cast(attrs[:id])
-        Collection.new do
-          rows = if id && ID_RANGE.cover?(id)
-                   read { |db| CustomEmojiCategoryQueries::ById.call(db, id: id) }
-                 else
-                   []
-                 end
-          rows.map { |row| from_row(row) }
-        end
-      else
-        raise ArgumentError, "Unsupported CustomEmojiCategory condition: #{attributes.inspect}"
-      end
+      read { |db| CustomEmojiCategoryQueries::Alphabetic.call(db) }.map { |row| from_row(row) }
     end
 
     def count
@@ -203,42 +104,29 @@ class CustomEmojiCategory
       end
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
+    def lookup(id)
+      cast_id = ID_TYPE.cast(id)
+      return unless cast_id && ID_RANGE.cover?(cast_id)
 
-      if attrs.keys == [:name]
-        name = attrs[:name]
-        row = if name.nil?
-                read { |db| CustomEmojiCategoryQueries::FindByNullName.call(db) }
-              else
-                read { |db| CustomEmojiCategoryQueries::FindByName.call(db, name: name) }
-              end
-        row && from_row(row)
-      elsif attrs.keys == [:id]
-        id = ID_TYPE.cast(attrs[:id])
-        return nil unless id && ID_RANGE.cover?(id)
-
-        row = read { |db| CustomEmojiCategoryQueries::Find.call(db, id: id) }
-        row && from_row(row)
-      else
-        raise ArgumentError, "Unsupported CustomEmojiCategory condition: #{attributes.inspect}"
-      end
+      row = read { |db| CustomEmojiCategoryQueries::Find.call(db, id: cast_id) }
+      row && from_row(row)
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name}")
+    def named(name)
+      row = read { |db| CustomEmojiCategoryQueries::FindByName.call(db, name:) }
+      row && from_row(row)
     end
 
-    def find_or_create_by(attributes, &block)
-      find_by(attributes) || create(attributes, &block)
+    def find_or_create_named(name)
+      named(name) || create(name:)
     rescue Mastodon::Persistence::RecordNotUnique => e
-      recover_name_conflict(attributes, e)
+      recover_name_conflict(name, e)
     end
 
-    def find_or_create_by!(attributes, &block)
-      find_by(attributes) || create!(attributes, &block)
+    def find_or_create_named!(name)
+      named(name) || create!(name:)
     rescue Mastodon::Persistence::RecordNotUnique => e
-      recover_name_conflict(attributes, e)
+      recover_name_conflict(name, e)
     end
 
     def create(attributes = nil, &block)
@@ -281,15 +169,13 @@ class CustomEmojiCategory
 
     private
 
-    def recover_name_conflict(attributes, error)
-      attrs = attributes.to_h.symbolize_keys
+    def recover_name_conflict(category_name, error)
       violation = error.cause
-      raise error unless attrs.keys == [:name] && violation.is_a?(PG::UniqueViolation)
+      raise error unless violation.is_a?(PG::UniqueViolation)
       raise error unless violation.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == 'index_custom_emoji_categories_on_name'
 
       # save already uses requires_new. Its transaction has rolled back;
       # recover on the caller's connection without creating another savepoint.
-      category_name = attrs.fetch(:name)
       # The ordinary unique index does not conflict on NULL names.
       raise error if category_name.nil?
 
@@ -310,11 +196,7 @@ class CustomEmojiCategory
     end
 
     def find_one(id)
-      cast_id = ID_TYPE.cast(id)
-      row = (read { |db| CustomEmojiCategoryQueries::Find.call(db, id: cast_id) } if cast_id && ID_RANGE.cover?(cast_id))
-      return from_row(row) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}")
     end
 
     def find_some(ids)

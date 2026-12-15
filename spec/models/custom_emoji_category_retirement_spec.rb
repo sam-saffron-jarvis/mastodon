@@ -152,24 +152,24 @@ RSpec.describe CustomEmojiCategory do
     end
   end
 
-  describe '.find_by and .find_or_create_by' do
-    it 'preserves find_by(name:) and the orphaned-name forms' do
+  describe 'category lookup and creation' do
+    it 'looks categories up by exact name or ID' do
       category = described_class.create!(name: 'Lookup')
 
-      expect(described_class.find_by(name: 'Lookup')).to eq(category)
-      expect(described_class.find_by(name: 'missing')).to be_nil
-      expect(described_class.find_by(id: category.id)).to eq(category)
+      expect(described_class.named('Lookup')).to eq(category)
+      expect(described_class.named('missing')).to be_nil
+      expect(described_class.lookup(category.id)).to eq(category)
     end
 
     it 'finds before creating and returns an invalid unsaved record without the bang' do
       existing = described_class.create!(name: 'Existing')
       found = nil
 
-      expect { found = described_class.find_or_create_by!(name: 'Existing') }
+      expect { found = described_class.find_or_create_named!('Existing') }
         .to not_change(described_class, :count)
       expect(found).to eq(existing)
 
-      invalid = described_class.find_or_create_by(name: '')
+      invalid = described_class.find_or_create_named('')
       expect(invalid).to_not be_persisted
       expect(invalid.errors.full_messages).to eq(["Name can't be blank"])
     end
@@ -185,11 +185,11 @@ RSpec.describe CustomEmojiCategory do
 
         # Model reads just before another writer's insert became visible, then
         # let PostgreSQL raise the real uniqueness error inside the savepoint.
-        allow(described_class).to receive(:find_by).with({ name: existing.name }).and_return(nil)
+        allow(described_class).to receive(:named).with(existing.name).and_return(nil)
         allow(CustomEmojiCategoryQueries::Uniqueness).to receive(:call).and_return(nil)
 
         source.transaction do
-          recovered = described_class.find_or_create_by!(name: existing.name)
+          recovered = described_class.find_or_create_named!(existing.name)
           expect(recovered).to eq(existing)
           recovered.update!(name: 'Renamed')
           expect(recovered.reload.name).to eq('Renamed')
@@ -201,22 +201,20 @@ RSpec.describe CustomEmojiCategory do
     end
   end
 
-  describe 'collections' do
-    it 'keeps the retired all and alphabetic orders lazy' do
-      described_class.create!(name: 'Zebra')
-      described_class.create!(name: 'Alpha')
+  describe 'admin category list' do
+    it 'lists the complete category set alphabetically' do
+      zebra = described_class.create!(name: 'Zebra')
+      alpha = described_class.create!(name: 'Alpha')
 
-      expect(described_class.alphabetic.all.map(&:name)).to eq(%w(Alpha Zebra))
-      expect(described_class.all.map(&:name)).to contain_exactly('Zebra', 'Alpha')
+      expect(described_class.alphabetic).to eq([alpha, zebra])
     end
 
-    it 'issues a fresh count even after the collection was enumerated' do
+    it 'reads the current list and count after deleting a category' do
       category = described_class.create!(name: 'Counted')
-      collection = described_class.where(name: 'Counted')
-
-      expect(collection.count).to eq(1)
-      ActiveRecord::Base.connection.execute("DELETE FROM custom_emoji_categories WHERE id = #{category.id}")
-      expect(collection.count).to eq(0)
+      expect(described_class.alphabetic).to eq([category])
+      expect { category.destroy! }.to change(described_class, :count).from(1).to(0)
+      expect(described_class.alphabetic).to be_empty
+      expect(described_class.named('Counted')).to be_nil
     end
   end
 
@@ -238,7 +236,7 @@ RSpec.describe CustomEmojiCategory do
       described_class.preload([emoji])
 
       expect(emoji.category).to eq(first)
-      allow(described_class).to receive(:find_by).and_call_original
+      allow(described_class).to receive(:lookup).and_call_original
       emoji.update!(category_id: second.id)
       loaded = emoji.category
       emoji.category_id = second.id.to_s
@@ -247,8 +245,8 @@ RSpec.describe CustomEmojiCategory do
       expect(emoji.category).to equal(loaded)
       emoji.update!(category_id: nil)
       expect(emoji.category).to be_nil
-      expect(described_class).to have_received(:find_by).once
-      expect(described_class).to have_received(:find_by).with(id: second.id)
+      expect(described_class).to have_received(:lookup).once
+      expect(described_class).to have_received(:lookup).with(second.id)
     end
 
     it 'reads the in-memory FK after rollback and the committed FK after reload' do

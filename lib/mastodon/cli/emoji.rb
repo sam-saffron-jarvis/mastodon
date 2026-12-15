@@ -31,7 +31,7 @@ module Mastodon::CLI
       imported = 0
       skipped  = 0
       failed   = 0
-      category = options[:category] ? CustomEmojiCategory.find_or_create_by(name: options[:category]) : nil
+      category = options[:category] ? CustomEmojiCategory.find_or_create_named(options[:category]) : nil
 
       Gem::Package::TarReader.new(Zlib::GzipReader.open(path)) do |tar|
         tar.each do |entry|
@@ -85,7 +85,7 @@ module Mastodon::CLI
     LONG_DESC
     def export(path)
       exported         = 0
-      category         = CustomEmojiCategory.find_by(name: options[:category])
+      category         = CustomEmojiCategory.named(options[:category]) if options[:category]
       export_file_name = File.join(path, 'export.tar.gz')
 
       fail_with_message "Archive already exists! Use '--overwrite' to overwrite it!" if File.file?(export_file_name) && !options[:overwrite]

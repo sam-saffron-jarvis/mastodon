@@ -9,18 +9,12 @@ module CustomEmojiCategoryQueries
   # Column order follows the retired table so #attributes keeps the same shape.
   fragment :columns, 'id, name, created_at, updated_at, featured_emoji_id'
 
-  # The retired model's `find`/`find_by(id:)` shape.
   Find = one <<~SQL.squish
     SELECT {columns} FROM custom_emoji_categories WHERE id = :id LIMIT 1
   SQL
 
-  # The retired model's `find_by(name:)` and `where(name:)` shapes.
   FindByName = one <<~SQL.squish
     SELECT {columns} FROM custom_emoji_categories WHERE name = :name LIMIT 1
-  SQL
-
-  FindByNullName = one <<~SQL.squish
-    SELECT {columns} FROM custom_emoji_categories WHERE name IS NULL LIMIT 1
   SQL
 
   # PostgreSQL's create_or_find_by_lock is FOR UPDATE when the caller has
@@ -29,31 +23,12 @@ module CustomEmojiCategoryQueries
     SELECT {columns} FROM custom_emoji_categories WHERE name = :name LIMIT 1 FOR UPDATE
   SQL
 
-  ByName = many <<~SQL.squish
-    SELECT {columns} FROM custom_emoji_categories WHERE name = :name
-  SQL
-
-  ByNullName = many <<~SQL.squish
-    SELECT {columns} FROM custom_emoji_categories WHERE name IS NULL
-  SQL
-
-  ById = many <<~SQL.squish
-    SELECT {columns} FROM custom_emoji_categories WHERE id = :id
-  SQL
-
   # The API's stock `includes(:category)` loaded one row per distinct foreign
   # key. The replacement preload keeps the same set in one statement.
   FindMany = many <<~SQL.squish
     SELECT {columns} FROM custom_emoji_categories WHERE id = ANY(:ids::bigint[])
   SQL
 
-  # The retired model had no default order.
-  All = many <<~SQL.squish
-    SELECT {columns} FROM custom_emoji_categories
-  SQL
-
-  # The retired `alphabetic` scope, including PostgreSQL's default collation
-  # and lack of a tie breaker for duplicate names.
   Alphabetic = many <<~SQL.squish
     SELECT {columns} FROM custom_emoji_categories ORDER BY name ASC
   SQL

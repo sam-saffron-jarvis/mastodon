@@ -133,7 +133,7 @@ class CustomEmoji
     foreign_key = category_id
     return @category if category_loaded? && @loaded_category_id == foreign_key
 
-    @category = foreign_key && CustomEmojiCategory.find_by(id: foreign_key)
+    @category = foreign_key && CustomEmojiCategory.lookup(foreign_key)
     @loaded_category_id = foreign_key
     @category
   end
@@ -451,7 +451,7 @@ class CustomEmoji
 
     def parse_data(data)
       record = instantiate(data)
-      record.preload_category(CustomEmojiCategory.find_by(id: record.category_id)) if record.category_id
+      record.preload_category(CustomEmojiCategory.lookup(record.category_id)) if record.category_id
       record
     end
 
