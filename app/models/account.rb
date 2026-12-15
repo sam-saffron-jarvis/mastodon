@@ -2717,11 +2717,7 @@ class Account
     stock_scope = -> { active_relationships.create_with(create_options) } if persist_direct_follow || persist_follow
     rel = persist_direct_follow&.call(create_options, stock_scope)
     unless rel
-      scope = if persist_follow
-                Follow.with_connection(prevent_permanent_checkout: true) { stock_scope.call }
-              else
-                active_relationships.create_with(create_options)
-              end
+      scope = active_relationships.create_with(create_options)
       pair = { target_account: other_account }
       rel = persist_follow&.call(scope, pair) || scope.find_or_create_by!(pair, &mark_insert)
     end

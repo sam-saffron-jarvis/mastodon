@@ -16,15 +16,13 @@ class NativeGraphWrite
   def update_follow_options(follow, target)
     changes = follow.changes_to_save.transform_values(&:last)
     return if changes.empty? || (changes.keys - FOLLOW_OPTIONS).any? || follow.readonly? || Follow.current_scope
-    return unless follow.record_timestamps && follow.partial_updates?
     return unless follow.languages.nil? || follow.languages.all? { |language| sql_text?(language) }
 
     binds = changes.symbolize_keys
     updated = Qsql.source.transaction(connection_owner: Follow) do |db|
       raise Mastodon::Persistence::RecordInvalid, follow unless follow.valid?
 
-      # Rails truncates sub-microsecond precision; PostgreSQL rounds text binds.
-      follow.updated_at = Follow.current_time_from_proper_timezone.floor(6)
+      follow.updated_at = Time.current.utc.floor(6)
       Queries::UpdateFollowOptions.variant(*binds.keys).call(db, id: follow.id, now: follow.updated_at, **binds)
     end
 

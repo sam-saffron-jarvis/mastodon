@@ -4,6 +4,9 @@ module FollowQueries
   extend Qsql::Queries
 
   Find = one 'SELECT to_jsonb(f) AS attributes FROM follows f WHERE f.id = :id LIMIT 1'
+  ExistsPair = value 'SELECT 1 FROM follows WHERE account_id = :account_id AND target_account_id = :target_account_id /*except_id*/ LIMIT 1'
+  ExistsPair.optional(:except_id, 'AND id <> :id')
+
   fragment :collection_source, <<~SQL.squish
     FROM follows f
     WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/

@@ -521,6 +521,11 @@ class Follow
     current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
   end
   alias changes_to_save changes
+
+  def changes_applied
+    @original_attributes = current_attributes
+  end
+
   def changed? = changes.any?
   def read_attribute_for_serialization(name)
     public_send(name)
@@ -554,9 +559,18 @@ class Follow
   def validate_uniqueness
     return if account_id.blank? || target_account_id.blank?
 
-    existing = self.class.where(account_id: account_id, target_account_id: target_account_id).to_a
-    existing.reject! { |f| f.id == id } if persisted?
-    errors.add(:account_id, :taken) if existing.any?
+    binds = { account_id: account_id, target_account_id: target_account_id }
+    query = FollowQueries::ExistsPair
+    if persisted?
+      binds[:id] = id
+      query = query.variant(:except_id)
+    end
+    duplicate = if standalone_pair_read_db
+                  query.call(standalone_pair_read_db, **binds)
+                else
+                  self.class.read { |db| query.call(db, **binds) }
+                end
+    errors.add(:account_id, :taken) if duplicate
   end
 
   def validate_follow_limit
@@ -575,6 +589,7 @@ class Follow
     previous_db = @standalone_pair_read_db
     @standalone_pair_validation = typed_pair ? :typed : :stock
     @standalone_pair_read_db = pair_read_db
+    set_uri
     valid?
   ensure
     @standalone_pair_validation = previous
@@ -685,6 +700,11 @@ class Follow
     @assigned_associations = nil
     @previously_new_record = false
     init_from_row(row.attributes.to_h.stringify_keys)
+  end
+
+  def complete_standalone_insert!
+    @previously_new_record = true
+    invalidate_caches
   end
 
   def delete
