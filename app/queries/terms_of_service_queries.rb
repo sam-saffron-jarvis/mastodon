@@ -33,6 +33,24 @@ module TermsOfServiceQueries
     ORDER BY COALESCE(effective_date, published_at) DESC LIMIT 1
   SQL
 
+  Recipients = column <<~SQL
+    SELECT u.id FROM users u JOIN accounts a ON a.id = u.account_id
+    WHERE u.confirmed_at IS NOT NULL AND u.created_at <= :published_at
+      AND a.suspended_at IS NULL AND u.current_sign_in_at >= :cutoff
+    ORDER BY u.id
+  SQL
+
+  RequireInterstitial = exec <<~SQL
+    UPDATE users u SET require_tos_interstitial = TRUE FROM accounts a
+    WHERE a.id = u.account_id AND u.confirmed_at IS NOT NULL AND u.created_at <= :published_at
+      AND (a.suspended_at IS NOT NULL OR u.current_sign_in_at IS NULL OR u.current_sign_in_at < :cutoff)
+  SQL
+
+  SetEffectiveDate = one <<~SQL
+    UPDATE terms_of_services SET effective_date = :effective_date, updated_at = :now
+    WHERE id = :id RETURNING effective_date, updated_at
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO terms_of_services (changelog, effective_date, notification_sent_at, published_at, text, created_at, updated_at)
     VALUES (:changelog, :effective_date, :notification_sent_at, :published_at, :text, :created_at, :updated_at)

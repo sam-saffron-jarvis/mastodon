@@ -122,6 +122,8 @@ class TermsOfService
     end
     alias to_ary to_a
 
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
+
     def each(&block)
       return to_a.each unless block
 
@@ -205,6 +207,8 @@ class TermsOfService
     def where(conditions = {})
       published.where(conditions)
     end
+
+    def first = Collection.new.order(id: :asc).limit(1).first
 
     def find(id)
       row = read { |db| TermsOfServiceQueries::Find.call(db, id:) }
@@ -294,28 +298,35 @@ class TermsOfService
     published_at - NOTIFICATION_ACTIVITY_CUTOFF
   end
 
-  def base_user_scope
-    User.confirmed.where(created_at: ..published_at).joins(:account)
+  def require_interstitial!
+    return unless published_at
+
+    self.class.write('TermsOfServiceQueries::RequireInterstitial') do |db|
+      TermsOfServiceQueries::RequireInterstitial.call(db, published_at:, cutoff: email_notification_cutoff)
+    end
   end
 
-  def scope_for_interstitial
-    return User.where(id: []) unless published_at
+  def notification_user_ids
+    return [] unless published_at
 
-    cutoff = email_notification_cutoff
-    ids = base_user_scope.to_a.select do |user|
-      user.current_sign_in_at.nil? || user.current_sign_in_at < cutoff
-    end.map(&:id)
-    User.where(id: ids)
+    self.class.read { |db| TermsOfServiceQueries::Recipients.call(db, published_at:, cutoff: email_notification_cutoff) }
   end
 
   def scope_for_notification
-    return User.where(id: []) unless published_at
+    User.where(id: notification_user_ids)
+  end
 
-    cutoff = email_notification_cutoff
-    ids = base_user_scope.to_a.select do |user|
-      user.current_sign_in_at.present? && user.current_sign_in_at >= cutoff
-    end.map(&:id)
-    User.where(id: ids)
+  def update_attribute(name, value)
+    raise ArgumentError, "Unsupported terms field: #{name}" unless name.to_sym == :effective_date
+
+    row = self.class.write('TermsOfServiceQueries::SetEffectiveDate') do |db|
+      TermsOfServiceQueries::SetEffectiveDate.call(db, id:, effective_date: value&.to_date, now: Time.now.utc)
+    end
+    return false unless row
+
+    self.effective_date = row.effective_date
+    self.updated_at = row.updated_at
+    true
   end
 
   def save

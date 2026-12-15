@@ -148,6 +148,8 @@ module Mastodon
       terms_of_service_write: %w(
         TermsOfServiceQueries::Insert
         TermsOfServiceQueries::Update
+        TermsOfServiceQueries::SetEffectiveDate
+        TermsOfServiceQueries::RequireInterstitial
         TermsOfServiceQueries::Delete
       ).freeze,
       announcement_write: %w(
