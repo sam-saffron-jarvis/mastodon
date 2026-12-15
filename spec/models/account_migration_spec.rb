@@ -82,6 +82,7 @@ RSpec.describe AccountMigration do
       history = described_class.history_for_account(account.id)
       expect(history.map(&:id)).to eq([recent.id, previous.id])
       expect(history.first.target_account).to eq(recent.target_account)
+      expect(described_class.latest_for_account(account.id)).to eq(recent)
       expect(described_class.cooldown_for_account(account.id)).to eq(recent)
     end
 

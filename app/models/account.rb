@@ -1303,8 +1303,6 @@ class Account
       @preloaded[:keypairs] = list
     end
   end
-  def migrations = AccountMigration::Collection.new(self)
-  def domain_blocks = AccountDomainBlock.where(account_id: id)
   def severed_relationships = SeveredRelationship.for_local_account(id)
   def account_aliases = AccountAlias.where(account_id: id) rescue []
 

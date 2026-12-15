@@ -42,11 +42,6 @@ module AccountDomainBlockQueries
     ORDER BY id ASC LIMIT :limit
   SQL
 
-  ForAccount = many("SELECT #{COLUMNS} FROM account_domain_blocks WHERE account_id = :account_id /*domain*/")
-    .optional(:domain, 'AND domain = :domain')
-  CountForAccount = value 'SELECT COUNT(*) FROM account_domain_blocks WHERE account_id = :account_id'
-  CountExact = value 'SELECT COUNT(*) FROM account_domain_blocks WHERE account_id = :account_id AND domain = :domain'
-
   Insert = one <<~SQL
     INSERT INTO account_domain_blocks (domain, account_id, created_at, updated_at)
     VALUES (:domain, :account_id, :created_at, :updated_at)

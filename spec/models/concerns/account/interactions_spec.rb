@@ -159,7 +159,7 @@ RSpec.describe Account, 'interactions' do
     it 'creates and returns AccountDomainBlock' do
       expect do
         expect(subject).to be_a AccountDomainBlock
-      end.to change { account.domain_blocks.count }.by 1
+      end.to change { AccountDomainBlock.domains_for_account(account.id).size }.by 1
     end
   end
 
@@ -177,7 +177,7 @@ RSpec.describe Account, 'interactions' do
     it 'creates single AccountDomainBlock' do
       expect do
         expect(subject).to all(be_a AccountDomainBlock)
-      end.to change { account.domain_blocks.count }.by 1
+      end.to change { AccountDomainBlock.domains_for_account(account.id).size }.by 1
     end
   end
 
@@ -262,8 +262,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when blocking the domain' do
       it 'returns destroyed AccountDomainBlock' do
-        account_domain_block = Fabricate(:account_domain_block, domain: domain)
-        account.domain_blocks << account_domain_block
+        Fabricate(:account_domain_block, account: account, domain: domain)
         expect(subject).to be_a AccountDomainBlock
         expect(subject).to be_destroyed
       end
@@ -284,8 +283,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when blocking the domain' do
       it 'returns destroyed AccountDomainBlock' do
-        account_domain_block = Fabricate(:account_domain_block, domain: idna_domain)
-        account.domain_blocks << account_domain_block
+        Fabricate(:account_domain_block, account: account, domain: idna_domain)
         expect(subject).to be_a AccountDomainBlock
         expect(subject).to be_destroyed
       end
@@ -422,8 +420,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when blocking the domain' do
       before do
-        account_domain_block = Fabricate(:account_domain_block, domain: domain)
-        account.domain_blocks << account_domain_block
+        Fabricate(:account_domain_block, account: account, domain: domain)
       end
 
       it 'returns true' do
@@ -470,8 +467,7 @@ RSpec.describe Account, 'interactions' do
       let(:target_account) { Fabricate(:remote_account) }
 
       before do
-        account_domain_block = Fabricate(:account_domain_block, domain: target_account.domain)
-        account.domain_blocks << account_domain_block
+        Fabricate(:account_domain_block, account: account, domain: target_account.domain)
       end
 
       it 'returns true' do

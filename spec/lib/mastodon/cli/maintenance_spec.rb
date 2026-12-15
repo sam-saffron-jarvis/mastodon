@@ -215,7 +215,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_account_domain_blocks
-          AccountDomainBlock.where(account: account, domain: duplicate_domain)
+          described_class::AccountDomainBlock.where(account_id: account.id, domain: duplicate_domain)
         end
 
         def prepare_duplicate_data

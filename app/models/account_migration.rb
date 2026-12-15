@@ -45,20 +45,6 @@ class AccountMigration
   validate :validate_migration_cooldown
   validate :validate_target_account
 
-  class Collection
-    def initialize(account)
-      @account = account
-    end
-
-    def last
-      AccountMigration.latest_for_account(@account.id)
-    end
-
-    def create!(acct:)
-      AccountMigration.record_operator_move!(account: @account, acct:)
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 

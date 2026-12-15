@@ -33,63 +33,6 @@ class AccountDomainBlock
   validates :domain, presence: true, domain: true
   validate :validate_domain_uniqueness
 
-  class Collection
-    def initialize(account_id:, domain: nil)
-      @account_id = account_id
-      @domain = domain
-    end
-
-    def count
-      AccountDomainBlock.read do |db|
-        if @domain
-          AccountDomainBlockQueries::CountExact.call(db, account_id: @account_id, domain: @domain)
-        else
-          AccountDomainBlockQueries::CountForAccount.call(db, account_id: @account_id)
-        end
-      end
-    end
-
-    def reload
-      rows = AccountDomainBlock.read do |db|
-        if @domain
-          AccountDomainBlockQueries::ForAccount.variant(:domain).call(db, account_id: @account_id, domain: @domain)
-        else
-          AccountDomainBlockQueries::ForAccount.call(db, account_id: @account_id)
-        end
-      end
-      rows.map { |row| AccountDomainBlock.from_row(row) }
-    end
-
-    def sole = reload.sole
-
-    def pluck(attribute)
-      raise ArgumentError, 'only domains can be selected' unless attribute == :domain
-
-      return AccountDomainBlock.blocked_domains(@account_id, [@domain]) if @domain
-
-      AccountDomainBlock.domains_for_account(@account_id)
-    end
-
-    def create!(domain:)
-      raise ArgumentError, 'domain does not match the selection' if @domain && @domain != domain
-
-      AccountDomainBlock.create!(account_id: @account_id, domain:)
-    end
-
-    def <<(record)
-      raise ArgumentError, 'expected an AccountDomainBlock' unless record.is_a?(AccountDomainBlock)
-      raise ArgumentError, 'domain does not match the selection' if @domain && @domain != record.domain
-
-      previous_owner_id = record.account_id
-      record.account = Account.find(@account_id)
-      record.save!
-      if previous_owner_id && previous_owner_id != @account_id
-        AccountDomainBlock.invalidate_block_caches(previous_owner_id, record.domain)
-      end
-      self
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -196,10 +139,6 @@ class AccountDomainBlock
 
     def create!(attributes = {})
       new(attributes).save!
-    end
-
-    def where(account: nil, account_id: account&.id, domain: nil)
-      Collection.new(account_id:, domain:)
     end
 
     def invalidate_block_caches(account_id, domain)

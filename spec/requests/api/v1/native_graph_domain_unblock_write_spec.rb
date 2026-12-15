@@ -26,7 +26,7 @@ RSpec.describe 'Relationship domain unblock write', use_transactional_tests: fal
     unblock_domain('Bücher.Example/')
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to eq({})
-    expect(user.account.domain_blocks.reload).to be_empty
+    expect(AccountDomainBlock.domains_for_account(user.account_id)).to be_empty
     expect(other.reload.domain).to eq(domain)
     expect(Rails.cache.read_multi(*cache_keys)).to eq({})
 

@@ -15,7 +15,7 @@ RSpec.describe ProcessMentionsService do
 
     before do
       account.block!(individually_blocked_account)
-      account.domain_blocks.create!(domain: domain_blocked_account.domain)
+      account.block_domain!(domain_blocked_account.domain)
     end
 
     it 'creates a mention to the non-blocked account but not the individually or domain blocked accounts' do

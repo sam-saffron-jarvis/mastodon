@@ -220,7 +220,7 @@ RSpec.describe BulkImportService do
       it 'blocks all the new domains and marks import finished' do
         subject.call(import)
 
-        expect(account.domain_blocks.pluck(:domain))
+        expect(AccountDomainBlock.domains_for_account(account.id))
           .to contain_exactly('alreadyblocked.com', 'blocked.com', 'to-block.com')
         expect(import.reload.state_finished?).to be true
       end
@@ -246,7 +246,7 @@ RSpec.describe BulkImportService do
       it 'blocks all the new domains and marks import finished' do
         subject.call(import)
 
-        expect(account.domain_blocks.pluck(:domain))
+        expect(AccountDomainBlock.domains_for_account(account.id))
           .to contain_exactly('blocked.com', 'to-block.com')
         expect(import.reload.state_finished?)
           .to be true

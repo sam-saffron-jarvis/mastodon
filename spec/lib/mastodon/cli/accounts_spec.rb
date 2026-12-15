@@ -1427,7 +1427,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       end
 
       def last_migration
-        source_account.migrations.last
+        AccountMigration.latest_for_account(source_account.id)
       end
     end
 
@@ -1472,7 +1472,7 @@ RSpec.describe Mastodon::CLI::Accounts do
           allow(resolve_account_service).to receive(:call).with(source_account.acct, any_args).and_return(source_account)
           allow(resolve_account_service).to receive(:call).with(target_account.acct, any_args).and_return(target_account)
           AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
-          source_account.migrations.create!(acct: target_account.acct)
+          AccountMigration.record_operator_move!(account: source_account, acct: target_account.acct)
           source_account.update!(moved_to_account: target_account)
         end
 
@@ -1525,7 +1525,7 @@ RSpec.describe Mastodon::CLI::Accounts do
           expect { subject }
             .to output_results('migrated')
 
-          last_migration = source_account.migrations.last
+          last_migration = AccountMigration.latest_for_account(source_account.id)
 
           expect(last_migration.acct).to eq(target_account.acct)
         end

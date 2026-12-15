@@ -7,7 +7,6 @@ RSpec.describe 'Relationship domain block write', use_transactional_tests: false
 
   let!(:user) { Fabricate(:user) }
   let(:domain) { 'example.com' }
-  let(:blocks) { user.account.domain_blocks }
   let(:cache_keys) { ["exclude_domains_for:#{user.account_id}", ['exclude_domains', user.account_id, domain], "follow_recommendations/#{user.account_id}"] }
 
   before do
@@ -23,12 +22,12 @@ RSpec.describe 'Relationship domain block write', use_transactional_tests: false
     block_domain(domain)
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to eq({})
-    expect(blocks.sole.domain).to eq(domain)
+    expect(blocked_domains).to eq([domain])
     expect(Rails.cache.read_multi(*cache_keys)).to eq({})
 
     cache_keys.each { |key| Rails.cache.write(key, :cached) }
     block_domain(domain)
-    expect(blocks.count).to eq(1)
+    expect(blocked_domains).to eq([domain])
     expect(Rails.cache.read_multi(*cache_keys).values).to eq([:cached] * 3)
     expect(AfterAccountDomainBlockWorker).to have_received(:perform_async).with(user.account_id, domain).twice
   end
@@ -37,7 +36,7 @@ RSpec.describe 'Relationship domain block write', use_transactional_tests: false
     raw_domain = 'Example.COM/'
     block_domain(raw_domain)
     expect(response).to have_http_status(200)
-    expect(blocks.sole.domain).to eq(domain)
+    expect(blocked_domains).to eq([domain])
     expect(AfterAccountDomainBlockWorker).to have_received(:perform_async).with(user.account_id, raw_domain).once
 
     block_domain(raw_domain, legacy_header: false)
@@ -48,6 +47,10 @@ RSpec.describe 'Relationship domain block write', use_transactional_tests: false
     block_domain('example com')
     expect(response).to have_http_status(422)
     expect(AfterAccountDomainBlockWorker).to have_received(:perform_async).once
+  end
+
+  def blocked_domains
+    AccountDomainBlock.domains_for_account(user.account_id)
   end
 
   def block_domain(value, legacy_header: true)
