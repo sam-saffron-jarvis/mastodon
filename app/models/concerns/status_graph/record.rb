@@ -207,7 +207,7 @@ module StatusGraph
       @extra_attributes = fresh.extra_attributes.dup
       @new_record = false
       @destroyed = false
-      @saved_snapshot = attributes
+      @saved_snapshot = attributes.deep_dup
       errors.clear
       reset_association_caches_for_reload
       self
@@ -231,7 +231,7 @@ module StatusGraph
 
     def mark_persisted
       @new_record = false
-      @saved_snapshot = attributes
+      @saved_snapshot = attributes.deep_dup
       self
     end
 

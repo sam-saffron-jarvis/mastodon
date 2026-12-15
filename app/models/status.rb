@@ -418,12 +418,6 @@ class Status
     @status_stat = nil
   end
 
-  def application
-    return @application if defined?(@application)
-
-    @application = application_id && Doorkeeper::Application.find_by(id: application_id)
-  end
-
   class AssociationList < Array
     attr_reader :owner
 
@@ -1208,12 +1202,6 @@ class Status
   end
 
   class << self
-    def instantiate(attributes = {})
-      record = super
-      record.instance_variable_set(:@saved_snapshot, record.attributes)
-      record
-    end
-
     def find(id)
       find_one(id)
     end
@@ -1664,21 +1652,39 @@ class Status
     save!
   end
 
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save(validate: false)
+  end
+
   def update_column(name, value)
-    public_send("#{name}=", value)
-    attrs = { name.to_sym => value }
-    case name.to_s
-    when 'uri'
-      self.class.write { |db| StatusGraphQueries::UpdateStatusUri.call(db, id: id, uri: value) }
-    when 'poll_id'
-      self.class.write { |db| StatusGraphQueries::UpdateStatusPollId.call(db, id: id, poll_id: value) }
-    when 'conversation_id'
-      self.class.write { |db| StatusGraphQueries::UpdateStatusConversation.call(db, id: id, conversation_id: value) }
-    else
-      self.class.write { |db| StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds.except(:created_at)) }
+    update_columns(name => value)
+  end
+
+  def update_columns(attributes)
+    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update a status without a persisted row' unless persisted?
+
+    columns = attributes.keys.map(&:to_sym)
+    writable = status_binds.keys - [:created_at]
+    raise ArgumentError, 'Unsupported status columns' unless (columns - writable).empty?
+    return true if columns.empty?
+
+    assign_attributes(attributes)
+    row = self.class.write { |db| write_status_columns(db, columns) }
+    return false unless row
+
+    columns.each { |column| public_send(:"#{column}=", row.public_send(column)) }
+    sync_saved_snapshot!(*columns)
+    invalidate_stale_associations
+    if columns.include?(:poll_id)
+      remove_instance_variable(:@preloadable_poll) if defined?(@preloadable_poll) && @preloadable_poll&.id != poll_id
+      remove_instance_variable(:@owned_poll) if defined?(@owned_poll) && @owned_poll&.id != poll_id
     end
-    sync_saved_snapshot!(name)
-    attrs
+    true
+  end
+
+  def touch
+    update_column(:updated_at, Time.current)
   end
 
   def discard
@@ -1751,7 +1757,7 @@ class Status
 
     reset_association_caches_for_reload
     assign_attributes(row.to_h.stringify_keys)
-    @saved_snapshot = attributes
+    @saved_snapshot = attributes.deep_dup
     @previous_snapshot = nil
     self
   end
@@ -1830,7 +1836,7 @@ class Status
     @saved_snapshot = @saved_snapshot.dup
     names.each do |name|
       key = name.to_s
-      @saved_snapshot[key] = attributes[key] if @saved_snapshot.key?(key)
+      @saved_snapshot[key] = self[key].deep_dup if @saved_snapshot.key?(key)
     end
     @saved_snapshot
   end
@@ -1846,7 +1852,26 @@ class Status
     self.quote_approval_policy = 0 if self[:quote_approval_policy].nil?
   end
 
+  FOREIGN_KEY_CACHES = {
+    account_id: %i(@account), application_id: %i(@application), conversation_id: %i(@conversation),
+    in_reply_to_account_id: %i(@in_reply_to_account), in_reply_to_id: %i(@thread),
+    reblog_of_id: %i(@reblog),
+  }.freeze
+  private_constant :FOREIGN_KEY_CACHES
+
+  def invalidate_stale_associations
+    FOREIGN_KEY_CACHES.each do |key, variables|
+      variables.each do |name|
+        next unless instance_variable_defined?(name)
+
+        associated_id = instance_variable_get(name)&.id
+        remove_instance_variable(name) if self[key] != associated_id
+      end
+    end
+  end
+
   def persist_status_associations!
+    invalidate_stale_associations
     persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation, @built_conversation])
     self.account_id = @account.id if @account&.id
     self.application_id = @application.id if @application&.id
@@ -1875,7 +1900,7 @@ class Status
     mark_persisted
     persist_children(db)
     @previous_snapshot = nil
-    @saved_snapshot = attributes
+    @saved_snapshot = attributes.deep_dup
     self
   end
 
@@ -1905,12 +1930,20 @@ class Status
   def update_record(db)
     @previous_snapshot = @saved_snapshot
     persist_status_associations!
-    row = StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds.except(:created_at))
-    assign_from_row(row) if row
+    row = write_status_columns(db, changes.keys.map(&:to_sym))
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
+
+    assign_from_row(row)
+    invalidate_stale_associations
     mark_persisted
     persist_children(db)
-    @saved_snapshot = attributes
+    @saved_snapshot = attributes.deep_dup
     self
+  end
+
+  def write_status_columns(db, columns)
+    binds = status_binds.except(:created_at)
+    StatusGraphQueries::UpdateStatus.call(db, id: id, columns: (columns & binds.keys).map(&:to_s), **binds)
   end
 
   def persist_children(db)
@@ -2122,7 +2155,9 @@ class Status
     return unless uri.nil?
 
     local_uri = ActivityPub::TagManager.instance.uri_for(self)
-    update_column(:uri, local_uri)
+    self.class.write { |db| StatusGraphQueries::UpdateStatusUri.call(db, id: id, uri: local_uri) }
+    self.uri = local_uri
+    sync_saved_snapshot!(:uri)
   end
 
   def update_statistics

@@ -525,13 +525,29 @@ module StatusGraphQueries
 
   UpdateStatus = one <<~SQL
     UPDATE statuses SET
-      account_id = :account_id, application_id = :application_id, conversation_id = :conversation_id,
-      deleted_at = :deleted_at, edited_at = :edited_at, fetched_replies_at = :fetched_replies_at,
-      language = :language, local = :local, ordered_media_attachment_ids = :ordered_media_attachment_ids::bigint[],
-      poll_id = :poll_id, quote_approval_policy = :quote_approval_policy, reblog_of_id = :reblog_of_id,
-      reply = :reply, sensitive = :sensitive, spoiler_text = :spoiler_text, text = :text,
-      trendable = :trendable, updated_at = :updated_at, uri = :uri, url = :url,
-      visibility = :visibility, in_reply_to_account_id = :in_reply_to_account_id, in_reply_to_id = :in_reply_to_id
+      account_id = CASE WHEN 'account_id' = ANY(:columns::text[]) THEN :account_id ELSE account_id END,
+      application_id = CASE WHEN 'application_id' = ANY(:columns::text[]) THEN :application_id ELSE application_id END,
+      conversation_id = CASE WHEN 'conversation_id' = ANY(:columns::text[]) THEN :conversation_id ELSE conversation_id END,
+      deleted_at = CASE WHEN 'deleted_at' = ANY(:columns::text[]) THEN :deleted_at ELSE deleted_at END,
+      edited_at = CASE WHEN 'edited_at' = ANY(:columns::text[]) THEN :edited_at ELSE edited_at END,
+      fetched_replies_at = CASE WHEN 'fetched_replies_at' = ANY(:columns::text[]) THEN :fetched_replies_at ELSE fetched_replies_at END,
+      language = CASE WHEN 'language' = ANY(:columns::text[]) THEN :language ELSE language END,
+      local = CASE WHEN 'local' = ANY(:columns::text[]) THEN :local ELSE local END,
+      ordered_media_attachment_ids = CASE WHEN 'ordered_media_attachment_ids' = ANY(:columns::text[]) THEN :ordered_media_attachment_ids::bigint[] ELSE ordered_media_attachment_ids END,
+      poll_id = CASE WHEN 'poll_id' = ANY(:columns::text[]) THEN :poll_id ELSE poll_id END,
+      quote_approval_policy = CASE WHEN 'quote_approval_policy' = ANY(:columns::text[]) THEN :quote_approval_policy ELSE quote_approval_policy END,
+      reblog_of_id = CASE WHEN 'reblog_of_id' = ANY(:columns::text[]) THEN :reblog_of_id ELSE reblog_of_id END,
+      reply = CASE WHEN 'reply' = ANY(:columns::text[]) THEN :reply ELSE reply END,
+      sensitive = CASE WHEN 'sensitive' = ANY(:columns::text[]) THEN :sensitive ELSE sensitive END,
+      spoiler_text = CASE WHEN 'spoiler_text' = ANY(:columns::text[]) THEN :spoiler_text ELSE spoiler_text END,
+      text = CASE WHEN 'text' = ANY(:columns::text[]) THEN :text ELSE text END,
+      trendable = CASE WHEN 'trendable' = ANY(:columns::text[]) THEN :trendable ELSE trendable END,
+      updated_at = CASE WHEN 'updated_at' = ANY(:columns::text[]) THEN :updated_at ELSE updated_at END,
+      uri = CASE WHEN 'uri' = ANY(:columns::text[]) THEN :uri ELSE uri END,
+      url = CASE WHEN 'url' = ANY(:columns::text[]) THEN :url ELSE url END,
+      visibility = CASE WHEN 'visibility' = ANY(:columns::text[]) THEN :visibility ELSE visibility END,
+      in_reply_to_account_id = CASE WHEN 'in_reply_to_account_id' = ANY(:columns::text[]) THEN :in_reply_to_account_id ELSE in_reply_to_account_id END,
+      in_reply_to_id = CASE WHEN 'in_reply_to_id' = ANY(:columns::text[]) THEN :in_reply_to_id ELSE in_reply_to_id END
     WHERE id = :id
     RETURNING *
   SQL
