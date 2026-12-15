@@ -1548,10 +1548,8 @@ class Account
     e.record.errors.each do |err|
       if %i(avatar avatar_content_type avatar_file_size).include?(err.attribute)
         self.avatar = nil
-        self.avatar_remote_url = nil
       elsif %i(header header_content_type header_file_size).include?(err.attribute)
         self.header = nil
-        self.header_remote_url = nil
       end
     end
     save!

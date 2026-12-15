@@ -41,18 +41,24 @@ class UpdateAccountService < BaseService
   def process_attribution_domains(account)
     return unless account.saved_change_to_attribution_domains?
 
-    # Go through the most recent cards, and do the rest in a background job
-    preview_cards = PreviewCard.where(unverified_author_account: account).reorder(id: :desc).limit(PREVIEW_CARD_REATTRIBUTION_LIMIT).to_a
-    should_queue_worker = preview_cards.size == PREVIEW_CARD_REATTRIBUTION_LIMIT
-
-    preview_cards = preview_cards.filter do |preview_card|
-      account.can_be_attributed_from?(preview_card.domain)
-    rescue Addressable::URI::InvalidURIError
-      false
+    # Recheck ownership in the update: a card may have been reassigned
+    # between selecting the recent candidates and checking their domains.
+    candidates = Account.read do |db|
+      AccountQueries::RecentUnverifiedLinkCards.call(db, account_id: account.id, limit: PREVIEW_CARD_REATTRIBUTION_LIMIT)
     end
 
-    PreviewCard.where(id: preview_cards.pluck(:id), unverified_author_account: account).update_all(author_account_id: account.id, unverified_author_account_id: nil)
+    ids = candidates.filter_map do |candidate|
+      candidate.id if account.can_be_attributed_from?(Addressable::URI.parse(candidate.url).normalized_host)
+    rescue Addressable::URI::InvalidURIError
+      nil
+    end
 
-    UpdateLinkCardAttributionWorker.perform_async(account.id) if should_queue_worker
+    unless ids.empty?
+      Account.write do |db|
+        PreviewCardAttributionQueries::UpdateAttribution.call(db, account_id: account.id, author_account_id: account.id, ids:)
+      end
+    end
+
+    UpdateLinkCardAttributionWorker.perform_async(account.id) if candidates.size == PREVIEW_CARD_REATTRIBUTION_LIMIT
   end
 end
