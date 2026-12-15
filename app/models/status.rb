@@ -837,13 +837,7 @@ class Status
   end
 
   def increment_count!(key)
-    if key == :favourites_count && !untrusted_favourites_count.nil?
-      update_status_stat!(favourites_count: favourites_count + 1, untrusted_favourites_count: untrusted_favourites_count + 1)
-    elsif key == :reblogs_count && !untrusted_reblogs_count.nil?
-      update_status_stat!(reblogs_count: reblogs_count + 1, untrusted_reblogs_count: untrusted_reblogs_count + 1)
-    else
-      update_status_stat!(key => public_send(key) + 1)
-    end
+    adjust_count!(key, 1)
   end
 
   def increment_quote_count_with_native_sql!
@@ -851,13 +845,7 @@ class Status
   end
 
   def decrement_count!(key)
-    if key == :favourites_count && !untrusted_favourites_count.nil?
-      update_status_stat!(favourites_count: [favourites_count - 1, 0].max, untrusted_favourites_count: [untrusted_favourites_count - 1, 0].max)
-    elsif key == :reblogs_count && !untrusted_reblogs_count.nil?
-      update_status_stat!(reblogs_count: [reblogs_count - 1, 0].max, untrusted_reblogs_count: [untrusted_reblogs_count - 1, 0].max)
-    else
-      update_status_stat!(key => [public_send(key) - 1, 0].max)
-    end
+    adjust_count!(key, -1)
   end
 
   def trend
@@ -2385,14 +2373,24 @@ class Status
     active_mentions.filter_map(&:account).select(&:local?)
   end
 
-  def update_status_stat!(attrs)
-    stat = status_stat || StatusStat.new(status_id: id, replies_count: 0, favourites_count: 0, reblogs_count: 0, quotes_count: 0)
-    attrs.each { |key, value| stat.public_send(:"#{key}=", value) }
-    stat.status_id = id
-    stat.save!
-    @status_stat = stat
-  rescue StandardError
-    false
+  def adjust_count!(key, delta)
+    return unless persisted?
+
+    self.class.write do |db|
+      case key
+      when :favourites_count
+        FavouriteQueries::ChangeStat.call(db, status_id: id, delta: delta, local: local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.now.utc.floor(6))
+      when :quotes_count
+        query = delta.positive? ? StatusGraphQueries::IncrementQuoteCount : StatusGraphQueries::DecrementQuoteCount
+        query.call(db, status_id: id)
+      when :reblogs_count, :replies_count
+        query = delta.positive? ? StatusGraphQueries::IncrementStatusStatCount : StatusGraphQueries::DecrementStatusStatCount
+        query.call(db, status_id: id, replies_delta: key == :replies_count ? 1 : 0, reblogs_delta: key == :reblogs_count ? 1 : 0)
+      else
+        raise ArgumentError, "Unsupported status counter #{key.inspect}"
+      end
+    end
+    reset_status_stat
   end
 
   def build_poll_from_attributes

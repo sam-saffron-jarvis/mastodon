@@ -657,7 +657,7 @@ module StatusGraphQueries
       quotes_count = CASE WHEN :write_quotes_count THEN :quotes_count ELSE quotes_count END,
       untrusted_favourites_count = CASE WHEN :write_untrusted_favourites_count THEN :untrusted_favourites_count ELSE untrusted_favourites_count END,
       untrusted_reblogs_count = CASE WHEN :write_untrusted_reblogs_count THEN :untrusted_reblogs_count ELSE untrusted_reblogs_count END,
-      updated_at = :updated_at
+      updated_at = CASE WHEN :write_updated_at THEN :updated_at ELSE updated_at END
     WHERE id = :id
     RETURNING *
   SQL
@@ -687,7 +687,7 @@ module StatusGraphQueries
     UPDATE status_stats SET
       replies_count = GREATEST(replies_count - :replies_delta, 0),
       reblogs_count = GREATEST(reblogs_count - :reblogs_delta, 0),
-      untrusted_reblogs_count = CASE WHEN untrusted_reblogs_count IS NOT NULL
+      untrusted_reblogs_count = CASE WHEN :reblogs_delta <> 0 AND untrusted_reblogs_count IS NOT NULL
         THEN LEAST(GREATEST(GREATEST(untrusted_reblogs_count, 0) - :reblogs_delta, 0), 100000000)
         ELSE untrusted_reblogs_count END,
       updated_at = CURRENT_TIMESTAMP
@@ -706,7 +706,7 @@ module StatusGraphQueries
     ON CONFLICT (status_id) DO UPDATE
     SET replies_count = GREATEST(status_stats.replies_count + :replies_delta, 0),
         reblogs_count = GREATEST(status_stats.reblogs_count + :reblogs_delta, 0),
-        untrusted_reblogs_count = CASE WHEN status_stats.untrusted_reblogs_count IS NOT NULL
+        untrusted_reblogs_count = CASE WHEN :reblogs_delta <> 0 AND status_stats.untrusted_reblogs_count IS NOT NULL
           THEN LEAST(GREATEST(GREATEST(status_stats.untrusted_reblogs_count, 0) + :reblogs_delta, 0), 100000000)
           ELSE status_stats.untrusted_reblogs_count END,
         updated_at = CURRENT_TIMESTAMP

@@ -77,13 +77,20 @@ class StatusStat
       row && instantiate(row.to_h.stringify_keys)
     end
 
+    def where(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      raise ArgumentError, "Unsupported StatusStat condition: #{attributes.inspect}" unless attrs.keys.in?([[:id], [:status_id]])
+
+      Status::Collection.new { [find_by(attrs)].compact }
+    end
+
     def native_quote_counter_available? = false
     def standalone_quote_counter_enabled? = false
     def try_standalone_quote_counter(_status) = nil
   end
 
   def status
-    return @status if defined?(@status)
+    return @status if defined?(@status) && @status&.id == status_id
 
     @status = status_id && Status.find_by(id: status_id)
   end
@@ -110,18 +117,18 @@ class StatusStat
     self.updated_at = now
     return false if validate && !valid?
 
-    if new_record?
-      persist_belongs_to_records!([@status])
-      self.status_id = @status.id if @status
-      row = self.class.write { |db| StatusGraphQueries::InsertStatusStat.call(db, **binds) }
-    else
-      changed = changes
-      attrs = binds.except(:status_id, :created_at)
-      attrs.except(:updated_at).each_key { |key| attrs[:"write_#{key}"] = changed.key?(key.to_s) }
-      row = self.class.write { |db| StatusGraphQueries::UpdateStatusStat.call(db, id: id, **attrs) }
-      return false unless row
+    row = self.class.write do |db|
+      if new_record?
+        persist_belongs_to_records!([@status])
+        self.status_id = @status.id if @status
+        StatusGraphQueries::InsertStatusStat.call(db, **binds)
+      else
+        write_columns(db, changes.keys)
+      end
     end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    return false unless row
+
+    assign_attributes(row.to_h)
     mark_persisted
     @status&.preload_status_stat(self)
     true
@@ -148,6 +155,29 @@ class StatusStat
     save!
   end
 
+  def update_column(name, value)
+    update_columns(name => value)
+  end
+
+  def update_columns(attributes)
+    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update unsaved status stats' unless persisted?
+
+    columns = attributes.keys.map(&:to_s)
+    allowed = binds.keys.map(&:to_s) - %w(status_id created_at)
+    raise ArgumentError, 'Unsupported status stat columns' unless (columns - allowed).empty?
+    return true if columns.empty?
+
+    assign_attributes(attributes)
+    row = self.class.write { |db| write_columns(db, columns) }
+    return false unless row
+
+    columns.each do |column|
+      self[column] = row.public_send(column)
+      @saved_snapshot[column] = self[column].deep_dup
+    end
+    true
+  end
+
   def destroy
     self.class.write { |db| StatusGraphQueries::DeleteStatusStat.call(db, id: id) } if persisted?
     mark_destroyed
@@ -160,10 +190,17 @@ class StatusStat
     remove_instance_variable(:@status) if defined?(@status)
   end
 
+  def write_columns(db, columns)
+    attrs = binds.except(:status_id, :created_at)
+    changed = attrs.keys.index_with { |key| columns.include?(key.to_s) }
+    flags = changed.transform_keys { |key| :"write_#{key}" }
+    StatusGraphQueries::UpdateStatusStat.call(db, id: id, **attrs, **flags)
+  end
+
   def binds
     {
-      status_id: status_id, replies_count: replies_count, favourites_count: favourites_count,
-      reblogs_count: reblogs_count, quotes_count: quotes_count,
+      status_id: status_id, replies_count: self[:replies_count], favourites_count: self[:favourites_count],
+      reblogs_count: self[:reblogs_count], quotes_count: self[:quotes_count],
       untrusted_favourites_count: untrusted_favourites_count, untrusted_reblogs_count: untrusted_reblogs_count,
       created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
