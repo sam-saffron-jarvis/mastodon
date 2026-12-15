@@ -59,6 +59,10 @@ class CollectionReport
     def size = to_a.size
     def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
 
+    def create!(attributes = {})
+      CollectionReport.create!(attributes.merge(@conditions))
+    end
+
     def delete_all
       if @conditions.key?(:report_id)
         CollectionReport.write(CollectionReport::DELETE_BY_REPORT_LABEL) do |db|
@@ -179,7 +183,7 @@ class CollectionReport
   def collection
     return nil if collection_id.nil?
 
-    @collection ||= Collection.find_by(id: collection_id)
+    @collection ||= ::Collection.find_by(id: collection_id)
   end
 
   def collection=(value)

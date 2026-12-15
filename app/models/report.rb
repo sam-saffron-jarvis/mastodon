@@ -706,7 +706,7 @@ class Report
   end
 
   def new_record? = @new_record == true
-  def persisted? = !new_record?
+  def persisted? = !new_record? && !destroyed?
   def destroyed? = @destroyed == true
 
   def [](attribute)
@@ -1078,6 +1078,12 @@ class Report
     notes.to_a.each(&:destroy)
     CollectionReport.where(report_id: id).delete_all
     notifications.to_a.each(&:destroy) if notifications.respond_to?(:to_a)
+    delete
+  end
+
+  def delete
+    return if new_record? || @destroyed
+
     self.class.write(DELETE_LABEL) { |db| ReportQueries::Delete.call(db, id:) }
     @destroyed = true
     self

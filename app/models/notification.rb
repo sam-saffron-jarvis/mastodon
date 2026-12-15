@@ -486,6 +486,11 @@ class Notification
       where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}")
     end
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
+
+    def find_by!(attributes = nil, **keywords)
+      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")
+    end
+
     def find_each(&block) = to_a.each(&block)
     def find_in_batches(batch_size: 1000)
       return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?

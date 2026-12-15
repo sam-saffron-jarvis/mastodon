@@ -37,7 +37,10 @@ class GeneratedAnnualReport
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
-  attr_writer :account
+  def account=(value)
+    @account = value
+    self.account_id = value&.id
+  end
 
   class Collection
     include Enumerable
@@ -109,11 +112,17 @@ class GeneratedAnnualReport
       !read { |db| GeneratedAnnualReportQueries::Exists.call(db, account_id: id, year: yr) }.nil?
     end
 
-    def find_by(account: nil, account_id: nil, year: nil, share_key: nil, **attributes)
-      id = account_id || account&.id || attributes[:account_id]
-      yr = year || attributes[:year]
-      sk = share_key.nil? ? attributes[:share_key] : share_key
-      row = if sk.nil?
+    def find_by(account: nil, account_id: nil, year: nil, **attributes)
+      if attributes.keys == [:id] && !account && !account_id && !year
+        row = read { |db| GeneratedAnnualReportQueries::FindById.call(db, id: attributes.fetch(:id)) }
+        return row && from_row(row)
+      end
+
+      raise ArgumentError, 'unsupported annual report lookup' unless (attributes.keys - [:share_key]).empty?
+      id = account_id || account&.id
+      yr = year
+      sk = attributes[:share_key]
+      row = if !attributes.key?(:share_key)
               read { |db| GeneratedAnnualReportQueries::FindByAccountAndYear.call(db, account_id: id, year: yr) }
             else
               read { |db| GeneratedAnnualReportQueries::FindByAccountYearShareKey.call(db, account_id: id, year: yr, share_key: sk) }
@@ -152,6 +161,17 @@ class GeneratedAnnualReport
 
   def new_record? = @new_record == true
   def persisted? = !new_record?
+
+  def save!
+    raise ArgumentError, 'annual report contents are immutable once generated' unless new_record?
+
+    @account.save! if @account&.new_record?
+    self.account_id ||= @account&.id
+    created = self.class.create(account_id:, year:, schema_version:, data:, share_key:, viewed_at:)
+    assign_attributes(created.attributes)
+    mark_persisted!
+    true
+  end
 
   def reload(*)
     fresh = self.class.find(id)
