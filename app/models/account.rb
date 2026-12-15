@@ -242,7 +242,6 @@ class Account
       id_asc: :by_id_asc,
       id_desc: :recent,
       recent_status: :by_recent_status,
-      partitioned: :partitioned,
     }.freeze
 
     def initialize(kind: :base, parts: [], binds: {})
@@ -279,7 +278,6 @@ class Account
     end
 
     def recent = order(:id_desc)
-    def partitioned = order(:partitioned)
     def partitioned = order(:partitioned)
 
     def limit(value)

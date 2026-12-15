@@ -74,7 +74,7 @@ module AccountQueries
       /*show_featured*/ /*not_show_featured*/ /*hide_collections*/ /*not_hide_collections*/
       /*non_automated*/ /*unapproved*/ /*feature_policy_nonzero*/ /*reviewed_at_null*/ /*reviewed_at_not_null*/
       /*followers_of*/ /*following_of*/ /*blocks_of*/ /*blocked_by_of*/ /*except_id*/ /*except_ids*/
-      /*id_lt*/ /*id_gt*/ /*activitypub*/ /*domains*/ /*username_prefix*/ /*display_name_prefix*/
+      /*id_lt*/ /*id_gt*/ /*activitypub*/ /*with_account_stat*/ /*domains*/ /*username_prefix*/ /*display_name_prefix*/
       /*user_pending*/ /*user_disabled*/ /*user_email*/ /*user_role*/ /*user_ip*/ /*invited_by*/
   SQL
   Collection = many 'SELECT {account_json} {collection_source} /*order*/ /*limit*/ /*offset*/'
@@ -149,6 +149,7 @@ module AccountQueries
       .optional(:id_lt, 'AND a.id < :max_id')
       .optional(:id_gt, 'AND a.id > :since_id')
       .optional(:activitypub, 'AND a.protocol = 1')
+      .optional(:with_account_stat, 'AND EXISTS (SELECT 1 FROM account_stats s WHERE s.account_id = a.id)')
       .optional(:domains, 'AND a.domain = ANY(:domains::varchar[])')
       .optional(:username_prefix, 'AND lower(a.username) LIKE lower(:username_prefix)')
       .optional(:display_name_prefix, 'AND a.display_name ILIKE :display_name_prefix')
@@ -160,6 +161,7 @@ module AccountQueries
       .optional(:invited_by, 'AND EXISTS (SELECT 1 FROM users u JOIN invites i ON i.id = u.invite_id WHERE u.account_id = a.id AND i.user_id = :inviter_id)')
   end
   Collection.optional(:recent, order: 'ORDER BY a.id DESC')
+    .optional(:by_recent_status, order: 'ORDER BY (SELECT s.last_status_at FROM account_stats s WHERE s.account_id = a.id) DESC NULLS LAST, a.id DESC')
     .optional(:partitioned, order: 'ORDER BY row_number() OVER (PARTITION BY a.domain)')
     .optional(:by_activity, order: <<~SQL.squish)
       ORDER BY COALESCE((SELECT u.current_sign_in_at FROM users u WHERE u.account_id = a.id),
