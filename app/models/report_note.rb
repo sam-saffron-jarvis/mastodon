@@ -15,6 +15,7 @@
 class ReportNote
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
   extend ActiveModel::Naming
 
   CONTENT_SIZE_LIMIT = 2_000
@@ -32,7 +33,8 @@ class ReportNote
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validates :content, presence: true, length: { maximum: CONTENT_SIZE_LIMIT }
-  validates :account_id, :report_id, presence: true
+  validates :account_id, presence: true, unless: -> { @account&.new_record? }
+  validates :report_id, presence: true, unless: -> { @report&.new_record? }
 
   class Collection
     include Enumerable
@@ -230,6 +232,7 @@ class ReportNote
   end
 
   def account=(value)
+    remember_association(:account, value)
     @account = value
     self.account_id = value&.id
   end
@@ -241,6 +244,7 @@ class ReportNote
   end
 
   def report=(value)
+    remember_association(:report, value)
     @report = value
     self.report_id = value&.id
   end
@@ -257,6 +261,8 @@ class ReportNote
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
+    persist_assigned_association(:account, :account_id) if account_id.nil?
+    persist_assigned_association(:report, :report_id) if report_id.nil?
     now = Time.now.utc
     if new_record?
       row = self.class.write(INSERT_LABEL) do |db|

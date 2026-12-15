@@ -14,6 +14,7 @@
 class AccountDomainBlock
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
   extend ActiveModel::Naming
 
   INSERT_LABEL = 'AccountDomainBlockQueries::Insert'.freeze
@@ -28,7 +29,7 @@ class AccountDomainBlock
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
-  validates :account_id, presence: true
+  validates :account_id, presence: true, unless: -> { @account&.new_record? }
   validates :domain, presence: true, domain: true
   validate :validate_domain_uniqueness
 
@@ -198,6 +199,7 @@ class AccountDomainBlock
       rows.map { |row| AccountDomainBlock.from_row(row) }
     end
     alias to_ary to_a
+    alias reload to_a
 
     def each(&block)
       return to_a.each unless block
@@ -414,6 +416,7 @@ class AccountDomainBlock
   end
 
   def account=(value)
+    remember_association(:account, value)
     @account = value
     self.account_id = value&.id
   end
@@ -423,18 +426,17 @@ class AccountDomainBlock
     super
   end
 
-  def save
-    return false unless valid?
-
-    save!
+  def save(validate: true)
+    save!(validate:)
     true
   rescue Mastodon::Persistence::RecordInvalid
     false
   end
 
-  def save!
-    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+  def save!(validate: true)
+    raise Mastodon::Persistence::RecordInvalid.new(self) if validate && !valid?
 
+    persist_assigned_association(:account, :account_id) if account_id.nil?
     now = Time.now.utc
     row = if new_record?
             self.class.write(INSERT_LABEL) do |db|

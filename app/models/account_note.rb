@@ -14,6 +14,7 @@
 class AccountNote
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PlainModelAssociations
   extend ActiveModel::Naming
 
   COMMENT_SIZE_LIMIT = 2_000
@@ -31,7 +32,8 @@ class AccountNote
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
-  validates :account_id, :target_account_id, presence: true
+  validates :account_id, presence: true, unless: -> { @account&.new_record? }
+  validates :target_account_id, presence: true, unless: -> { @target_account&.new_record? }
   validates :comment, length: { maximum: COMMENT_SIZE_LIMIT }
   validate :validate_account_uniqueness
 
@@ -355,6 +357,7 @@ class AccountNote
   end
 
   def account=(value)
+    remember_association(:account, value)
     @account = value
     self.account_id = value&.id
   end
@@ -366,6 +369,7 @@ class AccountNote
   end
 
   def target_account=(value)
+    remember_association(:target_account, value)
     @target_account = value
     self.target_account_id = value&.id
   end
@@ -382,6 +386,8 @@ class AccountNote
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
+    persist_assigned_association(:account, :account_id) if account_id.nil?
+    persist_assigned_association(:target_account, :target_account_id) if target_account_id.nil?
     now = Time.now.utc
     row = if new_record?
             self.class.write(INSERT_LABEL) do |db|
