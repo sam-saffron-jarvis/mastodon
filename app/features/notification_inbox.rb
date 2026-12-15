@@ -28,6 +28,36 @@ module NotificationInbox
     end
   end
 
+  def unread_count(user, limit:, filters:, include_filtered:, grouped:)
+    # The marker is a separate read; a concurrent update must not change the
+    # boundary between this snapshot and counting matching notifications.
+    marker = NativeMarker.notification_last_read_id(user)
+    return 0 if limit.zero?
+
+    types = Array(filters[:types])
+    types = types.empty? ? Notification::TYPES : types.map(&:to_sym) & Notification::TYPES
+    types -= Array(filters[:exclude_types]).map(&:to_sym)
+    return 0 if types.empty?
+
+    sender = filters[:account_id].presence unless grouped
+    sender_id = Notification.cast_id(sender) if sender
+    return 0 if sender && sender_id.nil?
+
+    binds = { account_id: user.account_id, marker:, limit:, sender_id:,
+              include_filtered: include_filtered || sender.present?,
+              types: (types.map(&:to_s) unless types.size == Notification::TYPES.size) }
+    query = if grouped
+              grouped_types = filters[:grouped_types].presence
+              binds[:grouped_types] = (grouped_types & Notification::GROUPABLE_NOTIFICATION_TYPES.map(&:to_s)) if grouped_types
+              binds[:grouped_types] ||= nil
+              Queries::GroupedUnread
+            else
+              Queries::Unread
+            end
+
+    Notification.read { |db| query.call(db, **binds) }
+  end
+
   def owned_notification(account_id, id)
     id = Notification.cast_id(id)
     return if id.nil?

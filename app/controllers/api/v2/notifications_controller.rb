@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
 class Api::V2::NotificationsController < Api::BaseController
-  include Api::NativePolledRead
-
   before_action -> { doorkeeper_authorize! :read, :'read:notifications' }, except: [:clear, :dismiss]
   before_action -> { doorkeeper_authorize! :write, :'write:notifications' }, only: [:clear, :dismiss]
   before_action :require_user!
@@ -45,27 +43,9 @@ class Api::V2::NotificationsController < Api::BaseController
 
   def unread_count
     limit = limit_param(DEFAULT_NOTIFICATIONS_COUNT_LIMIT, MAX_NOTIFICATIONS_COUNT_LIMIT)
-    if @native_unread_auth && NativePolledRead.grouped_unread_connection?(current_account)
-      # Stock reads the marker before counting. Keep the two snapshots rather
-      # than folding the marker into the recursive query.
-      marker = NativePolledRead.grouped_unread_marker(current_user.id)
-      if marker
-        count = NativePolledRead.grouped_unread(current_account.id, marker.first, limit:)
-        return render json: { count: count.nil? ? stock_unread_count(limit, marker.first) : count }
-      end
-    end
-
-    payload = native_polled_read(:v2_unread, %w(include_filtered types exclude_types limit grouped_types)) do
-      options = browserable_params.to_h.symbolize_keys
-      options[:grouped_types] = params[:grouped_types]
-      NativePolledRead.unread(current_user, params: options, limit:, grouped: true, include_filtered: !!truthy_param?(:include_filtered))
-    end
-    return render json: payload if payload
-
     with_read_replica do
-      notifications = browserable_account_notifications
-      marker = NativeMarker.notification_last_read_id(current_user)
-      render json: { count: stock_unread_count(limit, marker, notifications:) }
+      count = NotificationInbox.unread_count(current_user, limit:, filters: browserable_params, include_filtered: truthy_param?(:include_filtered), grouped: true)
+      render json: { count: count }
     end
   end
 
@@ -86,29 +66,6 @@ class Api::V2::NotificationsController < Api::BaseController
   end
 
   private
-
-  def stock_unread_count(limit, marker, notifications: browserable_account_notifications)
-    notifications.paginate_groups_by_min_id(limit, min_id: marker, grouped_types: params[:grouped_types]).count
-  end
-
-  def doorkeeper_token
-    return @doorkeeper_token if @native_unread_auth
-    return super unless action_name == 'unread_count' && !defined?(@doorkeeper_token) && NativeApiAuth.request_snapshot_present?(request)
-    return super unless NativeApiAuth.grouped_unread_request?(request)
-
-    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
-    return super unless snapshot
-
-    @native_unread_auth = true
-    @native_api_auth_lookup = snapshot.lookup(status_create: true)
-    @doorkeeper_token = @native_api_auth_lookup.token
-  end
-
-  def track_access_token_last_use(token)
-    return super unless @native_unread_auth && token.resource_owner_id
-
-    NativeApiAuth.track_guarded_last_use(token, request)
-  end
 
   def notification_everyone_role_loader
     -> { @notification_everyone_role ||= NativeApiAuth.everyone_role }
@@ -139,7 +96,7 @@ class Api::V2::NotificationsController < Api::BaseController
         end
       end
 
-      NotificationGroup.from_notifications(@notifications, pagination_range: pagination_range, grouped_types: params[:grouped_types])
+      NotificationGroup.from_notifications(@notifications, pagination_range: pagination_range, grouped_types: browserable_params[:grouped_types])
     end
   end
 
@@ -149,14 +106,6 @@ class Api::V2::NotificationsController < Api::BaseController
 
   def paginating_up?
     params[:min_id].present?
-  end
-
-  def browserable_account_notifications
-    current_account.notifications.without_suspended.browserable(
-      types: Array(browserable_params[:types]),
-      exclude_types: Array(browserable_params[:exclude_types]),
-      include_filtered: truthy_param?(:include_filtered)
-    )
   end
 
   def target_statuses_from_notifications

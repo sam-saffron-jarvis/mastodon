@@ -2,86 +2,80 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Typed grouped unread notifications', :clean_committed_records, use_transactional_tests: false do
-  let(:user) { Fabricate(:user) }
-  let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read:notifications') }
+RSpec.describe 'Grouped unread notifications' do
+  include_context 'with API authentication', oauth_scopes: 'read:notifications'
+
   let(:sender) { Fabricate(:account) }
   let(:path) { '/api/v2/notifications/unread_count' }
-  let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
 
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    UserRole.everyone
-  end
-
-  it 'counts distinct groups and recent ungrouped notifications without counting filtered or suspended senders', :aggregate_failures do
+  it 'counts recent groups and ungrouped notifications but excludes unavailable senders and other owners', :aggregate_failures do
     old = add_notification
     create_marker(user, timeline: 'notifications', last_read_id: old.id)
-    add_notification(group_key: 'follow-fixture')
-    add_notification(group_key: 'follow-fixture')
+    add_notification(group_key: 'follow-fixture', type: :follow)
+    add_notification(group_key: 'follow-fixture', type: :follow, from_account: Fabricate(:account))
     add_notification
     add_notification(filtered: true)
-    add_notification(from_account: Fabricate(:account, suspended_at: Time.current))
-    expect(NativePolledReadQueries::DefaultGroupedUnread).to receive(:call).with(anything, account_id: user.account_id, marker: old.id, limit: 100).once.and_call_original
+    add_notification(from_account: Fabricate(:remote_account, suspended: true))
+    add_notification(from_account: Fabricate(:remote_account, requested_deletion: true))
+    Fabricate(:notification, group_key: 'different-owner')
 
-    unread
-
-    expect(response).to have_http_status(:ok)
-    expect(response.parsed_body['count']).to eq(2)
+    expect(unread_count).to eq(2)
+    expect(unread_count(limit: 1)).to eq(1)
+    expect(unread_count(limit: 0)).to eq(0)
+    expect(unread_count(grouped_types: %w(reblog))).to eq(3)
   end
 
-  it 'keeps the marker seen before the count' do
+  it 'uses the marker read before counting even if the marker changes concurrently', :clean_committed_records, use_transactional_tests: false do
     notification = add_notification
-    marker = create_marker(user, timeline: 'notifications', last_read_id: 0)
+    create_marker(user, timeline: 'notifications', last_read_id: 0)
     allow(NativeMarkerQueries::Notification).to receive(:call).and_wrap_original do |read, db, **binds|
-      read.call(db, **binds).tap do
-        on_separate_database_connection(ApplicationRecord) { NativeMarker.update(user, 'notifications' => { last_read_id: notification.id }) }
-      end
+      value = read.call(db, **binds)
+      on_separate_database_connection(ApplicationRecord) { NativeMarker.update(user, 'notifications' => { last_read_id: notification.id }) }
+      value
     end
-    expect(NativePolledReadQueries::DefaultGroupedUnread).to receive(:call).with(anything, account_id: user.account_id, marker: marker.last_read_id, limit: 100).once.and_call_original
 
-    unread
-
-    expect(response.parsed_body['count']).to eq(1)
+    expect(unread_count).to eq(1)
+    expect(unread_count).to eq(0)
   end
 
-  it 'falls back with the previously read marker when the count read declines' do
-    item = add_notification
-    create_marker(user, timeline: 'notifications', last_read_id: item.id)
-    expect(NativeMarkerQueries::Notification).to receive(:call).once.and_call_original
-    expect(NativePolledReadQueries::DefaultGroupedUnread).to receive(:call).once.and_return(nil)
-
-    unread
-
-    expect(response.parsed_body['count']).to eq(0)
-  end
-
-  it 'keeps query variants on the stock count' do
+  it 'honors type and filtered options independently of diagnostic headers', :aggregate_failures do
     add_notification(filtered: true)
-    expect(NativePolledReadQueries::DefaultGroupedUnread).not_to receive(:call)
+    add_notification(type: :follow)
 
-    unread(query: '?include_filtered=true')
+    expect(unread_count(types: %w(status))).to eq(0)
+    expect(unread_count(types: %w(status), include_filtered: 'true')).to eq(1)
+    expect(unread_count(exclude_types: %w(status))).to eq(1)
+    expect(unread_count(types: %w(future_type))).to eq(0)
+    expect(unread_count(grouped_types: 'follow')).to eq(1)
 
-    expect(response.parsed_body['count']).to eq(1)
+    get path, headers: headers.merge('X-Qsql-Native' => '1'), params: { include_filtered: 'true' }
+    expect(response.parsed_body[:count]).to eq(2)
   end
 
-  it 'preserves scope denial before the count or marker read' do
-    token.update!(scopes: 'read:accounts')
-    expect(NativeMarkerQueries::Notification).not_to receive(:call)
-    expect(NativePolledReadQueries::DefaultGroupedUnread).not_to receive(:call)
+  context 'with a different read scope' do
+    let(:scopes) { 'read:accounts' }
 
-    unread
+    it 'denies access before reading the marker' do
+      expect(NativeMarkerQueries::Notification).not_to receive(:call)
 
-    expect(response).to have_http_status(:forbidden)
+      get path, headers: headers
+
+      expect(response).to have_http_status(:forbidden)
+    end
   end
 
-  def add_notification(from_account: sender, group_key: nil, filtered: false)
-    Notification.create!(account: user.account, from_account:, activity: Fabricate(:status, account: from_account), type: :status, group_key:, filtered:)
+  def add_notification(from_account: sender, group_key: nil, filtered: false, type: :status)
+    activity = if type == :follow
+                 Fabricate(:follow, account: from_account, target_account: user.account)
+               else
+                 Fabricate(:status, account: from_account)
+               end
+    Notification.create!(account: user.account, activity:, type:, group_key:, filtered:)
   end
 
-  def unread(query: '')
-    headers
-    ApplicationRecord.connection_pool.release_connection
-    get "#{path}#{query}", headers: headers, env: { 'REQUEST_URI' => "#{path}#{query}" }
+  def unread_count(**params)
+    get path, headers: headers, params: params
+    expect(response).to have_http_status(:ok)
+    response.parsed_body[:count]
   end
 end

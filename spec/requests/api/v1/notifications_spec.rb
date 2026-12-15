@@ -65,6 +65,25 @@ RSpec.describe 'Notifications' do
       end
     end
 
+    it 'includes filtered notifications only from the requested sender (without changing the owner)', :aggregate_failures do
+      sender = Fabricate(:remote_account)
+      other_sender = Fabricate(:remote_account)
+      [sender, other_sender].each do |account|
+        status = Fabricate(:status, account: account)
+        Fabricate(:notification, account: user.account, activity: status, type: :status, filtered: true)
+      end
+      Fabricate(:notification, activity: Fabricate(:status, account: sender))
+
+      get '/api/v1/notifications/unread_count', headers: headers, params: { account_id: "0#{sender.id}" }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body[:count]).to eq(1)
+
+      get '/api/v1/notifications/unread_count', headers: headers, params: { account_id: 2**63 }
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body[:count]).to eq(0)
+    end
+
     context 'with a user-provided limit' do
       let(:params) { { limit: 2 } }
 
