@@ -37,19 +37,20 @@ RSpec.describe ReblogService do
   context 'when the reblogged status is discarded in the meantime' do
     let(:status) { Fabricate(:status, account: alice, visibility: :public, text: 'discard-status-text') }
 
-    # Discard the original after validation but before the guarded INSERT.
-    around do |example|
-      discard_original = lambda do |draft|
-        Status.where(id: draft.reblog_of_id, text: 'discard-status-text').touch_all(:deleted_at)
+    it 'refuses a discard after validation and rolls back the draft conversation' do
+      target_id = status.id
+      conversations = Conversation.count
+      # Inject the race at the actual guard. Installing a missing :save
+      # callback in an around hook also stranded the Rails fixture transaction.
+      expect(StatusGraphQueries::LockKeptReblogTarget).to receive(:call).with(anything, id: target_id).once.and_wrap_original do |guard, db, **binds|
+        expect(StatusGraphQueries::DiscardStatus.variant.call(db, id: target_id, deleted_at: Time.current.utc)).to eq(1)
+        guard.call(db, **binds)
       end
-      Status.set_callback(:save, :before, discard_original)
-      example.run
-    ensure
-      Status.skip_callback(:save, :before, discard_original)
-    end
 
-    it 'raises an exception' do
-      expect { subject.call(alice, status) }.to raise_error ActiveRecord::ActiveRecordError
+      expect { subject.call(alice, status) }.to raise_error(Mastodon::Persistence::InvalidForeignKey, /reblog_of_id/)
+      expect(Conversation.count).to eq(conversations)
+      expect(status.reload).not_to be_discarded
+      expect(status.reblogs).to be_empty
     end
   end
 
