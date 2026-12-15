@@ -33,21 +33,26 @@ RSpec.describe 'Accounts in grouped notifications' do
       expect(response.content_type)
         .to start_with('application/json')
 
-      # The group we are interested in is only favorites
-      notifications = user.account.notifications.where(type: 'favourite').reorder(id: :desc)
-      expect(response.parsed_body).to match(
-        [
-          a_hash_including(
-            id: notifications.first.from_account_id.to_s
-          ),
-          a_hash_including(
-            id: notifications.second.from_account_id.to_s
-          ),
-          a_hash_including(
-            id: notifications.third.from_account_id.to_s
-          ),
-        ]
-      )
+      notifications = user.account.notifications.where(type: 'favourite').reorder(id: :desc).to_a
+      expect(response.parsed_body.pluck(:id)).to eq(notifications.map { |notification| notification.from_account_id.to_s })
+    end
+
+    it 'preserves repeated senders and excludes unavailable senders and other owners', :aggregate_failures do
+      original = user.account.notifications.first
+      original_sender = original.from_account
+      # Seed another occurrence for the same sender, including a filtered one.
+      Fabricate(:notification, account: user.account, activity: original.activity, type: :favourite, group_key: original.group_key, filtered: true)
+      Fabricate(:notification, account: user.account, activity: Fabricate(:status, account: Fabricate(:remote_account, suspended: true)), group_key: original.group_key)
+      Fabricate(:notification, account: user.account, activity: Fabricate(:status, account: Fabricate(:remote_account, requested_deletion: true)), group_key: original.group_key)
+      Fabricate(:notification, group_key: original.group_key)
+
+      get "/api/v2/notifications/#{original.group_key}/accounts", headers: headers, params: { since_id: original.id }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.pluck(:id)).to eq([original_sender.id.to_s])
+
+      get "/api/v2/notifications/#{original.group_key}/accounts", headers: headers, params: { limit: 2 }
+      expect(response.parsed_body.pluck(:id)).to eq([original_sender.id.to_s, original_sender.id.to_s])
     end
 
     context 'with limit param' do

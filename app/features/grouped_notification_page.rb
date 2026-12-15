@@ -3,7 +3,7 @@
 # Select the notification occurrences while retaining the model and the stock
 # presentation/grouping phases. The raw type is needed for legacy rows.
 class GroupedNotificationPage
-  SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
+  SIGNED_BIGINT = StatusGraph::Record::ID_RANGE
   TYPES = Notification::TYPES.map(&:to_s).freeze
   GROUPABLE_TYPES = Notification::GROUPABLE_NOTIFICATION_TYPES.map(&:to_s).freeze
   COLUMNS = %w(id account_id created_at updated_at filtered from_account_id activity_id activity_type group_key).freeze
@@ -16,7 +16,7 @@ class GroupedNotificationPage
     return if report_notifications.empty?
 
     HomeTimelineDatabase.with(connection_owner: Report) do |db|
-      rows = NativeNotificationQueries::Reports.call(db, ids: report_notifications.map(&:activity_id).uniq)
+      rows = Queries::Reports.call(db, ids: report_notifications.map(&:activity_id).uniq)
       accounts = HomeStatusPage.load_authors(db, rows.values.map(&:target_account_id).uniq)
       reports = rows.transform_values do |row|
         Report.instantiate(row.to_h.except(:collection_ids).stringify_keys).tap do |report|
@@ -28,6 +28,31 @@ class GroupedNotificationPage
         notification.association(:report).target = reports[notification.activity_id]
       end
       rows.transform_values(&:collection_ids)
+    end
+  end
+
+  def self.accounts(viewer_id, group_key, limit:, max_id:, since_id:)
+    before_id = max_id.presence&.to_i
+    after_id = since_id.presence&.to_i
+    return [[], []] if limit.zero? || (before_id && before_id <= SIGNED_BIGINT.begin) || (after_id && after_id >= SIGNED_BIGINT.end)
+
+    query = Queries::AccountOccurrences
+    binds = { viewer_id:, group_key:, limit: }
+    parts = []
+    if before_id && SIGNED_BIGINT.cover?(before_id)
+      parts << :before
+      binds[:before_id] = before_id
+    end
+    if after_id && SIGNED_BIGINT.cover?(after_id)
+      parts << :after
+      binds[:after_id] = after_id
+    end
+    query = query.variant(*parts) unless parts.empty?
+
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+      rows = query.call(db, **binds)
+      authors = HomeStatusPage.load_authors(db, rows.map(&:from_account_id).uniq)
+      [rows, rows.filter_map { |row| authors[row.from_account_id] }]
     end
   end
 
@@ -43,12 +68,9 @@ class GroupedNotificationPage
     @include_filtered = include_filtered
   end
 
-  def supported?
-    [@before_id, @after_id].compact.all? { |id| SIGNED_BIGINT.cover?(id) }
-  end
-
   def load
     return [] if @limit.zero? || @types.empty?
+    return [] if (@before_id && @before_id <= SIGNED_BIGINT.begin) || (@after_id && @after_id >= SIGNED_BIGINT.end)
 
     HomeTimelineDatabase.with do |db|
       page = load_rows(db)
@@ -79,14 +101,14 @@ class GroupedNotificationPage
       parts << :group_types
       binds[:grouped_types] = @grouped_types & GROUPABLE_TYPES
     end
-    if @before_id
+    if @before_id && SIGNED_BIGINT.cover?(@before_id)
       parts << :before
       binds[:before_id] = @before_id
     end
-    if @after_id
+    if @after_id && SIGNED_BIGINT.cover?(@after_id)
       parts << :after
       binds[:after_id] = @after_id
     end
-    NativeNotificationQueries::Page.variant(*parts).call(db, **binds)
+    Queries::Page.variant(*parts).call(db, **binds)
   end
 end

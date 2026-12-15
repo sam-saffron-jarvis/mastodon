@@ -3,7 +3,7 @@
 require 'rails_helper'
 require_relative '../../../fixtures/native_grouped_notifications'
 
-RSpec.describe 'Native grouped notifications' do
+RSpec.describe 'Grouped notification pages' do
   include_context 'with API authentication', oauth_scopes: 'read:notifications'
 
   include NativeGroupedNotificationsFixture
@@ -12,29 +12,21 @@ RSpec.describe 'Native grouped notifications' do
   let(:spa_params) { { grouped_types: %w(favourite reblog), exclude_types: %w(follow_request) } }
   let(:captured_spa_params) { 'grouped_types%5B%5D=favourite&grouped_types%5B%5D=reblog&grouped_types%5B%5D=follow&exclude_types%5B%5D=follow_request' }
 
-  def read_notifications(params, native: false, extra_headers: {})
-    request_headers = headers.merge(extra_headers)
-    request_headers['X-Qsql-Native'] = '1' if native
-    dispatches = []
-    observer = ->(*args) { dispatches << args.last.values_at(:endpoint, :path, :reason) }
-    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') do
-      get '/api/v2/notifications', headers: request_headers, params:
-    end
-    [response.status, response.body, response.headers['Link'], dispatches]
+  def read_notifications(params, extra_headers: {})
+    get '/api/v2/notifications', headers: headers.merge(extra_headers), params: params
+    [response.status, response.body, response.headers['Link']]
   end
 
-  def expect_parity(params, path: :native, reason: :supported, status: 200, extra_headers: {})
-    stock = read_notifications(params, extra_headers:)
-    expect(stock.first).to eq(status)
-    expect(stock.last).to be_empty
-    expect(read_notifications(params, native: true, extra_headers:)).to eq(stock.first(3) + [[[:notifications, path, reason]]])
-    JSON.parse(stock[1])
+  def page(params, status: 200, extra_headers: {})
+    read_notifications(params, extra_headers:)
+    expect(response).to have_http_status(status)
+    JSON.parse(response.body)
   end
 
   it 'reads grouped metadata directly while retaining the standard serializer' do
     events = capture_notifications('sql.qsql') { read_notifications({ grouped_types: %w(favourite) }) }
 
-    expect(events.map { |event| event.payload[:label] }).to include('NativeNotificationQueries::GroupDetails[inclusive]')
+    expect(events.map { |event| event.payload[:label] }).to include('GroupedNotificationPage::Queries::GroupDetails[inclusive]')
     group = response.parsed_body[:notification_groups].find { |entry| entry[:type] == 'favourite' }
     expect(group[:notifications_count]).to eq(5)
   end
@@ -57,8 +49,8 @@ RSpec.describe 'Native grouped notifications' do
   end
 
   it 'runs the SPA grouping and exclusions with full and partial accounts' do
-    full = expect_parity(captured_spa_params)
-    partial = expect_parity(spa_params.merge(expand_accounts: 'partial_avatars'))
+    full = page(captured_spa_params)
+    partial = page(spa_params.merge(expand_accounts: 'partial_avatars'))
     expect(full).to_not have_key('partial_accounts')
     expect(full.fetch('notification_groups').pluck('type')).to eq(%w(admin.report admin.sign_up admin.sign_up favourite follow))
     expect(partial.fetch('partial_accounts')).to_not be_empty
@@ -69,7 +61,7 @@ RSpec.describe 'Native grouped notifications' do
   it 'filters raw types before the limit and preserves historically filtered and unavailable senders in group summaries' do
     params = { types: %w(favourite follow admin.report), exclude_types: %w(follow), grouped_types: %w(favourite), since_id: rows[:first_favourite].id }
     types = ->(groups) { groups.index_by { |group| group.fetch('type') } }
-    groups = types.call(expect_parity(params).fetch('notification_groups'))
+    groups = types.call(page(params).fetch('notification_groups'))
     favourite = groups.fetch('favourite')
     expect(favourite).to include(
       'notifications_count' => 5,
@@ -78,15 +70,18 @@ RSpec.describe 'Native grouped notifications' do
     )
 
     visible = { types: %w(favourite), include_filtered: '1', limit: 1 }
-    expect(expect_parity(visible).dig('notification_groups', 0, 'page_max_id')).to eq(rows[:filtered_favourite].id.to_s)
-    expect(expect_parity(visible.merge(include_filtered: '0')).dig('notification_groups', 0, 'page_max_id')).to eq(rows[:second_favourite].id.to_s)
+    expect(page(visible).dig('notification_groups', 0, 'page_max_id')).to eq(rows[:filtered_favourite].id.to_s)
+    expect(page(visible.merge(include_filtered: '0')).dig('notification_groups', 0, 'page_max_id')).to eq(rows[:second_favourite].id.to_s)
   end
 
-  it 'retains both cursor directions and Link bytes with filtered and grouped types' do
+  it 'keeps exclusive cursor boundaries and pagination links when grouping', :aggregate_failures do
     params = spa_params.merge(grouped_types: %w(favourite reblog follow), expand_accounts: 'full', limit: 2)
-    expect(expect_parity(params.merge(max_id: rows[:legacy_follow].id)).fetch('notification_groups').pluck('group_key')).to eq(%w(favourite-candidate follow-candidate))
+    expect(page(params.merge(max_id: rows[:legacy_follow].id)).fetch('notification_groups').pluck('group_key')).to eq(%w(favourite-candidate follow-candidate))
+    expect(response.headers['Link']).to include("max_id=#{rows[:second_follow].id}", "min_id=#{rows[:second_favourite].id}")
+
     ascending = params.merge(min_id: rows[:first_favourite].id, max_id: rows[:legacy_follow].id, since_id: rows[:report].id)
-    expect(expect_parity(ascending).fetch('notification_groups').pluck('group_key')).to eq(%w(favourite-candidate follow-candidate))
+    expect(page(ascending).fetch('notification_groups').pluck('group_key')).to eq(%w(favourite-candidate follow-candidate))
+    expect(response.headers['Link']).to include("max_id=#{rows[:first_follow].id}", "min_id=#{rows[:second_favourite].id}")
   end
 
   it 'uses direct page selection for ordinary requests and returns forward pages newest first' do
@@ -94,34 +89,34 @@ RSpec.describe 'Native grouped notifications' do
       read_notifications({ min_id: rows[:first_favourite].id, limit: 2, types: %w(follow), grouped_types: %w(unknown) })
     end
 
-    expect(events.map { |event| event.payload[:label] }).to include('NativeNotificationQueries::Page[after,ascending,filter_types,group_types,unfiltered]')
+    expect(events.map { |event| event.payload[:label] }).to include('GroupedNotificationPage::Queries::Page[after,ascending,filter_types,group_types,unfiltered]')
     expect(response.parsed_body[:notification_groups].pluck(:page_max_id)).to eq(rows.values_at(:second_follow, :first_follow).map { |row| row.id.to_s })
   end
 
   it 'uses the type allowlist only when narrowing the stock set and the decoded type only when building groups' do
-    groups = expect_parity({ grouped_types: %w(follow) }).fetch('notification_groups')
+    groups = page({ grouped_types: %w(follow) }).fetch('notification_groups')
     expect(groups.pluck('group_key').count('follow-candidate')).to eq(2)
-    narrowed = expect_parity({ types: %w(follow), grouped_types: %w(follow) }).fetch('notification_groups')
+    narrowed = page({ types: %w(follow), grouped_types: %w(follow) }).fetch('notification_groups')
     expect(narrowed.pluck('group_key')).to eq(['follow-candidate'])
-    ungrouped = expect_parity({ types: %w(follow), grouped_types: %w(future_type) }).fetch('notification_groups')
+    ungrouped = page({ types: %w(follow), grouped_types: %w(future_type) }).fetch('notification_groups')
     expect(ungrouped.pluck('group_key')).to eq(rows.values_at(:second_follow, :first_follow).map { |row| "ungrouped-#{row.id}" })
-    expect(expect_parity({ types: %w(future_type) }).fetch('notification_groups')).to be_empty
-    expect(expect_parity({ limit: 0 }).fetch('notification_groups')).to be_empty
+    expect(page({ types: %w(future_type) }).fetch('notification_groups')).to be_empty
+    expect(page({ limit: 0 }).fetch('notification_groups')).to be_empty
   end
 
   it 'serializes localized capability-dependent fallback HTML in the stock key order' do
     params = { grouped_types: %w(favourite admin.sign_up), expand_accounts: 'partial_avatars' }
-    groups = expect_parity(params.merge(supported_types: %w(favourite)), extra_headers: { 'Accept-Language' => 'fr' }).fetch('notification_groups').index_by { |group| group.fetch('type') }
+    groups = page(params.merge(supported_types: %w(favourite)), extra_headers: { 'Accept-Language' => 'fr' }).fetch('notification_groups').index_by { |group| group.fetch('type') }
     expect(groups.fetch('admin.sign_up')).to include('notifications_count' => 2)
     expect(groups.fetch('admin.sign_up').dig('fallback', 'title')).to include('class="u-url mention"')
     expect(groups.fetch('admin.report').dig('fallback', 'title')).to include('class="u-url mention"')
     expect(groups.fetch('favourite')).to_not have_key('fallback')
 
-    groups = expect_parity(params.merge(supported_types: %w(admin.sign_up admin.report))).fetch('notification_groups')
+    groups = page(params.merge(supported_types: %w(admin.sign_up admin.report))).fetch('notification_groups')
     expect(groups.flat_map(&:keys)).to_not include('fallback')
 
     rows[:report].activity.delete
-    report = expect_parity(params.merge(supported_types: %w(favourite))).fetch('notification_groups').find { |group| group['type'] == 'admin.report' }
+    report = page(params.merge(supported_types: %w(favourite))).fetch('notification_groups').find { |group| group['type'] == 'admin.report' }
     expect(report).to include('report' => nil)
     expect(report).to_not have_key('fallback')
   end
@@ -144,7 +139,7 @@ RSpec.describe 'Native grouped notifications' do
     direct, legacy = events.partition { |event| event.name == 'sql.qsql' }
 
     expect(response).to have_http_status(200)
-    expect(direct.count { |event| event.payload[:label] == 'NativeNotificationQueries::Reports' }).to eq(1)
+    expect(direct.count { |event| event.payload[:label] == 'GroupedNotificationPage::Queries::Reports' }).to eq(1)
     expect(legacy.map { |event| event.payload[:sql] }.grep(/(?:FROM|JOIN) "(?:reports|collection_reports|account_stats)"/)).to be_empty
 
     newest, original = response.parsed_body[:notification_groups]
@@ -165,7 +160,7 @@ RSpec.describe 'Native grouped notifications' do
       read_notifications({ types: %w(follow) })
     end
 
-    expect(events.map { |event| event.payload[:label] }).not_to include('NativeNotificationQueries::Reports')
+    expect(events.map { |event| event.payload[:label] }).not_to include('GroupedNotificationPage::Queries::Reports')
   end
 
   context 'with a poll notification' do
@@ -183,13 +178,13 @@ RSpec.describe 'Native grouped notifications' do
       warm = Fabricate(:custom_emoji, domain: poll_owner.domain, shortcode: 'grouped_warm')
       cold = Fabricate(:custom_emoji, domain: poll_owner.domain, shortcode: 'grouped_cold', visible_in_picker: false)
       Fabricate(:poll_vote, poll:, choice: 0)
-      Rails.cache.write('emoji:grouped_warm:poll-render.example', warm)
+      EntityCache.instance.emoji([warm.shortcode], poll_owner.domain)
       Rails.cache.delete('emoji:grouped_cold:poll-render.example')
       allow(GroupedNotificationPollReads).to receive(:with).and_call_original
 
       labels = capture_notifications(/\Asql\.qsql(?:\.entity_cache)?\z/) { read_notifications(poll_params) }.map { |event| event.payload[:label] }
       expect(response.parsed_body.dig(:statuses, 0, :poll)).to include(voted: false, own_votes: [], emojis: [include(shortcode: warm.shortcode), include(shortcode: cold.shortcode, visible_in_picker: false)])
-      expect(labels.grep(/PollOwner|PollVoteQueries::(?:Voted|Choices)|EntityCacheQueries::Emojis\[remote\]/)).to contain_exactly('NativeNotificationQueries::PollOwner', 'PollVoteQueries::Voted', 'PollVoteQueries::Choices', 'EntityCacheQueries::Emojis[remote]')
+      expect(labels.grep(/PollVoteQueries::(?:Voted|Choices)|EntityCacheQueries::Emojis\[remote\]/)).to contain_exactly('PollVoteQueries::Voted', 'PollVoteQueries::Choices', 'EntityCacheQueries::Emojis[remote]')
       expect(Rails.cache.read('emoji:grouped_cold:poll-render.example')).to be_a(CustomEmoji).and eq(cold)
       expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: CustomEmoji).once
       expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: ApplicationRecord).twice
@@ -200,27 +195,18 @@ RSpec.describe 'Native grouped notifications' do
       expect(response.parsed_body.dig(:statuses, 0, :poll)).to include(voted: true, own_votes: [1])
     end
 
-    it 'does not repeat the owner statement for two polls by the same account', :aggregate_failures do
-      poll
+    it 'uses the poll owner’s emoji domain when two polls share an owner', :aggregate_failures do
+      Fabricate(:custom_emoji, domain: poll_owner.domain, shortcode: 'grouped_warm')
+      original = poll
       status = Fabricate(:status, account: user.account)
-      other = Fabricate(:poll, status:, account: poll_owner)
+      other = Fabricate(:poll, status:, account: poll_owner, options: ['Other :grouped_warm:', 'Second'])
       status.update_column(:poll_id, other.id)
       candidate_notification(user.account, :poll, other)
 
-      events = Account.cache { capture_notifications('sql.qsql') { read_notifications(poll_params) } }
+      statuses = page(poll_params).fetch('statuses')
 
-      expect(response.parsed_body[:statuses].size).to eq(2)
-      expect(events.count { |event| event.payload[:label] == 'NativeNotificationQueries::PollOwner' }).to eq(1)
-    end
-
-    it 'does not activate the poll source when the page falls back to Rails' do
-      poll
-      direct = read_notifications(poll_params)
-      allow(GroupedNotificationPage).to receive(:new).and_return(instance_double(GroupedNotificationPage, supported?: false))
-      allow(GroupedNotificationPollReads).to receive(:with).and_call_original
-
-      expect(read_notifications(poll_params)).to eq(direct)
-      expect(GroupedNotificationPollReads).to_not have_received(:with)
+      expect(statuses.map { |entry| entry.dig('poll', 'id') }).to eq([other.id.to_s, original.id.to_s])
+      expect(statuses.map { |entry| entry.dig('poll', 'emojis').pluck('shortcode') }).to eq([['grouped_warm'], ['grouped_warm']])
     end
   end
 
@@ -232,16 +218,26 @@ RSpec.describe 'Native grouped notifications' do
     notification = viewer.notifications.find_by!(activity: mention)
     expect(notification).to be_filtered
 
-    expect(expect_parity({ types: %w(mention) }).fetch('notification_groups')).to be_empty
-    expect(expect_parity({ types: %w(mention), include_filtered: 'true' }).dig('notification_groups', 0, 'page_max_id')).to eq(notification.id.to_s)
+    expect(page({ types: %w(mention) }).fetch('notification_groups')).to be_empty
+    expect(page({ types: %w(mention), include_filtered: 'true' }).dig('notification_groups', 0, 'page_max_id')).to eq(notification.id.to_s)
   end
 
-  it 'falls back for unknown parameter shapes and unsupported rows' do
-    expect_parity({ foo: 'bar' }, path: :fallback, reason: :unsupported_params)
-    expect_parity({ types: 'favourite' }, path: :fallback, reason: :unsupported_params)
-    expect_parity({ expand_accounts: 'unexpected' }, path: :fallback, reason: :unsupported_params, status: 400)
+  it 'ignores unknown params and the retired experiment header but still validates expansion', :aggregate_failures do
+    params = { limit: 2 }
+    ordinary = read_notifications(params)
+    expect(ordinary.first).to eq(200)
+    expect(read_notifications(params.merge(foo: 'bar', types: 'favourite'), extra_headers: { 'X-Qsql-Native' => '1' })).to eq(ordinary)
+    expect(page({ expand_accounts: 'unexpected' }, status: 400)).to include('error' => /Invalid value for 'expand_accounts'/)
 
     candidate_notification(user.account, :annual_report, Fabricate(:generated_annual_report, account: user.account))
-    expect(expect_parity({}, path: :fallback, reason: :unsupported_type).dig('notification_groups', 0, 'type')).to eq('annual_report')
+    expect(page({}).dig('notification_groups', 0, 'type')).to eq('annual_report')
+  end
+
+  it 'treats cursors outside bigint as exclusive boundaries, not query errors', :aggregate_failures do
+    params = spa_params.merge(limit: 5)
+    expect(page(params.merge(max_id: 2**63)).fetch('notification_groups')).to eq(page(params).fetch('notification_groups'))
+    expect(page(params.merge(since_id: -(2**63) - 1)).fetch('notification_groups')).to eq(page(params).fetch('notification_groups'))
+    expect(page(params.merge(min_id: 2**63)).fetch('notification_groups')).to be_empty
+    expect(page(params.merge(max_id: -(2**63))).fetch('notification_groups')).to be_empty
   end
 end
