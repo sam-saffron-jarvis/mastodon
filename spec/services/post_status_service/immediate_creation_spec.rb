@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe PostStatusService::ImmediateCreation do
+RSpec.describe Posting::Create do
   let(:account) { Fabricate(:account) }
   let(:media) { Fabricate(:media_attachment, account: account) }
   let(:attributes) do
@@ -31,41 +31,36 @@ RSpec.describe PostStatusService::ImmediateCreation do
     expect(media.reload.status_id).to eq(status.id)
   end
 
-  it 'skips empty scanners only for a new plain request' do
-    allow(ProcessMentionsService).to receive(:new).and_call_original
-    allow(ProcessLinksService).to receive(:new).and_call_original
-
-    status = described_class.call(account, { text: '  Plain text  ' }, allowed_mentions: nil, quoted_status: nil, visibility: :public, native_plain_commit: true)
+  it 'keeps a plain new post free of mentions and linked objects' do
+    status = described_class.call(account, { text: '  Plain text  ' }, allowed_mentions: nil, quoted_status: nil, visibility: :public)
 
     expect(status).to have_attributes(text: 'Plain text', mentions: be_empty, tagged_objects: be_empty)
-    expect(ProcessMentionsService).not_to have_received(:new)
-    expect(ProcessLinksService).not_to have_received(:new)
   end
 
-  it 'does not skip mention safety if the plain hint is set on a rich status' do
+  it 'rejects unexpected mentions before persisting a new status' do
     mentioned = Fabricate(:user).account
 
     expect do
-      described_class.call(account, { text: "Hello @#{mentioned.username}" }, allowed_mentions: [], quoted_status: nil, visibility: :public, native_plain_commit: true)
+      described_class.call(account, { text: "Hello @#{mentioned.username}" }, allowed_mentions: [], quoted_status: nil, visibility: :public)
     end.to raise_error(PostStatusService::UnexpectedMentionsError)
   end
 
-  it 'persists both the draft and its media when the plain hint is set' do
+  it 'persists both the draft and its media' do
     attributes
     allow(StatusGraphQueries::InsertStatus).to receive(:call).and_call_original
 
     status = described_class.call(account, attributes.except(:poll_attributes), allowed_mentions: nil, quoted_status: nil,
-                                  visibility: :public, native_plain_commit: true)
+                                  visibility: :public)
 
     expect(media.reload.status_id).to eq(status.id)
     expect(StatusGraphQueries::InsertStatus).to have_received(:call).once
   end
 
-  it 'keeps a reply on its existing conversation even when given the plain hint' do
+  it 'keeps a reply on its existing conversation' do
     thread = Fabricate(:status)
     events = capture_notifications('sql.qsql') do
       status = described_class.call(account, { text: 'Reply draft', ordered_media_attachment_ids: [], thread: thread },
-                                    allowed_mentions: nil, quoted_status: nil, visibility: :public, native_plain_commit: true)
+                                    allowed_mentions: nil, quoted_status: nil, visibility: :public)
       expect(status.conversation_id).to eq(thread.conversation_id)
     end
 
@@ -79,7 +74,7 @@ RSpec.describe PostStatusService::ImmediateCreation do
       expect do
         ApplicationRecord.transaction(requires_new: true) do
           status = described_class.call(account, { text: 'Plain draft', ordered_media_attachment_ids: [] },
-                                        allowed_mentions: nil, quoted_status: nil, visibility: :public, native_plain_commit: true)
+                                        allowed_mentions: nil, quoted_status: nil, visibility: :public)
           expect(status).to be_persisted
           expect(status.conversation.parent_status_id).to eq(status.id)
           raise ActiveRecord::Rollback
@@ -102,7 +97,7 @@ RSpec.describe PostStatusService::ImmediateCreation do
       expect do
         ApplicationRecord.transaction(requires_new: true) do
           described_class.call(account, { text: 'Valid before insertion', ordered_media_attachment_ids: [] },
-                                allowed_mentions: nil, quoted_status: nil, visibility: :public, native_plain_commit: true)
+                                allowed_mentions: nil, quoted_status: nil, visibility: :public)
         end
       end.to raise_error(Mastodon::Persistence::NotNullViolation) { |error| expect(error.message).to include('text') }
     end.to not_change(Status, :count).and not_change(Conversation, :count)

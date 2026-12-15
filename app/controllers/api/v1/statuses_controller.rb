@@ -40,14 +40,7 @@ class Api::V1::StatusesController < Api::BaseController
 
   def create
     values = status_params
-    idempotency = request.headers['Idempotency-Key']
-    native_keyed_create = idempotency.present? && NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
-    plain = (idempotency.blank? || native_keyed_create) && plain_status_write_response?(values)
-    poll = idempotency.blank? && plain_poll_status_write?(values)
-    scheduled_plain = idempotency.blank? && plain_scheduled_status_write?(values)
-    photo = idempotency.blank? && photo_status_write?(values)
-    service = PostStatusService.new
-    @status = service.call(
+    @status = PostStatusService.new.call(
       current_user.account,
       text: values[:status],
       thread: @thread,
@@ -59,23 +52,14 @@ class Api::V1::StatusesController < Api::BaseController
       visibility: values[:visibility],
       language: values[:language],
       scheduled_at: values[:scheduled_at],
-      application: status_creation_application(plain || scheduled_plain || native_keyed_create || @standalone_reply_candidate || photo || poll),
+      application: doorkeeper_token.application,
       poll: values[:poll],
       allowed_mentions: values[:allowed_mentions],
-      idempotency:,
-      with_rate_limit: true,
-      native_plain_commit: plain || @standalone_reply_candidate,
-      native_plain_schedule: scheduled_plain,
-      native_keyed_create:,
-      native_photo_commit: photo,
-      native_poll_commit: poll
+      idempotency: request.headers['Idempotency-Key'],
+      with_rate_limit: true
     )
 
-    standalone_poll = service.standalone_poll_created?
-    standalone_reply = @standalone_reply_candidate && service.standalone_status?
-    relationships = create_response_relationships(service.native_plain_response? || service.standalone_photo? || standalone_reply || standalone_poll)
-    NativeStatusPollRender.attach(@status) if standalone_poll && relationships&.direct?
-    render json: @status, serializer: serializer_for_status, relationships:, native_status_writer: relationships&.direct?
+    render json: @status, serializer: serializer_for_status
   rescue PostStatusService::UnexpectedMentionsError => e
     render json: unexpected_accounts_error_json(e), status: 422
   end
@@ -142,86 +126,10 @@ class Api::V1::StatusesController < Api::BaseController
     @doorkeeper_token
   end
 
-  def find_bearer_owner(token)
-    return super unless action_name == 'create' && native_status_creation_request?(token) && token.resource_owner_id
-    return super unless NativeApiAuth.status_create_owner_connection?
-
-    NativeApiAuth.status_create_owner(token)
-  end
-
   def track_access_token_last_use(token)
-    if @native_status_show_id && token.resource_owner_id && @current_user&.account
-      return NativeApiAuth.track_guarded_last_use(token, request)
-    end
+    return NativeApiAuth.track_guarded_last_use(token, request) if @native_status_show_id && token.resource_owner_id && @current_user&.account
 
-    return super unless action_name == 'create' && native_status_creation_request?(token) && token.resource_owner_id
-
-    NativeApiAuth.track_status_create_last_use(token, request)
-  end
-
-  def status_creation_application(native_lookup)
-    token = doorkeeper_token
-    return token.application if plain_status_runtime?
-    return token.application unless native_lookup && native_status_creation_request?(token)
-
-    NativeApiAuth.status_create_application(token)
-  end
-
-  def plain_status_runtime?
-    Status.respond_to?(:plain_record?) && Status.plain_record?
-  end
-
-  def native_status_creation_request?(token)
-    request.post? && request.path_info == '/api/v1/statuses' && request.get_header('HTTP_COOKIE').blank? && token.instance_of?(Doorkeeper::AccessToken)
-  end
-
-  def create_response_relationships(plain)
-    if native_write_enabled?
-      native_write(:status_create) { NativeWriteStatusRelationships.for(@status, current_account) if plain }
-    elsif plain
-      NativeWriteStatusRelationships.for(@status, current_account)
-    end
-  rescue NativeWriteStatusRelationships::ReadError
-    # The post and its jobs already committed; only fall back to stock rendering.
-    ActiveSupport::Notifications.instrument('native.write_spike', endpoint: :status_create, path: :stock, reason: :read_error) if native_write_enabled?
-    nil
-  end
-
-  def plain_status_write_response?(values)
-    return false unless values.each_key.all? { |key| key == 'status' || key == 'language' || key == 'visibility' }
-
-    plain_status_write_text?(values)
-  end
-
-  def plain_poll_status_write?(values)
-    reply = values.key?(:in_reply_to_id)
-    return false if reply && !@standalone_reply_candidate
-
-    allowed_keys = reply ? %w(status language visibility poll in_reply_to_id) : %w(status language visibility poll)
-    values[:poll].is_a?(ActionController::Parameters) && values[:poll].present? &&
-      values.each_key.all? { |key| allowed_keys.include?(key) } && plain_status_write_text?(values) &&
-      Extractor.extract_hashtags(values[:status].strip).empty? && Extractor.extract_urls_with_indices(values[:status]).empty? &&
-      NativeApiAuth.status_creation_request?(request)
-  end
-
-  def plain_scheduled_status_write?(values)
-    values[:scheduled_at].is_a?(String) && values[:scheduled_at].present? &&
-      values.each_key.all? { |key| %w(status language visibility scheduled_at).include?(key) } &&
-      plain_status_write_text?(values) && NativeApiAuth.status_creation_request?(request)
-  end
-
-  def photo_status_write?(values)
-    return false unless values[:media_ids].is_a?(Array) && values[:media_ids].size == 1 && values[:status].present?
-    return false unless params.keys.all? { |key| %w(controller action status media_ids visibility).include?(key) }
-    return false if native_write_enabled? # The experimental response path takes a Rails lease.
-
-    plain_status_write_text?(values) && NativeApiAuth.status_creation_request?(request) && HomeTimelineDatabase.status_photo_creation_writer_available?
-  end
-
-  def plain_status_write_text?(values)
-    text = values[:status]
-    visibility = values[:visibility]
-    text.is_a?(String) && !text.match?(%r{[#@:/]}) && (visibility.nil? || visibility == 'public')
+    super
   end
 
   def set_statuses
@@ -280,17 +188,13 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def set_thread
-    @standalone_reply_candidate = false
     id = status_params[:in_reply_to_id]
     return if id.blank?
 
     if canonical_status_id?(id)
-      standalone = standalone_reply_request?
-      source = standalone ? HomeTimelineDatabase : Qsql.source
-      row = snapshot_reply_parent(source, id)
+      row = snapshot_reply_parent(id)
       if row != :stock
         @thread = visible_reply_parent(row)
-        @standalone_reply_candidate = standalone && PostStatusService::StandalonePlainCreation.reply_parent?(@thread)
         return
       end
     end
@@ -301,33 +205,15 @@ class Api::V1::StatusesController < Api::BaseController
     render json: { error: I18n.t('statuses.errors.in_reply_not_found') }, status: 404
   end
 
-  def standalone_reply_request?
-    return false if plain_status_runtime?
-    return false unless NativeApiAuth.status_creation_request?(request) && native_status_creation_request?(doorkeeper_token)
-    return false if request.get_header('HTTP_IDEMPOTENCY_KEY')
-    return false unless (params.keys - %w(controller action status language visibility in_reply_to_id poll)).empty?
-    return false if params.key?(:poll) && !(params[:poll].is_a?(ActionController::Parameters) && params[:poll].present?)
-    return false unless params[:language].nil? || params[:language].is_a?(String)
-    return false unless params[:visibility].nil? || params[:visibility] == 'public'
-    return false unless PostStatusService::StandalonePlainCreation.plain_reply_text?(status_params[:status])
-    return false unless (status_params[:visibility] || current_user.setting_default_privacy).to_s == 'public' && !current_account.silenced?
-
-    PostStatusService::StandalonePlainCreation.reply_candidate?(current_account)
-  end
-
-  def snapshot_reply_parent(source, id)
-    source.with(connection_owner: ApplicationRecord) do |db|
-      reply_parent_row(db, id)
+  def snapshot_reply_parent(id)
+    viewer = current_account
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer.id, viewer_domain: viewer.domain)
     rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)
 
       :stock
     end
-  end
-
-  def reply_parent_row(db, id)
-    viewer = current_account
-    NativeStatusContextQueries::RootStatus.call(db, id: id.to_i, viewer_id: viewer.id, viewer_domain: viewer.domain)
   end
 
   def visible_reply_parent(row)

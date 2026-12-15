@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
-class PostStatusService::ImmediateCreation
+module Posting::Create
   class << self
-    def call(account, attributes, allowed_mentions:, quoted_status:, visibility:, native_plain_commit: false)
+    def call(account, attributes, allowed_mentions:, quoted_status:, visibility:)
       status = Status.new(attributes, account: account)
       status.rate_limit = attributes[:rate_limit] if attributes.key?(:rate_limit)
 
       # Fresh drafts have no existing mentions or links to remove. Rich text
       # still runs both scanners before the direct-quote mention safeguard.
-      scan = !(native_plain_commit || quoted_status) || !PostStatusService::StandalonePlainCreation.plain_reply_text?(status.text)
+      scan = !quoted_status || scan_quote_text?(status.text)
       ProcessMentionsService.new.call(status) if scan
       validate_mentions!(status, allowed_mentions: allowed_mentions, quoted_status: quoted_status, visibility: visibility)
       ProcessLinksService.new.call(status) if scan
@@ -29,6 +29,11 @@ class PostStatusService::ImmediateCreation
     end
 
     private
+
+    def scan_quote_text?(text)
+      !text.is_a?(String) || !text.valid_encoding? || text.match?(%r{[#@:/]}) || Account::MENTION_RE.match?(text) ||
+        Extractor.extract_hashtags(text).any? || Extractor.extract_urls_with_indices(text).any?
+    end
 
     def with_claimable_media(status)
       attachments = status.media_attachments
