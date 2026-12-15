@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Admin::Metrics::Measure::InstanceMediaAttachmentsMeasure < Admin::Metrics::Measure::BaseMeasure
-  include Admin::Metrics::Measure::QueryHelper
+  include Admin::Metrics::Measure::InstanceQueryHelper
   include ActionView::Helpers::NumberHelper
 
   def self.with_params?
@@ -27,42 +27,10 @@ class Admin::Metrics::Measure::InstanceMediaAttachmentsMeasure < Admin::Metrics:
   protected
 
   def perform_total_query
-    domain = params[:domain]
-    domain = Instance.by_domain_and_subdomains(params[:domain]).pluck(:domain) if params[:include_subdomains]
-    MediaAttachment.joins(:account).merge(Account.where(domain: domain)).sum(MediaAttachment.combined_media_file_size)
+    instance_total(AdminMetricQueries::MediaTotal)
   end
 
-  def perform_previous_total_query
-    nil
-  end
-
-  def sql_array
-    [sql_query_string, { start_at: @start_at, end_at: @end_at, domain: params[:domain] }]
-  end
-
-  def sql_query_string
-    <<~SQL.squish
-      SELECT axis.*, (
-        WITH new_media_attachments AS (
-          SELECT #{media_size_total} AS size
-          FROM media_attachments
-          INNER JOIN accounts ON accounts.id = media_attachments.account_id
-          WHERE media_attachments.id >= (date_part('epoch', date_trunc('day', axis.period)::date) * 1000)::bigint << 16 AND media_attachments.id < ((date_part('epoch', date_trunc('day', axis.period)::date + ('1 day')::interval)) * 1000)::bigint << 16
-            AND #{account_domain_sql(params[:include_subdomains])}
-        )
-        SELECT COALESCE(SUM(size), 0) FROM new_media_attachments
-      ) AS value
-      FROM (
-        #{generated_series_days}
-      ) AS axis
-    SQL
-  end
-
-  def media_size_total
-    MediaAttachment.combined_media_file_size.to_sql
-  end
-
-  def params
-    @params.permit(:domain, :include_subdomains)
+  def perform_data_query
+    instance_days(AdminMetricQueries::MediaDaily)
   end
 end

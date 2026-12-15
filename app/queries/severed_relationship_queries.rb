@@ -35,13 +35,13 @@ module SeveredRelationshipQueries
       remote_account_id = :remote_account_id
     WHERE id = :id RETURNING id, updated_at
   SQL
-  InsertAll = one <<~SQL
+  InsertAll = column <<~SQL
     INSERT INTO severed_relationships (direction, languages, notify, show_reblogs, created_at, updated_at, local_account_id, relationship_severance_event_id, remote_account_id)
     SELECT (r->>'direction')::integer, ARRAY(SELECT jsonb_array_elements_text(r->'languages')),
            (r->>'notify')::boolean, (r->>'show_reblogs')::boolean, :now, :now,
            (r->>'local_account_id')::bigint, (r->>'relationship_severance_event_id')::bigint,
            (r->>'remote_account_id')::bigint
-    FROM jsonb_array_elements(:rows::jsonb) AS r
+    FROM jsonb_array_elements(:rows::text::jsonb) AS r
     RETURNING id
   SQL
   Delete = exec 'DELETE FROM severed_relationships WHERE id = :id'

@@ -15,7 +15,7 @@ class Admin::Metrics::Dimension::SpaceUsageDimension < Admin::Metrics::Dimension
   end
 
   def postgresql_size
-    value = ActiveRecord::Base.connection.execute('SELECT pg_database_size(current_database())').first['pg_database_size']
+    value = Account.read { |db| AdminMetricQueries::DatabaseSize.call(db) }
 
     {
       key: 'postgresql',
@@ -37,14 +37,7 @@ class Admin::Metrics::Dimension::SpaceUsageDimension < Admin::Metrics::Dimension
   end
 
   def media_size
-    value = [
-      MediaAttachment.sum(MediaAttachment.combined_media_file_size),
-      CustomEmoji.sum(:image_file_size),
-      PreviewCard.sum(:image_file_size),
-      Account.sum(Arel.sql('COALESCE(avatar_file_size, 0) + COALESCE(header_file_size, 0)')),
-      Backup.sum(:dump_file_size),
-      SiteUpload.sum(:file_file_size),
-    ].sum
+    value = Account.read { |db| AdminMetricQueries::MediaSize.call(db) }.to_i
 
     {
       key: 'media',

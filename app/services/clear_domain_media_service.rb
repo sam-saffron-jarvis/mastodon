@@ -23,8 +23,15 @@ class ClearDomainMediaService < BaseService
   end
 
   def clear_account_attachments!
-    media_from_blocked_domain.reorder(nil).find_in_batches do |attachments|
+    domains = Instance.by_domain_and_subdomains(blocked_domain).pluck(:domain)
+    after_id = 0
+    loop do
+      rows = DomainBlock.read { |db| DomainBlockQueries::MediaBatch.call(db, domains:, after_id:) }
+      break if rows.empty?
+
+      attachments = rows.map { |row| MediaAttachment.instantiate(row.to_h) }
       AttachmentBatch.new(MediaAttachment, attachments).clear
+      after_id = rows.last.id
     end
   end
 
@@ -40,10 +47,6 @@ class ClearDomainMediaService < BaseService
 
   def blocked_domain_accounts
     Account.by_domain_and_subdomains(blocked_domain)
-  end
-
-  def media_from_blocked_domain
-    MediaAttachment.joins(:account).merge(blocked_domain_accounts)
   end
 
   def emojis_from_blocked_domains

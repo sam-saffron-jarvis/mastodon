@@ -13,6 +13,12 @@ module DomainBlockQueries
 
   # Page over just the affected domains. Recheck domain membership and the
   # timestamp on each write: moderation by an individual admin must survive.
+  MediaBatch = many <<~SQL
+    SELECT m.* FROM media_attachments m JOIN accounts a ON a.id = m.account_id
+    WHERE a.domain = ANY(:domains::varchar[]) AND m.id > :after_id
+    ORDER BY m.id LIMIT 1000
+  SQL
+
   DomainAccounts = column <<~SQL
     SELECT id FROM accounts WHERE domain = ANY(:domains::varchar[])
       AND id > :after_id /*suspended_by_block*/
