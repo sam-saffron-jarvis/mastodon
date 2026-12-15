@@ -15,11 +15,11 @@ module Account::Merging
     move_rows(MediaAttachment.each_for_account(old_id), :account_id, old_id) { |row| row.update!(account_id: id) }
     move_rows(Poll.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     move_rows(Report.each_filed_by(old_id), :account_id, old_id) { |row| row.update!(account_id: id) }
-    move(Tombstone, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    move_rows(Tombstone.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     FavouriteRepository.reattribute(old_id, id)
     move_rows(Follow.each_outgoing(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     FollowRequests.reassign!(old_id, id, :outgoing)
-    move(Block, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    move_rows(Block.outgoing(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     NativeMute.reattribute(:account_id, old_id, id)
     AccountPin.reassign_outgoing!(old_id, id)
     AccountStat.reassign_account!(old_id, id)
@@ -37,7 +37,7 @@ module Account::Merging
     reattribute_notification_senders(NotificationRequest, old_id, id)
     move_rows(Follow.each_incoming(old_id), :target_account_id, old_id) { |row| row.update_attribute(:target_account_id, id) }
     FollowRequests.reassign!(old_id, id, :incoming)
-    move(Block, target_account_id: old_id) { |row| row.update_attribute(:target_account_id, id) }
+    move_rows(Block.incoming(old_id), :target_account_id, old_id) { |row| row.update_attribute(:target_account_id, id) }
     NativeMute.reattribute(:target_account_id, old_id, id)
     AccountPin.reassign_incoming!(old_id, id)
     AccountNote.reassign_incoming!(old_id, id)
@@ -63,17 +63,6 @@ module Account::Merging
 
   # A duplicate relationship must not abort all subsequent rows. Recover only
   # after rolling back this row's savepoint.
-  def move(model, ownership, &block)
-    column, owner = ownership.first
-    records = if model == Block
-                column == :account_id ? Block.outgoing(owner) : Block.incoming(owner)
-              else
-                model.where(ownership)
-              end
-    move_rows(records, column, owner, &block)
-  end
-  private_class_method :move
-
   def move_rows(records, column, owner)
     records.each do |record|
       raise ArgumentError, "#{record.class} returned an unrelated #{column}" unless record.public_send(column) == owner

@@ -30,6 +30,20 @@ RSpec.describe Account::Merging do
         .and change { reverse_follow.reload.target_account_id }.to(account.id)
     end
 
+    it 'transfers only tombstones owned by the merged account, preserving their deletion evidence', :aggregate_failures do
+      uri = 'https://elsewhere.example/objects/1'
+      ordinary = Fabricate(:tombstone, account: other_account, uri: uri)
+      moderated = Fabricate(:tombstone, account: other_account, uri: uri, by_moderator: true)
+      unrelated = Fabricate(:tombstone, uri: uri)
+      unrelated_owner = unrelated.account_id
+
+      account.merge_with!(other_account)
+
+      expect(ordinary.reload).to have_attributes(account_id: account.id, uri: uri, by_moderator: nil)
+      expect(moderated.reload).to have_attributes(account_id: account.id, uri: uri, by_moderator: true)
+      expect(unrelated.reload).to have_attributes(account_id: unrelated_owner, uri: uri)
+    end
+
     it 'transfers filed reports but keeps unrelated reporters and target evidence intact' do
       sent = Fabricate(:report, account: other_account, status_ids: [status.id])
       received = Fabricate(:report, target_account: other_account)
