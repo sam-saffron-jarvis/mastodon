@@ -20,7 +20,7 @@ class GroupedNotificationPage
       accounts = HomeStatusPage.load_authors(db, rows.values.map(&:target_account_id).uniq)
       reports = rows.transform_values do |row|
         Report.instantiate(row.to_h.except(:collection_ids).stringify_keys).tap do |report|
-          report.association(:target_account).target = accounts[report.target_account_id]
+          report.preload_target_account(accounts[report.target_account_id])
         end
       end
 

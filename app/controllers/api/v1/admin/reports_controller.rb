@@ -72,15 +72,11 @@ class Api::V1::Admin::ReportsController < Api::BaseController
   private
 
   def set_reports
-    @reports = filtered_reports.order(id: :desc).with_accounts.to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    @reports = ReportFilter.new(filter_params).api_page(limit: limit_param(LIMIT), max_id: params[:max_id], since_id: params[:since_id], min_id: params[:min_id])
   end
 
   def set_report
     @report = Report.find(params[:id])
-  end
-
-  def filtered_reports
-    ReportFilter.new(filter_params).results
   end
 
   def report_params

@@ -6,7 +6,7 @@ module Admin
 
     def index
       authorize :report, :index?
-      @reports = filtered_reports.page(params[:page])
+      @reports, @evidence_counts = ReportFilter.new(filter_params).review_page(params[:page])
     end
 
     def show
@@ -50,10 +50,6 @@ module Admin
     end
 
     private
-
-    def filtered_reports
-      ReportFilter.new(filter_params).results.order(id: :desc).includes(:account, :target_account, :collections)
-    end
 
     def filter_params
       params.slice(*ReportFilter::KEYS).permit(*ReportFilter::KEYS)

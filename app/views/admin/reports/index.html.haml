@@ -67,11 +67,11 @@
 
               %span.report-card__summary__item__content__icon{ title: t('admin.accounts.media_attachments') }
                 = material_symbol('photo_camera')
-                = report.media_attachments_count
+                = @evidence_counts[report.id]&.media_count || 0
 
               %span.report-card__summary__item__content__icon{ title: t('admin.accounts.collections') }
                 = material_symbol('category')
-                = report.collections.size
+                = @evidence_counts[report.id]&.collection_count || 0
 
               - if report.forwarded?
                 ·

@@ -281,4 +281,19 @@ RSpec.describe 'Reports' do
   def create_an_action_log
     change(Admin::ActionLog, :count).by(1)
   end
+
+  describe 'report queue cursors' do
+    it 'takes the closest older-to-newer window for min_id, returning it newest first' do
+      target = Fabricate(:account)
+      lower, first, second = Fabricate.times(3, :report, target_account: target)
+      Fabricate(:report, target_account: target, action_taken_at: 1.day.ago)
+      upper = Fabricate(:report, target_account: target)
+      Fabricate(:report, target_account: target)
+
+      get '/api/v1/admin/reports', headers:, params: { target_account_id: target.id, min_id: lower.id, since_id: upper.id, max_id: upper.id, limit: 2 }
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body.pluck(:id)).to eq [second.id.to_s, first.id.to_s]
+    end
+  end
 end

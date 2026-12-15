@@ -119,6 +119,48 @@ module ReportQueries
   Delete = exec 'DELETE FROM reports WHERE id = :id'
   Touch = exec 'UPDATE reports SET updated_at = :updated_at WHERE id = :id'
 
+  fragment :review_queue, <<~SQL.squish
+    FROM reports WHERE TRUE /*reporter*/ /*target*/ /*resolution*/
+      /*target_domain*/ /*local_target*/ /*remote_target*/
+  SQL
+
+  ReviewQueueCount = value 'SELECT COUNT(*) {review_queue}'
+  ReviewQueuePage = many <<~SQL
+    SELECT #{COLUMNS} {review_queue} /*before*/ /*after*/
+    /*order*/ LIMIT :limit /*offset*/
+  SQL
+  [ReviewQueueCount, ReviewQueuePage].each do |query|
+    query.optional(:reporter, 'AND account_id = :reporter_id')
+      .optional(:target, 'AND target_account_id = :target_id')
+      .optional(:open, resolution: 'AND action_taken_at IS NULL')
+      .optional(:closed, resolution: 'AND action_taken_at IS NOT NULL')
+      .optional(:target_domain, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = reports.target_account_id AND lower(a.domain) = lower(:domain))')
+      .optional(:local_target, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = reports.target_account_id AND a.domain IS NULL)')
+      .optional(:remote_target, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = reports.target_account_id AND a.domain IS NOT NULL)')
+  end
+  ReviewQueuePage.optional(:before, 'AND id < :before_id')
+    .optional(:after, 'AND id > :after_id')
+    .optional(:newest_first, order: 'ORDER BY id DESC')
+    .optional(:oldest_first, order: 'ORDER BY id ASC')
+    .optional(:offset, 'OFFSET :offset')
+
+  fragment :media_total, <<~SQL.squish
+    COALESCE(SUM(COALESCE(cardinality(s.ordered_media_attachment_ids), (
+      SELECT COUNT(*) FROM media_attachments m WHERE m.status_id = s.id
+    ))), 0)::bigint
+  SQL
+
+  QueueEvidenceCounts = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT r.id,
+           (SELECT COUNT(*) FROM collection_reports c WHERE c.report_id = r.id) AS collection_count,
+           (SELECT {media_total} FROM statuses s WHERE s.id = ANY(r.status_ids)) AS media_count
+    FROM reports r WHERE r.id = ANY(:ids::bigint[])
+  SQL
+
+  PendingCount = value 'SELECT COUNT(*) FROM reports WHERE action_taken_at IS NULL'
+  OpenedCount = value 'SELECT COUNT(*) FROM reports WHERE created_at BETWEEN :start_at AND :end_at'
+  ResolvedCount = value 'SELECT COUNT(*) FROM reports WHERE action_taken_at BETWEEN :start_at AND :end_at'
+
   # Moderators must still be able to inspect preserved statuses, including
   # private posts and soft-deleted evidence. Access is checked on the report.
   EvidenceStatuses = many(<<~SQL).skip_if_empty(:ids)
@@ -143,10 +185,7 @@ module ReportQueries
   SQL
 
   EvidenceMediaCount = value <<~SQL
-    SELECT COALESCE(SUM(COALESCE(cardinality(s.ordered_media_attachment_ids), (
-      SELECT COUNT(*) FROM media_attachments m WHERE m.status_id = s.id
-    ))), 0)::bigint
-    FROM statuses s WHERE s.id = ANY(:ids::bigint[])
+    SELECT {media_total} FROM statuses s WHERE s.id = ANY(:ids::bigint[])
   SQL
 
   HasUnresolvedSibling = value <<~SQL

@@ -43,4 +43,27 @@ RSpec.describe ReportFilter do
         .and not_include(non_matching_report)
     end
   end
+
+  describe '#review_page' do
+    it 'filters by domain and reporter before counting and paginating, with per-report evidence counts' do
+      reporter = Fabricate(:account)
+      target = Fabricate(:account, domain: 'matches.example')
+      first = Fabricate(:report, account: reporter, target_account: target)
+      second = Fabricate(:report, account: reporter, target_account: target)
+      second.collections << Fabricate(:collection, account: target)
+      Fabricate(:report, account: reporter, target_account: target, action_taken_at: 1.day.ago)
+      Fabricate(:report, account: reporter)
+      Fabricate(:report, target_account: target)
+      allow(Kaminari.config).to receive(:default_per_page).and_return(1)
+
+      filter = described_class.new(account_id: reporter.id, target_origin: 'remote', by_target_domain: 'MATCHES.EXAMPLE')
+      newest, evidence = filter.review_page(1)
+      oldest, = filter.review_page(2)
+
+      expect(newest.total_count).to eq 2
+      expect(newest.to_a).to eq [second]
+      expect(oldest.to_a).to eq [first]
+      expect(evidence.fetch(second.id).collection_count).to eq 1
+    end
+  end
 end

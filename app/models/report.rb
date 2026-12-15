@@ -82,23 +82,6 @@ class Report
   validate :validate_rule_ids_absence
   validate :validate_rule_ids
 
-  class AssociationProxy
-    def initialize
-      @loaded = false
-    end
-
-    attr_accessor :target
-
-    def loaded?
-      @loaded
-    end
-
-    def target=(value)
-      @loaded = true
-      @target = value
-    end
-  end
-
   class CollectionsProxy
     include Enumerable
 
@@ -206,22 +189,6 @@ class Report
       dup_collection.tap { |c| c.conditions[:resolved] = true }
     end
 
-    def with_accounts
-      self
-    end
-
-    def includes(*)
-      self
-    end
-
-    def preload(*)
-      self
-    end
-
-    def references(*)
-      self
-    end
-
     def order(ordering = nil)
       return self if ordering.nil?
 
@@ -302,26 +269,6 @@ class Report
 
     def select(*columns)
       columns.size == 1 ? pluck(columns.first) : to_a
-    end
-
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      records = to_a
-      Kaminari.paginate_array(records, total_count: records.size).page(number).per(per)
-    end
-
-    def to_a_paginated_by_id(limit, options = {})
-      opts = options.to_h.symbolize_keys
-      limit = limit.to_i
-      if opts[:min_id].present?
-        scope = where(id_gt: opts[:min_id].to_i)
-        scope = scope.where(id_lt: opts[:max_id].to_i) if opts[:max_id].present?
-        scope.order(id: :asc).limit(limit).to_a.reverse
-      else
-        scope = order(id: :desc).limit(limit)
-        scope = scope.where(id_lt: opts[:max_id].to_i) if opts[:max_id].present?
-        scope = scope.where(id_gt: opts[:since_id].to_i) if opts[:since_id].present?
-        scope.to_a
-      end
     end
 
     def find_each(&block)
@@ -636,10 +583,6 @@ class Report
       Collection.new.where(conditions || {}, **kwargs)
     end
 
-    def includes(*)
-      Collection.new
-    end
-
     def order(ordering = nil)
       Collection.new.order(ordering)
     end
@@ -691,7 +634,6 @@ class Report
     @destroyed = false
     @category_changed = true
     @rule_ids_changed = true
-    @associations = {}
     @collection_ids_cache = nil
     @pending_collection_ids = nil
     super(attributes || {})
@@ -751,73 +693,76 @@ class Report
     account&.local? || false
   end
 
-  def association(name)
-    @associations ||= {}
-    @associations[name.to_sym] ||= AssociationProxy.new
+  def preload_review_accounts(accounts)
+    @account = accounts[account_id]
+    preload_target_account(accounts[target_account_id])
+    @assigned_account = accounts[assigned_account_id]
+    @action_taken_by_account = accounts[action_taken_by_account_id]
+    self
+  end
+
+  def preload_target_account(record)
+    @target_account = record
+    self
   end
 
   def account
-    cached = association(:account)
-    return cached.target if cached.loaded?
+    return @account if defined?(@account) && @account&.id == account_id
 
-    association(:account).target = account_id && Account.find_by(id: account_id)
+    @account = account_id && Account.find_by(id: account_id)
   end
 
   def account=(value)
     remember_association(:account, value)
-    association(:account).target = value
+    @account = value
     self.account_id = value&.id
   end
 
   def target_account
-    cached = association(:target_account)
-    return cached.target if cached.loaded?
+    return @target_account if defined?(@target_account) && @target_account&.id == target_account_id
 
-    association(:target_account).target = target_account_id && Account.find_by(id: target_account_id)
+    @target_account = target_account_id && Account.find_by(id: target_account_id)
   end
 
   def target_account=(value)
     remember_association(:target_account, value)
-    association(:target_account).target = value
+    preload_target_account(value)
     self.target_account_id = value&.id
   end
 
   def action_taken_by_account
-    cached = association(:action_taken_by_account)
-    return cached.target if cached.loaded?
+    return @action_taken_by_account if defined?(@action_taken_by_account) && @action_taken_by_account&.id == action_taken_by_account_id
 
-    association(:action_taken_by_account).target = action_taken_by_account_id && Account.find_by(id: action_taken_by_account_id)
+    @action_taken_by_account = action_taken_by_account_id && Account.find_by(id: action_taken_by_account_id)
   end
 
   def action_taken_by_account=(value)
     remember_association(:action_taken_by_account, value)
-    association(:action_taken_by_account).target = value
+    @action_taken_by_account = value
     self.action_taken_by_account_id = value&.id
   end
 
   def assigned_account
-    cached = association(:assigned_account)
-    return cached.target if cached.loaded?
+    return @assigned_account if defined?(@assigned_account) && @assigned_account&.id == assigned_account_id
 
-    association(:assigned_account).target = assigned_account_id && Account.find_by(id: assigned_account_id)
+    @assigned_account = assigned_account_id && Account.find_by(id: assigned_account_id)
   end
 
   def assigned_account=(value)
     remember_association(:assigned_account, value)
-    association(:assigned_account).target = value
+    @assigned_account = value
     self.assigned_account_id = value&.id
   end
 
   def application
-    cached = association(:application)
-    return cached.target if cached.loaded?
+    return @application if defined?(@application) && @application&.id == application_id
 
-    association(:application).target = application_id && Doorkeeper::Application.find_by(id: application_id)
+    @application = application_id && Doorkeeper::Application.find_by(id: application_id)
   end
 
   def application=(value)
     remember_association(:application, value)
-    association(:application).target = value
+    @application = value
     self.application_id = value&.id
   end
 
@@ -1059,7 +1004,9 @@ class Report
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    @associations = {}
+    %i[@account @target_account @assigned_account @action_taken_by_account @application].each do |name|
+      remove_instance_variable(name) if instance_variable_defined?(name)
+    end
     @collections_proxy = CollectionsProxy.new(self)
     @collection_ids_cache = nil
     self
