@@ -14,6 +14,20 @@ module AccountDomainBlockQueries
     WHERE account_id = :account_id AND domain = ANY(:domains::text[])
   SQL
 
+  PreviewCounts = one <<~SQL
+    SELECT (
+      SELECT count(*) FROM follows f
+      JOIN accounts peer ON peer.id = f.target_account_id
+      WHERE f.account_id = :account_id
+        AND peer.domain IS NOT DISTINCT FROM :domain AND peer.requested_deletion_at IS NULL
+    ) AS following_count, (
+      SELECT count(*) FROM follows f
+      JOIN accounts peer ON peer.id = f.account_id
+      WHERE f.target_account_id = :account_id
+        AND peer.domain IS NOT DISTINCT FROM :domain AND peer.requested_deletion_at IS NULL
+    ) AS followers_count
+  SQL
+
   DomainBlockPage = many <<~SQL
     SELECT id, domain FROM account_domain_blocks
     WHERE account_id = :account_id /*before*/ /*after*/

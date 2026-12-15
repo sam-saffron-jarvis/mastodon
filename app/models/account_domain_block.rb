@@ -154,6 +154,10 @@ class AccountDomainBlock
       read { |db| AccountDomainBlockQueries::DomainsForAccount.call(db, account_id:) }
     end
 
+    def preview_counts(account_id, domain)
+      read { |db| AccountDomainBlockQueries::PreviewCounts.call(db, account_id:, domain:) }
+    end
+
     def page_for_account(account_id, limit:, max_id:, since_id:)
       binds = { account_id:, limit: }
       parts = []
