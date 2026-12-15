@@ -11,6 +11,26 @@ RSpec.describe Admin::Metrics::Measure::TagServersMeasure do
   let(:end_at)   { Time.now.utc }
   let(:params) { ActionController::Parameters.new(id: tag.id) }
 
+  describe 'Totals' do
+    it 'counts distinct remote servers separately for the current and previous periods', :aggregate_failures do
+      current = Fabricate(:account, domain: 'current.example')
+      previous = Fabricate(:account, domain: 'previous.example')
+      discarded = Fabricate(:account, domain: 'discarded.example')
+      untagged = Fabricate(:account, domain: 'untagged.example')
+      2.times { Fabricate(:status, account: current, created_at: 1.day.ago).tags << tag }
+      Fabricate(:status, account: previous, created_at: 3.days.ago).tags << tag
+      Fabricate(:status, created_at: 1.day.ago).tags << tag
+      Fabricate(:status, account: untagged, created_at: 1.day.ago)
+      removed = Fabricate(:status, account: discarded, created_at: 1.day.ago)
+      removed.tags << tag
+      removed.discard!
+
+      expect(subject.total).to eq(1)
+      expect(subject.previous_total).to eq(1)
+      expect(subject.data).to include(include(date: 1.day.ago.midnight.to_time, value: '3'))
+    end
+  end
+
   describe '#data' do
     context 'with tagged statuses' do
       let(:alice) { Fabricate(:account, domain: 'alice.example') }

@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
 class Admin::Metrics::Measure::TagServersMeasure < Admin::Metrics::Measure::BaseMeasure
-  include Admin::Metrics::Measure::QueryHelper
-
   def self.with_params?
     true
   end
@@ -14,35 +12,24 @@ class Admin::Metrics::Measure::TagServersMeasure < Admin::Metrics::Measure::Base
   protected
 
   def perform_total_query
-    tag.statuses.where('statuses.id BETWEEN ? AND ?', Mastodon::Snowflake.id_at(@start_at, with_random: false), Mastodon::Snowflake.id_at(@end_at, with_random: false)).joins(:account).count('distinct accounts.domain')
+    distinct_remote_servers(@start_at, @end_at)
   end
 
   def perform_previous_total_query
-    tag.statuses.where('statuses.id BETWEEN ? AND ?', Mastodon::Snowflake.id_at(@start_at - length_of_period, with_random: false), Mastodon::Snowflake.id_at(@end_at - length_of_period, with_random: false)).joins(:account).count('distinct accounts.domain')
+    distinct_remote_servers(@start_at - length_of_period, @end_at - length_of_period)
   end
 
-  def sql_array
-    [sql_query_string, { start_at: @start_at, end_at: @end_at, tag_id: tag.id, earliest_status_id:, latest_status_id: }]
+  def perform_data_query
+    rows = Tag.read do |db|
+      AdminMetrics::Queries::TagServersDaily.call(db, tag_id: tag.id, first_id: earliest_status_id, last_id: latest_status_id, start_at: @start_at.to_time, end_at: @end_at.to_time)
+    end
+    rows.map { |row| { date: row.period, value: row.value.to_s } }
   end
 
-  def sql_query_string
-    <<~SQL.squish
-      SELECT axis.*, (
-        WITH tag_servers AS (
-          SELECT DISTINCT accounts.domain
-          FROM statuses
-          INNER JOIN statuses_tags ON statuses.id = statuses_tags.status_id
-          INNER JOIN accounts ON statuses.account_id = accounts.id
-          WHERE statuses_tags.tag_id = :tag_id
-            AND statuses.id BETWEEN :earliest_status_id AND :latest_status_id
-            AND date_trunc('day', statuses.created_at)::date = axis.period
-        )
-        SELECT COUNT(*) FROM tag_servers
-      ) AS value
-      FROM (
-        #{generated_series_days}
-      ) as axis
-    SQL
+  def distinct_remote_servers(start_at, end_at)
+    Tag.read do |db|
+      AdminMetrics::Queries::TagServersTotal.call(db, tag_id: tag.id, first_id: snowflake_id(start_at), last_id: snowflake_id(end_at))
+    end
   end
 
   def tag
