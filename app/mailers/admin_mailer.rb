@@ -55,7 +55,7 @@ class AdminMailer < ApplicationMailer
   end
 
   def new_critical_software_updates
-    @software_updates = SoftwareUpdate.urgent.by_version
+    @software_updates = SoftwareUpdate.urgent_by_version
 
     mail subject: default_i18n_subject(instance: @instance)
   end

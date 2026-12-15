@@ -36,83 +36,6 @@ class SoftwareUpdate
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
-  class Collection
-    include Enumerable
-
-    def initialize(conditions: nil)
-      @conditions = conditions
-    end
-
-    def where(conditions = {})
-      Collection.new(conditions: @conditions || conditions.to_h.symbolize_keys)
-    end
-
-    def not(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      raise ArgumentError, "unsupported SoftwareUpdate negation #{attrs.inspect}" unless attrs.keys == [:version]
-
-      excluded = Array(attrs[:version]).map(&:to_s)
-      Collection.new(conditions: @conditions).tap { |c| c.instance_variable_set(:@excluded_versions, excluded) }
-    end
-
-    def urgent
-      Collection.new(conditions: @conditions).tap { |c| c.instance_variable_set(:@only_urgent, true) }
-    end
-
-    def by_version
-      to_a.sort_by(&:gem_version)
-    end
-
-    def pluck(*columns)
-      to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
-    end
-
-    def delete_all
-      if @excluded_versions
-        SoftwareUpdate.write('SoftwareUpdateQueries::DeleteByVersionsNot') do |db|
-          SoftwareUpdateQueries::DeleteByVersionsNot.call(db, versions: @excluded_versions)
-        end
-      else
-        to_a.each(&:delete)
-      end
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      rows = SoftwareUpdate.read do |db|
-        if @conditions&.key?(:version)
-          SoftwareUpdateQueries::ByVersions.call(db, versions: Array(@conditions[:version]).map(&:to_s))
-        else
-          SoftwareUpdateQueries::All.call(db)
-        end
-      end
-      records = rows.map { |row| SoftwareUpdate.from_row(row) }
-      records.select! { |r| r.id == @conditions[:id].to_i } if @conditions&.key?(:id)
-      records.select!(&:urgent?) if @only_urgent
-      records.reject! { |r| @excluded_versions.include?(r.version) } if @excluded_versions
-      records
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def first = to_a.first
-    def last = to_a.last
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -142,22 +65,26 @@ class SoftwareUpdate
       end
     end
 
-    def pluck(*columns) = all.pluck(*columns)
-
-    def all
-      Collection.new
+    def recorded_notices
+      read { |db| SoftwareUpdateQueries::All.call(db) }.map { |row| from_row(row) }
     end
 
-    def where(conditions = {})
-      Collection.new.where(conditions)
+    def notices_for_versions(versions)
+      return [] if versions.empty?
+
+      read { |db| SoftwareUpdateQueries::ByVersions.call(db, versions: versions.map(&:to_s)) }.map { |row| from_row(row) }
     end
 
-    def urgent
-      Collection.new.urgent
+    def recorded_versions_among(versions)
+      return [] if versions.empty?
+
+      read { |db| SoftwareUpdateQueries::KnownVersions.call(db, versions: versions.map(&:to_s)) }
     end
 
-    def find_each(&block)
-      all.find_each(&block)
+    def clear_unlisted_notices!(versions)
+      write('SoftwareUpdateQueries::DeleteByVersionsNot') do |db|
+        SoftwareUpdateQueries::DeleteByVersionsNot.call(db, versions: versions.map(&:to_s))
+      end
     end
 
     def count
@@ -165,7 +92,11 @@ class SoftwareUpdate
     end
 
     def by_version
-      all.by_version
+      recorded_notices.sort_by(&:gem_version)
+    end
+
+    def urgent_by_version
+      read { |db| SoftwareUpdateQueries::Urgent.call(db) }.map { |row| from_row(row) }.sort_by(&:gem_version)
     end
 
     def check_enabled?
@@ -175,7 +106,7 @@ class SoftwareUpdate
     def pending_to_a
       return [] unless check_enabled?
 
-      all.to_a.select(&:pending?)
+      recorded_notices.select(&:pending?)
     end
 
     def pending?
@@ -191,9 +122,7 @@ class SoftwareUpdate
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SoftwareUpdate with 'id'=#{id.inspect}")
     end
 
-    def upsert_all(rows, unique_by: nil)
-      raise ArgumentError, "unsupported unique_by #{unique_by.inspect}" unless unique_by.nil? || Array(unique_by) == [:version]
-
+    def store_notices(rows)
       now = Time.now.utc
       rows.map do |row|
         attrs = row.to_h.symbolize_keys

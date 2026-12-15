@@ -7,6 +7,8 @@ module SoftwareUpdateQueries
 
   Find = one "SELECT #{COLUMNS} FROM software_updates WHERE id = :id LIMIT 1"
   All = many "SELECT #{COLUMNS} FROM software_updates ORDER BY id ASC"
+  Urgent = many "SELECT #{COLUMNS} FROM software_updates WHERE urgent = TRUE ORDER BY id ASC"
+  KnownVersions = column 'SELECT version FROM software_updates WHERE version = ANY(:versions::text[])'
   ByVersions = many "SELECT #{COLUMNS} FROM software_updates WHERE version = ANY(:versions::text[]) ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM software_updates'
 
@@ -40,7 +42,6 @@ module SoftwareDeprecationQueries
   Find = one "SELECT #{COLUMNS} FROM software_deprecations WHERE id = :id LIMIT 1"
   FindByBranch = one "SELECT #{COLUMNS} FROM software_deprecations WHERE branch = :branch ORDER BY id ASC LIMIT 1"
   All = many "SELECT #{COLUMNS} FROM software_deprecations ORDER BY id ASC"
-  Count = value 'SELECT COUNT(*) FROM software_deprecations'
 
   Insert = one <<~SQL
     INSERT INTO software_deprecations (branch, end_of_support, warning_issued, created_at, updated_at)

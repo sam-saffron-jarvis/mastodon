@@ -4,12 +4,12 @@ require 'rails_helper'
 
 RSpec.describe SoftwareUpdate do
   describe 'Scopes' do
-    describe '.urgent' do
+    describe '.urgent_by_version' do
       let!(:urgent_update) { Fabricate :software_update, urgent: true }
       let!(:non_urgent_update) { Fabricate :software_update, urgent: false }
 
       it 'returns records that are urgent' do
-        expect(described_class.urgent)
+        expect(described_class.urgent_by_version)
           .to include(urgent_update)
           .and not_include(non_urgent_update)
       end

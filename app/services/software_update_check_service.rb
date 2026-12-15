@@ -14,7 +14,7 @@ class SoftwareUpdateCheckService < BaseService
   private
 
   def clean_outdated_updates!
-    SoftwareUpdate.find_each do |software_update|
+    SoftwareUpdate.recorded_notices.each do |software_update|
       software_update.delete if software_update.outdated?
     rescue ArgumentError
       software_update.delete
@@ -45,18 +45,19 @@ class SoftwareUpdateCheckService < BaseService
     return if update_notices.blank?
 
     # Clear notices that are not listed by the update server anymore
-    SoftwareUpdate.where.not(version: update_notices.pluck('version')).delete_all
+    versions = update_notices.pluck('version')
+    SoftwareUpdate.clear_unlisted_notices!(versions)
 
     # Check if any of the notices is new, and issue notifications
-    known_versions = SoftwareUpdate.where(version: update_notices.pluck('version')).pluck(:version)
+    known_versions = SoftwareUpdate.recorded_versions_among(versions)
     new_update_notices = update_notices.filter { |notice| known_versions.exclude?(notice['version']) }
     return if new_update_notices.blank?
 
-    SoftwareUpdate.upsert_all(update_notices.map do |notice|
+    SoftwareUpdate.store_notices(update_notices.map do |notice|
       { version: notice['version'], urgent: notice['urgent'], type: notice['type'], release_notes: notice['releaseNotes'], end_of_support: notice['endOfSupport']&.to_date }
-    end, unique_by: :version)
+    end)
 
-    new_updates = SoftwareUpdate.where(version: new_update_notices.pluck('version')).to_a
+    new_updates = SoftwareUpdate.notices_for_versions(new_update_notices.pluck('version'))
 
     notify_devops!(new_updates)
   end
@@ -64,11 +65,9 @@ class SoftwareUpdateCheckService < BaseService
   def process_deprecation_notice!(current_version)
     return if current_version.blank? || current_version['endOfSupport'].blank?
 
-    deprecation_notice = SoftwareDeprecation
-      .create_with(warning_issued: :none, end_of_support: current_version['endOfSupport'].to_date)
-      .find_or_create_by(branch: SoftwareDeprecation.current_branch)
-
-    deprecation_notice.update(end_of_support: current_version['endOfSupport'].to_date)
+    end_of_support = current_version['endOfSupport'].to_date
+    deprecation_notice = SoftwareDeprecation.find_or_record_current!(end_of_support:)
+    deprecation_notice.update(end_of_support:)
 
     notify_of_end_of_support!(deprecation_notice)
   end

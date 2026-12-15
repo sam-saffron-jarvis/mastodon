@@ -37,46 +37,6 @@ class SoftwareDeprecation
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
-  class Collection
-    include Enumerable
-
-    def initialize
-    end
-
-    def to_a
-      SoftwareDeprecation.read { |db| SoftwareDeprecationQueries::All.call(db) }
-                         .map { |row| SoftwareDeprecation.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def first = to_a.first
-    def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-  end
-
-  class Builder
-    def initialize(attributes)
-      @attributes = attributes
-    end
-
-    def find_or_create_by(branch:)
-      existing = SoftwareDeprecation.find_by(branch:)
-      return existing if existing
-
-      attrs = { branch:, end_of_support: @attributes[:end_of_support], warning_issued: @attributes[:warning_issued] || :none }
-      record = SoftwareDeprecation.new(attrs)
-      record.save!
-      record
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -106,31 +66,12 @@ class SoftwareDeprecation
       end
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
-
-    def pluck(*columns)
-      all.pluck(*columns)
+    def recorded_notices
+      read { |db| SoftwareDeprecationQueries::All.call(db) }.map { |row| from_row(row) }
     end
 
-    def count
-      read { |db| SoftwareDeprecationQueries::Count.call(db) }
-    end
-
-    def create_with(attributes = {})
-      Builder.new(attributes.symbolize_keys)
-    end
-
-    def find_by(branch: nil, **attrs)
-      key = branch || attrs[:branch]
-      row = read { |db| SoftwareDeprecationQueries::FindByBranch.call(db, branch: key.to_s) }
-      row ? from_row(row) : nil
-    end
-
-    def find_by!(branch: nil, **attrs)
-      find_by(branch:, **attrs) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SoftwareDeprecation")
+    def find_or_record_current!(end_of_support:)
+      current || create!(branch: current_branch, end_of_support:, warning_issued: :none)
     end
 
     def find(id)
@@ -157,7 +98,8 @@ class SoftwareDeprecation
     end
 
     def current
-      find_by(branch: current_branch)
+      row = read { |db| SoftwareDeprecationQueries::FindByBranch.call(db, branch: current_branch) }
+      from_row(row) if row
     end
 
     def current_branch

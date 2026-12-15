@@ -51,7 +51,7 @@ RSpec.describe SoftwareUpdateCheckService do
       end
 
       it 'deletes outdated update records but keeps valid update records' do
-        expect { subject.call }.to change { SoftwareUpdate.pluck(:version).sort }.from(['3.5.0', '42.13.12', 'Malformed']).to(['42.13.12'])
+        expect { subject.call }.to change { SoftwareUpdate.recorded_notices.map(&:version).sort }.from(['3.5.0', '42.13.12', 'Malformed']).to(['42.13.12'])
       end
     end
 
@@ -103,7 +103,7 @@ RSpec.describe SoftwareUpdateCheckService do
       end
 
       it 'updates the list of known updates' do
-        expect { subject.call }.to change { SoftwareUpdate.pluck(:version).sort }.from(['3.5.0', '42.13.12', 'Malformed']).to(['4.2.1', '4.3.0', '5.0.0'])
+        expect { subject.call }.to change { SoftwareUpdate.recorded_notices.map(&:version).sort }.from(['3.5.0', '42.13.12', 'Malformed']).to(['4.2.1', '4.3.0', '5.0.0'])
       end
 
       context 'when server returns deprecation in the distant future' do
@@ -111,7 +111,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
         it 'updates the software deprecation info' do
           expect { subject.call }
-            .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([]).to([[deprecation_date, 'none']])
+            .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([]).to([[deprecation_date, 'none']])
         end
 
         context 'when an irrelevant deprecation was stored' do
@@ -121,7 +121,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
           it 'updates the software deprecation info' do
             expect { subject.call }
-              .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'none']])
+              .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'none']])
           end
         end
       end
@@ -131,7 +131,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
         it 'updates the software deprecation info' do
           expect { subject.call }
-            .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([]).to([[deprecation_date, 'three_months_warning']])
+            .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([]).to([[deprecation_date, 'three_months_warning']])
         end
 
         context 'when an irrelevant deprecation was stored' do
@@ -141,7 +141,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
           it 'updates the software deprecation info and sends email' do
             expect { subject.call }
-              .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'three_months_warning']])
+              .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'three_months_warning']])
               .and(have_enqueued_mail(AdminMailer, :end_of_support_three_months_warning).with(hash_including(params: { recipient: owner_user.account })).once)
           end
         end
@@ -152,7 +152,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
         it 'updates the software deprecation info' do
           expect { subject.call }
-            .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([]).to([[deprecation_date, 'two_weeks_warning']])
+            .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([]).to([[deprecation_date, 'two_weeks_warning']])
             .and(have_enqueued_mail(AdminMailer, :end_of_support_two_weeks_warning).with(hash_including(params: { recipient: owner_user.account })).once)
         end
 
@@ -163,7 +163,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
           it 'updates the software deprecation info and sends email' do
             expect { subject.call }
-              .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'two_weeks_warning']])
+              .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'two_weeks_warning']])
               .and(have_enqueued_mail(AdminMailer, :end_of_support_two_weeks_warning).with(hash_including(params: { recipient: owner_user.account })).once)
           end
         end
@@ -174,7 +174,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
         it 'updates the software deprecation info' do
           expect { subject.call }
-            .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([]).to([[deprecation_date, 'out_of_support_warning']])
+            .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([]).to([[deprecation_date, 'out_of_support_warning']])
             .and(have_enqueued_mail(AdminMailer, :end_of_support_out_of_support_warning).with(hash_including(params: { recipient: owner_user.account })).once)
         end
 
@@ -185,7 +185,7 @@ RSpec.describe SoftwareUpdateCheckService do
 
           it 'updates the software deprecation info and sends email' do
             expect { subject.call }
-              .to change { SoftwareDeprecation.pluck(:end_of_support, :warning_issued) }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'out_of_support_warning']])
+              .to change { SoftwareDeprecation.recorded_notices.map { |notice| [notice.end_of_support, notice.warning_issued] } }.from([['2026-05-06'.to_date, 'out_of_support_warning']]).to([[deprecation_date, 'out_of_support_warning']])
               .and(have_enqueued_mail(AdminMailer, :end_of_support_out_of_support_warning).with(hash_including(params: { recipient: owner_user.account })).once)
           end
         end
