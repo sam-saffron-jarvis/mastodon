@@ -253,11 +253,15 @@ class Follow
     end
     def destroy_all
       to_a.each(&:destroy)
-      0
     end
+
     def delete_all
-      to_a.each(&:destroy)
-      0
+      selected_ids = ids
+      return 0 if selected_ids.empty?
+
+      affected = Follow.write { |db| FollowQueries::DeleteSelected.call(db, ids: selected_ids) }
+      @rows = nil
+      affected
     end
     def select(*)
       self
@@ -288,55 +292,15 @@ class Follow
       conditions.each do |key, value|
         case key.to_sym
         when :id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :account_id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :account_ids
-            binds[:account_ids] = value.map(&:to_i)
-          else
-            parts << :account_id
-            binds[:account_id] = value.to_i
-          end
-        when :target_account_id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :target_account_ids
-            binds[:target_account_ids] = value.map(&:to_i)
-          else
-            parts << :target_account_id
-            binds[:target_account_id] = value.to_i
-          end
-        when :account
-          if value.nil?
-            parts << :id_null
-          else
-            parts << :account_id
-            binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
-        when :target_account
-          if value.nil?
-            parts << :id_null
-          else
-            parts << :target_account_id
-            binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
+          apply_id_filter(:id, :ids, value)
+        when :account, :account_id
+          apply_id_filter(:account_id, :account_ids, value)
+        when :target_account, :target_account_id
+          apply_id_filter(:target_account_id, :target_account_ids, value)
         when :uri
-          parts << :uri
-          binds[:uri] = value
+          apply_filter(:uri, value)
         when :notify
-          parts << :notify
-          binds[:notify] = ActiveModel::Type::Boolean.new.cast(value)
+          apply_filter(:notify, ActiveModel::Type::Boolean.new.cast(value))
         when :show_reblogs
           raise NotImplementedError unless value == false
 
@@ -346,6 +310,34 @@ class Follow
         end
       end
       @rows = nil
+    end
+
+    def apply_id_filter(singular, plural, value)
+      value = value.ids if value.is_a?(Account::Collection)
+      if value.is_a?(Array)
+        ids = value.filter_map { |item| cast_id(item) }
+        ids &= binds[plural] if binds.key?(plural)
+        parts << plural
+        binds[plural] = ids
+      elsif (id = cast_id(value))
+        apply_filter(singular, id)
+      else
+        parts << :id_null
+      end
+    end
+
+    def cast_id(value)
+      Account.cast_id(value.is_a?(Account) ? value.id : value)
+    end
+
+    def apply_filter(key, value)
+      if binds.key?(key) && binds[key] != value
+        # Chained predicates are ANDed, never replace an owner or target.
+        parts << :id_null
+      else
+        parts << key
+        binds[key] = value
+      end
     end
   end
 
@@ -444,7 +436,9 @@ class Follow
     end
 
     def exists?(conditions = {})
-      where(conditions).exists?
+      return false if conditions == false
+
+      where(conditions.is_a?(Hash) ? conditions : { id: conditions }).exists?
     end
 
     def create(attributes = nil)
@@ -473,9 +467,9 @@ class Follow
 
   validates :account, presence: { message: :required }
   validates :target_account, presence: { message: :required }
-  validates :languages, language: true
-  validate :validate_uniqueness
   validates_with FollowLimitValidator, on: :create, unless: :bypass_follow_limit?
+  validate :validate_uniqueness
+  validates :languages, language: true
 
   def valid?(context = nil)
     super(context || (new_record? ? :create : :update))
@@ -799,6 +793,7 @@ class Follow
     return self if destroyed?
 
     self.class.transaction do |db, transaction|
+      Notification.find_by(activity_type: 'Follow', activity_id: id)&.destroy
       affected = query.call(db, id:)
       if affected.positive?
         AccountPin.where(target_account_id:, account_id:).delete_all

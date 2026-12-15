@@ -53,6 +53,7 @@ module FollowQueries
     WHERE id = :id RETURNING id, updated_at
   SQL
   Delete = exec 'DELETE FROM follows WHERE id = :id'
+  DeleteSelected = exec 'DELETE FROM follows WHERE id = ANY(:ids::bigint[])'
   DeleteWhere = exec 'DELETE FROM follows WHERE TRUE /*account_id*/ /*target_account_id*/'
   DeleteWhere.optional(:account_id, 'AND account_id = :account_id')
     .optional(:target_account_id, 'AND target_account_id = :target_account_id')
