@@ -42,6 +42,10 @@ class Backup
         @backup = backup
       end
 
+      def id
+        @backup.id
+      end
+
       def instance_read(key)
         @backup.public_send("dump_#{key}")
       end
