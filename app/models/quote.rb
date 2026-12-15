@@ -338,7 +338,14 @@ class Quote
       previous = persisted? ? StatusGraphQueries::LockQuote.call(db, id: id) : nil
       next false if persisted? && previous.nil?
 
-      persist_belongs_to_records!([@account, @quoted_account, @status, @quoted_status])
+      # Hold the associated objects while autosave assigns their new IDs. A
+      # lookup using the old foreign keys would otherwise discard those objects.
+      author, quoted_author, parent, target = account, quoted_account, status, quoted_status
+      persist_belongs_to_records!([author, quoted_author, parent, target])
+      self.account_id = author.id if author
+      self.quoted_account_id = quoted_author.id if quoted_author
+      self.status_id = parent.id if parent
+      self.quoted_status_id = target.id if target
       binds = quote_binds
       row = if new_record?
               StatusGraphQueries::InsertQuote.call(db, **binds)
@@ -397,8 +404,7 @@ class Quote
 
   def quote_binds
     {
-      account_id: account&.id || account_id, quoted_account_id: quoted_account&.id || quoted_account_id,
-      quoted_status_id: quoted_status&.id || quoted_status_id, status_id: status&.id || status_id,
+      account_id: account_id, quoted_account_id: quoted_account_id, quoted_status_id: quoted_status_id, status_id: status_id,
       activity_uri: activity_uri, approval_uri: approval_uri, legacy: legacy?, state: state_value,
       created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6),
     }
