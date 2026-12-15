@@ -225,13 +225,22 @@ module Doorkeeper
 
       def update_all(attributes)
         attrs = attributes.transform_keys(&:to_sym)
+        if attrs.one? && %i(token scopes resource_owner_id).include?(attrs.keys.first)
+          # Credential changes deliberately require an exact token-ID scope.
+          return 0 if @parts == [:id_null]
+          raise ArgumentError, 'credential changes require an exact token ID' unless @parts == [:id]
+
+          record = AccessToken.new(attrs)
+          return record.send(:write_changed_columns, attrs.keys.map(&:to_s), id: @binds.fetch(:id)) ? 1 : 0
+        end
+
         ids = to_a.map(&:id)
         return 0 if ids.empty?
 
         if attrs.keys == [:last_used_ip] && attrs[:last_used_ip].nil?
           AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::ClearLastUsedIp.call(db, ids: ids) }
         elsif attrs.keys == [:revoked_at]
-          now = attrs[:revoked_at] || Time.now.utc
+          now = (attrs[:revoked_at] || Time.now.utc).floor(6)
           AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
         else
           raise NotImplementedError, "unsupported AccessToken update_all #{attrs.keys.inspect}"
@@ -367,6 +376,12 @@ module Doorkeeper
       def apply_negated_conditions(conditions)
         conditions.each do |key, value|
           case key.to_sym
+          when :id
+            ids = Array(value).filter_map { |id| cast_id(id) }
+            next if ids.empty?
+
+            parts << :except_ids
+            binds[:except_ids] = (Array(binds[:except_ids]) + ids).uniq
           when :last_used_at
             raise NotImplementedError, 'unsupported negated AccessToken last_used_at filter' unless value.nil?
 
@@ -929,7 +944,7 @@ module Doorkeeper
     end
 
     def update_last_used(request, clock = Time)
-      update(last_used_at: clock.now.utc, last_used_ip: request.remote_ip)
+      update(last_used_at: clock.now.utc.floor(6), last_used_ip: request.remote_ip)
     end
 
     def push_to_streaming_api
@@ -1020,9 +1035,16 @@ module Doorkeeper
     end
 
     def update_columns(attributes)
+      return false unless persisted?
+
+      columns = attributes.keys.map(&:to_s)
+      raise ArgumentError, 'unsupported access token column' unless (columns - (COLUMN_NAMES - ['id'])).empty?
+      return true if columns.empty?
+
       assign_attributes(attributes)
-      self.class.write { |db| DoorkeeperQueries::AccessTokenQueries::UpdateAll.call(db, **update_binds.merge(id: id)) }
-      @original_attributes = current_attributes
+      return false unless write_changed_columns(columns)
+
+      @original_attributes.merge!(current_attributes.slice(*columns))
       true
     end
 
@@ -1108,39 +1130,30 @@ module Doorkeeper
     end
 
     def update_record
-      binds = update_binds.merge(id: id)
-      self.class.write { |db| DoorkeeperQueries::AccessTokenQueries::UpdateAll.call(db, **binds) }
+      changed = changes.keys - ['id']
+      write_changed_columns(changed) if changed.any?
       @original_attributes = current_attributes
       @new_record = false
       push_to_streaming_api
       true
     end
 
+    def write_changed_columns(columns, id: self.id)
+      self.class.write do |db|
+        DoorkeeperQueries::AccessTokenQueries::UpdateAll.call(db, id:, changed: columns, **insert_binds)
+      end
+    end
+
     def insert_binds
       {
         application_id: application_id,
-        created_at: created_at,
+        created_at: created_at&.floor(6),
         expires_in: expires_in,
-        last_used_at: last_used_at,
+        last_used_at: last_used_at&.floor(6),
         last_used_ip: last_used_ip&.to_s,
         refresh_token: refresh_token,
         resource_owner_id: resource_owner_id,
-        revoked_at: revoked_at,
-        scopes: self[:scopes].to_s,
-        token: token,
-      }
-    end
-
-    def update_binds
-      {
-        application_id: application_id,
-        created_at: created_at,
-        expires_in: expires_in,
-        last_used_at: last_used_at,
-        last_used_ip: last_used_ip&.to_s,
-        refresh_token: refresh_token,
-        resource_owner_id: resource_owner_id,
-        revoked_at: revoked_at,
+        revoked_at: revoked_at&.floor(6),
         scopes: self[:scopes].to_s,
         token: token,
       }

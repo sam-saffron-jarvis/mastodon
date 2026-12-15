@@ -79,13 +79,14 @@ module DoorkeeperQueries
     SQL
     Collection = many <<~SQL.squish
       SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t
-      WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*token*/ /*refresh_token*/
+      WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*except_ids*/ /*token*/ /*refresh_token*/
         /*application_id*/ /*application_id_null*/ /*application_ids*/ /*resource_owner_id*/ /*resource_owner_id_null*/ /*resource_owner_ids*/
         /*revoked_null*/ /*revoked_present*/ /*revoked*/ /*expired*/ /*not_expired*/
         /*last_used_before*/ /*last_used_after*/ /*last_used_null*/ /*last_used_present*/
         /*order*/ /*limit*/ /*offset*/
     SQL
     Collection.optional(:ids, 'AND t.id = ANY(:ids::bigint[])')
+      .optional(:except_ids, 'AND t.id <> ALL(:except_ids::bigint[])')
       .optional(:id, 'AND t.id = :id')
       .optional(:id_null, 'AND FALSE')
       .optional(:token, 'AND t.token = :token')
@@ -134,10 +135,20 @@ module DoorkeeperQueries
       VALUES (:id, :application_id, :created_at, :expires_in, :last_used_at, :last_used_ip::text::inet, :refresh_token, :resource_owner_id, :revoked_at, :scopes, :token)
       RETURNING id, created_at
     SQL
+    # Keep concurrent revocations and credential changes when a stale token
+    # instance records last use or updates another unrelated attribute.
     UpdateAll = one <<~SQL.squish
-      UPDATE oauth_access_tokens SET application_id = :application_id, created_at = :created_at, expires_in = :expires_in,
-        last_used_at = :last_used_at, last_used_ip = :last_used_ip::text::inet, refresh_token = :refresh_token,
-        resource_owner_id = :resource_owner_id, revoked_at = :revoked_at, scopes = :scopes, token = :token
+      UPDATE oauth_access_tokens SET
+        application_id = CASE WHEN 'application_id' = ANY(:changed::text[]) THEN :application_id ELSE application_id END,
+        created_at = CASE WHEN 'created_at' = ANY(:changed::text[]) THEN :created_at ELSE created_at END,
+        expires_in = CASE WHEN 'expires_in' = ANY(:changed::text[]) THEN :expires_in ELSE expires_in END,
+        last_used_at = CASE WHEN 'last_used_at' = ANY(:changed::text[]) THEN :last_used_at ELSE last_used_at END,
+        last_used_ip = CASE WHEN 'last_used_ip' = ANY(:changed::text[]) THEN :last_used_ip::text::inet ELSE last_used_ip END,
+        refresh_token = CASE WHEN 'refresh_token' = ANY(:changed::text[]) THEN :refresh_token ELSE refresh_token END,
+        resource_owner_id = CASE WHEN 'resource_owner_id' = ANY(:changed::text[]) THEN :resource_owner_id ELSE resource_owner_id END,
+        revoked_at = CASE WHEN 'revoked_at' = ANY(:changed::text[]) THEN :revoked_at ELSE revoked_at END,
+        scopes = CASE WHEN 'scopes' = ANY(:changed::text[]) THEN :scopes ELSE scopes END,
+        token = CASE WHEN 'token' = ANY(:changed::text[]) THEN :token ELSE token END
       WHERE id = :id RETURNING id, created_at
     SQL
     Delete = exec 'DELETE FROM oauth_access_tokens WHERE id = :id'
