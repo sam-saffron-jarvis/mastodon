@@ -200,6 +200,51 @@ class Tag
     end
   end
 
+  class Selection
+    include Enumerable
+
+    def initialize(query, count_query, key, values)
+      @query = query
+      @count_query = count_query
+      @binds = { key => values }
+      @empty = values.empty?
+    end
+
+    def to_a
+      @records ||= if @empty
+                     []
+                   else
+                     Tag.read { |db| @query.call(db, **@binds) }.map { |row| Tag.instantiate(row.to_h) }
+                   end
+    end
+    alias to_ary to_a
+
+    def each(&block)
+      return enum_for(:each) unless block
+
+      to_a.each(&block)
+    end
+
+    def first(*) = to_a.first(*)
+    def last(*) = to_a.last(*)
+    def size = to_a.size
+    alias length size
+
+    def count(*args, &block)
+      return to_a.count(*args, &block) if args.any? || block
+      return 0 if @empty
+
+      Tag.read { |db| @count_query.call(db, **@binds) }
+    end
+
+    def exists? = count.positive?
+    def empty? = !exists?
+
+    def ==(other)
+      other.respond_to?(:to_ary) && to_a == other.to_ary
+    end
+  end
+
   class << self
     def count
       read { |db| StatusGraphQueries::CountTags.call(db) }
@@ -233,13 +278,20 @@ class Tag
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:id]
         ids = Array(attrs[:id]).map { |id| cast_id(id) }.compact.uniq
-        return ids.empty? ? [] : read { |db| StatusGraphQueries::TagsByIds.call(db, ids: ids) }.map { |row| instantiate(row.to_h.stringify_keys) }
+        return Selection.new(StatusGraphQueries::TagsByIds, TagQueries::CountByIds, :ids, ids)
       end
       if attrs.keys == [:name]
         names = Array(attrs[:name]).map { |n| normalize_value_for(:name, n) }.compact
-        return names.empty? ? [] : read { |db| StatusGraphQueries::TagMatchingName.call(db, names: names) }.map { |row| instantiate(row.to_h.stringify_keys) }
+        return Selection.new(StatusGraphQueries::TagMatchingName, TagQueries::CountByNames, :names, names)
       end
       raise ArgumentError, "Unsupported Tag condition: #{attributes.inspect}"
+    end
+
+    def preferred_duplicates(ids)
+      ids = ids.filter_map { |id| cast_id(id) }.uniq
+      return [] if ids.empty?
+
+      read { |db| TagQueries::PreferredDuplicates.call(db, ids: ids) }.map { |row| instantiate(row.to_h) }
     end
 
     def create(attributes = nil, **kwargs, &block)

@@ -3,6 +3,13 @@
 module TagQueries
   extend Qsql::Queries
 
+  CountByIds = value 'SELECT COUNT(*) FROM tags WHERE id = ANY(:ids::bigint[])'
+  CountByNames = value 'SELECT COUNT(*) FROM tags WHERE lower(name) = ANY(:names::text[])'
+  PreferredDuplicates = many <<~SQL
+    SELECT * FROM tags WHERE id = ANY(:ids::bigint[])
+    ORDER BY (usable::int + trendable::int + listable::int) DESC, id ASC
+  SQL
+
   Search = many <<~SQL
     SELECT * FROM tags WHERE lower(name) LIKE lower(:pattern) /*listable*/ /*reviewed_or_exact*/
     ORDER BY LENGTH(name), name LIMIT :limit OFFSET :offset
