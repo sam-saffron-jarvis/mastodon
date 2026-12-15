@@ -1018,6 +1018,34 @@ class MediaAttachment
     save!
   end
 
+  COLUMN_UPDATES = {
+    'account_id' => MediaAttachmentQueries::SetAccount,
+    'status_id' => MediaAttachmentQueries::SetStatus,
+    'description' => MediaAttachmentQueries::SetDescription,
+    'file_meta' => MediaAttachmentQueries::SetMetadata,
+    'processing' => MediaAttachmentQueries::SetProcessing,
+    'updated_at' => MediaAttachmentQueries::SetUpdatedAt,
+  }.freeze
+  private_constant :COLUMN_UPDATES
+
+  def update_column(name, value)
+    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update an unsaved media attachment' unless persisted?
+
+    name = name.to_s
+    query = COLUMN_UPDATES.fetch(name) { raise ArgumentError, "Unsupported MediaAttachment column: #{name.inspect}" }
+    value = PROCESSING_STATES.index(value.to_s) if name == 'processing' && (value.is_a?(String) || value.is_a?(Symbol))
+    cast = self.class.attribute_types.fetch(name).cast(value)
+    bind = cast.is_a?(Time) || cast.is_a?(ActiveSupport::TimeWithZone) ? cast.getutc.floor(6) : cast
+    row = self.class.write { |db| query.call(db, id: id, value: bind) }
+    return false unless row
+
+    self[name] = row.to_h.fetch(name.to_sym) { row.to_h.fetch(name) }
+    @saved_snapshot[name] = self[name]
+    remove_instance_variable(:@account) if name == 'account_id' && defined?(@account)
+    remove_instance_variable(:@status) if name == 'status_id' && defined?(@status)
+    true
+  end
+
   def destroy
     if persisted?
       paths = paths_to_cache_bust if Rails.configuration.x.cache_buster.enabled

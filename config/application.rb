@@ -337,6 +337,8 @@ module Mastodon
         StatusGraphQueries::InsertCollectionItem StatusGraphQueries::UpdateCollectionItem StatusGraphQueries::DeleteCollectionItem
         StatusGraphQueries::IncrementCollectionItemCount
         StatusGraphQueries::InsertMediaAttachment StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
+        MediaAttachmentQueries::SetAccount MediaAttachmentQueries::SetStatus MediaAttachmentQueries::SetDescription
+        MediaAttachmentQueries::SetMetadata MediaAttachmentQueries::SetProcessing MediaAttachmentQueries::SetUpdatedAt
         StatusGraphQueries::AddStatusTag StatusGraphQueries::RemoveStatusTag StatusGraphQueries::DeleteStatusTags
         StatusGraphQueries::AttachMediaAttachment[timestamp] StatusGraphQueries::AttachMediaAttachmentsByIds
         StatusGraphQueries::SilenceMentions StatusGraphQueries::DeleteTaggedObjectsByIds
