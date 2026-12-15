@@ -163,7 +163,7 @@ RSpec.describe BookmarkRepository do
         expect(entry).to have_attributes(id: bookmark.id, account_id: account.id, status_id: status.id, status: status)
         expect(entry.status.attributes).to eq(expected_status)
       end
-      expect(events.map { |event| event.payload[:name] }).to_not include('Status Load')
+      expect(events.map { |event| event.payload[:label] }).to eq(['BookmarkQueries::PageDown'])
     end
 
     it 'does not cross into another account' do
@@ -239,7 +239,11 @@ RSpec.describe BookmarkRepository do
       remote = Fabricate(:remote_account)
       remote_status = Fabricate(:status, account: remote)
       policy = Fabricate(:account_statuses_cleanup_policy, account: account)
-      policy.update_columns(account_id: remote.id)
+      # Restored legacy data can violate today's local-account validation.
+      ApplicationRecord.with_connection do |connection|
+        connection.raw_connection.exec_params('UPDATE account_statuses_cleanup_policies SET account_id = $1 WHERE id = $2', [remote.id, policy.id])
+      end
+      policy = AccountStatusesCleanupPolicy.find(policy.id)
       policy.record_last_inspected(remote_status.id + 1)
       bookmark = described_class.create_or_find!(account: remote, status: remote_status)
 
@@ -354,7 +358,7 @@ RSpec.describe BookmarkRepository do
   describe 'Chewy index scope' do
     it 'preloads local bookmarker ids into searchable_by' do
       described_class.create_or_find!(account: account, status: status)
-      row = StatusesIndex.adapter.default_scope.find(status.id)
+      row = Status.chewy_statuses_scope(ids: [status.id]).sole
 
       expect(row[:local_bookmarker_ids]).to eq([account.id])
       expect(row.searchable_by).to include(account.id)

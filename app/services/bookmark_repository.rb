@@ -212,7 +212,7 @@ class BookmarkRepository
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
         policy = Queries::DeleteWithLocalCleanupPolicy.call(db, id:, account_id: status.account_id)
         update_index(status)
-        Qsql::Rails.instantiate(AccountStatusesCleanupPolicy, policy).invalidate_last_inspected(status, :unbookmark) if policy
+        AccountStatusesCleanupPolicy.instantiate(policy).invalidate_last_inspected(status, :unbookmark) if policy
       end
     end
 
