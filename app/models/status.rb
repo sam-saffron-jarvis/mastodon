@@ -347,6 +347,7 @@ class Status
     @preloadable_poll = record
     self.poll_id = record&.id
   end
+  alias preloadable_poll= poll=
 
   def poll_attributes=(attributes)
     @poll_attributes = attributes
