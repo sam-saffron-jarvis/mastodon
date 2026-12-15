@@ -367,6 +367,14 @@ class UserRole
     super
   end
 
+  def position_before_type_cast
+    @attributes['position']&.value_before_type_cast
+  end
+
+  def collection_limit_before_type_cast
+    @attributes['collection_limit']&.value_before_type_cast
+  end
+
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false

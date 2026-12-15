@@ -70,6 +70,7 @@ class WebauthnCredential
     end
 
     def all = where
+    def first = where.first
 
     def find_by(attributes)
       attrs = attributes.transform_keys(&:to_sym)
@@ -123,6 +124,10 @@ class WebauthnCredential
   validates :external_id, :public_key, :nickname, :sign_count, presence: true
   validate :validate_uniqueness
   validates :sign_count, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than: SIGN_COUNT_LIMIT }
+
+  def sign_count_before_type_cast
+    @attributes['sign_count']&.value_before_type_cast
+  end
 
   def initialize(attributes = nil)
     @new_record = true

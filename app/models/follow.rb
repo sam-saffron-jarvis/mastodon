@@ -437,6 +437,10 @@ class Follow
   validate :validate_uniqueness
   validates_with FollowLimitValidator, on: :create, unless: :bypass_follow_limit?
 
+  def valid?(context = nil)
+    super(context || (new_record? ? :create : :update))
+  end
+
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
