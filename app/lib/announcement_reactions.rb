@@ -12,8 +12,8 @@ module AnnouncementReactions
 
   # `Announcement#reactions`: the count read with the custom emoji records the
   # retired `Preloader` loaded in a second statement.
-  def counts(announcement_id:, account_id: nil, source: nil)
-    rows = Queries.db(source: source || Qsql.source) do |db|
+  def counts(announcement_id:, account_id: nil)
+    rows = Queries.db do |db|
       if account_id
         Queries::GroupedCountsForAccount.call(db, announcement_id:, account_id:)
       else
@@ -23,15 +23,12 @@ module AnnouncementReactions
     return [] if rows.empty?
 
     emojis = custom_emojis(rows)
-    rows.map do |row|
-      Reaction.new(
-        name: row.name,
-        custom_emoji_id: row.custom_emoji_id,
-        count: row.count,
-        me: row.me,
-        custom_emoji: emojis[row.custom_emoji_id]
-      )
-    end
+    rows.map { |row| display(row, emojis) }
+  end
+
+  def display(row, emojis)
+    Reaction.new(name: row.name, custom_emoji_id: row.custom_emoji_id, count: row.count, me: row.me,
+                 custom_emoji: emojis[row.custom_emoji_id])
   end
 
   # PublishAnnouncementReactionWorker's group for one name; nil when no row

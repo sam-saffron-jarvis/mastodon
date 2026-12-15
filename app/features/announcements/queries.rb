@@ -13,6 +13,22 @@ module Announcements::Queries
   Count = value 'SELECT COUNT(*) FROM announcements'
 
   Published = many "SELECT #{COLUMNS} FROM announcements WHERE published ORDER BY #{CHRONOLOGY}"
+  MutedIds = column <<~SQL
+    SELECT announcement_id FROM announcement_mutes
+    WHERE account_id = :account_id AND announcement_id = ANY(:announcement_ids::bigint[])
+  SQL
+
+  # The stock me flag is per name, even when historic reactions with the same
+  # name belong to different custom-emoji groups.
+  PageReactions = many(<<~SQL).group_by(:announcement_id)
+    SELECT announcement_id, name, custom_emoji_id, COUNT(*) AS count,
+           bool_or(bool_or(account_id = :account_id)) OVER (PARTITION BY announcement_id, name) AS me
+    FROM announcement_reactions
+    WHERE announcement_id = ANY(:announcement_ids::bigint[])
+    GROUP BY announcement_id, name, custom_emoji_id
+    ORDER BY announcement_id, MIN(created_at) ASC
+  SQL
+
   Unpublished = many "SELECT #{COLUMNS} FROM announcements WHERE NOT published ORDER BY #{CHRONOLOGY}"
   Chronological = many "SELECT #{COLUMNS} FROM announcements ORDER BY #{CHRONOLOGY}"
   ReverseChronological = many "SELECT #{COLUMNS} FROM announcements ORDER BY #{CHRONOLOGY} DESC"

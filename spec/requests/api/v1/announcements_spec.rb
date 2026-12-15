@@ -21,7 +21,7 @@ RSpec.describe 'API V1 Announcements' do
     it 'queries the grouped reactions once while serializing the list', :aggregate_failures do
       Fabricate(:announcement_reaction, account: user.account, announcement: announcement, name: '👍')
       calls = []
-      listener = Qsql.subscribe { |event| calls << event.label if event.label.to_s == 'AnnouncementReactionQueries::GroupedCountsForAccount' }
+      listener = Qsql.subscribe { |event| calls << event.label if event.label.to_s == 'Announcements::Queries::PageReactions' }
 
       get '/api/v1/announcements', headers: headers
 

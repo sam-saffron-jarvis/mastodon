@@ -58,10 +58,10 @@ module AnnouncementMutes
 
   # `object.announcement_mutes.exists?(account: current_user.account)`, with the
   # same lack of a published filter and the same false for a missing viewer.
-  def muted?(account_id:, announcement_id:, source: nil)
+  def muted?(account_id:, announcement_id:)
     return false if account_id.nil? || announcement_id.nil?
 
-    row = AnnouncementMuteQueries.db(source: source || Qsql.source) do |db|
+    row = AnnouncementMuteQueries.db do |db|
       AnnouncementMuteQueries::Exists.call(db, account_id:, announcement_id:)
     end
     !row.nil?
