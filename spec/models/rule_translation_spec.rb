@@ -3,8 +3,13 @@
 require 'rails_helper'
 
 RSpec.describe RuleTranslation do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:rule) }
+  describe 'Rule ownership' do
+    it 'persists and loads the corresponding rule' do
+      rule = Fabricate(:rule)
+      translation = Fabricate(:rule_translation, rule:)
+
+      expect(translation.reload.rule).to eq(rule)
+    end
   end
 
   describe 'Validations' do
@@ -12,7 +17,17 @@ RSpec.describe RuleTranslation do
 
     it { is_expected.to validate_presence_of(:language, :text) }
     it { is_expected.to validate_length_of(:text).is_at_most(Rule::TEXT_SIZE_LIMIT) }
-    it { is_expected.to validate_uniqueness_of(:language).scoped_to(:rule_id) }
+
+    it 'requires the language to be unique for the same rule, not across different rules' do
+      existing = Fabricate(:rule_translation, language: 'en')
+      duplicate = Fabricate.build(:rule_translation, rule: existing.rule, language: 'en')
+      other_rule = Fabricate.build(:rule_translation, rule: Fabricate(:rule), language: 'en')
+
+      expect(existing.reload).to be_valid
+      expect(duplicate).to be_invalid
+      expect(duplicate.errors.added?(:language, :taken)).to be true
+      expect(other_rule).to be_valid
+    end
   end
 
   describe 'Scopes' do

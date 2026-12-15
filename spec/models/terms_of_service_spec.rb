@@ -7,7 +7,18 @@ RSpec.describe TermsOfService do
     subject { Fabricate.build :terms_of_service }
 
     it { is_expected.to validate_presence_of(:text) }
-    it { is_expected.to validate_uniqueness_of(:effective_date) }
+
+    it 'rejects a duplicate effective date and accepts other dates' do
+      date = 2.days.from_now.to_date
+      existing = Fabricate(:terms_of_service, effective_date: date)
+      duplicate = Fabricate.build(:terms_of_service, effective_date: date)
+      other_date = Fabricate.build(:terms_of_service, effective_date: date + 1)
+
+      expect(existing.reload).to be_valid
+      expect(duplicate).to be_invalid
+      expect(duplicate.errors.added?(:effective_date, :taken)).to be true
+      expect(other_date).to be_valid
+    end
 
     it { is_expected.to allow_values(2.days.from_now).for(:effective_date) }
     it { is_expected.to_not allow_values(2.days.ago).for(:effective_date) }

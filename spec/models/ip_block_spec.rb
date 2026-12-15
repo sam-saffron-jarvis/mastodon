@@ -11,7 +11,16 @@ RSpec.describe IpBlock do
 
     it { is_expected.to validate_presence_of(:ip, :severity) }
 
-    it { is_expected.to validate_uniqueness_of(:ip) }
+    it 'rejects the same network without rejecting a distinct prefix' do
+      stored = Fabricate(:ip_block, ip: '192.0.2.5')
+      equivalent = Fabricate.build(:ip_block, ip: '192.0.2.5/32')
+      parent_network = Fabricate.build(:ip_block, ip: '192.0.2.0/24')
+
+      expect(stored.reload).to be_valid
+      expect(equivalent).to be_invalid
+      expect(equivalent.errors.added?(:ip, :taken)).to be true
+      expect(parent_network).to be_valid
+    end
 
     it { is_expected.to allow_values(:sign_up_requires_approval, :sign_up_block, :no_access).for(:severity) }
   end

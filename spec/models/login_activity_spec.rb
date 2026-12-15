@@ -5,14 +5,25 @@ require 'rails_helper'
 RSpec.describe LoginActivity do
   it_behaves_like 'BrowserDetection'
 
-  describe 'Associations' do
-    it { is_expected.to belong_to(:user).required }
-  end
+  describe 'Validation and persistence' do
+    it 'does not persist an attempt without an owner or a supported authentication method' do
+      user = Fabricate(:user)
+      missing_owner = Fabricate.build(:login_activity, user: nil)
+      unknown_method = Fabricate.build(:login_activity, user:, authentication_method: :not_an_auth_method)
 
-  describe 'Validations' do
-    subject { Fabricate.build :login_activity }
+      expect { missing_owner.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect { unknown_method.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(described_class.count_for_user(user.id)).to eq(0)
+    end
 
-    it { is_expected.to define_enum_for(:authentication_method).backed_by_column_of_type(:string) }
+    it 'persists supported methods as strings for the actual owner' do
+      user = Fabricate(:user)
+      attempt = Fabricate(:login_activity, user:, authentication_method: :webauthn)
+
+      expect(attempt.reload).to be_webauthn
+      expect(attempt.authentication_method).to eq('webauthn')
+      expect(attempt.user).to eq(user)
+    end
   end
 
   describe '.recent_page_for' do
