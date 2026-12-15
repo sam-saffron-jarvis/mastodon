@@ -2020,10 +2020,12 @@ class User
     end
   end
 
-  def reset_password!(new_password, new_password_confirmation = new_password)
-    self.password = new_password
-    self.password_confirmation = new_password_confirmation
-    save!
+  def reset_password!
+    # First, change password to something random, this revokes sessions and on-going access:
+    change_password!(SecureRandom.hex)
+
+    # Finally, send a reset password prompt to the user
+    send_reset_password_instructions
   end
 
   def revoke_access!
