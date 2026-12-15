@@ -30,13 +30,18 @@ RSpec.describe Mastodon::CLI::Main do
       end
 
       context 'with pending accounts' do
-        before { Fabricate(:account) }
+        before do
+          Fabricate(:account)
+          Fabricate(:account, suspended: true)
+          pending = Fabricate(:account, requested_deletion_at: 1.day.ago)
+          Fabricate(:account_deletion_request, account: pending)
+        end
 
         it 'reports about pending accounts' do
           expect { subject }
             .to output_results(
               'already enabled',
-              'still pending deletion'
+              '3 accounts are still pending deletion'
             )
             .and raise_error(SystemExit)
         end
@@ -78,7 +83,10 @@ RSpec.describe Mastodon::CLI::Main do
 
       context 'with self descruct mode ready' do
         before do
-          Account.delete_all
+          # The scheduler records completed broadcasts via requested_deletion_at,
+          # which is independent of whether the account was suspended.
+          Fabricate(:account, requested_deletion_at: 1.day.ago)
+          Fabricate(:account, domain: 'remote.example')
           stats_double = instance_double(Sidekiq::Stats, enqueued: 0, retry_size: 0)
           allow(Sidekiq::Stats).to receive(:new).and_return(stats_double)
         end
