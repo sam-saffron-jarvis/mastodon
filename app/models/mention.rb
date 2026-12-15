@@ -25,14 +25,15 @@ class Mention
   attribute :created_at, T
   attribute :updated_at, T
 
+  validates :account, :status, presence: true
   validate :validate_uniqueness
 
   def initialize(attributes = nil, account: nil, status: nil, **kwargs)
     attrs = {}
     (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
     kwargs.each { |key, value| attrs[key.to_s] = value }
-    attrs['account_id'] ||= attrs.delete('account')&.id if attrs.key?('account')
-    attrs['status_id'] ||= attrs.delete('status')&.id if attrs.key?('status')
+    account ||= attrs.delete('account')
+    status ||= attrs.delete('status')
     attrs['account_id'] ||= account.id if account&.id
     attrs['status_id'] ||= status.id if status&.id
     @account = account if account
@@ -81,20 +82,21 @@ class Mention
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:account_id]
-        return read { |db| StatusGraphQueries::MentionsByAccount.call(db, account_id: attrs[:account_id]) }
-          .map { |row| instantiate(row.to_h.stringify_keys) }
+      key = attrs.keys.sole if attrs.size == 1
+      query = case key
+              when :account_id then StatusGraphQueries::MentionsByAccount
+              when :status_id then StatusGraphQueries::MentionsForStatus
+              else raise ArgumentError, "Unsupported Mention condition: #{attributes.inspect}"
+              end
+
+      Status::Collection.new do
+        read { |db| query.call(db, **attrs) }.map { |row| instantiate(row.to_h) }
       end
-      if attrs.keys == [:status_id]
-        return read { |db| StatusGraphQueries::MentionsForStatus.call(db, status_id: attrs[:status_id]) }
-          .map { |row| instantiate(row.to_h.stringify_keys) }
-      end
-      raise ArgumentError, "Unsupported Mention condition: #{attributes.inspect}"
     end
   end
 
   def account
-    return @account if defined?(@account)
+    return @account if defined?(@account) && @account&.id == account_id
 
     @account = account_id && Account.find_by(id: account_id)
   end
@@ -105,7 +107,7 @@ class Mention
   end
 
   def status
-    return @status if defined?(@status)
+    return @status if defined?(@status) && @status&.id == status_id
 
     @status = status_id && Status.find_by(id: status_id)
   end
@@ -139,19 +141,26 @@ class Mention
     self.updated_at = now
     return false if validate && !valid?
 
-    persist_belongs_to_records!([@account, @status])
-    self.account_id = @account.id if @account&.id
-    self.status_id = @status.id if @status&.id
-    binds = { account_id: account_id, status_id: status_id, silent: silent? || false,
-              created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6) }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertMention.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateMention.call(db, id: id, **binds.except(:created_at)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    true
+    self.class.write do |db|
+      owner = new_record? ? @status : status
+      author = new_record? ? @account : account
+      persist_belongs_to_records!([author, owner])
+      self.account_id = author.id if author
+      self.status_id = owner.id if owner
+      binds = { account_id: account_id, status_id: status_id, silent: silent?,
+                created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6) }
+      row = if new_record?
+              StatusGraphQueries::InsertMention.call(db, **binds)
+            else
+              StatusGraphQueries::UpdateMention.call(db, id: id, **binds.except(:created_at))
+            end
+      next false unless row
+
+      assign_attributes(row.to_h)
+      mark_persisted
+      owner&.reset_active_mentions
+      true
+    end
   rescue PG::Error => e
     translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
     raise translated, "#{e.class}: #{e.message}" if translated
@@ -175,13 +184,24 @@ class Mention
     save!
   end
 
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save(validate: false)
+  end
+
   def destroy
     self.class.write { |db| StatusGraphQueries::DeleteMention.call(db, id: id) } if persisted?
+    @status&.reset_active_mentions
     mark_destroyed
     self
   end
 
   private
+
+  def reset_association_caches_for_reload
+    remove_instance_variable(:@account) if defined?(@account)
+    remove_instance_variable(:@status) if defined?(@status)
+  end
 
   def validate_uniqueness
     return unless account_id && status_id

@@ -477,8 +477,10 @@ class Status
     end
 
     def <<(mention)
-      mention.status_id = owner.id if owner&.id
-      mention.preload_status(owner)
+      return self if include?(mention)
+
+      mention.status = owner
+      mention.save! if owner.persisted?
       super
     end
 
@@ -505,6 +507,13 @@ class Status
   end
 
   def mentions=(records)
+    records = Array(records).uniq
+    if persisted?
+      self.class.write do
+        (MentionList.new(self) - records).each(&:destroy)
+        records.each { |mention| persist_mention!(mention) }
+      end
+    end
     preload_mentions(records)
     preload_active_mentions(@mentions.reject(&:silent?))
     self
@@ -1997,15 +2006,7 @@ class Status
       media.status_id = id
       media.preload_status(self) if media.respond_to?(:preload_status)
     end
-    if defined?(@mentions) && @mentions
-      @mentions.each do |mention|
-        next if mention.destroyed?
-        next if mention.persisted?
-
-        mention.status_id = id
-        mention.save!
-      end
-    end
+    @mentions&.each { |mention| persist_mention!(mention) unless mention.destroyed? }
     if defined?(@tagged_objects) && @tagged_objects
       @tagged_objects.each do |tagged|
         next if tagged.destroyed? || tagged.persisted?
@@ -2040,6 +2041,13 @@ class Status
         StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
       end
     end
+  end
+
+  def persist_mention!(mention)
+    return if mention.persisted? && mention.status_id == id && !mention.changes.key?('status_id')
+
+    mention.status = self
+    mention.save!
   end
 
   def delete_children(db)
