@@ -643,9 +643,8 @@ class Account
         []
       else
         parts = self.parts.uniq
-        unless kind == :base
-          parts << kind
-          parts << :by_relationship unless parts.intersect?(ORDERINGS.values)
+        if kind != :base
+          parts << (parts.intersect?(ORDERINGS.values) ? :"#{kind}_unordered" : kind)
         end
         rows = Account.read { |db| AccountQueries::Collection.variant(*parts).call(db, **binds) }
         rows.map { |row| Account.instantiate(row.account_attributes) }

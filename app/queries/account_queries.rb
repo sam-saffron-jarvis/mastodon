@@ -68,12 +68,17 @@ module AccountQueries
       /*followers_of*/ /*following_of*/ /*blocks_of*/ /*blocked_by_of*/ /*except_id*/ /*except_ids*/
       /*id_lt*/ /*id_gt*/ /*activitypub*/ /*order*/ /*limit*/ /*offset*/
   SQL
-  Collection.optional(:followers, relationship: 'JOIN follows relationship ON relationship.account_id = a.id AND relationship.target_account_id = :account_id')
-    .optional(:following, relationship: 'JOIN follows relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id')
-    .optional(:blocking, relationship: 'JOIN blocks relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id')
-    .optional(:blocked_by, relationship: 'JOIN blocks relationship ON relationship.account_id = a.id AND relationship.target_account_id = :account_id')
-    .optional(:muting, relationship: 'JOIN mutes relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id')
-    .optional(:ids, 'AND a.id = ANY(:ids::bigint[])')
+  {
+    followers: 'JOIN follows relationship ON relationship.account_id = a.id AND relationship.target_account_id = :account_id',
+    following: 'JOIN follows relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id',
+    blocking: 'JOIN blocks relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id',
+    blocked_by: 'JOIN blocks relationship ON relationship.account_id = a.id AND relationship.target_account_id = :account_id',
+    muting: 'JOIN mutes relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id',
+  }.each do |name, join|
+    Collection.optional(name, relationship: join, order: 'ORDER BY relationship.id DESC')
+    Collection.optional(:"#{name}_unordered", relationship: join)
+  end
+  Collection.optional(:ids, 'AND a.id = ANY(:ids::bigint[])')
     .optional(:id, 'AND a.id = :id')
     .optional(:id_null, 'AND FALSE')
     .optional(:domain, 'AND lower(a.domain) = lower(:domain)')
@@ -130,7 +135,6 @@ module AccountQueries
     .optional(:id_lt, 'AND a.id < :max_id')
     .optional(:id_gt, 'AND a.id > :since_id')
     .optional(:activitypub, 'AND a.protocol = 1')
-    .optional(:by_relationship, order: 'ORDER BY relationship.id DESC')
     .optional(:recent, order: 'ORDER BY a.id DESC')
     .optional(:by_id_asc, order: 'ORDER BY a.id ASC')
     .optional(:limit, 'LIMIT :limit')
