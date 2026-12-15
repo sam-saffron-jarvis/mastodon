@@ -90,6 +90,22 @@ module StatusGraph
         @table_name ||= name.demodulize.underscore.pluralize
       end
 
+      Column = Struct.new(:name, :type, :limit, :array, keyword_init: true) do
+        def sql_type = type.to_s
+      end
+
+      def columns_hash
+        @columns_hash ||= attribute_types.each_with_object({}) do |(name, attribute_type), columns|
+          array = attribute_type.class.name&.include?('ArrayType') ? true : false
+          limit = attribute_type.respond_to?(:limit) ? attribute_type.limit : nil
+          columns[name.to_s] = Column.new(name: name.to_s, type: attribute_type.type, limit: limit, array: array)
+        end
+      end
+
+      def column_names
+        attribute_names.map(&:to_s)
+      end
+
       def instantiate(attributes = {})
         record = new(attributes)
         record.send(:mark_persisted)
