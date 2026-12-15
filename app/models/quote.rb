@@ -83,7 +83,7 @@ class Quote
   end
 
   def status
-    return @status if defined?(@status) && @status&.id == status_id
+    return @status if defined?(@status) && matches_foreign_key?(@status, :status_id)
 
     @status = status_id && Status.find_by(id: status_id)
   end
@@ -99,7 +99,7 @@ class Quote
   end
 
   def quoted_status
-    return @quoted_status if defined?(@quoted_status) && @quoted_status&.id == quoted_status_id
+    return @quoted_status if defined?(@quoted_status) && matches_foreign_key?(@quoted_status, :quoted_status_id)
 
     @quoted_status = quoted_status_id && Status.find_by(id: quoted_status_id)
   end
@@ -115,7 +115,7 @@ class Quote
   end
 
   def account
-    return @account if defined?(@account) && @account&.id == account_id
+    return @account if defined?(@account) && matches_foreign_key?(@account, :account_id)
 
     @account = account_id && Account.find_by(id: account_id)
   end
@@ -131,7 +131,7 @@ class Quote
   end
 
   def quoted_account
-    return @quoted_account if defined?(@quoted_account) && @quoted_account&.id == quoted_account_id
+    return @quoted_account if defined?(@quoted_account) && matches_foreign_key?(@quoted_account, :quoted_account_id)
 
     @quoted_account = quoted_account_id && Account.find_by(id: quoted_account_id)
   end

@@ -32,7 +32,7 @@ class Conversation
   def native_root_insert? = @native_root_insert == true
 
   def parent_status
-    return @parent_status if defined?(@parent_status) && @parent_status&.id == parent_status_id
+    return @parent_status if defined?(@parent_status) && matches_foreign_key?(@parent_status, :parent_status_id)
 
     @parent_status = parent_status_id && Status.find_by(id: parent_status_id)
   end
@@ -48,7 +48,7 @@ class Conversation
   end
 
   def parent_account
-    return @parent_account if defined?(@parent_account) && @parent_account&.id == parent_account_id
+    return @parent_account if defined?(@parent_account) && matches_foreign_key?(@parent_account, :parent_account_id)
 
     @parent_account = parent_account_id && Account.find_by(id: parent_account_id)
   end

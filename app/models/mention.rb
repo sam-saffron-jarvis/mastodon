@@ -96,7 +96,7 @@ class Mention
   end
 
   def account
-    return @account if defined?(@account) && @account&.id == account_id
+    return @account if defined?(@account) && matches_foreign_key?(@account, :account_id)
 
     @account = account_id && Account.find_by(id: account_id)
   end
@@ -107,7 +107,7 @@ class Mention
   end
 
   def status
-    return @status if defined?(@status) && @status&.id == status_id
+    return @status if defined?(@status) && matches_foreign_key?(@status, :status_id)
 
     @status = status_id && Status.find_by(id: status_id)
   end

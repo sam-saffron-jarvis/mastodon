@@ -347,6 +347,14 @@ module StatusGraph
       nil
     end
 
+    # An unsaved association can acquire its ID before the owning draft is
+    # saved. Keep that explicitly assigned object until its ID is copied in
+    # the write transaction instead of discarding it because the key is nil.
+    def matches_foreign_key?(record, key)
+      foreign_id = self[key]
+      record&.id == foreign_id || (new_record? && foreign_id.nil?)
+    end
+
     def persist_belongs_to_records!(records)
       Array(records).flatten.compact.uniq.each do |record|
         next if record.equal?(self)

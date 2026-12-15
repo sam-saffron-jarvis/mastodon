@@ -90,7 +90,7 @@ class StatusStat
   end
 
   def status
-    return @status if defined?(@status) && @status&.id == status_id
+    return @status if defined?(@status) && matches_foreign_key?(@status, :status_id)
 
     @status = status_id && Status.find_by(id: status_id)
   end
