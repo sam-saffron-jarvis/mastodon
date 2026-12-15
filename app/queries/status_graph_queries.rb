@@ -651,6 +651,7 @@ module StatusGraphQueries
   MediaCollection = many <<~SQL
     SELECT * FROM media_attachments WHERE TRUE
       /*account_id*/ /*scheduled_status_id*/ /*status_id*/ /*status_null*/ /*ids*/ /*id*/
+      /*attached*/ /*local*/ /*shortcode*/
     ORDER BY id ASC
   SQL
   MediaCollection
@@ -660,6 +661,9 @@ module StatusGraphQueries
     .optional(:status_null, 'AND status_id IS NULL')
     .optional(:ids, 'AND id = ANY(:ids::bigint[])')
     .optional(:id, 'AND id = :id')
+    .optional(:attached, 'AND (status_id IS NOT NULL OR scheduled_status_id IS NOT NULL)')
+    .optional(:local, "AND remote_url = ''")
+    .optional(:shortcode, 'AND shortcode = :shortcode')
 
   UnattachedMediaForAccount = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments

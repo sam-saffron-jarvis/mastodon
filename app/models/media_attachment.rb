@@ -216,20 +216,28 @@ class MediaAttachment
   class Collection
     include Enumerable
 
-    def initialize(account_id: nil, conditions: {})
+    def initialize(account_id: nil, conditions: {}, scopes: [])
       @account_id = account_id
       @conditions = conditions.dup
+      @scopes = scopes
+    end
+
+    def attached = Collection.new(account_id: @account_id, conditions: @conditions, scopes: @scopes | [:attached])
+    def local = Collection.new(account_id: @account_id, conditions: @conditions, scopes: @scopes | [:local])
+
+    def identified(identifier)
+      identifier.size == SHORTCODE_LENGTH ? find_by!(shortcode: identifier) : find(identifier)
     end
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       attrs[:account_id] = @account_id if attrs.key?(:account) && !attrs.key?(:account_id) && @account_id
-      Collection.new(account_id: @account_id, conditions: @conditions.merge(attrs))
+      Collection.new(account_id: @account_id, conditions: @conditions.merge(attrs), scopes: @scopes)
     end
 
     def to_a
       @to_a ||= begin
-        parts = []
+        parts = @scopes.dup
         binds = {}
         if @account_id
           parts << :account_id
@@ -251,6 +259,9 @@ class MediaAttachment
               parts << :status_id
               binds[:status_id] = value.respond_to?(:id) ? value.id : value.to_i
             end
+          when :shortcode
+            parts << :shortcode
+            binds[:shortcode] = value
           when :id
             ids = Array(value).filter_map { |id| MediaAttachment.cast_id(id.respond_to?(:id) ? id.id : id) }.uniq
             if ids.empty?
@@ -786,6 +797,9 @@ class MediaAttachment
     def count
       read { |db| StatusGraphQueries::CountMediaAttachments.call(db) }
     end
+
+    def attached = Collection.new.attached
+    def local = Collection.new.local
 
     def identified(identifier)
       identifier.size == SHORTCODE_LENGTH ? find_by!(shortcode: identifier) : find(identifier)
