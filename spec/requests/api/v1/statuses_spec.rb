@@ -538,6 +538,55 @@ RSpec.describe '/api/v1/statuses' do
         expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true })
       end
 
+      it 'does not discard an unowned status or enqueue removal', :aggregate_failures do
+        other = Fabricate(:status)
+
+        delete "/api/v1/statuses/#{other.id}", headers: headers
+
+        expect(response).to have_http_status(:not_found)
+        expect(other.reload).not_to be_discarded
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'propagates discard to existing boosts, but schedules a single original removal', :aggregate_failures do
+        boost = ReblogService.new.call(Fabricate(:account), status)
+        Fabricate(:status_pin, status:, account: user.account)
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(Status.with_discarded.find(boost.id)).to be_discarded
+        expect(StatusPin.for_status(status.id)).to be_nil
+        expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true }).once
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job(boost.id)
+
+        delete "/api/v1/statuses/#{status.id}", headers: headers
+
+        expect(response).to have_http_status(:not_found)
+        expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true }).once
+      end
+
+      it 'does not discard, unpin, or enqueue when the caller rolls back', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+        token
+        boost = ReblogService.new.call(Fabricate(:account), status)
+        pin = Fabricate(:status_pin, status:, account: user.account)
+
+        ApplicationRecord.transaction do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(Status.with_discarded.find(status.id)).to be_discarded
+          expect(Status.with_discarded.find(boost.id)).to be_discarded
+          expect(StatusPin.for_status(status.id)).to be_nil
+          expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+          raise ActiveRecord::Rollback
+        end
+
+        expect(Status.find(status.id)).not_to be_discarded
+        expect(Status.find(boost.id)).not_to be_discarded
+        expect(StatusPin.for_status(status.id)).to have_attributes(id: pin.id)
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+      end
+
       context 'when called with truthy delete_media' do
         subject do
           delete "/api/v1/statuses/#{status.id}?delete_media=true", headers: headers
@@ -573,6 +622,27 @@ RSpec.describe '/api/v1/statuses' do
         expect(response.content_type)
           .to start_with('application/json')
         expect(status.reload.text).to eq 'I am updated'
+      end
+
+      it 'cannot edit another owner’s status or create its versions', :aggregate_failures do
+        other = Fabricate(:status, text: 'Original')
+
+        put "/api/v1/statuses/#{other.id}", headers: headers, params: params
+
+        expect(response).to have_http_status(:not_found)
+        expect(other.reload).to have_attributes(text: 'Original', edited_at: nil)
+        expect(other.edits).to be_empty
+        expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'does not add versions or distribute a no-op edit', :aggregate_failures do
+        status.update!(text: 'Unchanged', language: 'en', ordered_media_attachment_ids: [])
+
+        put "/api/v1/statuses/#{status.id}", headers: headers, params: { status: 'Unchanged', language: 'en' }
+
+        expect(response).to have_http_status(:ok)
+        expect(status.reload.edits).to be_empty
+        expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
       end
 
       context 'when updating only the quote policy' do

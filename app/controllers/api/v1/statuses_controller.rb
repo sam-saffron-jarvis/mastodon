@@ -67,7 +67,6 @@ class Api::V1::StatusesController < Api::BaseController
   def update
     @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(Mastodon::Persistence::RecordNotFound)
     authorize @status, :update?
-    native_write(:status_update) { nil }
 
     update_options = {
       text: status_params[:status],
@@ -89,17 +88,12 @@ class Api::V1::StatusesController < Api::BaseController
   def destroy
     @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(Mastodon::Persistence::RecordNotFound)
     authorize @status, :destroy?
-    native_write(:status_delete) { nil }
 
     # JSON is generated before `discard_with_reblogs` in order to have the proper URL
     # for media attachments, as it would otherwise redirect to the media proxy
     json = render_to_body json: @status, serializer: REST::StatusSerializer, source_requested: true
 
-    @status.discard_with_reblogs
-    StatusPin.for_status(@status.id)&.destroy
-    @status.account.statuses_count = @status.account.statuses_count - 1
-
-    RemovalWorker.perform_async(@status.id, { 'redraft' => !truthy_param?(:delete_media) })
+    Posting::Delete.call(@status, redraft: !truthy_param?(:delete_media))
 
     render json: json
   end

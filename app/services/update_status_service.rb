@@ -8,24 +8,24 @@ class UpdateStatusService < BaseService
 
   def call(status, account_id, options = {})
     @status                    = status
-    @options                   = options
+    @options                   = options.dup
     @account_id                = account_id
     @media_attachments_changed = false
     @poll_changed              = false
+    @previous_expires_at       = nil
 
-    Status.write do |db|
+    Status.write do |db, transaction|
       @status.lock_for_edit!(db)
       create_previous_edit!
       update_media_attachments!(db) if @options.key?(:media_ids)
       update_poll! if @options.key?(:poll)
       update_immediate_attributes!
       create_edit!
-    end
 
-    queue_poll_notifications!
-    reset_preview_card!
-    update_metadata!
-    broadcast_updates!
+      previous_expires_at = @previous_expires_at
+      recrawl = @status.text_previously_changed?
+      transaction.after_commit { publish_edit(status, previous_expires_at:, recrawl:) }
+    end
 
     @status
   rescue NoChangesSubmittedError
@@ -123,29 +123,24 @@ class UpdateStatusService < BaseService
     @status.save!
   end
 
-  def reset_preview_card!
-    return unless @status.text_previously_changed?
+  def publish_edit(status, previous_expires_at:, recrawl:)
+    queue_poll_notifications(status.preloadable_poll, previous_expires_at)
+    if recrawl
+      status.reset_preview_card!
+      LinkCrawlWorker.perform_async(status.id)
+    end
 
-    @status.reset_preview_card!
-    LinkCrawlWorker.perform_async(@status.id)
+    ProcessHashtagsService.new.call(status)
+    ProcessMentionsService.new.call(status)
+    ProcessLinksService.new.call(status)
+    DistributionWorker.perform_async(status.id, { 'update' => true })
+    ActivityPub::StatusUpdateDistributionWorker.perform_async(status.id)
   end
 
-  def update_metadata!
-    ProcessHashtagsService.new.call(@status)
-    ProcessMentionsService.new.call(@status)
-    ProcessLinksService.new.call(@status)
-  end
+  def queue_poll_notifications(poll, previous_expires_at)
+    return if poll&.expires_at.nil?
 
-  def broadcast_updates!
-    DistributionWorker.perform_async(@status.id, { 'update' => true })
-    ActivityPub::StatusUpdateDistributionWorker.perform_async(@status.id)
-  end
-
-  def queue_poll_notifications!
-    poll = @status.preloadable_poll
-    return unless poll.present? && poll.expires_at.present?
-
-    PollExpirationNotifyWorker.remove_from_scheduled(poll.id) if @previous_expires_at.present? && @previous_expires_at > poll.expires_at
+    PollExpirationNotifyWorker.remove_from_scheduled(poll.id) if previous_expires_at && previous_expires_at > poll.expires_at
     PollExpirationNotifyWorker.perform_at(poll.expires_at + 5.minutes, poll.id)
   end
 
