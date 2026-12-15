@@ -1791,7 +1791,7 @@ class Account
 
   def create_dependent_after_insert
     generate_keys
-    if local? && respond_to?(:actors_require_signature?) && actors_require_signature? && !instance_actor?
+    if local? && respond_to?(:actors_require_signature?) && actors_require_signature? && !instance_actor? && !association_cached?(:reach_filter)
       begin
         AccountReachFilter.create!(account_id: id)
       rescue Mastodon::Persistence::RecordNotUnique, Mastodon::Persistence::RecordInvalid
@@ -1842,6 +1842,12 @@ class Account
     @header_attachment.save if @header_attachment&.dirty?
     if association(:account_stat).loaded? && account_stat&.changed?
       account_stat.save
+    end
+
+    loaded, filter = preloaded_value(:reach_filter)
+    if loaded && filter&.new_record?
+      filter.account_id = id
+      filter.save!
     end
   end
 
@@ -2106,6 +2112,12 @@ class Account
     return value if loaded
 
     AccountReachFilter.find_by(account_id: id)
+  end
+
+  def build_reach_filter(attributes = {})
+    filter = AccountReachFilter.new(attributes)
+    filter.account = self
+    association(:reach_filter).target = filter
   end
 
   def moved_to_account
