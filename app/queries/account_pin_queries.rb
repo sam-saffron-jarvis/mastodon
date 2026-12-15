@@ -13,12 +13,15 @@ module AccountPinQueries
   SQL
 
   fragment :visible_endorsements, <<~SQL.squish
-    SELECT to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(s) AS stat_attributes, to_jsonb(u) AS user_attributes
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(s) AS stat_attributes,
+           CASE WHEN u.id IS NOT NULL THEN
+             jsonb_build_object('id', u.id, 'account_id', u.account_id, 'role_id', u.role_id, 'settings', u.settings)
+           END AS user_attributes
     FROM account_pins p
     JOIN accounts a ON a.id = p.target_account_id
     LEFT JOIN account_stats s ON s.account_id = a.id
     LEFT JOIN users u ON u.account_id = a.id
-    WHERE p.account_id = :account_id AND a.suspended_at IS NULL
+    WHERE p.account_id = :account_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
   SQL
 
   VisibleEndorsements = many '{visible_endorsements} ORDER BY p.id DESC'

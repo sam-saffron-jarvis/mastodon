@@ -32,15 +32,17 @@ RSpec.describe AccountPin do
   end
 
   describe '.visible_endorsement_page' do
-    it 'filters suspended accounts before applying target account ID cursors and loads the serializer associations' do
+    it 'filters unavailable accounts before applying target account ID cursors and loads the serializer associations' do
       owner = Fabricate(:account)
       older = Fabricate(:user).account
       newer = Fabricate(:account)
       suspended = Fabricate(:account, suspended: true)
+      deleting = Fabricate(:account, requested_deletion_at: Time.current)
       # Pin creation order differs from account ID order.
       Fabricate(:account_pin, account: owner, target_account: newer)
       Fabricate(:account_pin, account: owner, target_account: older)
       Fabricate(:account_pin, account: owner, target_account: suspended)
+      Fabricate(:account_pin, account: owner, target_account: deleting)
 
       expect(described_class.visible_endorsement_page(owner.id, limit: 1, max_id: nil, since_id: older.id)).to eq([newer])
 
@@ -49,6 +51,8 @@ RSpec.describe AccountPin do
       expect(page.first.association_cached?(:user)).to be(true)
       expect(page.first.association_cached?(:account_stat)).to be(true)
       expect(page.first.user).to eq(older.user)
+      expect(page.first.user.encrypted_password).to be_blank
+      expect(described_class.visible_endorsements(owner.id)).to eq([older, newer])
     end
   end
 
