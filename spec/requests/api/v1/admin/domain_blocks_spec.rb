@@ -148,7 +148,7 @@ RSpec.describe 'Domain Blocks' do
         }
       )
 
-      expect(DomainBlock.find_by(domain: 'foo.bar.com')).to be_present
+      expect(DomainBlock.exact_rule('foo.bar.com')).to be_present
     end
 
     context 'when a looser domain block already exists on a higher level domain' do
@@ -171,7 +171,7 @@ RSpec.describe 'Domain Blocks' do
           }
         )
 
-        expect(DomainBlock.find_by(domain: 'foo.bar.com')).to be_present
+        expect(DomainBlock.exact_rule('foo.bar.com')).to be_present
       end
     end
 
@@ -303,7 +303,7 @@ RSpec.describe 'Domain Blocks' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(DomainBlock.find_by(id: domain_block.id)).to be_nil
+      expect(DomainBlock.lookup(domain_block.id)).to be_nil
     end
 
     context 'when domain block does not exist' do

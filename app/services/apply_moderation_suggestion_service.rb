@@ -70,7 +70,7 @@ class ApplyModerationSuggestionService < BaseService
         # TODO: is this the way we want to log it?
         Admin::ActionLog.create!(account_id: Account.representative.id, action: 'destroy', target: domain_allow, moderation_subscription_id: domain_allow.moderation_subscription_id)
       else
-        domain_block = DomainBlock.find_by(domain: moderation_suggestion.target_key)
+        domain_block = DomainBlock.exact_rule(moderation_suggestion.target_key)
         UnblockDomainService.new.call(domain_block)
         # TODO: is this the way we want to log it?
         Admin::ActionLog.create!(account_id: Account.representative.id, action: 'destroy', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)

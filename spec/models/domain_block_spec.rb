@@ -3,6 +3,23 @@
 require 'rails_helper'
 
 RSpec.describe DomainBlock do
+  it 'separates public listing, export, and subscription-owned stale rules', :aggregate_failures do
+    subscription = Fabricate(:moderation_subscription)
+    kept = Fabricate(:domain_block, domain: 'kept.example', severity: :silence, moderation_subscription: subscription)
+    stale = Fabricate(:domain_block, domain: 'stale.example', severity: :suspend, moderation_subscription: subscription)
+    media_only = Fabricate(:domain_block, domain: 'media.example', severity: :noop, reject_media: true)
+    Fabricate(:domain_block, domain: 'noop.example', severity: :noop, reject_media: false)
+
+    exported = []
+    obsolete = []
+    described_class.each_export_rule { |block| exported << block }
+    described_class.each_obsolete_rule(subscription.id, [kept.domain]) { |block| obsolete << block }
+
+    expect(described_class.public_rules).to eq([kept, stale])
+    expect(exported).to eq([kept, stale, media_only])
+    expect(obsolete).to eq([stale])
+    expect(described_class.exact_rules([])).to be_empty
+  end
   describe 'Validations' do
     it { is_expected.to validate_presence_of(:domain) }
 

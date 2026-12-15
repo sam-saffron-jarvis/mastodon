@@ -128,75 +128,87 @@ class DomainBlock
       SEVERITIES.fetch(value.to_s, 0)
     end
 
-    def find_by(attributes = nil, **keywords)
-      attributes = (attributes || {}).merge(keywords).symbolize_keys
-      row = if attributes.key?(:id)
-              id = cast_id(attributes[:id])
-              return nil unless id && ID_RANGE.cover?(id)
+    def lookup(id)
+      cast = cast_id(id)
+      return unless cast && ID_RANGE.cover?(cast)
 
-              read { |db| DomainBlockQueries::Find.call(db, id: id) }
-            elsif attributes.key?(:domain)
-              read { |db| DomainBlockQueries::FindByDomain.call(db, domain: attributes[:domain]) }
-            end
+      row = read { |db| DomainBlockQueries::Find.call(db, id: cast) }
+      from_row(row) if row
+    end
+
+    def exact_rule(domain)
+      row = read { |db| DomainBlockQueries::FindByDomain.call(db, domain:) }
       from_row(row) if row
     end
 
     def find(id)
       raw = id.respond_to?(:id) ? id.id : id
-      record = find_by(id: raw)
-      return record if record
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find DomainBlock with 'id'=#{raw.inspect}"
+      lookup(raw) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find DomainBlock with 'id'=#{raw.inspect}")
     end
 
-    def exists?(attributes = nil, **keywords)
-      attributes = (attributes || {}).merge(keywords).symbolize_keys
-      if attributes.key?(:id) && !attributes.key?(:domain)
-        return !find_by(id: attributes[:id]).nil?
-      end
-      return false unless attributes.key?(:domain)
-
-      parts = []
-      args = { domain: attributes[:domain] }
-      if attributes.key?(:severity)
-        parts << :severity
-        args[:severity] = severity_value(attributes[:severity])
-      end
-      read { |db| !DomainBlockQueries::Exists.variant(*parts).call(db, **args).nil? }
-    end
-
-    def where(attributes = {})
-      Collection.new.tap { |c| c.apply_where(attributes) }
-    end
-
-    def all
-      Collection.new
-    end
-
-    def none
-      Collection.new(empty: true)
-    end
-
-    def order(attributes = {})
-      Collection.new.tap { |c| c.apply_order(attributes) }
-    end
-
-    def with_user_facing_limitations
-      Collection.new.tap { |c| c.apply_where(severity: %w(silence suspend)) }
-    end
-
-    def with_limitations
-      Collection.new.tap do |c|
-        c.add_mode(:with_limitations)
+    def exists_for_domain?(domain, severity: nil)
+      read do |db|
+        result = if severity
+                   DomainBlockQueries::Exists.variant(:severity).call(db, domain:, severity: severity_value(severity))
+                 else
+                   DomainBlockQueries::Exists.call(db, domain:)
+                 end
+        !result.nil?
       end
     end
 
-    def suspend
-      Collection.new.tap { |c| c.apply_where(severity: %w(suspend)) }
+    def exact_rules(domains)
+      read { |db| DomainBlockQueries::ExactRules.call(db, domains:) }.map { |row| from_row(row) }
     end
 
-    def by_severity
-      Collection.new.tap { |c| c.apply_order(by_severity: true) }
+    def public_rules
+      read { |db| DomainBlockQueries::PublicRules.call(db) }.map { |row| from_row(row) }
+    end
+
+    def suspended_domains
+      read { |db| DomainBlockQueries::SuspendedDomains.call(db) }
+    end
+
+    def each_export_rule(&block)
+      each_rule_batch(DomainBlockQueries::ExportRules, &block)
+    end
+
+    def each_obsolete_rule(subscription_id, retained_domains, &block)
+      each_rule_batch(DomainBlockQueries::ObsoleteRules, subscription_id:, retained_domains:, &block)
+    end
+
+    def purge_matching(domains, subdomain_patterns, dry_run:)
+      if dry_run
+        return read { |db| DomainBlockQueries::PurgeCount.call(db, domains:, subdomain_patterns:) }
+      end
+
+      count = 0
+      each_rule_batch(DomainBlockQueries::PurgeBatch, domains:, subdomain_patterns:) do |rule|
+        rule.destroy
+        count += 1
+      end
+      count
+    end
+
+    def admin_page(limit, cursors)
+      ascending = cursors[:min_id].present?
+      max_id = cast_id(cursors[:max_id]) if cursors[:max_id].present?
+      parts = [ascending ? :ascending : :descending]
+      binds = { limit: }
+      if ascending
+        parts << :after_min
+        binds[:min_id] = cast_id(cursors[:min_id]) || 0
+      elsif cursors[:since_id].present? && (since_id = cast_id(cursors[:since_id]))
+        parts << :after_since
+        binds[:since_id] = since_id
+      end
+      if max_id
+        parts << :before
+        binds[:max_id] = max_id
+      end
+      rows = read { |db| DomainBlockQueries::Page.variant(*parts).call(db, **binds) }
+      rows.reverse! if ascending
+      rows.map { |row| from_row(row) }
     end
 
     def create(attributes = nil)
@@ -212,11 +224,7 @@ class DomainBlock
     end
 
     def count
-      all.count
-    end
-
-    def pluck(*columns)
-      all.pluck(*columns)
+      read { |db| DomainBlockQueries::Count.call(db) }
     end
 
     def rule_for(domain)
@@ -292,217 +300,24 @@ class DomainBlock
 
       raise target, "#{e.class}: #{e.message}"
     end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(empty: false)
-      @filters = {}
-      @not_domains = nil
-      @order = nil
-      @mode = nil
-      @empty = empty
-    end
-
-    def apply_where(attributes)
-      attributes.to_h.symbolize_keys.each do |key, value|
-        case key
-        when :domain
-          @filters[:domains] = Array(value)
-        when :severity
-          @filters[:severities] = Array(value).map { |v| DomainBlock.severity_value(v) }
-        when :moderation_subscription_id
-          @filters[:moderation_subscription_id] = value
-        when :reject_media
-          @filters[:reject_media] = !!value
-        when :id
-          @filters[:ids] = Array(value).map(&:to_i)
-        else
-          raise ArgumentError, "Unsupported DomainBlock.where key: #{key.inspect}"
-        end
-      end
-      self
-    end
-
-    def apply_order(attributes)
-      attributes = attributes.to_h.symbolize_keys
-      if attributes[:by_severity]
-        @order = :by_severity
-      elsif attributes.key?(:id)
-        @order = attributes[:id].to_s == 'desc' ? :desc : :asc
-      end
-      self
-    end
-
-    def add_mode(mode)
-      @mode = mode
-      self
-    end
-
-    def where_domain_patterns(patterns)
-      @filters[:domain_patterns] = Array(patterns).map(&:to_s)
-      self
-    end
-
-    def where(attributes = {})
-      apply_where(attributes) unless attributes.empty?
-      self
-    end
-
-    def not(attributes = {})
-      attributes = attributes.to_h.symbolize_keys
-      @not_domains = Array(attributes[:domain]).map(&:to_s) if attributes.key?(:domain)
-      self
-    end
-
-    def by_severity
-      apply_order(by_severity: true)
-    end
-
-    def order(attributes = {})
-      apply_order(attributes)
-    end
-
-    def limit(_)
-      self
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @loaded ||= load
-    end
-    alias to_ary to_a
-
-    def pluck(*columns)
-      columns = columns.map(&:to_sym)
-      values = to_a.map { |record| columns.map { |column| record.public_send(column) } }
-      columns.size == 1 ? values.map(&:first) : values
-    end
-
-    def to_a_paginated_by_id(limit, options = {})
-      opts = options.to_h.symbolize_keys
-      limit = limit.to_i
-      if opts[:min_id].present?
-        min_id = DomainBlock.cast_id(opts[:min_id])
-        max_id = opts[:max_id].present? ? DomainBlock.cast_id(opts[:max_id]) : nil
-        parts = [:after_min, :ascending]
-        binds = { limit: limit, min_id: min_id || 0 }
-        if max_id
-          parts << :before
-          binds[:max_id] = max_id
-        end
-        DomainBlock.read { |db| DomainBlockQueries::Page.variant(*parts).call(db, **binds) }
-          .map { |row| DomainBlock.from_row(row) }.reverse
-      else
-        max_id = opts[:max_id].present? ? DomainBlock.cast_id(opts[:max_id]) : nil
-        since_id = opts[:since_id].present? ? DomainBlock.cast_id(opts[:since_id]) : nil
-        parts = [:descending]
-        binds = { limit: limit }
-        if max_id
-          parts << :before
-          binds[:max_id] = max_id
-        end
-        if since_id
-          parts << :after_since
-          binds[:since_id] = since_id
-        end
-        DomainBlock.read { |db| DomainBlockQueries::Page.variant(*parts).call(db, **binds) }
-          .map { |row| DomainBlock.from_row(row) }
-      end
-    end
-
-    def count
-      load.size
-    end
-
-    def exists?
-      !to_a.empty?
-    end
-
-    def destroy_all
-      rows = to_a
-      rows.each(&:destroy)
-      rows
-    end
-
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-    def inspect = to_a.inspect
 
     private
 
-    def load
-      return [] if @empty
+    def each_rule_batch(query, **scope)
+      after_id = nil
+      limit = 1_000
+      loop do
+        rows = read do |db|
+          if after_id
+            query.variant(:after).call(db, **scope, limit:, after_id:)
+          else
+            query.call(db, **scope, limit:)
+          end
+        end
+        rows.each { |row| yield from_row(row) }
+        break if rows.size < limit
 
-      parts = []
-      binds = {}
-      parts << :limitations if @mode == :with_limitations
-
-      if @filters.key?(:domain_patterns) && @filters.key?(:domains)
-        parts << :domains_or_patterns
-        binds[:domains] = @filters[:domains].map(&:to_s)
-        binds[:domain_patterns] = @filters[:domain_patterns]
-      elsif @filters.key?(:domains)
-        parts << :domains
-        binds[:domains] = @filters[:domains].map(&:to_s)
-      elsif @filters.key?(:domain_patterns)
-        parts << :domain_patterns
-        binds[:domain_patterns] = @filters[:domain_patterns]
-      end
-      unless @not_domains.nil?
-        parts << :not_domains
-        binds[:not_domains] = @not_domains
-      end
-      if @filters.key?(:severities)
-        parts << :severities
-        binds[:severities] = @filters[:severities]
-      end
-      if @filters[:reject_media]
-        parts << :reject_media
-      end
-      if @filters.key?(:moderation_subscription_id)
-        parts << :moderation_subscription
-        binds[:moderation_subscription_id] = @filters[:moderation_subscription_id]
-      end
-      if @filters.key?(:ids)
-        parts << :ids
-        binds[:ids] = @filters[:ids]
-      end
-      parts.concat(ordered_parts)
-      rows = DomainBlock.read { |db| DomainBlockQueries::Rows.variant(*parts).call(db, **binds) }
-      rows.map { |row| DomainBlock.from_row(row) }
-    end
-
-    def ordered_parts
-      case @order
-      when :asc then [:order_asc]
-      when :desc then [:order_desc]
-      when :by_severity then [:order_by_severity]
-      else []
+        after_id = rows.last.id
       end
     end
   end

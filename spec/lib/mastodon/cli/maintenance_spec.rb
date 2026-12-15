@@ -411,7 +411,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_domain_blocks
-          DomainBlock.where(domain: domain)
+          described_class::DomainBlock.where(domain: domain)
         end
 
         def prepare_duplicate_data

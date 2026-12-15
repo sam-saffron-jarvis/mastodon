@@ -26,11 +26,11 @@ RSpec.describe BlockDomainService do
 
       # Suspends account with appropriate suspension date
       expect(bad_account.reload.suspended?).to be true
-      expect(bad_account.reload.suspended_at).to eq DomainBlock.find_by(domain: 'evil.org').created_at
+      expect(bad_account.reload.suspended_at).to eq DomainBlock.exact_rule('evil.org').created_at
 
       # Keep already-suspended account without updating the suspension date
       expect(already_banned_account.reload.suspended?).to be true
-      expect(already_banned_account.reload.suspended_at).to_not eq DomainBlock.find_by(domain: 'evil.org').created_at
+      expect(already_banned_account.reload.suspended_at).to_not eq DomainBlock.exact_rule('evil.org').created_at
 
       # Removes content
       expect { bad_status_plain.reload }.to raise_exception ActiveRecord::RecordNotFound
@@ -56,11 +56,11 @@ RSpec.describe BlockDomainService do
 
       # Silences account with appropriate silecing date
       expect(bad_account.reload.silenced?).to be true
-      expect(bad_account.reload.silenced_at).to eq DomainBlock.find_by(domain: 'evil.org').created_at
+      expect(bad_account.reload.silenced_at).to eq DomainBlock.exact_rule('evil.org').created_at
 
       # Keeps already-silenced accounts without updating the silecing date
       expect(already_banned_account.reload.silenced?).to be true
-      expect(already_banned_account.reload.silenced_at).to_not eq DomainBlock.find_by(domain: 'evil.org').created_at
+      expect(already_banned_account.reload.silenced_at).to_not eq DomainBlock.exact_rule('evil.org').created_at
 
       # Leaves posts but clears media
       expect { bad_status_plain.reload }.to_not raise_error

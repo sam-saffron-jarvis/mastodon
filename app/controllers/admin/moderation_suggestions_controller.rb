@@ -58,7 +58,7 @@ class Admin::ModerationSuggestionsController < Admin::BaseController
       @current_state_by_target = NativeDomainAllow.domains_matching(@moderation_suggestion_targets.filter_map { |type, key| key if type == 'domain' }).to_h { |domain| [['domain', domain], 'accept'] }
       @current_state_by_target.default = 'reject'
     else
-      @current_state_by_target = DomainBlock.where(domain: @moderation_suggestion_targets.filter_map { |type, key| key if type == 'domain' }).to_h do |domain_block|
+      @current_state_by_target = DomainBlock.exact_rules(@moderation_suggestion_targets.filter_map { |type, key| key if type == 'domain' }).to_h do |domain_block|
         action = ModerationSubscription::DOMAIN_BLOCK_SEVERITY_TO_ACTION.fetch(domain_block.severity, 'accept')
 
         [['domain', domain_block.domain], action]

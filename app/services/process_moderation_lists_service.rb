@@ -62,7 +62,7 @@ class ProcessModerationListsService < BaseService
       )
     end
 
-    DomainBlock.where(moderation_subscription_id: subscription.id).where.not(domain: retained_blocks).find_each do |domain_block|
+    DomainBlock.each_obsolete_rule(subscription.id, retained_blocks) do |domain_block|
       next if domain_block.noop?
 
       action = ModerationSubscription::DOMAIN_BLOCK_SEVERITY_TO_ACTION[domain_block.severity]
@@ -83,11 +83,11 @@ class ProcessModerationListsService < BaseService
       suggestion = ModerationSuggestion.for_target_action(target_type: attributes[:target_type], target_key: domain, action: attributes[:action])
       if suggestion
         # TODO: log
-        domain_block = DomainBlock.find_by(domain: domain)
+        domain_block = DomainBlock.exact_rule(domain)
         domain_block&.update(moderation_subscription_id: suggestion.moderation_subscription_id)
         suggestion.destroy
       elsif attributes[:retract_automatically]
-        domain_block = DomainBlock.find_by(domain: domain)
+        domain_block = DomainBlock.exact_rule(domain)
         Admin::ActionLog.create!(account_id: representative.id, action: 'destroy', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
         UnblockDomainService.new.call(domain_block)
       else

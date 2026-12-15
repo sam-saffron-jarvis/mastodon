@@ -306,7 +306,7 @@ class Instance
   def domain_block
     return @domain_block if defined?(@domain_block)
 
-    @domain_block = DomainBlock.find_by(domain: domain)
+    @domain_block = DomainBlock.exact_rule(domain)
   end
 
   def unavailable_domain

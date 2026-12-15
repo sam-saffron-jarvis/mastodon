@@ -34,8 +34,7 @@ module Mastodon::CLI
       When the --purge-domain-blocks option is given, also purge matching domain blocks.
     LONG_DESC
     def purge(*domains)
-      domains            = domains.map { |domain| TagManager.instance.normalize_domain(domain) }
-      domain_block_scope = nil
+      domains = domains.map { |domain| TagManager.instance.normalize_domain(domain) }
 
       # Sanity check on command arguments
       if options[:limited_federation_mode] && !domains.empty?
@@ -56,11 +55,6 @@ module Mastodon::CLI
         subdomain_patterns += domains.map { |domain| "%.#{escape_like(domain)}" } if options[:include_subdomains]
         uri_patterns = (domains.map { |domain| escape_like(domain) } + subdomain_patterns).map { |pattern| "https://#{pattern}/%" }
 
-        if options[:purge_domain_blocks]
-          domain_block_scope = DomainBlock.where(domain: domains)
-          domain_block_scope = domain_block_scope.where_domain_patterns(subdomain_patterns) unless subdomain_patterns.empty?
-        end
-
         if options[:by_uri]
           account_scope = AccountDomainPurgeTargets.new(:uris, uri_patterns: uri_patterns)
           emoji_scope   = EmojiPurgeTargets.uris(uri_patterns)
@@ -77,9 +71,8 @@ module Mastodon::CLI
 
       say("Removed #{processed} accounts#{dry_run_mode_suffix}", :green)
 
-      if options[:purge_domain_blocks] && domain_block_scope
-        domain_block_count = domain_block_scope.count
-        domain_block_scope.destroy_all unless dry_run?
+      if options[:purge_domain_blocks] && !options[:limited_federation_mode]
+        domain_block_count = DomainBlock.purge_matching(domains, subdomain_patterns, dry_run: dry_run?)
         say("Removed #{domain_block_count} domain blocks#{dry_run_mode_suffix}", :green)
       end
 
@@ -190,7 +183,7 @@ module Mastodon::CLI
     end
 
     def domain_block_suspended_domains
-      DomainBlock.suspend.pluck(:domain)
+      DomainBlock.suspended_domains
     end
 
     def stats_to_summary(stats, processed, failed, start_at)

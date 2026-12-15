@@ -65,31 +65,38 @@ module DomainBlockQueries
 
   Exists.optional(:severity, 'AND severity = :severity')
 
-  Rows = many <<~SQL
-    SELECT {columns} FROM domain_blocks
-    WHERE TRUE
-      /*domains*/
-      /*not_domains*/
-      /*severities*/
-      /*reject_media*/
-      /*moderation_subscription*/
-      /*ids*/
-      /*limitations*/
-    ORDER BY /*order*/ id ASC
+  Count = value 'SELECT COUNT(*) FROM domain_blocks'
+
+  ExactRules = many(<<~SQL).skip_if_empty(:domains)
+    SELECT {columns} FROM domain_blocks WHERE domain = ANY(:domains::varchar[]) ORDER BY id
   SQL
 
-  Rows.optional(:domains, 'AND domain = ANY(:domains::varchar[])')
-    .optional(:domain_patterns, domains: 'AND domain LIKE ANY(:domain_patterns::varchar[])')
-    .optional(:domains_or_patterns, domains: 'AND (domain = ANY(:domains::varchar[]) OR domain LIKE ANY(:domain_patterns::varchar[]))')
-    .optional(:not_domains, 'AND domain <> ALL(:not_domains::varchar[])')
-    .optional(:severities, 'AND severity = ANY(:severities::int[])')
-    .optional(:reject_media, 'AND reject_media = true')
-    .optional(:moderation_subscription, 'AND moderation_subscription_id = :moderation_subscription_id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:limitations, 'AND (severity IN (0, 1) OR reject_media = true)')
-    .optional(:order_asc, order: 'id ASC,')
-    .optional(:order_desc, order: 'id DESC,')
-    .optional(:order_by_severity, order: 'CASE severity WHEN 2 THEN 0 WHEN 0 THEN 1 ELSE 2 END, domain ASC,')
+  PublicRules = many <<~SQL
+    SELECT {columns} FROM domain_blocks WHERE severity IN (0, 1)
+    ORDER BY severity, domain, id
+  SQL
+
+  SuspendedDomains = column 'SELECT domain FROM domain_blocks WHERE severity = 1 ORDER BY id'
+
+  ExportRules = many <<~SQL
+    SELECT {columns} FROM domain_blocks WHERE (severity IN (0, 1) OR reject_media) /*after*/
+    ORDER BY id LIMIT :limit
+  SQL
+  ExportRules.optional(:after, 'AND id > :after_id')
+
+  ObsoleteRules = many <<~SQL
+    SELECT {columns} FROM domain_blocks
+    WHERE moderation_subscription_id = :subscription_id AND domain <> ALL(:retained_domains::varchar[]) /*after*/
+    ORDER BY id LIMIT :limit
+  SQL
+  ObsoleteRules.optional(:after, 'AND id > :after_id')
+
+  fragment :purge_match, '(domain = ANY(:domains::varchar[]) OR domain LIKE ANY(:subdomain_patterns::varchar[]))'
+  PurgeCount = value 'SELECT COUNT(*) FROM domain_blocks WHERE {purge_match}'
+  PurgeBatch = many <<~SQL
+    SELECT {columns} FROM domain_blocks WHERE {purge_match} /*after*/ ORDER BY id LIMIT :limit
+  SQL
+  PurgeBatch.optional(:after, 'AND id > :after_id')
 
   Page = many <<~SQL
     SELECT {columns} FROM domain_blocks

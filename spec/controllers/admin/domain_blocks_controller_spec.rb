@@ -49,7 +49,7 @@ RSpec.describe Admin::DomainBlocksController do
       end
 
       it 'records a block, calls a worker, redirects' do
-        expect(DomainBlock.exists?(domain: 'example.com', severity: 'silence')).to be true
+        expect(DomainBlock.exists_for_domain?('example.com', severity: 'silence')).to be true
 
         expect(DomainBlockWorker).to have_received(:perform_async)
 
@@ -65,7 +65,7 @@ RSpec.describe Admin::DomainBlocksController do
       end
 
       it 'does not record a block or call worker, renders new' do
-        expect(DomainBlock.exists?(domain: 'example.com', severity: 'silence')).to be false
+        expect(DomainBlock.exists_for_domain?('example.com', severity: 'silence')).to be false
 
         expect(DomainBlockWorker).to_not have_received(:perform_async)
 
@@ -81,7 +81,7 @@ RSpec.describe Admin::DomainBlocksController do
         end
 
         it 'does not record a block or call worker, renders confirm suspension' do
-          expect(DomainBlock.exists?(domain: 'example.com', severity: 'suspend')).to be false
+          expect(DomainBlock.exists_for_domain?('example.com', severity: 'suspend')).to be false
 
           expect(DomainBlockWorker).to_not have_received(:perform_async)
 
@@ -96,7 +96,7 @@ RSpec.describe Admin::DomainBlocksController do
         end
 
         it 'records a block and calls worker and redirects' do
-          expect(DomainBlock.exists?(domain: 'example.com', severity: 'suspend')).to be true
+          expect(DomainBlock.exists_for_domain?('example.com', severity: 'suspend')).to be true
 
           expect(DomainBlockWorker).to have_received(:perform_async)
 
@@ -117,7 +117,7 @@ RSpec.describe Admin::DomainBlocksController do
         end
 
         it 'does not record a block or call worker, renders confirm suspension' do
-          expect(DomainBlock.exists?(domain: 'example.com', severity: 'suspend')).to be false
+          expect(DomainBlock.exists_for_domain?('example.com', severity: 'suspend')).to be false
 
           expect(DomainBlockWorker).to_not have_received(:perform_async)
 
@@ -132,7 +132,7 @@ RSpec.describe Admin::DomainBlocksController do
         end
 
         it 'updates the record and calls worker, redirects' do
-          expect(DomainBlock.exists?(domain: 'example.com', severity: 'suspend')).to be true
+          expect(DomainBlock.exists_for_domain?('example.com', severity: 'suspend')).to be true
 
           expect(DomainBlockWorker).to have_received(:perform_async)
 

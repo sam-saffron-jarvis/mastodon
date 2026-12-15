@@ -119,8 +119,8 @@ module Mastodon::CLI
     LONG_DESC
     def purge
       if options[:suspended_only]
-        DomainBlock.where(severity: :suspend).find_each do |domain_block|
-          EmojiPurgeTargets.including_subdomains(domain_block.domain).each_batch do |custom_emojis|
+        DomainBlock.suspended_domains.each do |domain|
+          EmojiPurgeTargets.including_subdomains(domain).each_batch do |custom_emojis|
             AttachmentBatch.new(CustomEmoji, custom_emojis).delete
           end
         end

@@ -14,7 +14,7 @@ RSpec.describe 'blocking domains through the moderation interface' do
 
       submit_domain_block('example.com', 'silence')
 
-      expect(DomainBlock.exists?(domain: 'example.com', severity: 'silence')).to be true
+      expect(DomainBlock.exists_for_domain?('example.com', severity: 'silence')).to be true
       expect(DomainBlockWorker).to have_received(:perform_async)
     end
   end
@@ -32,7 +32,7 @@ RSpec.describe 'blocking domains through the moderation interface' do
       # Confirming creates a block
       click_on I18n.t('admin.domain_blocks.confirm_suspension.confirm')
 
-      expect(DomainBlock.exists?(domain: 'example.com', severity: 'suspend')).to be true
+      expect(DomainBlock.exists_for_domain?('example.com', severity: 'suspend')).to be true
       expect(DomainBlockWorker).to have_received(:perform_async)
     end
   end
@@ -96,7 +96,7 @@ RSpec.describe 'blocking domains through the moderation interface' do
       # Confirming creates the block
       click_on I18n.t('admin.domain_blocks.confirm_suspension.confirm')
 
-      expect(DomainBlock.where(domain: 'subdomain.example.com', severity: 'suspend')).to exist
+      expect(DomainBlock.exists_for_domain?('subdomain.example.com', severity: 'suspend')).to be(true)
       expect(DomainBlockWorker).to have_received(:perform_async)
 
       # And leaves the previous block alone
