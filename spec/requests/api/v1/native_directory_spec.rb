@@ -2,11 +2,10 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Typed profile directory authorization', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe 'Profile directory authorization' do
   include_context 'with API authentication', oauth_scopes: 'write:statuses'
 
   before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
     Setting.profile_directory = true
     UserRole.everyone
   end
@@ -17,8 +16,6 @@ RSpec.describe 'Typed profile directory authorization', :clean_committed_records
     visible.create_account_stat!
     hidden.create_account_stat!
     Fabricate(:account_domain_block, account: user.account, domain: hidden.domain)
-    expect(NativeApiAuthQueries::RequestToken).to receive(:call).with(anything, token: token.token).once.and_call_original
-    expect(NativeApiAuthQueries::StatusCreateOwner).to receive(:call).with(anything, owner_id: user.id).once.and_call_original
 
     get_directory('order=new&local=false&limit=20')
 
@@ -27,18 +24,18 @@ RSpec.describe 'Typed profile directory authorization', :clean_committed_records
     expect(response.headers['Cache-Control']).not_to include('public')
   end
 
-  it 'keeps extra query fields on the existing path' do
-    expect(NativeApiAuthQueries::RequestToken).not_to receive(:call)
+  it 'does not apply an invalid bearer’s domain exclusions', :aggregate_failures do
+    visible = Fabricate(:account, domain: 'hidden.example', discoverable: true)
+    visible.create_account_stat!
+    Fabricate(:account_domain_block, account: user.account, domain: visible.domain)
 
-    get_directory('order=active&local=true&limit=20&unused=1')
+    get '/api/v1/directory?order=active&unused=1', headers: { 'Authorization' => 'Bearer invalid' }
 
     expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.pluck(:id)).to include(visible.id.to_s)
   end
 
   def get_directory(query)
-    path = "/api/v1/directory?#{query}"
-    request_headers = headers
-    ApplicationRecord.connection_pool.release_connection
-    get path, headers: request_headers, env: { 'REQUEST_URI' => path }
+    get "/api/v1/directory?#{query}", headers: headers
   end
 end

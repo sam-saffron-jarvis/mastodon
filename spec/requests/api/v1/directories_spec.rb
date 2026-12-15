@@ -10,31 +10,15 @@ RSpec.describe 'Directories API' do
   describe 'GET /api/v1/directories' do
     context 'with no params' do
       before do
-        local_unconfirmed_account = Fabricate(
-          :account,
-          domain: nil,
-          user: Fabricate(:user, confirmed_at: nil, approved: true),
-          username: 'local_unconfirmed'
-        )
-        local_unconfirmed_account.create_account_stat!
+        local_unconfirmed = Fabricate(:user, confirmed_at: nil, approved: true)
+        local_unconfirmed.account.create_account_stat!
 
-        local_unapproved_account = Fabricate(
-          :account,
-          domain: nil,
-          user: Fabricate(:user, confirmed_at: 10.days.ago),
-          username: 'local_unapproved'
-        )
-        local_unapproved_account.create_account_stat!
-        local_unapproved_account.user.update(approved: false)
+        local_unapproved = Fabricate(:user, confirmed_at: 10.days.ago)
+        local_unapproved.update!(approved: false)
+        local_unapproved.account.create_account_stat!
 
-        local_undiscoverable_account = Fabricate(
-          :account,
-          domain: nil,
-          user: Fabricate(:user, confirmed_at: 10.days.ago, approved: true),
-          discoverable: false,
-          username: 'local_undiscoverable'
-        )
-        local_undiscoverable_account.create_account_stat!
+        local_undiscoverable = Fabricate(:user, confirmed_at: 10.days.ago, approved: true, account_attributes: { discoverable: false })
+        local_undiscoverable.account.create_account_stat!
 
         excluded_from_timeline_account = Fabricate(
           :account,
@@ -58,15 +42,7 @@ RSpec.describe 'Directories API' do
         eligible_remote_account.create_account_stat!
       end
 
-      let(:local_discoverable_account) do
-        Fabricate(
-          :account,
-          domain: nil,
-          user: Fabricate(:user, confirmed_at: 10.days.ago, approved: true),
-          discoverable: true,
-          username: 'local_discoverable'
-        )
-      end
+      let(:local_discoverable_account) { Fabricate(:user, confirmed_at: 10.days.ago, approved: true).account }
 
       let(:eligible_remote_account) do
         Fabricate(
@@ -93,7 +69,7 @@ RSpec.describe 'Directories API' do
 
     context 'when asking for local accounts only' do
       let(:user) { Fabricate(:user, confirmed_at: 10.days.ago, approved: true) }
-      let(:local_account) { Fabricate(:account, domain: nil, user: user) }
+      let(:local_account) { user.account }
       let(:remote_account) { Fabricate(:account, domain: 'host.example') }
 
       before do
@@ -125,11 +101,27 @@ RSpec.describe 'Directories API' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(response.parsed_body)
-          .to contain_exactly(
-            hash_including(id: new_stat.account_id.to_s),
-            hash_including(id: old_stat.account_id.to_s)
-          )
+        expect(response.parsed_body.pluck(:id)).to eq([new_stat.account_id.to_s, old_stat.account_id.to_s])
+      end
+
+      it 'applies exclusions before taking the offset and returns stats from the selected page', :aggregate_failures do
+        oldest = Fabricate(:account_stat, last_status_at: nil)
+        middle = Fabricate(:account_stat, last_status_at: 1.day.ago)
+        newest = Fabricate(:account_stat, last_status_at: 1.minute.ago)
+        hidden = Fabricate(:account_stat, last_status_at: Time.current)
+        Fabricate(:block, account: hidden.account, target_account: user.account)
+
+        events = capture_notifications('sql.qsql') do
+          get '/api/v1/directory', headers: headers, params: { order: 'active', offset: 1, limit: 2 }
+        end
+
+        expect(response).to have_http_status(200)
+        expect(response.parsed_body.pluck(:id)).to eq([middle.account_id.to_s, oldest.account_id.to_s])
+        expect(response.parsed_body.pluck(:statuses_count)).to eq([middle.statuses_count, oldest.statuses_count])
+        labels = events.filter_map { |event| event.payload[:label] }
+        expect(labels.grep(/AccountProfiles::Queries::DirectoryPage/).size).to eq(1)
+        expect(labels.grep(/AccountStatQueries::ForAccount/)).to be_empty
+        expect(response.parsed_body.pluck(:id)).not_to include(newest.account_id.to_s, hidden.account_id.to_s)
       end
     end
 
@@ -144,11 +136,7 @@ RSpec.describe 'Directories API' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(response.parsed_body)
-          .to contain_exactly(
-            hash_including(id: account_new.id.to_s),
-            hash_including(id: account_old.id.to_s)
-          )
+        expect(response.parsed_body.pluck(:id)).to eq([account_new.id.to_s, account_old.id.to_s])
       end
     end
   end

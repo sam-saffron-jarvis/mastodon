@@ -4,6 +4,23 @@ module AccountProfiles
   module Queries
     extend Qsql::Queries
 
+    DirectoryPage = many(<<~SQL)
+      SELECT to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(stats) AS stat_attributes
+      FROM accounts a JOIN account_stats stats ON stats.account_id = a.id
+      WHERE a.discoverable AND a.silenced_at IS NULL AND a.suspended_at IS NULL
+        AND a.requested_deletion_at IS NULL AND a.moved_to_account_id IS NULL
+        AND (a.domain IS NOT NULL OR EXISTS (
+          SELECT 1 FROM users u WHERE u.account_id = a.id AND u.approved AND u.confirmed_at IS NOT NULL
+        ))
+        /*local*/ /*excluded_accounts*/ /*excluded_domains*/
+      /*order*/ LIMIT :limit OFFSET :offset
+    SQL
+    DirectoryPage.optional(:local, 'AND a.domain IS NULL')
+      .optional(:excluded_accounts, 'AND a.id <> ALL(:excluded_account_ids::bigint[])')
+      .optional(:excluded_domains, 'AND (a.domain IS NULL OR a.domain <> ALL(:excluded_domains::varchar[]))')
+      .optional(:new, order: 'ORDER BY a.id DESC')
+      .optional(:active, order: 'ORDER BY stats.last_status_at DESC NULLS LAST, a.id DESC')
+
     RssStatuses = many(<<~SQL)
       SELECT s.* FROM statuses s
       WHERE s.account_id = :account_id AND s.deleted_at IS NULL
