@@ -10,7 +10,7 @@ module Admin
     def index
       authorize :tag, :index?
 
-      @tags = filtered_tags.page(params[:page]).per(PER_PAGE)
+      @tags = filtered_tags.page(params[:page], per: PER_PAGE)
     end
 
     def show
@@ -37,10 +37,7 @@ module Admin
     private
 
     def log_action_from_change
-      action_log = current_account.action_logs.new(action: 'update', target: @tag)
-      action_log.recorded_changes = @tag.saved_changes.slice('usable', 'trendable', 'listable').transform_values(&:last)
-      action_log.recorded_changes_format = 'tags_format_1.0'
-      action_log.save
+      log_action :update, @tag, recorded_changes: @tag.saved_changes.slice('usable', 'trendable', 'listable').transform_values(&:last), recorded_changes_format: 'tags_format_1.0'
     end
 
     def set_tag
@@ -57,7 +54,7 @@ module Admin
     end
 
     def filtered_tags
-      TagFilter.new(filter_params.with_defaults(order: 'newest')).results
+      TagFilter.new(filter_params.with_defaults(order: 'newest'))
     end
 
     def filter_params

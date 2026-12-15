@@ -74,7 +74,7 @@ class Tag
   end
 
   def display_name
-    display_name_value.presence || name
+    display_name_value || name
   end
 
   def display_name=(value)
@@ -177,7 +177,7 @@ class Tag
     return unless persisted? && @saved_snapshot
 
     previous = @saved_snapshot['display_name']
-    return if previous.nil? || previous == display_name_value
+    return if previous == display_name_value
 
     errors.add(:display_name, I18n.t('tags.does_not_match_previous_name')) unless self.class.normalize_value_for(:name, display_name.to_s).casecmp(name.to_s).zero?
   end
@@ -325,14 +325,20 @@ class Tag
     end
 
     def search_for(term, limit = 5, offset = 0, options = {})
-      options.reverse_merge!({ exclude_unlistable: true, exclude_unreviewed: false })
-      rows = read do |db|
-        StatusGraphQueries::TagMatchingPrefix.call(db, pattern: "#{normalize_value_for(:name, term.to_s)}%", limit: limit, offset: offset)
+      term = normalize_value_for(:name, term.to_s)
+      parts = []
+      binds = { pattern: search_prefix_for(term), limit: limit, offset: offset }
+      parts << :listable if options.fetch(:exclude_unlistable, true)
+      if options[:exclude_unreviewed]
+        parts << :reviewed_or_exact
+        binds[:term] = term
       end
-      rows.map { |row| instantiate(row.to_h.stringify_keys) }.select do |tag|
-        (!options[:exclude_unlistable] || tag.listable?) &&
-          (!options[:exclude_unreviewed] || tag.reviewed? || tag.name.downcase == normalize_value_for(:name, term.to_s))
-      end
+      query = parts.empty? ? TagQueries::Search : TagQueries::Search.variant(*parts)
+      read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def search_prefix_for(term)
+      "#{term.gsub(/[\\%_]/) { |character| "\\#{character}" }}%"
     end
 
     def listable
@@ -348,7 +354,7 @@ class Tag
     end
 
     def matches_name(term)
-      pattern = "#{normalize_value_for(:name, term.to_s)}%"
+      pattern = search_prefix_for(normalize_value_for(:name, term.to_s))
       read { |db| StatusGraphQueries::TagMatchesName.call(db, pattern: pattern) }.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
