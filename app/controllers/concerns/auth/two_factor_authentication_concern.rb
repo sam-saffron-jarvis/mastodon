@@ -16,7 +16,8 @@ module Auth::TwoFactorAuthenticationConcern
   def valid_webauthn_credential?(user, webauthn_credential)
     user_credential = WebauthnCredential.find_for_authentication!(user.id, webauthn_credential.id)
 
-    return false unless webauthn_credential.verify(
+    # The verifier signals invalid assertions by raising WebAuthn::Error.
+    webauthn_credential.verify(
       session[:webauthn_challenge],
       public_key: user_credential.public_key,
       sign_count: user_credential.sign_count

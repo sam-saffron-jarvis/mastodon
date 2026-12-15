@@ -392,12 +392,12 @@ RSpec.describe UserMailer do
   end
 
   describe 'security key removal mail delivery' do
-    it 'delivers the captured nickname after the credential has been removed' do
+    it 'delivers the captured nickname after the credential has been removed', :inline_jobs do
       credential = Fabricate(:webauthn_credential, user_id: receiver.id, nickname: 'Backup USB key')
       removed = WebauthnCredential.remove_owned(receiver.id, credential.id)
 
       expect do
-        perform_enqueued_jobs { described_class.webauthn_credential_deleted(receiver, nickname: removed.nickname).deliver_later! }
+        described_class.webauthn_credential_deleted(receiver, nickname: removed.nickname).deliver_later!
       end.to send_email(subject: I18n.t('devise.mailer.webauthn_credential.deleted.subject'))
       expect(ActionMailer::Base.deliveries.last.html_part.body.decoded).to include('Backup USB key')
     end

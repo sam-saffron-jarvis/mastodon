@@ -73,6 +73,10 @@ class WebauthnCredential
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential with 'id'=#{id.inspect}"
     end
 
+    def all
+      read { |db| WebauthnCredentialQueries::AllRegistered.call(db) }.map { |row| instantiate(row.attributes) }
+    end
+
     def first
       row = read { |db| WebauthnCredentialQueries::FirstById.call(db) }
       instantiate(row&.attributes)

@@ -4,6 +4,7 @@ module WebauthnCredentialQueries
   extend Qsql::Queries
 
   Find = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.id = :id LIMIT 1'
+  AllRegistered = many 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w ORDER BY w.id'
   FirstById = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w ORDER BY w.id LIMIT 1'
   OwnedForAuthentication = one <<~SQL
     SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.user_id = :user_id AND w.external_id = :external_id
