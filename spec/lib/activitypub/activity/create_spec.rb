@@ -3,6 +3,12 @@
 require 'rails_helper'
 
 RSpec.describe ActivityPub::Activity::Create do
+  module FederatedBallotQueries
+    extend Qsql::Queries
+
+    BallotUri = value('SELECT uri FROM poll_votes WHERE poll_id = :poll_id AND account_id = :account_id')
+  end
+
   let(:sender) { Fabricate(:account, followers_url: 'http://example.com/followers', domain: 'example.com', uri: 'https://example.com/actor') }
 
   let(:json) do
@@ -1246,7 +1252,7 @@ RSpec.describe ActivityPub::Activity::Create do
         it 'adds a vote to the poll with correct uri' do
           expect { subject.perform }.to change { poll.own_votes(sender) }.from([]).to([0])
 
-          uri = Poll.connection.select_value(Poll.sanitize_sql_array(['SELECT uri FROM poll_votes WHERE poll_id = ?', poll.id]))
+          uri = Poll.read { |db| FederatedBallotQueries::BallotUri.call(db, poll_id: poll.id, account_id: sender.id) }
           expect(uri).to eq object_json[:id]
           expect(poll.reload.cached_tallies).to eq [1, 0]
         end

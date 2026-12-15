@@ -86,6 +86,6 @@ class ActivityPub::FetchAllRepliesWorker
 
     FetchReplyWorker.perform_async(root_status_uri, { **options.deep_stringify_keys.except('batch_id'), 'prefetched_body' => root_status_body })
 
-    get_replies(root_status_body, MAX_PAGES, options.merge(excluded_uris: [root_status_uri]))
+    get_replies(root_status_body, MAX_PAGES, options.merge(max_items: MAX_REPLIES, excluded_uris: [root_status_uri]))
   end
 end

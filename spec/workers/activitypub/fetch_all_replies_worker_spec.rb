@@ -139,10 +139,12 @@ RSpec.describe ActivityPub::FetchAllRepliesWorker do
       expect(got_uris).to match_array(all_items)
     end
 
-    it 'respects the maximum limits set by not recursing after the max is reached' do
+    it 'caps even the root collection and queues only the selected replies', :aggregate_failures do
       stub_const('ActivityPub::FetchAllRepliesWorker::MAX_REPLIES', 5)
-      got_uris = subject.perform(status.id)
-      expect(got_uris).to match_array(top_items + top_items_paged)
+      expected_uris = (top_items + top_items_paged).first(5)
+
+      expect(subject.perform(status.id)).to match_array(expected_uris)
+      expect(FetchReplyWorker.jobs.map { |job| job.fetch('args').first }).to eq([top_note_uri] + expected_uris)
     end
 
     it 'fetches the top status only once' do
@@ -264,6 +266,23 @@ RSpec.describe ActivityPub::FetchAllRepliesWorker do
         stub_const('ActivityPub::FetchAllRepliesWorker::MAX_PAGES', 3)
         got_uris = subject.perform(status.id)
         expect(got_uris).to match_array(top_items + top_items_paged + nested_items)
+        expect(a_request(:get, top_page_2_uri)).to have_been_made.once
+        expect(a_request(:get, reply_note_uri)).to have_been_made.once
+        expect(a_request(:get, reply_page_2_uri)).not_to have_been_made
+      end
+    end
+
+    context 'with a duplicate reply or a reference back to the root' do
+      let(:top_items) { [top_note_uri, reply_note_uri, reply_note_uri] }
+      let(:nested_items) { [top_note_uri, reply_note_uri] }
+
+      it 'fetches and queues each valid URI only once', :aggregate_failures do
+        expected_replies = [reply_note_uri, *top_items_paged, *nested_items_paged]
+
+        expect(subject.perform(status.id)).to match_array(expected_replies)
+        expect(FetchReplyWorker.jobs.map { |job| job.fetch('args').first }).to match_array([top_note_uri] + expected_replies)
+        expect(a_request(:get, top_note_uri)).to have_been_made.once
+        expect(a_request(:get, reply_note_uri)).to have_been_made.once
       end
     end
 
