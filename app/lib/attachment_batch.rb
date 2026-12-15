@@ -32,16 +32,22 @@ class AttachmentBatch
 
   def delete
     remove_files
-    batch.delete_all
+    if klass == MediaAttachment
+      MediaAttachment.delete_ids(records.map(&:id))
+    else
+      batch.delete_all
+    end
   end
 
   def clear
     remove_files
-    attributes = nullified_attributes
     if klass == Account
+      attributes = nullified_attributes
       Account.by_ids(records.map(&:id)).each { |account| account.update(attributes) }
+    elsif klass == MediaAttachment
+      MediaAttachment.clear_cached_files_for_ids(records.map(&:id))
     else
-      batch.update_all(attributes)
+      batch.update_all(nullified_attributes)
     end
   end
 

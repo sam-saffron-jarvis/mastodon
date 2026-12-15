@@ -83,7 +83,7 @@ RSpec.describe 'Media' do
         expect(response.content_type)
           .to start_with('application/json')
         body = response.parsed_body
-        attachment = user.account.media_attachments.find(body.fetch(:id))
+        attachment = MediaAttachment.find_owned!(user.account_id, body.fetch(:id))
         expect(attachment).to have_attributes(file_file_name: be_present, file_content_type: be_present, file_file_size: be_positive, status_id: nil)
         expect(attachment.file.exists?(:original)).to be true
         expect(body).to include(id: attachment.id.to_s, description: params[:description], type: media_type, url: be_present)
@@ -93,17 +93,11 @@ RSpec.describe 'Media' do
     it_behaves_like 'forbidden for wrong scope', 'read read:media'
 
     describe 'when paperclip errors occur' do
-      let(:media_attachments) { double }
-      let(:params)            { { file: fixture_file_upload('attachment.jpg', 'image/jpeg') } }
-
-      before do
-        allow(User).to receive(:find).with(token.resource_owner_id).and_return(user)
-        allow(user.account).to receive(:media_attachments).and_return(media_attachments)
-      end
+      let(:params) { { file: fixture_file_upload('attachment.jpg', 'image/jpeg') } }
 
       context 'when file type cannot be identified' do
         it 'returns http unprocessable entity' do
-          allow(media_attachments).to receive(:create!).and_raise(Paperclip::Errors::NotIdentifiedByImageMagickError)
+          allow(MediaAttachment).to receive(:create!).and_raise(Paperclip::Errors::NotIdentifiedByImageMagickError)
 
           subject
 
@@ -115,7 +109,7 @@ RSpec.describe 'Media' do
 
       context 'when there is a generic error' do
         it 'returns http 500' do
-          allow(media_attachments).to receive(:create!).and_raise(Paperclip::Error)
+          allow(MediaAttachment).to receive(:create!).and_raise(Paperclip::Error)
 
           subject
 
@@ -205,7 +199,7 @@ RSpec.describe 'Media' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        expect(MediaAttachment.where(id: media.id)).to_not exist
+        expect(MediaAttachment.find_by(id: media.id)).to be_nil
       end
     end
 
@@ -224,7 +218,7 @@ RSpec.describe 'Media' do
           )
         )
 
-        expect(MediaAttachment.where(id: media.id)).to exist
+        expect(MediaAttachment.find_by(id: media.id)).to be_present
       end
     end
 
@@ -238,7 +232,7 @@ RSpec.describe 'Media' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        expect(MediaAttachment.where(id: media.id)).to exist
+        expect(MediaAttachment.find_by(id: media.id)).to be_present
       end
     end
   end

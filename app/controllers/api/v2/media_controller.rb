@@ -2,7 +2,7 @@
 
 class Api::V2::MediaController < Api::V1::MediaController
   def create
-    @media_attachment = current_account.media_attachments.create!(media_and_delay_params)
+    @media_attachment = MediaAttachment.create!(media_and_delay_params.merge(account_id: current_account.id))
     render json: @media_attachment, serializer: REST::MediaAttachmentSerializer, status: status_from_media_processing
   rescue Paperclip::Errors::NotIdentifiedByImageMagickError
     render json: file_type_error, status: 422

@@ -65,11 +65,8 @@ module Mastodon::CLI
       end
 
       unless options[:prune_profiles] || options[:remove_headers]
-        attachment_scope = MediaAttachment.cached.created_before(time_ago)
-
-        attachment_scope = attachment_scope.without_local_interaction if options[:keep_interacted]
-
-        processed, aggregate = parallelize_with_progress(attachment_scope) do |media_attachment|
+        count, batches = MediaAttachment.cached_prune_candidates(before: time_ago, keep_interacted: options[:keep_interacted])
+        processed, aggregate = parallelize_batches_with_progress(count:, batches:) do |media_attachment|
           next if media_attachment.file.blank?
 
           size = (media_attachment.file_file_size || 0) + (media_attachment.thumbnail_file_size || 0)
@@ -226,26 +223,25 @@ module Mastodon::CLI
       not be re-downloaded. To force re-download of every URL, use --force.
     DESC
     def refresh
-      if options[:status]
-        scope = MediaAttachment.where(status_id: options[:status])
-      elsif options[:account]
-        username, domain = options[:account].split('@')
-        account = Account.find_remote(username, domain)
+      source = if options[:status]
+                 { status_id: options[:status] }
+               elsif options[:account]
+                 username, domain = options[:account].split('@')
+                 account = Account.find_remote(username, domain)
+                 fail_with_message 'No such account' if account.nil?
 
-        fail_with_message 'No such account' if account.nil?
+                 { account_id: account.id }
+               elsif options[:domain]
+                 { domain: options[:domain] }
+               elsif options[:days].present?
+                 {}
+               else
+                 fail_with_message 'Specify the source of media attachments'
+               end
 
-        scope = MediaAttachment.where(account_id: account.id)
-      elsif options[:domain]
-        scope = MediaAttachment.by_account_domain(options[:domain])
-      elsif options[:days].present?
-        scope = MediaAttachment.remote
-      else
-        fail_with_message 'Specify the source of media attachments'
-      end
-
-      scope = scope.after_id(Mastodon::Snowflake.id_at(options[:days].days.ago, with_random: false)) if options[:days].present?
-
-      processed, aggregate = parallelize_with_progress(scope) do |media_attachment|
+      since_id = Mastodon::Snowflake.id_at(options[:days].days.ago, with_random: false) if options[:days].present?
+      count, batches = MediaAttachment.refresh_candidates(since_id:, **source)
+      processed, aggregate = parallelize_batches_with_progress(count:, batches:) do |media_attachment|
         next if media_attachment.remote_url.blank? || (!options[:force] && media_attachment.file_file_name.present?)
         owner = media_attachment.account
         next if owner.nil? || DomainBlock.reject_media?(owner.domain)
@@ -343,7 +339,8 @@ module Mastodon::CLI
       end
 
       preload_map.each_with_object({}) do |(model_name, record_ids), model_map|
-        model_map[model_name] = model_name.constantize.where(id: record_ids).index_by(&:id)
+        records = model_name == 'MediaAttachment' ? MediaAttachment.by_ids(record_ids) : model_name.constantize.where(id: record_ids)
+        model_map[model_name] = records.index_by(&:id)
       end
     end
 

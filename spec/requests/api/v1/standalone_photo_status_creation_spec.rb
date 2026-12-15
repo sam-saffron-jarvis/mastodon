@@ -96,7 +96,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
     expect(photo.reload).to have_attributes(account_id: other.id, status_id: nil)
 
     photo.update_column(:account_id, user.account_id)
-    after_initial_upload_read { MediaAttachment.where(id: photo.id).delete_all }
+    after_initial_upload_read { MediaAttachment.delete_ids([photo.id]) }
     create_status
     expect_error('not_found', ids: photo.id.to_s)
     expect(Status.kept_count_for_account(user.account.id)).to eq(0)

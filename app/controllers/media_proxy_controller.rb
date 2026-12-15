@@ -32,7 +32,7 @@ class MediaProxyController < ApplicationController
   private
 
   def set_media_attachment
-    @media_attachment = MediaAttachment.attached.find(params[:id])
+    @media_attachment = MediaAttachment.find_attached!(params[:id])
     authorize @media_attachment, :download?
   end
 

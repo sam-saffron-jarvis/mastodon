@@ -64,7 +64,7 @@ class SuspendAccountService < BaseService
   end
 
   def privatize_media_attachments!
-    UpdateMediaAttachmentsPermissionsService.new.call(@account.media_attachments, :private)
+    UpdateMediaAttachmentsPermissionsService.new.call(MediaAttachment.each_for_account(@account.id), :private)
   end
 
   def remove_from_trends!

@@ -347,11 +347,14 @@ RSpec.describe BookmarkRepository do
       expect(status.searchable_by).to include(account.id)
     end
 
-    it 'excludes bookmarked statuses from the unused-media scope' do
-      attachment = Fabricate(:media_attachment, status: status)
+    it 'excludes cached media on bookmarked statuses from pruning', :aggregate_failures do
+      attachment = Fabricate(:media_attachment, status: status, remote_url: 'https://example.com/remote.jpg')
+      _, candidates = MediaAttachment.cached_prune_candidates(before: 1.minute.from_now, keep_interacted: true)
+      expect(candidates.to_a.flatten).to include(attachment)
+
       described_class.create_or_find!(account: account, status: status)
 
-      expect(MediaAttachment.where(id: attachment.id).without_local_interaction).to be_empty
+      expect(candidates.to_a.flatten).not_to include(attachment)
     end
   end
 

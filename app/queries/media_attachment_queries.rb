@@ -3,58 +3,78 @@
 module MediaAttachmentQueries
   extend Qsql::Queries
 
-  fragment :attachment_filter, <<~SQL
-    FROM media_attachments m WHERE TRUE
-      /*account*/ /*status*/ /*scheduled_status*/ /*id*/ /*shortcode*/ /*domain*/
-      /*attached*/ /*unattached*/ /*local*/ /*remote*/ /*cached*/ /*without_local_interaction*/
-      /*created_after*/ /*created_before*/ /*updated_before*/ /*after_id*/
+  FindOwned = one <<~SQL
+    SELECT * FROM media_attachments WHERE id = :id AND account_id = :account_id /*not_posted*/
+  SQL
+  FindOwned.optional(:not_posted, 'AND status_id IS NULL')
+
+  fragment :attached, '(status_id IS NOT NULL OR scheduled_status_id IS NOT NULL)'
+  FindAttached = one 'SELECT * FROM media_attachments WHERE id = :id AND {attached} /*local*/'
+  FindAttached.optional(:local, "AND remote_url = ''")
+  FindLocalAttachedByShortcode = one <<~SQL
+    SELECT * FROM media_attachments WHERE shortcode = :shortcode AND {attached} AND remote_url = ''
+    ORDER BY id LIMIT 1
   SQL
 
-  Records = many 'SELECT m.* {attachment_filter} ORDER BY m.id ASC /*batch*/'
-  Count = value 'SELECT COUNT(*) {attachment_filter}'
-  Sums = one <<~SQL
-    SELECT COALESCE(SUM(m.file_file_size), 0) AS file_file_size,
-      COALESCE(SUM(m.thumbnail_file_size), 0) AS thumbnail_file_size
-    {attachment_filter}
+  FindByIds = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM media_attachments WHERE id = ANY(:ids::bigint[]) ORDER BY id
   SQL
+  ForScheduledStatus = many 'SELECT * FROM media_attachments WHERE scheduled_status_id = :id ORDER BY id'
 
-  [Records, Count, Sums].each do |query|
-    query.optional(:account_id, account: 'AND m.account_id = :account_id')
-      .optional(:account_null, account: 'AND m.account_id IS NULL')
-      .optional(:status_id, status: 'AND m.status_id = ANY(:status_ids::bigint[])')
-      .optional(:status_null, status: 'AND m.status_id IS NULL')
-      .optional(:scheduled_status_id, scheduled_status: 'AND m.scheduled_status_id = :scheduled_status_id')
-      .optional(:scheduled_status_null, scheduled_status: 'AND m.scheduled_status_id IS NULL')
-      .optional(:ids, id: 'AND m.id = ANY(:ids::bigint[])')
-      .optional(:shortcode, 'AND m.shortcode = :shortcode')
-      .optional(:attached, 'AND (m.status_id IS NOT NULL OR m.scheduled_status_id IS NOT NULL)')
-      .optional(:unattached, 'AND m.status_id IS NULL AND m.scheduled_status_id IS NULL')
-      .optional(:local, "AND m.remote_url = ''")
-      .optional(:remote, "AND m.remote_url <> ''")
-      .optional(:cached, 'AND m.file_file_name IS NOT NULL')
-      .optional(:domain, <<~SQL.squish)
+  AccountBatch = many <<~SQL
+    SELECT * FROM media_attachments WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT :limit
+  SQL
+  AccountBatch.optional(:after, 'AND id > :after_id')
+
+  fragment :orphaned, <<~SQL
+    FROM media_attachments WHERE status_id IS NULL AND scheduled_status_id IS NULL AND created_at < :before
+  SQL
+  OrphanCount = value 'SELECT COUNT(*) {orphaned}'
+  OrphanBatch = many 'SELECT * {orphaned} /*after*/ ORDER BY id LIMIT :limit'
+  OrphanBatch.optional(:after, 'AND id > :after_id')
+
+  fragment :cached_remote, <<~SQL
+    FROM media_attachments m WHERE m.remote_url <> '' AND m.file_file_name IS NOT NULL AND m.created_at < :before
+  SQL
+  WITHOUT_LOCAL_INTERACTIONS = <<~SQL.squish.freeze
+      AND NOT EXISTS (SELECT 1 FROM favourites f JOIN accounts a ON a.id = f.account_id
+        WHERE f.status_id = m.status_id AND a.domain IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.status_id = m.status_id)
+      AND NOT EXISTS (SELECT 1 FROM statuses s
+        WHERE s.in_reply_to_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
+      AND NOT EXISTS (SELECT 1 FROM statuses s
+        WHERE s.reblog_of_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
+      AND NOT EXISTS (SELECT 1 FROM quotes q JOIN statuses s ON s.id = q.status_id
+        WHERE q.quoted_status_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
+      AND NOT EXISTS (SELECT 1 FROM quotes q JOIN statuses s ON s.id = q.quoted_status_id
+        WHERE q.status_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
+  SQL
+  CachedPruneCount = value 'SELECT COUNT(*) {cached_remote} /*interactions*/'
+  CachedPruneBatch = many 'SELECT m.* {cached_remote} /*interactions*/ /*after*/ ORDER BY m.id LIMIT :limit'
+  [CachedPruneCount, CachedPruneBatch].each { |query| query.optional(:keep_interacted, interactions: WITHOUT_LOCAL_INTERACTIONS) }
+  CachedPruneBatch.optional(:after, 'AND m.id > :after_id')
+
+  ExpiredCacheBatch = many <<~SQL
+    SELECT m.* {cached_remote} AND m.updated_at < :updated_before /*after*/ ORDER BY m.id LIMIT :limit
+  SQL
+  ExpiredCacheBatch.optional(:after, 'AND m.id > :after_id')
+
+  fragment :refresh_candidates, <<~SQL
+    FROM media_attachments m WHERE TRUE /*source*/ /*oldest*/
+  SQL
+  RefreshCount = value 'SELECT COUNT(*) {refresh_candidates}'
+  RefreshBatch = many 'SELECT m.* {refresh_candidates} /*after*/ ORDER BY m.id LIMIT :limit'
+  [RefreshCount, RefreshBatch].each do |query|
+    query.optional(:status, source: 'AND m.status_id = :status_id')
+      .optional(:account, source: 'AND m.account_id = :account_id')
+      .optional(:remote, source: "AND m.remote_url <> ''")
+      .optional(:domain, source: <<~SQL.squish)
         AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = m.account_id
           AND (a.domain = :domain OR right(a.domain, length(:suffix)) = :suffix))
       SQL
-      .optional(:without_local_interaction, <<~SQL.squish)
-        AND NOT EXISTS (SELECT 1 FROM favourites f JOIN accounts a ON a.id = f.account_id
-          WHERE f.status_id = m.status_id AND a.domain IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.status_id = m.status_id)
-        AND NOT EXISTS (SELECT 1 FROM statuses s
-          WHERE s.in_reply_to_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
-        AND NOT EXISTS (SELECT 1 FROM statuses s
-          WHERE s.reblog_of_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
-        AND NOT EXISTS (SELECT 1 FROM quotes q JOIN statuses s ON s.id = q.status_id
-          WHERE q.quoted_status_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
-        AND NOT EXISTS (SELECT 1 FROM quotes q JOIN statuses s ON s.id = q.quoted_status_id
-          WHERE q.status_id = m.status_id AND s.deleted_at IS NULL AND (s.local OR s.uri IS NULL))
-      SQL
-      .optional(:created_after, 'AND m.created_at >= :created_after')
-      .optional(:created_before, 'AND m.created_at < :created_before')
-      .optional(:updated_before, 'AND m.updated_at < :updated_before')
-      .optional(:after_id, 'AND m.id > :after_id')
+      .optional(:oldest, 'AND m.id > :oldest_id')
   end
-  Records.optional(:batch, 'LIMIT :limit')
+  RefreshBatch.optional(:after, 'AND m.id > :after_id')
 
   Usage = one <<~SQL
     SELECT COALESCE(SUM(COALESCE(m.file_file_size, 0) + COALESCE(m.thumbnail_file_size, 0)), 0) AS total,
@@ -105,7 +125,6 @@ module MediaAttachmentQueries
   Insert.variant(:explicit_id)
 
   DeleteMany = exec 'DELETE FROM media_attachments WHERE id = ANY(:ids::bigint[])'
-  ClearShortcodes = exec 'UPDATE media_attachments SET shortcode = NULL WHERE id = ANY(:ids::bigint[])'
   ClearCachedFiles = exec <<~SQL
     UPDATE media_attachments SET file_file_name = NULL, file_content_type = NULL,
       file_file_size = NULL, file_updated_at = NULL, thumbnail_file_name = NULL,

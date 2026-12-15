@@ -3,6 +3,19 @@
 require 'rails_helper'
 
 RSpec.describe MediaAttachment, :attachment_processing do
+  describe '.find_owned!' do
+    it 'allows an owner to find their upload but excludes posted media from editing', :aggregate_failures do
+      owner = Fabricate(:account)
+      media = Fabricate(:media_attachment, account: owner)
+      expect(described_class.find_owned!(owner.id, media.id.to_s, not_posted: true)).to eq(media)
+      expect { described_class.find_owned!(Fabricate(:account).id, media.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+
+      Fabricate(:status, account: owner, media_attachments: [media])
+      expect(described_class.find_owned!(owner.id, media.id)).to eq(media)
+      expect { described_class.find_owned!(owner.id, media.id, not_posted: true) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    end
+  end
+
   describe '#video_or_gifv?' do
     it 'returns true for video and gifv attachments' do
       expect(described_class.new(type: :video))

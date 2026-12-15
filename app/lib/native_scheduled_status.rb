@@ -39,7 +39,7 @@ module NativeScheduledStatus
     end
 
     def media_attachments
-      @media_attachments ||= MediaAttachment.where(scheduled_status_id: id).to_a
+      @media_attachments ||= MediaAttachment.for_scheduled_status(id)
     end
 
     def persisted?

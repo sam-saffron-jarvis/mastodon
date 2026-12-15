@@ -465,7 +465,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_media_attachments
-          MediaAttachment.where(shortcode: shortcode)
+          described_class::MediaAttachment.where(shortcode: shortcode)
         end
 
         def prepare_duplicate_data

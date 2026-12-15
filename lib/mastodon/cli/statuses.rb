@@ -104,20 +104,22 @@ module Mastodon::CLI
 
       say('Beginning removal of now-orphaned media attachments to free up disk space...')
 
-      scope     = MediaAttachment.unattached.created_before(options[:days].pred.days.ago)
+      before    = options[:days].pred.days.ago
       processed = 0
       removed   = 0
-      progress  = create_progress_bar(scope.count)
+      progress  = create_progress_bar(MediaAttachment.count_orphans(before))
 
-      scope.find_each do |media_attachment|
-        media_attachment.destroy!
+      MediaAttachment.orphan_batches(before).each do |batch|
+        batch.each do |media_attachment|
+          media_attachment.destroy!
 
-        removed += 1
-      rescue => e
-        progress.log pastel.red("Error processing #{media_attachment.id}: #{e}")
-      ensure
-        progress.increment
-        processed += 1
+          removed += 1
+        rescue => e
+          progress.log pastel.red("Error processing #{media_attachment.id}: #{e}")
+        ensure
+          progress.increment
+          processed += 1
+        end
       end
 
       progress.stop

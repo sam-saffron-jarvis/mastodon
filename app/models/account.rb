@@ -1196,7 +1196,9 @@ class Account
       [Block, :account_id], [Block, :target_account_id],
       [BulkImport, :account_id],
     ].each do |klass, column|
-      if klass == Admin::ActionLog
+      if klass == MediaAttachment
+        MediaAttachment.each_for_account(id, &:destroy)
+      elsif klass == Admin::ActionLog
         Admin::ActionLog.delete_for_account(id)
       elsif klass == AccountModerationNote
         if column == :target_account_id
@@ -1358,7 +1360,6 @@ class Account
     association(:moved_to_account).target = value
   end
 
-  def media_attachments = MediaAttachment.where(account_id: id)
   def reports = Report.where(account_id: id)
   def targeted_reports = Report.targeting_account(id)
   def account_warnings = AccountWarning.issued_by(id)

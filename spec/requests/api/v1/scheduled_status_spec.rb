@@ -263,7 +263,7 @@ RSpec.describe 'Scheduled Statuses' do
       expect(response.parsed_body).to eq({})
       expect(scheduled_status_row(scheduled_status.id)).to be_nil
       expect(media.reload.scheduled_status_id).to be_nil
-      expect(MediaAttachment.where(id: media.id)).to exist
+      expect(MediaAttachment.find_by(id: media.id)).to be_present
     end
 
     it 'SS-FIX-04 returns not found without deleting a foreign row' do

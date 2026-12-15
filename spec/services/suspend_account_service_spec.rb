@@ -24,7 +24,7 @@ RSpec.describe SuspendAccountService do
     it 'unmerges from feeds of local followers and changes file mode and preserves suspended flag' do
       expect { subject }
         .to change_file_mode
-        .and enqueue_sidekiq_job(CacheBusterWorker).with(account.media_attachments.first.file.url(:original))
+        .and enqueue_sidekiq_job(CacheBusterWorker).with(MediaAttachment.first_for_account(account.id).file.url(:original))
         .and not_change_suspended_flag
       expect(FeedManager.instance).to have_received(:unmerge_from_home).with(account, local_follower)
       expect(FeedManager.instance).to have_received(:unmerge_from_list).with(account, having_attributes(id: list.id))
@@ -40,7 +40,7 @@ RSpec.describe SuspendAccountService do
     end
 
     def change_file_mode
-      change { File.stat(account.media_attachments.first.file.path).mode }
+      change { File.stat(MediaAttachment.first_for_account(account.id).file.path).mode }
     end
 
     def not_change_suspended_flag
