@@ -889,27 +889,6 @@ module NativeApiAuth
       request.request_parameters.empty? && request.query_parameters.empty? && request.parameters['status_id'] == id
   end
 
-  def notification_clear_request?(request)
-    path = request.get_header('PATH_INFO')
-    case path
-    when '/api/v1/notifications/clear' then controller = 'api/v1/notifications'
-    when '/api/v2/notifications/clear' then controller = 'api/v2/notifications'
-    else return false
-    end
-    return false unless request.get_header('HTTP_AUTHORIZATION') && request.post?
-    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
-    return false if request.get_header('HTTP_X_QSQL_WRITE') == '1'
-
-    original = request.get_header('ORIGINAL_FULLPATH')
-    uri = request.get_header('REQUEST_URI')
-    return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_bodyless_bearer?(request)
-    return true unless request.respond_to?(:path_parameters)
-
-    request.path_parameters == { controller:, action: 'clear' } &&
-      request.request_parameters.empty? && request.query_parameters.empty?
-  end
-
   def canonical_empty_get?(request, path, route_keys: [])
     return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
 
