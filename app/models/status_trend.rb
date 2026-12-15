@@ -57,6 +57,10 @@ class StatusTrend
   end
 
   class << self
+    def recalculate_ordered_rank
+      write { |db| RankedTrendQueries::RecalculateStatusRanks.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindStatusTrend.call(db, id: cast) } if cast)

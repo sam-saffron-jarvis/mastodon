@@ -154,6 +154,14 @@ class Tag
     max_score_at && max_score_at >= Trends.tags.options[:max_score_cooldown].ago && max_score_at < 1.day.ago
   end
 
+  def record_trend_peak!(score:, at_time:)
+    self.class.write do |db|
+      RankedTrendQueries::UpdateTagPeak.call(db, id: id, score: score, at_time: at_time.to_time.getutc.floor(6))
+    end
+    self.max_score = score
+    self.max_score_at = at_time
+  end
+
   def history
     @history ||= Trends::History.new('tags', id)
   end

@@ -44,6 +44,10 @@ class TagTrend
   end
 
   class << self
+    def recalculate_ordered_rank
+      write { |db| RankedTrendQueries::RecalculateTagRanks.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindTagTrend.call(db, id: cast) } if cast)

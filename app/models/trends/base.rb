@@ -54,6 +54,19 @@ class Trends::Base
 
   private
 
+  def each_existing_trend_batch(query, batch_size:)
+    after_id = 0
+    loop do
+      rows = klass.read { |db| query.call(db, after_id: after_id, limit: batch_size) }
+      break if rows.empty?
+
+      yield rows.map { |row| klass.instantiate(row.to_h) }
+      break if rows.size < batch_size
+
+      after_id = rows.last.id
+    end
+  end
+
   def used_key(at_time)
     "#{key_prefix}:used:#{at_time.beginning_of_day.to_i}"
   end

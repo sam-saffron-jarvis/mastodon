@@ -39,6 +39,10 @@ class PreviewCardTrend
   end
 
   class << self
+    def recalculate_ordered_rank
+      write { |db| RankedTrendQueries::RecalculateLinkRanks.call(db) }
+    end
+
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
       return super unless attrs.keys == [:preview_card_id]

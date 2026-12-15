@@ -63,20 +63,14 @@ class Trends::Statuses < Trends::Base
   end
 
   def refresh(at_time = Time.now.utc)
-    # First, recalculate scores for statuses that were trending previously. We split the queries
-    # to avoid having to load all of the IDs into Ruby just to send them back into Postgres
-    Status.where(id: StatusTrend.select(:status_id)).includes(:status_stat, :account).reorder(nil).find_in_batches(batch_size: BATCH_SIZE) do |statuses|
+    each_existing_trend_batch(RankedTrendQueries::ExistingStatuses, batch_size: BATCH_SIZE) do |statuses|
       calculate_scores(statuses, at_time)
     end
 
-    # Then, calculate scores for statuses that were used today. There are potentially some
-    # duplicate items here that we might process one more time, but that should be fine
-    Status.where(id: recently_used_ids(at_time)).includes(:status_stat, :account).reorder(nil).find_in_batches(batch_size: BATCH_SIZE) do |statuses|
-      calculate_scores(statuses, at_time)
+    recently_used_ids(at_time).each_slice(BATCH_SIZE) do |ids|
+      calculate_scores(Status.where(id: ids), at_time)
     end
 
-    # Now that all trends have up-to-date scores, and all the ones below the threshold have
-    # been removed, we can recalculate their positions
     StatusTrend.recalculate_ordered_rank
   end
 
@@ -155,7 +149,14 @@ class Trends::Statuses < Trends::Base
     to_insert = items.filter { |(score, _)| score >= options[:decay_threshold] }
     to_delete = items.filter { |(score, _)| score < options[:decay_threshold] }
 
-    StatusTrend.upsert_all(to_insert.map { |(score, status)| { status_id: status.id, account_id: status.account_id, score: score, language: status.language, allowed: status.trendable? || false } }, unique_by: :status_id) if to_insert.any?
-    StatusTrend.where(status_id: to_delete.map { |(_, status)| status.id }).delete_all if to_delete.any?
+    return if to_insert.empty? && to_delete.empty?
+
+    StatusTrend.write do |db|
+      if to_insert.any?
+        scores, records = to_insert.transpose
+        RankedTrendQueries::UpsertStatuses.call(db, ids: records.map(&:id), scores: scores, allowed: records.map { |record| !!record.trendable? }, languages: records.map(&:language), account_ids: records.map(&:account_id))
+      end
+      RankedTrendQueries::DeleteStatuses.call(db, ids: to_delete.map { |_, record| record.id }) if to_delete.any?
+    end
   end
 end

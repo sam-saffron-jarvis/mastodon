@@ -225,6 +225,14 @@ class PreviewCard
     save!
   end
 
+  def record_trend_peak!(score:, at_time:)
+    self.class.write do |db|
+      RankedTrendQueries::UpdateLinkPeak.call(db, id: id, score: score, at_time: at_time.to_time.getutc.floor(6))
+    end
+    self.max_score = score
+    self.max_score_at = at_time
+  end
+
   def history
     @history ||= Trends::History.new('links', id)
   end
@@ -246,6 +254,10 @@ class PreviewCard
   end
 
   class << self
+    def find_many(ids)
+      read { |db| StatusGraphQueries::PreviewCardsByIds.call(db, ids: ids) }.map { |row| instantiate(row.to_h) }
+    end
+
     def count
       read { |db| StatusGraphQueries::CountPreviewCards.call(db) }
     end
