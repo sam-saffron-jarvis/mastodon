@@ -111,6 +111,7 @@ module Mastodon
         ListQueries::PurgeOwnedBatch
         ListQueries::ReassignMembershipsForFollows
       ).freeze,
+      marker_write: %w(NativeMarkerQueries::Insert NativeMarkerQueries::LockedOwned NativeMarkerQueries::Update).freeze,
       scheduled_status_lifecycle: %w(
         NativeScheduledStatusQueries::Insert
         NativeScheduledStatusQueries::Update NativeScheduledStatusQueries::NullifyMedia

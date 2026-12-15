@@ -5,6 +5,8 @@ require 'rails_helper'
 RSpec.describe 'Markers write', use_transactional_tests: false, clean_committed_records: true do
   include_context 'with API authentication', oauth_scopes: 'write:statuses'
 
+  include_context 'with the standalone writer'
+
   before { Setting.registrations_mode = 'open' }
 
   let(:path) { '/api/v1/markers' }
@@ -244,6 +246,35 @@ RSpec.describe 'Markers write', use_transactional_tests: false, clean_committed_
       .to include(match(/SAVEPOINT/))
     expect(markers_sequence - sequence_before)
       .to eq(2)
+  end
+
+  it 'uses the standalone writer for the insert-race lock, update, and all-or-nothing rollback', :aggregate_failures do
+    owner = user
+    foreign = create_marker(Fabricate(:user), timeline: 'home', last_read_id: 99)
+    raced = false
+    concurrent_insert = lambda do |*, payload|
+      next if raced || payload[:label] != 'NativeMarkerQueries::Owned'
+
+      raced = true
+      insert_from_another_connection(timeline: 'home')
+    end
+
+    events = capture_notifications('sql.qsql') do
+      ActiveSupport::Notifications.subscribed(concurrent_insert, 'sql.qsql') do
+        with_standalone_writer do
+          markers = NativeMarker.update(owner, 'home' => { last_read_id: 8 })
+          expect(markers.fetch('home')).to have_attributes(last_read_id: 8, lock_version: 1)
+        end
+      end
+    end
+    expect(events.filter_map { |event| event.payload[:label] }).to include('NativeMarkerQueries::Insert', 'NativeMarkerQueries::LockedOwned', 'NativeMarkerQueries::Update')
+
+    with_standalone_writer do
+      expect { NativeMarker.update(owner, 'home' => { last_read_id: 9 }, 'notifications' => { last_read_id: nil }) }
+        .to raise_error(Mastodon::Persistence::RecordInvalid)
+    end
+    expect(marker_rows(owner)).to eq([['home', 8, 1]])
+    expect(stored_row(foreign.id).values_at('last_read_id', 'lock_version').map(&:to_i)).to eq([99, 0])
   end
 
   it 'keeps the earlier timeline when a second timeline retries its unique insert', :aggregate_failures do

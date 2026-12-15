@@ -56,14 +56,13 @@ module NativeMarker
     # Stock accepted scalars in the timeline list and raised TypeError while
     # quoting a nested structure; both shapes are reproduced here. An empty
     # bind list never reached SQL (`where(timeline: [])` is a false relation).
-    def index(user, timelines, direct: false)
+    def index(user, timelines)
       binds = timelines.map { |value| timeline_bind(value) }
       return {} if binds.empty?
 
-      read = ->(db) { Queries::Index.call(db, user_id: user.id, timelines: binds) }
-      rows = HomeTimelineDatabase.read_status_creation(ApplicationRecord, &read) if direct
-      rows ||= Qsql.source.with(connection_owner: ApplicationRecord, &read)
-
+      rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        Queries::Index.call(db, user_id: user.id, timelines: binds)
+      end
       rows.to_h { |row| [row.timeline, record(row)] }
     end
 
@@ -106,7 +105,7 @@ module NativeMarker
       change = Change.new(changes[:last_read_id]) if changes.key?(:last_read_id)
       change&.validate!
 
-      return update_row(db, row, change) if change&.changed_from?(row.last_read_id)
+      return update_row(db, user_id, row, change) if change&.changed_from?(row.last_read_id)
       return record(row, updated_at: inserted_at) if inserted_at
 
       record(row)
@@ -129,11 +128,11 @@ module NativeMarker
       [locked, nil]
     end
 
-    def update_row(db, row, change)
+    def update_row(db, user_id, row, change)
       update_now = Time.current.floor(6)
       updated = Queries::Update.call(
         db,
-        id: row.id, lock_version: row.lock_version, last_read_id: change.last_read_id, now: update_now
+        id: row.id, user_id:, lock_version: row.lock_version, last_read_id: change.last_read_id, now: update_now
       )
       raise Mastodon::Persistence::StaleObjectError.new(record(row), 'update') unless updated
 

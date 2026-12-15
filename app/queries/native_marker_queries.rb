@@ -37,7 +37,7 @@ module NativeMarkerQueries
   Update = one <<~SQL.squish
     UPDATE markers
     SET last_read_id = :last_read_id, lock_version = lock_version + 1, updated_at = :now
-    WHERE id = :id AND lock_version = :lock_version
+    WHERE id = :id AND user_id = :user_id AND lock_version = :lock_version
     RETURNING lock_version
   SQL
 
