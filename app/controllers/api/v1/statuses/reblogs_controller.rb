@@ -34,10 +34,13 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
       authorize @status, :unreblog?
       native_write(:status_unreblog) { nil } unless @native_reblog_auth
       @reblog = @status.reblog
-      count = [@reblog.reblogs_count - 1, 0].max
-      @status.native_reblog_discard = true if owned
-      @status.discard
-      RemovalWorker.perform_async(@status.id)
+      raise Mastodon::Persistence::RecordNotFound unless @reblog
+
+      count = @reblog.reblogs_count
+      if @status.discard
+        count = [count - 1, 0].max
+        RemovalWorker.perform_async(@status.id)
+      end
     else
       @reblog = Status.find(params[:status_id])
       count = @reblog.reblogs_count
@@ -45,7 +48,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
       native_write(:status_unreblog) { nil } unless @native_reblog_auth
     end
 
-    relationships = StatusRelationshipsPresenter.new([@status], current_account.id, reblogs_map: { @reblog.id => false }, attributes_map: { @reblog.id => { reblogs_count: count } })
+    relationships = StatusRelationshipsPresenter.new([@reblog], current_account.id, reblogs_map: { @reblog.id => false }, attributes_map: { @reblog.id => { reblogs_count: count } })
     render json: @reblog, serializer: REST::StatusSerializer, relationships: relationships
   rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found

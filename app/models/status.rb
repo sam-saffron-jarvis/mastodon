@@ -1320,12 +1320,6 @@ class Status
         ids = Array(attrs[:reblog_of_id]).compact
         return Collection.new { read { |db| StatusGraphQueries::StatusesByReblogOf.call(db, ids: ids) }.map { |row| instantiate(row.to_h.stringify_keys) } }
       end
-      if attrs.keys.sort == %i(account_id reblog_of_id)
-        return Collection.new do
-          read { |db| StatusGraphQueries::ReblogOfByAccount.call(db, account_id: attrs[:account_id], ids: Array(attrs[:reblog_of_id])) }
-        end
-      end
-
       created_filter = attrs.slice(:created_at)
       attrs.delete(:created_at)
       parts = []

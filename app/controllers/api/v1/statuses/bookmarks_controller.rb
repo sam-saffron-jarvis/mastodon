@@ -26,6 +26,7 @@ class Api::V1::Statuses::BookmarksController < Api::V1::Statuses::BaseController
     if bookmark
       NativeUnbookmarkReads.preload_status(bookmark) if native
       @status = bookmark.status
+      raise Mastodon::Persistence::RecordNotFound unless @status
     else
       @status = Status.find(params[:status_id])
       authorize @status, :show?

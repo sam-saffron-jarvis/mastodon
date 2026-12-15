@@ -235,7 +235,7 @@ module StatusGraphQueries
 
   ReblogOfByAccount = many <<~SQL
     SELECT s.id, s.reblog_of_id FROM statuses s
-    WHERE s.account_id = :account_id AND s.reblog_of_id = ANY(:ids::bigint[])
+    WHERE s.account_id = :account_id AND s.reblog_of_id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
   SQL
 
   PinnedStatusIds = many(<<~SQL).skip_if_empty(:ids)
@@ -492,7 +492,7 @@ module StatusGraphQueries
   StatusByAccountAndReblog = one <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.account_id = :account_id AND s.reblog_of_id = :reblog_of_id AND s.deleted_at IS NULL
-    LIMIT 1
+    ORDER BY s.id DESC LIMIT 1
   SQL
 
   StatusesByUriAndAccount = one <<~SQL

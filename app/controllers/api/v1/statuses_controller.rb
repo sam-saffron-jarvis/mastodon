@@ -314,16 +314,12 @@ class Api::V1::StatusesController < Api::BaseController
     return if id.blank?
 
     if canonical_status_id?(id)
-      if standalone_reply_request?
-        row = direct_reply_parent(id)
-        if row != :stock
-          @thread = visible_reply_parent(row)
-          @standalone_reply_candidate = PostStatusService::StandalonePlainCreation.reply_parent?(@thread)
-          return
-        end
-      else
-        # Preserve the existing lookup for creates outside the standalone lane.
-        @thread = visible_reply_parent(Qsql.source.with(connection_owner: ApplicationRecord) { |db| reply_parent_row(db, id) })
+      standalone = standalone_reply_request?
+      source = standalone ? HomeTimelineDatabase : Qsql.source
+      row = snapshot_reply_parent(source, id)
+      if row != :stock
+        @thread = visible_reply_parent(row)
+        @standalone_reply_candidate = standalone && PostStatusService::StandalonePlainCreation.reply_parent?(@thread)
         return
       end
     end
@@ -348,8 +344,8 @@ class Api::V1::StatusesController < Api::BaseController
     PostStatusService::StandalonePlainCreation.reply_candidate?(current_account)
   end
 
-  def direct_reply_parent(id)
-    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+  def snapshot_reply_parent(source, id)
+    source.with(connection_owner: ApplicationRecord) do |db|
       reply_parent_row(db, id)
     rescue Qsql::SchemaMismatch, PG::Error, Mastodon::Persistence::StatementInvalid => e
       raise unless QsqlReadFallback.recoverable?(e, db)

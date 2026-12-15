@@ -25,6 +25,8 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
     if fav
       status = NativeUnfavouriteReads.load_status(fav.status_id) if native_id
       @status = status || fav.status
+      raise Mastodon::Persistence::RecordNotFound unless @status
+
       count = [@status.favourites_count - 1, 0].max
       UnfavouriteWorker.perform_async(current_account.id, @status.id)
     else
