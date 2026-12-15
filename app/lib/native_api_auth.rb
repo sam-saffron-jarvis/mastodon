@@ -313,27 +313,6 @@ module NativeApiAuth
     preload(token, :application, row && instantiate(model, row.to_h.stringify_keys))
   end
 
-  def quote_create_application(token)
-    association = token.association(:application)
-    return token.application if association.loaded?
-    return token.application unless supported_configuration? && supported_connection?(load_application: true)
-
-    # Resolve the application after quote authorization, not from the token's
-    # throttle-time row. Use the same snapshot as an ordinary association read.
-    result = NativeQuoteApplicationRead.call(association)
-    return token.application unless result
-
-    application = if (row = result.indexed_rows.first)
-                    model = Doorkeeper::Application
-                    types = result.column_types.reject { |key, _| model.attribute_types.key?(key) }
-                    model.instantiate(row, types) do |record|
-                      association.set_inverse_instance(record)
-                      association.set_strict_loading(record)
-                    end
-                  end
-    association.target = application
-  end
-
   def with_status_create_read(model, &block)
     pool = model.connection_pool
     if status_create_direct_writer?(model)

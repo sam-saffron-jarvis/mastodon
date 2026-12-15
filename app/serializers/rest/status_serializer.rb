@@ -44,7 +44,6 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def quote
-    quote_render&.load(object, :quote)
     object.quote if object.quote&.acceptable?
   end
 
@@ -66,7 +65,6 @@ class REST::StatusSerializer < ActiveModel::Serializer
 
   def show_application?
     account = object.account
-    quote_render&.load(account, :user)
     account.user_shows_application? || (current_user? && current_user.account_id == object.account_id)
   end
 
@@ -94,19 +92,11 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def content
-    render = quote_render
-    return status_content_format(object) unless render
-
-    status_content_format(object, quote_render: render)
+    status_content_format(object)
   end
 
   def url
     ActivityPub::TagManager.instance.url_for(object)
-  end
-
-  def replies_count
-    quote_render&.load(object, :status_stat)
-    object.replies_count
   end
 
   def reblogs_count
@@ -127,8 +117,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.favourites_map[object.id] || false
     else
-      viewer = current_user.account
-      quote_render ? quote_render.favourited?(object, viewer) { viewer.favourited?(object) } : viewer.favourited?(object)
+      current_user.account.favourited?(object)
     end
   end
 
@@ -136,8 +125,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.reblogs_map[object.id] || false
     else
-      viewer = current_user.account
-      quote_render ? quote_render.reblogged(object, viewer) { viewer.reblogged?(object) } : viewer.reblogged?(object)
+      current_user.account.reblogged?(object)
     end
   end
 
@@ -145,13 +133,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.mutes_map[object.conversation_id] || false
     else
-      viewer = current_user.account
-      quote_render&.load(object, :conversation)
-      if quote_render
-        quote_render.muting_conversation?(object, viewer) { viewer.muting_conversation?(object.conversation) }
-      else
-        viewer.muting_conversation?(object.conversation)
-      end
+      current_user.account.muting_conversation?(object.conversation)
     end
   end
 
@@ -163,8 +145,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     elsif (flags = instance_options[:bookmark_flags])
       flags.fetch(object.proper.id) { |id| flags[id] = current_user.account.bookmarked?(object) }
     else
-      viewer = current_user.account
-      quote_render ? quote_render.bookmarked?(object, viewer) { viewer.bookmarked?(object) } : viewer.bookmarked?(object)
+      current_user.account.bookmarked?(object)
     end
   end
 
@@ -172,8 +153,7 @@ class REST::StatusSerializer < ActiveModel::Serializer
     if relationships
       relationships.pins_map[object.id] || false
     else
-      viewer = current_user.account
-      quote_render ? quote_render.pinned(object, viewer) { viewer.pinned?(object) } : viewer.pinned?(object)
+      current_user.account.pinned?(object)
     end
   end
 
@@ -182,9 +162,6 @@ class REST::StatusSerializer < ActiveModel::Serializer
 
     if relationships
       relationships.filters_map[object.id] || []
-    elsif quote_render
-      viewer = current_user.account
-      quote_render.filtered(object, viewer) { viewer.status_matches_filters(object) }
     else
       current_user.account.status_matches_filters(object)
     end
@@ -201,33 +178,11 @@ class REST::StatusSerializer < ActiveModel::Serializer
     instance_options[:source_requested]
   end
 
-  def application
-    quote_render&.load(object, :application)
-    object.application
-  end
-
-  def ordered_media_attachments
-    quote_render&.load(object, :media_attachments)
-    object.ordered_media_attachments
-  end
-
-  def tags
-    quote_render&.load(object, :tags)
-    object.tags
-  end
-
-  def preview_card
-    quote_render&.load(object, :preview_cards_status)
-    object.preview_card
-  end
-
   def ordered_mentions
-    quote_render&.load(object, :active_mentions)
     object.active_mentions.to_a.sort_by(&:id)
   end
 
   def tagged_collections
-    quote_render&.load(object, :tagged_objects)
     object.tagged_objects.filter_map { |tagged_object| tagged_object.object if tagged_object.ap_type == 'FeaturedCollection' }
   end
 
@@ -243,10 +198,6 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   private
-
-  def quote_render
-    instance_options[:quote_render]
-  end
 
   def relationships
     instance_options && instance_options[:relationships]

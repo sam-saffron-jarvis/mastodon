@@ -2,135 +2,70 @@
 
 require 'rails_helper'
 
-RSpec.describe NativeApiAuth, :clean_committed_records, use_transactional_tests: false do
-  describe '.quote_create_application' do
+RSpec.describe Doorkeeper::AccessToken, :clean_committed_records, use_transactional_tests: false do
+  describe '#application for a quote create' do
     let(:model) { Doorkeeper::Application }
-    let(:pool) { model.connection_pool }
-    let(:statement) { NativeApiAuthQueries::FindApplication.variant }
-    let!(:application) { Fabricate(:application, name: 'Application – original', confidential: false) }
-    let!(:token) { Fabricate(:accessible_access_token, application:) }
-
-    before do
-      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-      model.load_schema
-      model.primary_key
-      pool.release_connection
-      pool.clear_query_cache
-    end
+    let(:lookup) { DoorkeeperQueries::ApplicationQueries::Find }
+    let(:application) { Fabricate(:application, name: 'Application – original', confidential: false) }
+    let(:token) { Fabricate(:accessible_access_token, application:) }
 
     def fresh_token(app_id = application.id)
-      Doorkeeper::AccessToken.instantiate(token.attributes.merge('application_id' => app_id))
+      described_class.instantiate(token.attributes.merge('application_id' => app_id))
     end
 
-    def application_load
-      capture_notifications('sql.active_record') { yield }.find { |event| event.payload[:name] == 'Doorkeeper::Application Load' }.payload
+    before do
+      token
+      allow(lookup).to receive(:call).and_call_original
     end
 
-    def rename_elsewhere
-      Thread.new do
-        model.with_connection { model.where(id: application.id).update_all(name: 'Changed elsewhere') }
-      end.value
+    it 'loads the exact application once by its bound ID, independently of other lookups', :aggregate_failures do
+      unrelated = Fabricate(:application)
+      model.find(unrelated.id)
+      owner = fresh_token
+
+      expect(owner.application.attributes).to eq(application.attributes)
+      expect(owner.application).to equal(owner.association(:application).target)
+      expect(lookup).to have_received(:call).with(anything, id: application.id).once
     end
 
-    it 'fills the exact stock result despite unrelated cache entries, without a Rails checkout', :aggregate_failures do
-      model.cache do
-        stock_application = nil
-        stock = application_load { stock_application = fresh_token.application }
-        key = stock.values_at(:sql, :binds)
-        stock_result = pool.query_cache[key]
-        pool.clear_query_cache
-        Block.exists?(account_id: -1)
-        pool.release_connection
-        expect(HomeTimelineDatabase.status_creation_reader_available?(model)).to be(false)
-        expect(HomeTimelineDatabase.quote_application_reader_available?).to be(true)
-        expect(statement).to receive(:compile!).once.and_call_original
-        allow(pool).to receive(:checkout).and_call_original
+    it 'retains a loaded token snapshot but sees a committed change on a fresh token', :aggregate_failures do
+      original_name = application.name
+      loaded_owner = fresh_token
+      expect(loaded_owner.application.name).to eq(original_name)
+      on_separate_database_connection(model) { application.update!(name: 'Changed elsewhere') }
 
-        owner = fresh_token
-        events = capture_notifications('instantiation.active_record') do
-          expect(described_class.quote_create_application(owner).attributes).to eq(stock_application.attributes)
-        end
-        expect(events).to be_empty
-        expect(owner.association(:application)).to be_loaded
-        expect(pool).not_to have_received(:checkout)
-        expect(pool.query_cache[key]).to have_attributes(columns: stock_result.columns, rows: stock_result.rows,
-                                                         column_types: stock_result.column_types, affected_rows: stock_result.affected_rows)
-
-        expect(rename_elsewhere).to eq(1)
-        event = application_load { expect(fresh_token.application.name).to eq(application.name) }
-        expect(event).to include(cached: true)
-      end
-      expect(model.uncached { fresh_token.application.name }).to eq('Changed elsewhere')
+      expect(loaded_owner.application.name).to eq(original_name)
+      expect(fresh_token.application.name).to eq('Changed elsewhere')
+      expect(lookup).to have_received(:call).with(anything, id: application.id).twice
     end
 
-    it 'uses the stock snapshot and reloads after a write clears the cache', :aggregate_failures do
-      allow(statement).to receive(:compile!).and_call_original
-
-      model.cache do
-        expect(fresh_token.application.name).to eq(application.name)
-        pool.release_connection
-        expect(rename_elsewhere).to eq(1)
-
-        expect(described_class.quote_create_application(fresh_token).name).to eq(application.name)
-        expect(statement).not_to have_received(:compile!)
-
-        model.where(id: application.id).update_all(name: 'Changed here')
-        pool.release_connection
-        expect(described_class.quote_create_application(fresh_token).name).to eq('Changed here')
-        expect(statement).to have_received(:compile!).once
-      end
-    end
-
-    it 'fills a stock cache entry for an absent application', :aggregate_failures do
+    it 'records a lookup miss on the owning token without leaking that miss to later requests', :aggregate_failures do
       id = -application.id
-      expect(statement).to receive(:compile!).once.and_call_original
+      missing_owner = fresh_token(id)
+      expect(missing_owner.application).to be_nil
+      expect(missing_owner.association(:application)).to be_loaded
+      on_separate_database_connection(model) { Fabricate(:application, id:) }
 
-      model.cache do
-        owner = fresh_token(id)
-        expect(described_class.quote_create_application(owner)).to be_nil
-        expect(owner.association(:application)).to be_loaded
-        Thread.new { model.with_connection { Fabricate(:application, id:) } }.value
-
-        event = application_load { expect(fresh_token(id).application).to be_nil }
-        expect(event).to include(cached: true, row_count: 0)
-      end
-      expect(model.uncached { fresh_token(id).application.id }).to eq(id)
+      expect(missing_owner.application).to be_nil
+      expect(fresh_token(id).application.id).to eq(id)
+      expect(lookup).to have_received(:call).with(anything, id:).twice
     end
 
-    it 'uses a stock cached absence but sees the insert when caching is disabled', :aggregate_failures do
-      id = -application.id
-      allow(statement).to receive(:compile!).and_call_original
+    it 'uses the caller transaction for a fresh application read, including rolled-back writes', :aggregate_failures do
+      model.transaction do
+        model.find(application.id).update!(name: 'Uncommitted name')
 
-      model.cache do
-        expect(fresh_token(id).application).to be_nil
-        pool.release_connection
-        Thread.new { model.with_connection { Fabricate(:application, id:) } }.value
-        owner = fresh_token(id)
-
-        expect(described_class.quote_create_application(owner)).to be_nil
-        expect(owner.association(:application)).to be_loaded
-        expect(statement).not_to have_received(:compile!)
-        expect(model.uncached { described_class.quote_create_application(fresh_token(id)).id }).to eq(id)
-        expect(statement).to have_received(:compile!).once
-        expect(fresh_token(id).application).to be_nil
+        expect(fresh_token.application.name).to eq('Uncommitted name')
+        raise Mastodon::Persistence::Rollback
       end
+
+      expect(fresh_token.application.name).to eq(application.name)
     end
 
-    it 'keeps the association on stock while the Rails adapter is leased', :aggregate_failures do
-      expect(statement).not_to receive(:compile!)
-
-      model.with_connection do
-        event = application_load { expect(described_class.quote_create_application(fresh_token)).to eq(application) }
-        expect(event).not_to include(cached: true)
-      end
-    end
-
-    it 'preserves a global scope on the application lookup' do
-      expect(statement).not_to receive(:compile!)
-
-      model.where(id: 0).scoping(all_queries: true) do
-        expect(described_class.quote_create_application(fresh_token)).to be_nil
-      end
+    it 'does not share the application with a token lacking an application ID', :aggregate_failures do
+      expect(fresh_token.application.id).to eq(application.id)
+      expect(fresh_token(nil).application).to be_nil
+      expect(lookup).to have_received(:call).once
     end
   end
 end
