@@ -12,6 +12,9 @@ class EmailSubscriptions::ConfirmationsController < ApplicationController
   private
 
   def set_email_subscription
-    @email_subscription = EmailSubscription.find_by!(confirmation_token: params[:confirmation_token])
+    token = params[:confirmation_token]
+    raise Mastodon::Persistence::RecordNotFound unless token.is_a?(String) && token.present?
+
+    @email_subscription = EmailSubscription.find_by!(confirmation_token: token)
   end
 end
