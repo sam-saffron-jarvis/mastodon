@@ -129,11 +129,7 @@ class BulkImportRow
         when :bulk_import, :bulk_import_id
           @filters[:bulk_import_id] = value.respond_to?(:id) ? value.id : value
         when :id
-          if value.is_a?(Array)
-            @filters[:ids] = value.map(&:to_i)
-          else
-            @filters[:id] = value
-          end
+          @filters[:ids] = Array(value).filter_map { |id| BulkImportRow.cast_id(id) }
         else
           raise ArgumentError, "Unsupported BulkImportRow condition: #{key}"
         end
@@ -151,24 +147,10 @@ class BulkImportRow
     end
 
     def to_a
-      @loaded ||= begin
-        if @filters.key?(:ids)
-          @filters[:ids].map do |id|
-            row = BulkImportRow.read { |db| BulkImportRowQueries::Find.call(db, id: id) }
-            row && BulkImportRow.from_row(row)
-          end.compact
-        elsif @filters.key?(:id)
-          row = @filters[:id].nil? ? nil : BulkImportRow.read { |db| BulkImportRowQueries::Find.call(db, id: @filters[:id].to_i) }
-          row ? [BulkImportRow.from_row(row)] : []
-        else
-          rows = BulkImportRow.read do |db|
-            BulkImportRowQueries::Rows.call(
-              db, bulk_import_id: @filters[:bulk_import_id]&.to_i,
-                  id: nil, limit: 100_000, offset: 0
-            )
-          end
-          rows.map { |row| BulkImportRow.from_row(row) }
-        end
+      return [] if @filters.value?(nil) || @filters[:ids] == []
+
+      @loaded ||= BulkImportRow.read do |db|
+        BulkImportRowQueries::Rows.call(db, **filter_binds, limit: 100_000, offset: 0).map { |row| BulkImportRow.from_row(row) }
       end
     end
     alias to_ary to_a
@@ -194,7 +176,7 @@ class BulkImportRow
     def in_batches(of: 1000)
       return self unless block_given?
 
-      to_a.each_slice(of) { |slice| yield self.class.new.loaded(slice) }
+      to_a.each_slice(of) { |slice| yield self.class.new(@filters.merge(ids: slice.map(&:id))).loaded(slice) }
       self
     end
     def pick(column) = pluck(column).first
@@ -221,7 +203,9 @@ class BulkImportRow
       record
     end
     def delete_all
-      BulkImportRow.write { |db| BulkImportRowQueries::DeleteWhere.call(db, **delete_binds) }
+      return self if @filters.value?(nil) || @filters[:ids] == []
+
+      BulkImportRow.write { |db| BulkImportRowQueries::DeleteWhere.call(db, **filter_binds) }
       @loaded = []
       self
     end
@@ -240,10 +224,10 @@ class BulkImportRow
 
     private
 
-    def delete_binds
+    def filter_binds
       {
         bulk_import_id: @filters[:bulk_import_id]&.to_i,
-        id: @filters[:id]&.to_i,
+        ids: @filters[:ids],
       }
     end
   end

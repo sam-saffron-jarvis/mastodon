@@ -20,6 +20,7 @@ module BulkImportQueries
     WHERE (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
       AND (:id::bigint IS NULL OR id = :id::bigint)
       AND (:state::integer IS NULL OR state = :state::integer)
+      AND (:type::integer IS NULL OR type = :type::integer)
       AND (:older_than::timestamp IS NULL OR created_at <= :older_than::timestamp)
     ORDER BY id DESC
     LIMIT :limit OFFSET :offset
@@ -46,6 +47,15 @@ module BulkImportQueries
     RETURNING {columns}
   SQL
 
+  Schedule = exec <<~SQL
+    UPDATE bulk_imports SET state = :scheduled, updated_at = :now
+    WHERE id = :id AND account_id = :account_id AND state = :unconfirmed
+  SQL
+
+  Cancel = exec <<~SQL
+    DELETE FROM bulk_imports WHERE id = :id AND account_id = :account_id AND state = :unconfirmed
+  SQL
+
   IncrementProcessed = exec <<~SQL
     UPDATE bulk_imports SET processed_items = processed_items + 1 WHERE id = :id
   SQL
@@ -61,6 +71,7 @@ module BulkImportQueries
     WHERE (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
       AND (:id::bigint IS NULL OR id = :id::bigint)
       AND (:state::integer IS NULL OR state = :state::integer)
+      AND (:type::integer IS NULL OR type = :type::integer)
       AND (:older_than::timestamp IS NULL OR created_at <= :older_than::timestamp)
   SQL
 end

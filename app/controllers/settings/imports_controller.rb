@@ -79,7 +79,7 @@ class Settings::ImportsController < Settings::BaseController
   end
 
   def confirm
-    @bulk_import.update!(state: :scheduled)
+    @bulk_import.schedule_for!(current_account)
     BulkImportWorker.perform_async(@bulk_import.id)
     redirect_to settings_imports_path, notice: I18n.t('imports.success')
   end
@@ -97,7 +97,7 @@ class Settings::ImportsController < Settings::BaseController
   end
 
   def destroy
-    @bulk_import.destroy!
+    @bulk_import.cancel_for!(current_account)
     redirect_to settings_imports_path
   end
 

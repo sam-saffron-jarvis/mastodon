@@ -550,6 +550,8 @@ module Mastodon
         BackupQueries::DeleteWhere
         BulkImportQueries::Insert
         BulkImportQueries::Update
+        BulkImportQueries::Schedule
+        BulkImportQueries::Cancel
         BulkImportQueries::IncrementProcessed
         BulkImportQueries::IncrementImported
         BulkImportQueries::Delete

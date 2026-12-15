@@ -189,7 +189,7 @@ class BulkImport
         when :type
           @filters[:type] = value.is_a?(Integer) ? value : BulkImport.type_code(value)
         when :id
-          @filters[:id] = value
+          @filters[:id] = BulkImport.cast_id(value)
         else
           raise ArgumentError, "Unsupported BulkImport condition: #{key}"
         end
@@ -233,26 +233,10 @@ class BulkImport
     end
 
     def to_a
-      @loaded ||= begin
-        if @filters.key?(:id)
-          row = @filters[:id].nil? ? nil : BulkImport.read { |db| BulkImportQueries::Find.call(db, id: @filters[:id].to_i) }
-          row ? [BulkImport.from_row(row)] : []
-        else
-          rows = BulkImport.read do |db|
-            BulkImportQueries::Rows.call(
-              db,
-              account_id: @filters[:account_id]&.to_i,
-              id: nil,
-              state: @filters[:state],
-              older_than: @older_than,
-              limit: @limit || 100_000,
-              offset: 0
-            )
-          end
-          list = rows.map { |row| BulkImport.from_row(row) }
-          list = list.select { |record| record.type == BulkImport::TYPES[@filters[:type]] } if @filters.key?(:type)
-          list
-        end
+      return [] if @filters.value?(nil)
+
+      @loaded ||= BulkImport.read do |db|
+        BulkImportQueries::Rows.call(db, **filter_binds, limit: @limit || 100_000, offset: 0).map { |row| BulkImport.from_row(row) }
       end
     end
     alias to_ary to_a
@@ -292,7 +276,9 @@ class BulkImport
       self
     end
     def delete_all
-      BulkImport.write { |db| BulkImportQueries::DeleteWhere.call(db, **delete_binds) }
+      return self if @filters.value?(nil)
+
+      BulkImport.write { |db| BulkImportQueries::DeleteWhere.call(db, **filter_binds) }
       @loaded = []
       self
     end
@@ -309,11 +295,12 @@ class BulkImport
 
     private
 
-    def delete_binds
+    def filter_binds
       {
         account_id: @filters[:account_id]&.to_i,
         id: @filters[:id]&.to_i,
         state: @filters[:state],
+        type: @filters[:type],
         older_than: @older_than,
       }
     end
@@ -436,6 +423,27 @@ class BulkImport
     assign_attributes(attributes)
     save!
     self
+  end
+
+  # Recheck owner and state in the write. A concurrent confirm or cancel
+  # must not enqueue a second job or delete an already scheduled import.
+  def schedule_for!(owner)
+    changed = self.class.write do |db|
+      BulkImportQueries::Schedule.call(db, id:, account_id: owner.id, unconfirmed: STATE_CODES.fetch('unconfirmed'),
+                                          scheduled: STATE_CODES.fetch('scheduled'), now: Time.now.utc)
+    end
+    raise Mastodon::Persistence::RecordNotFound unless changed == 1
+
+    self.state = :scheduled
+  end
+
+  def cancel_for!(owner)
+    changed = self.class.write do |db|
+      BulkImportQueries::Cancel.call(db, id:, account_id: owner.id, unconfirmed: STATE_CODES.fetch('unconfirmed'))
+    end
+    raise Mastodon::Persistence::RecordNotFound unless changed == 1
+
+    mark_destroyed
   end
 
   def destroy

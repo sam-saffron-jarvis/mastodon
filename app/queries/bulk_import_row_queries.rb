@@ -12,14 +12,14 @@ module BulkImportRowQueries
   Rows = many <<~SQL
     SELECT {columns} FROM bulk_import_rows
     WHERE (:bulk_import_id::bigint IS NULL OR bulk_import_id = :bulk_import_id::bigint)
-      AND (:id::bigint IS NULL OR id = :id::bigint)
+      AND (:ids::bigint[] IS NULL OR id = ANY(:ids::bigint[]))
     ORDER BY id ASC
     LIMIT :limit OFFSET :offset
   SQL
 
   Insert = one <<~SQL
     INSERT INTO bulk_import_rows (data, created_at, updated_at, bulk_import_id)
-    VALUES (:data, :created_at, :updated_at, :bulk_import_id)
+    VALUES (:data::text::jsonb, :created_at, :updated_at, :bulk_import_id)
     RETURNING {columns}
   SQL
 
@@ -28,7 +28,7 @@ module BulkImportRowQueries
   DeleteWhere = exec <<~SQL
     DELETE FROM bulk_import_rows
     WHERE (:bulk_import_id::bigint IS NULL OR bulk_import_id = :bulk_import_id::bigint)
-      AND (:id::bigint IS NULL OR id = :id::bigint)
+      AND (:ids::bigint[] IS NULL OR id = ANY(:ids::bigint[]))
   SQL
 
   DeleteForImport = exec 'DELETE FROM bulk_import_rows WHERE bulk_import_id = :bulk_import_id'
