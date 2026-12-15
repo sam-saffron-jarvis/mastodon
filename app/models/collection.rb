@@ -265,10 +265,15 @@ class Collection
     }
     built = @collection_items ? @collection_items.drafts : []
     row = self.class.write do |db|
+      change_account = changes.key?('account_id')
+      ids = built.map { |item| item.account_id || item.account&.id }
+      ids << account_id if new_record? || change_account
+      FeaturedCollections::Members.lock_account_keys!(db, ids)
+
       result = if new_record?
                  FeaturedCollections::Queries::InsertCollection.call(db, id:, **binds)
                else
-                 FeaturedCollections::Queries::UpdateCollection.call(db, id:, **binds.except(:created_at, :item_count))
+                 FeaturedCollections::Queries::UpdateCollection.call(db, id:, change_account:, **binds.except(:created_at, :item_count))
                end
       raise Mastodon::Persistence::RecordNotFound unless result
 
@@ -319,6 +324,7 @@ class Collection
   def destroy
     if persisted?
       self.class.write do |db|
+        FeaturedCollections::Queries::LockCollectionMembership.call(db, collection_id: id)
         Notification.where(activity_type: 'Collection', activity_id: id).destroy_all
         FeaturedCollections::Queries::DeleteCollection.call(db, id: id)
       end

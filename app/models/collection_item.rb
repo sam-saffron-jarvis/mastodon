@@ -88,7 +88,7 @@ class CollectionItem
   alias revoke! revoked!
 
   def collection
-    return @collection if defined?(@collection)
+    return @collection if defined?(@collection) && matches_foreign_key?(@collection, :collection_id)
 
     @collection = collection_id && Collection.find_by(id: collection_id)
   end
@@ -104,7 +104,7 @@ class CollectionItem
   end
 
   def account
-    return @account if defined?(@account)
+    return @account if defined?(@account) && matches_foreign_key?(@account, :account_id)
 
     @account = account_id && Account.find_by(id: account_id)
   end
@@ -205,42 +205,78 @@ class CollectionItem
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now unless new_record? && updated_at
-    if new_record? && !@position_assigned
-      next_position = self.class.read { |db| FeaturedCollections::Queries::CollectionItemMaxPosition.call(db, collection_id:) }.to_i + 1
-      _write_attribute('position', next_position)
-    end
+    automatic_position = new_record? && !@position_assigned
+    _write_attribute('position', 1) if automatic_position
     if new_record? && local_item_with_remote_account? && activity_uri.blank? && collection&.account
       self.activity_uri = [ActivityPub::TagManager.instance.uri_for(collection.account), '/feature_requests/', SecureRandom.uuid].join
     end
     return false if validate && !valid?
 
+    errors.clear unless validate
     was_new = new_record?
+    previous_collection_id = changes.fetch('collection_id', [collection_id]).first unless was_new
+
     row = self.class.write do |db|
-      persist_belongs_to_records!([@collection, @account])
-      self.collection_id = @collection.id if @collection&.id
-      self.account_id = @account.id if @account&.id
-      persist_item(db, was_new:)
+      parent = collection
+      member_account = account
+      ids = []
+      ids << (member_account&.id || account_id) if was_new || changes.key?('account_id')
+      if parent&.new_record?
+        ids << (parent.account_id || parent.account&.id)
+        ids.concat(parent.collection_items.drafts.map { |item| item.account_id || item.account&.id })
+      end
+      FeaturedCollections::Members.lock_account_keys!(db, ids)
+      persist_belongs_to_records!([parent, member_account])
+      self.collection_id = parent.id if parent&.id
+      self.account_id = member_account.id if member_account&.id
+
+      # Keep both membership counters consistent when moving an existing
+      # item. Take both parent locks in ascending ID order before the child.
+      [previous_collection_id, collection_id].compact.uniq.sort.each do |parent_id|
+        raise Mastodon::Persistence::RecordNotFound unless FeaturedCollections::Queries::LockCollectionMembership.call(db, collection_id: parent_id)
+      end
+
+      current = FeaturedCollections::Queries::MemberById.call(db, collection_id: previous_collection_id, id:) unless was_new
+      raise Mastodon::Persistence::RecordNotFound unless was_new || current
+
+      if automatic_position
+        next_position = FeaturedCollections::Queries::CollectionItemMaxPosition.call(db, collection_id:) + 1
+        _write_attribute('position', next_position)
+      end
+
+      # Recheck duplicates and capacity on the writer connection, after any
+      # previous writer has committed. A failed check also rolls back drafts.
+      check_member_uniqueness(db) if validate && (was_new || current.collection_id != collection_id || changes.key?('account_id'))
+      check_membership_limit(db, current)
+      raise Mastodon::Persistence::Rollback if errors.any?
+
+      persist_item(db, current:)
     end
-    raise Mastodon::Persistence::RecordNotFound unless row
+    return false unless row
 
     row.to_h.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
     mark_persisted
     true
   end
 
-  def persist_item(db, was_new:)
+  def persist_item(db, current:)
     binds = {
       activity_uri: activity_uri, approval_last_verified_at: approval_last_verified_at&.getutc&.floor(6),
       approval_uri: approval_uri, object_uri: object_uri, position: position || 1, state: state_value || 0,
-      uri: uri, account_id: account_id, collection_id: collection&.id || collection_id,
+      uri: uri, account_id: account_id, collection_id: collection_id,
       created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
-    if was_new
+    if current
+      result = FeaturedCollections::Queries::UpdateCollectionItem.call(db, id:, previous_collection_id: current.collection_id, fields: changes.keys, **binds.except(:created_at))
+      if result && current.collection_id != collection_id
+        FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id: current.collection_id, delta: -1)
+        FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id:, delta: 1)
+      end
+      result
+    else
       result = FeaturedCollections::Queries::InsertCollectionItem.call(db, id:, **binds)
       FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id:, delta: 1)
       result
-    else
-      FeaturedCollections::Queries::UpdateCollectionItem.call(db, id:, **binds.except(:created_at))
     end
   end
   private :persist_item
@@ -267,9 +303,12 @@ class CollectionItem
 
   def destroy
     if persisted?
+      parent_id = changes.fetch('collection_id', [collection_id]).first
       self.class.write do |db|
-        deleted = FeaturedCollections::Queries::DeleteCollectionItem.call(db, id: id)
-        FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: -1) if deleted.positive?
+        next unless FeaturedCollections::Queries::LockCollectionMembership.call(db, collection_id: parent_id)
+
+        deleted = FeaturedCollections::Queries::DeleteCollectionItem.call(db, id:, collection_id: parent_id)
+        FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id: parent_id, delta: -1) if deleted.positive?
       end
     end
     mark_destroyed
@@ -281,7 +320,28 @@ class CollectionItem
   def unique_member
     return unless collection_id && account_id
 
-    existing = self.class.read { |db| FeaturedCollections::Queries::CollectionItemByAccount.call(db, collection_id:, account_id:) }
+    self.class.read { |db| check_member_uniqueness(db) }
+  end
+
+  def check_member_uniqueness(db)
+    return unless account_id
+
+    existing = FeaturedCollections::Queries::CollectionItemByAccount.call(db, collection_id:, account_id:)
     errors.add(:account_id, :taken) if existing && existing.id != id
+  end
+
+  def check_membership_limit(db, current)
+    return if errors.any?
+
+    state_after_save = current && !changes.key?('state') ? current.state : state_value
+    return unless state_after_save.in?(0..1)
+    return if current&.collection_id == collection_id && current.state.in?(0..1)
+
+    parent = FeaturedCollections::Queries::FindCollection.call(db, id: collection_id)
+    return unless parent.local && FeaturedCollections::Queries::SlotCount.call(db, collection_id:) >= Collection::MAX_ITEMS
+
+    count = Collection::MAX_ITEMS
+    message = I18n.t('activerecord.errors.models.collection.attributes.collection_items.too_many', count:)
+    errors.add(:base, :too_many, count:, message: collection.errors.full_message(:collection_items, message))
   end
 end

@@ -389,7 +389,7 @@ module Mastodon
         FeaturedCollections::Queries::InsertCollection FeaturedCollections::Queries::UpdateCollection FeaturedCollections::Queries::DeleteCollection
         FeaturedCollections::Queries::InsertCollectionItem FeaturedCollections::Queries::UpdateCollectionItem FeaturedCollections::Queries::DeleteCollectionItem
         FeaturedCollections::Queries::IncrementCollectionItemCount FeaturedCollections::Queries::PruneMissing
-        FeaturedCollections::Queries::ExpiredCollectionItems
+        FeaturedCollections::Queries::LockCollectionMembership FeaturedCollections::Queries::LockMembershipAccountKey
         StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
         MediaAttachmentQueries::SetAccount MediaAttachmentQueries::SetStatus MediaAttachmentQueries::SetDescription
         MediaAttachmentQueries::SetMetadata MediaAttachmentQueries::SetProcessing MediaAttachmentQueries::SetUpdatedAt

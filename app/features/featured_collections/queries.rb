@@ -17,6 +17,13 @@ module FeaturedCollections::Queries
     WHERE i.account_id = :account_id ORDER BY c.id LIMIT :limit OFFSET :offset
   SQL
   MemberCount = value 'SELECT COUNT(*) FROM collection_items WHERE collection_id = :collection_id'
+  LockCollectionMembership = one 'SELECT id FROM collections WHERE id = :collection_id FOR NO KEY UPDATE'
+  LockMembershipAccountKey = one 'SELECT id FROM accounts WHERE id = :account_id FOR KEY SHARE'
+
+  SlotCount = value <<~SQL
+    SELECT count(*) FROM collection_items WHERE collection_id = :collection_id AND state IN (0, 1)
+  SQL
+
   MemberById = one 'SELECT * FROM collection_items WHERE collection_id = :collection_id AND id = :id'
   MemberByUri = one 'SELECT * FROM collection_items WHERE collection_id = :collection_id AND uri = :uri'
   CuratedMember = one <<~SQL
@@ -64,7 +71,8 @@ module FeaturedCollections::Queries
     UPDATE collections SET description = :description, description_html = :description_html,
       discoverable = :discoverable, language = :language, local = :local,
       name = :name, original_number_of_items = :original_number_of_items, sensitive = :sensitive,
-      uri = :uri, url = :url, account_id = :account_id, tag_id = :tag_id, updated_at = :updated_at
+      uri = :uri, url = :url, account_id = CASE WHEN :change_account::boolean THEN :account_id ELSE account_id END,
+      tag_id = :tag_id, updated_at = :updated_at
     WHERE id = :id RETURNING *
   SQL
   DeleteCollection = exec 'DELETE FROM collections WHERE id = :id'
@@ -93,17 +101,24 @@ module FeaturedCollections::Queries
     RETURNING *
   SQL
   UpdateCollectionItem = one <<~SQL
-    UPDATE collection_items SET activity_uri = :activity_uri, approval_last_verified_at = :approval_last_verified_at,
-      approval_uri = :approval_uri, object_uri = :object_uri, position = :position, state = :state,
-      uri = :uri, account_id = :account_id, collection_id = :collection_id, updated_at = :updated_at
-    WHERE id = :id RETURNING *
+    UPDATE collection_items SET
+      activity_uri = CASE WHEN 'activity_uri' = ANY(:fields::text[]) THEN :activity_uri ELSE activity_uri END,
+      approval_last_verified_at = CASE WHEN 'approval_last_verified_at' = ANY(:fields::text[]) THEN :approval_last_verified_at ELSE approval_last_verified_at END,
+      approval_uri = CASE WHEN 'approval_uri' = ANY(:fields::text[]) THEN :approval_uri ELSE approval_uri END,
+      object_uri = CASE WHEN 'object_uri' = ANY(:fields::text[]) THEN :object_uri ELSE object_uri END,
+      position = CASE WHEN 'position' = ANY(:fields::text[]) THEN :position ELSE position END,
+      state = CASE WHEN 'state' = ANY(:fields::text[]) THEN :state ELSE state END,
+      uri = CASE WHEN 'uri' = ANY(:fields::text[]) THEN :uri ELSE uri END,
+      account_id = CASE WHEN 'account_id' = ANY(:fields::text[]) THEN :account_id ELSE account_id END,
+      collection_id = :collection_id, updated_at = :updated_at
+    WHERE id = :id AND collection_id = :previous_collection_id RETURNING *
   SQL
   ExpiredCollectionItems = many <<~SQL
     SELECT id, collection_id FROM collection_items
-    WHERE state = ANY(:states::integer[]) AND updated_at < :cutoff
-    ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED
+    WHERE id > :after_id AND state = ANY(:states::integer[]) AND updated_at < :cutoff
+    ORDER BY id LIMIT :limit
   SQL
-  DeleteCollectionItem = exec 'DELETE FROM collection_items WHERE id = :id'
+  DeleteCollectionItem = exec 'DELETE FROM collection_items WHERE id = :id AND collection_id = :collection_id'
   IncrementCollectionItemCount = exec <<~SQL
     UPDATE collections SET item_count = item_count + :delta WHERE id = :collection_id
   SQL

@@ -6,6 +6,14 @@
 class FeaturedCollections::Members
   include Enumerable
 
+  # Account merges lock account keys before updating collections and their
+  # members. Check any new foreign keys in that same order.
+  def self.lock_account_keys!(db, ids)
+    ids.compact.uniq.sort.each do |account_id|
+      raise Mastodon::Persistence::RecordNotFound unless FeaturedCollections::Queries::LockMembershipAccountKey.call(db, account_id:)
+    end
+  end
+
   def initialize(collection, drafts: [])
     @collection = collection
     @drafts = drafts
@@ -75,6 +83,8 @@ class FeaturedCollections::Members
 
   def prune_missing!(uris)
     CollectionItem.write do |db|
+      next unless FeaturedCollections::Queries::LockCollectionMembership.call(db, collection_id: @collection.id)
+
       removed = FeaturedCollections::Queries::PruneMissing.call(db, collection_id: @collection.id, uris:)
       FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id: @collection.id, delta: -removed.size) if removed.any?
     end

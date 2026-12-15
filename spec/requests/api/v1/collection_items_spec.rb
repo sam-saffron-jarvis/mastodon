@@ -30,6 +30,23 @@ RSpec.describe 'Api::V1Alpha::CollectionItems' do
         end
       end
 
+      context 'when the collection is full of pending members' do
+        let(:params) { { account_id: Fabricate(:account).id } }
+
+        it 'rejects the add without saving or notifying' do
+          Collection::MAX_ITEMS.times do |i|
+            collection.collection_items.create!(object_uri: "https://example.com/pending/#{i}")
+          end
+
+          expect { subject }.not_to change(CollectionItem, :count)
+
+          expect(response).to have_http_status(422)
+          expect(response.parsed_body.fetch('error')).to include(Collection::MAX_ITEMS.to_s)
+          expect(LocalNotificationWorker).not_to have_enqueued_sidekiq_job
+          expect(ActivityPub::CollectionRawDistributionWorker).not_to have_enqueued_sidekiq_job
+        end
+      end
+
       context 'with invalid params' do
         it 'returns http unprocessable content' do
           expect do
