@@ -28,14 +28,14 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
   # Bookmark and Favourite readers; none of these labels selects a native
   # status-lifecycle path or performs a write.
   def interaction_reads(events)
-    labels = %w(BookmarkQueries::Exists BookmarkQueries::StatusIds FavouriteQueries::Exists FavouriteQueries::StatusIds)
+    labels = %w(BookmarkQueries::Exists BookmarkQueries::StatusIds Favourites::Queries::Exists Favourites::Queries::StatusIds)
     events.select { |event| event.name == 'sql.qsql' && labels.include?(event.payload[:label]) }
   end
 
   def expect_stock_write(events, endpoint, reason: :unsupported_shape)
     reads = interaction_reads(events)
     expect(reads.count { |event| event.payload[:label].start_with?('BookmarkQueries::') }).to be <= 2
-    expect(reads.count { |event| event.payload[:label].start_with?('FavouriteQueries::') }).to be <= 2
+    expect(reads.count { |event| event.payload[:label].start_with?('Favourites::Queries::') }).to be <= 2
     expected = { endpoint: endpoint, path: :stock, reason: }
     expect((events - reads).map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
   end

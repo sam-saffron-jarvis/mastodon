@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class FavouriteRepository
-  Queries = FavouriteQueries
+  Queries = Favourites::Queries
   PageEntry = Data.define(:id, :status)
 
   class << self

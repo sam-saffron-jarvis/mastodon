@@ -208,7 +208,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
         on_separate_database_connection(ApplicationRecord) { FavouriteRepository.destroy(entry, status: Status.find(status.id)) }
       end
     end
-    expect(FavouriteQueries::Insert).not_to receive(:call)
+    expect(Favourites::Queries::Insert).not_to receive(:call)
 
     request_favourite
 

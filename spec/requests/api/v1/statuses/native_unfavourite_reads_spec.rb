@@ -74,7 +74,7 @@ RSpec.describe 'Unfavourite authorization and asynchronous removal', :clean_comm
   it 'never reads the favourite or enqueues when the write scope is missing', :aggregate_failures do
     favourite = Fabricate(:favourite, account: user.account, status: status)
     token.update!(scopes: 'read')
-    expect(FavouriteQueries::Find).not_to receive(:call)
+    expect(Favourites::Queries::Find).not_to receive(:call)
 
     request_unfavourite
 

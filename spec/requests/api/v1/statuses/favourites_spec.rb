@@ -92,13 +92,13 @@ RSpec.describe 'Favourites', :inline_jobs do
 
     it 'mutates via qsql once and preserves the rendered response and notification intent on a repeat', :aggregate_failures do
       allow(ActivityTracker).to receive(:increment).and_call_original
-      expect(favourite_write_events).to include('FavouriteQueries::Insert')
+      expect(favourite_write_events).to include('Favourites::Queries::Insert')
       expect(response).to have_http_status(200)
       expect(response.parsed_body).to include(favourited: true, favourites_count: 1)
       stock_body = response.body
       favourite = FavouriteRepository.find(account_id: user.account.id, status_id: status.id)
 
-      expect(favourite_write_events).to_not include('FavouriteQueries::Insert')
+      expect(favourite_write_events).to_not include('Favourites::Queries::Insert')
       expect(response).to have_http_status(200)
       expect(response.body).to eq(stock_body)
       expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(status.account_id, favourite.id, 'Favourite', 'favourite').once
@@ -130,7 +130,7 @@ RSpec.describe 'Favourites', :inline_jobs do
 
     def favourite_write_events
       capture_notifications('sql.qsql') { post path, headers: headers }
-        .filter_map { |event| event.payload[:label] if event.payload[:label].start_with?('FavouriteQueries::') }
+        .filter_map { |event| event.payload[:label] if event.payload[:label].start_with?('Favourites::Queries::') }
     end
   end
 

@@ -305,7 +305,6 @@ module Mastodon
       ).freeze,
       bookmark_creation: %w(BookmarkQueries::Insert).freeze,
       unbookmark: %w(BookmarkQueries::Delete).freeze,
-      favourite_creation: %w(FavouriteQueries::Insert FavouriteQueries::ChangeStat).freeze,
       trend_write: %w(
         PreviewCardProviderQueries::ReviewMany PreviewCardProviderQueries::ReviewOne
         RankedTrendQueries::UpsertStatuses RankedTrendQueries::UpsertTags RankedTrendQueries::UpsertLinks
@@ -372,8 +371,8 @@ module Mastodon
         NativeFeaturedTagQueries::DecrementCountAndSetLastStatus
         NativeFeaturedTagQueries::DestroyForAccountAndTagNames NativeFeaturedTagQueries::DestroyForAccountExcludingTagNames
         NativeFeaturedTagQueries::DestroyForAccount
-        FavouriteQueries::Insert FavouriteQueries::Lock FavouriteQueries::Delete
-        FavouriteQueries::Purge FavouriteQueries::Reattribute FavouriteQueries::ChangeStat
+        Favourites::Queries::Insert Favourites::Queries::Lock Favourites::Queries::Delete
+        Favourites::Queries::Purge Favourites::Queries::Reattribute Favourites::Queries::ChangeStat
         BookmarkQueries::Insert BookmarkQueries::LockedFind BookmarkQueries::Delete
         BookmarkQueries::DeleteWithLocalCleanupPolicy BookmarkQueries::Purge
       ).freeze,

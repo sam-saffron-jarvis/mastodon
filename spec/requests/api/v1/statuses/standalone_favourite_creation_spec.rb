@@ -15,7 +15,7 @@ RSpec.describe 'Favourite transaction boundaries', :clean_committed_records, use
 
   it 'commits before FASP, trends, notification and activity, and emits nothing on repeat', :aggregate_failures do
     effects = observe_create_effects
-    expect(FavouriteQueries::Insert).to receive(:call).once.and_call_original
+    expect(Favourites::Queries::Insert).to receive(:call).once.and_call_original
 
     post path, headers: headers
 
@@ -77,7 +77,7 @@ RSpec.describe 'Favourite transaction boundaries', :clean_committed_records, use
     actor = user.account
     winner = nil
     request_thread = Thread.current
-    allow(FavouriteQueries::Find).to receive(:call).and_wrap_original do |find, db, **binds|
+    allow(Favourites::Queries::Find).to receive(:call).and_wrap_original do |find, db, **binds|
       find.call(db, **binds).tap do |row|
         next unless row.nil? && Thread.current == request_thread && !winner
 
@@ -99,7 +99,7 @@ RSpec.describe 'Favourite transaction boundaries', :clean_committed_records, use
 
   it 'rolls back a failed counter write without retrying or running create effects', :aggregate_failures do
     effects = observe_create_effects
-    expect(FavouriteQueries::ChangeStat).to receive(:call).once.and_wrap_original do |update, db, **binds|
+    expect(Favourites::Queries::ChangeStat).to receive(:call).once.and_wrap_original do |update, db, **binds|
       update.call(db, **binds)
       db.pg.exec('SELECT 1 / 0').clear
     end
@@ -112,7 +112,7 @@ RSpec.describe 'Favourite transaction boundaries', :clean_committed_records, use
 
   it 'does not publish when PostgreSQL rejects COMMIT', :aggregate_failures do
     effects = observe_create_effects
-    expect(FavouriteQueries::ChangeStat).to receive(:call).once.and_wrap_original do |update, db, **binds|
+    expect(Favourites::Queries::ChangeStat).to receive(:call).once.and_wrap_original do |update, db, **binds|
       update.call(db, **binds).tap do
         db.pg.exec('CREATE TEMP TABLE favourite_commit_check (n integer UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP').clear
         db.pg.exec('INSERT INTO favourite_commit_check (n) VALUES (1), (1)').clear
@@ -129,7 +129,7 @@ RSpec.describe 'Favourite transaction boundaries', :clean_committed_records, use
 
   it 'does not retry an uncertain commit or replay its missing effects on the next request', :aggregate_failures do
     effects = observe_create_effects
-    lose_commit_reply_after(FavouriteQueries::Insert)
+    lose_commit_reply_after(Favourites::Queries::Insert)
 
     expect { post path, headers: headers }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost favourite COMMIT acknowledgement')
 
@@ -146,7 +146,7 @@ RSpec.describe 'Favourite transaction boundaries', :clean_committed_records, use
 
   it 'does not retry a committed favourite after a notification effect raises', :aggregate_failures do
     effects = observe_create_effects
-    expect(FavouriteQueries::Insert).to receive(:call).once.and_call_original
+    expect(Favourites::Queries::Insert).to receive(:call).once.and_call_original
     expect(LocalNotificationWorker).to receive(:perform_async).once.and_raise('notification queue failed')
 
     expect { post path, headers: headers }.to raise_error('notification queue failed')

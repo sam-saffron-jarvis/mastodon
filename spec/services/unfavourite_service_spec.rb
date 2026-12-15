@@ -58,7 +58,7 @@ RSpec.describe UnfavouriteService do
 
     it 'does not repeat the delete or issue Undo if the commit reply is lost', :aggregate_failures do
       id = favourite.id
-      expect(FavouriteQueries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+      expect(Favourites::Queries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
         delete.call(db, **binds).tap do
           connection = ApplicationRecord.connection_pool.active_connection
           allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|

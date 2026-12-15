@@ -2346,7 +2346,7 @@ class Status
     self.class.write do |db|
       case key
       when :favourites_count
-        FavouriteQueries::ChangeStat.call(db, status_id: id, delta: delta, local: local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.now.utc.floor(6))
+        Favourites::Queries::ChangeStat.call(db, status_id: id, delta: delta, local: local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.now.utc.floor(6))
       when :reblogs_count, :replies_count
         query = delta.positive? ? StatusGraphQueries::IncrementStatusStatCount : StatusGraphQueries::DecrementStatusStatCount
         query.call(db, status_id: id, replies_delta: key == :replies_count ? 1 : 0, reblogs_delta: key == :reblogs_count ? 1 : 0)
