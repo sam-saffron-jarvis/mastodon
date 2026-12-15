@@ -485,10 +485,15 @@ class Status
   end
 
   def active_mentions
-    return @active_mentions if defined?(@active_mentions)
+    return @active_mentions unless @active_mentions.nil?
     return @active_mentions = [] unless id
 
     @active_mentions = graph_list(StatusGraphQueries::ActiveMentionsForStatus, id, Mention)
+  end
+
+  def reset_active_mentions
+    @active_mentions = nil
+    self
   end
 
   def preload_active_mentions(records)
@@ -496,19 +501,42 @@ class Status
     self
   end
 
+  class MediaList < Array
+    def initialize(owner, records = [])
+      @owner = owner
+      super(records)
+    end
+
+    def <<(media)
+      super(media)
+      @owner.persist_added_media(media)
+      self
+    end
+  end
+
   def media_attachments
     return @media_attachments if defined?(@media_attachments)
 
-    @media_attachments = id ? graph_list(StatusGraphQueries::MediaForStatus, id, MediaAttachment) : []
+    @media_attachments = MediaList.new(self, id ? graph_list(StatusGraphQueries::MediaForStatus, id, MediaAttachment) : [])
   end
 
   def preload_media_attachments(records)
-    @media_attachments = records || []
+    @media_attachments = MediaList.new(self, records || [])
     self
   end
 
   def media_attachments=(records)
     preload_media_attachments(records)
+  end
+
+  def persist_added_media(media)
+    return unless media&.id
+
+    media.status_id = id if id
+    media.preload_status(self) if media.respond_to?(:preload_status)
+    return unless persisted?
+
+    MediaAttachment.attach_to_status([media.id], id)
   end
 
   def media_attachments_loaded?
@@ -616,9 +644,7 @@ class Status
   end
 
   def edits
-    return @edits if defined?(@edits)
-
-    @edits = id ? StatusEditList.new(graph_list(StatusGraphQueries::StatusEditsForStatus, id, StatusEdit)) : StatusEditList.new
+    id ? StatusEditList.new(graph_list(StatusGraphQueries::StatusEditsForStatus, id, StatusEdit)) : StatusEditList.new
   end
 
   def reblogs

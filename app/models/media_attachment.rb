@@ -542,7 +542,9 @@ class MediaAttachment
   end
 
   def significantly_changed?
-    false
+    return false unless @previous_snapshot
+
+    %w[description thumbnail_updated_at file_meta].any? { |key| @previous_snapshot[key] != attributes[key] }
   end
 
   def larger_media_format?
@@ -899,6 +901,7 @@ class MediaAttachment
     self.account_id = @account.id if @account&.id
     self.status_id = @status.id if @status&.id
     was_new = new_record?
+    previous_snapshot = was_new ? nil : (@saved_snapshot || attributes)
     binds = {
       account_id: account_id, status_id: status_id, scheduled_status_id: scheduled_status_id,
       blurhash: blurhash, description: description, file_content_type: file_content_type,
@@ -927,6 +930,7 @@ class MediaAttachment
           end
     row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
     mark_persisted
+    @previous_snapshot = previous_snapshot
     flush_attachments
     Rails.cache.delete("v3:statuses/#{status_id}") if status_id && was_new
     true

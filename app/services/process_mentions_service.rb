@@ -92,6 +92,7 @@ class ProcessMentionsService < BaseService
 
     removed_mentions = @previous_mentions - @current_mentions
     silence_mentions(removed_mentions) unless removed_mentions.empty?
+    @status.reset_active_mentions if @status.respond_to?(:reset_active_mentions)
   end
 
   def blocked_domains_for(domains)
