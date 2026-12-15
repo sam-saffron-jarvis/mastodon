@@ -16,7 +16,7 @@ class UpdateStatusService < BaseService
     Status.write do |db|
       @status.lock_for_edit!(db)
       create_previous_edit!
-      update_media_attachments! if @options.key?(:media_ids)
+      update_media_attachments!(db) if @options.key?(:media_ids)
       update_poll! if @options.key?(:poll)
       update_immediate_attributes!
       create_edit!
@@ -34,9 +34,9 @@ class UpdateStatusService < BaseService
 
   private
 
-  def update_media_attachments!
+  def update_media_attachments!(db)
     previous_media_attachments = @status.ordered_media_attachments.to_a
-    next_media_attachments     = validate_media!
+    next_media_attachments     = validate_media!(db)
     added_media_attachments    = next_media_attachments.reject { |media| previous_media_attachments.any? { |prev| prev.id == media.id } }
 
     (@options[:media_attributes] || []).each do |attributes|
@@ -56,15 +56,16 @@ class UpdateStatusService < BaseService
     next_media_attachments.each { |media| media.status_id = @status.id; media.preload_status(@status) if media.respond_to?(:preload_status) }
   end
 
-  def validate_media!
+  def validate_media!(db)
     return [] if @options[:media_ids].blank? || !@options[:media_ids].is_a?(Enumerable)
 
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.too_many') if @options[:media_ids].size > Status::MEDIA_ATTACHMENTS_LIMIT
 
-    media_attachments = MediaAttachment.for_update(
-      account_id: @status.account_id, status_id: @status.id,
+    rows = StatusGraphQueries::AccountMediaForUpdate.variant(:lock).call(
+      db, account_id: @status.account_id, status_id: @status.id,
       ids: @options[:media_ids].take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:to_i)
     )
+    media_attachments = rows.map { |row| MediaAttachment.instantiate(row.to_h).preload_account(@status.account) }
 
     not_found_ids = @options[:media_ids].map(&:to_i) - media_attachments.map(&:id)
     raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_found', ids: not_found_ids.join(', ')) if not_found_ids.any?
