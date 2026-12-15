@@ -34,27 +34,4 @@ module NativeConversationIndex
     request.path_parameters == { controller: 'api/v1/conversations', action: 'index' } &&
       request.request_parameters.empty? && request.query_parameters == options && options.all? { |key, value| request.parameters[key] == value }
   end
-
-  def page(account, limit, cursors)
-    model = AccountConversation
-    return unless account.instance_of?(Account) && account.local? && account.persisted?
-    return unless ActiveRecord.query_transformers.empty? && !model.current_scope && !model.global_current_scope && !model.default_scopes?
-
-    min_id = cursors[:min_id]&.to_i
-    binds = { account_id: account.id, limit: }
-    parts = [min_id ? :newer : :older]
-    if (lower = min_id || cursors[:since_id]&.to_i)
-      parts << :min_id
-      binds[:min_id] = lower
-    end
-    if (max_id = cursors[:max_id]&.to_i)
-      parts << :max_id
-      binds[:max_id] = max_id
-    end
-
-    rows = HomeTimelineDatabase.read_status_creation(model) do |db|
-      NativeConversationIndexQueries::Page.variant(*parts).call(db, **binds)
-    end
-    rows&.map { |row| NativeApiAuth.instantiate(model, row.to_h.stringify_keys) }
-  end
 end

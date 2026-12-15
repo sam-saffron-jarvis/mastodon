@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# Only the authorized owner lookup is typed. Rails owns the update's validation,
-# optimistic lock, commit and streaming callback, including an unchanged row.
 module NativeConversationRead
   PATH = %r{\A/api/v1/conversations/([1-9][0-9]{0,18})/read\z}
   private_constant :PATH
@@ -24,16 +22,5 @@ module NativeConversationRead
 
     request.path_parameters.values_at(:id, :action) == [id, 'read'] && request.request_parameters.empty? &&
       request.query_parameters.empty? && request.parameters['id'] == id
-  end
-
-  def find(account, id)
-    model = AccountConversation
-    return unless account.instance_of?(Account) && account.local? && account.persisted?
-    return unless ActiveRecord.query_transformers.empty? && !model.current_scope && !model.global_current_scope && !model.default_scopes?
-
-    row = HomeTimelineDatabase.read_status_creation(model) do |db|
-      [NativeConversationReadQueries::Owned.call(db, account_id: account.id, id:)]
-    end
-    [NativeApiAuth.instantiate(model, row.first&.to_h&.stringify_keys)] if row
   end
 end

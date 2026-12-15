@@ -128,13 +128,7 @@ class AccountConversation
     def [](index) = to_a[index]
 
     def find(id)
-      cast = AccountConversation.cast_id(id)
-      row = cast && AccountConversation.read do |db|
-        StatusGraphQueries::FindAccountConversationForAccount.call(db, id: cast, account_id: @account_id)
-      end
-      return AccountConversation.instantiate(row.to_h.stringify_keys) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountConversation with 'id'=#{id.inspect}"
+      AccountConversation.find_owned!(@account_id, id)
     end
 
     def where(condition = nil, *args)
@@ -145,27 +139,6 @@ class AccountConversation
       else
         raise ArgumentError, "Unsupported AccountConversation condition: #{condition.inspect}"
       end
-    end
-
-    def to_a_paginated_by_id(limit, options = {})
-      opts = (options || {}).to_h.symbolize_keys
-      rows = if opts[:min_id].present?
-               AccountConversation.read do |db|
-                 StatusGraphQueries::AccountConversationsByMinId.call(
-                   db, account_id: @account_id, limit: limit,
-                   min_id: opts[:min_id].to_i, max_id: opts[:max_id].presence&.to_i
-                 )
-               end.map { |row| AccountConversation.instantiate(row.to_h.stringify_keys) }.reverse
-             else
-               AccountConversation.read do |db|
-                 StatusGraphQueries::AccountConversationsByMaxId.call(
-                   db, account_id: @account_id, limit: limit,
-                   max_id: opts[:max_id].presence&.to_i, since_id: opts[:since_id].presence&.to_i
-                 )
-               end.map { |row| AccountConversation.instantiate(row.to_h.stringify_keys) }
-             end
-      rows = rows.select { |row| row.participant_account_ids.include?(@participant_account_id) } if @participant_account_id
-      AccountConversation.preload_participants(rows)
     end
 
     def in_batches(of: 1000, &block)
@@ -257,42 +230,33 @@ class AccountConversation
       find_by(attrs.slice(:account, :account_id, :conversation_id, :participant_account_ids)) || new(attrs)
     end
 
-    def to_a_paginated_by_id(limit, options = {})
-      array = if options[:min_id]
-                paginate_by_min_id(limit, options[:min_id], options[:max_id]).reverse
-              else
-                paginate_by_max_id(limit, options[:max_id], options[:since_id])
-              end
-      preload_participants(array)
+    def find_owned!(account_id, id)
+      cast = cast_id(id)
+      row = cast && read { |db| StatusGraphQueries::FindAccountConversationForAccount.call(db, id: cast, account_id:) }
+      return instantiate(row.to_h) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountConversation with 'id'=#{id.inspect}"
     end
 
-    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
+    def owned_page(account, limit:, max_id: nil, min_id: nil, since_id: nil)
+      max_id = max_id.presence&.to_i
+      min_id = min_id.presence&.to_i
+      since_id = since_id.presence&.to_i if min_id.nil?
+      lower_id = min_id || since_id
+      range = StatusGraph::Record::ID_RANGE
+      return [] if limit.zero? || (max_id && max_id < range.begin) || (lower_id && lower_id > range.end)
+
+      upper = max_id if max_id && range.cover?(max_id)
+      lower = lower_id if lower_id && range.cover?(lower_id)
       rows = read do |db|
-        StatusGraphQueries::AccountConversationsByMaxId.call(
-          db, account_id: CurrentAccountContext.id, limit: limit,
-          max_id: max_id.presence&.to_i, since_id: since_id.presence&.to_i
-        )
+        if min_id
+          StatusGraphQueries::AccountConversationsByMinId.call(db, account_id: account.id, limit:, min_id: lower, max_id: upper)
+        else
+          StatusGraphQueries::AccountConversationsByMaxId.call(db, account_id: account.id, limit:, max_id: upper, since_id: lower)
+        end
       end
-      rows.map { |row| instantiate(row.to_h.stringify_keys) }
-    end
-
-    def paginate_by_min_id(limit, min_id = nil, max_id = nil)
-      rows = read do |db|
-        StatusGraphQueries::AccountConversationsByMinId.call(
-          db, account_id: CurrentAccountContext.id, limit: limit,
-          min_id: min_id.presence&.to_i, max_id: max_id.presence&.to_i
-        )
-      end
-      rows.map { |row| instantiate(row.to_h.stringify_keys) }
-    end
-
-    def preload_participants(array)
-      ids = array.flat_map(&:participant_account_ids).uniq
-      accounts_by_id = ids.to_h { |id| [id, Account.find_by(id: id)] }.compact
-      array.each do |conversation|
-        conversation.participant_accounts = conversation.participant_account_ids.filter_map { |id| accounts_by_id[id] }
-      end
-      array
+      rows.reverse! if min_id
+      rows.map { |row| instantiate(row.to_h).preload_account(account) }
     end
 
     def add_status(recipient, status)
@@ -374,6 +338,10 @@ class AccountConversation
     save!
   end
 
+  def destroy!
+    destroy
+  end
+
   def destroy
     self.class.write { |db| StatusGraphQueries::DeleteAccountConversation.call(db, id: id) } if persisted?
     mark_destroyed
@@ -411,10 +379,6 @@ class AccountConversation
 
   def streaming_channel
     "timeline:direct:#{account_id}"
-  end
-
-  module CurrentAccountContext
-    def self.id = Thread.current[:account_conversation_account_id]
   end
 
   def unread?
