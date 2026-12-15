@@ -2796,22 +2796,8 @@ class Account
     )
   end
 
-  def follow!(other_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false, on_native_insert: nil, persist_follow: nil)
-    mark_insert = ->(follow) { follow.on_native_insert = on_native_insert } if on_native_insert
-    create_options = { show_reblogs: reblogs.nil? || reblogs, notify: notify.nil? ? false : notify, languages: languages, uri: uri, rate_limit: rate_limit, bypass_follow_limit: bypass_limit }
-    scope = active_relationships.create_with(create_options)
-    pair = { target_account: other_account }
-    rel = persist_follow&.call(scope, pair) || scope.find_or_create_by!(pair, &mark_insert)
-
-    rel.show_reblogs = reblogs unless reblogs.nil?
-    rel.notify = notify unless notify.nil?
-    rel.languages = languages unless languages.nil?
-
-    if rel.changed?
-      written = yield rel if block_given? && !rel.previously_new_record?
-      rel.save! unless written
-    end
-    rel
+  def follow!(other_account, **options)
+    Relationships::Follow::Write.call(self, other_account, **options)
   end
 
   def request_follow!(other_account, **) = FollowRequests.request!(self, other_account, **)
@@ -2821,8 +2807,7 @@ class Account
   def block_domain!(other_domain) = AccountDomainBlock.block!(id, other_domain)
 
   def unfollow!(other_account)
-    follow = active_relationships.find_by(target_account: other_account)
-    follow&.destroy
+    Follow.find_pair(self, other_account)&.destroy
   end
 
   def unblock!(other_account)

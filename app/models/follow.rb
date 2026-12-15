@@ -39,9 +39,6 @@ class Follow
   attribute :rate_limit, :boolean, default: false
   attribute :bypass_follow_limit, :boolean, default: false
 
-  attr_accessor :on_native_insert
-  attr_reader :standalone_pair_validation, :standalone_pair_read_db
-
   class Collection
     include Enumerable
     attr_reader :conditions, :parts, :binds
@@ -408,6 +405,20 @@ class Follow
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}"
     end
 
+    def find_pair(account, target_account)
+      account_id = account.id
+      target_account_id = target_account.id
+      return unless account_id && target_account_id
+
+      row = read { |db| Relationships::Follow::Queries::FindPair.call(db, account_id:, target_account_id:) }
+      return unless row
+
+      instantiate(row).tap do |follow|
+        follow.account = account
+        follow.target_account = target_account
+      end
+    end
+
     def find_by(attributes)
       return find(attributes) unless attributes.is_a?(Hash)
 
@@ -556,26 +567,8 @@ class Follow
       binds[:id] = id
       query = query.variant(:except_id)
     end
-    duplicate = if standalone_pair_read_db && standalone_pair_validation == :typed && new_record?
-                  NativeFollowReadQueries::ValidatePair.call(standalone_pair_read_db, **binds, limit: 1).any?
-                elsif standalone_pair_read_db
-                  query.call(standalone_pair_read_db, **binds)
-                else
-                  self.class.read { |db| query.call(db, **binds) }
-                end
+    duplicate = self.class.read { |db| query.call(db, **binds) }
     errors.add(:account_id, :taken) if duplicate
-  end
-
-  def valid_for_standalone_write?(typed_pair: false, pair_read_db: nil)
-    previous = @standalone_pair_validation
-    previous_db = @standalone_pair_read_db
-    @standalone_pair_validation = typed_pair ? :typed : :stock
-    @standalone_pair_read_db = pair_read_db
-    set_uri
-    valid?
-  ensure
-    @standalone_pair_validation = previous
-    @standalone_pair_read_db = previous_db
   end
 
   def set_uri
@@ -681,11 +674,6 @@ class Follow
     init_from_row(row.attributes.to_h.stringify_keys)
   end
 
-  def complete_standalone_insert!
-    @previously_new_record = true
-    invalidate_caches
-  end
-
   def delete
     self.class.write { |db| FollowQueries::Delete.call(db, id: id) } if persisted?
     @destroyed = true
@@ -693,15 +681,9 @@ class Follow
   end
 
   def destroy
-    destroy_row(FollowQueries::Delete)
+    destroy_row
   end
   alias destroy! destroy
-
-  def destroy_with_native_delete!
-    return destroy! if self.class.current_transaction.open?
-
-    destroy_row(NativeUnfollowQueries::DeleteFollow.variant)
-  end
 
   def revoke_request!
     self.class.transaction do |db|
@@ -738,19 +720,11 @@ class Follow
     self.created_at ||= Time.current.floor(6)
     self.updated_at ||= Time.current.floor(6)
     binds = attributes_for_db
-    native_insert = @on_native_insert && original_id.nil? && uri.is_a?(String) && !uri.include?("\0") &&
-                    (languages.nil? || languages.all? { |language| language.is_a?(String) && language.valid_encoding? && !language.include?("\0") })
-
     begin
-      if native_insert
-        self.id = NativeGraphWriteQueries::InsertFollow.call(db, **binds.except(:id))
-        raise Mastodon::Persistence::RecordNotSaved.new('Follow INSERT returned no ID', self) unless id
-      else
-        row = original_id ? FollowQueries::InsertWithId.call(db, **binds) : FollowQueries::Insert.call(db, **binds.except(:id))
-        self.id = row.id
-        self.created_at = row.created_at
-        self.updated_at = row.updated_at
-      end
+      row = original_id ? FollowQueries::InsertWithId.call(db, **binds) : FollowQueries::Insert.call(db, **binds.except(:id))
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
     rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique => e
       violation = e.is_a?(PG::UniqueViolation) ? e : e.cause
       raise unless recover_pair_conflict && violation.is_a?(PG::UniqueViolation) &&
@@ -776,7 +750,6 @@ class Follow
     account&.increment_count!(:following_count)
     target_account&.increment_count!(:followers_count)
     transaction.after_commit { invalidate_caches }
-    @on_native_insert.call if native_insert
     ready_to_commit = true
   end
 
@@ -792,12 +765,12 @@ class Follow
     pg_error.is_a?(PG::ConnectionBad) || sqlstate&.start_with?('08') || sqlstate == '40003'
   end
 
-  def destroy_row(query)
+  def destroy_row
     return self if destroyed?
 
     self.class.transaction do |db, transaction|
       Notification.find_by(activity_type: 'Follow', activity_id: id)&.destroy
-      affected = query.call(db, id:)
+      affected = FollowQueries::Delete.call(db, id:)
       if affected.positive?
         AccountPin.delete_after_unfollow(db, account_id:, target_account_id:)
         account&.decrement_count!(:following_count)
