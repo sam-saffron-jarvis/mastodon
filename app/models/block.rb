@@ -21,11 +21,11 @@ class Block
 
     def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil, create_with = {})
       @rows = rows
-      @conditions = conditions
-      @parts = parts
-      @binds = binds
+      @conditions = conditions.dup
+      @parts = parts.dup
+      @binds = binds.dup
       @loader = loader
-      @create_with = create_with
+      @create_with = create_with.dup
     end
 
     def each(&b) = to_a.each(&b)
@@ -33,6 +33,7 @@ class Block
       @rows ||= @loader ? @loader.call(self) : []
     end
     alias to_ary to_a
+    def loaded? = !@rows.nil?
     def empty? = to_a.empty?
     def any?(*a, &b) = to_a.any?(*a, &b)
     def first = to_a.first
@@ -46,14 +47,7 @@ class Block
       to_a.size
     end
     def exists?(conditions = nil)
-      return any? if conditions.nil?
-
-      if conditions.is_a?(Hash) && (conditions.key?(:target_account) || conditions.key?('target_account'))
-        target = conditions[:target_account] || conditions['target_account']
-        target_id = target.respond_to?(:id) ? target.id : target.to_i
-        return to_a.any? { |b| b.target_account_id == target_id }
-      end
-      where(conditions).any?
+      conditions.nil? ? any? : where(conditions).any?
     end
     def find_by(conditions)
       where(conditions).first
@@ -83,15 +77,24 @@ class Block
     def eager_load(*)
       self
     end
-    def reorder(*)
-      self
+    def reorder(ordering = nil)
+      column, direction = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
+      raise ArgumentError, 'Block ordering supports id only' unless column.nil? || column.to_s == 'id'
+
+      dup_collection.tap do |scope|
+        scope.parts.reject! { |part| %i(latest ascending).include?(part) }
+        scope.parts << (direction.to_s == 'desc' ? :latest : :ascending) if column
+      end
     end
-    def order(*)
-      self
+    alias order reorder
+
+    def limit(value)
+      dup_collection.tap do |scope|
+        scope.parts << :limit
+        scope.binds[:limit] = value.to_i
+      end
     end
-    def limit(*)
-      self
-    end
+
     def ids = pluck(:id)
     def reload
       @rows = nil
@@ -126,6 +129,21 @@ class Block
 
       dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
     end
+    def not(conditions)
+      dup_collection.tap do |scope|
+        conditions.each do |key, value|
+          part = case key.to_sym
+                 when :account_id then :except_account_ids
+                 when :target_account_id then :except_target_account_ids
+                 else raise ArgumentError, "Unsupported Block exclusion #{key.inspect}"
+                 end
+          ids = Array(value).filter_map { |item| cast_id(item) }
+          scope.parts << part
+          scope.binds[part] = (Array(scope.binds[part]) + ids).uniq
+        end
+      end
+    end
+
     def create_with(attrs)
       dup_collection.tap { |c| c.instance_variable_set(:@create_with, attrs) }
     end
@@ -148,7 +166,7 @@ class Block
       record
     end
     def build(attrs = {})
-      Block.new(normalize_attributes(@conditions.merge(@create_with).merge(attrs)))
+      Block.new(normalize_attributes(@create_with.merge(attrs)).merge(normalize_attributes(@conditions)))
     end
     def create(attrs = {}, &block)
       record = build(attrs)
@@ -193,64 +211,51 @@ class Block
     end
 
     def dup_collection
-      Collection.new(@rows, @conditions, @parts, @binds, @loader, @create_with)
+      Collection.new(@loader ? nil : @rows, @conditions, @parts, @binds, @loader, @create_with)
     end
 
     def apply_conditions(conditions)
       conditions.each do |key, value|
         case key.to_sym
         when :id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :account_id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :account_ids
-            binds[:account_ids] = value.map(&:to_i)
-          else
-            parts << :account_id
-            binds[:account_id] = value.to_i
-          end
-        when :target_account_id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :target_account_ids
-            binds[:target_account_ids] = value.map(&:to_i)
-          else
-            parts << :target_account_id
-            binds[:target_account_id] = value.to_i
-          end
-        when :account
-          if value.nil?
-            parts << :id_null
-          else
-            parts << :account_id
-            binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
-        when :target_account
-          if value.nil?
-            parts << :id_null
-          else
-            parts << :target_account_id
-            binds[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
+          apply_id_filter(:id, :ids, value)
+        when :account, :account_id
+          apply_id_filter(:account_id, :account_ids, value)
+        when :target_account, :target_account_id
+          apply_id_filter(:target_account_id, :target_account_ids, value)
         when :uri
-          parts << :uri
-          binds[:uri] = value
+          apply_filter(:uri, value)
         else
           raise NotImplementedError, "unsupported Block filter #{key}"
         end
       end
       @rows = nil
+    end
+
+    def apply_id_filter(singular, plural, value)
+      if value.is_a?(Array)
+        ids = value.filter_map { |item| cast_id(item) }
+        ids &= binds[plural] if binds.key?(plural)
+        parts << plural
+        binds[plural] = ids
+      elsif (id = cast_id(value))
+        apply_filter(singular, id)
+      else
+        parts << :id_null
+      end
+    end
+
+    def cast_id(value)
+      Account.cast_id(value.is_a?(Account) ? value.id : value)
+    end
+
+    def apply_filter(key, value)
+      if binds.key?(key) && binds[key] != value
+        parts << :id_null
+      else
+        parts << key
+        binds[key] = value
+      end
     end
   end
 
@@ -526,7 +531,7 @@ class Block
       @previously_new_record = false
     end
     @original_attributes = current_attributes
-    invalidate_caches
+    self.class.current_transaction.after_commit { invalidate_caches }
     true
   end
 
@@ -560,10 +565,15 @@ class Block
   end
 
   def destroy
-    self.class.write { |db| BlockQueries::Delete.call(db, id: id) }
+    return self if destroyed?
+
+    affected = self.class.write { |db| BlockQueries::Delete.call(db, id:) } if persisted?
     @destroyed = true
-    invalidate_caches
-    true
+    if affected&.positive?
+      self.class.current_transaction.after_rollback { @destroyed = false }
+      self.class.current_transaction.after_commit { invalidate_caches }
+    end
+    self
   end
   alias destroy! destroy
 
@@ -574,10 +584,10 @@ class Block
   end
 
   def invalidate_caches
+    Rails.cache.delete(['relationships', account_id, target_account_id])
+    Rails.cache.delete(['relationships', target_account_id, account_id])
     Rails.cache.delete("exclude_account_ids_for:#{account_id}")
     Rails.cache.delete("exclude_account_ids_for:#{target_account_id}")
     Rails.cache.delete("follow_recommendations/#{account_id}")
-  rescue StandardError
-    nil
   end
 end

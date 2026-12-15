@@ -17,6 +17,7 @@ module NativeFollowReads
 
   def self.blocking?(owner, other)
     return yield unless policy_account?(owner) && policy_account?(other)
+    return yield unless ordinary_owner_scope?(owner.block_relationships, Block::Collection, owner.id)
 
     result = policy_read { |db| NativeFollowReadQueries::Blocking.call(db, account_id: owner.id, target_account_id: other.id) }
     result.nil? ? yield : result
@@ -44,7 +45,7 @@ module NativeFollowReads
       return result.nil? ? yield : result
     end
 
-    return yield unless policy_account?(actor) && policy_account?(target) && supported?(Follow)
+    return yield unless policy_account?(actor) && policy_account?(target) && ordinary_unloaded_follow_association?(actor) && supported?(Follow)
 
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
       HomeStatusPageQueries::Follows.call(db, account_id: actor.id, target_account_id: target.id)
@@ -63,9 +64,7 @@ module NativeFollowReads
 
     # Only the exact owner scope is interchangeable with the pair query.
     # Extra predicates, ordering, limits, or loaded data stay with the caller.
-    return yield unless scope.instance_of?(Follow::Collection) && !scope.loaded? &&
-                        scope.parts == [:account_id] && scope.binds == { account_id: actor.id } &&
-                        pair == { target_account: target }
+    return yield unless ordinary_owner_scope?(scope, Follow::Collection, actor.id) && pair == { target_account: target }
 
     # Distinguish an actual pair miss from a declined or recoverable read.
     result = policy_read do |db|
@@ -99,9 +98,15 @@ module NativeFollowReads
   end
 
   def self.ordinary_unloaded_follow_association?(account)
-    !account.strict_loading? && !account.association_cached?(:active_relationships)
+    !account.strict_loading? && !account.association_cached?(:active_relationships) &&
+      ordinary_owner_scope?(account.active_relationships, Follow::Collection, account.id)
   end
   private_class_method :ordinary_unloaded_follow_association?
+
+  def self.ordinary_owner_scope?(scope, collection_class, owner_id)
+    scope.instance_of?(collection_class) && !scope.loaded? && scope.parts == [:account_id] && scope.binds == { account_id: owner_id }
+  end
+  private_class_method :ordinary_owner_scope?
 
   def self.policy_account?(account)
     account.instance_of?(Account) && account.persisted? && account.local? && !account.readonly? && !account.has_changes_to_save? && !account.marked_for_destruction?

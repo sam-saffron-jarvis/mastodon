@@ -2845,17 +2845,17 @@ class Account
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
     preloaded_relation(:following, other_id) do
       if source
-        source.following?(self, other_account, **read_options) { Follow.where(account_id: id, target_account_id: other_id).exists? }
+        source.following?(self, other_account, **read_options) { active_relationships.exists?(target_account_id: other_id) }
       else
-        Follow.where(account_id: id, target_account_id: other_id).exists?
+        active_relationships.exists?(target_account_id: other_id)
       end
     end
   end
 
   def following_anyone?(source: nil)
-    return source.following_anyone?(self) { Follow.where(account_id: id).exists? } if source
+    return source.following_anyone?(self) { active_relationships.exists? } if source
 
-    Follow.where(account_id: id).exists?
+    active_relationships.exists?
   end
 
   def not_following_anyone?(**options) = !following_anyone?(**options)
@@ -2864,14 +2864,22 @@ class Account
   def blocking?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
     preloaded_relation(:blocking, other_id) do
-      source ? source.blocking?(self, other_account) { Block.where(account_id: id, target_account_id: other_id).exists? } : Block.where(account_id: id, target_account_id: other_id).exists?
+      if source
+        source.blocking?(self, other_account) { block_relationships.exists?(target_account_id: other_id) }
+      else
+        block_relationships.exists?(target_account_id: other_id)
+      end
     end
   end
 
   def blocked_by?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
     preloaded_relation(:blocked_by, other_id) do
-      source ? source.blocking?(other_account, self) { other_account.block_relationships.exists?(target_account: self) } : Block.where(account_id: other_id, target_account_id: id).exists?
+      if other_account.is_a?(Account)
+        other_account.blocking?(self, source:)
+      else
+        blocked_by_relationships.exists?(account_id: other_id)
+      end
     end
   end
 

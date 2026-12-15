@@ -28,6 +28,9 @@ class StandaloneFollowWrite
   end
 
   def find_or_create!(scope, pair)
+    return unless scope.instance_of?(Follow::Collection) && !scope.loaded? &&
+                  scope.parts == [:account_id] && scope.binds == { account_id: @actor.id } && pair == { target_account: @target }
+
     # This is a separate finder from FollowService's existence check. A hit
     # is not an insert race and must not re-run create validation or quota.
     existing = if @read_source
