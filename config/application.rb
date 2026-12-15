@@ -655,6 +655,22 @@ module Mastodon
       move_worker: %w(
         MoveWorkerQueries::ReassignFollows
       ).freeze,
+      account_purge: %w(
+        AccountPurgeQueries::PreserveReported
+        AccountPurgeQueries::DecrementFavourites
+        AccountPurgeQueries::DeleteMentions
+        AccountPurgeQueries::DeletePolls
+        AccountPurgeQueries::DeleteSentNotifications
+        AccountPurgeQueries::DeleteSentRequests
+        AccountPurgeQueries::DeleteAccountNotes
+        AccountPurgeQueries::DeleteAccountPins
+        AccountPurgeQueries::DeleteConversations
+        AccountPurgeQueries::DeleteDomainBlocks
+        AccountPurgeQueries::DeleteMigrations
+        AccountPurgeQueries::DeleteNotifications
+        AccountPurgeQueries::DeleteStatusPins
+        AccountPurgeQueries::DeleteGeneratedAnnualReports
+      ).freeze,
       status_removal: %w(
         BatchedRemoveStatusQueries::DeleteStatusesByIds
         BatchedRemoveStatusQueries::DeletePreviewCardsStatusesByStatusIds
