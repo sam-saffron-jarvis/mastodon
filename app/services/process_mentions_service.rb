@@ -54,7 +54,7 @@ class ProcessMentionsService < BaseService
       "@#{mentioned_account.acct}"
     end
 
-    @status.save! if @status.persisted?
+    @status.save! if @status.persisted? && @status.changed?
   end
 
   def build_mention(mentioned_account)
@@ -92,7 +92,7 @@ class ProcessMentionsService < BaseService
 
     removed_mentions = @previous_mentions - @current_mentions
     silence_mentions(removed_mentions) unless removed_mentions.empty?
-    @status.reset_active_mentions if @status.respond_to?(:reset_active_mentions)
+    @status.reset_mentions
   end
 
   def blocked_domains_for(domains)

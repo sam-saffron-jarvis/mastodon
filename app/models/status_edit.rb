@@ -48,7 +48,7 @@ class StatusEdit
   attribute :status_id, I
   attribute :created_at, T
   attribute :updated_at, T
-  attribute :rate_limit, B, default: true
+  attribute :rate_limit, B, default: false
 
   def status
     return @status if defined?(@status)
@@ -159,15 +159,12 @@ class StatusEdit
   def ordered_media_attachments
     return @ordered_media_attachments if defined?(@ordered_media_attachments)
 
-    @ordered_media_attachments = begin
-      if ordered_media_attachment_ids.nil?
-        []
-      else
-        map = (status&.media_attachments || []).index_by(&:id)
-        ordered_media_attachment_ids.map.with_index do |media_attachment_id, index|
-          PreservedMediaAttachment.new(media_attachment: map[media_attachment_id], description: media_descriptions[index])
-        end
-      end
+    attachments = (status&.media_attachments || []).index_by(&:id)
+    @ordered_media_attachments = Array(ordered_media_attachment_ids).filter_map.with_index do |attachment_id, index|
+      attachment = attachments[attachment_id]
+      next unless attachment
+
+      PreservedMediaAttachment.new(media_attachment: attachment, description: media_descriptions&.at(index))
     end.take(Status::MEDIA_ATTACHMENTS_LIMIT)
   end
 
@@ -181,24 +178,27 @@ class StatusEdit
     self.updated_at = now
     return false if validate && !valid?
 
-    persist_belongs_to_records!([@status, @account])
-    self.status_id = @status.id if @status&.id
-    self.account_id = @account.id if @account&.id
-    binds = {
-      media_descriptions: media_descriptions, ordered_media_attachment_ids: ordered_media_attachment_ids,
-      poll_options: poll_options, sensitive: sensitive, spoiler_text: spoiler_text || '',
-      text: text || '', account_id: account_id, quote_id: quote_id, status_id: status_id,
-      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
-    }
-    row = self.class.write { |db| StatusGraphQueries::InsertStatusEdit.call(db, **binds) }
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    true
-  rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
+    self.class.write do |db, transaction|
+      persist_belongs_to_records!([@status, @account])
+      self.status_id = @status.id if @status&.id
+      self.account_id = @account.id if @account&.id
+      binds = {
+        media_descriptions: media_descriptions, ordered_media_attachment_ids: ordered_media_attachment_ids,
+        poll_options: poll_options, sensitive: sensitive, spoiler_text: spoiler_text || '',
+        text: text || '', account_id: account_id, quote_id: quote_id, status_id: status_id,
+        created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6),
+      }
+      row = StatusGraphQueries::InsertStatusEdit.call(db, **binds)
+      assign_attributes(row.to_h)
+      mark_persisted
 
-    raise
+      if rate_limit? && account&.local?
+        limiter = RateLimiter.new(account, family: :statuses)
+        limiter.record!
+        transaction.after_rollback { limiter.rollback! }
+      end
+      true
+    end
   end
 
   def save!(**)

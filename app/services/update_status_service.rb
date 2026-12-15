@@ -13,7 +13,8 @@ class UpdateStatusService < BaseService
     @media_attachments_changed = false
     @poll_changed              = false
 
-    Status.write do |_db|
+    Status.write do |db|
+      @status.lock_for_edit!(db)
       create_previous_edit!
       update_media_attachments! if @options.key?(:media_ids)
       update_poll! if @options.key?(:poll)

@@ -64,5 +64,6 @@ class ProcessLinksService < BaseService
     removed_objects = @previous_objects - @current_objects
     ids = removed_objects.filter_map(&:id)
     StatusGraphQueries::DeleteTaggedObjectsByIds.call(@db, ids: ids) unless ids.empty?
+    @status.preload_tagged_objects(@current_objects.uniq)
   end
 end

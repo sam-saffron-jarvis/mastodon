@@ -1812,12 +1812,19 @@ class Status
     row = self.class.read { |db| StatusGraphQueries::FindStatusAny.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}" unless row
 
-    reset_association_caches_for_reload
-    assign_attributes(row.to_h.stringify_keys)
-    @saved_snapshot = attributes.deep_dup
-    @previous_snapshot = nil
-    @previously_new_record = false
-    self
+    hydrate_persisted_row(row)
+  end
+
+  # Local edits must snapshot the previous text and attachments only after
+  # competing writers have finished. Scope the locked row to the same author
+  # that the caller observed before entering the transaction.
+  def lock_for_edit!(db)
+    row = StatusGraphQueries::LockStatus.call(db, id: id)
+    if row.nil? || row.deleted_at || row.account_id != account_id
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}"
+    end
+
+    hydrate_persisted_row(row)
   end
 
   def reset_association_caches_for_reload
@@ -1891,6 +1898,16 @@ class Status
   
 
   private
+
+  def hydrate_persisted_row(row)
+    reset_association_caches_for_reload
+    assign_from_row(row)
+    mark_persisted
+    @previous_snapshot = nil
+    @previously_new_record = false
+    errors.clear
+    self
+  end
 
   def statuses_reblogging(deleted_at:)
     return [] unless persisted?

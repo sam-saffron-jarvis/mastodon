@@ -6,13 +6,14 @@ module Status::SnapshotConcern
   end
 
   def build_snapshot(account_id: nil, at_time: nil, rate_limit: true)
+    attachments = ordered_media_attachments
     StatusEdit.new(
       status_id: id,
       text: text,
       spoiler_text: spoiler_text,
       sensitive: sensitive,
-      ordered_media_attachment_ids: ordered_media_attachment_ids&.dup || media_attachments.map(&:id),
-      media_descriptions: ordered_media_attachments.map(&:description),
+      ordered_media_attachment_ids: attachments.map(&:id),
+      media_descriptions: attachments.map(&:description),
       poll_options: preloadable_poll&.options&.dup,
       account_id: account_id || self.account_id,
       created_at: at_time || edited_at,
