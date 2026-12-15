@@ -1,6 +1,7 @@
 module AccountWarningQueries
   extend Qsql::Queries
 
+  Count = value 'SELECT count(*) FROM account_warnings'
   Find = one 'SELECT to_jsonb(w) AS attributes FROM account_warnings w WHERE w.id = :id LIMIT 1'
   Collection = many <<~SQL
     SELECT to_jsonb(w) AS attributes FROM account_warnings w

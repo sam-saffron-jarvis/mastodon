@@ -137,6 +137,13 @@ class AccountWarning
       Account.translate_errors { Qsql.source.with(connection_owner: AccountWarning, &block) }
     end
 
+    def count = read { |db| AccountWarningQueries::Count.call(db) }
+
+    def last
+      row = read { |db| AccountWarningQueries::Collection.variant(:latest, :limit).call(db, limit: 1) }.first
+      instantiate(row.attributes) if row
+    end
+
     def find(id)
       row = read { |db| AccountWarningQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row

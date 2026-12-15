@@ -6,7 +6,7 @@ class Admin::Fasp::ProvidersController < Admin::BaseController
   def index
     authorize [:admin, :fasp, :provider], :index?
 
-    @providers = Fasp::Provider.order(confirmed: :asc, created_at: :desc)
+    @providers = Fasp::Provider.admin_list
   end
 
   def show

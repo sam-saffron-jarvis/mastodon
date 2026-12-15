@@ -174,6 +174,16 @@ class Report
       dup_collection.tap { |c| c.send(:apply_conditions, conds) }
     end
 
+    def create!(attributes = {})
+      scope = @conditions.slice(:account_id, :target_account_id)
+      raise ArgumentError, 'unsupported report creation scope' unless scope.keys.sort == @conditions.keys.sort
+
+      attrs = attributes.symbolize_keys
+      attrs.delete(:account) if scope.key?(:account_id)
+      attrs.delete(:target_account) if scope.key?(:target_account_id)
+      Report.create!(attrs.merge(scope))
+    end
+
     def not(conditions = {})
       dup_collection.tap do |c|
         conditions.to_h.symbolize_keys.each do |key, value|
@@ -678,6 +688,8 @@ class Report
       record.save!
       record
     end
+
+    def last = order(id: :desc).limit(1).first
 
     def count
       read { |db| ReportQueries::Count.call(db) }

@@ -98,6 +98,7 @@ class ReportNote
       notes
     end
     alias to_ary to_a
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
 
     def each(&block) = to_a.each(&block)
     def empty? = to_a.empty?

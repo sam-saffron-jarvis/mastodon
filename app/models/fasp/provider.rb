@@ -89,6 +89,10 @@ class Fasp::Provider
       )
     end
 
+    def admin_list
+      read { |db| FaspProviderQueries::AdminList.call(db) }.map { |row| from_row(row) }
+    end
+
     def all
       Collection.new
     end

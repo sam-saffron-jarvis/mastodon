@@ -13,6 +13,8 @@ module FaspProviderQueries
 
   Count = value 'SELECT COUNT(*) FROM fasp_providers'
 
+  AdminList = many 'SELECT {columns} FROM fasp_providers ORDER BY confirmed ASC, created_at DESC, id DESC'
+
   Rows = many <<~SQL
     SELECT {columns} FROM fasp_providers
     WHERE (:confirmed::boolean IS NULL OR confirmed = :confirmed::boolean)

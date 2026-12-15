@@ -12,6 +12,8 @@ module FaspSubscriptionQueries
     created_at, updated_at
   SQL
 
+  Count = value 'SELECT count(*) FROM fasp_subscriptions'
+
   Find = one 'SELECT {columns} FROM fasp_subscriptions WHERE id = :id LIMIT 1'
 
   FindOwned = one <<~SQL

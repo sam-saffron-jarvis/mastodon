@@ -72,6 +72,8 @@ module Fasp
         @model_name ||= ActiveModel::Name.new(self, nil, 'Fasp::Subscription')
       end
 
+      def count = read { |db| FaspSubscriptionQueries::Count.call(db) }
+
       def includes(*)
         Collection.new.tap { |c| c.preload_provider! }
       end
