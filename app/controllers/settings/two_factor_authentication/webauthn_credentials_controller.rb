@@ -53,7 +53,7 @@ module Settings
             if WebauthnCredential.count_for_user(current_user.id) == 1
               UserMailer.webauthn_enabled(current_user).deliver_later!
             else
-              UserMailer.webauthn_credential_added(current_user, user_credential).deliver_later!
+              UserMailer.webauthn_credential_added(current_user, nickname: user_credential.nickname).deliver_later!
             end
 
             if @recovery_codes
@@ -78,7 +78,7 @@ module Settings
           flash[:success] = I18n.t('webauthn_credentials.destroy.success')
 
           if WebauthnCredential.enabled_for?(current_user.id)
-            UserMailer.webauthn_credential_deleted(current_user, credential).deliver_later!
+            UserMailer.webauthn_credential_deleted(current_user, nickname: credential.nickname).deliver_later!
           elsif current_user.otp_enabled?
             UserMailer.webauthn_disabled(current_user).deliver_later!
           else

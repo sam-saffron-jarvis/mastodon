@@ -112,9 +112,9 @@ class UserMailer < Devise::Mailer
     end
   end
 
-  def webauthn_credential_added(user, webauthn_credential)
+  def webauthn_credential_added(user, webauthn_credential = nil, nickname: webauthn_credential&.nickname)
     @resource = user
-    @webauthn_credential = webauthn_credential
+    @credential_nickname = nickname
 
     return unless @resource.active_for_authentication?
 
@@ -123,9 +123,9 @@ class UserMailer < Devise::Mailer
     end
   end
 
-  def webauthn_credential_deleted(user, webauthn_credential)
+  def webauthn_credential_deleted(user, webauthn_credential = nil, nickname: webauthn_credential&.nickname)
     @resource = user
-    @webauthn_credential = webauthn_credential
+    @credential_nickname = nickname
 
     return unless @resource.active_for_authentication?
 
