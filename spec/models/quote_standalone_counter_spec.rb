@@ -18,7 +18,7 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
   it 'samples after the quote commits, independently commits the counter insert, then invalidates both caches', :aggregate_failures do
     expect(sample).to receive(:call).with(anything, status_id: target.id).once.ordered.and_wrap_original do |read, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
-      expect(independently { |connection| StatusGraphQueries::FindQuote.call(connection, id: quote.id) }.state).to eq(1)
+      expect(independently { |connection| Quotes::Queries::FindQuote.call(connection, id: quote.id) }.state).to eq(1)
       read.call(db, **binds)
     end
     expect(insert).to receive(:call).once.ordered.and_wrap_original do |write, db, **binds|

@@ -191,16 +191,16 @@ class Quote
 
   class << self
     def count
-      read { |db| StatusGraphQueries::CountQuotes.call(db) }
+      read { |db| Quotes::Queries::CountQuotes.call(db) }
     end
 
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
       query = case attrs.keys.sort
               when [:status_id]
-                StatusGraphQueries::QuoteForStatus
+                Quotes::Queries::QuoteForStatus
               when [:account_id, :quoted_status_id]
-                StatusGraphQueries::QuoteByAccountAndQuotedStatus
+                Quotes::Queries::QuoteByAccountAndQuotedStatus
               else
                 return super
               end
@@ -208,37 +208,23 @@ class Quote
       row && instantiate(row.to_h.stringify_keys)
     end
 
-    def where(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      keys = attrs.keys.sort
-      allowed = %i(account_id id quoted_account_id quoted_status_id status_id)
-      raise ArgumentError, "Unsupported Quote condition: #{attributes.inspect}" if keys.empty? || (keys - allowed).any?
-
-      binds = attrs.transform_values { |value| cast_id(value) }
-      Status::Collection.new do
-        next [] if binds.value?(nil)
-
-        read { |db| StatusGraphQueries::QuoteSelection.variant(*keys).call(db, **binds) }.map { |row| instantiate(row.to_h) }
-      end
-    end
-
     def find_request(activity_uri, quoted_account_id:)
       row = read do |db|
-        StatusGraphQueries::QuoteRequestByActivityUri.call(db, activity_uri: activity_uri, quoted_account_id: quoted_account_id)
+        Quotes::Queries::QuoteRequestByActivityUri.call(db, activity_uri: activity_uri, quoted_account_id: quoted_account_id)
       end
       row && instantiate(row.to_h.stringify_keys)
     end
 
     def find_revocable_approval(approval_uri, quoted_account_id:)
       row = read do |db|
-        StatusGraphQueries::RevocableQuoteByApprovalUri.call(db, approval_uri: approval_uri, quoted_account_id: quoted_account_id)
+        Quotes::Queries::RevocableQuoteByApprovalUri.call(db, approval_uri: approval_uri, quoted_account_id: quoted_account_id)
       end
       row && instantiate(row.to_h.stringify_keys)
     end
 
     def find_one(id)
       cast = cast_id(id)
-      row = (read { |db| StatusGraphQueries::FindQuote.call(db, id: cast) } if cast)
+      row = (read { |db| Quotes::Queries::FindQuote.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with 'id'=#{id.inspect}"

@@ -65,7 +65,7 @@ class StatusReachFinder
     return unless distributable? || unsafe?
 
     Status.read do |db|
-      StatusGraphQueries::QuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
+      Quotes::Queries::QuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
     end
   end
 

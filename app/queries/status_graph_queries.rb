@@ -43,7 +43,6 @@ module StatusGraphQueries
   CountConversations = value 'SELECT COUNT(*) FROM conversations'
   CountPolls = value 'SELECT COUNT(*) FROM polls'
   ExpiredPolls = many 'SELECT * FROM polls WHERE expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP ORDER BY id'
-  CountQuotes = value 'SELECT COUNT(*) FROM quotes'
   CountMentions = value 'SELECT COUNT(*) FROM mentions'
   CountMediaAttachments = value 'SELECT COUNT(*) FROM media_attachments'
   CountStatusEdits = value 'SELECT COUNT(*) FROM status_edits'
@@ -416,11 +415,6 @@ module StatusGraphQueries
   ActivityPubReplies.optional(:only_other, 'AND s.account_id <> :account_id AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.suspended_at IS NULL)')
     .optional(:min_id, 'AND s.id > :min_id')
 
-  QuoteAccountIdsForQuotedStatus = many 'SELECT account_id FROM quotes WHERE quoted_status_id = :quoted_status_id ORDER BY id'
-  LocalQuoteAccountIdsForQuotedStatus = many <<~SQL
-    SELECT q.account_id FROM quotes q JOIN accounts a ON a.id = q.account_id
-    WHERE q.quoted_status_id = :quoted_status_id AND a.domain IS NULL ORDER BY q.id
-  SQL
   FavouritedByAccounts = many <<~SQL
     SELECT a.*, f.id AS favourite_cursor FROM accounts a JOIN favourites f ON f.account_id = a.id
     WHERE f.status_id = :status_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
@@ -802,52 +796,6 @@ module StatusGraphQueries
   SQL
   DeleteConversation = exec 'DELETE FROM conversations WHERE id = :id'
   ConversationByParentStatus = one 'SELECT * FROM conversations WHERE parent_status_id = :parent_status_id LIMIT 1'
-
-  FindQuote = one 'SELECT * FROM quotes WHERE id = :id'
-  QuoteSelection = many <<~SQL
-    SELECT * FROM quotes WHERE TRUE /*account_id*/ /*id*/ /*quoted_account_id*/ /*quoted_status_id*/ /*status_id*/
-    ORDER BY id
-  SQL
-  QuoteSelection.optional(:account_id, 'AND account_id = :account_id')
-    .optional(:id, 'AND id = :id')
-    .optional(:quoted_account_id, 'AND quoted_account_id = :quoted_account_id')
-    .optional(:quoted_status_id, 'AND quoted_status_id = :quoted_status_id')
-    .optional(:status_id, 'AND status_id = :status_id')
-  TouchQuote = one 'UPDATE quotes SET updated_at = :updated_at WHERE id = :id RETURNING updated_at'
-  QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'
-  QuoteRequestByActivityUri = one <<~SQL
-    SELECT * FROM quotes WHERE activity_uri = :activity_uri AND quoted_account_id = :quoted_account_id LIMIT 1
-  SQL
-  RevocableQuoteByApprovalUri = one <<~SQL
-    SELECT * FROM quotes WHERE approval_uri = :approval_uri AND quoted_account_id = :quoted_account_id
-      AND state IN (0, 1)
-    LIMIT 1
-  SQL
-  QuoteByAccountAndQuotedStatus = one <<~SQL
-    SELECT * FROM quotes WHERE account_id = :account_id AND quoted_status_id = :quoted_status_id LIMIT 1
-  SQL
-  InsertQuote = one <<~SQL
-    INSERT INTO quotes (account_id, activity_uri, approval_uri, legacy, state, created_at, updated_at,
-                        quoted_account_id, quoted_status_id, status_id)
-    VALUES (:account_id, :activity_uri, :approval_uri, :legacy, :state, :created_at, :updated_at,
-            :quoted_account_id, :quoted_status_id, :status_id)
-    RETURNING *
-  SQL
-  UpdateQuote = exec <<~SQL
-    UPDATE quotes SET
-      account_id = CASE WHEN 'account_id' = ANY(:columns::text[]) THEN :account_id ELSE account_id END,
-      activity_uri = CASE WHEN 'activity_uri' = ANY(:columns::text[]) THEN :activity_uri ELSE activity_uri END,
-      approval_uri = CASE WHEN 'approval_uri' = ANY(:columns::text[]) THEN :approval_uri ELSE approval_uri END,
-      legacy = CASE WHEN 'legacy' = ANY(:columns::text[]) THEN :legacy ELSE legacy END,
-      state = CASE WHEN 'state' = ANY(:columns::text[]) THEN :state ELSE state END,
-      created_at = CASE WHEN 'created_at' = ANY(:columns::text[]) THEN :created_at ELSE created_at END,
-      updated_at = CASE WHEN 'updated_at' = ANY(:columns::text[]) THEN :updated_at ELSE updated_at END,
-      quoted_account_id = CASE WHEN 'quoted_account_id' = ANY(:columns::text[]) THEN :quoted_account_id ELSE quoted_account_id END,
-      quoted_status_id = CASE WHEN 'quoted_status_id' = ANY(:columns::text[]) THEN :quoted_status_id ELSE quoted_status_id END,
-      status_id = CASE WHEN 'status_id' = ANY(:columns::text[]) THEN :status_id ELSE status_id END
-    WHERE id = :id
-  SQL
-  DeleteQuote = exec 'DELETE FROM quotes WHERE id = :id'
 
   FindPoll = one 'SELECT * FROM polls WHERE id = :id'
   PollForStatus = one 'SELECT * FROM polls WHERE status_id = :status_id LIMIT 1'

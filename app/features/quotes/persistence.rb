@@ -2,20 +2,20 @@
 
 module Quotes::Persistence
   def self.insert(db, quote)
-    StatusGraphQueries::InsertQuote.call(db, **binds(quote))
+    Quotes::Queries::InsertQuote.call(db, **binds(quote))
   end
 
   def self.update(db, quote, columns:)
-    StatusGraphQueries::UpdateQuote.call(db, id: quote.id, columns:, **binds(quote)).positive?
+    Quotes::Queries::UpdateQuote.call(db, id: quote.id, columns:, **binds(quote)).positive?
   end
 
   def self.touch(db, quote)
-    StatusGraphQueries::TouchQuote.call(db, id: quote.id, updated_at: Time.current.getutc.floor(6))
+    Quotes::Queries::TouchQuote.call(db, id: quote.id, updated_at: Time.current.getutc.floor(6))
   end
 
   def self.delete(db, quote)
     Notification.where(activity_type: 'Quote', activity_id: quote.id).destroy_all
-    StatusGraphQueries::DeleteQuote.call(db, id: quote.id).positive?
+    Quotes::Queries::DeleteQuote.call(db, id: quote.id).positive?
   end
 
   def self.binds(quote)

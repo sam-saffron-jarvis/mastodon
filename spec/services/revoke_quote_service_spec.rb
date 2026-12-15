@@ -79,7 +79,7 @@ RSpec.describe RevokeQuoteService do
 
     it 'does not replay revocation or send jobs when COMMIT acknowledgement is lost', :aggregate_failures do
       quote
-      expect(StatusGraphQueries::UpdateQuote).to receive(:call).once.and_call_original
+      expect(Quotes::Queries::UpdateQuote).to receive(:call).once.and_call_original
       expect(DistributionWorker).not_to receive(:perform_async)
       expect(ActivityPub::DeliveryWorker).not_to receive(:push_bulk)
       allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
@@ -103,7 +103,7 @@ RSpec.describe RevokeQuoteService do
     end
 
     def committed_quote
-      Qsql.direct_source.with(connection_owner: ApplicationRecord) { |db| StatusGraphQueries::FindQuote.call(db, id: quote.id) }
+      Qsql.direct_source.with(connection_owner: ApplicationRecord) { |db| Quotes::Queries::FindQuote.call(db, id: quote.id) }
     end
   end
 end

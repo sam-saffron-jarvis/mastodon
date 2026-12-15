@@ -19,7 +19,7 @@ module Quotes::Read
     end
 
     rows, authors = Quote.read do |db|
-      page = Quotes::Read::Queries::AcceptedPage.variant(*parts).call(db, **binds)
+      page = Quotes::Queries::AcceptedPage.variant(*parts).call(db, **binds)
       next [page, {}] if page.empty?
 
       ids = page.map(&:account_id).uniq
@@ -42,7 +42,7 @@ module Quotes::Read
 
   def self.for_revocation!(quoted_status_id:, status_id:)
     status_id = Quote.cast_id(status_id)
-    row = Quote.read { |db| Quotes::Read::Queries::ForRevocation.call(db, quoted_status_id:, status_id:) } if status_id
+    row = Quote.read { |db| Quotes::Queries::ForRevocation.call(db, quoted_status_id:, status_id:) } if status_id
     raise Mastodon::Persistence::RecordNotFound unless row
 
     Quote.instantiate(row.to_h)
@@ -50,7 +50,7 @@ module Quotes::Read
 
   def self.accepted_authorization!(id, quoted_account_id:)
     id = Quote.cast_id(id)
-    row = Quote.read { |db| Quotes::Read::Queries::AcceptedAuthorization.call(db, id:, quoted_account_id:) } if id
+    row = Quote.read { |db| Quotes::Queries::AcceptedAuthorization.call(db, id:, quoted_account_id:) } if id
     raise Mastodon::Persistence::RecordNotFound unless row
 
     quote = Quote.instantiate(row.to_h.except(:quoting_status, :quoted_status))

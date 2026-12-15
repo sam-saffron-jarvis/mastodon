@@ -21,7 +21,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(StatusGraphQueries::InsertConversation).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::SetConversationRoot).to receive(:call).once.ordered.and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.ordered.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.ordered.and_call_original
     allow(TriggerWebhookWorker).to receive(:perform_async).and_call_original
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).once.ordered.and_wrap_original do |enqueue, event, model, id|
       expect(ApplicationRecord.current_transaction).not_to be_open
@@ -35,7 +35,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(AccountStatQueries::UpsertStatusesCount).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::InsertMention).to receive(:call).once.ordered.and_call_original
-    expect(StatusGraphQueries::UpdateQuote).to receive(:call).once.ordered.and_call_original
+    expect(Quotes::Queries::UpdateQuote).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::UpdateStatusStat).to receive(:call).once.ordered.and_call_original
     allow(Rails.cache).to receive(:delete).and_call_original
     expect(Rails.cache).to receive(:delete).with(%r{\Av3:statuses/\d+\z}).once.ordered.and_wrap_original do |delete, key|
@@ -101,7 +101,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
         expect(pending.status.mentions.sole).to have_attributes(account_id: target.account_id, silent: true)
       end
     end
-    expect(StatusGraphQueries::UpdateQuote).not_to receive(:call)
+    expect(Quotes::Queries::UpdateQuote).not_to receive(:call)
 
     post_quote
 
@@ -121,7 +121,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   it 'rejects an initially denied target just like a missing target without creating a post or quote', :aggregate_failures do
     quoted_status.update!(quote_approval_policy: 0)
     expect(StatusGraphQueries::InsertStatus).not_to receive(:call)
-    expect(StatusGraphQueries::InsertQuote).not_to receive(:call)
+    expect(Quotes::Queries::InsertQuote).not_to receive(:call)
 
     post_quote
     denied = [response.status, response.parsed_body]
@@ -207,7 +207,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       raise IOError, 'quote target read result lost'
     end
     expect(StatusGraphQueries::InsertStatus).not_to receive(:call)
-    expect(StatusGraphQueries::InsertQuote).not_to receive(:call)
+    expect(Quotes::Queries::InsertQuote).not_to receive(:call)
 
     expect { post_quote }.to raise_error(IOError, 'quote target read result lost')
 
@@ -267,7 +267,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
         expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
         expect(sample).to have_attributes(quotes_count: 5, replies_count: 0)
         on_independent_connection('StatusGraphQueries::UpdateStatusStat') do |writer|
-          pending = StatusGraphQueries::QuoteByAccountAndQuotedStatus.call(writer, account_id: actor.id, quoted_status_id: quoted_status.id)
+          pending = Quotes::Queries::QuoteByAccountAndQuotedStatus.call(writer, account_id: actor.id, quoted_status_id: quoted_status.id)
           expect(pending.state).to eq(1)
           StatusGraphQueries::UpdateStatusStat.call(writer, id: stat.id, quotes_count: 40, replies_count: 9,
                                                             favourites_count: 0, reblogs_count: 0, untrusted_favourites_count: 0, untrusted_reblogs_count: 0,
@@ -321,15 +321,15 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     checks = []
     posted_id = nil
     allow(Rails.cache).to receive(:delete).and_call_original
-    expect(StatusGraphQueries::UpdateQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::UpdateQuote).to receive(:call).once.and_call_original
     observe_target_quote_checks do |target, allowed|
       checks << allowed
       next unless checks.size == 2
 
       pending = Quote.find_by!(account_id: actor.id, quoted_status_id: target.id)
       posted_id = pending.status_id
-      on_independent_connection('StatusGraphQueries::DeleteQuote') do |db|
-        expect(StatusGraphQueries::DeleteQuote.call(db, id: pending.id)).to eq(1)
+      on_independent_connection('Quotes::Queries::DeleteQuote') do |db|
+        expect(Quotes::Queries::DeleteQuote.call(db, id: pending.id)).to eq(1)
       end
     end
 
@@ -347,7 +347,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     allow(Rails.cache).to receive(:delete).and_call_original
     allow(Rails.cache).to receive(:delete).with(%r{\Av3:statuses/\d+\z}).and_raise(IOError, 'cache unavailable')
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
-    expect(StatusGraphQueries::UpdateQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::UpdateQuote).to receive(:call).once.and_call_original
 
     expect { post_quote }.to raise_error(IOError, 'cache unavailable')
 
@@ -359,9 +359,9 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'rolls back acceptance alone when the acceptance result is lost after the update', :aggregate_failures do
     allow(Rails.cache).to receive(:delete).and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
     expect(StatusGraphQueries::InsertStatusStat).not_to receive(:call)
-    expect(StatusGraphQueries::UpdateQuote).to receive(:call).once.and_wrap_original do |write, db, **binds|
+    expect(Quotes::Queries::UpdateQuote).to receive(:call).once.and_wrap_original do |write, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
       pending = Quote.find(binds.fetch(:id))
       expect(pending).to be_pending
@@ -380,7 +380,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'keeps acceptance committed when the separate first counter insert loses its result', :aggregate_failures do
     allow(Rails.cache).to receive(:delete).and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
     expect(StatusGraphQueries::InsertStatusStat).to receive(:call).once.and_wrap_original do |write, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
       expect(Quote.find_by!(quoted_status_id: quoted_status.id, account_id: actor.id)).to be_accepted
@@ -424,8 +424,8 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   it 'does not replay acceptance when the counter sample is lost after the read', :aggregate_failures do
     stat = StatusStat.create!(status: quoted_status, quotes_count: 2)
     allow(Rails.cache).to receive(:delete).and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
-    expect(StatusGraphQueries::UpdateQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::UpdateQuote).to receive(:call).once.and_call_original
     allow(StatusGraphQueries::StatusStatForStatus).to receive(:call).and_call_original
     expect(StatusGraphQueries::StatusStatForStatus).to receive(:call).with(anything, status_id: quoted_status.id).once.and_wrap_original do |read, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
@@ -480,7 +480,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   end
 
   it 'rolls back silent access alone when the mention insert response is lost', :aggregate_failures do
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
     expect(StatusGraphQueries::InsertMention).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
       expect(Quote.find_by!(status_id: binds.fetch(:status_id))).to be_pending
@@ -570,7 +570,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(ProcessMentionsService).not_to receive(:new)
     expect(ProcessLinksService).not_to receive(:new)
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
 
     post_quote
 
@@ -641,7 +641,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'does not create a direct quote when the quoted author was not mentioned', :aggregate_failures do
     expect(StatusGraphQueries::InsertStatus).not_to receive(:call)
-    expect(StatusGraphQueries::InsertQuote).not_to receive(:call)
+    expect(Quotes::Queries::InsertQuote).not_to receive(:call)
 
     post_quote(visibility: 'direct')
 
@@ -655,7 +655,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       insert.call(db, **binds)
       raise IOError, 'status insert result lost'
     end
-    expect(StatusGraphQueries::InsertQuote).not_to receive(:call)
+    expect(Quotes::Queries::InsertQuote).not_to receive(:call)
 
     expect do
       expect { post_quote }.to raise_error(IOError, 'status insert result lost')
@@ -667,7 +667,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'rolls back the same pending transaction when the quote insert result is lost', :aggregate_failures do
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
       status = Status.find(binds.fetch(:status_id))
       expect(status.conversation).to have_attributes(parent_status_id: status.id, parent_account_id: actor.id)
@@ -705,7 +705,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'does not restart an already committed quote after the URI write response is lost', :aggregate_failures do
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
     expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.and_wrap_original do |write, db, id:, uri:|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
       pending = Quote.find_by!(status_id: id)
@@ -729,7 +729,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'does not restart creation when the result of the committed pending phase is lost', :aggregate_failures do
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
     expect(Quotes::PendingCreation).to receive(:call).once.and_wrap_original do |create, status, target|
       create.call(status, target)
       raise IOError, 'pending phase result lost'
@@ -748,7 +748,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'leaves a federated target pending with a durable request URI and one request job', :aggregate_failures do
     remote = Fabricate(:status, account: Fabricate(:account, domain: 'example.com'), visibility: :public, quote_approval_policy: public_quote_policy)
-    expect(StatusGraphQueries::UpdateQuote).not_to receive(:call)
+    expect(Quotes::Queries::UpdateQuote).not_to receive(:call)
 
     post_quote(remote.id)
 
@@ -763,7 +763,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   it 'returns the existing quote for the same idempotency key without replaying access, counters, or dispatch', :aggregate_failures do
     request_headers = headers.merge('Idempotency-Key' => 'quote-post-once')
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_call_original
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
     expect(StatusGraphQueries::InsertMention).to receive(:call).once.and_call_original
     expect(ActivityPub::DistributionWorker).to receive(:perform_async).once.and_call_original
 

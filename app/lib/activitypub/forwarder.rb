@@ -31,7 +31,7 @@ class ActivityPub::Forwarder
 
   def quoted_by_account_ids
     @quoted_by_account_ids ||= Status.read do |db|
-      StatusGraphQueries::LocalQuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
+      Quotes::Queries::LocalQuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
     end
   end
 

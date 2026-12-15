@@ -6,7 +6,7 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   let(:status) { Fabricate(:status) }
   let(:target) { Fabricate(:status, visibility: :public) }
   let!(:quote) { described_class.create!(status:, quoted_status: target) }
-  let(:acceptance_query) { StatusGraphQueries::UpdateQuote }
+  let(:acceptance_query) { Quotes::Queries::UpdateQuote }
 
   it 'commits acceptance before the separate counter write and invalidates both caches once', :aggregate_failures do
     time = Time.current.change(usec: 123_456) + 1.minute
@@ -193,7 +193,7 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   end
 
   def committed_quote
-    Qsql.direct_source.with(connection_owner: ApplicationRecord) { |db| StatusGraphQueries::FindQuote.call(db, id: quote.id) }
+    Qsql.direct_source.with(connection_owner: ApplicationRecord) { |db| Quotes::Queries::FindQuote.call(db, id: quote.id) }
   end
 
   def expect_cache_deletion

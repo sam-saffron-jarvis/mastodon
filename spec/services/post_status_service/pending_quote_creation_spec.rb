@@ -19,7 +19,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
     expect(StatusGraphQueries::InsertConversation).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::SetConversationRoot).to receive(:call).once.ordered.and_call_original
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.ordered.and_wrap_original do |insert, db, **binds|
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.ordered.and_wrap_original do |insert, db, **binds|
       expect(limiter.to_headers['X-RateLimit-Remaining'].to_i).to eq(initial_remaining - 1)
       insert.call(db, **binds)
     end
@@ -27,7 +27,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
       id = args.last
       Qsql.direct_source.with(connection_owner: ApplicationRecord) do |db|
         status = StatusGraphQueries::FindStatus.call(db, id:)
-        quote = StatusGraphQueries::QuoteForStatus.call(db, status_id: id)
+        quote = Quotes::Queries::QuoteForStatus.call(db, status_id: id)
         root = StatusGraphQueries::FindConversation.call(db, id: status.conversation_id)
         expect(quote).to have_attributes(state: 0, status_id: id, quoted_status_id: target.id)
         expect(root).to have_attributes(parent_status_id: id, parent_account_id: account.id)
@@ -73,7 +73,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
   it 'rolls back the entire pending transaction and recorded rate if the quote insert result is lost before commit', :aggregate_failures do
     initial_remaining = remaining
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
       insert.call(db, **binds)
       expect(limiter.to_headers['X-RateLimit-Remaining'].to_i).to eq(initial_remaining - 1)
@@ -95,7 +95,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     expect(AccountStatQueries::UpsertStatusesCount).not_to receive(:call)
     expect(StatusGraphQueries::UpdateStatusUri).not_to receive(:call)
-    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       insert.call(db, **binds).tap { pending_status_id = binds.fetch(:status_id) }
     end
     allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|

@@ -114,7 +114,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
       query.call(db, **binds)
       raise IOError, 'lost poll read result during final quote save'
     end
-    expect(StatusGraphQueries::InsertQuote).not_to receive(:call)
+    expect(Quotes::Queries::InsertQuote).not_to receive(:call)
     expect(StatusGraphQueries::UpdateStatus).not_to receive(:call)
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
 
@@ -126,7 +126,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
 
   it 'does not replay the final update or enqueue its webhook when COMMIT acknowledgement is lost', :aggregate_failures do
     status.text = 'Text submitted on the final save'
-    expect(StatusGraphQueries::InsertQuote).not_to receive(:call)
+    expect(Quotes::Queries::InsertQuote).not_to receive(:call)
     expect(StatusGraphQueries::UpdateStatus).to receive(:call).once.and_call_original
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|

@@ -13,7 +13,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
     headers
     allow(StatusGraphQueries::TaggedObjectsForStatus).to receive(:call).and_call_original
     allow(StatusGraphQueries::ActiveMentionsForStatus).to receive(:call).and_call_original
-    allow(StatusGraphQueries::QuoteForStatus).to receive(:call).and_call_original
+    allow(Quotes::Queries::QuoteForStatus).to receive(:call).and_call_original
   end
 
   def post_quote(**params)
@@ -38,7 +38,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
       expect(response.parsed_body.dig(:quote, :quoted_status, :id)).to eq(target.id.to_s)
       rendered_id = response.parsed_body.fetch(:id)
       post_body = response.body
-      expect(StatusGraphQueries::QuoteForStatus).to have_received(:call).with(anything, status_id: target.id).once
+      expect(Quotes::Queries::QuoteForStatus).to have_received(:call).with(anything, status_id: target.id).once
       expect(StatusGraphQueries::ActiveMentionsForStatus).to have_received(:call).with(anything, status_id: target.id).once
       expect(StatusGraphQueries::TaggedObjectsForStatus).to have_received(:call).with(anything, status_id: target.id).once
 

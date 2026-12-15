@@ -333,8 +333,8 @@ module Mastodon
         StatusGraphQueries::IncrementStatusStatCount StatusGraphQueries::DecrementStatusStatCount
         StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
         StatusGraphQueries::InsertConversationForUri StatusGraphQueries::SetConversationRoot
-        StatusGraphQueries::InsertQuote StatusGraphQueries::UpdateQuote StatusGraphQueries::DeleteQuote
-        StatusGraphQueries::TouchQuote
+        Quotes::Queries::InsertQuote Quotes::Queries::UpdateQuote Quotes::Queries::DeleteQuote
+        Quotes::Queries::TouchQuote
         StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll
         PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
         StatusGraphQueries::InsertMention StatusGraphQueries::UpdateMention StatusGraphQueries::DeleteMention
