@@ -36,6 +36,9 @@ class WebauthnCredential
     end
   end
 
+  Enrollment = Data.define(:credential, :recovery_codes, :first_key)
+  Removal = Data.define(:credential, :event)
+
   class << self
     def table_name = 'webauthn_credentials'
     def i18n_scope = :activerecord
@@ -252,24 +255,19 @@ class WebauthnCredential
   end
 
   def save(**options)
-    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+    raise ArgumentError, 'A security key can only be enrolled once' unless new_record?
+    return false unless options[:validate] == false || valid?(:create)
 
-    if @new_record
-      self.created_at ||= Time.current.floor(6)
-      self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys
-      row = self.class.write do |db|
-        id.present? ? WebauthnCredentialQueries::InsertWithId.call(db, **binds) : WebauthnCredentialQueries::Insert.call(db, **binds.except(:id))
-      end
-      self.id = row.id
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
-      @new_record = false
-    else
-      self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| WebauthnCredentialQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
-      self.updated_at = row&.updated_at || updated_at
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    binds = attributes.symbolize_keys
+    row = self.class.write do |db|
+      id.present? ? WebauthnCredentialQueries::InsertWithId.call(db, **binds) : WebauthnCredentialQueries::Insert.call(db, **binds.except(:id))
     end
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    @new_record = false
     @original_attributes = current_attributes
     true
   end
@@ -280,14 +278,23 @@ class WebauthnCredential
     true
   end
 
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
+  def record_verified_use!(new_count)
+    return false unless persisted? && user_id && new_count.is_a?(Integer) && (0...SIGN_COUNT_LIMIT).cover?(new_count)
 
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
+    # The authenticator verified this exact public key and counter. A replay,
+    # concurrent advance, or deletion must not accept that stale verification.
+    row = self.class.write do |db|
+      WebauthnCredentialQueries::AdvanceVerifiedSignCount.call(
+        db, id:, user_id:, verified_key: public_key, verified_count: sign_count,
+            new_count:, used_at: Time.current.floor(6)
+      )
+    end
+    return false unless row
+
+    self.sign_count = row.sign_count
+    self.updated_at = row.updated_at
+    @original_attributes.merge!(current_attributes.slice('sign_count', 'updated_at'))
+    true
   end
 
   def destroy

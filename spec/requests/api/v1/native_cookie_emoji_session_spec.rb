@@ -78,4 +78,17 @@ RSpec.describe 'Cookie custom emoji session reads', :clean_committed_records, us
       end
     end
   end
+
+  it 'records activity through the independent cookie tracking read after the session ages', :aggregate_failures do
+    activation = user.session_activations.sole
+
+    travel 2.days do
+      expect(NativeCustomEmojiQueries::TrackingActivation).to receive(:call).with(anything, session_id: activation.session_id).once.and_call_original
+
+      read_catalog
+
+      expect(response).to have_http_status(:ok)
+      expect(activation.reload.updated_at).to be > 1.minute.ago
+    end
+  end
 end

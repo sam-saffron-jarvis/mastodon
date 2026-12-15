@@ -26,4 +26,23 @@ RSpec.describe WebauthnCredential do
       expect(other.reload).to eq(other)
     end
   end
+
+  describe '#record_verified_use!' do
+    it 'rejects a verification made against a superseded sign counter', :aggregate_failures do
+      credential = Fabricate(:webauthn_credential, sign_count: 5)
+      stale = described_class.find(credential.id)
+
+      expect(credential.record_verified_use!(7)).to be true
+      expect(stale.record_verified_use!(6)).to be false
+      expect(stale.reload.sign_count).to eq(7)
+    end
+
+    it 'accepts a zero-counter authenticator without allowing a removed key to advance', :aggregate_failures do
+      credential = Fabricate(:webauthn_credential, sign_count: 0)
+
+      expect(credential.record_verified_use!(0)).to be true
+      described_class.remove_owned(credential.user_id, credential.id)
+      expect(credential.record_verified_use!(1)).to be false
+    end
+  end
 end

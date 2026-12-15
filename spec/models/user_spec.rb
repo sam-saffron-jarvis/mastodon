@@ -848,4 +848,36 @@ RSpec.describe User do
         .and not_include(never_used_application.id)
     end
   end
+
+  describe '#enroll_security_key' do
+    it 'creates the recovery codes once for multiple keys', :aggregate_failures do
+      user = Fabricate(:user, otp_backup_codes: nil)
+      keys = %w(Primary Spare).map { |nickname| Fabricate.build(:webauthn_credential, user_id: user.id, nickname:) }
+
+      first = user.enroll_security_key(**keys.first.attributes.symbolize_keys.slice(:external_id, :public_key, :nickname, :sign_count))
+      stored_codes = user.reload.otp_backup_codes
+      second = user.enroll_security_key(**keys.last.attributes.symbolize_keys.slice(:external_id, :public_key, :nickname, :sign_count))
+
+      expect(first.first_key).to be true
+      expect(first.recovery_codes).to be_present
+      expect(second.first_key).to be false
+      expect(second.recovery_codes).to be_nil
+      expect(user.reload.otp_backup_codes).to eq(stored_codes)
+    end
+  end
+
+  describe 'disabling account security keys' do
+    it 'clears the latest credentials and OTP state even when the caller was hydrated earlier', :aggregate_failures do
+      user = Fabricate(:user)
+      stale = described_class.find(user.id)
+      user.update!(otp_required_for_login: true, otp_secret: User.generate_otp_secret)
+      Fabricate(:webauthn_credential, user_id: user.id)
+
+      stale.disable_two_factor!
+
+      expect(user.reload.otp_enabled?).to be false
+      expect(user.otp_secret).to be_nil
+      expect(user.registered_security_keys).to be_empty
+    end
+  end
 end

@@ -51,4 +51,19 @@ RSpec.describe Scheduler::IpCleanupScheduler do
       end
     end
   end
+
+  it 'erases sign-up IPs only for users strictly past the retention cutoff', :aggregate_failures do
+    freeze_time do
+      cutoff = described_class::IP_RETENTION_PERIOD.ago
+      inactive = Fabricate(:user, sign_up_ip: '198.51.100.1', current_sign_in_at: cutoff - 1.second)
+      boundary = Fabricate(:user, sign_up_ip: '198.51.100.2', current_sign_in_at: cutoff)
+      never_signed_in = Fabricate(:user, sign_up_ip: '198.51.100.3', current_sign_in_at: nil)
+
+      worker.perform
+
+      expect(inactive.reload.sign_up_ip).to be_nil
+      expect(boundary.reload.sign_up_ip).to be_present
+      expect(never_signed_in.reload.sign_up_ip).to be_present
+    end
+  end
 end

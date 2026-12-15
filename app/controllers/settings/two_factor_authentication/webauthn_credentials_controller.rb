@@ -15,13 +15,11 @@ module Settings
       def new; end
 
       def options
-        current_user.update(webauthn_id: WebAuthn.generate_user_id) unless current_user.webauthn_id
-
         options_for_create = WebAuthn::Credential.options_for_create(
           user: {
             name: current_user.account.username,
             display_name: current_user.account.username,
-            id: current_user.webauthn_id,
+            id: current_user.ensure_webauthn_id!,
           },
           exclude: WebauthnCredential.allowed_ids_for(current_user.id),
           authenticator_selection: { user_verification: 'discouraged' }
@@ -36,24 +34,19 @@ module Settings
         webauthn_credential = WebAuthn::Credential.from_create(JSON.parse(params.require(:credential)))
 
         if webauthn_credential.verify(session[:webauthn_challenge])
-          user_credential = WebauthnCredential.register_for_user(
-            current_user.id,
+          enrollment = current_user.enroll_security_key(
             external_id: webauthn_credential.id,
             public_key: webauthn_credential.public_key,
             nickname: params[:nickname],
             sign_count: webauthn_credential.sign_count
           )
 
-          if user_credential.persisted?
-            if current_user.otp_backup_codes.blank?
-              @recovery_codes = current_user.generate_otp_backup_codes!
-              current_user.save!
-            end
-
-            if WebauthnCredential.count_for_user(current_user.id) == 1
+          if enrollment.credential.persisted?
+            @recovery_codes = enrollment.recovery_codes
+            if enrollment.first_key
               UserMailer.webauthn_enabled(current_user).deliver_later!
             else
-              UserMailer.webauthn_credential_added(current_user, nickname: user_credential.nickname).deliver_later!
+              UserMailer.webauthn_credential_added(current_user, nickname: enrollment.credential.nickname).deliver_later!
             end
 
             if @recovery_codes
@@ -73,16 +66,16 @@ module Settings
       end
 
       def destroy
-        credential = WebauthnCredential.remove_owned(current_user.id, params[:id])
-        if credential
+        removal = current_user.remove_security_key(params[:id])
+        if removal
           flash[:success] = I18n.t('webauthn_credentials.destroy.success')
 
-          if WebauthnCredential.enabled_for?(current_user.id)
-            UserMailer.webauthn_credential_deleted(current_user, nickname: credential.nickname).deliver_later!
-          elsif current_user.otp_enabled?
+          case removal.event
+          when :credential_deleted
+            UserMailer.webauthn_credential_deleted(current_user, nickname: removal.credential.nickname).deliver_later!
+          when :webauthn_disabled
             UserMailer.webauthn_disabled(current_user).deliver_later!
-          else
-            current_user.disable_two_factor!
+          when :two_factor_disabled
             UserMailer.two_factor_disabled(current_user).deliver_later!
           end
         else

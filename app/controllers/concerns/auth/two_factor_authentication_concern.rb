@@ -16,17 +16,15 @@ module Auth::TwoFactorAuthenticationConcern
   def valid_webauthn_credential?(user, webauthn_credential)
     user_credential = WebauthnCredential.find_for_authentication!(user.id, webauthn_credential.id)
 
-    begin
-      webauthn_credential.verify(
-        session[:webauthn_challenge],
-        public_key: user_credential.public_key,
-        sign_count: user_credential.sign_count
-      )
+    return false unless webauthn_credential.verify(
+      session[:webauthn_challenge],
+      public_key: user_credential.public_key,
+      sign_count: user_credential.sign_count
+    )
 
-      user_credential.update!(sign_count: webauthn_credential.sign_count)
-    rescue WebAuthn::Error
-      false
-    end
+    user_credential.record_verified_use!(webauthn_credential.sign_count)
+  rescue WebAuthn::Error
+    false
   end
 
   def valid_otp_attempt?(user)

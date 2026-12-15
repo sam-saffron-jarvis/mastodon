@@ -653,6 +653,32 @@ class User
       Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
     end
 
+    # Serialize changes that combine account security state with dependent
+    # rows (browser sessions or security keys). Always lock the user first.
+    def with_account_security_lock(user_id)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
+        raise Mastodon::Persistence::RecordNotFound unless UserQueries::LockForAccountSecurity.call(db, id: user_id)
+
+        yield db, transaction
+      end
+    end
+
+    def erase_inactive_signup_ips(before:)
+      max_id = (2**63) - 1
+      loop do
+        ids = write do |db|
+          batch = UserQueries::InactiveSignupIpBatch.call(db, cutoff: before, max_id:).map(&:id)
+          if batch.any?
+            UserQueries::EraseInactiveSignupIps.call(db, ids: batch, cutoff: before, erased_at: Time.current.floor(6))
+          end
+          batch
+        end
+        break if ids.empty?
+
+        max_id = ids.last - 1
+      end
+    end
+
     PG_ERRORS = Account::PG_ERRORS
 
     def translate_errors
@@ -1994,17 +2020,77 @@ class User
     save!
   end
 
+  def ensure_webauthn_id!
+    return webauthn_id if webauthn_id
+
+    with_refreshed_security_user do |user|
+      user.update!(webauthn_id: WebAuthn.generate_user_id) unless user.webauthn_id
+      user.webauthn_id
+    end
+  end
+
+  def enroll_security_key(external_id:, public_key:, nickname:, sign_count:)
+    result = with_refreshed_security_user do |user|
+      key = WebauthnCredential.register_for_user(id, external_id:, public_key:, nickname:, sign_count:)
+      next WebauthnCredential::Enrollment.new(credential: key, recovery_codes: nil, first_key: false) unless key.persisted?
+
+      if user.otp_backup_codes.blank?
+        codes = user.generate_otp_backup_codes!
+        user.save!
+      end
+      first_key = WebauthnCredential.count_for_user(id) == 1
+      WebauthnCredential::Enrollment.new(credential: key, recovery_codes: codes, first_key:)
+    end
+    @preloaded.delete(:webauthn_credentials) if result.credential.persisted?
+    result
+  end
+
+  def remove_security_key(credential_id)
+    result = with_refreshed_security_user do |user|
+      key = WebauthnCredential.remove_owned(id, credential_id)
+      next unless key
+
+      event = if user.webauthn_enabled?
+                :credential_deleted
+              elsif user.otp_enabled?
+                :webauthn_disabled
+              else
+                user.disable_two_factor!
+                :two_factor_disabled
+              end
+      WebauthnCredential::Removal.new(credential: key, event:)
+    end
+    @preloaded.delete(:webauthn_credentials) if result
+    result
+  end
+
   def disable_two_factor!
-    transaction do
-      self.otp_required_for_login = false
-      self.otp_secret = nil
-      self.otp_backup_codes = [] if otp_backup_codes
-      WebauthnCredential.remove_all_for_user(id) if persisted?
-      save!
+    return persist_disabled_two_factor! if new_record?
+
+    disabled = with_refreshed_security_user do |user|
+      WebauthnCredential.remove_all_for_user(id)
+      user.persist_disabled_two_factor!
+      user
+    end
+    %w(otp_required_for_login otp_secret otp_backup_codes updated_at).each do |attribute|
+      self[attribute] = @original_attributes[attribute] = disabled[attribute]
     end
     association(:webauthn_credentials).target = []
     true
   end
+
+  def persist_disabled_two_factor!
+    self.otp_required_for_login = false
+    self.otp_secret = nil
+    self.otp_backup_codes = [] if otp_backup_codes
+    save!
+  end
+  protected :persist_disabled_two_factor!
+
+  def with_refreshed_security_user
+    self.class.with_account_security_lock(id) { yield self.class.find(id) }
+  end
+  private :with_refreshed_security_user
 
   def applications_last_used
     Doorkeeper::AccessToken.last_used_by_application(id)
