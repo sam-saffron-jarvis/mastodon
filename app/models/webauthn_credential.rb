@@ -282,8 +282,11 @@ class WebauthnCredential
     true
   end
 
-  def record_verified_use!(new_count)
-    return false unless persisted? && user_id && new_count.is_a?(Integer) && (0...SIGN_COUNT_LIMIT).cover?(new_count)
+  def record_verified_use!(authenticator_count)
+    # WebAuthn decodes the counter as an integer-like BinData field. Convert
+    # only after verification, while retaining the checked bigint range.
+    new_count = Integer(authenticator_count, exception: false)
+    return false unless persisted? && user_id && new_count && (0...SIGN_COUNT_LIMIT).cover?(new_count)
 
     # The authenticator verified this exact public key and counter. A replay,
     # concurrent advance, or deletion must not accept that stale verification.
