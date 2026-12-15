@@ -188,6 +188,11 @@ class Tag
     @trend = id && TagTrend.find_by(tag_id: id)
   end
 
+  def preload_trend(record)
+    @trend = record
+    self
+  end
+
   def statuses
     @statuses ||= begin
       ids = self.class.read { |db| StatusGraphQueries::StatusIdsForTag.call(db, tag_id: id, limit: RECENT_STATUS_LIMIT) }

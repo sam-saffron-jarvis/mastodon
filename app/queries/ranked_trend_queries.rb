@@ -109,6 +109,67 @@ module RankedTrendQueries
     UPDATE preview_card_providers SET requested_review_at = :at_time, updated_at = :at_time WHERE id = :id
   SQL
 
+  fragment :status_review_from, <<~SQL
+    FROM statuses
+    JOIN status_trends trend ON trend.status_id = statuses.id
+    WHERE statuses.deleted_at IS NULL
+      AND (:language::text IS NULL OR trend.language = :language)
+      AND (NOT :allowed_only::boolean OR (trend.allowed AND NOT EXISTS (
+        SELECT 1 FROM status_trends rival WHERE rival.account_id = trend.account_id AND rival.score > trend.score
+      )))
+  SQL
+
+  CountStatusReview = value 'SELECT COUNT(*) {status_review_from}'
+  PageStatusReview = many <<~SQL
+    WITH page AS (
+      SELECT statuses.*, to_jsonb(trend) AS trend_data, trend.score AS trend_score
+      {status_review_from}
+      ORDER BY trend.score DESC, statuses.id DESC LIMIT :limit OFFSET :offset
+    )
+    SELECT page.*, to_jsonb(accounts) - 'private_key' AS author_data, to_jsonb(status_stats) AS stat_data,
+      (SELECT jsonb_agg(media_attachments ORDER BY media_attachments.id)
+       FROM media_attachments WHERE media_attachments.status_id = page.id) AS media_data,
+      (SELECT jsonb_agg(mentions ORDER BY mentions.id)
+       FROM mentions WHERE mentions.status_id = page.id AND NOT mentions.silent) AS mention_data
+    FROM page
+    JOIN accounts ON accounts.id = page.account_id
+    LEFT JOIN status_stats ON status_stats.status_id = page.id
+    ORDER BY page.trend_score DESC, page.id DESC
+  SQL
+
+  fragment :tag_review_from, <<~SQL
+    FROM tags
+    JOIN LATERAL (
+      SELECT tag_trends.* FROM tag_trends WHERE tag_id = tags.id AND (NOT :allowed_only::boolean OR allowed)
+      ORDER BY score DESC, id DESC LIMIT 1
+    ) trend ON TRUE
+    WHERE CASE :review_status::text
+      WHEN 'approved' THEN tags.trendable IS TRUE OR (tags.trendable IS NULL AND :trendable_by_default::boolean)
+      WHEN 'rejected' THEN tags.trendable IS FALSE
+      WHEN 'pending_review' THEN tags.reviewed_at IS NULL AND tags.requested_review_at IS NOT NULL
+      ELSE TRUE
+    END
+  SQL
+
+  CountTagReview = value 'SELECT COUNT(*) {tag_review_from}'
+  PageTagReview = many <<~SQL
+    SELECT tags.*, to_jsonb(trend) AS trend_data {tag_review_from}
+    ORDER BY trend.score DESC, tags.id DESC LIMIT :limit OFFSET :offset
+  SQL
+
+  fragment :link_review_from, <<~SQL
+    FROM preview_cards
+    JOIN preview_card_trends trend ON trend.preview_card_id = preview_cards.id
+    WHERE (:language::text IS NULL OR trend.language = :language)
+      AND (NOT :allowed_only::boolean OR trend.allowed)
+  SQL
+
+  CountLinkReview = value 'SELECT COUNT(*) {link_review_from}'
+  PageLinkReview = many <<~SQL
+    SELECT preview_cards.*, to_jsonb(trend) AS trend_data {link_review_from}
+    ORDER BY trend.score DESC, preview_cards.id DESC LIMIT :limit OFFSET :offset
+  SQL
+
   UpdateTagPeak = exec 'UPDATE tags SET max_score = :score, max_score_at = :at_time WHERE id = :id'
   UpdateLinkPeak = exec 'UPDATE preview_cards SET max_score = :score, max_score_at = :at_time WHERE id = :id'
 end

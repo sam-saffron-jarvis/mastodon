@@ -168,6 +168,11 @@ class PreviewCard
     @trend = id && PreviewCardTrend.find_by(preview_card_id: id)
   end
 
+  def preload_trend(record)
+    @trend = record
+    self
+  end
+
   def trend=(record)
     record.preview_card = self if record
     @trend = record

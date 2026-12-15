@@ -790,7 +790,12 @@ class Status
   end
 
   def trend
-    id && StatusTrend.find_by(status_id: id)
+    @trend ||= id && StatusTrend.find_by(status_id: id)
+  end
+
+  def preload_trend(record)
+    @trend = record
+    self
   end
 
   def trendable?
@@ -1674,7 +1679,7 @@ class Status
 
   def reset_association_caches_for_reload
     %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll
-       @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects
+       @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects @trend
        @preview_cards_status @media_attachment_ids @pending_quote @edits].each do |ivar|
       remove_instance_variable(ivar) if instance_variable_defined?(ivar)
     end

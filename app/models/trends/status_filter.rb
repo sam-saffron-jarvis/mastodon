@@ -1,12 +1,7 @@
 # frozen_string_literal: true
 
 class Trends::StatusFilter
-  KEYS = %i(
-    trending
-    locale
-  ).freeze
-
-  IGNORED_PARAMS = %w(page).freeze
+  KEYS = %i(trending locale).freeze
 
   attr_reader :params
 
@@ -15,43 +10,24 @@ class Trends::StatusFilter
   end
 
   def results
-    scope = initial_scope
-
+    filters = {}
     params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
+      next if key.to_s == 'page' || value.blank?
+      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}" unless KEYS.include?(key.to_s.to_sym)
 
-      scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
+      filters[key.to_s] = value.to_s.strip
     end
+    binds = { allowed_only: filters['trending'] == 'allowed', language: filters['locale'] }
 
-    scope
-  end
-
-  private
-
-  def initial_scope
-    Status.select(Status.arel_table[Arel.star])
-      .joins(:trend)
-      .eager_load(:trend)
-      .reorder(score: :desc)
-  end
-
-  def scope_for(key, value)
-    case key.to_s
-    when 'trending'
-      trending_scope(value)
-    when 'locale'
-      StatusTrend.where(language: value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
-
-  def trending_scope(value)
-    case value
-    when 'allowed'
-      StatusTrend.allowed
-    else
-      StatusTrend.all
+    Trends::ReviewResults.new(Status, page_query: RankedTrendQueries::PageStatusReview, count_query: RankedTrendQueries::CountStatusReview, binds: binds, preloaded: %i(account media_attachments active_mentions)) do |row|
+      attributes = row.to_h.except(:trend_data, :author_data, :stat_data, :media_data, :mention_data, :trend_score)
+      status = Status.instantiate(attributes)
+      status.preload_trend(StatusTrend.instantiate(row.trend_data))
+      status.preload_account(Account.instantiate(row.author_data))
+      status.preload_status_stat(StatusStat.instantiate(row.stat_data)) if row.stat_data
+      status.preload_media_attachments(Array(row.media_data).map { |media| MediaAttachment.instantiate(media) })
+      status.preload_active_mentions(Array(row.mention_data).map { |mention| Mention.instantiate(mention) })
+      status
     end
   end
 end

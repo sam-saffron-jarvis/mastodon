@@ -1,12 +1,7 @@
 # frozen_string_literal: true
 
 class Trends::TagFilter
-  KEYS = %i(
-    trending
-    status
-  ).freeze
-
-  IGNORED_PARAMS = %w(page).freeze
+  KEYS = %i(trending status).freeze
 
   attr_reader :params
 
@@ -15,56 +10,24 @@ class Trends::TagFilter
   end
 
   def results
-    scope = initial_scope
-
+    filters = {}
     params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
+      next if key.to_s == 'page' || value.blank?
+      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}" unless KEYS.include?(key.to_s.to_sym)
 
-      scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
+      filters[key.to_s] = value.to_s.strip
+    end
+    review_status = filters['status']
+    if review_status && !%w(approved rejected pending_review).include?(review_status)
+      raise Mastodon::InvalidParameterError, "Unknown status: #{review_status}"
     end
 
-    scope
-  end
+    binds = { allowed_only: filters['trending'] == 'allowed', review_status: review_status, trendable_by_default: Setting.trendable_by_default }
 
-  private
-
-  def initial_scope
-    Tag.select(Tag.arel_table[Arel.star])
-      .joins(:trend)
-      .eager_load(:trend)
-      .reorder(score: :desc)
-  end
-
-  def scope_for(key, value)
-    case key.to_s
-    when 'status'
-      status_scope(value)
-    when 'trending'
-      trending_scope(value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
-
-  def status_scope(value)
-    case value.to_s
-    when 'approved'
-      Tag.trendable
-    when 'rejected'
-      Tag.not_trendable
-    when 'pending_review'
-      Tag.pending_review
-    else
-      raise Mastodon::InvalidParameterError, "Unknown status: #{value}"
-    end
-  end
-
-  def trending_scope(value)
-    case value
-    when 'allowed'
-      TagTrend.allowed
-    else
-      TagTrend.all
+    Trends::ReviewResults.new(Tag, page_query: RankedTrendQueries::PageTagReview, count_query: RankedTrendQueries::CountTagReview, binds: binds) do |row|
+      tag = Tag.instantiate(row.to_h.except(:trend_data))
+      tag.preload_trend(TagTrend.instantiate(row.trend_data))
+      tag
     end
   end
 end
