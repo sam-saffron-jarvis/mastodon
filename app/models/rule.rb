@@ -98,6 +98,7 @@ class Rule
       to_a.each(&block)
     end
 
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
     def empty? = to_a.empty?
     def size = to_a.size
     alias length size
