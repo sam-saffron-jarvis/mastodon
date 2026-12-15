@@ -1,36 +1,33 @@
 # frozen_string_literal: true
 
 class Vacuum::FeedsVacuum
+  BATCH_SIZE = 1_000
+
   def perform
-    vacuum_inactive_home_feeds!
-    vacuum_inactive_list_feeds!
+    cutoff = User::Activity::ACTIVE_DURATION.ago
+    vacuum_feeds!(:home, FeedVacuum::Queries::InactiveHomePage, cutoff)
+    vacuum_feeds!(:list, FeedVacuum::Queries::InactiveListPage, cutoff)
   end
 
   private
 
-  def vacuum_inactive_home_feeds!
-    inactive_users.select(:id, :account_id).in_batches do |users|
-      feed_manager.clean_feeds!(:home, users.pluck(:account_id))
+  def vacuum_feeds!(type, query, cutoff)
+    after_id = nil
+
+    loop do
+      rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        if after_id
+          query.variant(:after).call(db, cutoff: cutoff, after_id: after_id, limit: BATCH_SIZE)
+        else
+          query.call(db, cutoff: cutoff, limit: BATCH_SIZE)
+        end
+      end
+      break if rows.empty?
+
+      FeedManager.instance.clean_feeds!(type, rows.map(&:feed_id))
+      break if rows.size < BATCH_SIZE
+
+      after_id = rows.last.cursor_id
     end
-  end
-
-  def vacuum_inactive_list_feeds!
-    inactive_list_ids.each_slice(1_000) do |list_ids|
-      feed_manager.clean_feeds!(:list, list_ids)
-    end
-  end
-
-  def inactive_users
-    User.confirmed.not_signed_in_recently
-  end
-
-  def inactive_list_ids
-    ListQueries.db do |db|
-      ListQueries::InactiveFeedIds.call(db, cutoff: User::ACTIVE_DURATION.ago)
-    end
-  end
-
-  def feed_manager
-    FeedManager.instance
   end
 end

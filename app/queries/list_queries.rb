@@ -297,15 +297,6 @@ module ListQueries
   SQL
   LocalDistributionIds.optional(:after, 'AND l.id > :after_id')
 
-  InactiveFeedIds = column(<<~SQL.squish)
-    SELECT l.id FROM lists l
-    WHERE l.account_id IN (
-      SELECT u.account_id FROM users u
-      WHERE u.confirmed_at IS NOT NULL AND u.current_sign_in_at < :cutoff
-    )
-    ORDER BY l.id
-  SQL
-
   KnownFeedIds = column(<<~SQL.squish)
     SELECT l.id FROM lists l
     WHERE l.id = ANY(:ids::bigint[])
