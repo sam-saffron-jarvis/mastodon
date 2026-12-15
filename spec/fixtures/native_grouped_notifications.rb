@@ -16,7 +16,7 @@ module NativeGroupedNotificationsFixture
     rows[:second_favourite] = candidate_notification(viewer, :favourite, Fabricate(:favourite, account: second, status:), 'favourite-candidate')
     rows[:filtered_favourite] = candidate_notification(viewer, :favourite, Fabricate(:favourite, account: third, status:), 'favourite-candidate', filtered: true)
     rows[:deleted_favourite] = candidate_notification(viewer, :favourite, Fabricate(:favourite, account: deleting, status:), 'favourite-candidate')
-    rows[:legacy_follow] = candidate_notification(viewer, :follow, Fabricate(:follow, account: third, target_account: viewer), 'follow-candidate').tap { |notification| notification.update_column(:type, nil) }
+    rows[:legacy_follow] = candidate_notification(viewer, nil, Fabricate(:follow, account: third, target_account: viewer), 'follow-candidate')
     rows[:signup] = candidate_notification(viewer, :'admin.sign_up', signup, 'signup-candidate')
     rows[:later_signup] = candidate_notification(viewer, :'admin.sign_up', later_signup, 'signup-candidate')
     rows[:report] = candidate_notification(viewer, :'admin.report', Fabricate(:report, account: third, target_account: signup))

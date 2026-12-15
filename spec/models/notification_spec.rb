@@ -225,8 +225,8 @@ RSpec.describe Notification do
   describe '.preload_cache_collection_target_statuses' do
     subject do
       described_class.preload_cache_collection_target_statuses(notifications) do |target_statuses|
-        # preload account for testing instead of using cache_collection
-        Status.preload(:account).where(id: target_statuses.map(&:id))
+        @hydrated_targets = HomeStatusPage.preload(Status.find_many(target_statuses.map(&:id))).index_by(&:id)
+        @hydrated_targets.values
       end
     end
 
@@ -264,8 +264,9 @@ RSpec.describe Notification do
       end
 
       context 'with a preloaded target status and a cached status' do
-        it 'preloads association records and replaces association records' do
-          expect(subject)
+        it 'attaches the hydrated targets to the correct activity types' do
+          hydrated = subject
+          expect(hydrated)
             .to contain_exactly(
               mention_attributes,
               status_attributes,
@@ -275,28 +276,36 @@ RSpec.describe Notification do
               favourite_attributes,
               poll_attributes
             )
+
+          events = capture_notifications('sql.qsql') do
+            hydrated.filter_map(&:target_status).each do |target|
+              expect(target).to equal(@hydrated_targets.fetch(target.id))
+              expect(target.account.id).to eq(target.account_id)
+            end
+          end
+          expect(events).to be_empty
         end
 
         def mention_attributes
           have_attributes(
             type: :mention,
-            target_status: eq(mention.status).and(have_loaded_association(:account)),
-            mention: have_loaded_association(:status)
+            target_status: eq(mention.status),
+            mention: have_attributes(status: eq(mention.status))
           ).and(have_loaded_association(:mention))
         end
 
         def status_attributes
           have_attributes(
             type: :status,
-            target_status: eq(status).and(have_loaded_association(:account))
+            target_status: eq(status)
           ).and(have_loaded_association(:status))
         end
 
         def reblog_attributes
           have_attributes(
             type: :reblog,
-            status: have_loaded_association(:reblog),
-            target_status: eq(reblog.reblog).and(have_loaded_association(:account))
+            status: have_attributes(reblog: eq(reblog.reblog)),
+            target_status: eq(reblog.reblog)
           ).and(have_loaded_association(:status))
         end
 
@@ -317,15 +326,15 @@ RSpec.describe Notification do
         def favourite_attributes
           have_attributes(
             type: :favourite,
-            target_status: eq(favourite.status).and(have_loaded_association(:account))
+            target_status: eq(favourite.status)
           )
         end
 
         def poll_attributes
           have_attributes(
             type: :poll,
-            poll: have_loaded_association(:status),
-            target_status: eq(poll.status).and(have_loaded_association(:account))
+            poll: have_attributes(status: eq(poll.status)),
+            target_status: eq(poll.status)
           ).and(have_loaded_association(:poll))
         end
       end

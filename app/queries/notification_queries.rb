@@ -114,8 +114,6 @@ module NotificationQueries
     RETURNING {columns}
   SQL
 
-  UpdateType = one 'UPDATE notifications SET type = :type WHERE id = :id RETURNING type'
-
   Delete = exec 'DELETE FROM notifications WHERE id = :id'
 
   DeleteWhere = exec <<~SQL
