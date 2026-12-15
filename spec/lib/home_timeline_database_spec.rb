@@ -24,7 +24,7 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
   end
 
   it 'uses the default Rails source outside production' do
-    expect(Qsql.source).to receive(:with).with(connection_owner: Status).and_call_original
+    expect(Qsql.source).to receive(:with).with(connection_owner: ApplicationRecord).and_call_original
     expect(Qsql.direct_source).not_to receive(:with)
 
     described_class.with { |db| HomeTimelineDatabaseSpecQueries::Database.call(db) }
@@ -33,24 +33,24 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
   context 'when using the direct source' do
     before { allow(described_class).to receive(:direct_available?).and_return(true) }
 
-    it 'allows a string-key quote setting read with unrelated Rails cache entries', :aggregate_failures do
-      pool = Setting.connection_pool
+    it 'reads a setting on the explicit lease without using an unrelated Rails cache entry', :aggregate_failures do
+      key = 'local_live_feed_access'
+      expected = Setting[key]
+      Rails.cache.delete(Setting.cache_key(key))
+      pool = ApplicationRecord.connection_pool
       pool.release_connection
 
-      Setting.cache do
-        pool.query_cache.compute_if_absent([:unrelated_quote_predicate, []]) { ActiveRecord::Result.empty }
-        expect(described_class).not_to be_status_creation_reader_available(Setting)
-        expect(described_class).to be_quote_setting_reader_available
-
-        Setting.with_connection do
-          expect(described_class).not_to be_quote_setting_reader_available
-        end
+      ApplicationRecord.cache do
+        pool.query_cache.compute_if_absent([:unrelated_setting_predicate, []]) { ActiveRecord::Result.empty }
+        expect(described_class).not_to be_status_creation_reader_available(ApplicationRecord)
+        expect(Qsql.direct_source).to receive(:with).with(connection_owner: ApplicationRecord).once.and_call_original
+        expect(Setting[key, source: described_class]).to eq(expected)
+        expect(pool).not_to be_active_connection
       end
     end
 
     it 'permits the scoped write on the primary and translates insert races', :aggregate_failures do
-      expect(Qsql.source).not_to receive(:with)
-      allow(Status.connection_pool).to receive(:checkout).and_call_original
+      allow(ApplicationRecord.connection_pool).to receive(:checkout).and_call_original
 
       ActiveRecord::Base.while_preventing_writes do
         expect { described_class.insert_everyone(**attributes) }.to raise_error(ActiveRecord::ReadOnlyError)
@@ -64,9 +64,9 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
       described_class.with do |db|
         expect { NativeApiAuthQueries::InsertEveryone.call(db, **attributes) }.to raise_error(ActiveRecord::ReadOnlyError, /not permitted by this sidecar lease/)
       end
-      expect(Status.connection_pool).not_to have_received(:checkout)
+      expect(ApplicationRecord.connection_pool).not_to have_received(:checkout)
     ensure
-      UserRole.where(id: attributes[:id]).delete_all
+      ApplicationRecord.connection_pool.with_connection { |connection| connection.delete("DELETE FROM user_roles WHERE id = #{Integer(attributes[:id])}") }
     end
 
     context 'with a replica role' do
@@ -92,7 +92,7 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
         writer = described_class.with { |db| db.pg.backend_pid }
 
         ApplicationRecord.connected_to(role: :reading) do
-          replica_pool = Status.connection_pool
+          replica_pool = ApplicationRecord.connection_pool
           expect(replica_pool.db_config).to be_replica
           reader = described_class.with do |db|
             expect(HomeTimelineDatabaseSpecQueries::Database.call(db)).to eq(replica_pool.db_config.database)
@@ -105,7 +105,7 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
           expect(primary_pool).not_to be_active_connection
 
           allowed_writes = Rails.configuration.x.qsql_direct_write_grants.fetch(:everyone_role)
-          Qsql.direct_source.with(connection_owner: UserRole, allowed_writes:) do |db|
+          Qsql.direct_source.with(connection_owner: ApplicationRecord, allowed_writes:) do |db|
             expect { NativeApiAuthQueries::InsertEveryone.call(db, **attributes) }.to raise_error(ActiveRecord::ReadOnlyError, /selected pool's role is :reading/)
           end
         end

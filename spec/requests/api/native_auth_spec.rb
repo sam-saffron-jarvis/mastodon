@@ -36,6 +36,16 @@ RSpec.describe 'Native API authentication' do
     end
   end
 
+  # Both normal Doorkeeper and the batched auth query use qsql. Distinguish
+  # them by statement, not by the database driver that sent it.
+  def expect_doorkeeper_reads(&block)
+    selects = capture_notifications(/\Asql\.(active_record|qsql)\z/, &block).select do |event|
+      !event.payload[:cached] && event.payload.fetch(:sql).match?(/\bSELECT\b.*\bFROM "?oauth_access_tokens"?\s/m)
+    end
+    expect(selects.size).to be >= 2
+    expect(selects.map { |event| event.payload[:label] }.uniq).to eq(['DoorkeeperQueries::AccessTokenQueries::FindByToken'])
+  end
+
   it 'preloads the bearer owner and its explicit 2FA role without changing authorization' do
     role = Fabricate(:user_role, require_2fa: true)
     user.update_column(:role_id, role.id)
@@ -66,7 +76,7 @@ RSpec.describe 'Native API authentication' do
     expect(token.reload.last_used_at).to be_present
     labels = events.map { |event| event.payload[:label] }
     expect(labels).to include('NativeApiAuthQueries::Lookup')
-    expect(labels).not_to include('NativeApiAuthQueries::FindApplication')
+    expect(labels).not_to include('NativeApiAuthQueries::FindApplication', 'DoorkeeperQueries::ApplicationQueries::Find')
 
     Fabricate(:webauthn_credential, user_id: user.id)
     post '/api/v1/statuses', headers: headers, params: { status: 'Two factor enrolled' }
@@ -85,7 +95,9 @@ RSpec.describe 'Native API authentication' do
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body[:application]).to include(name: 'Status API client')
     expect(user.account.statuses.sole.application_id).to eq(application.id)
-    expect(events.map { |event| event.payload[:label] }).to include('NativeApiAuthQueries::FindApplication')
+    labels = events.map { |event| event.payload[:label] }
+    expect(labels).to include('DoorkeeperQueries::ApplicationQueries::Find')
+    expect(labels.index('NativeApiAuthQueries::Lookup')).to be < labels.index('DoorkeeperQueries::ApplicationQueries::Find')
   end
 
   it 'keeps POST query credentials on the stock token path' do
@@ -237,9 +249,7 @@ RSpec.describe 'Native API authentication' do
     path = "/api/v1/statuses/#{status.id}/context"
     allow(DatabaseHelper).to receive(:replica_enabled?).and_return(true)
 
-    selects = token_selects { expect(request_with_auth(path, token).first).to eq(200) }
-    expect(selects).to include('sql.active_record')
-    expect(selects).not_to include('sql.qsql')
+    expect_doorkeeper_reads { expect(request_with_auth(path, token).first).to eq(200) }
   end
 
   it 'authorizes context client credentials without granting a viewer' do
@@ -366,11 +376,11 @@ RSpec.describe 'Native API authentication' do
         "#{account_path}/" => {},
       }
       requests.each do |path, request_headers|
-        expect(token_selects { expect(request_with_auth(path, token, headers: request_headers).first).to eq(200) }).not_to include('sql.qsql')
+        expect_doorkeeper_reads { expect(request_with_auth(path, token, headers: request_headers).first).to eq(200) }
       end
 
       allow(DatabaseHelper).to receive(:replica_enabled?).and_return(true)
-      expect(token_selects { expect(request_with_auth(account_path, token).first).to eq(200) }).not_to include('sql.qsql')
+      expect_doorkeeper_reads { expect(request_with_auth(account_path, token).first).to eq(200) }
     end
 
     it 'uses the unchanged per-token bucket and 429 headers' do
