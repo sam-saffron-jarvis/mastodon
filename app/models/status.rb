@@ -789,7 +789,7 @@ class Status
   end
 
   def reported?
-    @reported ||= account.targeted_reports.unresolved.exists?(['? = ANY(status_ids)', id]) ||
+    @reported ||= Report.open_evidence?(target_account_id: account_id, status_id: id) ||
                   self.class.read { |db| StatusGraphQueries::StatusHasWarning.call(db, account_id: account_id, status_id: id.to_s) }
   end
 

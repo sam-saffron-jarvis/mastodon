@@ -9,6 +9,43 @@ module ReportQueries
   Find = one "SELECT #{COLUMNS} FROM reports WHERE id = :id LIMIT 1"
   Count = value 'SELECT COUNT(*) FROM reports'
 
+  FiledBy = many "SELECT #{COLUMNS} FROM reports WHERE account_id = :account_id ORDER BY id ASC"
+  Targeting = many "SELECT #{COLUMNS} FROM reports WHERE target_account_id = :account_id ORDER BY id ASC"
+  FiledForPurge = many <<~SQL
+    SELECT #{COLUMNS} FROM reports WHERE account_id = :account_id /*after*/ ORDER BY id ASC LIMIT :limit
+  SQL
+  FiledForPurge.optional(:after, 'AND id > :after_id')
+  TargetingForPurge = many <<~SQL
+    SELECT #{COLUMNS} FROM reports WHERE target_account_id = :account_id /*after*/ ORDER BY id ASC LIMIT :limit
+  SQL
+  TargetingForPurge.optional(:after, 'AND id > :after_id')
+
+  CountFiled = value 'SELECT COUNT(*) FROM reports WHERE account_id = :account_id'
+  CountTargeting = value 'SELECT COUNT(*) FROM reports WHERE target_account_id = :account_id'
+
+  OpenForTarget = many <<~SQL
+    SELECT #{COLUMNS} FROM reports WHERE target_account_id = :target_account_id AND action_taken_at IS NULL ORDER BY id ASC
+  SQL
+  AlreadyReported = value <<~SQL
+    SELECT EXISTS (
+      SELECT 1 FROM reports WHERE account_id = :reporter_id AND target_account_id = :target_account_id AND action_taken_at IS NULL
+    )
+  SQL
+  HasOpenEvidence = value <<~SQL
+    SELECT EXISTS (
+      SELECT 1 FROM reports WHERE target_account_id = :target_account_id AND action_taken_at IS NULL AND :status_id::bigint = ANY(status_ids)
+    )
+  SQL
+  OpenEvidenceIds = column <<~SQL
+    SELECT DISTINCT evidence.id FROM reports CROSS JOIN LATERAL unnest(status_ids) AS evidence(id)
+    WHERE target_account_id = :target_account_id AND action_taken_at IS NULL
+  SQL
+
+  ReportNotifications = many <<~SQL
+    SELECT id, account_id, created_at, updated_at, filtered, from_account_id, activity_id, activity_type, group_key, type
+    FROM notifications WHERE activity_type = 'Report' AND activity_id = :report_id ORDER BY id DESC
+  SQL
+
   # Remote reports may be anonymized. A private status can be reported by
   # a follower's domain, and a mention grants access only to its own status.
   RemoteStatusIds = column <<~SQL

@@ -202,7 +202,7 @@ class CollectionReport
   def report
     return nil if report_id.nil?
 
-    @report ||= Report.find_by(id: report_id)
+    @report ||= Report.lookup(report_id)
   end
 
   def report=(value)

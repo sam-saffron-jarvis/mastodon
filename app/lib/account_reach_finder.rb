@@ -20,7 +20,9 @@ class AccountReachFinder
   end
 
   def reporters_inboxes
-    Account.where(id: @account.targeted_reports.select(:account_id)).inboxes
+    reporters = Account.read { |db| AccountReachQueries::Reporters.call(db, account_id: @account.id) }
+    urls = reporters.filter_map { |row| row.shared_inbox_url.presence || row.inbox_url }.uniq
+    DeliveryFailureTracker.without_unavailable(urls)
   end
 
   def recently_mentioned_inboxes

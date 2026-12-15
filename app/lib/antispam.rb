@@ -72,17 +72,15 @@ class Antispam
   end
 
   def report_if_needed!
-    return if system_reports.unresolved.exists?(target_account: @status.account)
+    reporter = Account.representative
+    return if Report.already_reported?(reporter_id: reporter.id, target_account_id: @status.account.id)
 
-    system_reports.create!(
+    Report.create!(
+      account: reporter,
       category: :spam,
       comment: 'Account automatically reported for posting a banned URL',
       target_account: @status.account
     )
-  end
-
-  def system_reports
-    Account.representative.reports
   end
 
   def status_text

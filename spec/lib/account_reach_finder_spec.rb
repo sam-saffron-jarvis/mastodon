@@ -85,4 +85,16 @@ RSpec.describe AccountReachFinder do
         .map(&:preferred_inbox_url)
     end
   end
+
+  it 'includes a the preferred reporter inbox once, even for resolved reports' do
+    reporter = Fabricate(:account, protocol: :activitypub, inbox_url: 'https://reporter.example/user/inbox',
+                                    domain: 'reporter.example', shared_inbox_url: 'https://reporter.example/inbox')
+    Fabricate.times(2, :report, account: reporter, target_account: account, action_taken_at: 1.day.ago)
+    Fabricate(:report, account: unrelated_account)
+
+    inboxes = described_class.new(account).inboxes
+
+    expect(inboxes.count(reporter.shared_inbox_url)).to eq 1
+    expect(inboxes).not_to include(reporter.inbox_url, unrelated_account.inbox_url)
+  end
 end

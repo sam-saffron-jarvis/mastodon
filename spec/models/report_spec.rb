@@ -235,4 +235,18 @@ RSpec.describe Report do
                                                status_ids: [1, 3])
     end
   end
+
+  describe '.open_evidence_ids' do
+    it 'returns each evidence ID once and only from open reports about the specified account' do
+      target = Fabricate(:account)
+      Fabricate(:report, target_account: target, status_ids: [1, 2])
+      Fabricate(:report, target_account: target, status_ids: [2, 3])
+      Fabricate(:report, target_account: target, status_ids: [4], action_taken_at: 1.day.ago)
+      Fabricate(:report, status_ids: [5])
+
+      expect(described_class.open_evidence_ids(target.id)).to match_array([1, 2, 3])
+      expect(described_class.open_evidence?(target_account_id: target.id, status_id: 3)).to be true
+      expect(described_class.open_evidence?(target_account_id: target.id, status_id: 4)).to be false
+    end
+  end
 end

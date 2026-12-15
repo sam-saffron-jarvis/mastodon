@@ -367,7 +367,7 @@ class AccountWarning
     Account.find_by(id: target_account_id) if target_account_id
   end
 
-  def report = report_id ? Report.find_by(id: report_id) : nil
+  def report = Report.lookup(report_id)
   def account=(value)
     remember_association(:account, value)
     self.account_id = value&.id

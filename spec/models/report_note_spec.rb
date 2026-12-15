@@ -37,4 +37,15 @@ RSpec.describe ReportNote do
       expect(notes.map(&:account)).to eq [first.account, last.account]
     end
   end
+
+  it 'touches the parent report when its note is saved' do
+    report = Fabricate(:report)
+    unrelated = Fabricate(:report)
+
+    travel 1.minute do
+      expect { Fabricate(:report_note, report:) }
+        .to change { report.reload.updated_at }.to(be_within(1.second).of(Time.current))
+        .and not_change { unrelated.reload.updated_at }
+    end
+  end
 end

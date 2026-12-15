@@ -133,7 +133,7 @@ class Admin::AccountAction < Admin::BaseAction
     @reports ||= if type == 'none'
                    with_report? ? [report] : []
                  else
-                   target_account.targeted_reports.unresolved
+                   Report.open_for_target(target_account.id)
                  end
   end
 

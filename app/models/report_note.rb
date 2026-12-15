@@ -37,94 +37,12 @@ class ReportNote
   validates :report_id, presence: true, unless: -> { @report&.new_record? }
 
   class Collection
-    include Enumerable
-
-    def initialize(conditions: {}, order: nil)
-      @conditions = conditions.dup
-      @order = order
-    end
-
-    def where(conditions = {})
-      Collection.new(conditions: @conditions.merge(conditions.to_h.symbolize_keys), order: @order)
+    def initialize(report_id)
+      @report_id = report_id
     end
 
     def chronological
-      Collection.new(conditions: @conditions, order: :id_asc)
-    end
-
-    def new(attributes = nil, **kwargs)
-      attrs = (attributes || {}).to_h.symbolize_keys.merge(kwargs)
-      attrs[:report_id] ||= @conditions[:report_id] if @conditions[:report_id]
-      attrs[:account_id] ||= @conditions[:account_id] if @conditions[:account_id]
-      ReportNote.new(attrs)
-    end
-
-    def create(attributes = {})
-      record = new(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = {})
-      record = new(attributes)
-      record.save!
-      record
-    end
-
-    def to_a
-      conds = @conditions
-      rows = ReportNote.read do |db|
-        if conds.key?(:report_id)
-          ReportNoteQueries::ByReportId.call(db, report_id: conds[:report_id])
-        elsif conds.key?(:account_id)
-          ReportNoteQueries::ByAccountId.call(db, account_id: conds[:account_id])
-        elsif conds.key?(:ids)
-          ReportNoteQueries::ByIds.call(db, ids: Array(conds[:ids]).map(&:to_i))
-        elsif conds.key?(:id)
-          row = ReportNoteQueries::Find.call(db, id: conds[:id])
-          row ? [row] : []
-        else
-          []
-        end
-      end
-      notes = rows.map { |row| ReportNote.from_row(row) }
-      notes = notes.select { |n| matches?(n) }
-      notes.sort_by!(&:id)
-      notes.reverse! if @order == :id_desc
-      notes
-    end
-    alias to_ary to_a
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-
-    def each(&block) = to_a.each(&block)
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def exists? = !to_a.empty?
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-
-    def delete_all
-      if @conditions[:report_id]
-        ReportNote.write(DELETE_BY_REPORT_LABEL) { |db| ReportNoteQueries::DeleteByReportId.call(db, report_id: @conditions[:report_id]) }
-      else
-        to_a.each(&:destroy)
-      end
-    end
-
-    private
-
-    def matches?(note)
-      @conditions.all? do |key, value|
-        case key
-        when :report_id then note.report_id == value.to_i
-        when :account_id then note.account_id == value.to_i
-        when :id then note.id == value.to_i
-        when :ids then Array(value).map(&:to_i).include?(note.id)
-        else true
-        end
-      end
+      ReportNote.for_report(@report_id)
     end
   end
 
@@ -157,15 +75,16 @@ class ReportNote
       end
     end
 
-    def all = Collection.new
-    alias unscoped all
-
-    def where(conditions = {})
-      Collection.new(conditions: conditions.to_h.symbolize_keys)
+    def for_report(report_id)
+      read { |db| ReportNoteQueries::ByReportId.call(db, report_id:) }.map { |row| from_row(row) }
     end
 
-    def chronological
-      Collection.new.chronological
+    def authored_by(account_id)
+      read { |db| ReportNoteQueries::ByAccountId.call(db, account_id:) }.map { |row| from_row(row) }
+    end
+
+    def delete_for_report(report_id)
+      write(DELETE_BY_REPORT_LABEL) { |db| ReportNoteQueries::DeleteByReportId.call(db, report_id:) }
     end
 
     def for_report_review(report_id)
@@ -177,10 +96,6 @@ class ReportNote
     def find(id)
       row = read { |db| ReportNoteQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}")
-    end
-
-    def find_by(attributes)
-      where(attributes).first
     end
 
     def count
@@ -243,7 +158,7 @@ class ReportNote
   def report
     return @report if defined?(@report)
 
-    @report = report_id && Report.find_by(id: report_id)
+    @report = Report.lookup(report_id)
   end
 
   def report=(value)
@@ -264,22 +179,25 @@ class ReportNote
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
-    persist_assigned_association(:account, :account_id) if account_id.nil?
-    persist_assigned_association(:report, :report_id) if report_id.nil?
-    now = Time.now.utc
-    if new_record?
-      row = self.class.write(INSERT_LABEL) do |db|
-        ReportNoteQueries::Insert.call(db, content: content.to_s, account_id:, report_id:, created_at: now, updated_at: now)
-      end
-    else
-      row = self.class.write(UPDATE_LABEL) do |db|
-        ReportNoteQueries::Update.call(db, id:, content: content.to_s, account_id:, report_id:, updated_at: now)
-      end
-    end
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}" unless row
+    row = ApplicationRecord.transaction(requires_new: true) do
+      persist_assigned_association(:account, :account_id) if account_id.nil?
+      persist_assigned_association(:report, :report_id) if report_id.nil?
+      now = Time.now.utc
+      saved = if new_record?
+                self.class.write(INSERT_LABEL) do |db|
+                  ReportNoteQueries::Insert.call(db, content: content.to_s, account_id:, report_id:, created_at: now, updated_at: now)
+                end
+              else
+                self.class.write(UPDATE_LABEL) do |db|
+                  ReportNoteQueries::Update.call(db, id:, content: content.to_s, account_id:, report_id:, updated_at: now)
+                end
+              end
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}" unless saved
 
+      Report.touch(saved.report_id)
+      saved
+    end
     assign_row(row)
-    Report.touch(report_id)
     self
   end
 

@@ -945,7 +945,7 @@ class Notification
   def load_status = Status.find_by(id: activity_id)
   def load_follow = Follow.find_by(id: activity_id)
   def load_poll = Poll.find_by(id: activity_id)
-  def load_report = Report.find_by(id: activity_id)
+  def load_report = Report.lookup(activity_id)
   def load_account_relationship_severance_event = AccountRelationshipSeveranceEvent.lookup(activity_id)
   def load_account_warning = AccountWarning.lookup(activity_id)
   def load_generated_annual_report = GeneratedAnnualReport.find_by(id: activity_id)

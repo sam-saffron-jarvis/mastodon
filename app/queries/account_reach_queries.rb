@@ -7,6 +7,13 @@ module AccountReachQueries
     SELECT DISTINCT COALESCE(NULLIF(a.shared_inbox_url, ''), a.inbox_url) AS inbox FROM accounts a
   SQL
 
+  Reporters = many <<~SQL
+    SELECT a.inbox_url, a.shared_inbox_url FROM accounts a
+    WHERE a.protocol = 1 AND EXISTS (
+      SELECT 1 FROM reports WHERE target_account_id = :account_id AND account_id = a.id
+    ) ORDER BY a.id ASC
+  SQL
+
   Mentioned = column <<~SQL
     {inboxes}
     JOIN mentions m ON m.account_id = a.id

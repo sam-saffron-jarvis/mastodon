@@ -372,6 +372,12 @@ class DeleteAccountService < BaseService
       NativeConversationMute.purge(@account.id)
     when *MUTE_ASSOCIATIONS
       purge_mute_association(association_name)
+    when 'reports'
+      each_purge_batch(ReportQueries::FiledForPurge, Report) { |reports| reports.each(&:destroy) }
+    when 'targeted_reports'
+      each_purge_batch(ReportQueries::TargetingForPurge, Report) { |reports| reports.each(&:destroy) }
+    when 'report_notes'
+      ReportNote.authored_by(@account.id).each(&:destroy)
     when 'targeted_moderation_notes'
       AccountModerationNote.delete_about_accounts([@account.id])
     when 'active_relationships', 'passive_relationships'
@@ -434,7 +440,7 @@ class DeleteAccountService < BaseService
   end
 
   def reported_status_ids
-    @reported_status_ids ||= @account.targeted_reports.unresolved.pluck(:status_ids).flatten.uniq
+    @reported_status_ids ||= Report.open_evidence_ids(@account.id)
   end
 
   def associations_for_destruction

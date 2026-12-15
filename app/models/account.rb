@@ -1983,6 +1983,11 @@ class Account
         else
           AccountModerationNote.authored_by(id).each(&:destroy)
         end
+      elsif klass == ReportNote
+        ReportNote.authored_by(id).each(&:destroy)
+      elsif klass == Report
+        reports = column == :account_id ? Report.filed_by_account(id) : Report.targeting_account(id)
+        reports.each(&:destroy)
       elsif klass.respond_to?(:where)
         klass.where(column => id).destroy_all
       end
@@ -2274,7 +2279,7 @@ class Account
   def migrations = AccountMigration::Collection.new(self)
   def notification_permissions = NotificationPermission.where(account_id: id)
   def notification_requests = NotificationRequest.where(account_id: id)
-  def report_notes = ReportNote.where(account_id: id)
+  def report_notes = ReportNote.authored_by(id)
   def email_subscriptions = EmailSubscription.where(account_id: id)
   def generated_annual_reports = GeneratedAnnualReport.where(account_id: id)
   def bulk_imports = BulkImport.where(account_id: id)

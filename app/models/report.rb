@@ -560,8 +560,46 @@ class Report
     end
 
     def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
+      return if id.nil?
+
       row = read { |db| ReportQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}")
+      row && from_row(row)
+    end
+
+    def filed_by_account(account_id)
+      read { |db| ReportQueries::FiledBy.call(db, account_id:) }.map { |row| from_row(row) }
+    end
+
+    def targeting_account(account_id)
+      read { |db| ReportQueries::Targeting.call(db, account_id:) }.map { |row| from_row(row) }
+    end
+
+    def filed_count(account_id)
+      read { |db| ReportQueries::CountFiled.call(db, account_id:) }
+    end
+
+    def targeting_count(account_id)
+      read { |db| ReportQueries::CountTargeting.call(db, account_id:) }
+    end
+
+    def open_for_target(target_account_id)
+      read { |db| ReportQueries::OpenForTarget.call(db, target_account_id:) }.map { |row| from_row(row) }
+    end
+
+    def already_reported?(reporter_id:, target_account_id:)
+      read { |db| ReportQueries::AlreadyReported.call(db, reporter_id:, target_account_id:) }
+    end
+
+    def open_evidence?(target_account_id:, status_id:)
+      read { |db| ReportQueries::HasOpenEvidence.call(db, target_account_id:, status_id:) }
+    end
+
+    def open_evidence_ids(target_account_id)
+      read { |db| ReportQueries::OpenEvidenceIds.call(db, target_account_id:) }
     end
 
     def find_by(attributes)
@@ -838,15 +876,7 @@ class Report
   end
 
   def notes
-    ReportNote.where(report_id: id)
-  end
-
-  def notifications
-    return [] unless defined?(Notification) && Notification.respond_to?(:where)
-
-    Notification.where(activity_type: 'Report', activity_id: id)
-  rescue ArgumentError
-    []
+    ReportNote::Collection.new(id)
   end
 
   def object_type
@@ -994,10 +1024,13 @@ class Report
   def destroy
     return if new_record? || @destroyed
 
-    notes.to_a.each(&:destroy)
-    CollectionReport.delete_for_report(id)
-    notifications.to_a.each(&:destroy) if notifications.respond_to?(:to_a)
-    delete
+    ApplicationRecord.transaction(requires_new: true) do
+      ReportNote.delete_for_report(id)
+      CollectionReport.delete_for_report(id)
+      rows = self.class.read { |db| ReportQueries::ReportNotifications.call(db, report_id: id) }
+      rows.each { |row| Notification.from_row(row).destroy }
+      delete
+    end
   end
 
   def delete
