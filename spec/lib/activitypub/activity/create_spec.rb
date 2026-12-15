@@ -1009,7 +1009,7 @@ RSpec.describe ActivityPub::Activity::Create do
           expect(status).to_not be_nil
           expect(status.poll).to_not be_nil
 
-          poll = sender.polls.first
+          poll = Poll.first_for_account(sender.id)
           expect(poll).to_not be_nil
           expect(poll.status).to_not be_nil
           expect(poll.options).to eq %w(Yellow Blue)

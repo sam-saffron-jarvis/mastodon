@@ -49,7 +49,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
 
     expect(response).to have_http_status(:ok)
     expect(Status.kept_count_for_account(user.account.id)).to eq(0)
-    expect(Poll.where(account_id: user.account_id)).to be_empty
+    expect(Poll.first_for_account(user.account_id)).to be_nil
     expect(PollExpirationNotifyWorker.jobs).to be_empty
     expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
   end
@@ -83,7 +83,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.parsed_body.fetch(:error)).to include(I18n.t('polls.errors.duplicate_options'), I18n.t('polls.errors.duration_too_short'))
     expect(Status.kept_count_for_account(user.account_id)).to eq(0)
-    expect(Poll.where(account_id: user.account_id)).not_to exist
+    expect(Poll.first_for_account(user.account_id)).to be_nil
     expect(PollExpirationNotifyWorker.jobs).to be_empty
   end
 
@@ -114,7 +114,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
 
     expect(response).to have_http_status(:not_found)
     expect(Status.kept_count_for_account(user.account.id)).to eq(0)
-    expect(Poll.where(account_id: user.account_id)).to be_empty
+    expect(Poll.first_for_account(user.account_id)).to be_nil
   end
 
   it 'persists a hashtag together with a poll and schedules expiry once', :aggregate_failures do

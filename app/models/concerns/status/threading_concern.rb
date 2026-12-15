@@ -9,11 +9,9 @@ module Status::ThreadingConcern
     find_statuses_from_tree_path(descendant_ids(limit, depth, typed: typed_ids), account, promote: true, typed: typed_ids)
   end
 
-  def self_replies(limit)
-    Status::Collection.new do
-      Status.read do |db|
-        StatusGraphQueries::SelfRepliesForStatus.call(db, account_id: account_id, status_id: id, limit: limit)
-      end.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+  def self_reply_ids_and_uris(limit)
+    Status.read do |db|
+      StatusGraphQueries::SelfRepliesForStatus.call(db, account_id: account_id, status_id: id, limit: limit)
     end
   end
 

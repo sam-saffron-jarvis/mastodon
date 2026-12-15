@@ -90,19 +90,6 @@ class StatusEdit
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find StatusEdit with 'id'=#{id.inspect}"
     end
 
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:status_id]
-        return read { |db| StatusGraphQueries::StatusEditsForStatus.call(db, status_id: attrs[:status_id]) }
-          .map { |row| instantiate(row.to_h.stringify_keys) }
-      end
-      raise ArgumentError, "Unsupported StatusEdit condition: #{attributes.inspect}"
-    end
-
-    def ordered
-      where({})
-    end
-
     def create(attributes = nil, **kwargs, &block)
       record = new(attributes, **kwargs)
       block&.call(record)

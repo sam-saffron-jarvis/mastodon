@@ -50,7 +50,7 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
     request_schedule(params.merge(poll: { options: %w(One Two), expires_in: 60 }))
     expect(response).to have_http_status(:unprocessable_content)
     expect(scheduled_status_count(user.account)).to eq(0)
-    expect(Poll.where(account_id: user.account_id)).to be_empty
+    expect(Poll.first_for_account(user.account_id)).to be_nil
   end
 
   it 'rolls back a failed insert without retrying or retaining an upload reservation', :aggregate_failures do
@@ -108,7 +108,7 @@ RSpec.describe 'Scheduling status creation', :clean_committed_records, use_trans
     request_schedule(params.merge(poll: { options: ['One', 'Two'], expires_in: 3600 }))
     expect(response).to have_http_status(:ok)
     id = response.parsed_body.fetch(:id).to_i
-    expect(Poll.where(account_id: user.account_id)).to be_empty
+    expect(Poll.first_for_account(user.account_id)).to be_nil
     expect(PollExpirationNotifyWorker.jobs).to be_empty
 
     travel_to(Time.iso8601(scheduled_at)) do

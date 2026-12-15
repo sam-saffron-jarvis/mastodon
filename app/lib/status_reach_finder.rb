@@ -83,7 +83,7 @@ class StatusReachFinder
 
   # Beware: Replies can be created without the author having had access to the status
   def replies_account_ids
-    @status.replies.pluck(:account_id) if distributable? || unsafe?
+    @status.reply_account_ids if distributable? || unsafe?
   end
 
   def followers_inboxes

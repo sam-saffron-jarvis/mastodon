@@ -11,9 +11,9 @@ module Account::Merging
     id = into.id
     raise ArgumentError, 'expected two persisted accounts' unless old_id && id && old_id != id
 
-    move(Status, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    move_rows(Status.each_kept_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     move(MediaAttachment, account_id: old_id) { |row| row.update!(account_id: id) }
-    move(Poll, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    move_rows(Poll.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     move(Report, account_id: old_id) { |row| row.update!(account_id: id) }
     move(Tombstone, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     FavouriteRepository.reattribute(old_id, id)
@@ -25,7 +25,7 @@ module Account::Merging
     AccountStat.reassign_account!(old_id, id)
     AccountMerge::Transfer.call(from_id: old_id, into: id)
     PollVoteRepository.reassign_account(old_id, id)
-    move(Mention, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    move_rows(Mention.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     AccountNote.reassign_outgoing!(old_id, id)
     move(FollowRecommendationSuppression, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     TagFollows.merge_to!(from:, into:)
@@ -62,20 +62,25 @@ module Account::Merging
 
   # A duplicate relationship must not abort all subsequent rows. Recover only
   # after rolling back this row's savepoint.
-  def move(model, ownership)
+  def move(model, ownership, &block)
     column, owner = ownership.first
     records = if model == Block
                 column == :account_id ? Block.outgoing(owner) : Block.incoming(owner)
               else
                 model.where(ownership)
               end
+    move_rows(records, column, owner, &block)
+  end
+  private_class_method :move
+
+  def move_rows(records, column, owner)
     records.each do |record|
-      raise ArgumentError, "#{model} returned an unrelated #{column}" unless record.public_send(column) == owner
+      raise ArgumentError, "#{record.class} returned an unrelated #{column}" unless record.public_send(column) == owner
 
       Account.transaction(requires_new: true) { yield record }
     rescue Mastodon::Persistence::RecordNotUnique
       next
     end
   end
-  private_class_method :move
+  private_class_method :move_rows
 end

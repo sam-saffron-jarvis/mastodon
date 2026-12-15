@@ -694,7 +694,10 @@ class Status
   end
 
   def reblogs
-    Collection.new { statuses_reblogging(deleted_at: nil) }
+    return [] unless id
+
+    self.class.read { |db| StatusGraphQueries::StatusesByReblogOf.call(db, ids: [id]) }
+      .map { |row| self.class.instantiate(row.to_h) }
   end
 
   def removal_reblogs
@@ -706,10 +709,8 @@ class Status
     ::Account.by_ids(ids)
   end
 
-  def replies
-    @replies ||= Collection.new do
-      id ? self.class.read { |db| StatusGraphQueries::StatusesByInReplyTo.call(db, status_id: id) }.map { |row| self.class.instantiate(row.to_h.stringify_keys) } : []
-    end
+  def reply_account_ids
+    @reply_account_ids ||= id ? self.class.read { |db| StatusGraphQueries::ReplyAccountIdsForStatus.call(db, status_id: id) } : []
   end
 
   def account_domain
@@ -850,183 +851,6 @@ class Status
 
   # --- class methods ---
 
-  class Collection
-    include Enumerable
-
-    def initialize(with_discarded: nil, account_id: nil, &loader)
-      @loader = loader
-      @with_discarded_loader = with_discarded
-      @account_id = account_id
-    end
-
-    def build(attributes = nil, **kwargs)
-      attrs = (attributes || {}).to_h.symbolize_keys.merge(kwargs)
-      attrs[:account_id] ||= @account_id if @account_id
-      Status.new(attrs)
-    end
-
-    def create(attributes = nil, **kwargs, &block)
-      record = build(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = build(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
-    end
-
-    def with_discarded
-      @with_discarded_loader ? Collection.new(&@with_discarded_loader) : self
-    end
-
-    def to_a_paginated_by_id(limit, options = nil, **kwargs)
-      options = (options || {}).to_h.symbolize_keys.merge(kwargs)
-      max_id = options[:max_id]
-      since_id = options[:since_id]
-      min_id = options[:min_id]
-      rows = to_a
-      if min_id.present?
-        rows = rows.select { |r| r.id > min_id.to_i && (max_id.blank? || r.id < max_id.to_i) }.sort_by(&:id).first(limit.to_i).reverse
-      else
-        rows = rows.select { |r| (max_id.blank? || r.id < max_id.to_i) && (since_id.blank? || r.id > since_id.to_i) }
-        rows.sort_by { |r| -r.id }.first(limit.to_i)
-      end
-    end
-
-    def to_a = @to_a ||= @loader.call
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def +(other) = to_a + other
-
-    def empty? = to_a.empty?
-    def ==(other) = other.respond_to?(:to_a) ? to_a == other.to_a : to_a == other
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = @loader.call.count(*args, &block)
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:account) && !attrs.key?(:account_id)
-        value = attrs.delete(:account)
-        attrs[:account_id] = value.respond_to?(:id) ? value.id : value
-      end
-      if attrs.key?(:status) && !attrs.key?(:status_id)
-        value = attrs.delete(:status)
-        attrs[:status_id] = value.respond_to?(:id) ? value.id : value
-      end
-      if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
-        value = attrs.delete(:reblog)
-        attrs[:reblog_of_id] = value.respond_to?(:id) ? value.id : value
-      end
-      to_a.find { |r| attrs.all? { |key, value| r.public_send(key) == value } }
-    end
-    def find(*ids, &block)
-      return to_a.find(*ids, &block) if block
-
-      expects_array = ids.first.is_a?(Array)
-      ids = ids.first if expects_array
-      return [] if expects_array && ids.empty?
-
-      rows = to_a
-      found = ids.map do |id|
-        cast = Status.cast_id(id)
-        rows.find { |r| r.id == cast } or raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
-      end
-      expects_array ? found : found.first
-    end
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Status')
-    end
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size) { |batch| yield batch }
-    end
-    def unscoped = self
-    def kept = Collection.new { to_a.reject(&:discarded?) }
-    def discarded = Collection.new { to_a.select(&:discarded?) }
-    def where_not(conditions) = Collection.new { to_a.reject { |r| conditions.all? { |k, v| r.public_send(k) == v } } }
-    def rewhere(conditions)
-      Collection.new do
-        to_a.select do |record|
-          conditions.all? do |key, value|
-            actual = record.public_send(key)
-            value.is_a?(Array) ? value.include?(actual) : actual == value
-          end
-        end
-      end
-    end
-    def select(*columns, &block)
-      return to_a.select(&block) if block || columns.empty?
-
-      columns.size == 1 ? pluck(columns.first) : to_a.map { |r| columns.map { |c| r.public_send(c) } }
-    end
-    def exists?(conditions = nil)
-      return !to_a.empty? if conditions.nil?
-
-      attrs = conditions.to_h.symbolize_keys
-      if attrs.key?(:account) && !attrs.key?(:account_id)
-        value = attrs.delete(:account)
-        attrs[:account_id] = value.respond_to?(:id) ? value.id : value
-      end
-      if attrs.key?(:status) && !attrs.key?(:id)
-        value = attrs.delete(:status)
-        attrs[:id] = value.respond_to?(:id) ? value.id : value
-      end
-      to_a.any? { |record| attrs.all? { |key, value| record.public_send(key) == value } }
-    end
-    def pluck(*columns)
-      to_a.map do |record|
-        columns.size == 1 ? record.public_send(columns.first) : columns.map { |column| record.public_send(column) }
-      end
-    end
-    def ids = pluck(:id)
-    def map(&block) = to_a.map(&block)
-    def reject(&block) = to_a.reject(&block)
-    def index_by(&block) = to_a.index_by(&block)
-    def where(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:account) && !attrs.key?(:account_id)
-        value = attrs.delete(:account)
-        attrs[:account_id] = value.respond_to?(:id) ? value.id : value
-      end
-      if attrs.key?(:status) && !attrs.key?(:status_id)
-        value = attrs.delete(:status)
-        attrs[:status_id] = value.respond_to?(:id) ? value.id : value
-      end
-      if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
-        value = attrs.delete(:reblog)
-        attrs[:reblog_of_id] = value.respond_to?(:id) ? value.id : value
-      end
-      Collection.new do
-        to_a.select do |record|
-          attrs.all? do |key, value|
-            actual = record.public_send(key)
-            value.is_a?(Array) ? value.map { |v| v.respond_to?(:id) ? v.id : v }.include?(actual) : (value.respond_to?(:id) && !value.is_a?(Integer) ? value.id : value) == actual
-          end
-        end
-      end
-    end
-    def order(*args) = Collection.new { sorted = to_a.sort_by { |r| r.public_send(args.first.is_a?(Hash) ? args.first.keys.first : args.first) }; sorted.reverse! if args.last == :desc || args.first.is_a?(Hash) && args.first.values.first == :desc; sorted }
-    def limit(count) = Collection.new { to_a.first(count) }
-    def to_h(&block) = to_a.to_h(&block)
-  end
-
   class << self
     def find(id)
       find_one(id)
@@ -1128,6 +952,19 @@ class Status
 
     def latest_for_account(account_id)
       account_feed_statuses(account_id, limit: 1).first
+    end
+
+    def each_kept_for_account(account_id)
+      return enum_for(__method__, account_id) unless block_given?
+
+      page = account_feed_statuses(account_id, limit: 1000)
+      until page.empty?
+        cursor = page.last.id
+        page.each { |status| yield status }
+        break if page.size < 1000
+
+        page = account_feed_statuses(account_id, limit: 1000, before_id: cursor)
+      end
     end
 
     def count
@@ -1475,7 +1312,7 @@ class Status
   def reset_association_caches_for_reload
     %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll @owned_poll
        @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects @trend
-       @preview_cards_status @media_attachment_ids @pending_quote @edits @replies @emojis @reported].each do |ivar|
+       @preview_cards_status @media_attachment_ids @pending_quote @reply_account_ids @emojis @reported].each do |ivar|
       remove_instance_variable(ivar) if instance_variable_defined?(ivar)
     end
   end

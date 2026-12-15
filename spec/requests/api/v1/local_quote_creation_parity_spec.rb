@@ -850,7 +850,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(response.parsed_body[:id]).not_to eq(committed_id.to_s)
     expect(Status.kept_count_for_account(actor.id)).to eq(0)
     expect(Quote.find_by(status_id: committed_id)).to be_nil
-    expect(Mention.where(status_id: committed_id)).to be_empty
+    expect(Mention.for_status(committed_id)).to be_empty
   end
 
   it 'returns the existing quote for the same idempotency key without replaying access, counters, or dispatch', :aggregate_failures do

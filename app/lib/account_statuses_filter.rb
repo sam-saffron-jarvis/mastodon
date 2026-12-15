@@ -43,12 +43,6 @@ class AccountStatusesFilter
     ascending ? statuses.reverse! : statuses
   end
 
-  def results
-    Status::Collection.new(with_discarded: -> { load_statuses(include_discarded: true) }) do
-      load_statuses(include_discarded: false)
-    end
-  end
-
   # Use the same visibility and blocking rules as the account timeline, but
   # read only the submitted evidence IDs and make discarded posts eligible.
   def reportable_status_ids(ids, require_all: false)
@@ -74,13 +68,6 @@ class AccountStatusesFilter
   end
 
   private
-
-  def load_statuses(include_discarded:)
-    parts, binds = status_filters(include_discarded:)
-    return [] unless parts
-
-    read_statuses(parts + [:descending], binds)
-  end
 
   def read_statuses(parts, binds)
     query = AccountProfiles::Queries::AccountStatuses.variant(*parts)

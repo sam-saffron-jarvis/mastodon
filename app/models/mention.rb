@@ -78,18 +78,28 @@ class Mention
       record
     end
 
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      key = attrs.keys.sole if attrs.size == 1
-      query = case key
-              when :account_id then StatusGraphQueries::MentionsByAccount
-              when :status_id then StatusGraphQueries::MentionsForStatus
-              else raise ArgumentError, "Unsupported Mention condition: #{attributes.inspect}"
-              end
+    def for_status(status_id)
+      read { |db| StatusGraphQueries::MentionsForStatus.call(db, status_id:) }.map { |row| instantiate(row.to_h) }
+    end
 
-      Status::Collection.new do
-        read { |db| query.call(db, **attrs) }.map { |row| instantiate(row.to_h) }
+    def each_for_account(account_id)
+      return enum_for(__method__, account_id) unless block_given?
+
+      query = StatusGraphQueries::MentionsByAccount
+      binds = { account_id: account_id, limit: 1000 }
+      loop do
+        rows = read { |db| query.call(db, **binds) }
+        rows.each { |row| yield instantiate(row.to_h) }
+        break if rows.size < binds[:limit]
+
+        query = StatusGraphQueries::MentionsByAccount.variant(:after)
+        binds[:after_id] = rows.last.id
       end
+    end
+
+    def latest
+      row = read { |db| StatusGraphQueries::LatestMention.call(db) }
+      instantiate(row.to_h) if row
     end
   end
 

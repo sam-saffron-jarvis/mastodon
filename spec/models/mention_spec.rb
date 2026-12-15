@@ -26,7 +26,7 @@ RSpec.describe Mention do
 
       expect(duplicate.errors.of_kind?(:account_id, :taken)).to be(true)
       expect(duplicate).not_to be_persisted
-      expect(described_class.where(status_id: status.id).to_a).to contain_exactly(existing, other_recipient)
+      expect(described_class.for_status(status.id)).to contain_exactly(existing, other_recipient)
       expect(another.reload).to have_attributes(account: recipient, status: other_status)
     end
 
@@ -42,7 +42,7 @@ RSpec.describe Mention do
       mention = status.mentions.sole
       mention.update!(silent: false)
       expect(status.active_mentions).to contain_exactly(mention)
-      expect(described_class.where(status_id: status.id).to_a).to contain_exactly(mention)
+      expect(described_class.for_status(status.id)).to contain_exactly(mention)
     end
   end
 

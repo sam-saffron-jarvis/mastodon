@@ -35,7 +35,7 @@ class ActivityPub::DistributePollUpdateWorker
       account = mention.account
       @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
     end
-    @status.reblogs.to_a.each do |reblog|
+    @status.reblogs.each do |reblog|
       account = reblog.account
       @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
     end

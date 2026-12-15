@@ -5,7 +5,7 @@
 class NotificationMailerPreview < ActionMailer::Preview
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/mention
   def mention
-    activity = Mention.last
+    activity = Mention.latest
     mailer_for(activity.account, activity).mention
   end
 

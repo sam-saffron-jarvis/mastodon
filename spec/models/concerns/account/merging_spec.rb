@@ -18,6 +18,24 @@ RSpec.describe Account::Merging do
         .and change { reverse_follow.reload.target_account_id }.to(account.id)
     end
 
+    it 'moves only kept statuses and reassigns owned polls and mentions', :aggregate_failures do
+      discarded = Fabricate(:status, account: other_account)
+      discarded.update_column(:deleted_at, Time.current)
+      poll = Fabricate(:poll, account: other_account, status: status)
+      foreign_status = Fabricate(:status)
+      mention = Fabricate(:mention, account: other_account, status: foreign_status)
+      unrelated = Fabricate(:mention, account: Fabricate(:account), status: foreign_status)
+      unrelated_owner = unrelated.account_id
+
+      account.merge_with!(other_account)
+
+      expect(status.reload.account_id).to eq(account.id)
+      expect(discarded.reload.account_id).to eq(other_account.id)
+      expect(poll.reload.account_id).to eq(account.id)
+      expect(mention.reload.account_id).to eq(account.id)
+      expect(unrelated.reload.account_id).to eq(unrelated_owner)
+    end
+
     it 'moves notification sender links and recomputes the request after skipping a conflict', :aggregate_failures do
       recipient = Fabricate(:account)
       mention = Fabricate(:mention, account: recipient, status:)

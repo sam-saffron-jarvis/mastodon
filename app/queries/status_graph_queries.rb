@@ -153,8 +153,8 @@ module StatusGraphQueries
     WHERE s.reblog_of_id = ANY(:ids::bigint[]) AND (s.deleted_at IS NULL OR s.deleted_at = :deleted_at)
   SQL
 
-  SelfRepliesForStatus = many <<~SQL
-    SELECT s.* FROM statuses s
+  SelfRepliesForStatus = tuples <<~SQL
+    SELECT s.id, s.uri FROM statuses s
     WHERE s.account_id = :account_id AND s.in_reply_to_id = :status_id AND s.deleted_at IS NULL
       AND s.visibility IN (0, 1)
     ORDER BY s.id ASC LIMIT :limit
@@ -357,7 +357,7 @@ module StatusGraphQueries
     .optional(:max_id, 'AND s.id < :max_id')
     .optional(:since_id, 'AND s.id > :since_id')
 
-  StatusesByInReplyTo = many 'SELECT * FROM statuses WHERE in_reply_to_id = :status_id AND deleted_at IS NULL ORDER BY id'
+  ReplyAccountIdsForStatus = column 'SELECT account_id FROM statuses WHERE in_reply_to_id = :status_id AND deleted_at IS NULL ORDER BY id'
   RebloggerAccountIdsForStatus = many 'SELECT account_id FROM statuses WHERE reblog_of_id = :status_id AND deleted_at IS NULL ORDER BY id'
   LocalRebloggerAccountIdsForStatus = many <<~SQL
     SELECT s.account_id FROM statuses s JOIN accounts a ON a.id = s.account_id
@@ -475,12 +475,14 @@ module StatusGraphQueries
 
   # Graph reads for concrete Status instances.
   MentionsByAccount = many <<~SQL
-    SELECT m.* FROM mentions m WHERE m.account_id = :account_id ORDER BY m.id
+    SELECT m.* FROM mentions m WHERE m.account_id = :account_id /*after*/ ORDER BY m.id LIMIT :limit
   SQL
+  MentionsByAccount.optional(:after, 'AND m.id > :after_id')
 
   PollsByAccount = many <<~SQL
-    SELECT p.* FROM polls p WHERE p.account_id = :account_id ORDER BY p.id
+    SELECT p.* FROM polls p WHERE p.account_id = :account_id /*after*/ ORDER BY p.id LIMIT :limit
   SQL
+  PollsByAccount.optional(:after, 'AND p.id > :after_id')
 
 
   MentionsForStatus = many <<~SQL
@@ -663,11 +665,6 @@ module StatusGraphQueries
     SELECT * FROM conversations WHERE parent_account_id = :parent_account_id AND id = :id
   SQL
   ConversationByUri = one 'SELECT * FROM conversations WHERE uri = :uri LIMIT 1'
-  ConversationsByUri = many 'SELECT * FROM conversations WHERE uri = :uri ORDER BY id'
-  ConversationsByIds = many('SELECT * FROM conversations WHERE id = ANY(:ids::bigint[])').skip_if_empty(:ids)
-  StatusesForConversation = many <<~SQL
-    SELECT * FROM statuses WHERE conversation_id = :conversation_id AND deleted_at IS NULL ORDER BY id DESC
-  SQL
   InsertConversationForUri = one <<~SQL
     INSERT INTO conversations (uri, created_at, updated_at) VALUES (:uri, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     ON CONFLICT (uri) WHERE uri IS NOT NULL DO NOTHING
@@ -679,7 +676,6 @@ module StatusGraphQueries
     WHERE id = :id AND parent_status_id IS NULL
     RETURNING *
   SQL
-  LocalConversations = many 'SELECT * FROM conversations WHERE uri IS NULL'
   InsertConversation = one <<~SQL
     INSERT INTO conversations (created_at, parent_account_id, parent_status_id, updated_at, uri)
     VALUES (:created_at, :parent_account_id, :parent_status_id, :updated_at, :uri)
@@ -722,6 +718,7 @@ module StatusGraphQueries
   DeletePoll = exec 'DELETE FROM polls WHERE id = :id'
 
   FindMention = one 'SELECT * FROM mentions WHERE id = :id'
+  LatestMention = one 'SELECT * FROM mentions ORDER BY id DESC LIMIT 1'
   InsertMention = one <<~SQL
     INSERT INTO mentions (account_id, status_id, silent, created_at, updated_at)
     VALUES (:account_id, :status_id, :silent, :created_at, :updated_at)

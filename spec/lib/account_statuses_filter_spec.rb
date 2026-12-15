@@ -35,8 +35,8 @@ RSpec.describe AccountStatusesFilter do
     end
   end
 
-  describe '#results' do
-    subject { described_class.new(account, current_account, params).results }
+  describe '#page' do
+    subject { described_class.new(account, current_account, params).page(20) }
 
     let(:tag) { Fabricate(:tag) }
 
@@ -72,7 +72,7 @@ RSpec.describe AccountStatusesFilter do
       def results_for(params)
         described_class
           .new(account, current_account, params)
-          .results
+          .page(20)
       end
     end
 
@@ -280,19 +280,19 @@ RSpec.describe AccountStatusesFilter do
     private
 
     def results_unique_visibilities
-      subject.pluck(:visibility).uniq
+      subject.map(&:visibility).uniq
     end
 
     def results_in_reply_to_ids
-      subject.pluck(:in_reply_to_id)
+      subject.map(&:in_reply_to_id)
     end
 
     def results_reblog_of_ids
-      subject.pluck(:reblog_of_id)
+      subject.map(&:reblog_of_id)
     end
 
     def results_ids
-      subject.pluck(:id)
+      subject.map(&:id)
     end
   end
 end

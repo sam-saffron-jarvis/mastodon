@@ -63,15 +63,6 @@ class Conversation
     self
   end
 
-  def statuses
-    Status::Collection.new do
-      next [] unless persisted?
-
-      Status.read { |db| StatusGraphQueries::StatusesForConversation.call(db, conversation_id: id) }
-        .map { |row| Status.instantiate(row.to_h).preload_conversation(self) }
-    end
-  end
-
   def set_root!(status)
     row = self.class.write do |db|
       StatusGraphQueries::SetConversationRoot.call(db, id: id, parent_status_id: status.id, parent_account_id: status.account_id)
@@ -134,28 +125,6 @@ class Conversation
         return super
       end
       row && instantiate(row.to_h.stringify_keys)
-    end
-
-    def local
-      Status::Collection.new { read { |db| StatusGraphQueries::LocalConversations.call(db) }.map { |row| instantiate(row.to_h) } }
-    end
-
-    def where(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      case attrs.keys
-      when [:id]
-        ids = Array(attrs[:id]).filter_map { |id| cast_id(id) }
-        query = StatusGraphQueries::ConversationsByIds
-        binds = { ids: ids }
-      when [:uri]
-        return local if attrs[:uri].nil?
-
-        query = StatusGraphQueries::ConversationsByUri
-        binds = attrs
-      else
-        raise ArgumentError, "Unsupported Conversation condition: #{attributes.inspect}"
-      end
-      Status::Collection.new { read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h) } }
     end
 
     def find_or_create_by_uri!(uri)

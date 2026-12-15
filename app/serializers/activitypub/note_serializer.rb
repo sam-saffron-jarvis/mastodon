@@ -61,7 +61,7 @@ class ActivityPub::NoteSerializer < ActivityPub::Serializer
   end
 
   def replies
-    replies = instance_options.dig(:outbox_self_replies, object.id) || object.self_replies(SELF_REPLIES_LIMIT).pluck(:id, :uri)
+    replies = instance_options.dig(:outbox_self_replies, object.id) || object.self_reply_ids_and_uris(SELF_REPLIES_LIMIT)
     last_id = replies.last&.first
 
     ActivityPub::CollectionPresenter.new(

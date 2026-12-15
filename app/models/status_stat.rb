@@ -77,12 +77,6 @@ class StatusStat
       row && instantiate(row.to_h.stringify_keys)
     end
 
-    def where(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      raise ArgumentError, "Unsupported StatusStat condition: #{attributes.inspect}" unless attrs.keys.in?([[:id], [:status_id]])
-
-      Status::Collection.new { [find_by(attrs)].compact }
-    end
   end
 
   def status

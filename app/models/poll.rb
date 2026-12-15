@@ -223,15 +223,24 @@ class Poll
       record
     end
 
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:account_id]
-        return Status::Collection.new do
-          read { |db| StatusGraphQueries::PollsByAccount.call(db, account_id: attrs[:account_id]) }
-            .map { |row| instantiate(row.to_h) }
-        end
+    def first_for_account(account_id)
+      row = read { |db| StatusGraphQueries::PollsByAccount.call(db, account_id:, limit: 1) }.first
+      instantiate(row.to_h) if row
+    end
+
+    def each_for_account(account_id)
+      return enum_for(__method__, account_id) unless block_given?
+
+      query = StatusGraphQueries::PollsByAccount
+      binds = { account_id: account_id, limit: 1000 }
+      loop do
+        rows = read { |db| query.call(db, **binds) }
+        rows.each { |row| yield instantiate(row.to_h) }
+        break if rows.size < binds[:limit]
+
+        query = StatusGraphQueries::PollsByAccount.variant(:after)
+        binds[:after_id] = rows.last.id
       end
-      raise ArgumentError, "Unsupported Poll condition: #{attributes.inspect}"
     end
   end
 

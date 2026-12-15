@@ -1849,16 +1849,17 @@ class Account
   end
 
   def destroy_dependent_rows
+    # Statuses, polls, and mentions already cascade from the account delete.
     [
       [AccountModerationNote, :account_id], [AccountModerationNote, :target_account_id],
       [AccountWarning, :account_id], [AccountWarning, :target_account_id],
       [Admin::ActionLog, :account_id],
-      [MediaAttachment, :account_id], [Mention, :account_id],
+      [MediaAttachment, :account_id],
       [NotificationPermission, :account_id],
       [NotificationRequest, :account_id], [Notification, :account_id],
-      [Notification, :from_account_id], [Poll, :account_id],
+      [Notification, :from_account_id],
       [ReportNote, :account_id], [Report, :account_id], [Report, :target_account_id],
-      [Status, :account_id], [Keypair, :account_id],
+      [Keypair, :account_id],
       [EmailSubscription, :account_id], [GeneratedAnnualReport, :account_id],
       [AccountDeletionRequest, :account_id], [FollowRecommendationSuppression, :account_id],
       [Follow, :account_id], [Follow, :target_account_id],
@@ -2026,10 +2027,8 @@ class Account
   end
 
   def media_attachments = MediaAttachment.where(account_id: id)
-  def mentions = Mention.where(account_id: id)
   def reports = Report.where(account_id: id)
   def targeted_reports = Report.targeting_account(id)
-  def polls = Poll.where(account_id: id)
   def account_warnings = AccountWarning.issued_by(id)
   def strikes = AccountWarning.targeting_account(id)
   def account_moderation_notes = AccountModerationNote.authored_by(id)

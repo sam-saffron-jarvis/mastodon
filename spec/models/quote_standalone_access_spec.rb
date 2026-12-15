@@ -134,6 +134,6 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
 
   def committed_mentions
     id = status.id
-    Thread.new { Mention.where(status_id: id).to_a }.value
+    Thread.new { Mention.for_status(id) }.value
   end
 end
