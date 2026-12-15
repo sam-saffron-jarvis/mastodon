@@ -233,6 +233,30 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(actor.statuses).to be_empty
   end
 
+  it 'persists a quote with a poll and schedules expiry only after final save and dispatch', :aggregate_failures do
+    allow(TriggerWebhookWorker).to receive(:perform_async).and_call_original
+    expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).once.ordered.and_wrap_original do |enqueue, event, model, id|
+      stored = Status.find(id)
+      expect(stored.quote).to be_pending
+      expect(stored.poll).to have_attributes(id: stored.poll_id, options: %w(Yes No))
+      enqueue.call(event, model, id)
+    end
+    expect(TriggerWebhookWorker).to receive(:perform_async).with('status.updated', 'Status', kind_of(Integer)).once.ordered.and_call_original
+    expect(ActivityPub::DistributionWorker).to receive(:perform_async).with(kind_of(Integer)).once.ordered.and_call_original
+    expect(PollExpirationNotifyWorker).to receive(:perform_at).once.ordered.and_wrap_original do |enqueue, expires_at, id|
+      poll = Poll.find(id)
+      expect(poll.status.quote).to be_accepted
+      expect(poll.expires_at).to eq(expires_at)
+      enqueue.call(expires_at, id)
+    end
+
+    post_quote(poll: { options: %w(Yes No), expires_in: '3600' })
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(poll: a_hash_including(id: posted_status.poll_id.to_s), quote: a_hash_including(state: 'accepted'))
+    expect(PollExpirationNotifyWorker.jobs.pluck('args')).to eq([[posted_status.poll_id]])
+  end
+
   it 'holds the final poll snapshot if the distribution hook inserts a poll later', :aggregate_failures do
     poll = nil
     expiry = 1.hour.from_now.floor(6)
@@ -648,6 +672,51 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.parsed_body[:error]).to include(I18n.t('statuses.errors.quoted_user_not_mentioned'))
     expect(actor.statuses).to be_empty
+  end
+
+  it 'rejects a quote when another post claims its upload after initial media validation', :aggregate_failures do
+    upload = Fabricate(:media_attachment, account: actor)
+    other_post = Fabricate(:status, account: actor)
+    claim = nil
+    query = StatusGraphQueries::UnattachedMediaForAccount
+    allow(query).to receive(:call).and_wrap_original do |read, db, **binds|
+      read.call(db, **binds).tap do |rows|
+        next unless binds.fetch(:ids) == [upload.id] && claim.nil?
+
+        expect(rows.sole.id).to eq(upload.id)
+        on_independent_connection('MediaAttachmentQueries::SetStatus') do |writer|
+          claim = MediaAttachmentQueries::SetStatus.call(writer, id: upload.id, value: other_post.id)
+        end
+      end
+    end
+    expect(StatusGraphQueries::InsertStatus).not_to receive(:call)
+    expect(Quotes::Queries::InsertQuote).not_to receive(:call)
+
+    post_quote(media_ids: [upload.id.to_s])
+
+    expect(claim.status_id).to eq(other_post.id)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body[:error]).to eq(I18n.t('media_attachments.validations.not_found', ids: upload.id))
+    expect(actor.statuses.to_a).to contain_exactly(other_post)
+    expect(upload.reload.status_id).to eq(other_post.id)
+    expect(quoted_status.reload.quotes_count).to eq(0)
+  end
+
+  it 'returns an uploaded attachment to the author when pending quote creation rolls back', :aggregate_failures do
+    upload = Fabricate(:media_attachment, account: actor)
+    expect(TriggerWebhookWorker).not_to receive(:perform_async)
+    expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_wrap_original do |write, db, **binds|
+      expect(MediaAttachment.find(upload.id).status_id).to eq(binds.fetch(:status_id))
+      write.call(db, **binds)
+      raise IOError, 'pending quote result lost'
+    end
+
+    expect { post_quote(media_ids: [upload.id.to_s]) }.to raise_error(IOError, 'pending quote result lost')
+
+    expect(upload.reload.status_id).to be_nil
+    expect(actor.statuses).to be_empty
+    expect(quoted_status.reload.quotes_count).to eq(0)
+    expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
 
   it 'does not replay after the status insert result is lost', :aggregate_failures do
