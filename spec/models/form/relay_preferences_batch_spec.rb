@@ -24,8 +24,8 @@ RSpec.describe Form::RelayPreferencesBatch do
       opted_in = RelayPreference.create!(account: current_account, relay:, enabled: true)
       batch.relay_ids = [pending.id.to_s]
 
-      expect { subject }.to not_change(RelayPreference, :count)
-      expect(subject).to be false
+      expect { subject }.to not_change { RelayPreference.for_account(current_account.id).map(&:id) }
+      expect(batch.errors.added?(:relay_ids, :invalid)).to be true
       expect(opted_in.reload).to be_enabled
       expect(current_account).to_not be_blocking(relay.account)
     end
