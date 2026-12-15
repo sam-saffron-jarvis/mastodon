@@ -11,6 +11,8 @@ module BulkImportQueries
 
   Find = one 'SELECT {columns} FROM bulk_imports WHERE id = :id LIMIT 1'
 
+  Exists = value 'SELECT EXISTS (SELECT 1 FROM bulk_imports WHERE id = :id)'
+
   Count = value 'SELECT COUNT(*) FROM bulk_imports'
 
   Rows = many <<~SQL

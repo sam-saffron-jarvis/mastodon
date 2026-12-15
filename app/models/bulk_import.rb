@@ -133,6 +133,13 @@ class BulkImport
       find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport")
     end
 
+    def exists?(id)
+      key = cast_id(id)
+      return false unless key
+
+      read { |db| BulkImportQueries::Exists.call(db, id: key) }
+    end
+
     def count
       read { |db| BulkImportQueries::Count.call(db) }
     end
@@ -332,6 +339,15 @@ class BulkImport
     self.account = account if account
     self.state = state unless state.nil?
     self.type = type unless type.nil?
+  end
+
+  # Enumerable#pluck goes through [] rather than the named readers.
+  def [](name)
+    case name.to_s
+    when 'state' then state
+    when 'type' then type
+    else super
+    end
   end
 
   def type
