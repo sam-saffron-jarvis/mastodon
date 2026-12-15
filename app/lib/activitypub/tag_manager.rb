@@ -255,7 +255,11 @@ class ActivityPub::TagManager
       ids << value if param == :id
     end
 
-    Account.local.where(username: usernames).or(Account.local.where(id: ids))
+    ids = ids.filter_map { |id| Account.cast_id(id) }
+    return [] if ids.empty? && usernames.empty?
+
+    rows = Account.read { |db| AccountQueries::LocalRecipients.call(db, usernames:, ids:) }
+    rows.map { |row| Account.instantiate(row.account_attributes) }
   end
 
   def uri_to_actor(uri)

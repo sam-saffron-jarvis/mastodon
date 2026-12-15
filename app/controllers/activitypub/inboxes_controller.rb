@@ -34,7 +34,7 @@ class ActivityPub::InboxesController < ActivityPub::BaseController
     json = parsed_body
     return false if json.nil?
 
-    json.is_a?(Hash) && %w(Delete Update).include?(json['type']) && json['actor'].present? && json['actor'] == value_or_id(json['object']) && !Account.exists?(uri: json['actor'])
+    json.is_a?(Hash) && %w(Delete Update).include?(json['type']) && json['actor'].present? && json['actor'] == value_or_id(json['object']) && !Account.known_uri?(json['actor'])
   end
 
   def account_required?

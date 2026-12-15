@@ -16,8 +16,10 @@ class StatusReachFinder
   private
 
   def reached_account_inboxes
-    scope = Account.where(id: reached_account_ids)
-    inboxes_without_suspended_for(scope)
+    ids = reached_account_ids
+    return [] if ids.empty?
+
+    available_inboxes(AccountReachQueries::InteractionInboxes, [], ids:)
   end
 
   def reached_account_ids
@@ -85,8 +87,16 @@ class StatusReachFinder
   end
 
   def followers_inboxes
-    scope = followers_scope
-    inboxes_without_suspended_for(scope)
+    return [] if @status.direct_visibility? || @status.limited_visibility?
+
+    parts = []
+    binds = { account_id: @status.account_id }
+    if @status.in_reply_to_local_account? && distributable?
+      parts << :thread
+      binds[:thread_account_id] = @status.thread.account_id
+      binds[:excluded_domains] = @status.account.excluded_from_timeline_domains
+    end
+    available_inboxes(AccountReachQueries::FollowerInboxes, parts, **binds)
   end
 
   def relay_inboxes
@@ -105,23 +115,9 @@ class StatusReachFinder
     @options[:unsafe]
   end
 
-  def followers_scope
-    if @status.in_reply_to_local_account? && distributable?
-      @status.account.followers.or(@status.thread.account.followers.not_domain_blocked_by_account(@status.account))
-    elsif @status.direct_visibility? || @status.limited_visibility?
-      Account.none
-    else
-      @status.account.followers
-    end
-  end
-
-  def inboxes_without_suspended_for(scope)
-    scope = scope.merge!(Account.without_suspended) unless unsafe?
-    urls = scope.to_a.filter_map do |account|
-      next unless account.activitypub?
-
-      account.shared_inbox_url.to_s.presence || account.inbox_url.to_s.presence
-    end
-    DeliveryFailureTracker.without_unavailable(urls.uniq)
+  def available_inboxes(query, parts, **binds)
+    parts << :safe unless unsafe?
+    urls = Account.read { |db| query.variant(*parts).call(db, **binds) }
+    DeliveryFailureTracker.without_unavailable(urls.reject(&:blank?))
   end
 end

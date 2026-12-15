@@ -6,9 +6,15 @@ class UniqueUsernameValidator < ActiveModel::Validator
   def validate(account)
     return if account.username.blank?
 
-    scope = Account.with_username(account.username).with_domain(account.domain)
-    scope = scope.where.not(id: account.id) if account.persisted?
+    parts = [account.domain.nil? ? :local : :remote]
+    binds = { username: account.username }
+    binds[:domain] = account.domain unless account.domain.nil?
+    if account.persisted?
+      parts << :except_id
+      binds[:id] = account.id
+    end
 
-    account.errors.add(:username, :taken) if scope.exists?
+    taken = Account.read { |db| AccountQueries::ExistsByUsernameAndDomain.variant(*parts).call(db, **binds) }
+    account.errors.add(:username, :taken) if taken
   end
 end

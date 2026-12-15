@@ -10,7 +10,9 @@ class AccountMergingWorker
 
     return true if account.nil? || account.local?
 
-    Account.where(uri: account.uri).where.not(id: account.id).find_each do |duplicate|
+    Account.sharing_uri(account.uri).each do |duplicate|
+      next if duplicate.id == account.id
+
       account.merge_with!(duplicate)
       duplicate.destroy
     end

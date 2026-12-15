@@ -478,7 +478,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   def addresses_local_accounts?
     return true if @options[:delivered_to_account_id]
 
-    ActivityPub::TagManager.instance.uris_to_local_accounts((audience_to + audience_cc).uniq).exists?
+    ActivityPub::TagManager.instance.uris_to_local_accounts((audience_to + audience_cc).uniq).any?
   end
 
   def tombstone_exists?

@@ -335,31 +335,6 @@ class Account
       end
     end
 
-    def or(other)
-      rows = to_a
-      other_rows = other.respond_to?(:to_a) ? other.to_a : Array(other)
-      self.class.new(kind: :static).tap { |c| c.load_rows((rows + other_rows).uniq(&:id)) }
-    end
-
-    def merge(other)
-      return self unless other.respond_to?(:to_a)
-
-      if defined?(Follow::Collection) && other.is_a?(Follow::Collection)
-        follows = other.to_a
-        wanted = if other.parts.include?(:target_account_id) || other.conditions.key?(:target_account)
-                   follows.map(&:account_id)
-                 else
-                   follows.map(&:target_account_id)
-                 end
-        rows = where(id: wanted.uniq).to_a.index_by(&:id)
-        return self.class.new(kind: :static).load_rows(wanted.uniq.filter_map { |id| rows[id] })
-      end
-
-      ids = to_a.map(&:id)
-      other_ids = other.to_a.map(&:id)
-      self.class.new(kind: :base, parts: [:ids], binds: { ids: ids & other_ids })
-    end
-
     def <<(account)
       expected = { followers: [:without_requested_deletion], following: [:without_requested_deletion], endorsed: [] }
       unless expected.key?(kind) && parts == expected.fetch(kind) && binds.keys == [:account_id]
@@ -388,19 +363,10 @@ class Account
     end
 
     def merge!(other)
-      if other.is_a?(self.class)
-        parts.concat(other.parts)
-        binds.merge!(other.binds)
-        @loaded = nil
-        self
-      else
-        merged = merge(other)
-        @kind = merged.kind
-        @parts = merged.parts.dup
-        @binds = merged.binds.dup
-        @loaded = nil
-        self
-      end
+      parts.concat(other.parts)
+      binds.merge!(other.binds)
+      @loaded = nil
+      self
     end
 
     def find(id)
@@ -897,6 +863,16 @@ class Account
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name}")
     end
 
+    def sharing_uri(uri)
+      return [] if uri.blank?
+
+      read { |db| AccountQueries::SharingUri.call(db, uri:) }.map { |row| instantiate(row.account_attributes) }
+    end
+
+    def known_uri?(uri)
+      uri.present? && read { |db| AccountQueries::ExistsByUri.call(db, uri:) }.present?
+    end
+
     def find_by_owner_email(email)
       row = read { |db| AccountQueries::ByOwnerEmail.call(db, email:) }
       row && instantiate(row.account_attributes)
@@ -1186,8 +1162,7 @@ class Account
 
     def read_ranked_accounts(query, **binds)
       rows = read { |db| query.call(db, **binds) }
-      accounts = rows.map { |row| instantiate(row.account_attributes).tap { |account| account.rank = row.rank } }
-      Collection.new(kind: :static).load_rows(accounts)
+      rows.map { |row| instantiate(row.account_attributes).tap { |account| account.rank = row.rank } }
     end
     private :read_ranked_accounts
 
@@ -1654,7 +1629,7 @@ class Account
   # ---------------------------------------------------------------------------
 
   validates :username, presence: true
-  validate :validate_unique_username, if: :will_save_change_to_username?
+  validates_with UniqueUsernameValidator, if: :will_save_change_to_username?
   validates :username, format: { with: USERNAME_ONLY_RE }, length: { maximum: USERNAME_LENGTH_HARD_LIMIT }, if: -> { (remote? || actor_type_application?) && will_save_change_to_username? }
   validates :username, format: { with: /\A[a-z0-9_]+\z/i }, length: { maximum: USERNAME_LENGTH_LIMIT }, if: -> { local? && will_save_change_to_username? && !actor_type_application? }
   validate :validate_unreserved_username, if: -> { local? && will_save_change_to_username? && !actor_type_application? && !user&.bypass_registration_checks }
@@ -1678,20 +1653,6 @@ class Account
   validates_media_type_spoof_detection :avatar, if: -> { @avatar_attachment&.dirty? }
   validates_media_type_spoof_detection :header, if: -> { @header_attachment&.dirty? }
   validate :validate_attachment_limits
-
-  def validate_unique_username
-    return if username.blank?
-
-    query = domain.nil? ? AccountQueries::ExistsByUsernameAndDomain.variant(:local) : AccountQueries::ExistsByUsernameAndDomain.variant(:remote)
-    binds = { username: username }
-    binds[:domain] = domain unless domain.nil?
-    if persisted?
-      query = AccountQueries::ExistsByUsernameAndDomain.variant(*(domain.nil? ? %i(local except_id) : %i(remote except_id)))
-      binds[:id] = id
-    end
-    exists = self.class.read { |db| query.call(db, **binds) }
-    errors.add(:username, :taken) if exists
-  end
 
   def validate_unreserved_username
     @unreserved_username = username

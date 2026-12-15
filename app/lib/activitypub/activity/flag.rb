@@ -13,9 +13,8 @@ class ActivityPub::Activity::Flag < ActivityPub::Activity
     target_accounts.each do |target_account|
       target_statuses     = target_statuses_by_account[target_account.id]
       target_collections  = target_collections_by_account.fetch(target_account.id, [])
-      replied_to_accounts = target_statuses.nil? ? [] : Account.local.where(id: target_statuses.filter_map(&:in_reply_to_account_id))
 
-      next if target_account.suspended? || target_account.permanently_deleted? || (!target_account.local? && replied_to_accounts.none?)
+      next if target_account.suspended? || target_account.permanently_deleted? || (!target_account.local? && !replied_to_local_account?(target_statuses))
 
       ReportService.new.call(
         @account,
@@ -29,6 +28,11 @@ class ActivityPub::Activity::Flag < ActivityPub::Activity
   end
 
   private
+
+  def replied_to_local_account?(statuses)
+    ids = Array(statuses).filter_map(&:in_reply_to_account_id)
+    ids.any? && Account.read { |db| AccountQueries::LocalReplyTarget.call(db, ids:) }.present?
+  end
 
   def skip_reports?
     DomainBlock.reject_reports?(@account.domain)

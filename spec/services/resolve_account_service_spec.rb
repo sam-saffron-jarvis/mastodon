@@ -210,7 +210,7 @@ RSpec.describe ResolveAccountService do
 
       expect(status.reload.account_id)
         .to eq account.id
-      expect(Account.where(uri: account.uri).count)
+      expect(Account.sharing_uri(account.uri).count)
         .to eq 1
     end
   end

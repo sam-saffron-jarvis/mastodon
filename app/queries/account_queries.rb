@@ -31,6 +31,20 @@ module AccountQueries
     SELECT {account_json} FROM accounts a WHERE a.uri = :uri LIMIT 1
   SQL
 
+  SharingUri = many <<~SQL
+    SELECT {account_json} FROM accounts a WHERE a.uri = :uri ORDER BY a.id
+  SQL
+
+  LocalRecipients = many <<~SQL
+    SELECT {account_json} FROM accounts a
+    WHERE a.domain IS NULL AND (lower(a.username) = ANY(:usernames::text[]) OR a.id = ANY(:ids::bigint[]))
+    ORDER BY (lower(a.username) = ANY(:usernames::text[])) DESC, a.id
+  SQL
+
+  LocalReplyTarget = value <<~SQL
+    SELECT 1 AS one FROM accounts WHERE domain IS NULL AND id = ANY(:ids::bigint[]) LIMIT 1
+  SQL
+
   ExistsByUri = value <<~SQL.squish
     SELECT 1 AS one FROM accounts WHERE uri = :uri LIMIT 1
   SQL

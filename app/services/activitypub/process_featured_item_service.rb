@@ -67,7 +67,7 @@ class ActivityPub::ProcessFeaturedItemService
 
   def non_supported_object_type?
     return false if local_actor_uri?
-    return false if Account.exists?(uri: @actor_uri)
+    return false if Account.known_uri?(@actor_uri)
 
     object_json = fetch_resource(@actor_uri, raise_on_error: :temporary)
     object_json.nil? || (as_array(object_json['type']) & ActivityPub::FetchRemoteActorService::SUPPORTED_TYPES).empty?

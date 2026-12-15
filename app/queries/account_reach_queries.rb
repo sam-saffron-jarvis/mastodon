@@ -7,6 +7,22 @@ module AccountReachQueries
     SELECT DISTINCT COALESCE(NULLIF(a.shared_inbox_url, ''), a.inbox_url) AS inbox FROM accounts a
   SQL
 
+  InteractionInboxes = column <<~SQL
+    {inboxes}
+    WHERE a.protocol = 1 AND a.id = ANY(:ids::bigint[]) /*safe*/
+  SQL
+  InteractionInboxes.optional(:safe, 'AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL')
+
+  FollowerInboxes = column <<~SQL
+    {inboxes} JOIN follows f ON a.id = f.account_id
+    WHERE a.protocol = 1 AND a.requested_deletion_at IS NULL /*safe*/
+      AND (f.target_account_id = :account_id /*thread*/)
+  SQL
+  FollowerInboxes.optional(:safe, 'AND a.suspended_at IS NULL')
+                 .optional(:thread, <<~SQL.squish)
+                   OR (f.target_account_id = :thread_account_id AND (a.domain IS NULL OR a.domain <> ALL(:excluded_domains::varchar[])))
+                 SQL
+
   Reporters = many <<~SQL
     SELECT a.inbox_url, a.shared_inbox_url FROM accounts a
     WHERE a.protocol = 1 AND EXISTS (

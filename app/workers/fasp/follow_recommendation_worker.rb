@@ -20,7 +20,7 @@ class Fasp::FollowRecommendationWorker < Fasp::BaseWorker
     follow_recommendation_providers.each do |provider|
       with_provider(provider) do
         Fasp::Request.new(provider).get("/follow_recommendation/v0/accounts?#{params}").each do |uri|
-          next if Account.where(uri:).any?
+          next if Account.known_uri?(uri)
 
           new_account = fetch_service.call(uri)
 
