@@ -317,10 +317,17 @@ RSpec.describe UserMailer do
   describe '#welcome' do
     let(:mail) { described_class.welcome(receiver) }
 
-    before do
-      # This is a bit hacky and low-level but this allows stubbing trending tags
-      tag_ids = Fabricate.times(5, :tag).pluck(:id)
-      allow(Trends.tags).to receive(:query).and_return(instance_double(Trends::Query, allowed: Tag.where(id: tag_ids)))
+    let!(:ranked_tags) do
+      Array.new(6) do |rank|
+        Fabricate(:tag, display_name: "welcomeTag#{rank}").tap do |tag|
+          Fabricate(:tag_trend, tag:, score: 10 - rank, allowed: true)
+        end
+      end
+    end
+    let!(:unreviewed_tag) do
+      Fabricate(:tag, display_name: 'withoutApproval').tap do |tag|
+        Fabricate(:tag_trend, tag:, score: 11, allowed: false)
+      end
     end
 
     it 'renders welcome mail' do
@@ -328,6 +335,8 @@ RSpec.describe UserMailer do
         .to send_email(subject: I18n.t('user_mailer.welcome.subject'))
       expect(mail.text_part.body)
         .to match(I18n.t('user_mailer.welcome.explanation'))
+        .and include(*ranked_tags.first(5).map { |tag| "##{tag.display_name} " })
+        .and not_include("##{ranked_tags.last.display_name} ", "##{unreviewed_tag.display_name} ")
     end
 
     it_behaves_like 'delivery to memorialized user'
