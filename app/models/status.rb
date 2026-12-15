@@ -565,17 +565,24 @@ class Status
       super(records)
     end
 
-    def <<(tag)
-      super(tag)
-      @owner.persist_added_tag(tag)
+    def <<(*tags)
+      tags.flatten.each do |tag|
+        next if include?(tag)
+
+        @owner.persist_added_tag(tag)
+        super(tag)
+      end
       self
     end
   end
 
   def persist_added_tag(tag)
-    return unless persisted? && tag&.id
+    return unless persisted?
 
-    self.class.write { |db| StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id) }
+    self.class.write do |db|
+      tag.save! if tag.new_record?
+      StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
+    end
   end
 
   def tags
@@ -1900,7 +1907,10 @@ class Status
     end
     if defined?(@tags) && @tags
       @tags.each do |tag|
-        StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id) if tag&.id
+        next if tag.destroyed?
+
+        tag.save! if tag.new_record?
+        StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
       end
     end
   end

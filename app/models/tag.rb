@@ -398,7 +398,10 @@ class Tag
           else
             self.class.write { |db| StatusGraphQueries::UpdateTag.call(db, id: id, **binds.except(:created_at)) }
           end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    return false unless row
+
+    assign_attributes(row.to_h)
+    @saved_changes = changes
     mark_persisted
     true
   rescue PG::Error => e
@@ -407,6 +410,9 @@ class Tag
 
     raise
   end
+
+  def saved_changes = @saved_changes || {}
+  def saved_changes? = saved_changes.present?
 
   def save!(**)
     raise Mastodon::Persistence::RecordInvalid, self unless save(**)
@@ -449,6 +455,14 @@ class Tag
     return if display_name.blank?
 
     errors.add(:display_name, :invalid) unless HASHTAG_NAME_RE.match?(display_name)
+  end
+
+  private
+
+  def reset_association_caches_for_reload
+    %i(@trend @statuses @saved_changes).each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
   end
 
 end
