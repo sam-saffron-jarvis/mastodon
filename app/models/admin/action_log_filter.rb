@@ -91,48 +91,71 @@ class Admin::ActionLogFilter
     destroy_username_block: { target_type: 'UsernameBlock', action: 'destroy' }.freeze,
   }.freeze
 
-  IGNORED_PARAMS = %w(page).freeze
-
-  attr_reader :params
-
   def initialize(params)
-    @params = params
+    @params = params.to_h.symbolize_keys
   end
 
-  def results
-    scope = latest_action_logs.includes(:target, :account)
+  def page(number, subscriptions_only: false)
+    parts, binds = query_filters
+    parts << :from_subscription if subscriptions_only
+    limit = Kaminari.config.default_per_page
+    offset = ([number.to_i, 1].max - 1) * limit
 
-    params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
-
-      scope.merge!(scope_for(key.to_s, value.to_s.strip)) if value.present?
+    total, records = Admin::ActionLog.read do |db|
+      count = Admin::ActionLogQueries::ReviewCount.variant(*parts).call(db, **binds)
+      logs = if offset < count
+               rows = Admin::ActionLogQueries::ReviewPage.variant(*parts, :offset).call(db, **binds, limit:, offset:)
+               Admin::ActionLog.for_display(db, rows)
+             else
+               []
+             end
+      [count, logs]
     end
+    Kaminari.paginate_array(records, total_count: total, limit:, offset:)
+  end
 
-    scope
+  def recent(limit:)
+    parts, binds = query_filters
+    Admin::ActionLog.read do |db|
+      rows = Admin::ActionLogQueries::ReviewPage.variant(*parts).call(db, **binds, limit:)
+      Admin::ActionLog.for_display(db, rows)
+    end
   end
 
   private
 
-  def scope_for(key, value)
-    case key
-    when 'action_type'
-      latest_action_logs.where(ACTION_TYPE_MAP[value.to_sym])
-    when 'account_id'
-      latest_action_logs.where(account_id: value)
-    when 'target_account_id'
-      account = Account.find_by(id: value.to_i) || Account.new(id: value.to_i)
-      latest_action_logs.where(target_records: [account, account.user].compact)
-    when 'target_domain'
-      normalized_domain = TagManager.instance.normalize_domain(value)
-      latest_action_logs.where(human_identifier: normalized_domain, target_type: INSTANCE_TARGET_TYPES)
-    when 'target_tag'
-      latest_action_logs.where(human_identifier: value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
+  def query_filters
+    parts = []
+    binds = {}
+    @params.except(:page).each do |key, value|
+      next if value.blank?
 
-  def latest_action_logs
-    Admin::ActionLog.latest
+      value = value.to_s.strip
+      case key
+      when :action_type
+        type = ACTION_TYPE_MAP[value.to_sym]
+        raise Mastodon::InvalidParameterError, "Unknown action type: #{value}" unless type
+
+        parts << :by_action_type
+        binds[:action] = type[:action]
+        binds[:action_target_type] = type[:target_type]
+      when :account_id
+        parts << :by_actor
+        binds[:account_id] = value.to_i
+      when :target_account_id
+        parts << :about_account
+        binds[:target_account_id] = value.to_i
+      when :target_domain
+        parts << :about_domain
+        binds[:domain] = TagManager.instance.normalize_domain(value).to_s
+        binds[:domain_target_types] = INSTANCE_TARGET_TYPES
+      when :target_tag
+        parts << :about_tag
+        binds[:tag] = value
+      else
+        raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
+      end
+    end
+    [parts, binds]
   end
 end

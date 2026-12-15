@@ -1063,10 +1063,6 @@ class Account
       all.dormant
     end
 
-    def auditable
-      where(id: Admin::ActionLog.select(:account_id)) rescue where
-    end
-
     def not_excluded_by_account(account)
       excluded = account.excluded_from_timeline_account_ids
       excluded.empty? ? where : where.not(id: excluded)
@@ -1975,7 +1971,11 @@ class Account
       [SeveredRelationship, :local_account_id], [SeveredRelationship, :remote_account_id],
       [AccountDomainBlock, :account_id], [BulkImport, :account_id],
     ].each do |klass, column|
-      klass.where(column => id).destroy_all if klass.respond_to?(:where)
+      if klass == Admin::ActionLog
+        Admin::ActionLog.delete_for_account(id)
+      elsif klass.respond_to?(:where)
+        klass.where(column => id).destroy_all
+      end
     rescue StandardError => e
       Rails.logger.warn("account dependent cleanup #{klass} failed: #{e.class}: #{e.message}")
     end

@@ -11,6 +11,10 @@ module ModerationSubscriptionQueries
 
   Find = one 'SELECT {columns} FROM moderation_subscriptions WHERE id = :id LIMIT 1'
 
+  ForAuditEntries = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT {columns} FROM moderation_subscriptions WHERE id = ANY(:ids::bigint[])
+  SQL
+
   Count = value 'SELECT COUNT(*) FROM moderation_subscriptions'
 
   Rows = many 'SELECT {columns} FROM moderation_subscriptions ORDER BY id ASC'

@@ -7,30 +7,42 @@ module Admin
     COLUMNS = 'id, account_id, action, human_identifier, permalink, recorded_changes, recorded_changes_format, route_param, target_type, target_id, moderation_subscription_id, created_at, updated_at'
 
     Find = one "SELECT #{COLUMNS} FROM admin_action_logs WHERE id = :id LIMIT 1"
-    ByAccountId = many "SELECT #{COLUMNS} FROM admin_action_logs WHERE account_id = :account_id ORDER BY id DESC"
-    AccountIds = column 'SELECT DISTINCT account_id FROM admin_action_logs'
-    Count = value 'SELECT COUNT(*) FROM admin_action_logs'
-
-    Collection = many <<~SQL
+    Latest = one "SELECT #{COLUMNS} FROM admin_action_logs ORDER BY id DESC LIMIT 1"
+    Rows = many "SELECT #{COLUMNS} FROM admin_action_logs ORDER BY id DESC"
+    LatestForTarget = one <<~SQL
       SELECT #{COLUMNS} FROM admin_action_logs
-      WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*target_type*/ /*target_types*/ /*target_id*/ /*action*/
-        /*human_identifier*/ /*moderation_subscription_id*/ /*moderation_subscription_not_null*/ /*exclude_ids*/
-      /*order_id_desc*/ /*order_id_asc*/ /*limit*/
+      WHERE target_type = :target_type AND target_id = :target_id ORDER BY id DESC LIMIT 1
     SQL
-    Collection.optional(:id, 'AND id = :id')
-      .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-      .optional(:account_id, 'AND account_id = :account_id')
-      .optional(:target_type, 'AND target_type = :target_type')
-      .optional(:target_types, 'AND target_type = ANY(:target_types::text[])')
-      .optional(:target_id, 'AND target_id = :target_id')
-      .optional(:action, 'AND action = :action')
-      .optional(:human_identifier, 'AND human_identifier = :human_identifier')
-      .optional(:moderation_subscription_id, 'AND moderation_subscription_id = :moderation_subscription_id')
-      .optional(:moderation_subscription_not_null, 'AND moderation_subscription_id IS NOT NULL')
-      .optional(:exclude_ids, 'AND id <> ALL(:exclude_ids::bigint[])')
-      .optional(:order_id_desc, 'ORDER BY id DESC')
-      .optional(:order_id_asc, 'ORDER BY id ASC')
-      .optional(:limit, 'LIMIT :limit')
+    Count = value 'SELECT COUNT(*) FROM admin_action_logs'
+    CountMatching = value 'SELECT COUNT(*) FROM admin_action_logs WHERE TRUE /*matching_action*/ /*specific_target*/'
+    CountMatching.optional(:matching_action, 'AND action = :action')
+      .optional(:specific_target, 'AND target_type = :target_type AND target_id = :target_id')
+
+    Actors = many <<~SQL
+      SELECT a.id, a.username FROM accounts a
+      WHERE EXISTS (SELECT 1 FROM admin_action_logs l WHERE l.account_id = a.id)
+      ORDER BY a.username ASC, a.id DESC
+    SQL
+
+    fragment :review_filter, <<~SQL.squish
+      FROM admin_action_logs WHERE TRUE /*by_actor*/ /*by_action_type*/ /*about_account*/
+        /*about_domain*/ /*about_tag*/ /*from_subscription*/
+    SQL
+
+    ReviewCount = value 'SELECT COUNT(*) {review_filter}'
+    ReviewPage = many "SELECT #{COLUMNS} {review_filter} ORDER BY id DESC LIMIT :limit /*offset*/"
+    [ReviewCount, ReviewPage].each do |query|
+      query.optional(:by_actor, 'AND account_id = :account_id')
+        .optional(:by_action_type, 'AND action = :action AND target_type = :action_target_type')
+        .optional(:about_account, <<~SQL.squish)
+          AND ((target_type = 'Account' AND target_id = :target_account_id)
+            OR (target_type = 'User' AND target_id IN (SELECT id FROM users WHERE account_id = :target_account_id)))
+        SQL
+        .optional(:about_domain, 'AND human_identifier = :domain AND target_type = ANY(:domain_target_types::text[])')
+        .optional(:about_tag, 'AND human_identifier = :tag')
+        .optional(:from_subscription, 'AND moderation_subscription_id IS NOT NULL')
+    end
+    ReviewPage.optional(:offset, 'OFFSET :offset')
 
     Insert = one <<~SQL
       INSERT INTO admin_action_logs (account_id, action, human_identifier, permalink, recorded_changes, recorded_changes_format,

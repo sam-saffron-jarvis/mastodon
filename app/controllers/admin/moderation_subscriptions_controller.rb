@@ -70,7 +70,7 @@ class Admin::ModerationSubscriptionsController < Admin::BaseController
   def logs
     authorize :moderation_subscription, :index?
 
-    @action_logs = Admin::ActionLog.latest.where.not(moderation_subscription_id: nil).page(params[:page])
+    @action_logs = Admin::ActionLogFilter.new({}).page(params[:page], subscriptions_only: true)
   end
 
   private

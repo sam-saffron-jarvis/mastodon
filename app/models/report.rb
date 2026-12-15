@@ -917,13 +917,10 @@ class Report
   end
 
   def history
-    rows = self.class.read do |db|
-      ReportQueries::History.call(
-        db, report_id: id, target_account_id: target_account_id,
-            status_ids: Array(status_ids).map(&:to_i)
-      )
+    self.class.read do |db|
+      rows = ReportQueries::History.call(db, report_id: id, target_account_id:, status_ids: Array(status_ids))
+      Admin::ActionLog.for_display(db, rows)
     end
-    rows.map { |row| Admin::ActionLog.from_row(row) }
   end
 
   def save

@@ -55,183 +55,24 @@ module Admin
     validates :account_id, presence: true
 
     class Collection
-      include Enumerable
-
-      def initialize(parts: [], binds: {}, order_part: :order_id_desc, limit_value: nil, target_records: nil)
-        @parts = parts.dup
-        @binds = binds.dup
-        @order_part = order_part
-        @limit_value = limit_value
-        @target_records = target_records
+      def initialize(action:, target:)
+        @action = action
+        @target = target
       end
 
-      def where(conditions = {})
-        attrs = conditions.to_h.symbolize_keys
-        dup_collection.tap do |c|
-          target_records = attrs.delete(:target_records)
-          if target_records
-            c.instance_variable_set(:@target_records, Array(target_records))
-          end
-          attrs.each do |key, value|
-            case key
-            when :id
-              if value.is_a?(Array)
-                c.parts << :ids
-                c.binds[:ids] = value.map(&:to_i)
-              else
-                c.parts << :id
-                c.binds[:id] = value.to_i
-              end
-            when :account_id
-              c.parts << :account_id
-              c.binds[:account_id] = value.to_i
-            when :target_type
-              if value.is_a?(Array)
-                c.parts << :target_types
-                c.binds[:target_types] = value.map(&:to_s)
-              else
-                c.parts << :target_type
-                c.binds[:target_type] = value.to_s
-              end
-            when :target_id
-              c.parts << :target_id
-              c.binds[:target_id] = value.to_i
-            when :action
-              c.parts << :action
-              c.binds[:action] = value.to_s
-            when :human_identifier
-              c.parts << :human_identifier
-              c.binds[:human_identifier] = value.to_s
-            when :moderation_subscription_id
-              if value.nil?
-                c.parts << :moderation_subscription_not_null
-              else
-                c.parts << :moderation_subscription_id
-                c.binds[:moderation_subscription_id] = value.to_i
-              end
-            else
-              raise ArgumentError, "unsupported Admin::ActionLog condition #{key.inspect}"
-            end
-          end
+      def count
+        parts = []
+        binds = {}
+        unless @action.nil?
+          parts << :matching_action
+          binds[:action] = @action.to_s
         end
-      end
-
-      def not(conditions = {})
-        attrs = conditions.to_h.symbolize_keys
-        raise ArgumentError, "unsupported Admin::ActionLog negation #{attrs.inspect}" unless attrs.keys == [:moderation_subscription_id] && attrs[:moderation_subscription_id].nil?
-
-        dup_collection.tap { |c| c.parts << :moderation_subscription_not_null }
-      end
-
-      def merge!(other)
-        raise ArgumentError, 'Admin::ActionLog merge requires a collection' unless other.is_a?(Collection)
-
-        @parts.concat(other.parts)
-        @binds.merge!(other.binds)
-        @order_part = other.order_part if other.order_part
-        @limit_value = other.limit_value if other.limit_value
-        @target_records = other.target_records if other.target_records
-        self
-      end
-
-      def order(ordering = {})
-        key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-        part = key.to_sym == :id && dir.to_s == 'asc' ? :order_id_asc : :order_id_desc
-        dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-      end
-
-      def limit(value)
-        dup_collection.tap { |c| c.instance_variable_set(:@limit_value, value.to_i) }
-      end
-
-      def includes(*) = self
-      def preload(*) = self
-      def references(*) = self
-      def reorder(*) = self
-
-      def page(number = 1, per: Kaminari.config.default_per_page)
-        Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
-      end
-
-      def find(id)
-        record = ActionLog.find(id)
-        matches_conditions?(record) ? record : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ActionLog with 'id'=#{id.inspect}")
-      end
-
-      def find_each(&block)
-        return enum_for(:find_each) unless block
-
-        to_a.each(&block)
-      end
-
-      def destroy_all
-        if @parts == [:account_id] && @target_records.nil?
-          ActionLog.write(ActionLog::DELETE_BY_ACCOUNT_LABEL) do |db|
-            ActionLogQueries::DeleteByAccountId.call(db, account_id: @binds[:account_id])
-          end
-        else
-          to_a.each(&:destroy)
+        if @target
+          parts << :specific_target
+          binds[:target_type] = @target.class.respond_to?(:polymorphic_name) ? @target.class.polymorphic_name : @target.class.name
+          binds[:target_id] = @target.id
         end
-      end
-      alias delete_all destroy_all
-
-      def to_a
-        parts = @parts.dup
-        binds = @binds.dup
-        parts << @order_part if @order_part
-        parts << :limit if @limit_value
-        binds[:limit] = @limit_value if @limit_value
-        rows = ActionLog.read { |db| ActionLogQueries::Collection.variant(*parts.uniq).call(db, **binds) }
-        records = rows.map { |row| ActionLog.from_row(row) }
-        if @target_records
-          records.select! do |record|
-            @target_records.any? { |t| record.target_type == t.class.name && record.target_id == t.id }
-          end
-        end
-        records
-      end
-      alias to_ary to_a
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def empty? = to_a.empty?
-      def size = to_a.size
-      alias length size
-      def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-      alias async_count count
-      def first(*args) = to_a.first(*args)
-      def last(*args) = to_a.last(*args)
-      def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-
-      protected
-
-      attr_reader :parts, :binds, :order_part, :limit_value, :target_records
-
-      private
-
-      def dup_collection
-        Collection.new(parts: @parts, binds: @binds, order_part: @order_part, limit_value: @limit_value, target_records: @target_records)
-      end
-
-      def matches_conditions?(record)
-        return false if @target_records && !@target_records.any? { |t| record.target_type == t.class.name && record.target_id == t.id }
-
-        @parts.all? do |part|
-          case part
-          when :account_id then record.account_id == @binds[:account_id]
-          when :target_type then record.target_type == @binds[:target_type]
-          when :target_types then @binds[:target_types].include?(record.target_type)
-          when :target_id then record.target_id == @binds[:target_id]
-          when :action then record[:action] == @binds[:action]
-          when :human_identifier then record.human_identifier == @binds[:human_identifier]
-          when :moderation_subscription_not_null then !record.moderation_subscription_id.nil?
-          else true
-          end
-        end
+        ActionLog.read { |db| ActionLogQueries::CountMatching.variant(*parts).call(db, **binds) }
       end
     end
 
@@ -264,23 +105,33 @@ module Admin
         end
       end
 
-      def all
-        Collection.new
-      end
-      alias unscoped all
-
-      def latest
-        Collection.new
+      def where(action: nil, target: nil)
+        Collection.new(action:, target:)
       end
 
-      def where(conditions = {})
-        Collection.new.where(conditions)
+      def for_display(db, rows)
+        return [] if rows.empty?
+
+        accounts = AccountQueries::FindMany.call(db, ids: rows.map(&:account_id).uniq).to_h do |row|
+          account = Account.instantiate(row.account_attributes)
+          [account.id, account]
+        end
+        subscriptions = ModerationSubscriptionQueries::ForAuditEntries.call(db, ids: rows.filter_map(&:moderation_subscription_id).uniq)
+        rows.map do |row|
+          from_row(row).tap do |log|
+            log.preload_actor(accounts[row.account_id])
+            subscription = subscriptions[row.moderation_subscription_id]
+            log.preload_subscription(subscription && ModerationSubscription.from_row(subscription))
+          end
+        end
       end
 
-      def select(*columns)
-        raise ArgumentError, 'Admin::ActionLog.select supports :account_id only' unless columns == [:account_id]
+      def auditable_accounts
+        read { |db| ActionLogQueries::Actors.call(db) }
+      end
 
-        all.pluck(:account_id).uniq
+      def delete_for_account(account_id)
+        write(DELETE_BY_ACCOUNT_LABEL) { |db| ActionLogQueries::DeleteByAccountId.call(db, account_id:) }
       end
 
       def find(id)
@@ -288,19 +139,23 @@ module Admin
         row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ActionLog with 'id'=#{id.inspect}")
       end
 
-      def find_by(attributes)
-        where(attributes).first
-      end
-
-      def find_by!(attributes)
-        find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ActionLog")
+      def find_by(target_type:, target_id:)
+        row = read { |db| ActionLogQueries::LatestForTarget.call(db, target_type:, target_id:) }
+        row && from_row(row)
       end
 
       def last
-        all.order(id: :desc).limit(1).first
+        row = read { |db| ActionLogQueries::Latest.call(db) }
+        row && from_row(row)
       end
 
-      def pluck(*columns) = all.pluck(*columns)
+      def pluck(*columns)
+        rows = read { |db| ActionLogQueries::Rows.call(db) }
+        rows.map do |row|
+          values = columns.map { |column| row.public_send(column) }
+          values.one? ? values.first : values
+        end
+      end
 
       def count
         read { |db| ActionLogQueries::Count.call(db) }
@@ -334,10 +189,10 @@ module Admin
       assign_attributes(fresh.attributes)
       @new_record = false
       @destroyed = false
-      @account = nil
+      remove_instance_variable(:@account) if instance_variable_defined?(:@account)
       @target_key = nil
       @target = nil
-      @moderation_subscription = nil
+      remove_instance_variable(:@moderation_subscription) if instance_variable_defined?(:@moderation_subscription)
       self
     end
 
@@ -382,13 +237,16 @@ module Admin
       end
     end
 
-    attr_writer :moderation_subscription
-
     def account
-      return @account if defined?(@account) && @account
+      return @account if defined?(@account)
       return nil if account_id.nil?
 
       @account = Account.find_by(id: account_id)
+    end
+
+    def preload_actor(record)
+      @account = record
+      self
     end
 
     def account=(value)
@@ -417,11 +275,16 @@ module Admin
     end
 
     def moderation_subscription
-      return @moderation_subscription if defined?(@moderation_subscription) && @moderation_subscription
+      return @moderation_subscription if defined?(@moderation_subscription)
       return nil if moderation_subscription_id.nil?
       return nil unless defined?(ModerationSubscription) && ModerationSubscription.respond_to?(:find_by)
 
       @moderation_subscription = ModerationSubscription.find_by(id: moderation_subscription_id)
+    end
+
+    def preload_subscription(record)
+      @moderation_subscription = record
+      self
     end
 
     def moderation_subscription=(value)
