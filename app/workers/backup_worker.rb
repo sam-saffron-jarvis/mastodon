@@ -15,14 +15,14 @@ class BackupWorker
   end
 
   def perform(backup_id)
-    backup = Backup.find_by(id: backup_id)
+    backup = Backup.lookup(backup_id)
     return true if backup&.user.nil?
 
     user = backup.user
 
     BackupService.new.call(backup)
 
-    user.backups.where.not(id: backup.id).destroy_all
+    Backup.destroy_other_backups(user.id, keep_id: backup.id)
     UserMailer.backup_ready(user.id, backup.id).deliver_later
   end
 end

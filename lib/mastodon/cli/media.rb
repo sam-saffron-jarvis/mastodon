@@ -320,7 +320,7 @@ module Mastodon::CLI
         [:avatars, profiles.avatars, profiles.local_avatars],
         [:headers, profiles.headers, profiles.local_headers],
         [:preview_cards, PreviewCard.storage_bytes, nil],
-        [:backups, Backup.sum(:dump_file_size), nil],
+        [:backups, Backup.storage_bytes, nil],
         [:settings, SiteUpload.sum(:file_file_size), nil],
       ].map { |label, total, local| [label.to_s.titleize, number_to_human_size(total), local.present? ? number_to_human_size(local) : nil] }
     end

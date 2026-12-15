@@ -610,7 +610,6 @@ module Mastodon
         BackupQueries::Insert
         BackupQueries::Update
         BackupQueries::Delete
-        BackupQueries::DeleteWhere
         BulkImports::Queries::Insert
         BulkImports::Queries::Update
         BulkImports::Queries::Schedule

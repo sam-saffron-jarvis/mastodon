@@ -284,7 +284,7 @@ module Mastodon::CLI
 
       fail_with_message 'No user with such username' if account.nil?
 
-      backup = account.user.backups.create!
+      backup = Backup.create!(user_id: account.user.id)
       BackupWorker.perform_async(backup.id)
       say('OK', :green)
     end

@@ -1470,10 +1470,6 @@ class User
     Doorkeeper::Application.where(owner_id: id, owner_type: 'User')
   end
 
-  def backups
-    Backup.where(user_id: id)
-  end
-
   def registered_security_keys
     loaded, value = preloaded_value(:webauthn_credentials)
     loaded ? value : WebauthnCredential.for_user(persisted? ? id : nil)

@@ -707,13 +707,13 @@ RSpec.describe Mastodon::CLI::Accounts do
 
       it 'creates a new backup and backup job for the specified user and outputs success message' do
         expect { subject }
-          .to change { user.backups.count }.by(1)
+          .to change { Backup.count_for_user(user.id) }.by(1)
           .and output_results('OK')
         expect(BackupWorker).to have_received(:perform_async).with(latest_backup.id).once
       end
 
       def latest_backup
-        user.backups.last
+        Backup.latest_for_user(user.id)
       end
     end
   end

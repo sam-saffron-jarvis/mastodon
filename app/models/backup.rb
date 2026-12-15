@@ -17,6 +17,8 @@
 class Backup
   include StatusGraph::Record
 
+  BATCH_SIZE = 1_000
+
   I = ActiveModel::Type::Integer.new(limit: 8)
   S = ActiveModel::Type::String.new
   B = ActiveModel::Type::Boolean.new
@@ -130,7 +132,6 @@ class Backup
     def global_current_scope = nil
     def default_scopes? = false
     def reflect_on_association(_name) = nil
-    def unscoped = all
 
     def instantiate(attributes = {})
       record = new(attributes || {})
@@ -147,41 +148,54 @@ class Backup
       )
     end
 
-    def all
-      Collection.new
+    def list_for_user(user_id)
+      return [] unless user_id
+
+      read { |db| BackupQueries::ListForUser.call(db, user_id:) }.map { |row| from_row(row) }
     end
 
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
+    def find_owned!(user_id, id)
+      cast = cast_id(id)
+      row = read { |db| BackupQueries::FindOwned.call(db, user_id:, id: cast) } if user_id && cast
+      return from_row(row) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}"
     end
 
     def recent_for_user?(user_id, since:)
       read { |db| BackupQueries::RecentForUser.call(db, user_id:, since:) }
     end
 
-    def before(time)
-      Collection.new.tap { |c| c.before!(time) }
+    def destroy_other_backups(user_id, keep_id:)
+      return unless user_id && keep_id
+
+      each_backup_batch(BackupQueries::OtherBackupsBatch, user_id:, keep_id:, &:destroy)
+    end
+
+    def destroy_expired(before:)
+      each_backup_batch(BackupQueries::ExpiredBatch, before:, &:destroy)
+    end
+
+    def lookup(id)
+      cast = cast_id(id)
+      row = read { |db| BackupQueries::Find.call(db, id: cast) } if cast
+      from_row(row) if row
     end
 
     def find(id)
-      cast = cast_id(id)
-      row = (read { |db| BackupQueries::Find.call(db, id: cast) } if cast)
-      return from_row(row) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}"
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes = nil, **keywords)
-      where((attributes || {}).merge(keywords)).first
+    def count_for_user(user_id)
+      read { |db| BackupQueries::CountForUser.call(db, user_id:) }
     end
 
-    def count
-      read { |db| BackupQueries::Count.call(db) }
+    def latest_for_user(user_id)
+      row = read { |db| BackupQueries::LatestForUser.call(db, user_id:) }
+      from_row(row) if row
     end
 
-    def sum(column = nil)
-      raise ArgumentError, "unsupported Backup.sum column #{column.inspect}" unless column.to_s == 'dump_file_size'
-
+    def storage_bytes
       read { |db| BackupQueries::SumDumpFileSize.call(db) }
     end
 
@@ -196,139 +210,18 @@ class Backup
       record.save!
       record
     end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {}, excluded_ids = [])
-      @filters = filters
-      @excluded_ids = excluded_ids
-      @created_before = nil
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :user, :user_id
-          @filters[:user_id] = value.respond_to?(:id) ? value.id : value
-        when :id
-          @filters[:id] = value
-        else
-          raise ArgumentError, "Unsupported Backup condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def not(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      raise ArgumentError, "Unsupported Backup negation: #{attrs.inspect}" unless attrs.keys == [:id]
-
-      copy = dup_collection
-      copy.instance_variable_set(:@excluded_ids, Array(attrs[:id]).map(&:to_i))
-      copy.instance_variable_set(:@loaded, nil)
-      copy
-    end
-    alias where_not not
-
-    def before!(time)
-      @created_before = time
-      @loaded = nil
-      self
-    end
-
-    def includes(*)
-      self
-    end
-
-    def to_a
-      @loaded ||= begin
-        if @filters.key?(:id)
-          ids = Array(@filters[:id]).map(&:to_i)
-          ids.flat_map do |id|
-            row = Backup.read { |db| BackupQueries::Find.call(db, id: id) }
-            row ? [Backup.from_row(row)] : []
-          end
-        else
-          rows = Backup.read do |db|
-            BackupQueries::Rows.call(
-              db, user_id: @filters[:user_id]&.to_i, id: nil,
-                  created_before: @created_before
-            )
-          end
-          rows.map { |row| Backup.from_row(row) }.reject { |record| @excluded_ids.include?(record.id) }
-        end
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Backup with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def create(attributes = nil, **kwargs)
-      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
-      attrs[:user_id] ||= @filters[:user_id]
-      record = Backup.new(attrs)
-      record.save
-      record
-    end
-    def create!(attributes = nil, **kwargs)
-      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
-      attrs[:user_id] ||= @filters[:user_id]
-      record = Backup.new(attrs)
-      record.save!
-      record
-    end
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-    def delete_all
-      Backup.write do |db|
-        BackupQueries::DeleteWhere.call(
-          db, user_id: @filters[:user_id]&.to_i,
-              id: @filters[:id]&.to_i, created_before: @created_before
-        )
-      end
-      @loaded = []
-      self
-    end
-    def in_batches(of: 1000)
-      return self unless block_given?
-
-      to_a.each_slice(of) { |slice| yield self.class.new.tap { |c| c.instance_variable_set(:@loaded, slice) } }
-      self
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
 
     private
 
-    def dup_collection
-      copy = self.class.new(@filters.dup, @excluded_ids.dup)
-      copy.before!(@created_before) if @created_before
-      copy
+    def each_backup_batch(query, **binds)
+      after_id = nil
+      loop do
+        rows = read { |db| query.call(db, **binds, after_id:, limit: BATCH_SIZE) }
+        rows.each { |row| yield from_row(row) }
+        break if rows.size < BATCH_SIZE
+
+        after_id = rows.last.id
+      end
     end
   end
 

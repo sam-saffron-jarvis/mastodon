@@ -10,7 +10,7 @@ class Settings::ExportsController < Settings::BaseController
 
   def show
     @export_summary = ExportSummary.new(current_account)
-    @backups = current_user.backups
+    @backups = Backup.list_for_user(current_user.id)
   end
 
   def create
@@ -18,7 +18,7 @@ class Settings::ExportsController < Settings::BaseController
 
     with_redis_lock("backup:#{current_user.id}") do
       authorize :backup, :create?
-      backup = current_user.backups.create!
+      backup = Backup.create!(user_id: current_user.id)
     end
 
     BackupWorker.perform_async(backup.id)

@@ -10,7 +10,8 @@ module BackupQueries
 
   Find = one 'SELECT {columns} FROM backups WHERE id = :id LIMIT 1'
 
-  Count = value 'SELECT COUNT(*) FROM backups'
+  CountForUser = value 'SELECT COUNT(*) FROM backups WHERE user_id = :user_id'
+  LatestForUser = one 'SELECT {columns} FROM backups WHERE user_id = :user_id ORDER BY id DESC LIMIT 1'
 
   SumDumpFileSize = value 'SELECT COALESCE(SUM(dump_file_size), 0) FROM backups'
 
@@ -18,12 +19,19 @@ module BackupQueries
     SELECT EXISTS (SELECT 1 FROM backups WHERE user_id = :user_id AND created_at >= :since)
   SQL
 
-  Rows = many <<~SQL
+  FindOwned = one 'SELECT {columns} FROM backups WHERE user_id = :user_id AND id = :id LIMIT 1'
+  ListForUser = many 'SELECT {columns} FROM backups WHERE user_id = :user_id ORDER BY id'
+
+  OtherBackupsBatch = many <<~SQL
     SELECT {columns} FROM backups
-    WHERE (:user_id::bigint IS NULL OR user_id = :user_id::bigint)
-      AND (:id::bigint IS NULL OR id = :id::bigint)
-      AND (:created_before::timestamp IS NULL OR created_at < :created_before::timestamp)
-    ORDER BY id ASC
+    WHERE user_id = :user_id AND id <> :keep_id AND (:after_id::bigint IS NULL OR id > :after_id)
+    ORDER BY id LIMIT :limit
+  SQL
+
+  ExpiredBatch = many <<~SQL
+    SELECT {columns} FROM backups
+    WHERE created_at < :before AND (:after_id::bigint IS NULL OR id > :after_id)
+    ORDER BY id LIMIT :limit
   SQL
 
   Insert = one <<~SQL
@@ -47,10 +55,4 @@ module BackupQueries
 
   Delete = exec 'DELETE FROM backups WHERE id = :id'
 
-  DeleteWhere = exec <<~SQL
-    DELETE FROM backups
-    WHERE (:user_id::bigint IS NULL OR user_id = :user_id::bigint)
-      AND (:id::bigint IS NULL OR id = :id::bigint)
-      AND (:created_before::timestamp IS NULL OR created_at < :created_before::timestamp)
-  SQL
 end
