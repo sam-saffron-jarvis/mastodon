@@ -404,8 +404,12 @@ class Status
 
   def update_remote_counts!(likes:, shares:)
     max = StatusStat::MAX_UNTRUSTED_COUNT
+    likes = StatusStat::I.cast(likes)&.clamp(0, max)
+    shares = StatusStat::I.cast(shares)&.clamp(0, max)
+    return if likes.nil? && shares.nil?
+
     row = self.class.write do |db|
-      StatusGraphQueries::SetRemoteStatusCounts.call(db, status_id: id, likes: likes&.clamp(0, max), shares: shares&.clamp(0, max))
+      StatusGraphQueries::SetRemoteStatusCounts.call(db, status_id: id, likes: likes, shares: shares)
     end
     preload_status_stat(StatusStat.instantiate(row.to_h).preload_status(self))
   end

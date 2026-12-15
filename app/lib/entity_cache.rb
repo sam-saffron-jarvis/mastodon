@@ -6,7 +6,20 @@ class EntityCache
   MAX_EXPIRATION = 7.days.freeze
 
   def status(url)
-    Rails.cache.fetch(to_key(:status, url), expires_in: MAX_EXPIRATION) { FetchRemoteStatusService.new.call(url) }
+    # Cache the identity, not a graph containing memoized query loaders or
+    # an outdated copy of the status visibility.
+    key = to_key(:status_id, url)
+    fetched_status = nil
+    status_id = Rails.cache.fetch(key, expires_in: MAX_EXPIRATION) do
+      fetched_status = FetchRemoteStatusService.new.call(url)
+      fetched_status&.id
+    end
+    return unless status_id
+    return fetched_status if fetched_status
+
+    status = Status.find_by(id: status_id)
+    Rails.cache.delete(key) unless status
+    status
   end
 
   def mention(username, domain)
