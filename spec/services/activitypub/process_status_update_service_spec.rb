@@ -236,7 +236,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
       it 'does not create any edits or update relevant attributes' do
         expect { subject.call(status, json, json) }
-          .to not_change { status.reload.edits.pluck(&:id) }
+          .to not_change { status.edits.map(&:id) }
           .and(not_change { status.reload.attributes.slice('text', 'spoiler_text', 'edited_at').values })
       end
     end
@@ -288,7 +288,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates tags' do
-        expect(status.tagged_objects.reload.map(&:object)).to contain_exactly(featured_collection)
+        expect(status.reload.tagged_objects.map(&:object)).to contain_exactly(featured_collection)
       end
     end
 
@@ -399,7 +399,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         expect(a_request(:get, 'https://example.com/foo.png'))
           .to have_been_made
 
-        expect(status.edits.reload.last.ordered_media_attachment_ids)
+        expect(status.edits.last.ordered_media_attachment_ids)
           .to_not be_empty
       end
     end
@@ -432,10 +432,10 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         expect(a_request(:get, 'https://example.com/foo.png'))
           .to have_been_made
 
-        expect(status.edits.reload.last.ordered_media_attachment_ids)
+        expect(status.edits.last.ordered_media_attachment_ids)
           .to_not be_empty
 
-        expect(status.edits.reload.last.text)
+        expect(status.edits.last.text)
           .to_not be_present
       end
     end
@@ -476,7 +476,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         expect(status.ordered_media_attachments.map(&:remote_url))
           .to eq %w(https://example.com/foo.png)
 
-        expect(status.edits.reload.last.ordered_media_attachment_ids)
+        expect(status.edits.last.ordered_media_attachment_ids)
           .to_not be_empty
       end
     end
@@ -491,7 +491,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         subject.call(status, json, json)
 
         expect(status.reload.poll).to be_nil
-        expect(status.edits.reload.last.poll_options).to be_nil
+        expect(status.edits.last.poll_options).to be_nil
       end
     end
 
@@ -519,13 +519,13 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
           .to be_present
           .and have_attributes(options: %w(Foo Bar Baz))
 
-        expect(status.edits.reload.last.poll_options).to eq %w(Foo Bar Baz)
+        expect(status.edits.last.poll_options).to eq %w(Foo Bar Baz)
       end
     end
 
     it 'creates edit history and sets edit timestamp' do
       subject.call(status, json, json)
-      expect(status.edits.reload.map(&:text))
+      expect(status.edits.map(&:text))
         .to eq ['Hello world', 'Hello universe']
       expect(status.reload.edited_at.to_s)
         .to eq '2021-09-08 22:39:25 UTC'

@@ -630,23 +630,17 @@ class Status
     self
   end
 
-  class TaggedObjectList < AssociationList
-    QUERY = StatusGraphQueries::TaggedObjectsForStatus
-    MODEL = TaggedObject
-
-    def create!(attributes = {})
-      tagged = TaggedObject.create!(attributes, status: owner)
-      push(tagged)
-      tagged
-    end
-  end
-
   def tagged_objects
-    @tagged_objects ||= TaggedObjectList.new(self)
+    @tagged_objects ||= if persisted?
+                          self.class.read { |db| StatusGraphQueries::TaggedObjectsForStatus.call(db, status_id: id) }
+                            .map { |row| TaggedObject.instantiate(row.to_h).preload_status(self) }
+                        else
+                          []
+                        end
   end
 
   def preload_tagged_objects(records)
-    @tagged_objects = TaggedObjectList.new(self, records || [])
+    @tagged_objects = Array(records).dup
     self
   end
 
@@ -692,23 +686,11 @@ class Status
                           end
   end
 
-  class StatusEditList < AssociationList
-    QUERY = StatusGraphQueries::StatusEditsForStatus
-    MODEL = StatusEdit
-
-    def create!(attributes = {})
-      edit = StatusEdit.create!(attributes, status: owner)
-      push(edit)
-      edit
-    end
-
-    def ordered
-      sort_by(&:id)
-    end
-  end
-
   def edits
-    StatusEditList.new(self)
+    return [] unless persisted?
+
+    self.class.read { |db| StatusGraphQueries::StatusEditsForStatus.call(db, status_id: id) }
+      .map { |row| StatusEdit.instantiate(row.to_h).preload_status(self) }
   end
 
   def reblogs

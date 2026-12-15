@@ -38,7 +38,7 @@ RSpec.describe UpdateStatusService do
           text: 'Bar',
           preview_card: be_nil
         )
-      expect(status.edits.ordered.pluck(:text)).to eq %w(Foo Bar)
+      expect(status.edits.pluck(:text)).to eq %w(Foo Bar)
     end
 
     context 'when the status has a quote' do
@@ -52,7 +52,7 @@ RSpec.describe UpdateStatusService do
             text: 'Bar',
             preview_card: be_nil
           )
-        expect(status.edits.ordered.pluck(:text)).to eq %w(Foo Bar)
+        expect(status.edits.pluck(:text)).to eq %w(Foo Bar)
       end
     end
 
@@ -68,7 +68,7 @@ RSpec.describe UpdateStatusService do
             spoiler_text: 'Bar',
             preview_card: be_nil
           )
-        expect(status.edits.ordered.pluck(:text)).to eq ['Foo', '']
+        expect(status.edits.pluck(:text)).to eq ['Foo', '']
       end
     end
   end
@@ -82,7 +82,7 @@ RSpec.describe UpdateStatusService do
         on_separate_database_connection(ApplicationRecord) do
           current = Status.find(status.id)
           expect(current.text).to eq('Changed #after')
-          expect(current.edits.ordered.pluck(:text)).to eq(['Original #before', 'Changed #after'])
+          expect(current.edits.pluck(:text)).to eq(['Original #before', 'Changed #after'])
         end
         enqueue.call(*args)
       end
@@ -91,7 +91,7 @@ RSpec.describe UpdateStatusService do
 
       ApplicationRecord.transaction do
         subject.call(status, status.account_id, text: 'Changed #after')
-        expect(status.edits.ordered.pluck(:text)).to eq(['Original #before', 'Changed #after'])
+        expect(status.edits.pluck(:text)).to eq(['Original #before', 'Changed #after'])
         expect(LinkCrawlWorker).not_to have_enqueued_sidekiq_job
         expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
       end
@@ -110,7 +110,7 @@ RSpec.describe UpdateStatusService do
 
       ApplicationRecord.transaction do
         subject.call(original, original.account_id, text: 'Changed', media_ids: [media.id.to_s])
-        expect(original.edits.ordered.pluck(:text)).to eq(['Original #before', 'Changed'])
+        expect(original.edits.pluck(:text)).to eq(['Original #before', 'Changed'])
         expect(media.reload.status_id).to eq(original.id)
         raise ActiveRecord::Rollback
       end
@@ -134,7 +134,7 @@ RSpec.describe UpdateStatusService do
       expect { subject.call(original, original.account_id, text: 'Changed') }
         .to raise_error(ActiveRecord::ConnectionFailed, 'lost status edit COMMIT reply')
       expect(original.reload.text).to eq('Changed')
-      expect(original.edits.ordered.pluck(:text)).to eq(['Original #before', 'Changed'])
+      expect(original.edits.pluck(:text)).to eq(['Original #before', 'Changed'])
     end
 
     it 'snapshots the most recently committed version rather than a stale request object', :aggregate_failures do
@@ -149,7 +149,7 @@ RSpec.describe UpdateStatusService do
       subject.call(stale_status, stale_status.account_id, text: 'Later edit')
 
       expect(stale_status.reload.text).to eq('Later edit')
-      expect(stale_status.edits.ordered.pluck(:text)).to eq(['Original #before', 'Earlier edit', 'Later edit'])
+      expect(stale_status.edits.pluck(:text)).to eq(['Original #before', 'Earlier edit', 'Later edit'])
     end
 
     it 'does not update or create history when a concurrent delete has discarded the loaded post', :aggregate_failures do
@@ -190,7 +190,7 @@ RSpec.describe UpdateStatusService do
 
       expect(status.reload.spoiler_text)
         .to eq 'Bar'
-      expect(status.edits.ordered.pluck(:text, :spoiler_text))
+      expect(status.edits.pluck(:text, :spoiler_text))
         .to eq [['Foo', ''], ['Foo', 'Bar']]
     end
   end
@@ -213,7 +213,7 @@ RSpec.describe UpdateStatusService do
         .to eq status.id
       expect(attached_media_attachment.reload.status_id)
         .to eq status.id
-      expect(status.edits.ordered.pluck(:ordered_media_attachment_ids))
+      expect(status.edits.pluck(:ordered_media_attachment_ids))
         .to eq [[detached_media_attachment.id], [attached_media_attachment.id]]
     end
   end
@@ -234,7 +234,7 @@ RSpec.describe UpdateStatusService do
           status_id: status.id,
           description: 'New description'
         )
-      expect(status.edits.ordered.map { |edit| edit.ordered_media_attachments.map(&:description) })
+      expect(status.edits.map { |edit| edit.ordered_media_attachments.map(&:description) })
         .to eq [['Old description'], ['New description']]
     end
   end
@@ -263,7 +263,7 @@ RSpec.describe UpdateStatusService do
         )
       expect(poll.votes_exist?).to be false
 
-      expect(status.edits.ordered.pluck(:poll_options))
+      expect(status.edits.pluck(:poll_options))
         .to eq [%w(Foo Bar), %w(Bar Baz Foo)]
 
       expect(PollExpirationNotifyWorker)

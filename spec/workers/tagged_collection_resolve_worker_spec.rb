@@ -40,7 +40,7 @@ RSpec.describe TaggedCollectionResolveWorker do
       let(:collection) { Fabricate(:remote_collection, account: Fabricate(:remote_account), uri: uri) }
 
       it 'updates the matching tag without replacing it', :aggregate_failures do
-        tag = status.tagged_objects.create!(object: collection, ap_type: 'PreviousType', uri: 'https://example.com/legacy-tag')
+        tag = TaggedObject.create!(status: status, object: collection, ap_type: 'PreviousType', uri: 'https://example.com/legacy-tag')
 
         expect { subject }.to change { tag.reload.ap_type }.from('PreviousType').to('FeaturedCollection')
         expect(tag.uri).to eq('https://example.com/legacy-tag')

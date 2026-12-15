@@ -12,8 +12,8 @@ RSpec.describe 'Typed status history authorization', :clean_committed_records, u
 
   it 'returns saved edits in order to an authorized viewer', :aggregate_failures do
     status = Fabricate(:status, account: user.account, visibility: :private)
-    status.edits.create!(account: user.account, text: 'First revision')
-    status.edits.create!(account: user.account, text: 'Second revision')
+    StatusEdit.create!(status: status, account: user.account, text: 'First revision')
+    StatusEdit.create!(status: status, account: user.account, text: 'Second revision')
     expect(NativeApiAuthQueries::RequestToken).to receive(:call).with(anything, token: token.token).once.and_call_original
     expect(NativeApiAuthQueries::StatusCreateOwner).to receive(:call).with(anything, owner_id: user.id).once.and_call_original
 

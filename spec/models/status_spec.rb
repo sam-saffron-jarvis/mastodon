@@ -9,6 +9,20 @@ RSpec.describe Status do
   let(:bob)   { Fabricate(:account, username: 'bob') }
   let(:other) { Fabricate(:status, account: bob, text: 'Skulls for the skull god! The enemy\'s gates are sideways!') }
 
+  describe '#edits' do
+    it 'reads new revisions in order without including edits for another status', :aggregate_failures do
+      first = StatusEdit.create!(status: subject, account: alice, text: 'First')
+      expect(subject.edits).to eq([first])
+
+      StatusEdit.create!(status: other, account: bob, text: 'Unrelated')
+      second = StatusEdit.create!(status: subject, account: alice, text: 'Second')
+
+      edits = subject.edits
+      expect(edits).to eq([first, second])
+      expect(edits.first.status).to equal(subject)
+    end
+  end
+
   describe '#local?' do
     it 'returns true when no remote URI is set' do
       expect(subject.local?).to be true
