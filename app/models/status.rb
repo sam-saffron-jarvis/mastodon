@@ -1677,6 +1677,7 @@ class Status
     end
     self.deleted_at = discard_time
     self.updated_at = discard_time
+    sync_saved_snapshot!(:deleted_at, :updated_at)
     self
   end
 
