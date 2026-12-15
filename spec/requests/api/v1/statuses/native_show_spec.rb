@@ -34,10 +34,11 @@ RSpec.describe 'Typed status show API' do
     @sql_events.filter_map { |event| event.payload[:label] }.grep(/\ANative(?:ApiAuth|StatusShow)Queries::/)
   end
 
-  def physical_stock_reads
+  def token_and_status_reads
     @sql_events.filter_map do |event|
-      if event.name == 'sql.active_record' && !event.payload[:cached]
-        event.payload[:sql].to_s[/\ASELECT .*?\bFROM "(oauth_access_tokens|statuses)"/m, 1]
+      case event.payload[:label]
+      when 'DoorkeeperQueries::AccessTokenQueries::FindByToken' then :token
+      when 'StatusGraphQueries::FindStatus' then :status
       end
     end
   end
@@ -258,21 +259,21 @@ RSpec.describe 'Typed status show API' do
       end
     end
 
-    it 'uses exactly one token read and the post-authorization status read for an ownerless missing status', :aggregate_failures do
+    it 'reuses the direct token and looks up the missing ownerless status after authorization', :aggregate_failures do
       token.update!(resource_owner_id: nil)
       missing = "/api/v1/statuses/#{(2**63) - 1}"
 
       stock = read_status(missing, stock: true)
       expect(stock.first).to eq(404)
-      expect(physical_stock_reads).to eq(%w(oauth_access_tokens statuses))
+      expect(token_and_status_reads).to eq(%i(token token status))
 
       expect(read_status(missing)).to eq(stock)
       expect(candidate_reads).to eq(%w(NativeApiAuthQueries::RequestToken))
-      expect(physical_stock_reads).to eq(%w(statuses))
+      expect(token_and_status_reads).to eq([:status])
       expect(show_paths).to be_empty
     end
 
-    it 'uses the stock token cache and status lookup if there is no shared snapshot', :aggregate_failures do
+    it 'independently authenticates both readers if there is no shared snapshot', :aggregate_failures do
       token.update!(resource_owner_id: nil)
       missing = "/api/v1/statuses/#{(2**63) - 1}"
       stock = read_status(missing, stock: true)
@@ -281,10 +282,12 @@ RSpec.describe 'Typed status show API' do
 
       expect(read_status(missing)).to eq(stock)
       expect(candidate_reads).to be_empty
-      expect(physical_stock_reads).to eq(%w(oauth_access_tokens statuses))
+      expect(token_and_status_reads).to eq(%i(token token status))
     end
 
-    it 'holds the Rack token across a revocation on another connection, just like the stock cache', :aggregate_failures do
+    include_context 'with the standalone writer'
+
+    it 'holds the Rack token across external revocation in standalone and direct requests', :aggregate_failures do
       token.update!(resource_owner_id: nil)
       missing = "/api/v1/statuses/#{(2**63) - 1}"
       token_id = token.id
@@ -293,14 +296,19 @@ RSpec.describe 'Typed status show API' do
         in_another_connection { Doorkeeper::AccessToken.where(id: token_id).update_all(revoked_at: now) }
       end
 
-      stock = read_status(missing, stock: true)
-      expect(stock.first).to eq(404)
-      expect(token.reload.revoked_at).to be_present
+      standalone = with_standalone_writer do
+        Mastodon::RequestToken.during_request { read_status(missing, stock: true) }.tap do |result|
+          expect(result.first).to eq(404)
+          expect(token_and_status_reads).to eq(%i(token status))
+          expect(token.reload.revoked_at).to be_present
+          expect(Mastodon::RequestToken.during_request { read_status(missing, stock: true) }.first).to eq(401)
+        end
+      end
       token.update_column(:revoked_at, nil)
 
-      expect(read_status(missing)).to eq(stock)
+      expect(read_status(missing)).to eq(standalone)
       expect(candidate_reads).to eq(%w(NativeApiAuthQueries::RequestToken))
-      expect(physical_stock_reads).to eq(%w(statuses))
+      expect(token_and_status_reads).to eq([:status])
       expect(token.reload.revoked_at).to be_present
       expect(read_status(missing).first).to eq(401)
       expect(candidate_reads).to eq(%w(NativeApiAuthQueries::RequestToken))
@@ -317,7 +325,7 @@ RSpec.describe 'Typed status show API' do
 
       expect(read_status(missing)).to eq(stock)
       expect(candidate_reads).to eq(%w(NativeApiAuthQueries::RequestToken))
-      expect(physical_stock_reads).to eq(%w(oauth_access_tokens))
+      expect(token_and_status_reads).to eq([:token])
       expect(show_paths).to be_empty
     end
 
@@ -395,7 +403,7 @@ RSpec.describe 'Typed status show API' do
 
       expect(read_status(missing)).to eq(stock)
       expect(candidate_reads).to eq(%w(NativeApiAuthQueries::RequestToken))
-      expect(physical_stock_reads).to include('statuses')
+      expect(token_and_status_reads).to include(:status)
       expect(token.reload.last_used_at).to be_present
       expect(token.last_used_ip).to eq(last_used_ip)
     end
@@ -433,10 +441,11 @@ RSpec.describe 'Typed status show API' do
         expect(show_paths).to be_empty
       end
 
-      Status.where(id: 0).scoping(all_queries: true) do
-        expected = read_status(stock: true)
-        expect(expected.first).to eq(404)
-        expect(read_status).to eq(expected)
+      # A private row must not be exposed when the direct reader is disabled.
+      hidden = Fabricate(:status, visibility: :private)
+      ApplicationRecord.transaction do
+        ApplicationRecord.lease_connection
+        expect(read_status("/api/v1/statuses/#{hidden.id}").first).to eq(404)
         expect(show_paths).to be_empty
       end
 
