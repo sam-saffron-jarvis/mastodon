@@ -354,7 +354,7 @@ class Status
   end
 
   def quote
-    return @quote if defined?(@quote)
+    return @quote if defined?(@quote) && @quote
 
     @quote = id && Quote.find_by(status_id: id)
   end
