@@ -82,7 +82,7 @@ RSpec.describe UnfavouriteService do
   it 'invalidates cleanup progress for an owned status only when its favourite is removed' do
     owner = Fabricate(:account)
     status = Fabricate(:status, account: owner)
-    policy = owner.create_statuses_cleanup_policy!(keep_self_fav: true)
+    policy = AccountStatusesCleanupPolicy.create!(account: owner, keep_self_fav: true)
     last_inspected = status.id + 10
     policy.record_last_inspected(last_inspected)
     other_favourite = Fabricate(:favourite, status: status)
