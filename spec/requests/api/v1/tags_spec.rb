@@ -79,7 +79,7 @@ RSpec.describe 'Tags' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(Tag.where(name: name)).to exist
+        expect(Tag.find_normalized(name)).to be_present
         expect(TagFollows.exists?(tag_id: Tag.find_by(name: name).id, account_id: user.account.id)).to be(true)
       end
     end
@@ -190,7 +190,7 @@ RSpec.describe 'Tags' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(Tag.where(name: name)).to exist
+        expect(Tag.find_normalized(name)).to be_present
         expect(FeaturedTags.exists?(tag_id: Tag.find_by(name: name).id, account_id: user.account.id)).to be(true)
       end
     end

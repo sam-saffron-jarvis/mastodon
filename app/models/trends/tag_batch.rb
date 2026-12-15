@@ -18,7 +18,7 @@ class Trends::TagBatch
   private
 
   def tags
-    @tags ||= Tag.where(id: tag_ids)
+    @tags ||= Tag.by_ids(tag_ids)
   end
 
   def approve!

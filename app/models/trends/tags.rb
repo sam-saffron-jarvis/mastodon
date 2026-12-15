@@ -44,7 +44,7 @@ class Trends::Tags < Trends::Base
     end
 
     recently_used_ids(at_time).each_slice(BATCH_SIZE) do |ids|
-      calculate_scores(Tag.where(id: ids), at_time)
+      calculate_scores(Tag.by_ids(ids), at_time)
     end
 
     TagTrend.recalculate_ordered_rank

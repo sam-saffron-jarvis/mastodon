@@ -39,7 +39,7 @@ RSpec.describe TagFollows do
 
       expect(unsaved).to be_persisted
       expect(record.tag_id).to eq(unsaved.id)
-      expect(Tag.where(name: 'brand-new').count).to eq(1)
+      expect(Tag.matching_name('brand-new').size).to eq(1)
     end
 
     it 'is idempotent: no second insert, no sequence movement, no rate limit use' do

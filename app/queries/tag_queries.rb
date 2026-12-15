@@ -13,8 +13,6 @@ module TagQueries
     RETURNING last_status_at, updated_at
   SQL
 
-  CountByIds = value 'SELECT COUNT(*) FROM tags WHERE id = ANY(:ids::bigint[])'
-  CountByNames = value 'SELECT COUNT(*) FROM tags WHERE lower(name) = ANY(:names::text[])'
   PreferredDuplicates = many <<~SQL
     SELECT * FROM tags WHERE id = ANY(:ids::bigint[])
     ORDER BY (usable::int + trendable::int + listable::int) DESC, id ASC

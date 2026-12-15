@@ -18,7 +18,7 @@ class FeaturedCollections::Page < Data.define(:records, :more)
   def self.with_tags(rows, limit)
     records = rows.first(limit).map { |row| Collection.instantiate(row.to_h) }
     ids = records.filter_map(&:tag_id).uniq
-    tags = ids.empty? ? {} : Tag.where(id: ids).index_by(&:id)
+    tags = ids.empty? ? {} : Tag.by_ids(ids).index_by(&:id)
     records.each { |record| record.preload_tag(tags[record.tag_id]) }
     new(records, rows.length > limit)
   end

@@ -548,11 +548,11 @@ RSpec.describe Mastodon::CLI::Maintenance do
               'Restoring tags indexes',
               'Finished!'
             )
-            .and change(duplicate_tags, :count).from(2).to(1)
+            .and change { duplicate_tags.size }.from(2).to(1)
         end
 
         def duplicate_tags
-          Tag.where(name: name)
+          Tag.matching_name(name)
         end
 
         def prepare_duplicate_data

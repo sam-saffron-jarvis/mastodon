@@ -1417,7 +1417,7 @@ class Account
 
   def tags
     ids = self.class.read { |db| AccountQueries::Tags.call(db, account_id: id) }.map(&:id)
-    Tag.where(id: ids)
+    Tag.by_ids(ids)
   end
 
   def followers
