@@ -35,15 +35,16 @@ RSpec.describe 'Domain Blocks Previews API' do
   end
 
   it 'counts only exact-domain follows in each direction, excluding pending deletions' do
+    actor = user.account
     exact = Fabricate(:account, domain: 'host.example')
     suspended = Fabricate(:account, domain: 'host.example', suspended: true)
     deleting = Fabricate(:account, domain: 'host.example', requested_deletion: true)
     subdomain = Fabricate(:account, domain: 'sub.host.example')
-    account.follow!(exact)
-    account.follow!(suspended)
-    account.follow!(deleting)
-    deleting.follow!(account)
-    subdomain.follow!(account)
+    actor.follow!(exact)
+    actor.follow!(suspended)
+    actor.follow!(deleting)
+    deleting.follow!(actor)
+    subdomain.follow!(actor)
 
     get '/api/v1/domain_blocks/preview', params: { domain: 'HOST.Example/' }, headers: headers
 
