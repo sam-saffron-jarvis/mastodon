@@ -279,8 +279,8 @@ RSpec.describe Mastodon::CLI::Maintenance do
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :conversations, :uri
-          older = Fabricate(:conversation, uri: uri)
-          @survivor = Fabricate(:conversation, uri: uri)
+          older = described_class::Conversation.create!(uri:)
+          @survivor = described_class::Conversation.create!(uri:)
           @owner = Fabricate(:account)
           conflicting_owner = Fabricate(:account)
           @duplicate_mute = described_class::ConversationMute.create!(account_id: conflicting_owner.id, conversation_id: older.id)
