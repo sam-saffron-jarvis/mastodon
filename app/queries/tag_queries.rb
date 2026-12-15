@@ -7,6 +7,12 @@ module TagQueries
     SELECT * FROM tags WHERE id = ANY(:ids::bigint[]) AND listable IS NOT FALSE
   SQL
 
+  RecordStatusUsage = one <<~SQL
+    UPDATE tags SET last_status_at = :status_time, updated_at = :updated_at
+    WHERE id = :id AND (last_status_at IS NULL OR (last_status_at < :status_time AND last_status_at < :stale_before))
+    RETURNING last_status_at, updated_at
+  SQL
+
   CountByIds = value 'SELECT COUNT(*) FROM tags WHERE id = ANY(:ids::bigint[])'
   CountByNames = value 'SELECT COUNT(*) FROM tags WHERE lower(name) = ANY(:names::text[])'
   PreferredDuplicates = many <<~SQL

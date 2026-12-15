@@ -154,6 +154,25 @@ class Tag
     max_score_at && max_score_at >= Trends.tags.options[:max_score_cooldown].ago && max_score_at < 1.day.ago
   end
 
+  def record_status_usage!(status_time)
+    now = Time.now.utc.floor(6)
+    stale_before = now - 12.hours
+    return false if last_status_at && (last_status_at >= status_time || last_status_at >= stale_before)
+
+    row = self.class.write do |db, transaction|
+      result = TagQueries::RecordStatusUsage.call(db, id: id, status_time: status_time.getutc.floor(6),
+                                                       updated_at: now, stale_before: stale_before)
+      transaction.after_commit { TagIndexSync.enqueue([id]) } if result && Chewy.enabled?
+      result
+    end
+    return false unless row
+
+    self.last_status_at = row.last_status_at
+    self.updated_at = row.updated_at
+    @saved_snapshot.merge!('last_status_at' => last_status_at, 'updated_at' => updated_at) if @saved_snapshot
+    true
+  end
+
   def record_trend_peak!(score:, at_time:)
     self.class.write do |db|
       RankedTrendQueries::UpdateTagPeak.call(db, id: id, score: score, at_time: at_time.to_time.getutc.floor(6))

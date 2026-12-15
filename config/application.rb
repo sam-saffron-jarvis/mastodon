@@ -341,6 +341,7 @@ module Mastodon
         PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
         StatusGraphQueries::InsertMention StatusGraphQueries::UpdateMention StatusGraphQueries::DeleteMention
         StatusGraphQueries::InsertTag StatusGraphQueries::UpdateTag StatusGraphQueries::DeleteTag
+        TagQueries::RecordStatusUsage
         StatusGraphQueries::InsertTaggedObject StatusGraphQueries::UpdateTaggedObject StatusGraphQueries::DeleteTaggedObject
         StatusGraphQueries::InsertPreviewCardsStatus StatusGraphQueries::DeletePreviewCardsStatus
         StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
