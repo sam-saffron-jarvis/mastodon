@@ -16,7 +16,7 @@ module Relationships
       ExistsPair = value 'SELECT 1 AS one FROM follows WHERE account_id = :account_id AND target_account_id = :target_account_id /*except_id*/ LIMIT 1'
       ExistsPair.optional(:except_id, 'AND id <> :id')
 
-      fragment :collection_source, <<~SQL.squish
+      fragment :collection_source, <<~SQL
         FROM follows f
         WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
           /*uri*/ /*show_reblogs_false*/ /*notify*/ /*created_year*/ /*id_lt*/ /*id_gt*/
@@ -46,17 +46,17 @@ module Relationships
         .optional(:ascending, order: 'ORDER BY f.id ASC')
         .optional(:limit, 'LIMIT :limit')
         .optional(:offset, 'OFFSET :offset')
-      Insert = one <<~SQL.squish
+      Insert = one <<~SQL
         INSERT INTO follows (languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
         VALUES (:languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
         RETURNING id, created_at, updated_at
       SQL
-      InsertWithId = one <<~SQL.squish
+      InsertWithId = one <<~SQL
         INSERT INTO follows (id, languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
         VALUES (:id, :languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
         RETURNING id, created_at, updated_at
       SQL
-      UpdateAll = one <<~SQL.squish
+      UpdateAll = one <<~SQL
         UPDATE follows SET
           languages = CASE WHEN 'languages' = ANY(:changed::text[]) THEN :languages::varchar[] ELSE languages END,
           notify = CASE WHEN 'notify' = ANY(:changed::text[]) THEN :notify ELSE notify END,
@@ -68,7 +68,7 @@ module Relationships
         WHERE id = :id AND account_id = :original_account_id AND target_account_id = :original_target_account_id
         RETURNING id, updated_at
       SQL
-      LockForRevocation = value <<~SQL.squish
+      LockForRevocation = value <<~SQL
         SELECT id FROM follows WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id
           AND uri IS NOT DISTINCT FROM :uri FOR UPDATE
       SQL
