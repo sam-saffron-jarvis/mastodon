@@ -95,7 +95,7 @@ module BulkImportQueries
 
   ExpireBatch = column <<~SQL
     WITH expired AS MATERIALIZED (
-      SELECT id FROM bulk_imports WHERE created_at <= :before /*state*/ ORDER BY id
+      SELECT id FROM bulk_imports WHERE created_at <= :before /*unconfirmed*/ ORDER BY id
       LIMIT :limit FOR UPDATE SKIP LOCKED
     )
     DELETE FROM bulk_imports i USING expired WHERE i.id = expired.id RETURNING i.id
