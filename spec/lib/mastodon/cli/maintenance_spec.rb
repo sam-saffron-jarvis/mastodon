@@ -264,15 +264,29 @@ RSpec.describe Mastodon::CLI::Maintenance do
               'Finished!'
             )
             .and change(duplicate_conversations, :count).from(2).to(1)
+
+          survivor = duplicate_conversations.sole
+          expect(survivor.id).to eq(@survivor.id)
+          expect(@moved_mute.reload).to have_attributes(account_id: @owner.id, conversation_id: survivor.id)
+          expect(@moved_conversation.reload).to have_attributes(account_id: @owner.id, conversation_id: survivor.id)
+          expect(@retained_mute.reload).to have_attributes(conversation_id: survivor.id)
+          expect(described_class::ConversationMute.exists?(@duplicate_mute.id)).to be false
         end
 
         def duplicate_conversations
-          Conversation.where(uri: uri)
+          described_class::Conversation.where(uri: uri)
         end
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :conversations, :uri
-          duplicate_record(:conversation, uri: uri)
+          older = Fabricate(:conversation, uri: uri)
+          @survivor = Fabricate(:conversation, uri: uri)
+          @owner = Fabricate(:account)
+          conflicting_owner = Fabricate(:account)
+          @duplicate_mute = described_class::ConversationMute.create!(account_id: conflicting_owner.id, conversation_id: older.id)
+          @retained_mute = described_class::ConversationMute.create!(account_id: conflicting_owner.id, conversation_id: @survivor.id)
+          @moved_mute = described_class::ConversationMute.create!(account_id: @owner.id, conversation_id: older.id)
+          @moved_conversation = described_class::AccountConversation.create!(account_id: @owner.id, conversation_id: older.id)
         end
       end
 
@@ -295,7 +309,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_custom_emojis
-          CustomEmoji.where(shortcode: duplicate_shortcode, domain: duplicate_domain)
+          described_class::CustomEmoji.where(shortcode: duplicate_shortcode, domain: duplicate_domain)
         end
 
         def prepare_duplicate_data
@@ -472,7 +486,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_preview_cards
-          PreviewCard.where(url: url)
+          described_class::PreviewCard.where(url: url)
         end
 
         def prepare_duplicate_data
@@ -586,7 +600,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_webhooks
-          Webhook.where(url: url)
+          described_class::Webhook.where(url: url)
         end
 
         def prepare_duplicate_data

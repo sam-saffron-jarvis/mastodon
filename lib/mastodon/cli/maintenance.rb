@@ -7,9 +7,13 @@ module Mastodon::CLI
     MIN_SUPPORTED_VERSION = 2019_10_01_213028
     MAX_SUPPORTED_VERSION = 2023_10_23_105620
 
-    # Stubs to enjoy ActiveRecord queries while not depending on a particular
-    # version of the code/database
-
+    # Historical schema rows. Do not route these operations through current
+    # application models, which expect current columns, callbacks and indexes.
+    class AccountConversation < ApplicationRecord; end
+    class AccountDeletionRequest < ApplicationRecord; end
+    class AccountNote < ApplicationRecord; end
+    class Conversation < ApplicationRecord; end
+    class EmailDomainBlock < ApplicationRecord; end
     class Status < ApplicationRecord; end
     class StatusPin < ApplicationRecord; end
     class Poll < ApplicationRecord; end
@@ -236,6 +240,8 @@ module Mastodon::CLI
     private
 
     def verify_system_ready!
+      fail_with_message 'Run this historical maintenance command with QSQL_AR_FREE=0.' if Mastodon::QsqlRuntime.ar_free?
+
       verify_schema_version!
       verify_sidekiq_not_active!
       verify_backup_warning!
@@ -763,7 +769,9 @@ module Mastodon::CLI
       owned_classes = [ConversationMute, AccountConversation]
       owned_classes.each do |klass|
         klass.where(conversation_id: duplicate_conv.id).find_each do |record|
-          record.update_attribute(:account_id, main_conv.id)
+          # Keep the owner and move the conversation reference. A conflicting
+          # row already attached to the survivor can be left for the cascade.
+          klass.transaction(requires_new: true) { record.update_attribute(:conversation_id, main_conv.id) }
         rescue ActiveRecord::RecordNotUnique
           next
         end
