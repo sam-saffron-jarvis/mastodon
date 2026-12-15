@@ -111,6 +111,7 @@ module FollowRecommendationQueries
         INNER JOIN statuses ON statuses.id = status_stats.status_id
         INNER JOIN account_summaries ON account_summaries.account_id = statuses.account_id
         WHERE statuses.id >= ((date_part('epoch', now() - interval '30 days') * 1000)::bigint << 16)
+          AND statuses.deleted_at IS NULL
           AND account_summaries.sensitive = 'f'
           AND NOT EXISTS (SELECT 1 FROM follow_recommendation_suppressions WHERE follow_recommendation_suppressions.account_id = statuses.account_id)
         GROUP BY account_summaries.account_id

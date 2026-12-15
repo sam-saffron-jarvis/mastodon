@@ -3,38 +3,81 @@
 require 'rails_helper'
 
 RSpec.describe Scheduler::FollowRecommendationsScheduler do
-  let!(:target_accounts) do
-    Fabricate.times(3, :account) do
-      statuses(count: 6)
-    end
-  end
-  let!(:follower_accounts) do
-    Fabricate.times(5, :account) do
-      statuses(count: 6)
-    end
-  end
+  subject(:worker) { described_class.new }
 
-  describe '#perform' do
-    subject(:scheduled_run) { described_class.new.perform }
+  describe '#perform', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
 
-    context 'when there are accounts to recommend' do
-      before do
-        # Follow the target accounts by follow accounts to make them recommendable
-        follower_accounts.each do |follower_account|
-          target_accounts.each do |target_account|
-            Fabricate(:follow, account: follower_account, target_account: target_account)
-          end
-        end
+    it 'publishes eligible recommendations with their reasons and removes suppressed and stale rows' do
+      popular = make_target
+      suppressed = make_target
+      blocked = make_target(locked: true)
+      stale = make_target
+      active_followers([popular, suppressed, blocked])
+      FollowRecommendationSuppression.create!(account_id: suppressed.id)
+      FollowRecommendation.create!(account_id: stale.id, rank: 1, reason: ['most_followed'])
+
+      with_standalone_writer { worker.perform }
+
+      expect(AccountSummary.for_account(popular.id).language).to eq('en')
+      expect(AccountSummary.for_account(blocked.id)).to be_nil
+      expect(FollowRecommendation.all).to contain_exactly(
+        have_attributes(account_id: popular.id, rank: a_value_within(0.0001).of(5.0 / 6), reason: ['most_followed'], stale: false)
+      )
+    end
+
+    it 'counts live interactions but ignores interactions on discarded statuses' do
+      live = make_target
+      discarded = make_target
+      record_interactions(live)
+      record_interactions(discarded).discard!
+
+      with_standalone_writer { worker.perform }
+
+      expect(FollowRecommendation.all).to contain_exactly(
+        have_attributes(account_id: live.id, reason: ['most_interactions'], stale: false)
+      )
+    end
+
+    it 'does not create a recommendation without enough active followers or interactions' do
+      target = make_target
+      active_followers([target], count: 4)
+      inactive = Fabricate(:user, current_sign_in_at: 31.days.ago).account
+      Fabricate(:follow, account: inactive, target_account: target)
+
+      with_standalone_writer { worker.perform }
+
+      expect(FollowRecommendation.all).to be_empty
+    end
+
+    it 'leaves the previously published recommendations unchanged if refresh fails' do
+      popular = make_target
+      previous = make_target
+      active_followers([popular])
+      FollowRecommendation.create!(account_id: previous.id, rank: 1, reason: ['most_followed'])
+      allow(FollowRecommendationQueries::DeleteStale).to receive(:call).and_raise(IOError, 'forced refresh failure')
+
+      expect { with_standalone_writer { worker.perform } }.to raise_error(IOError, 'forced refresh failure')
+
+      expect(FollowRecommendation.all).to contain_exactly(
+        have_attributes(account_id: previous.id, reason: ['most_followed'], stale: false)
+      )
+    end
+
+    def make_target(**attributes)
+      Fabricate(:account, **attributes).tap { |account| Fabricate(:status, account: account, language: 'en') }
+    end
+
+    def active_followers(targets, count: 5)
+      Fabricate.times(count, :account).each do |follower|
+        targets.each { |target| Fabricate(:follow, account: follower, target_account: target) }
       end
-
-      it 'creates recommendations' do
-        expect { scheduled_run }.to change(FollowRecommendation, :count).from(0).to(target_accounts.size)
-      end
     end
 
-    context 'when there are no accounts to recommend' do
-      it 'does not create follow recommendations' do
-        expect { scheduled_run }.to_not change(FollowRecommendation, :count)
+    def record_interactions(account)
+      Fabricate(:status, account: account).tap do |status|
+        status.status_stat.favourites_count = 5
+        status.status_stat.save!
       end
     end
   end

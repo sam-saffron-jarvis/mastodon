@@ -149,9 +149,11 @@ class FollowRecommendation
       exists_table = read { |db| FollowRecommendationQueries::TableExists.call(db) }
       return unless exists_table
 
-      write { |db| FollowRecommendationQueries::MarkStale.call(db) }
-      write { |db| FollowRecommendationQueries::Refresh.call(db) }
-      write { |db| FollowRecommendationQueries::DeleteStale.call(db) }
+      write do |db|
+        FollowRecommendationQueries::MarkStale.call(db)
+        FollowRecommendationQueries::Refresh.call(db)
+        FollowRecommendationQueries::DeleteStale.call(db)
+      end
     end
   end
 
