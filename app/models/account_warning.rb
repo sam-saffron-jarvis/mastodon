@@ -313,6 +313,7 @@ class AccountWarning
     Status.with_discarded.where(id: status_ids || [])
   end
 
+  def include_rule_violations? = include_rule_violations == true
   def overruled? = overruled_at.present?
   def appeal_eligible? = created_at.present? && created_at >= APPEAL_WINDOW.ago
   def to_log_human_identifier = target_account&.acct

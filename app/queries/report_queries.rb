@@ -9,6 +9,30 @@ module ReportQueries
   Find = one "SELECT #{COLUMNS} FROM reports WHERE id = :id LIMIT 1"
   Count = value 'SELECT COUNT(*) FROM reports'
 
+  # Remote reports may be anonymized. A private status can be reported by
+  # a follower's domain, and a mention grants access only to its own status.
+  RemoteStatusIds = column <<~SQL
+    SELECT s.id FROM statuses s
+    WHERE s.account_id = :target_id AND s.id = ANY(:ids::bigint[])
+      AND (s.visibility IN (0, 1)
+        OR (s.visibility = 2 AND EXISTS (
+          SELECT 1 FROM follows f JOIN accounts a ON a.id = f.account_id
+          WHERE f.target_account_id = :target_id AND a.domain = :domain
+        ))
+        OR EXISTS (
+          SELECT 1 FROM mentions m JOIN accounts a ON a.id = m.account_id
+          WHERE m.status_id = s.id AND a.domain = :domain
+        ))
+    ORDER BY s.id DESC
+  SQL
+
+  ReplyInboxes = column <<~SQL
+    SELECT DISTINCT COALESCE(NULLIF(a.shared_inbox_url, ''), a.inbox_url) AS inbox
+    FROM statuses s JOIN accounts a ON a.id = s.in_reply_to_account_id
+    WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
+      AND a.domain = ANY(:domains::varchar[]) AND a.protocol = 1
+  SQL
+
   Collection = many <<~SQL
     SELECT #{COLUMNS} FROM reports
     WHERE TRUE /*id*/ /*ids*/ /*not_id*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*unresolved*/ /*resolved*/

@@ -24,27 +24,20 @@ class AccountReachFinder
   end
 
   def recently_mentioned_inboxes
-    Account
-      .joins(:mentions)
-      .where(mentions: { status: recent_statuses })
-      .inboxes
-      .take(RECENT_LIMIT)
+    recent_inboxes(AccountReachQueries::Mentioned, oldest_id: oldest_status_id, status_limit: STATUS_LIMIT)
   end
 
   def recently_followed_inboxes
-    @account
-      .following
-      .where(follows: { created_at: recent_date_cutoff... })
-      .inboxes
-      .take(RECENT_LIMIT)
+    recent_inboxes(AccountReachQueries::Followed, since: recent_date_cutoff)
   end
 
   def recently_requested_inboxes
-    Account
-      .joins('INNER JOIN follow_requests ON follow_requests.target_account_id = accounts.id')
-      .where(follow_requests: { account_id: @account.id, created_at: recent_date_cutoff... })
-      .inboxes
-      .take(RECENT_LIMIT)
+    recent_inboxes(AccountReachQueries::Requested, since: recent_date_cutoff)
+  end
+
+  def recent_inboxes(query, **binds)
+    urls = Account.read { |db| query.call(db, account_id: @account.id, **binds) }
+    DeliveryFailureTracker.without_unavailable(urls.compact).take(RECENT_LIMIT)
   end
 
   def relay_inboxes
@@ -58,13 +51,5 @@ class AccountReachFinder
 
   def recent_date_cutoff
     @account.suspended? && @account.suspension_origin_local? ? @account.suspended_at - STATUS_SINCE : STATUS_SINCE.ago
-  end
-
-  def recent_statuses
-    @account
-      .statuses
-      .recent
-      .where(id: oldest_status_id...)
-      .limit(STATUS_LIMIT)
   end
 end

@@ -62,7 +62,10 @@ class ReportService < BaseService
 
   def forward_to_replied_to!
     # Send report to servers to which the account was replying to, so they also have a chance to act
-    inbox_urls = Account.remote.where(domain: forward_to_domains).where(id: Status.where(id: reported_status_ids).where.not(in_reply_to_account_id: nil).select(:in_reply_to_account_id)).inboxes - [@target_account.inbox_url, @target_account.shared_inbox_url]
+    urls = Report.read do |db|
+      ReportQueries::ReplyInboxes.call(db, ids: @report.status_ids, domains: forward_to_domains)
+    end
+    inbox_urls = DeliveryFailureTracker.without_unavailable(urls.compact) - [@target_account.inbox_url, @target_account.shared_inbox_url]
 
     inbox_urls.each do |inbox_url|
       ActivityPub::DeliveryWorker.perform_async(payload, some_local_account.id, inbox_url)
@@ -84,34 +87,14 @@ class ReportService < BaseService
   def reported_status_ids
     return AccountStatusesFilter.new(@target_account, @source_account).results.with_discarded.find(Array(@status_ids)).pluck(:id) if @source_account.local?
 
-    # If the account making reports is remote, it is likely anonymized so we have to relax the requirements for attaching statuses.
-    scope = @target_account.statuses.with_discarded
-    scope.merge!(visibility_scope(scope).or(scope.where(domain_mentions)))
-    # Allow missing posts to not drop reports that include e.g. a deleted post
-    scope.where(id: Array(@status_ids)).pluck(:id)
-  end
-
-  def domain_mentions
-    Mention
-      .joins(:account)
-      .merge(Account.with_domain(@source_account.domain))
-      .select(1).arel.exists
+    # Deleted posts are eligible; a missing post must not invalidate a report.
+    Report.read do |db|
+      ReportQueries::RemoteStatusIds.call(db, target_id: @target_account.id, domain: @source_account.domain, ids: Array(@status_ids).map(&:to_i))
+    end
   end
 
   def reported_collection_ids
     @target_account.collections.find(Array(@collection_ids)).pluck(:id)
-  end
-
-  def visibility_scope(scope)
-    if target_has_source_domain_followers?
-      scope.list_eligible_visibility
-    else
-      scope.distributable_visibility
-    end
-  end
-
-  def target_has_source_domain_followers?
-    @target_account.followers.with_domain(@source_account.domain).exists?
   end
 
   def payload
