@@ -334,25 +334,6 @@ module NativeApiAuth
     NativeAnnouncements.unscoped?
   end
 
-  def suggestion_dismiss_request?(request)
-    path = request.get_header('PATH_INFO')
-    return false unless path&.start_with?('/api/v1/suggestions/') && request.delete? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
-    return false unless request.get_header('QUERY_STRING').to_s.empty?
-    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
-
-    id = path[%r{\A/api/v1/suggestions/([1-9][0-9]{0,18})\z}, 1]
-    return false unless id && (id.size < MAX_RELATIONSHIP_ID.size || id <= MAX_RELATIONSHIP_ID)
-
-    uri = request.get_header('REQUEST_URI')
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_bodyless_bearer?(request)
-    return true unless request.respond_to?(:path_parameters)
-
-    request.path_parameters == { controller: 'api/v1/suggestions', action: 'destroy', id: } &&
-      request.request_parameters.empty? && request.query_parameters.empty?
-  end
-
   def announcement_dismiss_request?(request)
     path = request.get_header('PATH_INFO')
     return false unless path&.start_with?('/api/v1/announcements/') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
@@ -413,9 +394,9 @@ module NativeApiAuth
     request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
 
-  def account_show_connection?
+  def account_relationships_connection?
     return false if Mastodon::QsqlRuntime.ar_free?
-    return false if DatabaseHelper.replica_enabled? || Account.current_role != :writing || Account.current_preventing_writes
+    return false if DatabaseHelper.replica_enabled? || Account.current_role != :writing || Account.current_preventing_writes || Account.current_shard != :default
 
     pool = Account.connection_pool
     ApplicationRecord.connection_pool.equal?(pool) && Doorkeeper::AccessToken.connection_pool.equal?(pool) &&
@@ -446,10 +427,6 @@ module NativeApiAuth
 
     query.scan(LONG_RELATIONSHIP_ID) { return false if Regexp.last_match(1) > MAX_RELATIONSHIP_ID } if LONG_RELATIONSHIP_ID.match?(query)
     true
-  end
-
-  def account_relationships_connection?
-    Account.current_shard == :default && account_show_connection?
   end
 
   def follow_request_write_request?(request)
@@ -695,24 +672,6 @@ module NativeApiAuth
     !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/polls', action: 'show', id: }
   end
 
-  def filters_index_request?(request)
-    path = '/api/v2/filters'
-    return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION')
-    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
-    return false unless canonical_empty_get?(request, path)
-
-    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v2/filters', action: 'index' }
-  end
-
-  def featured_tag_suggestions_request?(request)
-    path = '/api/v1/featured_tags/suggestions'
-    return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION')
-    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
-    return false unless canonical_empty_get?(request, path)
-
-    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/featured_tags/suggestions', action: 'index' }
-  end
-
   def profile_read_request?(request)
     path = '/api/v1/profile'
     return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION')
@@ -720,31 +679,6 @@ module NativeApiAuth
     return false unless canonical_empty_get?(request, path)
 
     !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/profiles', action: 'show' }
-  end
-
-  def lists_index_request?(request)
-    canonical_empty_get?(request, '/api/v1/lists')
-  end
-
-  def list_member_request?(request)
-    path = request.get_header('PATH_INFO')
-    return false unless path&.start_with?('/api/v1/lists/') && (request.get? || request.delete?) && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
-    return false unless request.get_header('QUERY_STRING').to_s.empty?
-    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
-
-    id = path[%r{\A/api/v1/lists/([1-9][0-9]{0,18})\z}, 1]
-    return false unless id && (id.size < MAX_RELATIONSHIP_ID.size || id <= MAX_RELATIONSHIP_ID)
-    return false unless request.get_header('SCRIPT_NAME').to_s.empty?
-
-    uri = request.get_header('REQUEST_URI')
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_bodyless_bearer?(request)
-    return true unless request.respond_to?(:path_parameters)
-
-    action = request.get? ? 'show' : 'destroy'
-    request.path_parameters == { controller: 'api/v1/lists', action:, id: } &&
-      request.request_parameters.empty? && request.query_parameters.empty?
   end
 
   def notifications_marker_request?(request)

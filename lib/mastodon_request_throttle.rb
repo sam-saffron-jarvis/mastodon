@@ -149,14 +149,7 @@ class MastodonRequestThrottle
         end
       end
 
-      # These default lanes require a shareable snapshot. Do not add an
-      # independent discriminator read when the snapshot is unavailable.
-      if !defined?(@path_was_normalized) && (native_status_write_request? || NativeAccountActionAuth.request?(self) || NativeConversationRead.request?(self) || NativeListEditor.request?(self) || NativeListAccounts.add_request_id(self) || NativeListAccounts.remove_request_id(self) || NativePollVote.request?(self) || NativeFilterStatus.request?(self) || NativeFilterCreation.request?(self) || NativeApiAuth.follow_request_write_request?(self) || NativeApiAuth.announcement_dismiss_request?(self) || NativeApiAuth.suggestion_dismiss_request?(self) || NativeApiAuth.announcement_reaction_request?(self))
-        credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
-        if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
-          return @authenticated_token = snapshot
-        end
-      elsif !defined?(@path_was_normalized) && (NativeApiAuth.announcements_request?(self) || NativeStatusShow.request_id(self) || NativeApiAuth.followed_tags_request?(self) || NativeApiAuth.lists_index_request?(self) || NativeApiAuth.list_member_request?(self) || NativeApiAuth.filters_index_request?(self) || NativeApiAuth.poll_show_request?(self) || NativeApiAuth.status_detail_request?(self) || NativeApiAuth.account_lookup_request?(self) || NativeApiAuth.search_request?(self) || NativeApiAuth.account_safety_index_request?(self) || NativeApiAuth.favourites_index_request?(self) || NativeApiAuth.trending_tags_request?(self) || NativeApiAuth.trending_links_request?(self) || NativeApiAuth.profile_read_request?(self) || NativeApiAuth.featured_tag_suggestions_request?(self) || NativeApiAuth.notifications_marker_request?(self) || NativeAccountFeaturedTags.direct_request?(self) || NativeApiAuth.tag_show_request?(self) || NativeApiAuth.translation_languages_request?(self) || NativeConversationIndex.request?(self) || NativeListTimeline.request_id(self) || NativeListAccounts.request_id(self) || NativeAccountLists.request_id(self) || NativeProfileConnections.request?(self) || NativeStatusInteractionAccounts.request?(self))
+      if !defined?(@path_was_normalized) && snapshot_request?
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
           return @authenticated_token = snapshot
@@ -165,6 +158,37 @@ class MastodonRequestThrottle
 
       @authenticated_token = Doorkeeper::OAuth::Token.authenticate(request, *Doorkeeper.configuration.access_token_methods)
     end
+
+    # Rails-only readers can claim a token SELECT from their query cache.
+    # All other requests keep Doorkeeper's own credential extraction.
+    def snapshot_request?
+      native_status_write_request? ||
+        NativeAccountActionAuth.request?(self) ||
+        NativeConversationRead.request?(self) ||
+        NativePollVote.request?(self) ||
+        NativeApiAuth.follow_request_write_request?(self) ||
+        NativeApiAuth.announcement_dismiss_request?(self) ||
+        NativeApiAuth.announcement_reaction_request?(self) ||
+        NativeApiAuth.announcements_request?(self) ||
+        NativeStatusShow.request_id(self) ||
+        NativeApiAuth.followed_tags_request?(self) ||
+        NativeApiAuth.poll_show_request?(self) ||
+        NativeApiAuth.status_detail_request?(self) ||
+        NativeApiAuth.account_lookup_request?(self) ||
+        NativeApiAuth.search_request?(self) ||
+        NativeApiAuth.account_safety_index_request?(self) ||
+        NativeApiAuth.favourites_index_request?(self) ||
+        NativeApiAuth.trending_tags_request?(self) ||
+        NativeApiAuth.trending_links_request?(self) ||
+        NativeApiAuth.profile_read_request?(self) ||
+        NativeApiAuth.notifications_marker_request?(self) ||
+        NativeApiAuth.tag_show_request?(self) ||
+        NativeApiAuth.translation_languages_request?(self) ||
+        NativeConversationIndex.request?(self) ||
+        NativeProfileConnections.request?(self) ||
+        NativeStatusInteractionAccounts.request?(self)
+    end
+    private :snapshot_request?
 
     def native_status_write_request?
       return false unless post? && @env['PATH_INFO']&.start_with?('/api/v1/statuses/')
