@@ -88,6 +88,13 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'keeps the committed pending quote without dispatch when a concurrent block denies acceptance', :aggregate_failures do
     checks = []
+    failure = nil
+    allow(Quotes::Creation).to receive(:finish!).and_wrap_original do |finish, *args|
+      finish.call(*args)
+    rescue Mastodon::Persistence::Error => error
+      failure = error
+      raise
+    end
     observe_target_quote_checks do |target, allowed|
       checks << allowed
       if checks.one?
@@ -105,7 +112,8 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(checks).to eq([true, false])
     expect(response).to have_http_status(:unprocessable_content)
-    expect(response.parsed_body).to eq(error: "Validation failed: #{I18n.t('statuses.errors.quoted_status_not_found')}")
+    expect(failure).to be_a(Mastodon::Persistence::RecordInvalid), -> { [failure.class, failure.message, failure.backtrace.first(10)].inspect }
+    expect(response.parsed_body).to eq('error' => "Validation failed: #{I18n.t('statuses.errors.quoted_status_not_found')}")
     expect(posted_status.quote).to be_pending
     expect(posted_status.mentions.sole).to have_attributes(account_id: quoted_status.account_id, silent: true)
     expect(quoted_status.reload.quotes_count).to eq(0)
