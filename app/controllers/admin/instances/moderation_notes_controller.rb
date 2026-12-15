@@ -12,7 +12,7 @@ class Admin::Instances::ModerationNotesController < Admin::BaseController
     if @instance_moderation_note.save
       redirect_to admin_instance_path(@instance.domain, anchor: helpers.dom_id(@instance_moderation_note)), notice: I18n.t('admin.instances.moderation_notes.created_msg')
     else
-      @instance_moderation_notes = @instance.moderation_notes.includes(:account).chronological
+      @instance_moderation_notes = InstanceModerationNote.for_domain(@instance.domain)
       @advisories = ModerationSubscriptionAdvisory.for_review_targets([['domain', @instance.domain]])
       @suggestions = ModerationSuggestion.pending_for_domain(@instance.domain)
       @time_period = (6.days.ago.to_date..Time.now.utc.to_date)

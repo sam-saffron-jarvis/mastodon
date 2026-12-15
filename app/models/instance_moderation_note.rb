@@ -90,64 +90,6 @@ class InstanceModerationNote
     super(attributes || {})
   end
 
-  # The retired association's lazy relation. Only the collection methods these
-  # admin surfaces use are exposed, and the account preload stays a second
-  # statement exactly as `includes(:account)` was.
-  class Collection
-    include Enumerable
-
-    attr_reader :domain
-
-    def initialize(domain, ordered: false)
-      @domain = domain
-      @ordered = ordered
-    end
-
-    # The retired association preloaded accounts in a separate statement. Every
-    # read here does that, so the preload request is already satisfied.
-    def includes(*)
-      self
-    end
-
-    # The retired `chronological` scope.
-    def chronological
-      self.class.new(domain, ordered: true)
-    end
-
-    # `@instance.moderation_notes.new`: the association applied its foreign key.
-    def new(attributes = {})
-      InstanceModerationNote.new({ domain: domain }.merge(attributes))
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @to_a ||= InstanceModerationNote.rows_for_domain(domain, ordered: @ordered)
-    end
-    alias to_ary to_a
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-
-    def inspect = to_a.inspect
-  end
-
   class << self
     # Keep the ActiveRecord locale so RecordInvalid renders the stock text
     # ("Validation failed: Content can't be blank").
@@ -155,11 +97,6 @@ class InstanceModerationNote
 
     def model_name
       @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
-
-    # `Instance#moderation_notes`.
-    def for_domain(domain)
-      Collection.new(domain)
     end
 
     def count
@@ -210,15 +147,9 @@ class InstanceModerationNote
       end
     end
 
-    # The ordered/unordered read plus the `includes(:account)` preload statement.
-    def rows_for_domain(domain, ordered:)
-      rows = read do |db|
-        if ordered
-          InstanceModerationNoteQueries::ForDomainChronological.call(db, domain: domain)
-        else
-          InstanceModerationNoteQueries::ForDomain.call(db, domain: domain)
-        end
-      end
+    # Chronological notes with the authors loaded once for the instance page.
+    def for_domain(domain)
+      rows = read { |db| InstanceModerationNoteQueries::ForDomainChronological.call(db, domain:) }
       accounts = preload_accounts(rows)
       rows.map { |row| from_row(row, accounts[row.account_id]) }
     end
@@ -276,8 +207,6 @@ class InstanceModerationNote
       ids = rows.filter_map(&:account_id).uniq
       return {} if ids.empty?
 
-      # Account is not retired; this is the same statement `includes(:account)`
-      # issued.
       Account.where(id: ids).index_by(&:id)
     end
 

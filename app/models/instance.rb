@@ -315,10 +315,6 @@ class Instance
     @unavailable_domain = UnavailableDomain.find_by(domain: domain)
   end
 
-  def moderation_notes
-    InstanceModerationNote.for_domain(domain)
-  end
-
   def domain_allow
     return @domain_allow if defined?(@domain_allow)
 

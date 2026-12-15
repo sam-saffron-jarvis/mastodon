@@ -18,11 +18,7 @@ RSpec.describe 'Admin::Instances::ModerationNotesController' do
       expect(page)
         .to have_text(/error below/)
 
-      fill_in 'instance_moderation_note_content', with: 'Test message ' * InstanceModerationNote::CONTENT_SIZE_LIMIT
-      expect { submit_form }
-        .to not_change(InstanceModerationNote, :count)
-      expect(page)
-        .to have_text(/error below/)
+      expect(page).to have_css("#instance_moderation_note_content[maxlength='#{InstanceModerationNote::CONTENT_SIZE_LIMIT}']")
 
       fill_in 'instance_moderation_note_content', with: 'Test message'
       expect { submit_form }

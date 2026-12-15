@@ -17,11 +17,6 @@ module InstanceModerationNoteQueries
   # contract; the statement itself has no ORDER BY, like `where(id: ids)`.
   FindMany = many 'SELECT {columns} FROM instance_moderation_notes WHERE id = ANY(:ids::bigint[])'
 
-  # `Instance#moderation_notes` without `.chronological`: the association had no
-  # ORDER BY. Only the ordered form is called today; keep both so the stock
-  # distinction stays available.
-  ForDomain = many 'SELECT {columns} FROM instance_moderation_notes WHERE domain = :domain'
-
   # The retired `chronological` scope: `reorder(id: :asc)`, and nothing else.
   ForDomainChronological = many 'SELECT {columns} FROM instance_moderation_notes WHERE domain = :domain ORDER BY id ASC'
 

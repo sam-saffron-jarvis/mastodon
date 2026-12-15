@@ -16,8 +16,8 @@ module Admin
     def show
       authorize :instance, :show?
 
-      @instance_moderation_note = @instance.moderation_notes.new
-      @instance_moderation_notes = @instance.moderation_notes.includes(:account).chronological
+      @instance_moderation_note = InstanceModerationNote.new(domain: @instance.domain)
+      @instance_moderation_notes = InstanceModerationNote.for_domain(@instance.domain)
       @advisories = ModerationSubscriptionAdvisory.for_review_targets([['domain', @instance.domain]])
       @suggestions = ModerationSuggestion.pending_for_domain(@instance.domain)
       @time_period = (6.days.ago.to_date..Time.now.utc.to_date)
