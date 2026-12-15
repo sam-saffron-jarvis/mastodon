@@ -145,7 +145,6 @@ class Status
     @account = account if account
     @application = application if application
     @thread = thread if thread
-    @thread = Status.find_by(id: attrs['in_reply_to_id']) if @thread.nil? && attrs['in_reply_to_id']
     @reblog = reblog if reblog
     @conversation = conversation if conversation
     @preloadable_poll = poll if poll
