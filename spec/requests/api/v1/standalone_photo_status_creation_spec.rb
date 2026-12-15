@@ -121,7 +121,7 @@ RSpec.describe 'Post creation with owned uploads', :clean_committed_records, use
       db.pg.exec('SELECT 1 / 0')
     end
 
-    expect { create_status(request) }.to raise_error(ActiveRecord::StatementInvalid, /division by zero/)
+    expect { create_status(request) }.to raise_error(PG::DivisionByZero)
     expect(user.account.statuses).to be_empty
     expect(Conversation.where(parent_account_id: user.account_id)).not_to exist
     expect(photo.reload.status_id).to be_nil

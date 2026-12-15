@@ -57,7 +57,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
   it 'renders poll filters, cached and uncached emoji, and own votes', :aggregate_failures do
     cached_emoji = Fabricate(:custom_emoji, shortcode: 'cached_poll')
     Fabricate(:custom_emoji, shortcode: 'uncached_poll')
-    cached_emoji.update_columns(disabled: true)
+    cached_emoji.update!(disabled: true)
     cache_key = EntityCache.instance.to_key(:emoji, cached_emoji.shortcode, nil)
     Rails.cache.write(cache_key, cached_emoji)
     FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'Poll option match', context: %w(home), action: :warn, keywords_attributes: [{ keyword: 'choose blue' }]))
@@ -83,10 +83,12 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     expect(PollExpirationNotifyWorker.jobs).to be_empty
   end
 
-  it 'rejects an explicit null for a required poll flag without leaving a post' do
-    expect { create_status(params.deep_merge(poll: { multiple: nil })) }.to raise_error(ActiveRecord::NotNullViolation, /multiple/)
-    expect(user.account.statuses).to be_empty
-    expect(Poll.where(account_id: user.account_id)).to be_empty
+  it 'normalizes explicit null poll flags to false', :aggregate_failures do
+    create_status(params.deep_merge(poll: { multiple: nil, hide_totals: nil }))
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch(:poll)).to include(multiple: false)
+    expect(user.account.statuses.sole.poll).to have_attributes(multiple: false, hide_totals: false)
   end
 
   it 'posts a poll reply in the parent conversation and increments its reply count', :aggregate_failures do
@@ -131,7 +133,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
       db.pg.exec('SELECT 1 / 0')
     end
 
-    expect { create_status }.to raise_error(ActiveRecord::StatementInvalid, /division by zero/)
+    expect { create_status }.to raise_error(PG::DivisionByZero)
     expect(counts.call).to eq(before)
     expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
     expect(PollExpirationNotifyWorker.jobs).to be_empty

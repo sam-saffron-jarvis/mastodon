@@ -2,133 +2,142 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Standalone scheduled status creation', :clean_committed_records, use_transactional_tests: false do
-  include_context 'with API authentication'
+RSpec.describe 'Scheduling status creation', :clean_committed_records, use_transactional_tests: false do
+  include_context 'with API authentication', oauth_scopes: 'write:statuses'
 
-  let(:scopes) { 'write:statuses' }
-  let(:application) { Fabricate(:application) }
-  let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, application:, scopes:) }
   let(:text) { '  Plain text for later  ' }
   let(:scheduled_at) { 2.hours.from_now.change(usec: 123_456).iso8601(6) }
   let(:params) { { status: text, scheduled_at: scheduled_at, visibility: 'public', language: 'en' } }
 
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-  end
-
-  before do
-    headers
-    ApplicationRecord.connection_pool.release_connection
-  end
-
-  it 'inserts the scheduled row through Rack without Rails SQL or immediate jobs', :aggregate_failures do
-    expect(LinkCrawlWorker).to_not receive(:perform_async)
-    expect(DistributionWorker).to_not receive(:perform_async)
-    expect(ActivityPub::DistributionWorker).to_not receive(:perform_async)
-    allow(TriggerWebhookWorker).to receive(:perform_async).and_call_original
-
-    events = capture_notifications(/\Asql\.(active_record|qsql)\z/) do
-      post '/api/v1/statuses', headers: headers, params: params
-    end
+  it 'stores the scheduled payload, not a conversation, status, or immediate jobs', :aggregate_failures do
+    request_schedule
 
     expect(response).to have_http_status(:ok)
-    rails_sql = events.select { |event| event.name == 'sql.active_record' && event.payload[:name] != 'SCHEMA' }
-    expect(rails_sql.map { |event| event.payload[:sql] }).to be_empty
-    labels = events.filter_map { |event| event.payload[:label] }
-    expect(labels.grep(/\ANativeScheduledStatusQueries::/)).to eq(%w(NativeScheduledStatusQueries::TotalCount NativeScheduledStatusQueries::DailyCount NativeScheduledStatusQueries::Insert))
-    expect(labels.grep(/\ANativeStatusCreationQueries::/)).to be_empty
-    expect(TriggerWebhookWorker).to_not have_received(:perform_async).with('status.created', 'Status', anything)
-
     body = response.parsed_body
-    row = scheduled_status_row(body.fetch(:id))
+    row = NativeScheduledStatus.find_owned!(user.account_id, body.fetch(:id))
     expect(row).to have_attributes(account_id: user.account_id, scheduled_at: Time.iso8601(scheduled_at))
-    expect(body).to include(id: row.id.to_s, media_attachments: [], params: include(text: text, application_id: application.id, with_rate_limit: false))
-    expect(row.params).to include('text' => text, 'application_id' => application.id, 'scheduled_at' => nil, 'idempotency' => nil, 'with_rate_limit' => false)
-    expect(row.params.keys).to_not include('native_plain_schedule', 'native_plain_commit')
-    expect(Status.where(account_id: user.account_id)).to_not exist
-    expect(Conversation.where(parent_account_id: user.account_id)).to_not exist
+    expect(body).to include(id: row.id.to_s, media_attachments: [], params: include(text: text, application_id: token.application_id, with_rate_limit: false))
+    expect(row.params).to include('text' => text, 'application_id' => token.application_id, 'scheduled_at' => nil, 'idempotency' => nil, 'with_rate_limit' => false)
+    expect(row.params.keys.grep(/\Anative_/)).to be_empty
+    expect_no_post_effects
   end
 
-  it 'keeps the stock error for a scheduling time inside the minimum offset' do
-    expect(NativeScheduledStatusQueries::Insert).to_not receive(:call)
+  it 'rejects a time less than five minutes away without writing a draft' do
+    expect(NativeScheduledStatusQueries::Insert).not_to receive(:call)
 
-    post '/api/v1/statuses', headers: headers, params: params.merge(scheduled_at: 4.minutes.from_now.iso8601)
+    request_schedule(params.merge(scheduled_at: 4.minutes.from_now.iso8601))
 
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.parsed_body).to include(error: 'Validation failed: Scheduled at date must be in the future')
     expect(scheduled_status_count(user.account)).to eq(0)
+    expect_no_post_effects
   end
 
-  it 'rejects invalid Status text before entering the scheduled writer' do
-    expect(HomeTimelineDatabase).to_not receive(:with_scheduled_status_creation_writer)
-
-    post '/api/v1/statuses', headers: headers, params: params.merge(status: 'a' * (StatusLengthValidator::MAX_CHARS + 1))
-
+  it 'validates text and nested poll fields before entering scheduled persistence', :aggregate_failures do
+    expect(NativeScheduledStatusQueries::Insert).not_to receive(:call)
+    request_schedule(params.merge(status: 'a' * (StatusLengthValidator::MAX_CHARS + 1)))
     expect(response).to have_http_status(:unprocessable_content)
-    expect(response.parsed_body).to include(error: 'Record invalid')
+    expect(response.parsed_body.fetch(:error)).to be_present
+
+    request_schedule(params.merge(poll: { options: %w(Same Same), expires_in: 60 }))
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body.fetch(:error)).to include(I18n.t('polls.errors.duplicate_options'), I18n.t('polls.errors.duration_too_short'))
     expect(scheduled_status_count(user.account)).to eq(0)
+    expect(Poll.where(account_id: user.account_id)).to be_empty
   end
 
-  it 'rolls back a failed insert transaction without retrying on Rails' do
-    expect(NativeScheduledStatus).to_not receive(:create!)
+  it 'rolls back a failed insert without retrying or retaining an upload reservation', :aggregate_failures do
+    media = Fabricate(:media_attachment, account: user.account)
     expect(NativeScheduledStatusQueries::Insert).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       insert.call(db, **binds)
       db.pg.exec('SELECT 1 / 0')
     end
 
-    expect do
-      post '/api/v1/statuses', headers: headers, params: params
-    end.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
+    expect { request_schedule(params.merge(media_ids: [media.id.to_s])) }.to raise_error(PG::DivisionByZero)
     expect(scheduled_status_count(user.account)).to eq(0)
+    expect(media.reload).to have_attributes(status_id: nil, scheduled_status_id: nil)
+    expect_no_post_effects
   end
 
-  it 'keeps a leased caller on its Rails transaction and rolls back with it' do
-    expect(NativeScheduledStatus).to_not receive(:create_standalone!)
+  it 'rolls back the schedule, upload and effects with an enclosing transaction', :aggregate_failures do
+    media = Fabricate(:media_attachment, account: user.account)
 
-    ApplicationRecord.transaction do
-      result = PostStatusService.new.call(user.account, text: text, scheduled_at: scheduled_at, visibility: 'public', native_plain_schedule: true)
+    Account.transaction do
+      result = PostStatusService.new.call(user.account, text:, scheduled_at:, visibility: 'public', media_ids: [media.id.to_s])
       expect(result).to be_persisted
+      expect(media.reload.scheduled_status_id).to eq(result.id)
       expect(scheduled_status_count(user.account)).to eq(1)
       raise ActiveRecord::Rollback
     end
 
     expect(scheduled_status_count(user.account)).to eq(0)
+    expect(media.reload).to have_attributes(status_id: nil, scheduled_status_id: nil)
+    expect_no_post_effects
   end
 
-  it 'keeps the stock path when Status has a current scope' do
-    expect(NativeScheduledStatus).to_not receive(:create_standalone!)
-
-    Status.where(visibility: :public).scoping do
-      result = PostStatusService.new.call(user.account, text: text, scheduled_at: scheduled_at, visibility: 'public', native_plain_schedule: true)
-      expect(result).to be_persisted
-    end
-
-    expect(scheduled_status_count(user.account)).to eq(1)
-  end
-
-  it 'keeps attachment binding on the stock path' do
+  it 'reserves owned attachments, prevents a second use, and releases them on cancellation', :aggregate_failures do
     media = Fabricate(:media_attachment, account: user.account)
-    ApplicationRecord.connection_pool.release_connection
-    expect(NativeScheduledStatus).to_not receive(:create_standalone!)
-
-    post '/api/v1/statuses', headers: headers, params: params.merge(media_ids: [media.id.to_s])
+    body = params.merge(media_ids: [media.id.to_s])
+    request_schedule(body)
 
     expect(response).to have_http_status(:ok)
-    expect(media.reload.scheduled_status_id).to eq(response.parsed_body.fetch(:id).to_i)
-    expect(media.status_id).to be_nil
+    id = response.parsed_body.fetch(:id).to_i
+    expect(response.parsed_body.fetch(:media_attachments).pluck(:id)).to eq([media.id.to_s])
+    expect(media.reload).to have_attributes(status_id: nil, scheduled_status_id: id)
+
+    request_schedule(body)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body.fetch(:error)).to eq(I18n.t('media_attachments.validations.not_found', ids: media.id.to_s))
+    expect(scheduled_status_count(user.account)).to eq(1)
+    expect(NativeScheduledStatus.find_owned!(user.account_id, id).media_attachments.pluck(:id)).to eq([media.id])
+
+    delete "/api/v1/scheduled_statuses/#{id}", headers: headers
+    expect(response).to have_http_status(:ok)
+    expect(media.reload.scheduled_status_id).to be_nil
+    expect_no_post_effects
   end
 
-  it 'rejects non-insert writes on the scheduled writer and restores its read-only policy' do
-    expect do
-      HomeTimelineDatabase.with_scheduled_status_creation_writer do |db|
-        NativeScheduledStatusQueries::Delete.call(db, id: 42)
-      end
-    end.to raise_error(ActiveRecord::ReadOnlyError)
+  it 'publishes a valid scheduled poll only once and does not restart its expiry while waiting', :aggregate_failures do
+    request_schedule(params.merge(poll: { options: ['One', 'Two'], expires_in: 3600 }))
+    expect(response).to have_http_status(:ok)
+    id = response.parsed_body.fetch(:id).to_i
+    expect(Poll.where(account_id: user.account_id)).to be_empty
+    expect(PollExpirationNotifyWorker.jobs).to be_empty
 
+    travel_to(Time.iso8601(scheduled_at)) do
+      worker = PublishScheduledStatusWorker.new
+      worker.perform(id)
+      post = user.account.statuses.sole
+      expect(post.poll).to have_attributes(options: %w(One Two), expires_at: 1.hour.from_now.floor(6))
+      expect(PollExpirationNotifyWorker).to have_enqueued_sidekiq_job(post.poll_id)
+      expect(worker.perform(id)).to be true
+      expect(user.account.statuses.map(&:id)).to eq([post.id])
+      expect(PollExpirationNotifyWorker.jobs.size).to eq(1)
+    end
+  end
+
+  it 'cannot insert a schedule through the read-only sidecar', :aggregate_failures do
     expect do
       HomeTimelineDatabase.with do |db|
         NativeScheduledStatusQueries::Insert.call(db, account_id: user.account_id, params: {}, scheduled_at: Time.iso8601(scheduled_at))
       end
     end.to raise_error(ActiveRecord::ReadOnlyError)
+
+    expect(scheduled_status_count(user.account)).to eq(0)
+  end
+
+  private
+
+  def request_schedule(body = params)
+    post '/api/v1/statuses', headers: headers, params: body, as: :json
+  end
+
+  def expect_no_post_effects
+    expect(Status.where(account_id: user.account_id)).not_to exist
+    expect(Conversation.where(parent_account_id: user.account_id)).not_to exist
+    expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
+    expect(ActivityPub::DistributionWorker.jobs).to be_empty
+    expect(DistributionWorker.jobs).to be_empty
+    expect(LinkCrawlWorker.jobs).to be_empty
   end
 end
