@@ -4,7 +4,7 @@ class ResetWebAppSecret < ActiveRecord::Migration[5.2]
   disable_ddl_transaction!
 
   def up
-    web_app = Doorkeeper::Application.find_by(superapp: true)
+    web_app = Doorkeeper::Application.web_app
 
     return if web_app.nil?
 

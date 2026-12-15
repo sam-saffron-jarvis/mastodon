@@ -3,6 +3,38 @@
 require 'rails_helper'
 
 RSpec.describe Doorkeeper::Application do
+  it 'pages newest first within a user, not another owner type with the same ID', :aggregate_failures do
+    owner = Fabricate(:user)
+    first = Fabricate(:application, owner:)
+    second = Fabricate(:application, owner:)
+    unrelated = Fabricate(:application, owner_id: owner.id, owner_type: 'Account')
+    Fabricate(:application, owner: Fabricate(:user))
+
+    page = described_class.owned_page(owner.id, page: '2', limit: 1)
+    expect(page.total_count).to eq(2)
+    expect(page.map(&:id)).to eq([first.id])
+    expect(described_class.find_owned!(owner.id, second.id.to_s).id).to eq(second.id)
+    [unrelated.id, nil, 'n/a', 2**63].each do |id|
+      expect { described_class.find_owned!(owner.id, id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    end
+  end
+
+  it 'keeps historical OAuth scope changes batched on migration-local records', :aggregate_failures do
+    require Rails.root.join('db/post_migrate/20240603195202_change_read_me_scope_to_profile')
+    migration = ChangeReadMeScopeToProfile.new
+    app = Fabricate(:application, scopes: 'profile write')
+    token = Fabricate(:access_token, application: app, scopes: 'profile read')
+    untouched = Fabricate(:access_token, application: app, scopes: 'write')
+
+    migration.down
+    expect(app.reload.scopes.to_s).to eq('read:me write')
+    expect(token.reload.scopes.to_s).to eq('read:me read')
+    migration.up
+    expect(app.reload.scopes.to_s).to eq('profile write')
+    expect(token.reload.scopes.to_s).to eq('profile read')
+    expect(untouched.reload.scopes.to_s).to eq('write')
+  end
+
   describe '#created_users' do
     it 'returns only the users registered through this application' do
       application = Fabricate(:application)

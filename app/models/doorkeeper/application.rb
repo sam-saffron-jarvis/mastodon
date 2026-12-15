@@ -21,281 +21,6 @@ module Doorkeeper
       secret superapp uid updated_at website
     ).freeze
 
-    class Collection
-      include Enumerable
-
-      attr_reader :conditions
-
-      def initialize(parts: [], binds: {}, conditions: {}, rows: nil)
-        @parts = parts.dup
-        @binds = binds.dup
-        @conditions = conditions.dup
-        @rows = rows
-      end
-
-      def self.from_rows(rows)
-        new(rows: rows)
-      end
-
-      def where(conditions = nil)
-        return self if conditions.nil? || conditions.empty?
-
-        dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-      end
-
-      def not(conditions = nil)
-        dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions || {}) }
-      end
-
-      def order(ordering)
-        dup_collection.tap do |c|
-          h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
-          raise NotImplementedError, 'multi-column Application order is not supported' unless h.size == 1
-
-          column, direction = h.first
-          part = case [column.to_sym, direction.to_s.downcase]
-                 when [:id, 'asc'] then :by_id_asc
-                 when [:id, 'desc'] then :by_id_desc
-                 when [:created_at, 'asc'] then :by_created_at_asc
-                 when [:created_at, 'desc'] then :by_created_at_desc
-                 else raise NotImplementedError, "unsupported Application order #{ordering.inspect}"
-                 end
-          c.parts << part
-        end
-      end
-
-      def limit(value)
-        dup_collection.tap do |c|
-          c.parts << :limit
-          c.binds[:limit] = value.to_i
-        end
-      end
-
-      def offset(value)
-        dup_collection.tap do |c|
-          c.parts << :offset
-          c.binds[:offset] = value.to_i
-        end
-      end
-
-      def includes(*_args) = self
-      def preload(*_args) = self
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def to_a
-        @rows ||= self.class.load_rows(@parts, @binds)
-      end
-      alias to_ary to_a
-      alias all to_a
-      alias load to_a
-
-      def empty? = to_a.empty?
-      def any?(*args, &block) = to_a.any?(*args, &block)
-      def size = to_a.size
-      alias length size
-      def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-      def first(*) = to_a.first(*)
-      def last(*) = to_a.last(*)
-      def find_each(&block) = to_a.each(&block)
-      def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-
-      def find(id)
-        cast = cast_id(id)
-        record = cast && to_a.find { |r| r.id == cast }
-        return record if record
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}"
-      end
-
-      def find_by(conditions)
-        where(conditions).first
-      end
-
-      def find_by!(conditions)
-        find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application")
-      end
-
-      def exists?(*args, &block)
-        return any? if args.empty? && !block
-
-        to_a.any?(*args, &block)
-      end
-
-      def page(number = 1, per: Kaminari.config.default_per_page)
-        Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
-      end
-
-      def build(attributes = {})
-        Application.new(@conditions.merge(attributes))
-      end
-
-      def create(attributes = {})
-        record = build(attributes)
-        record.save
-        record
-      end
-
-      def create!(attributes = {})
-        record = build(attributes)
-        record.save!
-        record
-      end
-
-      def delete_all
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        Application.write { |db| DoorkeeperQueries::ApplicationQueries::DeleteByIds.call(db, ids: ids) }
-        ids.size
-      end
-
-      def update_all(attributes)
-        attrs = attributes.transform_keys(&:to_sym)
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        if attrs.keys == [:name]
-          Application.write { |db| DoorkeeperQueries::ApplicationQueries::UpdateNameByIds.call(db, ids: ids, name: attrs[:name]) }
-          ids.size
-        else
-          raise NotImplementedError, "unsupported Application update_all #{attrs.keys.inspect}"
-        end
-      end
-
-      def ==(other)
-        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-      end
-      alias eql? ==
-      def hash = to_a.hash
-      def inspect = to_a.inspect
-
-      def self.load_rows(parts, binds)
-        rows = Application.read do |db|
-          DoorkeeperQueries::ApplicationQueries::Collection.variant(*parts.uniq).call(db, **binds)
-        end
-        rows.map { |row| Application.instantiate(row.attributes) }
-      end
-
-      protected
-
-      attr_reader :parts, :binds
-
-      private
-
-      def dup_collection
-        self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
-      end
-
-      def apply_conditions(conditions)
-        conditions.each do |key, value|
-          key = key.to_sym
-          case key
-          when :id
-            if value.nil?
-              parts << :id_null
-            elsif value.is_a?(Array)
-              ids = value.map { |v| cast_id(v) }.compact
-              if ids.empty?
-                parts << :id_null
-              else
-                parts << :ids
-                binds[:ids] = ids
-              end
-            else
-              cast = cast_id(value)
-              if cast
-                parts << :id
-                binds[:id] = cast
-              else
-                parts << :id_null
-              end
-            end
-          when :uid
-            parts << :uid
-            binds[:uid] = value.to_s
-          when :name
-            parts << :name
-            binds[:name] = value
-          when :owner_id
-            parts << :owner_id
-            binds[:owner_id] = value
-          when :owner_type
-            parts << :owner_type
-            binds[:owner_type] = value
-          when :superapp
-            parts << (value ? :superapp : :not_superapp)
-          when :confidential
-            parts << (value ? :confidential : :not_confidential)
-          when :secret
-            parts << :secret
-            binds[:secret] = value
-          else
-            raise NotImplementedError, "unsupported Application filter #{key}"
-          end
-        end
-        @conditions.merge!(conditions.transform_keys(&:to_sym))
-        @rows = nil
-      end
-
-      def apply_negated_conditions(conditions)
-        conditions.each do |key, value|
-          case key.to_sym
-          when :superapp
-            raise NotImplementedError, 'unsupported negated Application superapp filter' unless value == true
-
-            parts << :not_superapp
-          when :confidential
-            raise NotImplementedError, 'unsupported negated Application confidential filter' unless value == true
-
-            parts << :not_confidential
-          else
-            raise NotImplementedError, "unsupported negated Application filter #{key}"
-          end
-        end
-        @rows = nil
-      end
-
-      def cast_id(value)
-        return value if value.is_a?(Integer)
-        return nil if value.nil?
-
-        Integer(value.to_s, 10)
-      rescue ArgumentError, TypeError
-        nil
-      end
-    end
-
-    class PreloadedAssociation
-      attr_reader :name
-
-      def initialize(name)
-        @name = name
-        @loaded = false
-        @target = nil
-      end
-
-      def target = @target
-      def target=(value)
-        @loaded = true
-        @target = value
-      end
-      def loaded? = @loaded
-      def loaded! = @loaded = true
-      def set_inverse_instance(record) = record
-      def set_strict_loading(record) = record
-      def klass = nil
-      def reflection = nil
-      def mark_unloaded
-        @loaded = false
-        @target = nil
-      end
-    end
-
     attribute :id, :integer, limit: 8
     attribute :confidential, :boolean, default: true
     attribute :created_at, :datetime
@@ -375,68 +100,49 @@ module Doorkeeper
         raise target, "#{e.class}: #{e.message}"
       end
 
-      def find(*ids)
-        expects_array = ids.first.is_a?(Array)
-        ids = ids.first if expects_array
-        return [] if expects_array && ids.empty?
-
-        results = ids.map { |id| find_one(id) }
-        expects_array ? results : results.first
+      def find(id)
+        find_by(id:) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}")
       end
 
-      def find_one(id)
-        cast = cast_id(id)
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}" unless cast
+      def find_by(id:)
+        id = cast_id(id)
+        return unless id && StatusGraph::Record::ID_RANGE.cover?(id)
 
-        row = read { |db| DoorkeeperQueries::ApplicationQueries::Find.call(db, id: cast) }
-        return instantiate(row.attributes) if row
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}"
+        row = read { |db| DoorkeeperQueries::ApplicationQueries::Find.call(db, id:) }
+        instantiate(row.attributes) if row
       end
 
-      def find_by(attributes)
-        return nil if attributes.nil?
+      def web_app
+        row = read { |db| DoorkeeperQueries::ApplicationQueries::WebApp.call(db) }
+        instantiate(row.attributes) if row
+      end
 
-        attrs = attributes.transform_keys(&:to_sym)
-        if attrs.size == 1
-          key, value = attrs.first
-          case key
-          when :id
-            return nil if value.nil?
-
-            row = read { |db| DoorkeeperQueries::ApplicationQueries::Find.call(db, id: value.to_i) }
-            return row && instantiate(row.attributes)
-          when :uid
-            return nil if value.nil?
-
-            row = read { |db| DoorkeeperQueries::ApplicationQueries::FindByUid.call(db, uid: value.to_s) }
-            return row && instantiate(row.attributes)
-          end
+      def owned_page(owner_id, page:, limit: Kaminari.config.default_per_page)
+        offset = ([page.to_i, 1].max - 1) * limit
+        total, rows = read do |db|
+          count = DoorkeeperQueries::ApplicationQueries::CountOwned.call(db, owner_id:)
+          records = offset < count ? DoorkeeperQueries::ApplicationQueries::OwnedPage.call(db, owner_id:, limit:, offset:) : []
+          [count, records]
         end
-        where(attrs).first
-      rescue Mastodon::Persistence::RecordNotFound
-        nil
+        Kaminari.paginate_array(rows.map { |row| instantiate(row.attributes) }, total_count: total, limit:, offset:)
       end
 
-      def find_by!(attributes)
-        find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application")
+      def find_owned!(owner_id, id)
+        id = cast_id(id)
+        row = read { |db| DoorkeeperQueries::ApplicationQueries::FindOwned.call(db, owner_id:, id:) } if id && StatusGraph::Record::ID_RANGE.cover?(id)
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application" unless row
+
+        instantiate(row.attributes)
       end
 
-      def where(conditions = nil)
-        Collection.new.where(conditions)
+      # Doorkeeper::ApplicationsController#index requests this exact ordering.
+      def ordered_by(attribute)
+        raise ArgumentError, 'Expected :created_at' unless attribute == :created_at
+
+        read { |db| DoorkeeperQueries::ApplicationQueries::ByCreationTime.call(db) }.map { |row| instantiate(row.attributes) }
       end
 
-      def all = Collection.new
-      def order(ordering) = Collection.new.order(ordering)
-      def ordered_by(attribute, direction = :asc) = Collection.new.order(attribute => direction)
-      def limit(value) = Collection.new.limit(value)
-      def offset(value) = Collection.new.offset(value)
-      def pluck(*columns) = Collection.new.pluck(*columns)
-      def find_each(&block) = Collection.new.find_each(&block)
-
-      def count(conditions = nil)
-        return where(conditions).count unless conditions.nil?
-
+      def count
         read { |db| DoorkeeperQueries::ApplicationQueries::CountAll.call(db) }
       end
 
@@ -455,7 +161,7 @@ module Doorkeeper
       def authorized_for(resource_owner)
         owner_id = resource_owner_id_for(resource_owner)
         rows = read { |db| DoorkeeperQueries::ApplicationQueries::AuthorizedFor.call(db, resource_owner_id: owner_id) }
-        Collection.from_rows(rows.map { |row| instantiate(row.attributes) })
+        rows.map { |row| instantiate(row.attributes) }
       end
 
       def revoke_tokens_and_grants_for(application_id, resource_owner)
@@ -464,7 +170,8 @@ module Doorkeeper
       end
 
       def by_uid(uid)
-        find_by(uid: uid.to_s)
+        row = read { |db| DoorkeeperQueries::ApplicationQueries::FindByUid.call(db, uid: uid.to_s) }
+        instantiate(row.attributes) if row
       end
 
       def by_uid_and_secret(uid, secret)
@@ -516,7 +223,6 @@ module Doorkeeper
     def initialize(attributes = nil)
       @new_record = true
       @destroyed = false
-      @preloaded = {}
       @saved_changes = {}
       super()
       @original_attributes = current_attributes
@@ -527,7 +233,6 @@ module Doorkeeper
       initialize
       @new_record = false
       @destroyed = false
-      @preloaded = {}
       @saved_changes = {}
       attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
       @original_attributes = current_attributes
@@ -569,11 +274,6 @@ module Doorkeeper
     def saved_changes = @saved_changes || {}
     def saved_change_to_attribute?(name) = saved_changes.key?(name.to_s)
     def scopes_previously_changed? = saved_change_to_attribute?('scopes')
-
-    def association(name)
-      @preloaded ||= {}
-      @preloaded[name.to_sym] ||= PreloadedAssociation.new(name)
-    end
 
     def scopes
       Doorkeeper::OAuth::Scopes.from_string(self[:scopes])

@@ -4,7 +4,7 @@ class Settings::ApplicationsController < Settings::BaseController
   before_action :set_application, only: [:show, :update, :destroy, :regenerate]
 
   def index
-    @applications = current_user.applications.order(id: :desc).page(params[:page])
+    @applications = Doorkeeper::Application.owned_page(current_user.id, page: params[:page])
   end
 
   def show; end
@@ -17,7 +17,7 @@ class Settings::ApplicationsController < Settings::BaseController
   end
 
   def create
-    @application = current_user.applications.build(application_params)
+    @application = Doorkeeper::Application.new(application_params.merge(owner: current_user))
 
     if @application.save
       redirect_to settings_applications_path, notice: I18n.t('applications.created')
@@ -55,7 +55,7 @@ class Settings::ApplicationsController < Settings::BaseController
   private
 
   def set_application
-    @application = current_user.applications.find(params[:id])
+    @application = Doorkeeper::Application.find_owned!(current_user.id, params[:id])
   end
 
   def application_params

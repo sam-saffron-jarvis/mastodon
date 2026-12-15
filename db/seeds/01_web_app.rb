@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-unless Doorkeeper::Application.where(superapp: true).first
+unless Doorkeeper::Application.web_app
   Doorkeeper::Application.create!(
     {
       name: 'Web',

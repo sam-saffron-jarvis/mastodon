@@ -343,7 +343,7 @@ class SessionActivation
     return if access_token_id.present?
 
     self.access_token = Doorkeeper::AccessToken.create!(
-      application_id: Doorkeeper::Application.find_by(superapp: true)&.id,
+      application_id: Doorkeeper::Application.web_app&.id,
       resource_owner_id: user_id,
       scopes: DEFAULT_SCOPES.join(' '),
       expires_in: Doorkeeper.configuration.access_token_expires_in,

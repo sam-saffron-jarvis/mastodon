@@ -9,30 +9,18 @@ module DoorkeeperQueries
 
     Find = one 'SELECT to_jsonb(a) AS attributes FROM oauth_applications a WHERE a.id = :id LIMIT 1'
     FindByUid = one 'SELECT to_jsonb(a) AS attributes FROM oauth_applications a WHERE a.uid = :uid LIMIT 1'
-    Collection = many <<~SQL.squish
+    WebApp = one 'SELECT to_jsonb(a) AS attributes FROM oauth_applications a WHERE a.superapp ORDER BY a.id LIMIT 1'
+    ByCreationTime = many 'SELECT to_jsonb(a) AS attributes FROM oauth_applications a ORDER BY a.created_at, a.id'
+    CountOwned = value "SELECT COUNT(*) FROM oauth_applications WHERE owner_type = 'User' AND owner_id = :owner_id"
+    OwnedPage = many <<~SQL.squish
       SELECT to_jsonb(a) AS attributes FROM oauth_applications a
-      WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*uid*/ /*name*/ /*owner_id*/ /*owner_type*/
-        /*superapp*/ /*not_superapp*/ /*confidential*/ /*not_confidential*/ /*secret*/
-        /*order*/ /*limit*/ /*offset*/
+      WHERE a.owner_type = 'User' AND a.owner_id = :owner_id
+      ORDER BY a.id DESC LIMIT :limit OFFSET :offset
     SQL
-    Collection.optional(:ids, 'AND a.id = ANY(:ids::bigint[])')
-      .optional(:id, 'AND a.id = :id')
-      .optional(:id_null, 'AND FALSE')
-      .optional(:uid, 'AND a.uid = :uid')
-      .optional(:name, 'AND a.name = :name')
-      .optional(:owner_id, 'AND a.owner_id = :owner_id')
-      .optional(:owner_type, 'AND a.owner_type = :owner_type')
-      .optional(:superapp, 'AND a.superapp = TRUE')
-      .optional(:not_superapp, 'AND a.superapp = FALSE')
-      .optional(:confidential, 'AND a.confidential = TRUE')
-      .optional(:not_confidential, 'AND a.confidential = FALSE')
-      .optional(:secret, 'AND a.secret = :secret')
-      .optional(:by_id_desc, order: 'ORDER BY a.id DESC')
-      .optional(:by_id_asc, order: 'ORDER BY a.id ASC')
-      .optional(:by_created_at_desc, order: 'ORDER BY a.created_at DESC, a.id DESC')
-      .optional(:by_created_at_asc, order: 'ORDER BY a.created_at ASC, a.id ASC')
-      .optional(:limit, 'LIMIT :limit')
-      .optional(:offset, 'OFFSET :offset')
+    FindOwned = one <<~SQL.squish
+      SELECT to_jsonb(a) AS attributes FROM oauth_applications a
+      WHERE a.owner_type = 'User' AND a.owner_id = :owner_id AND a.id = :id
+    SQL
     CountAll = value 'SELECT COUNT(*) AS count FROM oauth_applications a'
     AuthorizedFor = many <<~SQL.squish
       SELECT to_jsonb(a) AS attributes FROM oauth_applications a
@@ -60,9 +48,7 @@ module DoorkeeperQueries
         superapp = :superapp, uid = :uid, updated_at = :updated_at, website = :website
       WHERE id = :id RETURNING id, updated_at
     SQL
-    UpdateNameByIds = exec 'UPDATE oauth_applications SET name = :name WHERE id = ANY(:ids::bigint[])'
     Delete = exec 'DELETE FROM oauth_applications WHERE id = :id'
-    DeleteByIds = exec 'DELETE FROM oauth_applications WHERE id = ANY(:ids::bigint[])'
   end
 
   module AccessTokenQueries

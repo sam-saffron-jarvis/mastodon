@@ -1393,10 +1393,6 @@ class User
 
   def can?(*args, &block) = role&.can?(*args, &block)
 
-  def applications
-    Doorkeeper::Application.where(owner_id: id, owner_type: 'User')
-  end
-
   def registered_security_keys
     @preloaded.fetch(:webauthn_credentials) { WebauthnCredential.for_user(persisted? ? id : nil) }
   end

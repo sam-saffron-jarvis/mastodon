@@ -7,6 +7,18 @@ RSpec.describe 'Settings / Exports' do
 
   before { sign_in user }
 
+  it 'lists only owned applications, newest first' do
+    older = Fabricate(:application, owner: user)
+    newer = Fabricate(:application, owner: user)
+    Fabricate(:application, owner: Fabricate(:user))
+
+    get settings_applications_path
+
+    expect(response).to have_http_status(:ok)
+    expect(Nokogiri::HTML(response.body).css('tbody tr td:first-child a').pluck('href'))
+      .to eq([settings_application_path(newer), settings_application_path(older)])
+  end
+
   describe 'GET /settings/application/:id' do
     context 'when user does not own application' do
       let(:application) { Fabricate :application }
@@ -39,6 +51,7 @@ RSpec.describe 'Settings / Exports' do
         .to change(Doorkeeper::Application, :count).by(1)
       expect(response)
         .to redirect_to(settings_applications_path)
+      expect(Doorkeeper::Application.owned_page(user.id, page: 1).map(&:name)).to eq(['My New App'])
     end
 
     it 'gracefully handles invalid nested params' do

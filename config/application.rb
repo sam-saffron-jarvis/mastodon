@@ -660,9 +660,7 @@ module Mastodon
         DoorkeeperQueries::ApplicationQueries::Insert
         DoorkeeperQueries::ApplicationQueries::InsertWithId
         DoorkeeperQueries::ApplicationQueries::UpdateAll
-        DoorkeeperQueries::ApplicationQueries::UpdateNameByIds
         DoorkeeperQueries::ApplicationQueries::Delete
-        DoorkeeperQueries::ApplicationQueries::DeleteByIds
         DoorkeeperQueries::AccessTokenQueries::Insert
         DoorkeeperQueries::AccessTokenQueries::InsertWithId
         DoorkeeperQueries::AccessTokenQueries::UpdateAll

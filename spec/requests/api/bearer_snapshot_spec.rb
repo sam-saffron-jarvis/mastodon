@@ -18,7 +18,9 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
   after do
     clean_up_posted_statuses
     Doorkeeper::AccessToken.where(id: @token&.id).delete_all
-    Doorkeeper::Application.where(id: @application&.id).delete_all
+    ApplicationRecord.with_connection do |connection|
+      connection.raw_connection.exec_params('DELETE FROM oauth_applications WHERE id = $1', [@application&.id])
+    end
     @user&.destroy!
     @account&.destroy! if @account&.persisted? && Account.exists?(@account.id)
   end
@@ -106,7 +108,9 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
       @account = user.account
       issue_token(owner_id: user.id, scopes: 'write:statuses')
       application_id = @application.id
-      interpose_after_throttle { Doorkeeper::Application.where(id: application_id).update_all(name: 'Updated at the controller boundary') }
+      interpose_after_throttle do |connection|
+        connection.raw_connection.exec_params('UPDATE oauth_applications SET name = $1 WHERE id = $2', ['Updated at the controller boundary', application_id]).cmd_tuples
+      end
 
       post '/api/v1/statuses', headers: bearer_headers, params: { status: 'Observe the current application name' }
 

@@ -23,6 +23,12 @@ RSpec.describe 'Apps' do
       }
     end
 
+    def registered_application
+      Doorkeeper::Application.find(response.parsed_body.fetch(:id)).tap do |app|
+        expect(app.name).to eq(client_name)
+      end
+    end
+
     context 'with valid params' do
       it 'creates an OAuth app', :aggregate_failures do
         subject
@@ -31,7 +37,7 @@ RSpec.describe 'Apps' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        app = Doorkeeper::Application.find_by(name: client_name)
+        app = registered_application
 
         expect(app).to be_present
         expect(app.scopes.to_s).to eq scopes
@@ -63,7 +69,7 @@ RSpec.describe 'Apps' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(Doorkeeper::Application.find_by(name: client_name)).to be_present
+        expect(registered_application).to be_present
 
         expect(response.parsed_body)
           .to include(
@@ -83,7 +89,7 @@ RSpec.describe 'Apps' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        app = Doorkeeper::Application.find_by(name: client_name)
+        app = registered_application
 
         expect(app).to be_present
         expect(app.scopes.to_s).to eq 'read'
@@ -116,7 +122,7 @@ RSpec.describe 'Apps' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(Doorkeeper::Application.find_by(name: client_name).scopes.to_s).to eq 'read'
+        expect(registered_application.scopes.to_s).to eq 'read'
       end
     end
 
@@ -179,7 +185,7 @@ RSpec.describe 'Apps' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        app = Doorkeeper::Application.find_by(name: client_name)
+        app = registered_application
 
         expect(app).to be_present
         expect(app.redirect_uri).to eq redirect_uris
@@ -203,7 +209,7 @@ RSpec.describe 'Apps' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        app = Doorkeeper::Application.find_by(name: client_name)
+        app = registered_application
 
         expect(app).to be_present
         expect(app.redirect_uri).to eq redirect_uris.join "\n"
@@ -275,7 +281,7 @@ RSpec.describe 'Apps' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        app = Doorkeeper::Application.find_by(name: client_name)
+        app = registered_application
 
         expect(app).to be_present
         expect(app.website).to eq website
