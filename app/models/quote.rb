@@ -365,11 +365,12 @@ class Quote
               end
               StatusGraphQueries::UpdateQuote.call(db, id: id, **attrs)
             end
+      created = new_record?
+      @state_before_last_save = @saved_snapshot&.fetch('state')
       assign_attributes(row.to_h)
-      @state_before_last_save = previous&.state
       mark_persisted
       parent.preload_quote(self) if parent && parent.id == status_id
-      update_quote_counts(db, previous, row) unless previous && legacy?
+      Quotes::Lifecycle.saved(transaction, self, previous_state: @state_before_last_save, created: created)
       if previous ? previous.state != state_value || previous.quoted_status_id != quoted_status_id : accepted?
         transaction.after_commit { reset_parent_cache! }
       end
@@ -425,7 +426,7 @@ class Quote
         previous = StatusGraphQueries::LockQuote.call(db, id: id)
         if previous
           StatusGraphQueries::DeleteQuote.call(db, id: id)
-          update_quote_counts(db, previous, nil)
+          Quotes::Lifecycle.destroyed(transaction, self)
           transaction.after_commit { reset_parent_cache! }
         end
       end
@@ -442,17 +443,6 @@ class Quote
       activity_uri: activity_uri, approval_uri: approval_uri, legacy: legacy?, state: state_value,
       created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6),
     }
-  end
-
-  def update_quote_counts(db, previous, current)
-    accepted_state = STATES.index('accepted')
-    previous_target = previous.quoted_status_id if previous&.state == accepted_state
-    current_target = current.quoted_status_id if current&.state == accepted_state
-    return if previous_target == current_target
-
-    StatusGraphQueries::DecrementQuoteCount.call(db, status_id: previous_target) if previous_target
-    StatusGraphQueries::IncrementQuoteCount.call(db, status_id: current_target) if current_target
-    @quoted_status&.reset_status_stat
   end
 
   def reset_association_caches_for_reload

@@ -83,10 +83,6 @@ class StatusStat
 
       Status::Collection.new { [find_by(attrs)].compact }
     end
-
-    def native_quote_counter_available? = false
-    def standalone_quote_counter_enabled? = false
-    def try_standalone_quote_counter(_status) = nil
   end
 
   def status

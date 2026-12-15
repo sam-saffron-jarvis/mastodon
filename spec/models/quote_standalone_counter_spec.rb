@@ -2,51 +2,18 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Standalone quote counter', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_tests: false do
   let(:status) { Fabricate(:status) }
   let(:target) { Fabricate(:status, visibility: :public) }
-  let(:quote) { Quote.create!(status:, quoted_status: target) }
-  let(:pool) { StatusStat.connection_pool }
-  let(:acceptance_grants) { Rails.application.config.x.qsql_direct_write_grants.fetch(:quote_acceptance) }
-  let(:counter_grants) { Rails.application.config.x.qsql_direct_write_grants.fetch(:quote_counter) }
-  let(:sample) { NativeStatusCreationQueries::ParentStatusStat }
-  let(:insert) { NativeStatusCreationQueries::InsertQuoteTargetStat.variant }
-  let(:update) { NativeStatusCreationQueries::UpdateQuoteTargetStat.variant(:updated_at) }
+  let!(:quote) { Quote.create!(status:, quoted_status: target) }
+  let(:sample) { StatusGraphQueries::StatusStatForStatus }
+  let(:insert) { StatusGraphQueries::InsertStatusStat }
+  let(:update) { StatusGraphQueries::UpdateStatusStat }
 
-  around do |example|
-    ClimateControl.modify(QSQL_QUOTE_STANDALONE_ACCEPTANCE_EXPERIMENT: '1', QSQL_QUOTE_STANDALONE_COUNTER_EXPERIMENT: '1') { example.run }
-  end
-
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    allow(Qsql.direct_source).to receive(:with).and_call_original
-    quote.status.account
-    quote.quoted_status.account
-    target.association(:status_stat).reset
-    # Production preloads this model's schema and primary key at boot.
-    StatusStat.load_schema
-    StatusStat.primary_key
-    pool.release_connection
-  end
-
-  it 'releases acceptance before sampling, independently commits the insert, then deletes both caches without a Rails checkout', :aggregate_failures do
-    acceptance_released = counter_committed = counter_released = false
-    expect(pool).not_to receive(:checkout)
-    expect(Qsql.direct_source).to receive(:with).with(connection_owner: Quote, allowed_writes: acceptance_grants).once.ordered.and_wrap_original do |with, **options, &acceptance|
-      with.call(**options, &acceptance).tap { acceptance_released = true }
-    end
-    expect(Qsql.direct_source).to receive(:with).with(connection_owner: StatusStat, allowed_writes: counter_grants).once.ordered.and_wrap_original do |with, **options, &counter|
-      expect(acceptance_released).to be(true)
-      with.call(**options) do |db|
-        allow(db.pg).to receive(:exec).and_call_original
-        expect(db.pg).to receive(:exec).with('COMMIT').once.and_wrap_original do |exec, sql, &result|
-          exec.call(sql, &result).tap { counter_committed = true }
-        end
-        counter.call(db)
-      end.tap { counter_released = true }
-    end
+  it 'samples after the quote commits, independently commits the counter insert, then invalidates both caches', :aggregate_failures do
     expect(sample).to receive(:call).with(anything, status_id: target.id).once.ordered.and_wrap_original do |read, db, **binds|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
+      expect(independently { |connection| StatusGraphQueries::FindQuote.call(connection, id: quote.id) }.state).to eq(1)
       read.call(db, **binds)
     end
     expect(insert).to receive(:call).once.ordered.and_wrap_original do |write, db, **binds|
@@ -54,160 +21,154 @@ RSpec.describe 'Standalone quote counter', :clean_committed_records, use_transac
       expect(binds).to include(status_id: target.id, quotes_count: 1)
       write.call(db, **binds)
     end
-    expect_cache_deletion { expect(counter_committed && counter_released).to be(true) }
+    expect_cache_deletion { expect(committed_count).to eq(1) }
 
-    quote.accept!(native_sql: true)
+    quote.accept!
 
-    expect(quote).to be_accepted
+    expect(quote.reload).to be_accepted
     expect(target.status_stat).to be_persisted
-    expect(target.status_stat.saved_change_to_quotes_count).to eq([0, 1])
+    expect(target.status_stat.status).to equal(target)
     expect(target.quotes_count).to eq(1)
   end
 
-  it 'updates the loaded, clamped count by its primary key without resampling', :aggregate_failures do
+  it 'updates the loaded, clamped count by its primary key without resampling or overwriting an unrelated row', :aggregate_failures do
     row = StatusStat.create!(status: target, quotes_count: -3)
-    target.association(:status_stat).reset
+    unrelated = StatusStat.create!(status: Fabricate(:status), quotes_count: 10)
     snapshot = target.status_stat
-    StatusStat.where(id: row.id).update_all(quotes_count: 8)
-    pool.release_connection
-    expect(pool).not_to receive(:checkout)
+    StatusStat.find(row.id).update_columns(quotes_count: 8)
     expect(sample).not_to receive(:call)
     expect(insert).not_to receive(:call)
-    expect(update).to receive(:call).with(anything, id: row.id, quotes_count: 1, updated_at: kind_of(Time)).once.and_call_original
+    expect(update).to receive(:call).with(anything, hash_including(id: row.id, quotes_count: 1, write_quotes_count: true)).once.and_call_original
 
-    travel(1.minute) { quote.accept!(native_sql: true) }
+    quote.accept!
 
     expect(target.status_stat).to equal(snapshot)
-    expect(snapshot.saved_change_to_quotes_count).to eq([-3, 1])
+    expect(snapshot).not_to be_changed
+    expect(snapshot.quotes_count).to eq(1)
+    expect(row.reload.quotes_count).to eq(1)
+    expect(unrelated.reload.quotes_count).to eq(10)
   end
 
-  it 'uses the Rails association query-cache entry rather than refreshing a known snapshot', :aggregate_failures do
-    row = StatusStat.create!(status: target, quotes_count: 2)
-    target.association(:status_stat).reset
-    pool.release_connection
-    expect(Qsql.direct_source).to receive(:with).with(connection_owner: Quote, allowed_writes: acceptance_grants).and_wrap_original do |with, **options, &acceptance|
-      with.call(**options, &acceptance).tap do
-        expect(Status.find(target.id).quotes_count).to eq(2)
-        Thread.new { StatusStat.with_connection { StatusStat.find(row.id).update_columns(quotes_count: 8) } }.value
-        pool.release_connection
-      end
+  it 'samples a stat committed independently after acceptance rather than using a stale count', :aggregate_failures do
+    observed = false
+    allow(sample).to receive(:call).with(anything, status_id: target.id).and_wrap_original do |read, db, **binds|
+      next read.call(db, **binds) if observed
+
+      observed = true
+      independently(allowed_writes: [insert.label]) { |connection| insert.call(connection, **stat_binds(quotes_count: 8)) }
+      read.call(db, **binds)
     end
-    expect(Qsql.direct_source).not_to receive(:with).with(connection_owner: StatusStat, allowed_writes: counter_grants)
-    expect(sample).not_to receive(:call)
-    expect(update).not_to receive(:call)
 
-    StatusStat.cache { quote.accept!(native_sql: true) }
+    quote.accept!
 
-    expect(row.reload.quotes_count).to eq(3)
+    expect(observed).to be(true)
+    expect(committed_count).to eq(9)
   end
 
-  it 'leaves validation-time clamps to the Rails save', :aggregate_failures do
+  it 'persists validation-time clamps on the sampled stat', :aggregate_failures do
     row = StatusStat.create!(status: target, quotes_count: 2)
     row.update_columns(untrusted_favourites_count: -3)
-    target.association(:status_stat).reset
-    pool.release_connection
-    expect(update).not_to receive(:call)
-    expect(insert).not_to receive(:call)
+    target.reset_status_stat
+    expect(update).to receive(:call).with(anything, hash_including(id: row.id, untrusted_favourites_count: 0, write_untrusted_favourites_count: true)).once.and_call_original
 
-    quote.accept!(native_sql: true)
+    quote.accept!
 
     expect(row.reload).to have_attributes(quotes_count: 3, untrusted_favourites_count: 0)
   end
 
-  it 'persists extra dirty columns on the loaded stat via Rails', :aggregate_failures do
+  it 'persists extra dirty columns on the loaded stat without overwriting unrelated changes', :aggregate_failures do
     row = StatusStat.create!(status: target, quotes_count: 2)
-    target.association(:status_stat).reset
     target.status_stat.replies_count = 7
-    pool.release_connection
-    expect(Qsql.direct_source).not_to receive(:with).with(connection_owner: StatusStat, allowed_writes: counter_grants)
+    StatusStat.find(row.id).update_columns(favourites_count: 5)
     expect(sample).not_to receive(:call)
-    expect(update).not_to receive(:call)
-    expect(insert).not_to receive(:call)
 
-    quote.accept!(native_sql: true)
+    quote.accept!
 
-    expect(row.reload).to have_attributes(quotes_count: 3, replies_count: 7)
-  end
-
-  it 'leaves scoped writes to Rails rather than updating by id alone', :aggregate_failures do
-    row = StatusStat.create!(status: target, quotes_count: 2)
-    target.status_stat
-    pool.release_connection
-    expect(Qsql.direct_source).not_to receive(:with).with(connection_owner: StatusStat, allowed_writes: counter_grants)
-
-    StatusStat.where(id: -1).scoping(all_queries: true) { quote.accept!(native_sql: true) }
-
-    expect(quote.reload).to be_accepted
-    expect(row.reload.quotes_count).to eq(2)
+    expect(row.reload).to have_attributes(quotes_count: 3, replies_count: 7, favourites_count: 5)
   end
 
   it 'does not recreate a sampled row deleted before the update', :aggregate_failures do
     row = StatusStat.create!(status: target, quotes_count: 2)
-    target.association(:status_stat).reset
-    pool.release_connection
+    target.reset_status_stat
     expect(update).to receive(:call).once.and_wrap_original do |write, db, **binds|
-      Thread.new { StatusStat.with_connection { StatusStat.where(id: row.id).delete_all } }.value
-      expect(write.call(db, **binds)).to eq(0)
-      0
+      query = StatusGraphQueries::DeleteStatusStat
+      independently(allowed_writes: [query.label]) { |connection| query.call(connection, id: row.id) }
+      write.call(db, **binds).tap { |result| expect(result).to be_nil }
     end
     expect(insert).not_to receive(:call)
     expect_cache_deletion
 
-    travel(1.minute) { quote.accept!(native_sql: true) }
+    quote.accept!
 
     expect(quote.reload).to be_accepted
-    expect(StatusStat.exists?(status_id: target.id)).to be(false)
+    expect(committed_count).to be_nil
   end
 
   it 'does not upsert or replay a conflicting first insert', :aggregate_failures do
-    expect(insert).to receive(:call).once.and_wrap_original do |write, db, **binds|
-      Thread.new { StatusStat.with_connection { StatusStat.create!(status_id: target.id, quotes_count: 8) } }.value
+    allow(insert).to receive(:call).with(anything, hash_including(quotes_count: 8)).and_call_original
+    expect(insert).to receive(:call).with(anything, hash_including(quotes_count: 1)).once.and_wrap_original do |write, db, **binds|
+      independently(allowed_writes: [insert.label]) { |connection| insert.call(connection, **stat_binds(quotes_count: 8)) }
       write.call(db, **binds)
     end
     expect(update).not_to receive(:call)
     expect_no_cache_deletion
 
-    expect { quote.accept!(native_sql: true) }.to raise_error(ActiveRecord::RecordNotUnique)
+    expect { quote.accept! }.to raise_error(ActiveRecord::RecordNotUnique)
 
     expect(quote.reload).to be_accepted
-    expect(StatusStat.find_by!(status_id: target.id).quotes_count).to eq(8)
+    expect(committed_count).to eq(8)
   end
 
-  it 'rolls back only the counter and restores the new stat when the write result is lost', :aggregate_failures do
+  it 'rolls back only the counter and leaves the unpersisted stat after a failed write', :aggregate_failures do
     expect(insert).to receive(:call).once.and_wrap_original do |write, db, **binds|
       write.call(db, **binds)
       raise IOError, 'lost counter write result'
     end
     expect_no_cache_deletion
 
-    expect { quote.accept!(native_sql: true) }.to raise_error(IOError, 'lost counter write result')
+    expect { quote.accept! }.to raise_error(IOError, 'lost counter write result')
 
     expect(quote.reload).to be_accepted
     expect(target.status_stat).to be_new_record
     expect(target.status_stat.id).to be_nil
-    expect(target.status_stat.changes_to_save.fetch('quotes_count')).to eq([0, 1])
-    expect(StatusStat.exists?(status_id: target.id)).to be(false)
+    expect(target.status_stat.quotes_count).to eq(1)
+    expect(committed_count).to be_nil
   end
 
-  it 'does not replay the counter or delete caches after losing COMMIT acknowledgement', :aggregate_failures do
-    expect(insert).to receive(:call).once.and_call_original
-    expect_no_cache_deletion
-    expect(Qsql.direct_source).to receive(:with).with(connection_owner: StatusStat, allowed_writes: counter_grants).once.and_wrap_original do |with, **options, &counter|
-      with.call(**options) do |db|
-        allow(db.pg).to receive(:exec).and_call_original
-        expect(db.pg).to receive(:exec).with('COMMIT').once.and_wrap_original do |exec, sql, &result|
-          exec.call(sql, &result)
-          raise PG::ConnectionBad, "lost counter commit acknowledgement\n"
-        end
-        counter.call(db)
+  it 'does not replay or invalidate caches after losing the counter COMMIT acknowledgement', :aggregate_failures do
+    insert_returned = false
+    expect(insert).to receive(:call).once.and_wrap_original do |write, db, **binds|
+      write.call(db, **binds).tap { insert_returned = true }
+    end
+    allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+      commit.call
+      if insert_returned
+        insert_returned = false
+        raise ActiveRecord::ConnectionFailed, 'lost counter COMMIT acknowledgement'
       end
     end
+    expect_no_cache_deletion
 
-    expect { quote.accept!(native_sql: true) }.to raise_error(ActiveRecord::ConnectionFailed, /lost counter commit acknowledgement/)
+    expect { quote.accept! }.to raise_error(ActiveRecord::ConnectionFailed, /lost counter COMMIT acknowledgement/)
 
     expect(quote.reload).to be_accepted
-    expect(target.status_stat).to be_persisted
-    expect(StatusStat.find_by!(status_id: target.id).quotes_count).to eq(1)
+    expect(committed_count).to eq(1)
+  end
+
+  def stat_binds(quotes_count:)
+    now = Time.current.getutc.floor(6)
+    { status_id: target.id, quotes_count:, replies_count: 0, reblogs_count: 0, favourites_count: 0,
+      untrusted_favourites_count: nil, untrusted_reblogs_count: nil, created_at: now, updated_at: now }
+  end
+
+  def independently(allowed_writes: nil, &block)
+    Qsql.direct_source.with(connection_owner: ApplicationRecord, allowed_writes: allowed_writes, &block)
+  end
+
+  def committed_count
+    ApplicationRecord.with_connection do |connection|
+      connection.select_value("SELECT quotes_count FROM status_stats WHERE status_id = #{connection.quote(target.id)}")
+    end
   end
 
   def expect_cache_deletion
