@@ -1052,6 +1052,27 @@ class MediaAttachment
     true
   end
 
+  def set_processing_state!(state)
+    processing = PROCESSING_STATES.index(state.to_s)
+    raise ArgumentError, "Unsupported media processing state: #{state}" unless processing
+
+    write_processing_result(MediaAttachmentQueries::SetProcessingState, processing: processing)
+  end
+
+  def finish_processing!
+    raise Mastodon::Persistence::RecordInvalid, self unless valid?
+
+    # While the original is being transcoded, the owner can still update its
+    # description, focus, or thumbnail. Merge only the processed original.
+    write_processing_result(MediaAttachmentQueries::CompleteProcessing,
+                            processing: PROCESSING_STATES.index('complete'), type: type_value, file_file_name: file_file_name,
+                            file_content_type: file_content_type, file_file_size: file_file_size,
+                            file_updated_at: file_updated_at&.getutc&.floor(6), file_storage_schema_version: file_storage_schema_version,
+                            original_metadata: (file_meta || {}).with_indifferent_access.slice(:original)) do
+      flush_attachments
+    end
+  end
+
   def delete
     self.class.write { |db| StatusGraphQueries::DeleteMediaAttachment.call(db, id: id) } if persisted?
     mark_destroyed
@@ -1075,6 +1096,23 @@ class MediaAttachment
   alias destroy! destroy
 
   private
+
+  def write_processing_result(query, **binds)
+    self.class.write do |db, transaction|
+      row = query.call(db, id: id, updated_at: Time.now.utc.floor(6), **binds)
+      raise Mastodon::Persistence::RecordNotFound unless row
+
+      yield if block_given?
+      row.to_h.symbolize_keys.except(:status_id).each do |name, value|
+        self[name] = value
+        @saved_snapshot[name.to_s] = self[name] if @saved_snapshot
+      end
+      if row.status_id
+        cache_key = "v3:statuses/#{row.status_id}"
+        transaction.after_commit { Rails.cache.delete(cache_key) }
+      end
+    end
+  end
 
   def reset_association_caches_for_reload
     %i(@account @status @file_attachment @thumbnail_attachment @previous_snapshot).each do |ivar|

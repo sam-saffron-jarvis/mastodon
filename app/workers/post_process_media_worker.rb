@@ -8,28 +8,18 @@ class PostProcessMediaWorker
   sidekiq_retries_exhausted do |msg|
     media_attachment_id = msg['args'].first
 
-    media_attachment = MediaAttachment.find(media_attachment_id)
-    media_attachment.processing = :failed
-    media_attachment.save
-  rescue Mastodon::Persistence::RecordNotFound
-    true
+    MediaAttachment.find(media_attachment_id).set_processing_state!(:failed)
 
     Sidekiq.logger.error("Processing media attachment #{media_attachment_id} failed with #{msg['error_message']}")
+  rescue Mastodon::Persistence::RecordNotFound
+    true
   end
 
   def perform(media_attachment_id)
     media_attachment = MediaAttachment.find(media_attachment_id)
-    media_attachment.processing = :in_progress
-    media_attachment.save
-
-    # Because paperclip-av-transcoder overwrites this attribute
-    # we will save it here and restore it after reprocess is done
-    previous_meta = media_attachment.file_meta
-
+    media_attachment.set_processing_state!(:in_progress)
     media_attachment.file.reprocess!(:original)
-    media_attachment.processing = :complete
-    media_attachment.file_meta = previous_meta.to_h.merge(media_attachment.file_meta.to_h).with_indifferent_access.slice(*MediaAttachment::META_KEYS)
-    media_attachment.save
+    media_attachment.finish_processing!
   rescue Mastodon::Persistence::RecordNotFound
     true
   end
