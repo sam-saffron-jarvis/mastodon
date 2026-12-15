@@ -374,6 +374,7 @@ module Mastodon
         StatusGraphQueries::InsertPreviewCardTrend StatusGraphQueries::UpdatePreviewCardTrend StatusGraphQueries::DeletePreviewCardTrend
         StatusGraphQueries::InsertPreviewCardProvider StatusGraphQueries::UpdatePreviewCardProvider StatusGraphQueries::DeletePreviewCardProvider
         StatusGraphQueries::InsertCustomEmoji StatusGraphQueries::UpdateCustomEmoji StatusGraphQueries::DeleteCustomEmoji
+        StatusGraphQueries::AccountConversationsContainingStatus
         StatusGraphQueries::InsertAccountConversation StatusGraphQueries::UpdateAccountConversation StatusGraphQueries::DeleteAccountConversation
         FeaturedCollections::Queries::InsertCollection FeaturedCollections::Queries::UpdateCollection FeaturedCollections::Queries::DeleteCollection
         FeaturedCollections::Queries::InsertCollectionItem FeaturedCollections::Queries::UpdateCollectionItem FeaturedCollections::Queries::DeleteCollectionItem
@@ -407,6 +408,7 @@ module Mastodon
         AccountQueries::UpdateAll
         AccountQueries::Delete
         UserQueries::EraseInactiveSignupIps
+        UserQueries::ConsumeOtp UserQueries::ConsumeOtpBackupCode
         UserQueries::LockForAccountSecurity
         UserQueries::Insert
         UserQueries::InsertWithId
@@ -755,6 +757,7 @@ module Mastodon
         AccountPurgeQueries::DeleteGeneratedAnnualReports
       ).freeze,
       status_removal: %w(
+        BatchedRemoveStatusQueries::DeleteVacuumedStatuses
         BatchedRemoveStatusQueries::DeleteStatusesByIds
         BatchedRemoveStatusQueries::DeletePreviewCardsStatusesByStatusIds
       ).freeze,

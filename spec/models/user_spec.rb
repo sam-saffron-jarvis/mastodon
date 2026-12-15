@@ -880,4 +880,36 @@ RSpec.describe User do
       expect(user.registered_security_keys).to be_empty
     end
   end
+
+  describe 'standalone two-factor persistence', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    let(:owner) { Fabricate(:user, otp_required_for_login: true, otp_secret: described_class.generate_otp_secret) }
+
+    it 'consumes a timestep once, even when two readers loaded it before the first write' do
+      freeze_time do
+        code = owner.current_otp
+        other = described_class.find(owner.id)
+
+        with_standalone_writer do
+          expect(owner.validate_and_consume_otp!(code)).to be(true)
+          expect(other.validate_and_consume_otp!(code)).to be(false)
+        end
+        expect(other.reload.consumed_timestep).to eq(owner.consumed_timestep)
+      end
+    end
+
+    it 'removes only the redeemed backup code, including when an old copy is presented' do
+      codes = owner.generate_otp_backup_codes!
+      owner.save!
+      other = described_class.find(owner.id)
+
+      with_standalone_writer do
+        expect(owner.invalidate_otp_backup_code!(codes.first)).to be(true)
+        expect(other.invalidate_otp_backup_code!(codes.first)).to be(false)
+        expect(other.reload.invalidate_otp_backup_code!(codes.last)).to be(true)
+      end
+      expect(owner.reload.otp_backup_codes.size).to eq(codes.size - 2)
+    end
+  end
 end

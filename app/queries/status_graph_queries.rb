@@ -1069,21 +1069,6 @@ module StatusGraphQueries
   MediaForStatusIds = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments WHERE status_id = ANY(:ids::bigint[]) ORDER BY id ASC
   SQL
-  InsertMediaAttachment = one <<~SQL
-    INSERT INTO media_attachments (
-      account_id, status_id, scheduled_status_id, blurhash, description, file_content_type,
-      file_file_name, file_file_size, file_meta, file_storage_schema_version, file_updated_at,
-      processing, remote_url, shortcode, thumbnail_content_type, thumbnail_file_name,
-      thumbnail_file_size, thumbnail_remote_url, thumbnail_storage_schema_version,
-      thumbnail_updated_at, type, created_at, updated_at
-    ) VALUES (
-      :account_id, :status_id, :scheduled_status_id, :blurhash, :description, :file_content_type,
-      :file_file_name, :file_file_size, :file_meta::json, :file_storage_schema_version, :file_updated_at,
-      :processing, :remote_url, :shortcode, :thumbnail_content_type, :thumbnail_file_name,
-      :thumbnail_file_size, :thumbnail_remote_url, :thumbnail_storage_schema_version,
-      :thumbnail_updated_at, :type, :created_at, :updated_at
-    ) RETURNING *
-  SQL
   UpdateMediaAttachment = one <<~SQL
     UPDATE media_attachments SET account_id = :account_id, status_id = :status_id,
       scheduled_status_id = :scheduled_status_id, blurhash = :blurhash, description = :description,
