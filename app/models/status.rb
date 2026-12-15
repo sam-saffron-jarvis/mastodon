@@ -549,7 +549,7 @@ class Status
     MODEL = MediaAttachment
 
     def ordered
-      sort_by(&:id)
+      OrderedMediaList.new(owner, sort_by { |record| record.id || 0 })
     end
 
     def build(attributes = {})
@@ -563,6 +563,14 @@ class Status
       super(media)
       @owner.persist_added_media(media)
       self
+    end
+  end
+
+  class OrderedMediaList < MediaList
+    private
+
+    def read_records
+      super.sort_by(&:id)
     end
   end
 
@@ -646,6 +654,12 @@ class Status
   class TaggedObjectList < AssociationList
     QUERY = StatusGraphQueries::TaggedObjectsForStatus
     MODEL = TaggedObject
+
+    def create!(attributes = {})
+      tagged = TaggedObject.create!(attributes, status: owner)
+      push(tagged)
+      tagged
+    end
   end
 
   def tagged_objects
