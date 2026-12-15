@@ -41,18 +41,20 @@ RSpec.describe ActivityPub::Activity::Delete do
       before do
         stub_request(:post, 'http://example.com/inbox').to_return(status: 200)
         follower.follow!(reblogger)
-        subject.perform
       end
 
       it 'deletes sender\'s status' do
-        expect(Status.find_by(id: status.id)).to be_nil
+        expect { subject.perform }.to change { Status.find_by(id: status.id) }.to(nil)
       end
 
-      it 'sends delete activity to followers of rebloggers', :inline_jobs do
-        expect(a_request(:post, 'http://example.com/inbox')).to have_been_made.once
+      it 'sends the signed Delete once to followers of local rebloggers', :inline_jobs do
+        2.times { subject.perform }
+
+        expect(a_request(:post, follower.inbox_url).with(body: hash_including('type' => 'Delete', 'object' => object_json))).to have_been_made.once
       end
 
       it 'deletes the reblog' do
+        subject.perform
         expect { reblog.reload }.to raise_error(ActiveRecord::RecordNotFound)
       end
     end
