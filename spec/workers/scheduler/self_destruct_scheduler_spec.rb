@@ -68,10 +68,9 @@ RSpec.describe Scheduler::SelfDestructScheduler do
 
         context 'with a reach filter' do
           before do
-            account.reach_filter ||= account.create_reach_filter
-
-            account.reach_filter.add('host.example')
-            account.reach_filter.save!
+            filter = account.reach_filter || AccountReachFilter.new(account:)
+            filter.add('host.example')
+            filter.save!
           end
 
           it 'deletes local accounts marked for deletion' do
@@ -82,6 +81,8 @@ RSpec.describe Scheduler::SelfDestructScheduler do
 
             expect(ActivityPub::DeliveryWorker)
               .to have_enqueued_sidekiq_job(match_json_values(type: 'Delete', signature: be_present), account.id, other_account.inbox_url)
+            expect(ActivityPub::DeliveryWorker)
+              .to_not have_enqueued_sidekiq_job(anything, account.id, another_account.inbox_url)
 
             expect(account.reload.requested_deletion_at).to be > 1.day.ago
             expect { deletion_request.reload }.to raise_error(ActiveRecord::RecordNotFound)

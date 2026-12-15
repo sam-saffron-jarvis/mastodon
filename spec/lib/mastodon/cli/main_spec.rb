@@ -27,6 +27,7 @@ RSpec.describe Mastodon::CLI::Main do
     context 'with self destruct mode enabled' do
       before do
         allow(SelfDestructHelper).to receive(:self_destruct?).and_return(true)
+        Account.representative.update!(requested_deletion_at: 1.day.ago)
       end
 
       context 'with pending accounts' do

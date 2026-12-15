@@ -30,7 +30,7 @@ RSpec.describe Mastodon::CLI::Upgrade do
     end
 
     context 'with an attachment using a previous storage schema' do
-      let(:attachment) { Fabricate(:media_attachment) }
+      let(:attachment) { Fabricate(:media_attachment, remote_url: 'https://example.com/file.jpg') }
 
       before do
         current_path = attachment.file.path

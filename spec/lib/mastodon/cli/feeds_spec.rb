@@ -24,8 +24,8 @@ RSpec.describe Mastodon::CLI::Feeds do
         active = Fabricate(:user)
         dormant = Fabricate(:user, current_sign_in_at: 1.month.ago)
         unconfirmed = Fabricate(:user, confirmed_at: nil)
-        suspended = Fabricate(:user, account_attributes: { suspended: true })
-        deleting = Fabricate(:user, account_attributes: { requested_deletion: true })
+        suspended = Fabricate(:user, account_attributes: { suspended_at: Time.current })
+        deleting = Fabricate(:user, account_attributes: { requested_deletion_at: Time.current })
         stub_const('FeedMaintenance::BATCH_SIZE', 1)
         allow(FeedManager.instance).to receive(:populate_home)
 
