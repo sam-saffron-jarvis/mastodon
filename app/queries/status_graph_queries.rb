@@ -831,6 +831,15 @@ module StatusGraphQueries
   ConversationByParentStatus = one 'SELECT * FROM conversations WHERE parent_status_id = :parent_status_id LIMIT 1'
 
   FindQuote = one 'SELECT * FROM quotes WHERE id = :id'
+  QuoteSelection = many <<~SQL
+    SELECT * FROM quotes WHERE TRUE /*account_id*/ /*id*/ /*quoted_account_id*/ /*quoted_status_id*/ /*status_id*/
+    ORDER BY id
+  SQL
+  QuoteSelection.optional(:account_id, 'AND account_id = :account_id')
+    .optional(:id, 'AND id = :id')
+    .optional(:quoted_account_id, 'AND quoted_account_id = :quoted_account_id')
+    .optional(:quoted_status_id, 'AND quoted_status_id = :quoted_status_id')
+    .optional(:status_id, 'AND status_id = :status_id')
   FindAcceptedQuoteAuthorization = one <<~SQL
     SELECT * FROM quotes WHERE id = :id AND quoted_account_id = :quoted_account_id AND state = 1
   SQL

@@ -277,6 +277,20 @@ class Quote
       row && instantiate(row.to_h.stringify_keys)
     end
 
+    def where(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      keys = attrs.keys.sort
+      allowed = %i(account_id id quoted_account_id quoted_status_id status_id)
+      raise ArgumentError, "Unsupported Quote condition: #{attributes.inspect}" if keys.empty? || (keys - allowed).any?
+
+      binds = attrs.transform_values { |value| cast_id(value) }
+      Status::Collection.new do
+        next [] if binds.value?(nil)
+
+        read { |db| StatusGraphQueries::QuoteSelection.variant(*keys).call(db, **binds) }.map { |row| instantiate(row.to_h) }
+      end
+    end
+
     def find_accepted_authorization!(id, quoted_account_id:)
       cast = cast_id(id)
       row = cast && read do |db|
@@ -333,7 +347,7 @@ class Quote
 
     now = Time.now.utc
     self.created_at ||= now
-    self.updated_at = now if persisted? || updated_at.nil?
+    self.updated_at = now if updated_at.nil? || (persisted? && changed? && !changes.key?('updated_at'))
 
     self.class.write do |db, transaction|
       previous = persisted? ? StatusGraphQueries::LockQuote.call(db, id: id) : nil
@@ -386,6 +400,11 @@ class Quote
   def update!(attributes)
     assign_attributes(attributes)
     save!
+  end
+
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save(validate: false)
   end
 
   def touch
@@ -444,8 +463,10 @@ class Quote
   end
 
   def set_accounts
-    self.account = status&.account unless account_id
-    self.quoted_account = quoted_status&.account unless quoted_account_id
+    parent = status
+    target = quoted_status
+    self.account = parent.account if parent && (account_id.nil? || account_id != parent.account_id)
+    self.quoted_account = target.account if target && (quoted_account_id.nil? || quoted_account_id != target.account_id)
   end
 
   def validate_visibility
