@@ -10,6 +10,9 @@ RSpec.describe EntityCache do
     it 'finds projected local and remote accounts case-insensitively', :aggregate_failures do
       local_account
       remote_account
+      allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+      expect(EntityCacheQueries::Mention.variant(:local)).to receive(:call).once.and_call_original
+      expect(described_class.instance.mention('alice', nil)).to eq(local_account)
 
       expect(described_class.instance.mention('ALICE', nil)).to eq(local_account)
       expect(described_class.instance.mention('BOB', 'REMOTE.TEST')).to eq(remote_account)
@@ -42,9 +45,11 @@ RSpec.describe EntityCache do
       stale = Fabricate(:custom_emoji, domain: remote_domain, visible_in_picker: true)
       fresh = Fabricate(:custom_emoji, domain: remote_domain)
       local = Fabricate(:custom_emoji)
-      stale_key = cache_lookup.to_key(:emoji, stale.shortcode, remote_domain)
-      cache.write(stale_key, stale)
-      stale.update_columns(visible_in_picker: false)
+      expect(cache_lookup.emoji([stale.shortcode], remote_domain)).to eq([stale])
+      # Simulate an external edit without the normal invalidation callback.
+      ApplicationRecord.with_connection do |connection|
+        connection.raw_connection.exec_params('UPDATE custom_emojis SET visible_in_picker = FALSE WHERE id = $1', [stale.id])
+      end
       expect(HomeStatusRenderReads).to receive(:with).with(connection_owner: CustomEmoji).once.and_call_original
 
       mixed = cache_lookup.emoji([stale.shortcode, local.shortcode, fresh.shortcode], remote_domain, source: HomeStatusRenderReads)

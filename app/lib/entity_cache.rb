@@ -23,33 +23,37 @@ class EntityCache
   end
 
   def mention(username, domain)
-    Rails.cache.fetch(to_key(:mention, username, domain), expires_in: MAX_EXPIRATION) do
+    attributes = Rails.cache.fetch(to_key(:mention, username, domain), expires_in: MAX_EXPIRATION) do
       find_mention(username, domain) unless domain == 'handle.invalid'
     end
+    Account.instantiate(attributes) if attributes
   end
 
   def emoji(shortcodes, domain, source: nil)
     shortcodes = Array(shortcodes)
     return [] if shortcodes.empty?
 
-    cached       = Rails.cache.read_multi(*shortcodes.map { |shortcode| to_key(:emoji, shortcode, domain) })
-    uncached_ids = []
-
-    shortcodes.each do |shortcode|
-      uncached_ids << shortcode unless cached.key?(to_key(:emoji, shortcode, domain))
+    keys = shortcodes.map { |shortcode| to_key(:emoji, shortcode, domain) }
+    cached = Rails.cache.read_multi(*keys)
+    fresh = {}
+    # A partial miss refreshes the entire set for the next request. This
+    # response keeps the snapshot it already read for each cache hit.
+    unless keys.all? { |key| cached.key?(key) }
+      fresh = find_emojis(shortcodes, domain, source || Qsql.source)
+      fresh.each do |code, attributes|
+        Rails.cache.write(to_key(:emoji, code, domain), attributes, expires_in: MAX_EXPIRATION)
+      end
     end
 
-    if uncached_ids.empty?
-      uncached = {}
-    else
-      uncached = find_emojis(shortcodes, domain, source || Qsql.source)
-      uncached.each_value { |item| Rails.cache.write(to_key(:emoji, item.shortcode, domain), item, expires_in: MAX_EXPIRATION) }
+    shortcodes.each_with_index.filter_map do |shortcode, index|
+      attributes = cached[keys[index]] || fresh[shortcode]
+      CustomEmoji.instantiate(attributes) if attributes
     end
-
-    shortcodes.filter_map { |shortcode| cached[to_key(:emoji, shortcode, domain)] || uncached[shortcode] }
   end
 
   def to_key(type, *ids)
+    # Keep plain row hashes separate from older serialized model instances.
+    type = "#{type}:row" if type == :emoji || type == :mention
     "#{type}:#{ids.compact.map(&:downcase).join(':')}"
   end
 
@@ -63,18 +67,16 @@ class EntityCache
         domain.nil? ? query.variant(:local).call(db, username:) : query.variant(:remote).call(db, username:, domain: domain.downcase)
       end
     end
-    Account.instantiate(row.to_h.stringify_keys) if row
+    row.to_h.stringify_keys if row
   end
 
   def find_emojis(shortcodes, domain, source)
-    # Preserve the full shortcode set on a partially warm cache, and the
-    # serialized AR values shared with existing workers.
     query = EntityCacheQueries::Emojis
     rows = Qsql::Rails.with_notification_name('sql.qsql.entity_cache') do
       source.with(connection_owner: CustomEmoji) do |db|
         domain.nil? ? query.variant(:local).call(db, shortcodes:) : query.variant(:remote).call(db, shortcodes:, domain:)
       end
     end
-    rows.to_h { |row| [row.shortcode, CustomEmoji.instantiate(row.to_h.stringify_keys)] }
+    rows.to_h { |row| [row.shortcode, row.to_h.stringify_keys] }
   end
 end

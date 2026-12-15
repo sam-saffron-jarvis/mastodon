@@ -63,7 +63,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     ApplicationRecord.with_connection do |connection|
       connection.raw_connection.exec_params('UPDATE custom_emojis SET disabled = TRUE WHERE id = $1', [cached_emoji.id])
     end
-    expect(Rails.cache.read(EntityCache.instance.to_key(:emoji, cached_emoji.shortcode, nil))).to be_a(CustomEmoji)
+    expect(Rails.cache.read(EntityCache.instance.to_key(:emoji, cached_emoji.shortcode, nil))).to include('shortcode' => 'cached_poll')
     FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'Poll option match', context: %w(home), action: :warn, keywords_attributes: [{ keyword: 'choose blue' }]))
 
     options = ['choose blue :cached_poll:', 'choose red :uncached_poll:']
@@ -74,7 +74,7 @@ RSpec.describe 'Creating posts with a poll', :clean_committed_records, use_trans
     expect(response.parsed_body[:poll]).to include(own_votes: [])
     expect(response.parsed_body[:poll][:emojis].pluck(:shortcode)).to eq(%w(cached_poll uncached_poll))
     expect(response.parsed_body[:emojis].pluck(:shortcode)).to eq(%w(cached_poll uncached_poll))
-    expect(Rails.cache.read(EntityCache.instance.to_key(:emoji, 'uncached_poll', nil))).to be_a(CustomEmoji)
+    expect(Rails.cache.read(EntityCache.instance.to_key(:emoji, 'uncached_poll', nil))).to include('shortcode' => 'uncached_poll')
   end
 
   it 'returns nested validation errors for duplicate options and a short duration without persistence', :aggregate_failures do
