@@ -2,6 +2,29 @@
 
 # These reads belong to serialization, not feed selection or bearer auth.
 module HomeStatusRenderReads
+  # Construct only after loading the page, once per render. Neither auth nor
+  # the next request may borrow these viewer-specific answers.
+  class Page
+    def initialize
+      @follows = {}
+    end
+
+    def following?(account, other_account, &fallback)
+      return fallback.call unless account&.persisted? && other_account.is_a?(Account) && other_account.persisted?
+
+      key = [account.id, other_account.id]
+      @follows.fetch(key) { @follows[key] = HomeStatusRenderReads.following?(account, other_account, &fallback) }
+    end
+
+    def everyone_role
+      @everyone_role ||= HomeStatusRenderReads.everyone_role
+    end
+
+    def with(...)
+      HomeStatusRenderReads.with(...)
+    end
+  end
+
   def self.following?(account, other_account)
     return yield unless account&.persisted? && other_account.is_a?(Account) && other_account.persisted?
 
@@ -13,18 +36,13 @@ module HomeStatusRenderReads
   end
 
   def self.everyone_role
-    if block_given?
-      row = yield
-      return row && UserRole.instantiate(row.to_h.stringify_keys)
-    end
-
     row = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
       NativeApiAuthQueries::FindEveryone.call(db, id: UserRole::EVERYONE_ROLE_ID)
     end
     if row
       UserRole.instantiate(row.to_h.stringify_keys)
     else
-      UserRole.create_everyone! if UserRole.respond_to?(:create_everyone!)
+      UserRole.create_everyone!
     end
   end
 

@@ -42,7 +42,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
            relationships: @relationships,
            home_status_page: ar_fixed.nil?,
            home_render_media: ar_fixed.nil?,
-           home_render_reads: (HomeStatusRenderReads if @direct_api_auth && !ar_fixed),
+           home_render_reads: (HomeStatusRenderReads::Page.new unless ar_fixed),
            status: account_home_feed.regenerating? ? 206 : 200
   end
 
