@@ -12,6 +12,7 @@ class User
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include GlobalID::Identification
   include PlainModelAssociations
   include LanguagesHelper
   include Redisable

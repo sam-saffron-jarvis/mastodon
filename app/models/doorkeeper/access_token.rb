@@ -845,6 +845,12 @@ module Doorkeeper
       association(:application).target = record
     end
 
+    def web_push_subscriptions
+      return [] unless persisted?
+
+      Web::PushSubscription.where(access_token_id: id)
+    end
+
     def application_id? = !application_id.nil?
     def resource_owner_id? = !resource_owner_id.nil?
 
