@@ -17,12 +17,16 @@ class Api::V1::MutesController < Api::BaseController
   def load_accounts
     return [] if paginated_mutes.empty?
 
-    accounts_by_id = Account
-      .where(id: paginated_mutes.map(&:target_account_id))
-      .eager_load(:account_stat, :user)
-      .index_by(&:id)
+    ids = paginated_mutes.map(&:target_account_id)
+    rows = Account.read { |db| AccountQueries::WithUserAndStatForIds.call(db, ids:) }
+    accounts_by_id = rows.to_h do |row|
+      account = Account.instantiate(row.account_attributes)
+      account.preload_user(User.instantiate(row.user_attributes))
+      account.preload_account_stat(AccountStat.instantiate(row.stat_attributes))
+      [account.id, account]
+    end
 
-    paginated_mutes.filter_map { |mute| accounts_by_id[mute.target_account_id] }
+    ids.filter_map { |id| accounts_by_id[id] }
   end
 
   # The page rows already hold the mute expiry the serializer used to re-read.

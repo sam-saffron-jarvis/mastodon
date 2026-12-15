@@ -16,6 +16,14 @@ module AccountQueries
     SELECT {account_json} FROM accounts a WHERE a.id = ANY(:ids::bigint[])
   SQL
 
+  WithUserAndStatForIds = many <<~SQL.squish
+    SELECT {account_json}, to_jsonb(u) AS user_attributes, to_jsonb(s) AS stat_attributes
+    FROM accounts a
+    LEFT JOIN users u ON u.account_id = a.id
+    LEFT JOIN account_stats s ON s.account_id = a.id
+    WHERE a.id = ANY(:ids::bigint[])
+  SQL
+
   FindByUri = one <<~SQL.squish
     SELECT {account_json} FROM accounts a WHERE a.uri = :uri LIMIT 1
   SQL
