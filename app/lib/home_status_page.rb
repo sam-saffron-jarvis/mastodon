@@ -79,7 +79,7 @@ module HomeStatusPage
       author_targets = selected + related + selected.flat_map(&:active_mentions)
       author_targets.concat(quote_targets.values) if nested_quotes
       author_ids = author_targets.map(&:account_id) + cards.map(&:author_account_id)
-      author_ids.concat(media.filter_map { |attachment,| attachment.account_id if pending_media_assoc?(attachment, :account) }) if render_media
+      author_ids.concat(media.filter_map { |attachment,| attachment.account_id unless attachment.account_loaded? }) if render_media
       authors = load_authors(db, author_ids.compact.uniq)
       author_targets.each { |record| preload_assoc(record, :account, authors[record.account_id]) }
       cards.each { |card| preload_assoc(card, :author_account, authors[card.author_account_id]) }
@@ -110,7 +110,7 @@ module HomeStatusPage
 
   def self.attach_media_targets(media, authors)
     media.each do |attachment, status, kept|
-      preload_assoc(attachment, :account, authors[attachment.account_id]) if attachment.account_id
+      preload_assoc(attachment, :account, authors[attachment.account_id]) unless attachment.account_loaded?
       next if attachment.status_id.nil?
 
       if attachment.status_id == status.id
@@ -121,14 +121,6 @@ module HomeStatusPage
     end
   end
   private_class_method :attach_media_targets
-
-  def self.pending_media_assoc?(attachment, name)
-    return false unless attachment.respond_to?(:association)
-
-    association = attachment.association(name)
-    !association.loaded? || association.stale_target?
-  end
-  private_class_method :pending_media_assoc?
 
   # The reader only needs these fields if keyword filters read searchable text.
   def self.preload_filter_inputs(statuses)

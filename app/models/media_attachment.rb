@@ -538,6 +538,10 @@ class MediaAttachment
     @account = account_id && Account.find_by(id: account_id)
   end
 
+  def account_loaded?
+    instance_variable_defined?(:@account)
+  end
+
   def preload_account(record)
     @account = record
     self
