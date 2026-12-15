@@ -3,6 +3,22 @@ module AccountWarningQueries
 
   Count = value 'SELECT count(*) FROM account_warnings'
   Find = one 'SELECT to_jsonb(w) AS attributes FROM account_warnings w WHERE w.id = :id LIMIT 1'
+  FindForTarget = one <<~SQL
+    SELECT to_jsonb(w) AS attributes FROM account_warnings w WHERE w.id = :id AND w.target_account_id = :target_account_id
+  SQL
+  Latest = one 'SELECT to_jsonb(w) AS attributes FROM account_warnings w ORDER BY w.id DESC LIMIT 1'
+  ExistsForTarget = value 'SELECT EXISTS (SELECT 1 FROM account_warnings WHERE target_account_id = :target_account_id)'
+
+  ReviewForTarget = many <<~SQL
+    SELECT to_jsonb(w) AS warning, to_jsonb(a) - 'private_key' AS actor, to_jsonb(p) AS appeal
+    FROM account_warnings w
+    LEFT JOIN accounts a ON a.id = w.account_id
+    LEFT JOIN appeals p ON p.account_warning_id = w.id
+    WHERE w.target_account_id = :target_account_id /*recent*/ /*custom*/ ORDER BY w.id DESC
+  SQL
+  ReviewForTarget.optional(:recent, 'AND w.created_at >= :since')
+    .optional(:custom, "AND w.text <> ''")
+
   ForAppealPage = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
     SELECT w.id, to_jsonb(w) AS attributes FROM account_warnings w WHERE w.id = ANY(:ids::bigint[])
   SQL

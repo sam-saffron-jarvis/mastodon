@@ -24,7 +24,7 @@
 
 = render partial: 'account_warning', collection: strikes
 
-- if user.account.strikes.exists?
+- if AccountWarning.exists_for_target?(user.account_id)
   %hr.spacer/
 
   %p.muted-hint

@@ -117,7 +117,8 @@ class Form::AccountBatch < Form::BaseBatch
     authorize(account, :suspend?)
     log_action(:suspend, account)
     account.suspend!(origin: :local)
-    account.strikes.create!(
+    AccountWarning.create!(
+      target_account: account,
       account: current_account,
       action: :suspend
     )

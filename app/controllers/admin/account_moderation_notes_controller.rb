@@ -14,7 +14,7 @@ module Admin
       else
         @account          = @account_moderation_note.target_account
         @moderation_notes = @account.targeted_moderation_notes.chronological.includes(:account)
-        @warnings         = @account.strikes.custom.latest
+        @warnings         = AccountWarning.for_account_review(@account, custom: true)
 
         render 'admin/accounts/show'
       end

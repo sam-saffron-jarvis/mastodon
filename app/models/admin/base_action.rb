@@ -44,7 +44,8 @@ class Admin::BaseAction
 
   def process_strike!(action = type)
     authorize(target_account, :warn?)
-    @warning = target_account.strikes.create!(
+    @warning = AccountWarning.create!(
+      target_account:,
       account: current_account,
       report: report,
       action:,

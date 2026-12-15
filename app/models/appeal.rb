@@ -332,7 +332,7 @@ class Appeal
     return @strike if defined?(@strike) && @strike
     return nil if account_warning_id.nil?
 
-    @strike = AccountWarning.find_by(id: account_warning_id)
+    @strike = AccountWarning.lookup(account_warning_id)
   end
 
   def preload_strike(record)

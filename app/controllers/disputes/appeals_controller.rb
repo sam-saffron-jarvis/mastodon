@@ -17,7 +17,7 @@ class Disputes::AppealsController < Disputes::BaseController
   private
 
   def set_strike
-    @strike = current_account.strikes.find(params[:strike_id])
+    @strike = AccountWarning.find_for_target!(params[:strike_id], current_account.id)
   end
 
   def appeal_params

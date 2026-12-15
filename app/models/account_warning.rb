@@ -70,9 +70,6 @@ class AccountWarning
     alias length size
     def count = @rows.size
     def find_each(&b) = @rows.each(&b)
-    def includes(*) = self
-    def select(*) = self
-    def order(*) = self
     def latest = self.class.new(@rows.sort_by(&:id).reverse, conditions, parts, binds)
     def recent = self.class.new(@rows.select { |row| row.created_at >= RECENT_PERIOD.ago }, conditions, parts, binds)
     def custom = self.class.new(@rows.reject { |row| row.text.empty? }, conditions, parts, binds)
@@ -147,19 +144,49 @@ class AccountWarning
     def count = read { |db| AccountWarningQueries::Count.call(db) }
 
     def last
-      row = read { |db| AccountWarningQueries::Collection.variant(:latest, :limit).call(db, limit: 1) }.first
-      instantiate(row.attributes) if row
+      row = read { |db| AccountWarningQueries::Latest.call(db) }
+      row && instantiate(row.attributes)
     end
 
     def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountWarning with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
       row = read { |db| AccountWarningQueries::Find.call(db, id: id.to_i) }
+      row && instantiate(row.attributes)
+    end
+
+    def find_by(id:)
+      lookup(id)
+    end
+
+    def find_for_target!(id, target_account_id)
+      row = read { |db| AccountWarningQueries::FindForTarget.call(db, id: id.to_i, target_account_id:) }
       return instantiate(row.attributes) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountWarning with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def exists_for_target?(target_account_id)
+      read { |db| AccountWarningQueries::ExistsForTarget.call(db, target_account_id:) }
+    end
+
+    def for_account_review(target, recent: false, custom: false)
+      parts = []
+      binds = { target_account_id: target.id }
+      if recent
+        parts << :recent
+        binds[:since] = RECENT_PERIOD.ago
+      end
+      parts << :custom if custom
+
+      read { |db| AccountWarningQueries::ReviewForTarget.variant(*parts).call(db, **binds) }.map do |row|
+        warning = instantiate(row.warning)
+        warning.preload_actor(Account.instantiate(row.actor))
+        warning.preload_recipient(target)
+        warning.preload_appeal(row.appeal && Appeal.instantiate(row.appeal))
+      end
     end
 
     def where(conditions = nil)
@@ -294,7 +321,9 @@ class AccountWarning
     raise Mastodon::Persistence::RecordNotFound unless row
 
     @assigned_associations = {}
-    remove_instance_variable(:@actor) if instance_variable_defined?(:@actor)
+    %i[@actor @recipient @appeal].each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
     init_from_row(row.attributes)
   end
 
@@ -316,7 +345,7 @@ class AccountWarning
   end
 
   def account
-    return @actor if defined?(@actor)
+    return @actor if defined?(@actor) && @actor&.id == account_id
 
     assigned = assigned_association(:account)
     return assigned if assigned && assigned.id == account_id
@@ -324,7 +353,14 @@ class AccountWarning
     Account.find_by(id: account_id) if account_id
   end
 
+  def preload_recipient(record)
+    @recipient = record
+    self
+  end
+
   def target_account
+    return @recipient if defined?(@recipient) && @recipient&.id == target_account_id
+
     assigned = assigned_association(:target_account)
     return assigned if assigned && assigned.id == target_account_id
 
@@ -344,7 +380,14 @@ class AccountWarning
     self.report_id = value&.id
   end
 
+  def preload_appeal(record)
+    @appeal = record
+    self
+  end
+
   def appeal
+    return @appeal if defined?(@appeal)
+
     Appeal.for_strike(id)
   end
 

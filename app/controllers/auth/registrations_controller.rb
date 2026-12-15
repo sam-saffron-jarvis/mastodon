@@ -170,7 +170,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
   end
 
   def set_strikes
-    @strikes = current_account.strikes.recent.latest
+    @strikes = AccountWarning.for_account_review(current_account, recent: true)
   end
 
   def require_not_suspended!

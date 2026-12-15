@@ -947,7 +947,7 @@ class Notification
   def load_poll = Poll.find_by(id: activity_id)
   def load_report = Report.find_by(id: activity_id)
   def load_account_relationship_severance_event = AccountRelationshipSeveranceEvent.lookup(activity_id)
-  def load_account_warning = AccountWarning.find_by(id: activity_id)
+  def load_account_warning = AccountWarning.lookup(activity_id)
   def load_generated_annual_report = GeneratedAnnualReport.find_by(id: activity_id)
   def load_quote = Quote.find_by(id: activity_id)
   def load_collection_item = CollectionItem.find_by(id: activity_id)

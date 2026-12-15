@@ -4,7 +4,7 @@ class Disputes::StrikesController < Disputes::BaseController
   before_action :set_strike, only: [:show]
 
   def index
-    @strikes = current_account.strikes.latest
+    @strikes = AccountWarning.for_account_review(current_account)
   end
 
   def show
