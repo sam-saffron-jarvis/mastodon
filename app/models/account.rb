@@ -368,6 +368,8 @@ class Account
       end
 
       owner = Account.find(binds.fetch(:account_id))
+      raise ArgumentError, 'the relationship owner must be available' if owner.unavailable?
+
       case kind
       when :followers then account.follow!(owner)
       when :following then owner.follow!(account)
