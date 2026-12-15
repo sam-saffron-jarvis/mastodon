@@ -508,13 +508,11 @@ class MediaAttachment
     @delay_processing = !!attrs.delete('delay_processing') if attrs.key?('delay_processing')
     @type_explicitly_set = attrs.key?('type')
     attrs['account_id'] ||= account&.id if account
-    attrs['status_id'] ||= status&.id if status
     @account = account if account
-    @status = status if status
     super(attrs)
+    self.status = status if status
     self.file = file_io if file_io
     self.thumbnail = thumbnail_io if thumbnail_io
-    status.preload_draft_media_attachment(self) if status&.new_record?
   end
 
   def file
@@ -600,8 +598,10 @@ class MediaAttachment
   end
 
   def status=(record)
+    @status.media_attachments.delete(self) if @status&.new_record? && !@status.equal?(record)
     @status = record
     self.status_id = record&.id
+    record.preload_draft_media_attachment(self) if record&.new_record?
   end
 
   def account
