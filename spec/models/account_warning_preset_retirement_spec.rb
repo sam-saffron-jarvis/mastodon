@@ -85,7 +85,8 @@ RSpec.describe AccountWarningPreset do
 
     it 'creates, edits and removes a preset with the deployed grants' do
       with_standalone_writer do
-        preset = described_class.create!(id: 9_001, title: 'Notice', text: 'Original')
+        preset = described_class.new(id: 9_001, title: 'Notice', text: 'Original')
+        preset.save!
         original = described_class.find(preset.id)
 
         preset.update!(title: 'Action', text: 'New text', action_category: 'suspend')

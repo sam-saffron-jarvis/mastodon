@@ -78,6 +78,7 @@ RSpec.describe UnallowDomainService do
     include_context 'with the standalone writer'
 
     it 'suspends only the matching domain through the deployed writer grant', :aggregate_failures do
+      other = Fabricate(:account, domain: "sub.#{bad_domain}")
       with_standalone_writer { AccountLifecycle.suspend_unallowed_domain_accounts(bad_domain) }
       expect(bad_account.reload).to be_suspended
       expect(other.reload).to_not be_suspended

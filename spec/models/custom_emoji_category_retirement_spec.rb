@@ -174,7 +174,12 @@ RSpec.describe CustomEmojiCategory do
       expect(invalid.errors.full_messages).to eq(["Name can't be blank"])
     end
 
-    it 'recovers from a unique-index conflict on a standalone writer transaction', :clean_committed_records, use_transactional_tests: false do
+  end
+
+  describe 'standalone category persistence', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'recovers from a unique-index conflict on a standalone writer transaction' do
       with_standalone_writer do |source|
         existing = described_class.create!(id: 9_001, name: 'Concurrent')
 
