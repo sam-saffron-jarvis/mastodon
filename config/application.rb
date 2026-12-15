@@ -360,7 +360,7 @@ module Mastodon
         StatusGraphQueries::InsertCollection StatusGraphQueries::UpdateCollection StatusGraphQueries::DeleteCollection
         StatusGraphQueries::InsertCollectionItem StatusGraphQueries::UpdateCollectionItem StatusGraphQueries::DeleteCollectionItem
         StatusGraphQueries::IncrementCollectionItemCount
-        StatusGraphQueries::InsertMediaAttachment StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
+        StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
         MediaAttachmentQueries::SetAccount MediaAttachmentQueries::SetStatus MediaAttachmentQueries::SetDescription
         MediaAttachmentQueries::SetMetadata MediaAttachmentQueries::SetProcessing MediaAttachmentQueries::SetUpdatedAt
         MediaAttachmentQueries::SetProcessingState MediaAttachmentQueries::CompleteProcessing
