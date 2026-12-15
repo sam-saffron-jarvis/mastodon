@@ -1145,6 +1145,37 @@ class Status
       number.nil? ? rows.first : rows
     end
 
+    def exists?(conditions = nil)
+      conditions.nil? ? first.present? : where(conditions).first.present?
+    end
+
+    def find_each
+      return enum_for(:find_each) unless block_given?
+
+      find_in_batches { |batch| batch.each { |record| yield record } }
+    end
+
+    def find_in_batches(batch_size: 1000)
+      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
+      batch_size = Integer(batch_size)
+      raise ArgumentError, 'batch_size must be positive' unless batch_size.positive?
+
+      parts = query_parts + [:limit]
+      binds = @binds.merge(limit: batch_size)
+      loop do
+        batch = self.class.load_rows(parts, binds)
+        break if batch.empty?
+
+        page_size = batch.size
+        last_id = batch.last.id
+        yield batch
+        break if page_size < batch_size
+
+        parts = query_parts + %i(batch_before limit)
+        binds[:batch_before_id] = last_id
+      end
+    end
+
     def all = self
 
     def with_discarded = ScopedCollection.new(@parts, @binds, kept: false)
@@ -1401,6 +1432,10 @@ class Status
 
     def all
       ScopedCollection.new
+    end
+
+    def none
+      scoped(:none)
     end
 
     def first(*args) = all.first(*args)

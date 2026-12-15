@@ -97,7 +97,7 @@ module StatusGraphQueries
       /*without_empty_attachments*/ /*uri*/ /*text*/ /*language*/ /*visibility*/ /*in_reply_to_id*/
       /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/
       /*fetch_replies*/ /*do_not_fetch_replies*/ /*unsubscribed*/
-      /*created_from*/ /*created_before*/ /*created_through*/ /*none*/
+      /*created_from*/ /*created_before*/ /*created_through*/ /*batch_before*/ /*none*/
     ORDER BY s.id DESC /*limit*/
   SQL
   StatusScoped.optional(:kept, 'AND s.deleted_at IS NULL')
@@ -133,6 +133,7 @@ module StatusGraphQueries
     .optional(:created_from, 'AND s.created_at >= :created_from')
     .optional(:created_before, 'AND s.created_at < :created_before')
     .optional(:created_through, 'AND s.created_at <= :created_through')
+    .optional(:batch_before, 'AND s.id < :batch_before_id')
     .optional(:none, 'AND FALSE')
     .optional(:limit, 'LIMIT :limit')
 
