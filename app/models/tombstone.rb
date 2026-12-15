@@ -123,8 +123,11 @@ class Tombstone
 
     # Kept for the shared account merge dispatcher. Return an explicit scan,
     # not a relation; merge keeps each row's existing update lifecycle.
-    def where(account_id:)
-      each_for_account(account_id)
+    def where(attributes)
+      attributes = attributes.symbolize_keys
+      raise ArgumentError, 'Tombstone.where only supports account_id' unless attributes.keys == [:account_id]
+
+      each_for_account(attributes.fetch(:account_id))
     end
 
     def each_for_account(account_id)
