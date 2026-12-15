@@ -139,6 +139,25 @@ class Report
       read { |db| ReportQueries::FiledBy.call(db, account_id:) }.map { |row| from_row(row) }
     end
 
+    def each_filed_by(account_id)
+      return enum_for(__method__, account_id) unless block_given?
+
+      after_id = nil
+      loop do
+        query = ReportQueries::FiledForPurge
+        binds = { account_id:, limit: 1_000 }
+        if after_id
+          query = query.variant(:after)
+          binds[:after_id] = after_id
+        end
+        rows = read { |db| query.call(db, **binds) }
+        rows.each { |row| yield from_row(row) }
+        break if rows.size < binds[:limit]
+
+        after_id = rows.last.id
+      end
+    end
+
     def targeting_account(account_id)
       read { |db| ReportQueries::Targeting.call(db, account_id:) }.map { |row| from_row(row) }
     end

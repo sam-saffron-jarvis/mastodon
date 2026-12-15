@@ -14,7 +14,7 @@ module Account::Merging
     move_rows(Status.each_kept_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     move_rows(MediaAttachment.each_for_account(old_id), :account_id, old_id) { |row| row.update!(account_id: id) }
     move_rows(Poll.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
-    move(Report, account_id: old_id) { |row| row.update!(account_id: id) }
+    move_rows(Report.each_filed_by(old_id), :account_id, old_id) { |row| row.update!(account_id: id) }
     move(Tombstone, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     FavouriteRepository.reattribute(old_id, id)
     move_rows(Follow.each_outgoing(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }

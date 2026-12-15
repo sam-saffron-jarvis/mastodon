@@ -30,6 +30,17 @@ RSpec.describe Account::Merging do
         .and change { reverse_follow.reload.target_account_id }.to(account.id)
     end
 
+    it 'transfers filed reports but keeps unrelated reporters and target evidence intact' do
+      sent = Fabricate(:report, account: other_account, status_ids: [status.id])
+      received = Fabricate(:report, target_account: other_account)
+      original_reporter = received.account_id
+
+      account.merge_with!(other_account)
+
+      expect(sent.reload).to have_attributes(account_id: account.id, status_ids: [status.id])
+      expect(received.reload).to have_attributes(account_id: original_reporter, target_account_id: other_account.id)
+    end
+
     it 'moves only kept statuses and reassigns owned polls and mentions', :aggregate_failures do
       discarded = Fabricate(:status, account: other_account)
       discarded.update_column(:deleted_at, Time.current)

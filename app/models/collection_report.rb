@@ -75,11 +75,6 @@ class CollectionReport
       row ? from_row(row) : create!(collection_id:, report_id:)
     end
 
-    # The development data task still passes actual records.
-    def find_or_create_by!(collection:, report:)
-      attach!(collection_id: collection.id, report_id: report.id)
-    end
-
     def count
       read { |db| CollectionReportQueries::Count.call(db) }
     end

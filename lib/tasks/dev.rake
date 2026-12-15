@@ -475,9 +475,9 @@ namespace :dev do
       report = existing_reports.find { |item| item.comment == 'not very nice' } ||
                Report.create!(account: author, target_account: showcase_account, comment: 'not very nice')
 
-      CollectionReport.find_or_create_by!(collection: showcase_collection, report: report)
+      CollectionReport.attach!(collection_id: showcase_collection.id, report_id: report.id)
 
-      CollectionReport.find_or_create_by!(collection: another_collection, report: report)
+      CollectionReport.attach!(collection_id: another_collection.id, report_id: report.id)
 
       unless existing_reports.any? { |item| item.comment == 'very unique comment' }
         Report.create!(account: author, target_account: showcase_account, comment: 'very unique comment', status_ids: [quoted.id, sidekick_quote_post.id])
