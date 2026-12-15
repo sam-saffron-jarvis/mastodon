@@ -65,7 +65,7 @@ class BatchedRemoveStatusService < BaseService
   private
 
   def unpush_from_home_timelines(account, statuses)
-    account.followers_for_local_distribution.includes(:user).reorder(nil).find_each do |follower|
+    account.each_local_follower do |follower|
       statuses.each do |status|
         FeedManager.instance.unpush_from_home(follower, status)
       end

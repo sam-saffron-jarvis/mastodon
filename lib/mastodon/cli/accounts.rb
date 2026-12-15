@@ -413,7 +413,11 @@ module Mastodon::CLI
 
       fail_with_message 'No such account' if target_account.nil?
 
-      processed, = parallelize_with_progress(target_account.followers.local) do |account|
+      audience = Relationships::Follows::Audience
+      processed, = parallelize_batches_with_progress(
+        count: -> { audience.follower_count(target_account.id, local: true) },
+        batches: audience.follower_batches(target_account.id, local: true)
+      ) do |account|
         UnfollowService.new.call(account, target_account)
       end
 
@@ -439,12 +443,12 @@ module Mastodon::CLI
       fail_with_message 'No such account' if account.nil?
 
       total     = 0
-      total    += account.following.reorder(nil).count if options[:follows]
-      total    += account.followers.reorder(nil).count if options[:followers]
+      total    += Relationships::Follows::Audience.following_count(account.id) if options[:follows]
+      total    += Relationships::Follows::Audience.follower_count(account.id) if options[:followers]
       progress  = create_progress_bar(total)
 
       if options[:follows]
-        account.following.reorder(nil).find_each do |target_account|
+        Relationships::Follows::Audience.following_batches(account.id).lazy.flat_map(&:itself).each do |target_account|
           UnfollowService.new.call(account, target_account)
         rescue => e
           progress.log pastel.red("Error processing #{target_account.id}: #{e}")
@@ -456,7 +460,7 @@ module Mastodon::CLI
       end
 
       if options[:followers]
-        account.followers.reorder(nil).find_each do |target_account|
+        Relationships::Follows::Audience.follower_batches(account.id).lazy.flat_map(&:itself).each do |target_account|
           UnfollowService.new.call(target_account, account)
         rescue => e
           progress.log pastel.red("Error processing #{target_account.id}: #{e}")

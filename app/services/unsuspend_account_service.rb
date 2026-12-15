@@ -47,7 +47,7 @@ class UnsuspendAccountService < BaseService
   end
 
   def merge_into_home_timelines!
-    @account.followers_for_local_distribution.reorder(nil).find_each do |follower|
+    @account.each_local_follower do |follower|
       FeedManager.instance.merge_into_home(@account, follower)
     end
   end

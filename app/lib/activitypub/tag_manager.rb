@@ -178,7 +178,7 @@ class ActivityPub::TagManager
       if status.account.silenced?
         # Only notify followers if the account is locally silenced
         account_ids = status.active_mentions.pluck(:account_id)
-        to = status.account.followers.where(id: account_ids).each_with_object([]) do |account, result|
+        to = Relationships::Follows::Audience.mentioned_followers(status.account_id, account_ids).each_with_object([]) do |account, result|
           result << uri_for(account)
           result << followers_uri_for(account) if account.group?
         end
@@ -216,7 +216,7 @@ class ActivityPub::TagManager
       if status.account.silenced?
         # Only notify followers if the account is locally silenced
         account_ids = status.active_mentions.pluck(:account_id)
-        cc.concat(status.account.followers.where(id: account_ids).each_with_object([]) do |account, result|
+        cc.concat(Relationships::Follows::Audience.mentioned_followers(status.account_id, account_ids).each_with_object([]) do |account, result|
           result << uri_for(account)
           result << followers_uri_for(account) if account.group?
         end.compact)

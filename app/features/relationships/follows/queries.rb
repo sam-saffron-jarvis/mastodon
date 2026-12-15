@@ -7,6 +7,46 @@ module Relationships
 
       fragment :follow_columns, 'f.id, f.languages, f.notify, f.show_reblogs, f.uri, f.created_at, f.updated_at, f.account_id, f.target_account_id'
 
+      fragment :follower_accounts, <<~SQL.squish
+        FROM follows f JOIN accounts a ON a.id = f.account_id
+        WHERE f.target_account_id = :account_id AND a.requested_deletion_at IS NULL
+      SQL
+      fragment :followed_accounts, <<~SQL.squish
+        FROM follows f JOIN accounts a ON a.id = f.target_account_id
+        WHERE f.account_id = :account_id AND a.requested_deletion_at IS NULL
+      SQL
+      FollowerCount = value 'SELECT count(*) {follower_accounts} /*local*/'
+      FollowerCount.optional(:local, 'AND a.domain IS NULL')
+      FollowingCount = value 'SELECT count(*) {followed_accounts}'
+      FollowerBatch = many <<~SQL
+        SELECT f.id AS follow_id, to_jsonb(a) - 'private_key' AS account_attributes
+        {follower_accounts} /*local*/ /*before*/ ORDER BY f.id DESC LIMIT :limit
+      SQL
+      FollowerBatch.optional(:local, 'AND a.domain IS NULL')
+                   .optional(:before, 'AND f.id < :before_id')
+      FollowingBatch = many <<~SQL
+        SELECT f.id AS follow_id, to_jsonb(a) - 'private_key' AS account_attributes
+        {followed_accounts} /*before*/ ORDER BY f.id DESC LIMIT :limit
+      SQL
+      FollowingBatch.optional(:before, 'AND f.id < :before_id')
+      LocalFollower = one <<~SQL
+        SELECT to_jsonb(a) - 'private_key' AS account_attributes
+        {follower_accounts} AND a.domain IS NULL /*available*/ ORDER BY f.id DESC LIMIT 1
+      SQL
+      LocalFollower.optional(:available, 'AND a.suspended_at IS NULL')
+      MentionedFollowers = many <<~SQL
+        SELECT to_jsonb(a) - 'private_key' AS account_attributes
+        {follower_accounts} AND a.id = ANY(:ids::bigint[]) ORDER BY f.id DESC
+      SQL
+      FollowerUris = column <<~SQL
+        SELECT a.uri {follower_accounts}
+          AND (a.uri = :prefix OR starts_with(a.uri, :prefix || '/')) ORDER BY f.id DESC
+      SQL
+      ForFollowerDomains = many <<~SQL
+        SELECT {follow_columns} FROM follows f JOIN accounts a ON a.id = f.account_id
+        WHERE f.target_account_id = :account_id AND a.domain = ANY(:domains::varchar[]) ORDER BY f.id DESC
+      SQL
+
       FollowerIdentities = many <<~SQL
         SELECT a.id, a.domain, a.username, a.uri, a.id_scheme
         FROM follows f JOIN accounts a ON a.id = f.account_id

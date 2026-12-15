@@ -540,13 +540,13 @@ RSpec.describe Account, 'interactions' do
   end
 
   describe '#muting' do
-    it 'orders a chainable account relation by descending mute ID' do
+    it 'orders muted accounts by descending mute ID' do
       older_target = target_account
       newer_target = Fabricate(:account)
       Fabricate(:mute, account: account, target_account: older_target)
       Fabricate(:mute, account: account, target_account: newer_target)
 
-      expect(account.muting.where(id: [older_target.id, newer_target.id]).pluck(:id)).to eq([newer_target.id, older_target.id])
+      expect(account.muting.map(&:id)).to eq([newer_target.id, older_target.id])
     end
   end
 

@@ -21,7 +21,9 @@ class ActivityPub::FollowersSynchronizationsController < ActivityPub::BaseContro
   end
 
   def set_items
-    @items = @account.followers.matches_uri_prefix(uri_prefix).pluck(:uri)
+    @items = Account.read do |db|
+      Relationships::Follows::Queries::FollowerUris.call(db, account_id: @account.id, prefix: uri_prefix)
+    end
   end
 
   def collection_presenter

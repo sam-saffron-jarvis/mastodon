@@ -16,7 +16,7 @@ class AccountReachFinder
   private
 
   def followers_inboxes
-    @account.followers.inboxes
+    Relationships::Follows::Audience.inboxes(@account.id)
   end
 
   def reporters_inboxes

@@ -339,7 +339,7 @@ class FeedManager
       add_to_feed(:home, account.id, status, aggregate_reblogs: aggregate)
     end
 
-    each_account_with_stat(account.following) do |target_account|
+    each_account_with_stat(Relationships::Follows::Audience.following_batches(account.id)) do |target_account|
       after_id = nil
       over_limit ||= redis.zcard(timeline_key) >= limit
       if over_limit
@@ -375,7 +375,7 @@ class FeedManager
     timeline_key = key(:list, list.id)
     over_limit = false
 
-    each_account_with_stat(list.active_accounts) do |target_account|
+    each_account_with_stat(list.active_accounts.each_slice(1_000)) do |target_account|
       after_id = nil
       over_limit ||= redis.zcard(timeline_key) >= limit
       if over_limit
@@ -434,8 +434,8 @@ class FeedManager
 
   private
 
-  def each_account_with_stat(scope, &block)
-    scope.each_slice(1_000) do |accounts|
+  def each_account_with_stat(batches, &block)
+    batches.each do |accounts|
       AccountStat.preload_for_accounts(accounts).each(&block)
     end
   end

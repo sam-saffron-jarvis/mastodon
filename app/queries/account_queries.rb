@@ -222,36 +222,10 @@ module AccountQueries
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
 
-  Followers = many <<~SQL.squish
-    SELECT {account_json}
-    FROM follows f JOIN accounts a ON a.id = f.account_id
-    WHERE f.target_account_id = :account_id /*local*/ /*without_requested_deletion*/ /*without_suspended*/
-    ORDER BY f.id DESC
-  SQL
-  Followers.optional(:local, 'AND a.domain IS NULL')
-    .optional(:without_requested_deletion, 'AND a.requested_deletion_at IS NULL')
-    .optional(:without_suspended, 'AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL')
-
-  Following = many <<~SQL.squish
-    SELECT {account_json}
-    FROM follows f JOIN accounts a ON a.id = f.target_account_id
-    WHERE f.account_id = :account_id /*local*/ /*without_requested_deletion*/ /*without_suspended*/
-    ORDER BY f.id DESC
-  SQL
-  Following.optional(:local, 'AND a.domain IS NULL')
-    .optional(:without_requested_deletion, 'AND a.requested_deletion_at IS NULL')
-    .optional(:without_suspended, 'AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL')
-
   Blocking = many <<~SQL.squish
     SELECT {account_json}
     FROM blocks b JOIN accounts a ON a.id = b.target_account_id
     WHERE b.account_id = :account_id ORDER BY b.id DESC
-  SQL
-
-  BlockedBy = many <<~SQL.squish
-    SELECT {account_json}
-    FROM blocks b JOIN accounts a ON a.id = b.account_id
-    WHERE b.target_account_id = :account_id ORDER BY b.id DESC
   SQL
 
   Muting = many <<~SQL.squish

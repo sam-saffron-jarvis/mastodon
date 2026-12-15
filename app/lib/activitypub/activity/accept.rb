@@ -27,7 +27,7 @@ class ActivityPub::Activity::Accept < ActivityPub::Activity
   def accept_follow!(request)
     return if request.nil?
 
-    is_first_follow = !request.target_account.followers.local.exists?
+    is_first_follow = Relationships::Follows::Audience.local_follower(request.target_account_id).nil?
     return unless FollowRequests.authorize!(request)
 
     if is_first_follow

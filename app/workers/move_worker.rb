@@ -40,14 +40,10 @@ class MoveWorker
       FollowRequests.authorize!(follow_request)
     end
 
-    local_account_ids = Account.local.pluck(:id)
-    target_local_follower_ids = @target_account.followers.local.pluck(:id)
-    source_follows = @source_account.passive_relationships.where(account_id: local_account_ids).to_a
-
-    # Then handle accounts that follow both the old and new account
-    following_both, remaining = source_follows.partition do |follow|
-      target_local_follower_ids.include?(follow.account_id)
+    source_follows = Follow.read do |db|
+      MoveWorkerQueries::LocalFollows.call(db, source_id: @source_account.id, target_id: @target_account.id)
     end
+    following_both, remaining = source_follows.partition(&:follows_both)
     add_to_matching_lists!(following_both.map(&:id)) if following_both.any?
 
     # Finally, handle the common case of accounts not following the new account
@@ -84,16 +80,10 @@ class MoveWorker
     end
   end
 
-  def source_local_followers
-    @source_account
-      .passive_relationships
-      .where(account_id: Account.local.pluck(:id))
-  end
-
   def queue_follow_unfollows!
     bypass_locked = @target_account.local?
 
-    @source_account.followers.local.select(:id).reorder(nil).find_in_batches do |accounts|
+    Relationships::Follows::Audience.follower_batches(@source_account.id, local: true).each do |accounts|
       UnfollowFollowWorker.push_bulk(accounts.map(&:id)) { |follower_id| [follower_id, @source_account.id, @target_account.id, bypass_locked] }
     rescue => e
       @deferred_error = e

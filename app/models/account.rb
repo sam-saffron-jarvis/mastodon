@@ -335,27 +335,6 @@ class Account
       end
     end
 
-    def <<(account)
-      expected = { followers: [:without_requested_deletion], following: [:without_requested_deletion], endorsed: [] }
-      unless expected.key?(kind) && parts == expected.fetch(kind) && binds.keys == [:account_id]
-        raise ArgumentError, 'cannot append to a filtered account collection'
-      end
-      unless account.is_a?(Account) && account.persisted? && !account.unavailable?
-        raise ArgumentError, 'a persisted available account is required'
-      end
-
-      owner = Account.find(binds.fetch(:account_id))
-      raise ArgumentError, 'the relationship owner must be available' if owner.unavailable?
-
-      case kind
-      when :followers then account.follow!(owner)
-      when :following then owner.follow!(account)
-      when :endorsed then AccountPin.endorse!(owner, account)
-      end
-      @loaded = nil
-      self
-    end
-
     def select(*_columns, &block)
       return to_a.select(&block) if block
 
@@ -2055,9 +2034,6 @@ class Account
   def strikes = AccountWarning.targeting_account(id)
   def account_moderation_notes = AccountModerationNote.authored_by(id)
   def targeted_moderation_notes = AccountModerationNote.where(target_account_id: id)
-  def endorsed_accounts
-    Collection.new(kind: :endorsed, binds: { account_id: id })
-  end
   def collections
     rows = self.class.read { |db| FeaturedCollections::Queries::CollectionsByAccount.call(db, account_id: id) }
     rows.map { |row| ::Collection.instantiate(row.to_h).preload_account(self) }
@@ -2114,27 +2090,21 @@ class Account
   end
 
   def followers
-    Collection.new(kind: :followers, binds: { account_id: id }).without_requested_deletion
+    Relationships::Follows::Audience.follower_batches(id).flat_map(&:itself)
   end
 
   def following
-    Collection.new(kind: :following, binds: { account_id: id }).without_requested_deletion
-  end
-
-  def mutual_followers
-    Collection.new(kind: :followers, parts: [:following_of], binds: { account_id: id }).without_requested_deletion
+    Relationships::Follows::Audience.following_batches(id).flat_map(&:itself)
   end
 
   def blocking
-    Collection.new(kind: :blocking, binds: { account_id: id })
-  end
-
-  def blocked_by
-    Collection.new(kind: :blocked_by, binds: { account_id: id })
+    Account.read { |db| AccountQueries::Blocking.call(db, account_id: id) }
+      .map { |row| Account.instantiate(row.account_attributes) }
   end
 
   def muting
-    Collection.new(kind: :muting, binds: { account_id: id })
+    Account.read { |db| AccountQueries::Muting.call(db, account_id: id) }
+      .map { |row| Account.instantiate(row.account_attributes) }
   end
 
   def pinned_statuses
@@ -2704,8 +2674,8 @@ class Account
     FilterCache.apply(active_filters, status)
   end
 
-  def followers_for_local_distribution
-    followers.local
+  def each_local_follower(&block)
+    Relationships::Follows::Audience.follower_batches(id, local: true).each { |batch| batch.each(&block) }
   end
 
   def lists_for_local_distribution

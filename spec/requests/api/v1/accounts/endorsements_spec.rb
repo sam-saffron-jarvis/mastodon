@@ -8,7 +8,7 @@ RSpec.describe 'Accounts Pins API' do
   let(:kevin) { Fabricate(:user) }
 
   before do
-    kevin.account.followers << user.account
+    user.account.follow!(kevin.account)
   end
 
   describe 'GET /api/v1/accounts/:account_id/endorsements' do
@@ -17,7 +17,7 @@ RSpec.describe 'Accounts Pins API' do
     let(:scopes) { 'read:accounts' }
 
     before do
-      user.account.endorsed_accounts << kevin.account
+      AccountPin.endorse!(user.account, kevin.account)
     end
 
     it 'returns the expected accounts', :aggregate_failures do

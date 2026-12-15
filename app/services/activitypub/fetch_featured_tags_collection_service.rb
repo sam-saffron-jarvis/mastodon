@@ -38,6 +38,6 @@ class ActivityPub::FetchFeaturedTagsCollectionService < BaseService
   def local_follower
     return @local_follower if defined?(@local_follower)
 
-    @local_follower = @account.followers.local.without_suspended.first
+    @local_follower = Relationships::Follows::Audience.local_follower(@account.id, available: true)
   end
 end

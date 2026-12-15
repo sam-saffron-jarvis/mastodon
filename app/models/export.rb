@@ -16,7 +16,7 @@ class Export
   end
 
   def to_blocked_accounts_csv
-    to_csv account.blocking.select(:username, :domain)
+    to_csv account.blocking
   end
 
   def to_muted_accounts_csv

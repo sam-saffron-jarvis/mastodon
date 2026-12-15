@@ -300,7 +300,6 @@ class Follow
     end
 
     def apply_id_filter(singular, plural, value)
-      value = value.ids if value.is_a?(Account::Collection)
       if value.is_a?(Array)
         ids = value.filter_map { |item| cast_id(item) }
         ids &= binds[plural] if binds.key?(plural)

@@ -52,7 +52,7 @@ class SuspendAccountService < BaseService
   end
 
   def unmerge_from_home_timelines!
-    @account.followers_for_local_distribution.reorder(nil).find_each do |follower|
+    @account.each_local_follower do |follower|
       FeedManager.instance.unmerge_from_home(@account, follower)
     end
   end

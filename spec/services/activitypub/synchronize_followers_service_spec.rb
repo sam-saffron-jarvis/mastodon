@@ -157,11 +157,11 @@ RSpec.describe ActivityPub::SynchronizeFollowersService do
       end
 
       it 'confirms pending follow request but does not remove extra followers' do
-        previous_follower_ids = actor.followers.pluck(:id)
+        previous_follower_ids = actor.followers.map(&:id)
 
         subject.call(actor, collection_uri)
 
-        expect(previous_follower_ids - actor.followers.reload.pluck(:id))
+        expect(previous_follower_ids - actor.followers.map(&:id))
           .to be_empty
         expect(mallory)
           .to be_following(actor)
@@ -189,11 +189,11 @@ RSpec.describe ActivityPub::SynchronizeFollowersService do
       end
 
       it 'confirms pending follow request but does not remove extra followers' do
-        previous_follower_ids = actor.followers.pluck(:id)
+        previous_follower_ids = actor.followers.map(&:id)
 
         subject.call(actor, collection_uri)
 
-        expect(previous_follower_ids - actor.followers.reload.pluck(:id))
+        expect(previous_follower_ids - actor.followers.map(&:id))
           .to be_empty
         expect(mallory)
           .to be_following(actor)
@@ -267,11 +267,11 @@ RSpec.describe ActivityPub::SynchronizeFollowersService do
         end
 
         it 'does not remove followers' do
-          follower_ids = actor.followers.reload.pluck(:id)
+          follower_ids = actor.followers.map(&:id)
 
           subject.call(actor, collection_uri, expected_digest)
 
-          expect(follower_ids - actor.followers.reload.pluck(:id)).to be_empty
+          expect(follower_ids - actor.followers.map(&:id)).to be_empty
         end
       end
 
@@ -290,11 +290,11 @@ RSpec.describe ActivityPub::SynchronizeFollowersService do
         end
 
         it 'does not remove followers' do
-          follower_ids = actor.followers.reload.pluck(:id)
+          follower_ids = actor.followers.map(&:id)
 
           subject.call(actor, collection_uri, expected_digest)
 
-          expect(follower_ids - actor.followers.reload.pluck(:id)).to be_empty
+          expect(follower_ids - actor.followers.map(&:id)).to be_empty
         end
       end
 
@@ -317,11 +317,11 @@ RSpec.describe ActivityPub::SynchronizeFollowersService do
         end
 
         it 'does not remove followers' do
-          follower_ids = actor.followers.reload.pluck(:id)
+          follower_ids = actor.followers.map(&:id)
 
           subject.call(actor, collection_uri, expected_digest)
 
-          expect(follower_ids - actor.followers.reload.pluck(:id)).to be_empty
+          expect(follower_ids - actor.followers.map(&:id)).to be_empty
         end
       end
     end

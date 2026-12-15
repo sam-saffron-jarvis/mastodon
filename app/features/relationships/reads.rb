@@ -48,7 +48,6 @@ module Relationships::Reads
 
   def following?(viewer_id, targets, without_reblogs: false)
     query = without_reblogs ? Queries::Following.variant(:without_reblogs) : Queries::Following
-    targets = targets.ids if targets.is_a?(Account::Collection)
     edge?(query, viewer_id, targets)
   end
 

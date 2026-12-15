@@ -52,7 +52,7 @@ class Quotes::Lifecycle::Verification
 
   def fetch_approval_object(uri, prefetched_body: nil)
     if prefetched_body.nil?
-      fetch_resource(uri, on_behalf_of: @quote.account.followers.local.first, raise_on_error: :temporary)
+      fetch_resource(uri, on_behalf_of: Relationships::Follows::Audience.local_follower(@quote.account_id), raise_on_error: :temporary)
     else
       body_to_json(prefetched_body, compare_id: uri)
     end
@@ -72,7 +72,7 @@ class Quotes::Lifecycle::Verification
     status = ActivityPub::TagManager.instance.uri_to_resource(uri, Status)
     raise Mastodon::RecursionLimitExceededError if @depth > MAX_SYNCHRONOUS_DEPTH && status.nil?
 
-    status ||= ActivityPub::FetchRemoteStatusService.new.call(uri, on_behalf_of: @quote.account.followers.local.first, prefetched_body:, request_id: @request_id, depth: @depth + 1)
+    status ||= ActivityPub::FetchRemoteStatusService.new.call(uri, on_behalf_of: Relationships::Follows::Audience.local_follower(@quote.account_id), prefetched_body:, request_id: @request_id, depth: @depth + 1)
 
     @quote.update(quoted_status: status) if status.present? && !status.reblog?
   rescue Mastodon::RecursionLimitExceededError, Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS => e
@@ -90,7 +90,7 @@ class Quotes::Lifecycle::Verification
     # It's not safe to fetch if the inlined object is cross-origin or doesn't match expectations
     return if object['id'] != uri || non_matching_uri_hosts?(@approval_uri, object['id'])
 
-    status = ActivityPub::FetchRemoteStatusService.new.call(object['id'], prefetched_body: object, on_behalf_of: @quote.account.followers.local.first, request_id: @request_id, depth: @depth)
+    status = ActivityPub::FetchRemoteStatusService.new.call(object['id'], prefetched_body: object, on_behalf_of: Relationships::Follows::Audience.local_follower(@quote.account_id), request_id: @request_id, depth: @depth)
 
     if status.present? && !status.reblog?
       @quote.update(quoted_status: status)

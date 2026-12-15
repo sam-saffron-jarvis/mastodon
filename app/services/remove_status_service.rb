@@ -64,7 +64,7 @@ class RemoveStatusService < BaseService
   end
 
   def remove_from_followers
-    @account.followers_for_local_distribution.includes(:user).reorder(nil).find_each do |follower|
+    @account.each_local_follower do |follower|
       FeedManager.instance.unpush_from_home(follower, @status)
     end
   end
