@@ -1552,6 +1552,7 @@ class Status
     else
       self.class.write { |db| StatusGraphQueries::UpdateStatus.call(db, id: id, **status_binds.except(:created_at)) }
     end
+    sync_saved_snapshot!(name)
     attrs
   end
 
@@ -1567,6 +1568,7 @@ class Status
         StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: now, old_deleted_at: nil)
       end
     end
+    sync_saved_snapshot!(:deleted_at, :updated_at)
     true
   end
 
@@ -1679,6 +1681,17 @@ class Status
   
 
   private
+
+  def sync_saved_snapshot!(*names)
+    return unless @saved_snapshot
+
+    @saved_snapshot = @saved_snapshot.dup
+    names.each do |name|
+      key = name.to_s
+      @saved_snapshot[key] = attributes[key] if @saved_snapshot.key?(key)
+    end
+    @saved_snapshot
+  end
 
   def graph_list(query, id, model)
     self.class.read { |db| query.call(db, status_id: id) }.map { |row| model.instantiate(row.to_h.stringify_keys) }
