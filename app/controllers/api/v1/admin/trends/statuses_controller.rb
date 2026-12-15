@@ -39,9 +39,9 @@ class Api::V1::Admin::Trends::StatusesController < Api::V1::Trends::StatusesCont
     super || current_user&.can?(:manage_taxonomies)
   end
 
-  def statuses_from_trends
+  def statuses_from_trends(limit:, offset:)
     if current_user&.can?(:manage_taxonomies)
-      Trends.statuses.query
+      Trends.statuses.moderation_page(limit:, offset:)
     else
       super
     end

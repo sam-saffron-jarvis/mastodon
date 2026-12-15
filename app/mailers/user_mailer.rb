@@ -140,7 +140,7 @@ class UserMailer < Devise::Mailer
     return unless @resource.active_for_authentication?
 
     @suggestions = AccountSuggestions.new(@resource.account).get(5)
-    @tags = Trends.tags.query.allowed.limit(5).to_a
+    @tags = Trends.tags.public_page(limit: 5)
     @tag_authors = welcome_tag_authors(@tags.map(&:id).uniq)
     @has_account_fields = @resource.account.display_name.present? || @resource.account.note.present? || @resource.account.avatar.present?
     @has_active_relationships = @resource.account.following_anyone?

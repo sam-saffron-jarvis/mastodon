@@ -13,14 +13,6 @@ class Trends::Links < Trends::Base
     decay_threshold: 1,
   }
 
-  class Query < Trends::Query
-    private
-
-    def perform_queries
-      fetch_ranked(TrendReadQueries::Links)
-    end
-  end
-
   def register(status, at_time = Time.now.utc)
     original_status = status.proper
 
@@ -35,10 +27,6 @@ class Trends::Links < Trends::Base
   def add(preview_card, account_id, at_time = Time.now.utc)
     preview_card.history.add(account_id, at_time)
     record_used_id(preview_card.id, at_time)
-  end
-
-  def query
-    Query.new(key_prefix, klass)
   end
 
   def refresh(at_time = Time.now.utc)
@@ -79,6 +67,10 @@ class Trends::Links < Trends::Base
 
   def key_prefix
     PREFIX
+  end
+
+  def ranking
+    TrendReadQueries::Links
   end
 
   def klass

@@ -20,16 +20,14 @@ class Api::V1::Trends::StatusesController < Api::BaseController
 
   def set_statuses
     @statuses = if enabled?
-                  preload_collection(statuses_from_trends.offset(offset_param).limit(limit_param(DEFAULT_STATUSES_LIMIT)), Status)
+                  preload_collection(statuses_from_trends(limit: limit_param(DEFAULT_STATUSES_LIMIT), offset: offset_param), Status)
                 else
                   []
                 end
   end
 
-  def statuses_from_trends
-    scope = Trends.statuses.query.allowed.in_locale(content_locale)
-    scope = scope.filtered_for(current_account) if user_signed_in?
-    scope
+  def statuses_from_trends(limit:, offset:)
+    Trends.statuses.public_page(limit:, offset:, account: (current_account if user_signed_in?), locale: content_locale)
   end
 
   def next_path

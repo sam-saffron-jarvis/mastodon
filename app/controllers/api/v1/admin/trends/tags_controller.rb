@@ -39,9 +39,9 @@ class Api::V1::Admin::Trends::TagsController < Api::V1::Trends::TagsController
     super || current_user&.can?(:manage_taxonomies)
   end
 
-  def tags_from_trends
+  def tags_from_trends(limit:, offset:)
     if current_user&.can?(:manage_taxonomies)
-      Trends.tags.query
+      Trends.tags.moderation_page(limit:, offset:)
     else
       super
     end

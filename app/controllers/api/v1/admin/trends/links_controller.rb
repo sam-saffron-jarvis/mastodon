@@ -39,9 +39,9 @@ class Api::V1::Admin::Trends::LinksController < Api::V1::Trends::LinksController
     super || current_user&.can?(:manage_taxonomies)
   end
 
-  def links_from_trends
+  def links_from_trends(limit:, offset:)
     if current_user&.can?(:manage_taxonomies)
-      Trends.links.query
+      Trends.links.moderation_page(limit:, offset:)
     else
       super
     end

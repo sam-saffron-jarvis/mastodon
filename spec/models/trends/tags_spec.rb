@@ -23,47 +23,40 @@ RSpec.describe Trends::Tags do
     end
   end
 
-  describe '#query' do
-    it 'returns a composable query scope' do
-      expect(subject.query).to be_a Trends::Query
-    end
+  it 'filters before applying offset and limit; only moderation sees unapproved tags', :aggregate_failures do
+    hidden = Fabricate(:tag_trend, allowed: false, score: 30)
+    first = Fabricate(:tag_trend, allowed: true, score: 20)
+    second = Fabricate(:tag_trend, allowed: true, score: 10)
+    expect(subject.moderation_page(limit: 1)).to eq([hidden.tag])
+    expect(subject.public_page(limit: 1, offset: -1)).to eq([first.tag])
+    expect(subject.public_page(limit: 1, offset: 1)).to eq([second.tag])
   end
 
-  describe 'Trends::Tags::Query' do
-    subject { described_class.new.query }
+  context 'with ranked tags' do
+    let!(:higher_score) { Fabricate :tag_trend, allowed: true, score: 10, language: 'en' }
+    let!(:lower_score) { Fabricate :tag_trend, allowed: true, score: 1, language: 'es' }
 
-    describe '#records' do
-      context 'with scored cards' do
-        let!(:higher_score) { Fabricate :tag_trend, score: 10, language: 'en' }
-        let!(:lower_score) { Fabricate :tag_trend, score: 1, language: 'es' }
+    it 'returns higher score first' do
+      expect(subject.public_page(limit: 10))
+        .to eq([higher_score.tag, lower_score.tag])
+    end
 
-        it 'returns higher score first' do
-          expect(subject.records)
-            .to eq([higher_score.tag, lower_score.tag])
-        end
+    context 'with preferred locale' do
+      it 'returns in language order' do
+        expect(subject.public_page(limit: 10, locale: 'es'))
+          .to eq([lower_score.tag, higher_score.tag])
+      end
+    end
 
-        context 'with preferred locale' do
-          before { subject.in_locale!('es') }
+    context 'when account has chosen languages' do
+      let!(:lang_match_higher_score) { Fabricate :tag_trend, allowed: true, score: 10, language: 'is' }
+      let!(:lang_match_lower_score) { Fabricate :tag_trend, allowed: true, score: 1, language: 'da' }
+      let(:user) { Fabricate :user, chosen_languages: %w(da is) }
+      let(:account) { Fabricate :account, user: user }
 
-          it 'returns in language order' do
-            expect(subject.records)
-              .to eq([lower_score.tag, higher_score.tag])
-          end
-        end
-
-        context 'when account has chosen languages' do
-          let!(:lang_match_higher_score) { Fabricate :tag_trend, score: 10, language: 'is' }
-          let!(:lang_match_lower_score) { Fabricate :tag_trend, score: 1, language: 'da' }
-          let(:user) { Fabricate :user, chosen_languages: %w(da is) }
-          let(:account) { Fabricate :account, user: user }
-
-          before { subject.filtered_for!(account) }
-
-          it 'returns results' do
-            expect(subject.records)
-              .to eq([lang_match_higher_score.tag, lang_match_lower_score.tag, higher_score.tag, lower_score.tag])
-          end
-        end
+      it 'returns results' do
+        expect(subject.public_page(limit: 10, account:, locale: 'en'))
+          .to eq([lang_match_higher_score.tag, lang_match_lower_score.tag, higher_score.tag, lower_score.tag])
       end
     end
   end
@@ -90,7 +83,7 @@ RSpec.describe Trends::Tags do
       end
 
       it 'calculates and re-calculates scores, omitting below threshold' do
-        expect(subject.query.limit(10).to_a)
+        expect(subject.moderation_page(limit: 10))
           .to eq([tag_cats, tag_ocs])
           .and not_include(tag_dogs)
       end

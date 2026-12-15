@@ -29,16 +29,14 @@ class Api::V1::Trends::TagsController < Api::BaseController
 
   def set_tags
     @tags = if enabled?
-              tags_from_trends.offset(offset_param).limit(limit_param(DEFAULT_TAGS_LIMIT))
+              tags_from_trends(limit: limit_param(DEFAULT_TAGS_LIMIT), offset: offset_param)
             else
               []
             end
   end
 
-  def tags_from_trends
-    scope = Trends.tags.query.allowed.in_locale(content_locale)
-    scope = scope.filtered_for(current_account) if user_signed_in?
-    scope
+  def tags_from_trends(limit:, offset:)
+    Trends.tags.public_page(limit:, offset:, account: (current_account if user_signed_in?), locale: content_locale)
   end
 
   def next_path

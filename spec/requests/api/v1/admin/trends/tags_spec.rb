@@ -9,6 +9,20 @@ RSpec.describe 'API V1 Admin Trends Tags' do
   let(:tag)     { Fabricate(:tag) }
 
   describe 'GET /api/v1/admin/trends/tags' do
+    it 'keeps the unapproved queue separate from the public page', :aggregate_failures do
+      Setting.trends = true
+      hidden = Fabricate(:tag_trend, allowed: false, score: 99)
+      visible = Fabricate(:tag_trend, allowed: true, score: 1)
+
+      get '/api/v1/admin/trends/tags', params: { limit: 1 }, headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.sole[:name]).to eq(hidden.tag.name)
+
+      get '/api/v1/trends/tags', params: { limit: 1 }, headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.sole[:name]).to eq(visible.tag.name)
+    end
+
     it 'returns http success' do
       get '/api/v1/admin/trends/tags', params: { account_id: account.id, limit: 2 }, headers: headers
 

@@ -7,8 +7,7 @@ RSpec.describe Trends::Statuses do
 
   let!(:at_time) { DateTime.new(2021, 11, 14, 10, 15, 0) }
 
-  describe 'Trends::Statuses::Query' do
-    let!(:query) { subject.query }
+  describe '#public_page' do
     let!(:today) { at_time }
 
     let!(:status_foo) { Fabricate(:status, text: 'Foo', language: 'en', trendable: true, created_at: today) }
@@ -21,65 +20,57 @@ RSpec.describe Trends::Statuses do
       subject.refresh(today)
     end
 
-    describe '#filtered_for' do
+    context 'with an account' do
       let(:account) { Fabricate(:account) }
 
-      it 'returns a composable query scope' do
-        expect(query.filtered_for(account)).to be_a Trends::Query
+      it 'pages the same visible records as a single read' do
+        page = subject.public_page(account:, limit: 2)
+        expect(page).to contain_exactly(status_foo, status_bar)
+        expect(subject.public_page(account:, limit: 1, offset: 1)).to eq([page.last])
       end
 
       it 'filters out blocked accounts' do
         account.block!(status_foo.account)
-        expect(query.filtered_for(account).to_a).to eq [status_bar]
+        expect(subject.public_page(account:, limit: 10)).to eq [status_bar]
       end
 
       it 'filters out muted accounts' do
         account.mute!(status_bar.account)
-        expect(query.filtered_for(account).to_a).to eq [status_foo]
+        expect(subject.public_page(account:, limit: 10)).to eq [status_foo]
       end
 
       it 'filters out blocked-by accounts' do
         status_foo.account.block!(account)
-        expect(query.filtered_for(account).to_a).to eq [status_bar]
+        expect(subject.public_page(account:, limit: 10)).to eq [status_bar]
       end
     end
   end
 
-  describe 'Trends::Statuses::Query methods' do
-    subject { described_class.new.query }
+  context 'with ranked statuses' do
+    let!(:higher_score) { Fabricate :status_trend, allowed: true, score: 10, language: 'en' }
+    let!(:lower_score) { Fabricate :status_trend, allowed: true, score: 1, language: 'es' }
 
-    describe '#records' do
-      context 'with scored cards' do
-        let!(:higher_score) { Fabricate :status_trend, score: 10, language: 'en' }
-        let!(:lower_score) { Fabricate :status_trend, score: 1, language: 'es' }
+    it 'returns higher score first' do
+      expect(subject.public_page(limit: 10))
+        .to eq([higher_score.status, lower_score.status])
+    end
 
-        it 'returns higher score first' do
-          expect(subject.records)
-            .to eq([higher_score.status, lower_score.status])
-        end
+    context 'with preferred locale' do
+      it 'returns in language order' do
+        expect(subject.public_page(limit: 10, locale: 'es'))
+          .to eq([lower_score.status, higher_score.status])
+      end
+    end
 
-        context 'with preferred locale' do
-          before { subject.in_locale!('es') }
+    context 'when account has chosen languages' do
+      let!(:lang_match_higher_score) { Fabricate :status_trend, allowed: true, score: 10, language: 'is' }
+      let!(:lang_match_lower_score) { Fabricate :status_trend, allowed: true, score: 1, language: 'da' }
+      let(:user) { Fabricate :user, chosen_languages: %w(da is) }
+      let(:account) { Fabricate :account, user: user }
 
-          it 'returns in language order' do
-            expect(subject.records)
-              .to eq([lower_score.status, higher_score.status])
-          end
-        end
-
-        context 'when account has chosen languages' do
-          let!(:lang_match_higher_score) { Fabricate :status_trend, score: 10, language: 'is' }
-          let!(:lang_match_lower_score) { Fabricate :status_trend, score: 1, language: 'da' }
-          let(:user) { Fabricate :user, chosen_languages: %w(da is) }
-          let(:account) { Fabricate :account, user: user }
-
-          before { subject.filtered_for!(account) }
-
-          it 'returns results' do
-            expect(subject.records)
-              .to eq([lang_match_higher_score.status, lang_match_lower_score.status, higher_score.status, lower_score.status])
-          end
-        end
+      it 'returns results' do
+        expect(subject.public_page(limit: 10, account:, locale: 'en'))
+          .to eq([lang_match_higher_score.status, lang_match_lower_score.status, higher_score.status, lower_score.status])
       end
     end
   end
@@ -96,12 +87,10 @@ RSpec.describe Trends::Statuses do
     end
   end
 
-  describe '#query' do
-    it 'returns a composable query scope that can be filtered' do
-      expect(subject.query)
-        .to be_a(Trends::Query)
-        .and(respond_to(:filtered_for))
-    end
+  it 'includes unapproved rankings only for moderation', :aggregate_failures do
+    trend = Fabricate(:status_trend, allowed: false, score: 10)
+    expect(subject.moderation_page(limit: 1)).to eq([trend.status])
+    expect(subject.public_page(limit: 1)).to be_empty
   end
 
   describe '#refresh' do
@@ -128,7 +117,7 @@ RSpec.describe Trends::Statuses do
       end
 
       it 'returns correct statuses from query' do
-        results = subject.query.limit(10).to_a
+        results = subject.moderation_page(limit: 10)
 
         expect(results).to eq [status_bar, status_foo]
         expect(results).to_not include(status_baz, untrendable, untrendable_quote)

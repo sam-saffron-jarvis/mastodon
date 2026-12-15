@@ -33,8 +33,23 @@ class Trends::Base
     raise NotImplementedError
   end
 
-  def query
-    Trends::Query.new(klass)
+  def public_page(limit:, offset: 0, account: nil, locale: nil)
+    parts = [:allowed]
+    binds = { limit:, offset: [0, offset.to_i].max }
+    languages = Array(account&.chosen_languages.presence || locale).compact
+    if languages.any?
+      parts << :preferred_language
+      binds[:languages] = languages
+    end
+    apply_viewer_exclusions(parts, binds, account) if account
+
+    rows = klass.read { |db| ranking.variant(*parts).call(db, **binds) }
+    rows.map { |row| klass.instantiate(row.to_h) }
+  end
+
+  def moderation_page(limit:, offset: 0)
+    rows = klass.read { |db| ranking.call(db, limit:, offset: [0, offset.to_i].max) }
+    rows.map { |row| klass.instantiate(row.to_h) }
   end
 
   protected
@@ -53,6 +68,9 @@ class Trends::Base
   end
 
   private
+
+  # Only status rankings have author and domain exclusions.
+  def apply_viewer_exclusions(_parts, _binds, _account); end
 
   def each_existing_trend_batch(query, batch_size:)
     after_id = 0

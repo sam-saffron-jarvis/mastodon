@@ -13,14 +13,6 @@ class Trends::Tags < Trends::Base
     decay_threshold: 1,
   }
 
-  class Query < Trends::Query
-    private
-
-    def perform_queries
-      fetch_ranked(TrendReadQueries::Tags)
-    end
-  end
-
   def register(status, at_time = Time.now.utc)
     return unless !status.reblog? && status.public_visibility? && !status.account.silenced?
 
@@ -32,10 +24,6 @@ class Trends::Tags < Trends::Base
   def add(tag, account_id, at_time = Time.now.utc)
     tag.history.add(account_id, at_time)
     record_used_id(tag.id, at_time)
-  end
-
-  def query
-    Query.new(key_prefix, klass)
   end
 
   def refresh(at_time = Time.now.utc)
@@ -64,6 +52,10 @@ class Trends::Tags < Trends::Base
 
   def key_prefix
     PREFIX
+  end
+
+  def ranking
+    TrendReadQueries::Tags
   end
 
   def klass

@@ -12,36 +12,12 @@ class Trends::Statuses < Trends::Base
     decay_threshold: 0.3,
   }
 
-  class Query < Trends::Query
-    private
-
-    def perform_queries
-      account_ids = Array(@account&.excluded_from_timeline_account_ids)
-      domains = Array(@account&.excluded_from_timeline_domains)
-      parts = []
-      binds = {}
-      if account_ids.any?
-        parts << :excluded_accounts
-        binds[:account_ids] = account_ids
-      end
-      if domains.any?
-        parts << :excluded_domains
-        binds[:domains] = domains
-      end
-      fetch_ranked(TrendReadQueries::Statuses, parts: parts, **binds)
-    end
-  end
-
   def register(status, at_time = Time.now.utc, &quote_reader)
     add(status.proper, status.account_id, at_time) if eligible?(status.proper, &quote_reader)
   end
 
   def add(status, _account_id, at_time = Time.now.utc)
     record_used_id(status.id, at_time)
-  end
-
-  def query
-    Query.new(key_prefix, klass)
   end
 
   def refresh(at_time = Time.now.utc)
@@ -71,6 +47,23 @@ class Trends::Statuses < Trends::Base
 
   def key_prefix
     PREFIX
+  end
+
+  def apply_viewer_exclusions(parts, binds, account)
+    account_ids = Array(account.excluded_from_timeline_account_ids)
+    domains = Array(account.excluded_from_timeline_domains)
+    if account_ids.any?
+      parts << :excluded_accounts
+      binds[:account_ids] = account_ids
+    end
+    if domains.any?
+      parts << :excluded_domains
+      binds[:domains] = domains
+    end
+  end
+
+  def ranking
+    TrendReadQueries::Statuses
   end
 
   def klass
