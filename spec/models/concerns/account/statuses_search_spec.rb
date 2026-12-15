@@ -63,4 +63,17 @@ RSpec.describe Account::StatusesSearch do
       expect(worker).to have_received(:perform_async).with(account.id)
     end
   end
+
+  describe '#add_to_public_statuses_index!' do
+    let(:indexable) { true }
+
+    it 'imports only kept public originals owned by this account' do
+      post = Fabricate(:status, account:)
+      Fabricate(:status, account:, visibility: :unlisted)
+      Fabricate(:status, account:, reblog: Fabricate(:status))
+      Fabricate(:status, account:).discard!
+      expect(PublicStatusesIndex).to receive(:import).once.with([post])
+      account.add_to_public_statuses_index!
+    end
+  end
 end

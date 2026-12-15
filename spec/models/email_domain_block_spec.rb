@@ -80,4 +80,17 @@ RSpec.describe EmailDomainBlock do
       it { is_expected.to be false }
     end
   end
+
+  describe 'domain moderation pages' do
+    it 'filters before paging parents, and loads children even when their names do not match' do
+      parent = Fabricate(:email_domain_block, domain: 'parent.example')
+      child = Fabricate(:email_domain_block, domain: 'child.example', parent: parent)
+      Fabricate(:email_domain_block, domain: 'different.example')
+      page = EmailDomainBlocks::AdminPage.load(number: 1, domain: 'PARENT')
+      expect(page.total_count).to eq(1)
+      expect(page.map(&:id)).to eq([parent.id])
+      expect(EmailDomainBlockQueries::ByParentId).not_to receive(:call)
+      expect(page.first.children.map(&:id)).to eq([child.id])
+    end
+  end
 end
