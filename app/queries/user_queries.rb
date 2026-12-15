@@ -35,8 +35,8 @@ module UserQueries
     SELECT {user_json} FROM users u
     WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*email*/ /*email_prefix*/ /*account_id*/ /*account_ids*/ /*role_ids*/
       /*approved*/ /*pending*/ /*disabled*/ /*enabled*/ /*confirmed*/ /*unconfirmed*/
-      /*confirmation_sent_null*/ /*unconfirmed_email*/ /*signed_recently*/ /*not_signed_recently*/
-      /*current_sign_in_lt*/ /*current_sign_in_gte*/ /*created_at_gt*/ /*created_at_gte*/ /*created_at_lt*/ /*created_at_lte*/
+      /*confirmation_sent_null*/ /*confirmation_token*/ /*reset_password_token*/ /*unconfirmed_email*/ /*signed_recently*/ /*not_signed_recently*/
+      /*current_sign_in_lt*/ /*current_sign_in_lte*/ /*current_sign_in_gte*/ /*created_at_gt*/ /*created_at_gte*/ /*created_at_lt*/ /*created_at_lte*/
       /*account_available*/ /*except_ids*/ /*matches_ip*/ /*order*/ /*limit*/ /*offset*/
   SQL
   Collection.optional(:ids, 'AND u.id = ANY(:ids::bigint[])')
@@ -54,10 +54,13 @@ module UserQueries
     .optional(:confirmed, 'AND u.confirmed_at IS NOT NULL')
     .optional(:unconfirmed, 'AND u.confirmed_at IS NULL')
     .optional(:confirmation_sent_null, 'AND u.confirmation_sent_at IS NULL')
+    .optional(:confirmation_token, 'AND u.confirmation_token IS NOT DISTINCT FROM :confirmation_token')
+    .optional(:reset_password_token, 'AND u.reset_password_token IS NOT DISTINCT FROM :reset_password_token')
     .optional(:unconfirmed_email, 'AND lower(u.unconfirmed_email) = lower(:unconfirmed_email)')
     .optional(:signed_recently, 'AND u.current_sign_in_at >= :signed_cutoff')
     .optional(:not_signed_recently, 'AND u.current_sign_in_at < :signed_cutoff')
     .optional(:current_sign_in_lt, 'AND u.current_sign_in_at < :before_time')
+    .optional(:current_sign_in_lte, 'AND u.current_sign_in_at <= :before_time')
     .optional(:current_sign_in_gte, 'AND u.current_sign_in_at >= :after_time')
     .optional(:created_at_gt, 'AND u.created_at > :after_time')
     .optional(:created_at_gte, 'AND u.created_at >= :after_time')

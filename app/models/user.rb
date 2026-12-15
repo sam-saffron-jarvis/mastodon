@@ -401,6 +401,9 @@ class User
           parts << (value.nil? ? :unconfirmed : :confirmed)
         when :confirmation_sent_at
           parts << :confirmation_sent_null if value.nil?
+        when :confirmation_token, :reset_password_token
+          parts << key.to_sym
+          binds[key.to_sym] = value
         when :unconfirmed_email
           parts << :unconfirmed_email
           binds[:unconfirmed_email] = value.to_s
@@ -420,12 +423,12 @@ class User
     def apply_time_range(_key, value, prefix)
       if value.is_a?(Range)
         if value.begin
-          parts << :"#{prefix}_#{value.exclude_end? ? 'gt' : 'gte'}"
-          binds[:after_time] = value.begin
+          parts << :"#{prefix}_gte"
+          binds[:after_time] = value.begin.is_a?(Date) ? value.begin.in_time_zone : value.begin
         end
         if value.end
           parts << :"#{prefix}_#{value.exclude_end? ? 'lt' : 'lte'}"
-          binds[:before_time] = value.end
+          binds[:before_time] = value.end.is_a?(Date) ? value.end.in_time_zone : value.end
         end
       elsif value.nil?
         parts << :"#{prefix}_lt"
@@ -825,6 +828,13 @@ class User
 
     def last
       where.recent.limit(1).first
+    end
+
+    def exists?(conditions = nil)
+      return false if conditions == false
+
+      conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
+      where(conditions).limit(1).any?
     end
 
     def create(attributes = nil)
