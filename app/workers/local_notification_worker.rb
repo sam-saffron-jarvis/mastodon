@@ -51,7 +51,7 @@ class LocalNotificationWorker
     variant = query_variant(binds)
     args = variant == :typed ? binds : binds.except(:type)
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      !NotificationMaintenanceQueries::SimilarExists.variant(variant).call(db, **args).nil?
+      !NotificationDelivery::Queries::SimilarExists.variant(variant).call(db, **args).nil?
     end
   end
 
@@ -59,7 +59,7 @@ class LocalNotificationWorker
     variant = query_variant(binds)
     args = variant == :typed ? binds : binds.except(:type)
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NotificationMaintenanceQueries::DeleteSimilar.variant(variant).call(db, **args)
+      NotificationDelivery::Queries::DeleteSimilar.variant(variant).call(db, **args)
     end
   end
 end

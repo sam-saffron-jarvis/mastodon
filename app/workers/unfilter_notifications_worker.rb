@@ -4,6 +4,8 @@ class UnfilterNotificationsWorker
   include Sidekiq::Worker
   include Redisable
 
+  BATCH_SIZE = 1_000
+
   def perform(account_id, from_account_id)
     @from_account = Account.find_by(id: from_account_id)
     @recipient    = Account.find_by(id: account_id)
@@ -18,19 +20,35 @@ class UnfilterNotificationsWorker
   private
 
   def push_to_conversations!
-    status_ids = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NotificationMaintenanceQueries::DirectMentionStatusIds.call(db, account_id: @recipient.id, from_account_id: @from_account.id)
-    end
-    return if status_ids.empty?
+    before_id = nil
+    loop do
+      rows = direct_mention_batch(before_id)
+      break if rows.empty?
 
-    Status.where(id: status_ids).find_each do |status|
-      AccountConversation.add_status(@recipient, status)
+      statuses = Status.find_many(rows.map(&:status_id).uniq).index_by(&:id)
+      rows.each do |row|
+        status = statuses[row.status_id]
+        AccountConversation.add_status(@recipient, status) if status
+      end
+      break if rows.size < BATCH_SIZE
+
+      before_id = rows.last.id
     end
+  end
+
+  def direct_mention_batch(before_id)
+    query = NotificationDelivery::Queries::DirectMentionBatch
+    binds = { account_id: @recipient.id, from_account_id: @from_account.id, limit: BATCH_SIZE }
+    if before_id
+      query = query.variant(:before)
+      binds[:before_id] = before_id
+    end
+    Notification.read { |db| query.call(db, **binds) }
   end
 
   def unfilter_notifications!
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NotificationMaintenanceQueries::UnfilterForSender.call(db, account_id: @recipient.id, from_account_id: @from_account.id)
+      NotificationDelivery::Queries::UnfilterForSender.call(db, account_id: @recipient.id, from_account_id: @from_account.id)
     end
   end
 

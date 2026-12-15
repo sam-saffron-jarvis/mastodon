@@ -28,7 +28,7 @@ RSpec.describe UnfilterNotificationsWorker do
       it 'unfilters notifications, adds private messages to conversations, and pushes to redis' do
         expect { subject }
           .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
-          .and change { recipient.conversations.exists?(last_status_id: sender.statuses.first.id) }.to(true)
+          .and change { recipient.conversations.any? { |conversation| conversation.last_status_id == sender.statuses.first.id } }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
         expect(redis).to have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}')
@@ -44,7 +44,7 @@ RSpec.describe UnfilterNotificationsWorker do
       it 'unfilters notifications, adds private messages to conversations, and does not push to redis' do
         expect { subject }
           .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
-          .and change { recipient.conversations.exists?(last_status_id: sender.statuses.first.id) }.to(true)
+          .and change { recipient.conversations.any? { |conversation| conversation.last_status_id == sender.statuses.first.id } }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
         expect(redis).to_not have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}')
@@ -59,7 +59,7 @@ RSpec.describe UnfilterNotificationsWorker do
       it 'unfilters notifications, adds private messages to conversations, and does not push to redis' do
         expect { subject }
           .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
-          .and change { recipient.conversations.exists?(last_status_id: sender.statuses.first.id) }.to(true)
+          .and change { recipient.conversations.any? { |conversation| conversation.last_status_id == sender.statuses.first.id } }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
         expect(redis).to_not have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}')
@@ -72,6 +72,34 @@ RSpec.describe UnfilterNotificationsWorker do
       subject { worker.perform(recipient.id, sender.id) }
 
       it_behaves_like 'shared behavior'
+
+      it 'merges newest notification first across batches before pushing the merged event', :aggregate_failures do
+        stub_const('UnfilterNotificationsWorker::BATCH_SIZE', 1)
+        initial = sender.statuses.first
+        later_status = Fabricate(:status, account: sender, visibility: :direct)
+        later_mention = Fabricate(:mention, account: recipient, status: later_status)
+        later_notification = Fabricate(:notification, filtered: true, account: recipient, type: :mention, activity: later_mention)
+
+        # A public mention must be unfiltered but not added to conversations.
+        public_status = Fabricate(:status, account: sender)
+        public_mention = Fabricate(:mention, account: recipient, status: public_status)
+        public_notification = Fabricate(:notification, filtered: true, account: recipient, type: :mention, activity: public_mention)
+        foreign_notification = Fabricate(:notification, filtered: true, type: :status, activity: later_status)
+        redis.set("notification_unfilter_jobs:#{recipient.id}", 1)
+        allow(redis).to receive(:exists?).with("subscribed:timeline:direct:#{recipient.id}").and_return(true)
+        allow(redis).to receive(:exists?).with("subscribed:timeline:#{recipient.id}:notifications").and_return(true)
+
+        subject
+
+        queued = PushConversationWorker.jobs.pluck('args').flatten.map { |id| recipient.conversations.find(id).last_status_id }
+        expect(queued).to eq([later_status.id, initial.id])
+        expect(recipient.conversations.map(&:last_status_id)).to match_array([later_status.id, initial.id])
+        expect(later_notification.reload).not_to be_filtered
+        expect(public_notification.reload).not_to be_filtered
+        expect(foreign_notification.reload).to be_filtered
+        expect(redis.get("notification_unfilter_jobs:#{recipient.id}")).to eq('0')
+        expect(redis).to have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}').once
+      end
     end
 
     context 'with missing records' do

@@ -21,6 +21,17 @@ RSpec.describe FilteredNotificationCleanupWorker do
         .and(not_change { recipient.notifications.where(from_account: bystander).count })
     end
 
+    it 'keeps unfiltered rows and rows with the same sender but a different recipient', :aggregate_failures do
+      visible = Fabricate(:notification, account: recipient, activity: Fabricate(:favourite, account: sender), filtered: false)
+      foreign = Fabricate(:notification, activity: Fabricate(:favourite, account: sender), filtered: true)
+
+      described_class.new.perform(recipient.id, [sender.id, sender.id])
+
+      expect(Notification.exists?(visible.id)).to be(true)
+      expect(Notification.exists?(foreign.id)).to be(true)
+      expect(recipient.notifications.where(from_account: sender).pluck(:id)).to eq([visible.id])
+    end
+
     context 'when given an array of IDs as parameter' do
       let(:other_sender) { Fabricate(:account) }
 

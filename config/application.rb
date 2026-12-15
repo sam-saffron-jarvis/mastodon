@@ -493,11 +493,11 @@ module Mastodon
         InstanceQueries::Refresh
         InstanceQueries::RefreshConcurrently
         PostUpgradeQueries::UpdateOstatusWebfinger
-        NotificationMaintenanceQueries::DeleteFilteredForSenders
-        NotificationMaintenanceQueries::UnfilterForSender
-        NotificationMaintenanceQueries::DeleteSimilar
-        NotificationMaintenanceQueries::DeleteSimilar[typed]
-        NotificationMaintenanceQueries::DeleteSimilar[untyped]
+        NotificationDelivery::Queries::DeleteFilteredForSenders
+        NotificationDelivery::Queries::UnfilterForSender
+        NotificationDelivery::Queries::DeleteSimilar
+        NotificationDelivery::Queries::DeleteSimilar[typed]
+        NotificationDelivery::Queries::DeleteSimilar[untyped]
         NotificationPermissionQueries::Insert
         NotificationPermissionQueries::Update
         NotificationPermissionQueries::DeleteById
