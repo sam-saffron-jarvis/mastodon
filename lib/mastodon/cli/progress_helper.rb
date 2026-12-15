@@ -24,10 +24,6 @@ module Mastodon::CLI
       )
     end
 
-    def parallelize_with_progress(scope, &block)
-      parallelize_batches_with_progress(count: -> { scope.count }, batches: scope.enum_for(:find_in_batches), &block)
-    end
-
     def parallelize_batches_with_progress(count:, batches:)
       fail_with_message 'Cannot run with this concurrency setting, must be at least 1' if options[:concurrency] < 1
 

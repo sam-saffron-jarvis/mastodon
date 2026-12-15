@@ -161,15 +161,6 @@ class ModerationSuggestion
       delete_owned(ids, subscription_id)
     end
 
-    def pluck(*columns)
-      rows = read { |db| ModerationSuggestionQueries::Rows.call(db) }
-      rows.map do |row|
-        suggestion = from_row(row)
-        values = columns.map { |column| suggestion.public_send(column) }
-        values.size == 1 ? values.first : values
-      end
-    end
-
     def create(attributes = {})
       record = new(attributes)
       record.save

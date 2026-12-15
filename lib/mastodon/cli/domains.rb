@@ -43,10 +43,10 @@ module Mastodon::CLI
         fail_with_message 'No domain(s) given'
       end
 
-      # Build scopes from command arguments
+      # Choose targets from the command arguments
       if options[:limited_federation_mode]
-        account_scope = AccountDomainPurgeTargets.new(:outside_allowlist)
-        emoji_scope   = EmojiPurgeTargets.outside_allowlist
+        accounts = AccountDomainPurgeTargets.new(:outside_allowlist)
+        emojis   = EmojiPurgeTargets.outside_allowlist
       else
         # Handle wildcard subdomains
         subdomain_patterns = domains.filter_map { |domain| "%.#{escape_like(domain[2..])}" if domain.start_with?('*.') }
@@ -56,16 +56,16 @@ module Mastodon::CLI
         uri_patterns = (domains.map { |domain| escape_like(domain) } + subdomain_patterns).map { |pattern| "https://#{pattern}/%" }
 
         if options[:by_uri]
-          account_scope = AccountDomainPurgeTargets.new(:uris, uri_patterns: uri_patterns)
-          emoji_scope   = EmojiPurgeTargets.uris(uri_patterns)
+          accounts = AccountDomainPurgeTargets.new(:uris, uri_patterns: uri_patterns)
+          emojis   = EmojiPurgeTargets.uris(uri_patterns)
         else
-          account_scope = AccountDomainPurgeTargets.new(:domains, domains: domains, subdomain_patterns: subdomain_patterns)
-          emoji_scope   = EmojiPurgeTargets.domains(domains, subdomain_patterns)
+          accounts = AccountDomainPurgeTargets.new(:domains, domains: domains, subdomain_patterns: subdomain_patterns)
+          emojis   = EmojiPurgeTargets.domains(domains, subdomain_patterns)
         end
       end
 
       # Actually perform the deletions
-      processed, = parallelize_with_progress(account_scope) do |account|
+      processed, = parallelize_batches_with_progress(count: accounts.method(:count), batches: accounts.each_batch) do |account|
         DeleteAccountService.new.call(account, reserve_username: false, skip_side_effects: true) unless dry_run?
       end
 
@@ -76,8 +76,8 @@ module Mastodon::CLI
         say("Removed #{domain_block_count} domain blocks#{dry_run_mode_suffix}", :green)
       end
 
-      custom_emojis_count = emoji_scope.count
-      emoji_scope.each(&:destroy!) unless dry_run?
+      custom_emojis_count = emojis.count
+      emojis.each(&:destroy!) unless dry_run?
 
       Instance.refresh unless dry_run?
 

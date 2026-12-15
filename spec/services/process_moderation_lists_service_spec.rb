@@ -81,7 +81,13 @@ RSpec.describe ProcessModerationListsService do
           ['update', 'DomainBlock', 'second-unattributed-upgradable-block.org', subscription_with_unattributed_override.id]
         )
 
-      expect(ModerationSuggestion.pluck(:target_type, :target_key, :action, :moderation_subscription_id))
+      stored = ApplicationRecord.with_connection do |connection|
+        connection.select_rows('SELECT target_type, target_key, action, moderation_subscription_id FROM moderation_suggestions')
+      end
+      suggestions = stored.map do |type, key, action, subscription_id|
+        [ModerationSuggestion::TARGET_TYPE_NAMES.fetch(type), key, ModerationSuggestion::ACTION_NAMES.fetch(action), subscription_id]
+      end
+      expect(suggestions)
         .to contain_exactly(
           ['domain', 'example.com', 'reject', high_priority_subscription.id],
           ['domain', 'good.org', 'reject', low_priority_subscription.id],

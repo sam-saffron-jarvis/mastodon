@@ -16,14 +16,8 @@ class MediaProfileCandidates
     MediaAttachment.read { |db| MediaAttachmentQueries::ProfileCount.call(db, before: @before) }
   end
 
-  def reorder(order)
-    raise ArgumentError, 'Profile batches order by ID' unless order.nil?
-
-    self
-  end
-
-  def find_in_batches(batch_size: 1000)
-    return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
+  def each_batch(batch_size: 1000)
+    return enum_for(:each_batch, batch_size:) unless block_given?
 
     after_id = nil
     loop do

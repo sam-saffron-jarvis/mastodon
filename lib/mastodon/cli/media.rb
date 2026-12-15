@@ -44,7 +44,8 @@ module Mastodon::CLI
       time_ago = options[:days].days.ago
 
       if options[:prune_profiles] || options[:remove_headers]
-        processed, aggregate = parallelize_with_progress(MediaProfileCandidates.new(time_ago)) do |account|
+        profiles = MediaProfileCandidates.new(time_ago)
+        processed, aggregate = parallelize_batches_with_progress(count: profiles.method(:count), batches: profiles.each_batch) do |account|
           next if !options[:include_follows] && MediaProfileCandidates.follows?(account)
           next if account.avatar.blank? && account.header.blank?
           next if options[:remove_headers] && account.header.blank?

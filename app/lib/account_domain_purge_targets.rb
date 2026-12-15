@@ -10,14 +10,8 @@ class AccountDomainPurgeTargets
     Account.read { |db| DomainPurgeQueries::AccountCount.variant(@filter).call(db, **@binds) }
   end
 
-  def reorder(order)
-    raise ArgumentError, 'Account purge batches order by ID' unless order.nil?
-
-    self
-  end
-
-  def find_in_batches(batch_size: 1000)
-    return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
+  def each_batch(batch_size: 1000)
+    return enum_for(:each_batch, batch_size:) unless block_given?
 
     query = DomainPurgeQueries::AccountBatch.variant(@filter)
     after_id = 0

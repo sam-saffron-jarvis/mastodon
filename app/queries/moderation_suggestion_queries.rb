@@ -29,7 +29,6 @@ module ModerationSuggestionQueries
     ORDER BY s.id ASC
   SQL
 
-  Rows = many "SELECT #{COLUMNS} FROM moderation_suggestions ORDER BY id ASC"
   TargetIds = column <<~SQL
     SELECT id FROM moderation_suggestions WHERE target_type = :target_type AND target_key = :target_key ORDER BY id ASC
   SQL
