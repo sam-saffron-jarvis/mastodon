@@ -34,7 +34,8 @@ module Mastodon::CLI
       total     = Concurrent::AtomicFixnum.new(0)
       aggregate = Concurrent::AtomicFixnum.new(0)
 
-      scope.reorder(nil).find_in_batches do |items|
+      # Batching owns cursor order. In particular, media scans advance by ID.
+      scope.find_in_batches do |items|
         futures = items.map do |item|
           Concurrent::Future.execute(executor: pool) do
             if !progress.total.nil? && progress.progress + 1 > progress.total
