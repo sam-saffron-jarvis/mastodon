@@ -60,6 +60,12 @@ module PlainModelTransaction
     @paginates_per || (defined?(Kaminari) ? Kaminari.config.default_per_page : 40)
   end
 
+  # ActiveModel builds its typed defaults lazily. Resolve the declared schema
+  # during metadata warmup, without asking an ORM to introspect the table.
+  def load_schema
+    attribute_types
+  end
+
   def current_transaction
     if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.respond_to?(:current_transaction) && Mastodon::QsqlRuntime.ar_free?
       Mastodon::QsqlRuntime.current_transaction

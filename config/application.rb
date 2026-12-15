@@ -448,6 +448,10 @@ module Mastodon
         DomainBlockQueries::Insert
         DomainBlockQueries::Update
         DomainBlockQueries::Delete
+        DomainBlockQueries::SilenceAccounts
+        DomainBlockQueries::SuspendAccounts
+        DomainBlockQueries::UnsilenceAccounts
+        DomainBlockQueries::UnsuspendAccounts
         NativeDomainAllowQueries::Insert
         NativeDomainAllowQueries::Delete
         InstanceModerationNoteQueries::Insert

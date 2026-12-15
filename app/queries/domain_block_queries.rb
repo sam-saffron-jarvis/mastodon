@@ -11,6 +11,34 @@ module DomainBlockQueries
     reject_reports, severity, created_at, updated_at, moderation_subscription_id
   SQL
 
+  # Page over just the affected domains. Recheck domain membership and the
+  # timestamp on each write: moderation by an individual admin must survive.
+  DomainAccounts = column <<~SQL
+    SELECT id FROM accounts WHERE domain = ANY(:domains::varchar[])
+      AND id > :after_id /*suspended_by_block*/
+    ORDER BY id LIMIT 1000
+  SQL
+  DomainAccounts.optional(:suspended_by_block, 'AND suspended_at = :created_at')
+
+  fragment :targets, 'id = ANY(:ids::bigint[]) AND domain = ANY(:domains::varchar[])'
+
+  SilenceAccounts = exec <<~SQL
+    UPDATE accounts SET silenced_at = :created_at
+    WHERE {targets} AND silenced_at IS NULL
+  SQL
+  SuspendAccounts = exec <<~SQL
+    UPDATE accounts SET suspended_at = :created_at, suspension_origin = 0
+    WHERE {targets} AND suspended_at IS NULL
+  SQL
+  UnsilenceAccounts = exec <<~SQL
+    UPDATE accounts SET silenced_at = NULL
+    WHERE {targets} AND silenced_at = :created_at
+  SQL
+  UnsuspendAccounts = exec <<~SQL
+    UPDATE accounts SET suspended_at = NULL, suspension_origin = NULL
+    WHERE {targets} AND suspended_at = :created_at
+  SQL
+
   Find = one 'SELECT {columns} FROM domain_blocks WHERE id = :id LIMIT 1'
 
   FindByDomain = one 'SELECT {columns} FROM domain_blocks WHERE domain = :domain LIMIT 1'
