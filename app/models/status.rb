@@ -946,6 +946,8 @@ class Status
       to_a.each(&block)
     end
 
+    def +(other) = to_a + other
+
     def empty? = to_a.empty?
     def ==(other) = other.respond_to?(:to_a) ? to_a == other.to_a : to_a == other
     def size = to_a.size
@@ -1094,6 +1096,16 @@ class Status
 
       query = @kept ? StatusGraphQueries::CountAccountStatuses.variant(:kept) : StatusGraphQueries::CountAccountStatuses
       Status.read { |db| query.call(db, account_id: @binds[:account_id]) }
+    end
+
+    def first(number = nil)
+      return number ? super(number) : super() if @to_a
+
+      limit = number.nil? ? 1 : Integer(number)
+      raise ArgumentError, 'negative array size' if limit.negative?
+
+      rows = self.class.load_rows(query_parts + [:limit], @binds.merge(limit: limit))
+      number.nil? ? rows.first : rows
     end
 
     def with_discarded = ScopedCollection.new(@parts, @binds, kept: false)
@@ -1312,6 +1324,8 @@ class Status
     def all
       ScopedCollection.new
     end
+
+    def first(*args) = all.first(*args)
 
     def recent
       ScopedCollection.new

@@ -96,7 +96,7 @@ module StatusGraphQueries
       /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
       /*without_empty_attachments*/ /*uri*/ /*text*/ /*language*/ /*visibility*/ /*in_reply_to_id*/
       /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/ /*none*/
-    ORDER BY s.id DESC
+    ORDER BY s.id DESC /*limit*/
   SQL
   StatusScoped.optional(:kept, 'AND s.deleted_at IS NULL')
     .optional(:discarded, 'AND s.deleted_at IS NOT NULL')
@@ -126,6 +126,7 @@ module StatusGraphQueries
     .optional(:account_ids, 'AND s.account_id = ANY(:account_ids::bigint[])')
     .optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
     .optional(:none, 'AND FALSE')
+    .optional(:limit, 'LIMIT :limit')
 
   StatusHasWarning = value <<~SQL
     SELECT EXISTS (
