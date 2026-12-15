@@ -28,7 +28,7 @@ class WebauthnCredential
     def last = @rows.last
     def size = @rows.size
     alias length size
-    def count = @rows.size
+    def count = conditions ? WebauthnCredential.count(conditions) : @rows.size
     def take = @rows.first
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
     def find_by(attributes)
@@ -38,7 +38,7 @@ class WebauthnCredential
     end
     def find_by!(attributes) = find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find WebauthnCredential')
     def destroy_all = @rows.each(&:destroy)
-    def build(attrs = {}) = WebauthnCredential.new(attrs.symbolize_keys.merge(conditions.symbolize_keys))
+    def build(attrs = {}) = WebauthnCredential.new(attrs.symbolize_keys.merge(conditions.to_h.symbolize_keys))
     def create(attrs = {}) = build(attrs).tap(&:save)
     def create!(attrs = {}) = build(attrs).tap(&:save!)
     attr_accessor :conditions
@@ -93,15 +93,28 @@ class WebauthnCredential
 
     def where(conditions = nil)
       conditions ||= {}
-      collection = Collection.new([])
-      collection.conditions = conditions
+      rows = query_with_filters(WebauthnCredentialQueries::Collection, conditions)
+      Collection.new(rows.map { |row| instantiate(row.attributes) }).tap { |collection| collection.conditions = conditions }
+    end
+
+    def count(conditions = {})
+      query_with_filters(WebauthnCredentialQueries::Count, conditions)
+    end
+
+    def query_with_filters(query, conditions)
       parts = []
       binds = {}
       conditions.each do |key, value|
         case key.to_sym
         when :user_id
-          parts << :user_id
-          binds[:user_id] = value.to_i
+          if value.nil?
+            parts << :user_id_null
+          elsif (user_id = Account.cast_id(value))
+            parts << :user_id
+            binds[:user_id] = user_id
+          else
+            parts << :no_match
+          end
         when :external_id
           parts << :external_id
           binds[:external_id] = value
@@ -112,10 +125,9 @@ class WebauthnCredential
           raise NotImplementedError, "unsupported WebauthnCredential filter #{key}"
         end
       end
-      rows = parts.empty? ? read { |db| WebauthnCredentialQueries::Collection.call(db) } : read { |db| WebauthnCredentialQueries::Collection.variant(*parts).call(db, **binds) }
-      collection.instance_variable_set(:@rows, rows.map { |row| instantiate(row.attributes) })
-      collection
+      read { |db| query.variant(*parts).call(db, **binds) }
     end
+    private :query_with_filters
 
     def create(attributes = nil)
       record = new(attributes)
@@ -220,20 +232,15 @@ class WebauthnCredential
   def has_changes_to_save? = changed?
 
   def validate_plain_uniqueness(attribute)
-    case attribute.to_sym
-    when :external_id
-      if persisted?
-        errors.add(:external_id, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsExternalId.variant(:except_id).call(db, external_id: external_id, id: id) }
-      else
-        errors.add(:external_id, :taken) if self.class.find_by(external_id: external_id)
-      end
-    when :nickname
-      if persisted?
-        errors.add(:nickname, :taken) if self.class.read { |db| WebauthnCredentialQueries::ExistsNickname.variant(:except_id).call(db, nickname: nickname, user_id: user_id.to_i, id: id) }
-      else
-        errors.add(:nickname, :taken) if self.class.where(user_id: user_id, nickname: nickname).any?
-      end
+    query, binds = case attribute.to_sym
+                   when :external_id then [WebauthnCredentialQueries::ExistsExternalId, { external_id: external_id }]
+                   when :nickname then [WebauthnCredentialQueries::ExistsNickname, { nickname: nickname, user_id: user_id }]
+                   end
+    if persisted?
+      query = query.variant(:except_id)
+      binds[:id] = id
     end
+    errors.add(attribute, :taken) if self.class.read { |db| query.call(db, **binds) }
   end
 
   def save(**options)

@@ -1779,6 +1779,8 @@ class User
   end
 
   def webauthn_credentials
+    return WebauthnCredential::Collection.new([]) unless persisted?
+
     loaded, value = preloaded_value(:webauthn_credentials)
     return value if loaded
 

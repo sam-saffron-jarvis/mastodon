@@ -3,19 +3,22 @@ module WebauthnCredentialQueries
 
   Find = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.id = :id LIMIT 1'
   FindByExternalId = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.external_id = :external_id LIMIT 1'
-  Collection = many <<~SQL
-    SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w
-    WHERE TRUE /*user_id*/ /*external_id*/ /*nickname*/ /*order*/ /*limit*/ /*offset*/
-  SQL
-  Collection.optional(:user_id, 'AND w.user_id = :user_id')
-    .optional(:external_id, 'AND w.external_id = :external_id')
-    .optional(:nickname, 'AND w.nickname = :nickname')
-    .optional(:by_id, order: 'ORDER BY w.id ASC')
+  fragment :credential_filters, 'WHERE TRUE /*user_id*/ /*user_id_null*/ /*no_match*/ /*external_id*/ /*nickname*/'
+  Collection = many 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w {credential_filters} /*order*/ /*limit*/ /*offset*/'
+  Count = value 'SELECT count(*) FROM webauthn_credentials w {credential_filters}'
+  [Collection, Count].each do |query|
+    query.optional(:user_id, 'AND w.user_id = :user_id')
+      .optional(:user_id_null, 'AND w.user_id IS NULL')
+      .optional(:no_match, 'AND FALSE')
+      .optional(:external_id, 'AND w.external_id = :external_id')
+      .optional(:nickname, 'AND w.nickname = :nickname')
+  end
+  Collection.optional(:by_id, order: 'ORDER BY w.id ASC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
   ExistsExternalId = value 'SELECT 1 AS one FROM webauthn_credentials WHERE external_id = :external_id /*except_id*/ LIMIT 1'
   ExistsExternalId.optional(:except_id, 'AND id <> :id')
-  ExistsNickname = value 'SELECT 1 AS one FROM webauthn_credentials WHERE nickname = :nickname AND user_id = :user_id /*except_id*/ LIMIT 1'
+  ExistsNickname = value 'SELECT 1 AS one FROM webauthn_credentials WHERE nickname = :nickname AND user_id IS NOT DISTINCT FROM :user_id /*except_id*/ LIMIT 1'
   ExistsNickname.optional(:except_id, 'AND id <> :id')
   Insert = one <<~SQL
     INSERT INTO webauthn_credentials (nickname, public_key, sign_count, created_at, updated_at, external_id, user_id)
