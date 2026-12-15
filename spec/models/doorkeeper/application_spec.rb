@@ -6,11 +6,21 @@ RSpec.describe Doorkeeper::Application do
   describe '#created_users' do
     it 'returns only the users registered through this application' do
       application = Fabricate(:application)
-      registered_user = Fabricate(:user, created_by_application_id: application.id)
+      registered_user = Fabricate(:user, created_by_application: application)
       Fabricate(:user, created_by_application_id: Fabricate(:application).id)
       Fabricate(:user)
 
-      expect(application.created_users).to contain_exactly(registered_user)
+      expect(registered_user.reload.created_by_application).to eq(application)
+      expect(application.reload.created_users).to contain_exactly(registered_user)
+    end
+
+    it 'keeps the registered user when the originating application is deleted' do
+      application = Fabricate(:application)
+      registered_user = Fabricate(:user, created_by_application: application)
+
+      expect { application.destroy! }
+        .to change { registered_user.reload.created_by_application_id }.from(application.id).to(nil)
+      expect(registered_user.created_by_application).to be_nil
     end
   end
 

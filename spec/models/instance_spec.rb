@@ -27,12 +27,12 @@ RSpec.describe Instance do
 
     describe '#matches_domain' do
       let(:host_domain) { 'host.example.com' }
-      let(:host_under_domain) { 'host_under.example.com' }
+      let(:dash_domain) { 'host-other.example.com' }
       let(:other_domain) { 'other.example' }
 
       before do
         Fabricate :account, domain: host_domain
-        Fabricate :account, domain: host_under_domain
+        Fabricate :account, domain: dash_domain
         Fabricate :account, domain: other_domain
       end
 
@@ -51,8 +51,11 @@ RSpec.describe Instance do
 
         expect(described_class.matches_domain('host_').pluck(:domain)) # Preserve SQL wildcards
           .to include(host_domain)
-          .and include(host_under_domain)
+          .and include(dash_domain)
           .and not_include(other_domain)
+
+        expect(described_class.matches_domain('host%example.com').pluck(:domain))
+          .to contain_exactly(host_domain, dash_domain)
       end
     end
 
