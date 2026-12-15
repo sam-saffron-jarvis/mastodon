@@ -62,8 +62,11 @@ class CollectionItem
 
   STATES.each do |name|
     define_method(:"#{name}?") { state == name }
-    define_method(:"#{name}!") { self.state = name }
+    define_method(:"#{name}!") { update!(state: name) }
   end
+
+  alias reject! rejected!
+  alias revoke! revoked!
 
   def collection
     return @collection if defined?(@collection)
@@ -222,6 +225,20 @@ class CollectionItem
   class << self
     def count
       read { |db| StatusGraphQueries::CountCollectionItems.call(db) }
+    end
+
+    def local_request(account_id:, activity_uri:)
+      return if account_id.blank? || activity_uri.blank?
+
+      row = read { |db| StatusGraphQueries::LocalFeatureRequest.call(db, account_id:, activity_uri:) }
+      instantiate(row.to_h) if row
+    end
+
+    def local_authorization(account_id:, approval_uri:)
+      return if account_id.blank? || approval_uri.blank?
+
+      row = read { |db| StatusGraphQueries::LocalFeatureAuthorization.call(db, account_id:, approval_uri:) }
+      instantiate(row.to_h) if row
     end
 
     def find_one(id)

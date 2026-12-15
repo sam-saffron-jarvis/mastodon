@@ -1122,6 +1122,16 @@ module StatusGraphQueries
   LocalCollections = many 'SELECT * FROM collections WHERE local = TRUE ORDER BY id DESC'
   RemoteCollections = many 'SELECT * FROM collections WHERE local = FALSE ORDER BY id DESC'
 
+  LocalFeatureRequest = one <<~SQL
+    SELECT i.* FROM collection_items i JOIN collections c ON c.id = i.collection_id
+    WHERE c.local AND i.account_id = :account_id AND i.activity_uri = :activity_uri
+    LIMIT 1
+  SQL
+  LocalFeatureAuthorization = one <<~SQL
+    SELECT i.* FROM collection_items i JOIN collections c ON c.id = i.collection_id
+    WHERE c.local AND i.account_id = :account_id AND i.approval_uri = :approval_uri
+    LIMIT 1
+  SQL
   FindCollectionItem = one 'SELECT * FROM collection_items WHERE id = :id'
   CollectionItemByUri = one 'SELECT * FROM collection_items WHERE uri = :uri LIMIT 1'
   CollectionItemsByAccount = many 'SELECT * FROM collection_items WHERE account_id = :account_id ORDER BY id DESC'

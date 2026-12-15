@@ -74,6 +74,6 @@ class ActivityPub::Activity::Delete < ActivityPub::Activity
   def feature_authorization_from_object
     return @collection_item if instance_variable_defined?(:@collection_item)
 
-    @collection_item = CollectionItem.local.find_by(approval_uri: value_or_id(@object), account_id: @account.id)
+    @collection_item = CollectionItem.local_authorization(approval_uri: value_or_id(@object), account_id: @account.id)
   end
 end
