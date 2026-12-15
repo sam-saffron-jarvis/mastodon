@@ -397,91 +397,12 @@ class Status
     @status_stat = nil
   end
 
-  class AssociationList < Array
-    attr_reader :owner
-
-    def initialize(owner, records = nil)
-      @owner = owner
-      super(records || read_records)
-    end
-
-    def reload
-      replace(read_records)
-    end
-
-    def pluck(*columns)
-      map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |column| record.public_send(column) } }
-    end
-
-    private
-
-    def read_records
-      return [] unless owner.persisted?
-
-      rows = Status.read { |db| self.class::QUERY.call(db, status_id: owner.id) }
-      rows.map do |row|
-        record = self.class::MODEL.instantiate(row.to_h)
-        record.preload_status(owner) if record.respond_to?(:preload_status)
-        record
-      end
-    end
-  end
-
-  class MentionList < AssociationList
-    QUERY = StatusGraphQueries::MentionsForStatus
-    MODEL = Mention
-
-    def build(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      account = attrs.delete(:account)
-      attrs[:account_id] ||= account.id if account&.id
-      attrs[:status_id] ||= owner.id if owner&.id
-      mention = Mention.new(attrs)
-      mention.preload_account(account) if account
-      mention.preload_status(owner)
-      push(mention)
-      mention
-    end
-
-    def create(attributes = {})
-      mention = build(attributes)
-      mention.save
-      mention
-    end
-
-    def create!(attributes = {})
-      mention = build(attributes)
-      mention.save!
-      mention
-    end
-
-    def <<(mention)
-      return self if include?(mention)
-
-      mention.status = owner
-      mention.save! if owner.persisted?
-      super
-    end
-
-    def sole
-      raise Mastodon::Persistence::RecordNotFound, 'Expected one record, found none' if empty?
-      raise Mastodon::Persistence::RecordNotUnique, 'Expected one record, found many' if size > 1
-
-      first
-    end
-  end
-
-  class ActiveMentionList < AssociationList
-    QUERY = StatusGraphQueries::ActiveMentionsForStatus
-    MODEL = Mention
-  end
-
   def mentions
-    @mentions ||= MentionList.new(self)
+    @mentions ||= load_mentions
   end
 
   def preload_mentions(records)
-    @mentions = MentionList.new(self, records || [])
+    @mentions = Array(records).dup
     self
   end
 
@@ -489,7 +410,7 @@ class Status
     records = Array(records).uniq
     if persisted?
       self.class.write do
-        (MentionList.new(self) - records).each(&:destroy)
+        (load_mentions - records).each(&:destroy)
         records.each { |mention| persist_mention!(mention) }
       end
     end
@@ -499,13 +420,19 @@ class Status
   end
 
   def build_mention(account:, silent: false)
-    mention = mentions.build(account: account, silent: silent)
+    mention = Mention.new(account: account, status: self, silent: silent)
+    mentions << mention
     preload_active_mentions(mentions.reject(&:silent?))
     mention
   end
 
   def active_mentions
-    @active_mentions ||= ActiveMentionList.new(self)
+    @active_mentions ||= if persisted?
+                           self.class.read { |db| StatusGraphQueries::ActiveMentionsForStatus.call(db, status_id: id) }
+                             .map { |row| Mention.instantiate(row.to_h).preload_status(self) }
+                         else
+                           []
+                         end
   end
 
   def reset_mentions
@@ -519,53 +446,26 @@ class Status
   end
 
   def preload_active_mentions(records)
-    @active_mentions = ActiveMentionList.new(self, records || [])
+    @active_mentions = Array(records).dup
     self
   end
 
-  class MediaList < AssociationList
-    QUERY = StatusGraphQueries::MediaForStatus
-    MODEL = MediaAttachment
-
-    def ordered
-      OrderedMediaList.new(owner, sort_by { |record| record.id || 0 })
-    end
-
-    def build(attributes = {})
-      media = MediaAttachment.new(attributes, status: @owner)
-      push(media) unless include?(media)
-      yield media if block_given?
-      media
-    end
-
-    def <<(media)
-      super(media)
-      @owner.persist_added_media(media)
-      self
-    end
-  end
-
-  class OrderedMediaList < MediaList
-    private
-
-    def read_records
-      super.sort_by(&:id)
-    end
-  end
-
   def media_attachments
-    return @media_attachments if defined?(@media_attachments)
-
-    @media_attachments = MediaList.new(self)
+    @media_attachments ||= if persisted?
+                             self.class.read { |db| StatusGraphQueries::MediaForStatus.call(db, status_id: id) }
+                               .map { |row| MediaAttachment.instantiate(row.to_h).preload_status(self) }
+                           else
+                             []
+                           end
   end
 
   def preload_draft_media_attachment(media)
     attachments = media_attachments
-    attachments.push(media) unless attachments.include?(media)
+    attachments << media unless attachments.include?(media)
   end
 
   def preload_media_attachments(records)
-    @media_attachments = MediaList.new(self, records || [])
+    @media_attachments = Array(records).dup
     self
   end
 
@@ -573,59 +473,51 @@ class Status
     preload_media_attachments(records)
   end
 
-  def persist_added_media(media)
-    return unless media&.id
-
-    media.status_id = id if id
-    media.preload_status(self) if media.respond_to?(:preload_status)
-    return unless persisted?
-
-    MediaAttachment.attach_to_status([media.id], id)
+  def attach_media(media)
+    media_attachments << media
+    if media.id
+      media.status_id = id if id
+      media.preload_status(self)
+      MediaAttachment.attach_to_status([media.id], id) if persisted?
+    end
+    media
   end
 
   def media_attachments_loaded?
     defined?(@media_attachments) ? true : false
   end
 
-  class TagList < AssociationList
-    QUERY = StatusGraphQueries::TagsForStatus
-    MODEL = Tag
+  def add_tag(tag)
+    return tag if tags.include?(tag)
 
-    def <<(*tags)
-      tags.flatten.each do |tag|
-        next if include?(tag)
-
-        @owner.persist_added_tag(tag)
-        super(tag)
+    if persisted?
+      self.class.write do |db|
+        tag.save! if tag.new_record?
+        StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
       end
-      self
     end
-  end
-
-  def persist_added_tag(tag)
-    return unless persisted?
-
-    self.class.write do |db|
-      tag.save! if tag.new_record?
-      StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
-    end
+    tags << tag
+    tag
   end
 
   def tags
-    return @tags if defined?(@tags)
-
-    @tags = TagList.new(self)
+    @tags ||= if persisted?
+                self.class.read { |db| StatusGraphQueries::TagsForStatus.call(db, status_id: id) }
+                  .map { |row| Tag.instantiate(row.to_h) }
+              else
+                []
+              end
   end
 
   def preload_tags(records)
-    @tags = TagList.new(self, records || [])
+    @tags = Array(records).dup
     self
   end
 
   def tags=(records)
     records = Array(records)
     previous = tags
-    @tags = TagList.new(self, records)
+    preload_tags(records)
     persist_tag_delta(previous, records) if persisted?
     self
   end
@@ -1591,6 +1483,12 @@ class Status
         StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
       end
     end
+  end
+
+  def load_mentions
+    return [] unless persisted?
+
+    Mention.for_status(id).each { |mention| mention.preload_status(self) }
   end
 
   def persist_mention!(mention)

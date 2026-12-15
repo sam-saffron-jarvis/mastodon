@@ -38,7 +38,7 @@ RSpec.describe AccountConversation do
 
     it 'creates new record when no others exist' do
       status = Fabricate(:status, account: alice, visibility: :direct)
-      status.mentions.create(account: bob)
+      status.build_mention(account: bob).save!
 
       conversation = described_class.add_status(alice, status)
 
@@ -52,7 +52,7 @@ RSpec.describe AccountConversation do
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [last_status.id])
 
       status = Fabricate(:status, account: bob, visibility: :direct, thread: last_status)
-      status.mentions.create(account: alice)
+      status.build_mention(account: alice).save!
 
       new_conversation = described_class.add_status(alice, status)
 
@@ -64,7 +64,7 @@ RSpec.describe AccountConversation do
 
     it 'does not append the same direct message twice or modify a different recipient’s entry' do
       status = Fabricate(:status, account: alice, visibility: :direct)
-      status.mentions.create!(account: bob)
+      status.build_mention(account: bob).save!
       other = described_class.add_status(bob, status)
       entry = described_class.add_status(alice, status)
 
@@ -78,8 +78,8 @@ RSpec.describe AccountConversation do
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [last_status.id])
 
       status = Fabricate(:status, account: bob, visibility: :direct, thread: last_status)
-      status.mentions.create(account: alice)
-      status.mentions.create(account: mark)
+      status.build_mention(account: alice).save!
+      status.build_mention(account: mark).save!
 
       new_conversation = described_class.add_status(alice, status)
 
@@ -98,7 +98,7 @@ RSpec.describe AccountConversation do
       last_status  = Fabricate(:status, account: alice, visibility: :direct)
       status       = Fabricate(:status, account: alice, visibility: :direct)
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [status.id, last_status.id])
-      last_status.mentions.create(account: bob)
+      last_status.build_mention(account: bob).save!
       last_status.destroy!
       conversation.reload
       expect(conversation.last_status).to eq status
@@ -108,7 +108,7 @@ RSpec.describe AccountConversation do
     it 'removes the record if no other statuses are referenced' do
       last_status  = Fabricate(:status, account: alice, visibility: :direct)
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [last_status.id])
-      last_status.mentions.create(account: bob)
+      last_status.build_mention(account: bob).save!
       last_status.destroy!
       expect { conversation.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
     end

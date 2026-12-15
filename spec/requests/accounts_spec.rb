@@ -147,7 +147,7 @@ RSpec.describe 'Accounts show response' do
           let!(:status_tag) { Fabricate(:status, account: account) }
 
           before do
-            status_tag.tags << tag
+            status_tag.add_tag(tag)
             get short_account_tag_path(username: account.username, tag: tag), as: format
           end
 
@@ -263,7 +263,7 @@ RSpec.describe 'Accounts show response' do
         let!(:status_reblog) { Fabricate(:status, account: account, reblog: Fabricate(:status)) }
 
         before do
-          status_media.media_attachments << Fabricate(:media_attachment, account: account, type: :image)
+          status_media.attach_media(Fabricate(:media_attachment, account: account, type: :image))
           StatusPin.create!(account:, status: status_pinned)
           StatusPin.create!(account:, status: status_private)
         end
@@ -357,7 +357,7 @@ RSpec.describe 'Accounts show response' do
           let!(:status_tag) { Fabricate(:status, account: account) }
 
           before do
-            status_tag.tags << tag
+            status_tag.add_tag(tag)
             get short_account_tag_path(username: account.username, tag: tag, format: format)
           end
 

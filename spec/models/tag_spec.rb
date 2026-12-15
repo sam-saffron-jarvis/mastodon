@@ -205,14 +205,14 @@ RSpec.describe Tag do
     before do
       stub_const 'Tag::RECENT_STATUS_LIMIT', 2
 
-      other_person_status.tags << used_tag_one
+      other_person_status.add_tag(used_tag_one)
 
-      out_of_range.tags << used_tag_on_out_of_range
+      out_of_range.add_tag(used_tag_on_out_of_range)
 
-      older_in_range.tags << used_tag_one
-      older_in_range.tags << used_tag_two
+      older_in_range.add_tag(used_tag_one)
+      older_in_range.add_tag(used_tag_two)
 
-      newer_in_range.tags << used_tag_one
+      newer_in_range.add_tag(used_tag_one)
     end
 
     it 'returns tags used by account within last X statuses ordered most used first' do

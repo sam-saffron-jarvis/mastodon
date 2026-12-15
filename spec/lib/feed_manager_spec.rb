@@ -659,7 +659,7 @@ RSpec.describe FeedManager do
 
     it 'leaves a tagged status' do
       status = Fabricate(:status)
-      status.tags << tag
+      status.add_tag(tag)
       subject.push_to_home(receiver, status)
 
       subject.unmerge_tag_from_home(tag, receiver)
@@ -672,7 +672,7 @@ RSpec.describe FeedManager do
       receiver.follow!(followee)
 
       status = Fabricate(:status, account: followee)
-      status.tags << tag
+      status.add_tag(tag)
       subject.push_to_home(receiver, status)
 
       subject.unmerge_tag_from_home(tag, receiver)
@@ -682,7 +682,7 @@ RSpec.describe FeedManager do
 
     it 'remains a tagged status written by receiver' do
       status = Fabricate(:status, account: receiver)
-      status.tags << tag
+      status.add_tag(tag)
       subject.push_to_home(receiver, status)
 
       subject.unmerge_tag_from_home(tag, receiver)

@@ -118,7 +118,7 @@ RSpec.describe ReportService do
 
     context 'when it is addressed to the reporter' do
       before do
-        status.mentions.create(account: source_account)
+        status.build_mention(account: source_account).save!
       end
 
       it 'creates a report and attaches the DM to the report' do
@@ -141,7 +141,7 @@ RSpec.describe ReportService do
 
       context 'when it is addressed to the reporter' do
         before do
-          status.mentions.create(account: source_account)
+          status.build_mention(account: source_account).save!
         end
 
         it 'creates a report and attaches DM to report' do

@@ -112,7 +112,7 @@ RSpec.describe ActivityPub::Activity::Flag do
       let(:mentioned) { Fabricate(:account, domain: 'example.com', uri: 'http://example.com/users/account') }
 
       before do
-        status.mentions.create(account: mentioned)
+        status.build_mention(account: mentioned).save!
         subject.perform
       end
 
@@ -130,7 +130,7 @@ RSpec.describe ActivityPub::Activity::Flag do
       let(:mentioned) { Fabricate(:account) }
 
       before do
-        status.mentions.create(account: mentioned)
+        status.build_mention(account: mentioned).save!
         subject.perform
       end
 

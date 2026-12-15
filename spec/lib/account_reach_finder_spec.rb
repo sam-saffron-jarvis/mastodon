@@ -36,19 +36,19 @@ RSpec.describe AccountReachFinder do
     account.request_follow!(ap_requested_example_org)
 
     Fabricate(:status, account: account).tap do |status|
-      status.mentions << Mention.new(account: ap_follower_example_com)
-      status.mentions << Mention.new(account: ap_mentioned_with_shared)
+      status.build_mention(account: ap_follower_example_com).save!
+      status.build_mention(account: ap_mentioned_with_shared).save!
     end
 
     Fabricate(:status, account: account)
 
     Fabricate(:status, account: account).tap do |status|
-      status.mentions << Mention.new(account: ap_mentioned_example_com)
-      status.mentions << Mention.new(account: ap_mentioned_example_org)
+      status.build_mention(account: ap_mentioned_example_com).save!
+      status.build_mention(account: ap_mentioned_example_org).save!
     end
 
     Fabricate(:status).tap do |status|
-      status.mentions << Mention.new(account: unrelated_account)
+      status.build_mention(account: unrelated_account).save!
     end
   end
 

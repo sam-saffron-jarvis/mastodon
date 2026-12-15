@@ -15,9 +15,9 @@ RSpec.describe TagUnmergeWorker do
     let(:unchanged_tagged_status) { Fabricate(:status) }
 
     before do
-      tagged_status.tags << followed_tag
-      unchanged_tagged_status.tags << followed_tag
-      unchanged_tagged_status.tags << unchanged_followed_tag
+      tagged_status.add_tag(followed_tag)
+      unchanged_tagged_status.add_tag(followed_tag)
+      unchanged_tagged_status.add_tag(unchanged_followed_tag)
 
       TagFollows.find_or_create!(account: follower, tag: followed_tag)
       TagFollows.find_or_create!(account: follower, tag: unchanged_followed_tag)

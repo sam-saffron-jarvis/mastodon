@@ -173,7 +173,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
   def attach_tags(status)
     @tags.each do |tag|
-      status.tags << tag
+      status.add_tag(tag)
       tag.record_status_usage!(status.created_at)
     end
 

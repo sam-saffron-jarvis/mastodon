@@ -20,13 +20,13 @@ RSpec.describe 'Featured Tags Suggestions API' do
 
       # Make relevant tags used by account
       status = Fabricate(:status, account: account)
-      status.tags << used_tag
-      status.tags << used_tag_once
-      status.tags << used_featured_tag
+      status.add_tag(used_tag)
+      status.add_tag(used_tag_once)
+      status.add_tag(used_featured_tag)
 
       status2 = Fabricate(:status, account: account)
-      status2.tags << used_tag
-      status2.tags << used_featured_tag
+      status2.add_tag(used_tag)
+      status2.add_tag(used_featured_tag)
 
       # Feature the relevant tags
       create_featured_tag(account: account, name: unused_featured_tag.name)

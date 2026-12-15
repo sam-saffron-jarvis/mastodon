@@ -93,7 +93,7 @@ RSpec.describe FeaturedTags do
       it 'recounts relevant statuses' do
         tag = Fabricate(:tag, name: 'test')
         status = Fabricate(:status, visibility: :public, created_at: 10.days.ago)
-        status.tags << tag
+        status.add_tag(tag)
 
         featured_tag = described_class.create!(status.account, 'test')
 
@@ -158,7 +158,7 @@ RSpec.describe FeaturedTags do
       let(:status) { Fabricate(:status, visibility: :public, account: account, created_at: 10.days.ago) }
 
       before do
-        status.tags << tag
+        status.add_tag(tag)
         described_class.increment_for(account, [tag.id], status.created_at)
       end
 
@@ -175,8 +175,8 @@ RSpec.describe FeaturedTags do
       let(:status) { Fabricate(:status, visibility: :public, account: account, created_at: 10.days.ago) }
 
       before do
-        previous_status.tags << tag
-        status.tags << tag
+        previous_status.add_tag(tag)
+        status.add_tag(tag)
         described_class.increment_for(account, [tag.id], previous_status.created_at)
         described_class.increment_for(account, [tag.id], status.created_at)
       end
@@ -195,8 +195,8 @@ RSpec.describe FeaturedTags do
       let(:status) { Fabricate(:status, visibility: :public, account: account, created_at: 10.days.ago) }
 
       before do
-        previous_status.tags << tag
-        status.tags << tag
+        previous_status.add_tag(tag)
+        status.add_tag(tag)
         described_class.increment_for(account, [tag.id], previous_status.created_at)
         described_class.increment_for(account, [tag.id], status.created_at)
       end

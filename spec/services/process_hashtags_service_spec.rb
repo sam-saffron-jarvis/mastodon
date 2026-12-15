@@ -24,7 +24,7 @@ RSpec.describe ProcessHashtagsService do
 
     it 'uses normal tag reconciliation if existing tags are attached' do
       status.update!(text: 'No tags now')
-      status.tags << Fabricate(:tag, name: 'one')
+      status.add_tag(Fabricate(:tag, name: 'one'))
 
       subject.call(status.reload)
 

@@ -121,7 +121,7 @@ RSpec.describe 'API V1 Annual Reports' do
 
           # Define the ID manually as it is otherwise handled by the database, which is not affected by `travel_to`
           status = Fabricate(:status, visibility: :public, account: user.account, id: Mastodon::Snowflake.id_at(Time.now.utc))
-          status.tags << Fabricate(:tag)
+          status.add_tag(Fabricate(:tag))
         end
 
         it 'returns http success and eligible status' do
@@ -144,7 +144,7 @@ RSpec.describe 'API V1 Annual Reports' do
 
           # Define the ID manually as it is otherwise handled by the database, which is not affected by `travel_to`
           status = Fabricate(:status, visibility: :public, account: user.account, id: Mastodon::Snowflake.id_at(Time.now.utc))
-          status.tags << Fabricate(:tag)
+          status.add_tag(Fabricate(:tag))
         end
 
         it 'returns http success and ineligible status' do
@@ -191,7 +191,7 @@ RSpec.describe 'API V1 Annual Reports' do
           travel_to Time.utc(2025, 12, 20)
 
           status = Fabricate(:status, visibility: :public, account: user.account)
-          status.tags << Fabricate(:tag)
+          status.add_tag(Fabricate(:tag))
         end
 
         it 'returns http accepted, create an async job and schedules a job' do

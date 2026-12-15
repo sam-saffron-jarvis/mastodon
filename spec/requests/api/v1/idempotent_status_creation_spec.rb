@@ -38,7 +38,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
   it 'returns stored content and associations even when the retry body is plain', :aggregate_failures do
     status = Fabricate(:status, account: user.account, text: 'Legacy text', visibility: :public)
     tag = Fabricate(:tag, name: 'storedtag')
-    status.tags << tag
+    status.add_tag(tag)
     seed_hit(status)
 
     create_status(status: 'Replacement text')

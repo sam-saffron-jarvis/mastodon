@@ -14,7 +14,7 @@ RSpec.describe 'API V1 Statuses Histories' do
 
     it 'serves prior text and preserved media descriptions in revision order', :aggregate_failures do
       media = Fabricate(:media_attachment, account: user.account, description: 'Original description')
-      status.media_attachments << media
+      status.attach_media(media)
       path = "/api/v1/statuses/#{status.id}"
 
       put path, headers: headers, params: {

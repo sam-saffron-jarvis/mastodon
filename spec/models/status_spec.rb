@@ -40,6 +40,46 @@ RSpec.describe Status do
     end
   end
 
+  describe '#add_tag' do
+    it 'persists one link without changing the tags on another status', :aggregate_failures do
+      tag = Fabricate.build(:tag)
+      expect(subject.tags).to be_empty
+      subject.add_tag(tag)
+      subject.add_tag(tag)
+
+      expect(subject.tags).to eq([tag])
+      expect(described_class.find(subject.id).tags).to eq([tag])
+      expect(other.tags).to be_empty
+    end
+  end
+
+  describe '#attach_media' do
+    it 'keeps a loaded attachment list and the stored owner in sync', :aggregate_failures do
+      media = Fabricate(:media_attachment, account: alice)
+      expect(subject.media_attachments).to be_empty
+      expect(subject.attach_media(media).status).to equal(subject)
+
+      expect(subject.media_attachments).to eq([media])
+      expect(described_class.find(subject.id).media_attachments).to eq([media])
+      expect(media.reload.status_id).to eq(subject.id)
+    end
+  end
+
+  describe '#build_mention' do
+    it 'keeps drafts and inverse references without treating silent mentions as active', :aggregate_failures do
+      status = Fabricate.build(:status, account: alice)
+      silent = status.build_mention(account: bob, silent: true)
+
+      expect(status.mentions).to eq([silent])
+      expect(status.active_mentions).to be_empty
+      expect(silent.status).to equal(status)
+      expect(silent).not_to be_persisted
+
+      status.save!
+      expect(described_class.find(status.id).mentions).to eq([silent])
+    end
+  end
+
   describe '#edits' do
     it 'reads new revisions in order without including edits for another status', :aggregate_failures do
       first = StatusEdit.create!(status: subject, account: alice, text: 'First')
@@ -336,10 +376,10 @@ RSpec.describe Status do
       stub_const('Status::MEDIA_ATTACHMENTS_LIMIT', 3)
 
       # Add attachments out of order
-      status.media_attachments << second_attachment
-      status.media_attachments << last_attachment
-      status.media_attachments << extra_attachment
-      status.media_attachments << first_attachment
+      status.attach_media(second_attachment)
+      status.attach_media(last_attachment)
+      status.attach_media(extra_attachment)
+      status.attach_media(first_attachment)
     end
 
     context 'when ordered_media_attachment_ids is not set' do

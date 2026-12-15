@@ -528,7 +528,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).once.and_wrap_original do |enqueue, event, model, id|
       expect(Quote.find_by!(status_id: id)).to be_pending
       status = Status.find(id)
-      status.tags << tag
+      status.add_tag(tag)
       expect(FeaturedTags.increment_for(actor, [tag.id], status.created_at)).to eq(1)
       enqueue.call(event, model, id)
     end

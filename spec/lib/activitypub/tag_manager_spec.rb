@@ -514,15 +514,15 @@ RSpec.describe ActivityPub::TagManager do
       status    = Fabricate(:status, visibility: :direct)
       mentioned = Fabricate(:account)
       mentioned_numeric = Fabricate(:account, id_scheme: :numeric_ap_id)
-      status.mentions.create(account: mentioned)
-      status.mentions.create(account: mentioned_numeric)
+      status.build_mention(account: mentioned).save!
+      status.build_mention(account: mentioned_numeric).save!
       expect(subject.to(status)).to eq [subject.uri_for(mentioned), subject.uri_for(mentioned_numeric)]
     end
 
     it "returns URIs of mentioned group's followers for direct statuses to groups" do
       status    = Fabricate(:status, visibility: :direct)
       mentioned = Fabricate(:account, domain: 'remote.org', uri: 'https://remote.org/group', followers_url: 'https://remote.org/group/followers', actor_type: 'Group')
-      status.mentions.create(account: mentioned)
+      status.build_mention(account: mentioned).save!
       expect(subject.to(status)).to include(subject.uri_for(mentioned))
       expect(subject.to(status)).to include(subject.followers_uri_for(mentioned))
     end
@@ -537,9 +537,9 @@ RSpec.describe ActivityPub::TagManager do
       before do
         bob.follow!(author)
         FollowRequests.create!(account: foo, target_account: author)
-        status.mentions.create(account: alice)
-        status.mentions.create(account: bob)
-        status.mentions.create(account: foo)
+        status.build_mention(account: alice).save!
+        status.build_mention(account: bob).save!
+        status.build_mention(account: foo).save!
       end
 
       it "returns URIs of mentions for direct silenced author's status only if they are followers or requesting to be" do
@@ -581,8 +581,8 @@ RSpec.describe ActivityPub::TagManager do
       status    = Fabricate(:status, visibility: :public)
       mentioned = Fabricate(:account)
       mentioned_numeric = Fabricate(:account, id_scheme: :numeric_ap_id)
-      status.mentions.create(account: mentioned)
-      status.mentions.create(account: mentioned_numeric)
+      status.build_mention(account: mentioned).save!
+      status.build_mention(account: mentioned_numeric).save!
       expect(subject.cc(status)).to include(subject.uri_for(mentioned), subject.uri_for(mentioned_numeric))
     end
 
@@ -596,9 +596,9 @@ RSpec.describe ActivityPub::TagManager do
       before do
         bob.follow!(author)
         FollowRequests.create!(account: foo, target_account: author)
-        status.mentions.create(account: alice)
-        status.mentions.create(account: bob)
-        status.mentions.create(account: foo)
+        status.build_mention(account: alice).save!
+        status.build_mention(account: bob).save!
+        status.build_mention(account: foo).save!
       end
 
       it "returns URIs of mentions for silenced author's non-direct status only if they are followers or requesting to be" do

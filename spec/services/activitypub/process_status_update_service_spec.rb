@@ -38,8 +38,8 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
   before do
     mentions.each { |(account, silent)| Fabricate(:mention, status: status, account: account, silent: silent) }
-    tags.each { |t| status.tags << t }
-    media_attachments.each { |m| status.media_attachments << m }
+    tags.each { |t| status.add_tag(t) }
+    media_attachments.each { |m| status.attach_media(m) }
     stub_request(:get, bogus_mention).to_raise(HTTP::ConnectionError)
     stub_request(:get, bogus_collection).to_raise(HTTP::ConnectionError)
   end
@@ -298,7 +298,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates tags' do
-        expect(status.tags.reload.map(&:name)).to eq %w(hoge)
+        expect(Status.find(status.id).tags.map(&:name)).to eq %w(hoge)
       end
     end
 
@@ -330,7 +330,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
       it 'updates tags and featured tags' do
         expect { subject.call(status, json, json) }
-          .to change { status.tags.reload.pluck(:name) }.from(contain_exactly('test', 'foo')).to(contain_exactly('foo', 'bar', 'foobar'))
+          .to change { Status.find(status.id).tags.map(&:name) }.from(contain_exactly('test', 'foo')).to(contain_exactly('foo', 'bar', 'foobar'))
           .and change { FeaturedTags.find_by_name(status.account, 'test').statuses_count }.by(-1)
           .and change { FeaturedTags.find_by_name(status.account, 'bar').statuses_count }.by(1)
           .and change { FeaturedTags.find_by_name(status.account, 'bar').last_status_at }.from(nil).to(be_present)
@@ -343,7 +343,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates mentions' do
-        expect(status.active_mentions.reload.map(&:account_id)).to eq [alice.id]
+        expect(Status.find(status.id).active_mentions.map(&:account_id)).to eq [alice.id]
       end
     end
 
@@ -355,7 +355,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates mentions' do
-        expect(status.active_mentions.reload.map(&:account_id)).to eq [alice.id]
+        expect(Status.find(status.id).active_mentions.map(&:account_id)).to eq [alice.id]
       end
     end
 
@@ -367,7 +367,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates mentions' do
-        expect(status.active_mentions.reload.map(&:account_id)).to eq [alice.id]
+        expect(Status.find(status.id).active_mentions.map(&:account_id)).to eq [alice.id]
       end
     end
 
@@ -463,7 +463,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       it 'updates the existing media attachment in-place, does not queue redownload, updates media, records media change' do
         subject.call(status, json, json)
 
-        expect(status.media_attachments.ordered.reload.first)
+        expect(Status.find(status.id).media_attachments.min_by(&:id))
           .to be_present
           .and have_attributes(
             remote_url: 'https://example.com/foo.png',

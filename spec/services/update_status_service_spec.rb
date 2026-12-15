@@ -201,7 +201,7 @@ RSpec.describe UpdateStatusService do
     let!(:attached_media_attachment) { Fabricate(:media_attachment, account: status.account) }
 
     before do
-      status.media_attachments << detached_media_attachment
+      status.attach_media(detached_media_attachment)
     end
 
     it 'updates media attachments, handles attachments, saves history' do
@@ -223,7 +223,7 @@ RSpec.describe UpdateStatusService do
     let!(:media_attachment) { Fabricate(:media_attachment, account: status.account, description: 'Old description') }
 
     before do
-      status.media_attachments << media_attachment
+      status.attach_media(media_attachment)
     end
 
     it 'does not detach media attachment, updates description, and saves history' do

@@ -38,7 +38,7 @@ RSpec.describe SEO::SocialMediaPostingSerializer do
     context 'with an audio attachment' do
       let(:media) { Fabricate :media_attachment, type: :audio, description: 'An audio recording' }
 
-      before { record.media_attachments << media }
+      before { record.attach_media(media) }
 
       it 'serializes the audio attributes' do
         expect(subject['audio'])
@@ -58,7 +58,7 @@ RSpec.describe SEO::SocialMediaPostingSerializer do
         Fabricate :media_attachment, type: :image, description: 'An image description', file_meta: { original: { width: 640, height: 480 } }
       end
 
-      before { record.media_attachments << media }
+      before { record.attach_media(media) }
 
       it 'serializes the image attributes' do
         expect(subject['image'])
@@ -76,7 +76,7 @@ RSpec.describe SEO::SocialMediaPostingSerializer do
     context 'with a gifv attachment' do
       let(:media) { Fabricate :media_attachment, type: :gifv, description: 'An animated image' }
 
-      before { record.media_attachments << media }
+      before { record.attach_media(media) }
 
       it 'serializes the attachment as a video object' do
         expect(subject['video'])
@@ -87,7 +87,7 @@ RSpec.describe SEO::SocialMediaPostingSerializer do
     context 'with a video attachment' do
       let(:media) { Fabricate :media_attachment, type: :video, description: 'A video recording' }
 
-      before { record.media_attachments << media }
+      before { record.attach_media(media) }
 
       it 'serializes the video attributes' do
         expect(subject['video'])

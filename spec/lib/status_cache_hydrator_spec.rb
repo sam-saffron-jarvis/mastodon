@@ -334,8 +334,8 @@ RSpec.describe StatusCacheHydrator do
           let(:followed_tag) { Fabricate(:tag) }
 
           before do
-            reblog.tags << Fabricate(:tag)
-            reblog.tags << followed_tag
+            reblog.add_tag(Fabricate(:tag))
+            reblog.add_tag(followed_tag)
             create_tag_follow(account:, tag: followed_tag)
           end
 

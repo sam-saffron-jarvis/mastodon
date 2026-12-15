@@ -32,7 +32,7 @@ RSpec.describe 'Hashtag reconciliation for a new quote', :clean_committed_record
 
   it 'reconciles a tag attached before the first read rather than assuming the post has no tags', :aggregate_failures do
     tag = Fabricate(:tag, name: 'latequote')
-    Status.find(status.id).tags << tag
+    Status.find(status.id).add_tag(tag)
     expect(query).to receive(:call).twice.with(anything, status_id: status.id).and_call_original
 
     ProcessHashtagsService.new.call(status)

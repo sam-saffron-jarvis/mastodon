@@ -343,10 +343,10 @@ RSpec.describe UserMailer do
       tag = ranked_tags.first
       excluded = %i(silenced suspended requested_deletion).map { |flag| Fabricate(:account, flag => true, avatar: attachment_fixture('avatar-high.gif')) }
       permitted = Array.new(4) { Fabricate(:account, avatar: attachment_fixture('avatar-high.gif')) }
-      permitted.each { |account| Fabricate(:status, account:).tags << tag }
-      excluded.each { |account| Fabricate(:status, account:).tags << tag }
+      permitted.each { |account| Fabricate(:status, account:).add_tag(tag) }
+      excluded.each { |account| Fabricate(:status, account:).add_tag(tag) }
       private_author = Fabricate(:account, avatar: attachment_fixture('avatar-high.gif'))
-      Fabricate(:status, account: private_author, visibility: :private).tags << tag
+      Fabricate(:status, account: private_author, visibility: :private).add_tag(tag)
 
       html = Nokogiri::HTML(mail.html_part.body.decoded)
       hashtag = html.css('.email-mini-hashtag-td').find { |node| node.at_css('h3').text == "##{tag.display_name}" }

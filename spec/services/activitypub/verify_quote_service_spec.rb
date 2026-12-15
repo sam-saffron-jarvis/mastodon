@@ -270,7 +270,7 @@ RSpec.describe ActivityPub::VerifyQuoteService do
 
       context 'when the account is mentioned by the quoted post' do
         before do
-          quoted_status.mentions << Mention.new(account: account)
+          quoted_status.build_mention(account: account).save!
         end
 
         it 'does not update the status' do

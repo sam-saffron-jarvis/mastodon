@@ -17,12 +17,12 @@ RSpec.describe Admin::Metrics::Measure::TagServersMeasure do
       previous = Fabricate(:account, domain: 'previous.example')
       discarded = Fabricate(:account, domain: 'discarded.example')
       untagged = Fabricate(:account, domain: 'untagged.example')
-      2.times { Fabricate(:status, account: current, created_at: 1.day.ago).tags << tag }
-      Fabricate(:status, account: previous, created_at: 3.days.ago).tags << tag
-      Fabricate(:status, created_at: 1.day.ago).tags << tag
+      2.times { Fabricate(:status, account: current, created_at: 1.day.ago).add_tag(tag) }
+      Fabricate(:status, account: previous, created_at: 3.days.ago).add_tag(tag)
+      Fabricate(:status, created_at: 1.day.ago).add_tag(tag)
       Fabricate(:status, account: untagged, created_at: 1.day.ago)
       removed = Fabricate(:status, account: discarded, created_at: 1.day.ago)
-      removed.tags << tag
+      removed.add_tag(tag)
       removed.discard!
 
       expect(subject.total).to eq(1)
@@ -39,19 +39,19 @@ RSpec.describe Admin::Metrics::Measure::TagServersMeasure do
       before do
         3.times do
           status_alice = Fabricate(:status, account: alice, created_at: 2.days.ago)
-          status_alice.tags << tag
+          status_alice.add_tag(tag)
         end
 
         2.times do
           status_alice = Fabricate(:status, account: alice, created_at: 1.day.ago)
-          status_alice.tags << tag
+          status_alice.add_tag(tag)
 
           status_bob = Fabricate(:status, account: bob, created_at: 1.day.ago)
-          status_bob.tags << tag
+          status_bob.add_tag(tag)
         end
 
         status_bob = Fabricate(:status, account: bob, created_at: 0.days.ago)
-        status_bob.tags << tag
+        status_bob.add_tag(tag)
       end
 
       it 'returns correct tag counts' do

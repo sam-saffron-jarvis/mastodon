@@ -264,7 +264,7 @@ RSpec.describe 'Tag follows' do
       create_tag_follow(account: irrelevant.account, tag: Fabricate(:tag))
 
       status = Fabricate(:status, visibility: :public)
-      status.tags << tag
+      status.add_tag(tag)
 
       expect { FanOutOnWriteService.new.call(status) }
         .to change { FeedInsertWorker.jobs.size }.by(1)

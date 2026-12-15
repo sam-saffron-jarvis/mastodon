@@ -36,7 +36,7 @@ RSpec.describe 'Admin::Statuses' do
 
   describe 'Viewing a status' do
     before do
-      status.media_attachments << Fabricate(:media_attachment, type: :image, account: account)
+      status.attach_media(Fabricate(:media_attachment, type: :image, account: account))
       status.save!
       status.snapshot!(at_time: status.created_at, rate_limit: false)
       status.update!(text: 'Hello, this is an edited post')

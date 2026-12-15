@@ -11,8 +11,8 @@ RSpec.describe 'Featured tag suggestions authorization' do
     foreign = Fabricate(:tag)
     other_account = Fabricate(:account)
     2.times do
-      Fabricate(:status, account: user.account).tags << [suggested, featured]
-      Fabricate(:status, account: other_account).tags << foreign
+      Fabricate(:status, account: user.account, tags: [suggested, featured])
+      Fabricate(:status, account: other_account, tags: [foreign])
     end
     create_featured_tag(account: user.account, tag: featured)
     TagFollows.find_or_create!(account: user.account, tag: suggested)

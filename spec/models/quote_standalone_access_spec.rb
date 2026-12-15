@@ -36,7 +36,7 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   end
 
   it 'preserves an existing active mention and does not attempt an insert', :aggregate_failures do
-    active = status.mentions.create!(account: quotee)
+    active = status.build_mention(account: quotee).tap(&:save!)
     expect(insert).not_to receive(:call)
 
     expect(quote.ensure_quoted_access).to be_nil
@@ -55,7 +55,7 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
 
   it 'does not let a mention on another post block access to this quote', :aggregate_failures do
     other_status = Fabricate(:status)
-    other_status.mentions.create!(account: quotee)
+    other_status.build_mention(account: quotee).save!
 
     expect(quote.ensure_quoted_access).to be_silent
     expect(committed_mentions.sole).to have_attributes(account_id: quotee.id, status_id: status.id, silent: true)

@@ -44,7 +44,7 @@ RSpec.describe ActivityPub::DistributionWorker do
 
       before do
         status.update(visibility: :direct)
-        status.mentions.create!(account: mentioned_account)
+        status.build_mention(account: mentioned_account).save!
       end
 
       it 'delivers to mentioned accounts' do

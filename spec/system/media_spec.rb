@@ -6,7 +6,7 @@ RSpec.describe 'Media' do
   describe 'Player page' do
     let(:status) { Fabricate :status }
 
-    before { status.media_attachments << media }
+    before { status.attach_media(media) }
 
     context 'when signed in' do
       before { sign_in Fabricate(:user) }

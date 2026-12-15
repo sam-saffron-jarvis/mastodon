@@ -59,7 +59,7 @@ class StatusReachFinder
   end
 
   def mentioned_account_ids
-    @status.mentions.pluck(:account_id)
+    @status.mentions.map(&:account_id)
   end
 
   # Beware: Quotes can be created without the author having had access to the status
