@@ -24,8 +24,8 @@ module Relationships::Requests::Page
 
   def build_account(row)
     Account.instantiate(row.account_attributes).tap do |account|
-      account.association(:account_stat).target = row.stat_attributes && AccountStat.instantiate(row.stat_attributes)
-      account.association(:user).target = row.user_attributes && User.instantiate(row.user_attributes)
+      account.preload_account_stat(AccountStat.instantiate(row.stat_attributes))
+      account.preload_user(User.instantiate(row.user_attributes))
     end
   end
   private_class_method :build_account

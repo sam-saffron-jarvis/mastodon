@@ -22,6 +22,18 @@ RSpec.describe User do
     end
   end
 
+  it 'distinguishes preloaded misses from a later lookup and expires them on reload', :aggregate_failures do
+    owner = Fabricate(:user)
+    account = owner.account
+    owner.preload_account(nil)
+    account.preload_user(nil)
+
+    expect(owner.account).to be_nil
+    expect(account.user).to be_nil
+    expect(owner.reload.account).to eq(account)
+    expect(account.reload.user).to eq(owner)
+  end
+
   describe 'Associations' do
     it { is_expected.to belong_to(:account).required }
     it { is_expected.to belong_to(:invite).optional }
@@ -831,7 +843,7 @@ RSpec.describe User do
         results = described_class.each_with_permissions(:manage_blocks, with_accounts: true).to_a
 
         expect(results).to eq([admin_user, owner])
-        expect(results).to all(be_association_cached(:account))
+        expect(results).to all(be_preloaded(:account))
         expect(results.map(&:account)).to eq([admin_user.account, owner.account])
       end
     end

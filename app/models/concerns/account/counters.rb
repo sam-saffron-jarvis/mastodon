@@ -2,22 +2,13 @@
 
 module Account::Counters
   def account_stat
-    loaded, value = preloaded_value(:account_stat)
-    return value if loaded && !value.nil?
-    return build_account_stat if loaded && value.nil?
-
-    live = AccountStat.for_account(id)
-    if live
-      association(:account_stat).target = live
-      live
-    else
-      build_account_stat
-    end
+    @preloaded[:account_stat] = AccountStat.for_account(id) unless preloaded?(:account_stat)
+    @preloaded[:account_stat] || build_account_stat
   end
 
   def build_account_stat(attributes = {})
     stat = AccountStat.new({ account_id: id }.merge(attributes))
-    association(:account_stat).target = stat
+    @preloaded[:account_stat] = stat
     stat
   end
 
@@ -51,8 +42,8 @@ module Account::Counters
   end
 
   def update_count!(key, value, status_created_at: nil)
-    loaded, snapshot = preloaded_value(:account_stat)
-    snapshot ||= build_account_stat if loaded
+    loaded = preloaded?(:account_stat)
+    snapshot = account_stat if loaded
     raise ArgumentError, 'Do not call update_count! on dirty objects' if snapshot&.changed_attribute_names_to_save == [:id]
 
     # A later read inside this transaction can also prime a previously cold

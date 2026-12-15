@@ -138,10 +138,10 @@ RSpec.describe Account::Counters do
 
     expect(AccountStat.preload_for_accounts([fresh, absent, staged])).to eq([fresh, absent, staged])
 
-    expect(fresh.association_cached?(:account_stat)).to be(true)
+    expect(fresh.preloaded?(:account_stat)).to be(true)
     expect(fresh.account_stat).to eq(stats)
     expect(fresh.followers_count).to eq(42)
-    expect(absent.association_cached?(:account_stat)).to be(true)
+    expect(absent.preloaded?(:account_stat)).to be(true)
     expect(absent.followers_count).to eq(0)
     expect(AccountStat.for_account(absent.id)).to be_nil
     expect(staged.account_stat).to equal(staged_stat)

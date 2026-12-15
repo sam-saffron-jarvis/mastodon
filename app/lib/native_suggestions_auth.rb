@@ -6,35 +6,33 @@ module NativeSuggestionsAuth
   # to the User lookup (or, worse, to throttling).
   module OwnerReads
     def account
-      associated = association(:account)
-      return super if associated.loaded? || account_id.nil?
+      return super if preloaded?(:account) || account_id.nil?
 
       rows = NativeSuggestionsAuth.read(Account, NativeSuggestionsAuthQueries::OwnerAccount, id: account_id)
       return super unless rows
 
-      NativeApiAuth.preload(self, :account, NativeApiAuth.instantiate(Account, rows.first&.attributes))
+      preload_account(NativeApiAuth.instantiate(Account, rows.first&.attributes))
       super
     end
 
     def two_factor_enabled?
       return true if otp_required_for_login?
 
-      credentials = association(:webauthn_credentials)
-      return super if credentials.loaded?
+      return super if preloaded?(:webauthn_credentials)
 
       rows = NativeSuggestionsAuth.read(WebauthnCredential, NativeSuggestionsAuthQueries::OwnerWebauthn, id:)
       rows ? rows.first.has_credentials : super
     end
 
     def role
-      return super if role_id && association(:role).loaded?
+      return super if role_id && preloaded?(:role)
 
       rows = NativeSuggestionsAuth.read(UserRole, NativeSuggestionsAuthQueries::OwnerRole, id: role_id || UserRole::EVERYONE_ROLE_ID)
       return super unless rows
 
       found = NativeApiAuth.instantiate(UserRole, rows.first&.attributes)
       if role_id
-        NativeApiAuth.preload(self, :role, found)
+        preload_role(found)
         super
       else
         # Absent Everyone is created only on the actual stock role access.

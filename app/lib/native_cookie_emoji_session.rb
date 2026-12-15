@@ -11,9 +11,8 @@ module NativeCookieEmojiSession
 
   module AccountRead
     def account
-      associated = association(:account)
-      if !associated.loaded? && account_id && (rows = NativeCookieEmojiSession.read(Account, NativeSuggestionsAuthQueries::OwnerAccount, id: account_id))
-        NativeApiAuth.preload(self, :account, NativeApiAuth.instantiate(Account, rows.first&.attributes))
+      if !preloaded?(:account) && account_id && (rows = NativeCookieEmojiSession.read(Account, NativeSuggestionsAuthQueries::OwnerAccount, id: account_id))
+        preload_account(NativeApiAuth.instantiate(Account, rows.first&.attributes))
       end
       super
     end

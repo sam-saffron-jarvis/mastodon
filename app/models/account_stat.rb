@@ -74,7 +74,7 @@ class AccountStat
     end
 
     def preload_for_accounts(accounts)
-      unloaded = accounts.reject { |account| account.association_cached?(:account_stat) }
+      unloaded = accounts.reject { |account| account.preloaded?(:account_stat) }
       stats = for_accounts(unloaded.filter_map(&:id).uniq).index_by(&:account_id)
       unloaded.each { |account| account.preload_account_stat(stats[account.id]) }
       accounts

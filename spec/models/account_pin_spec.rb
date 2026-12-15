@@ -55,8 +55,8 @@ RSpec.describe AccountPin do
 
       page = described_class.visible_endorsement_page(owner.id, limit: 1, max_id: newer.id, since_id: nil)
       expect(page.map(&:id)).to eq([older.id])
-      expect(page.first.association_cached?(:user)).to be(true)
-      expect(page.first.association_cached?(:account_stat)).to be(true)
+      expect(page.first.preloaded?(:user)).to be(true)
+      expect(page.first.preloaded?(:account_stat)).to be(true)
       expect(page.first.user).to eq(older.user)
       expect(page.first.user.encrypted_password).to be_blank
       expect(described_class.visible_endorsements(owner.id)).to eq([older, newer])

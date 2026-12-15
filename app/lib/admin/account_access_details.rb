@@ -19,8 +19,8 @@ module Admin::AccountAccessDetails
       next unless owner
 
       owner.preload_account(account)
-      owner.preload_association(:invite_request, UserInviteRequest.instantiate(row.request_attributes))
-      owner.preload_association(:ips, history.fetch(owner.id, []))
+      owner.preload_invite_request(UserInviteRequest.instantiate(row.request_attributes))
+      owner.preload_ips(history.fetch(owner.id, []))
     end
   end
 end

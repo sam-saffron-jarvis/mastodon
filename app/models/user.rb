@@ -144,28 +144,6 @@ class User
   attr_reader :invite_code, :sign_in_token_attempt, :current_account
   attr_writer :current_account
 
-  class PreloadedAssociation
-    attr_reader :name
-
-    def initialize(name)
-      @name = name
-      @loaded = false
-      @target = nil
-    end
-
-    def target = @target
-    def target=(value)
-      @loaded = true
-      @target = value
-    end
-    def loaded? = @loaded
-    def loaded! = @loaded = true
-    def set_inverse_instance(record) = record
-    def set_strict_loading(record) = record
-    def klass = nil
-    def reflection = nil
-  end
-
   AssociationReflection = Struct.new(:name, :macro, :options, keyword_init: true) do
     def class_name = options[:class_name] || name.to_s.classify
     def klass = class_name.constantize
@@ -901,7 +879,8 @@ class User
   def readonly? = false
   def strict_loading? = false
   def marked_for_destruction? = false
-  def association_cached?(name) = @preloaded[name.to_sym]&.loaded? || false
+  # A cached miss (nil) is different from a lookup not yet attempted.
+  def preloaded?(name) = @preloaded.key?(name)
   def previously_new_record? = @previously_new_record || false
   alias persisted_new_record? previously_new_record?
 
@@ -912,24 +891,24 @@ class User
   def otp_required_for_login? = !!self[:otp_required_for_login]
   def require_tos_interstitial? = !!self[:require_tos_interstitial]
 
-  def association(name)
-    @preloaded[name.to_sym] ||= PreloadedAssociation.new(name)
-  end
-
   def preload_account(value)
-    association(:account).target = value
+    @preloaded[:account] = value
   end
 
   def preload_role(value)
-    association(:role).target = value
+    @preloaded[:role] = value
   end
 
-  def preload_association(name, target)
-    association(name).target = target
+  def preload_invite_request(value)
+    @preloaded[:invite_request] = value
   end
 
-  def overwrite_association(name, target)
-    association(name).target = target
+  def preload_ips(value)
+    @preloaded[:ips] = value
+  end
+
+  def preload_security_keys(value)
+    @preloaded[:webauthn_credentials] = value
   end
 
   def reload
@@ -1284,8 +1263,8 @@ class User
   end
 
   def persist_account_association
-    loaded, record = preloaded_value(:account)
-    return unless loaded && record
+    record = @preloaded[:account]
+    return unless record
 
     unless record.persisted?
       unless record.save
@@ -1307,7 +1286,7 @@ class User
     account_record = account
     if account_record.nil?
       account_record = Account.new(attrs)
-      association(:account).target = account_record
+      @preloaded[:account] = account_record
     elsif account_record.persisted? && attrs.any?
       account_record.assign_attributes(attrs)
     end
@@ -1367,19 +1346,11 @@ class User
   # Associations
   # ---------------------------------------------------------------------------
 
-  def preloaded_value(name)
-    assoc = @preloaded[name.to_sym]
-    return [true, assoc.target] if assoc&.loaded?
-
-    [false, nil]
-  end
-
   def account
-    loaded, value = preloaded_value(:account)
-    return value if loaded
+    return @preloaded[:account] if preloaded?(:account)
 
     live = account_id ? Account.find_by(id: account_id) : nil
-    association(:account).target = live if account_id
+    @preloaded[:account] = live if account_id
     live
   end
 
@@ -1390,8 +1361,8 @@ class User
   end
 
   def account=(value)
-    association(:account).target = value
-    value.association(:user).target = self if value.respond_to?(:association)
+    @preloaded[:account] = value
+    value&.preload_user(self)
     self[:account_id] = value&.id
   end
 
@@ -1415,32 +1386,30 @@ class User
   end
 
   def invite
-    loaded, value = preloaded_value(:invite)
-    return value if loaded
+    return @preloaded[:invite] if preloaded?(:invite)
 
     invite_id ? Invite.lookup(invite_id) : nil
   end
 
   def invite=(value)
     self.invite_id = value&.id
-    association(:invite).target = value
+    @preloaded[:invite] = value
   end
 
   def created_by_application
-    loaded, value = preloaded_value(:created_by_application)
-    return value if loaded && value&.id == created_by_application_id
+    value = @preloaded[:created_by_application]
+    return value if preloaded?(:created_by_application) && value&.id == created_by_application_id
 
     created_by_application_id ? Doorkeeper::Application.find_by(id: created_by_application_id) : nil
   end
 
   def created_by_application=(value)
     self.created_by_application_id = value&.id
-    association(:created_by_application).target = value
+    @preloaded[:created_by_application] = value
   end
 
   def role
-    loaded, value = preloaded_value(:role)
-    return value if loaded
+    return @preloaded[:role] if preloaded?(:role)
 
     if role_id.nil?
       UserRole.everyone
@@ -1457,11 +1426,7 @@ class User
 
   def role=(value)
     self.role_id = value&.id
-    association(:role).target = value if value
-  end
-
-  def preloaded_role
-    association(:role).target
+    @preloaded[:role] = value if value
   end
 
   def can?(*args, &block) = role&.can?(*args, &block)
@@ -1471,13 +1436,11 @@ class User
   end
 
   def registered_security_keys
-    loaded, value = preloaded_value(:webauthn_credentials)
-    loaded ? value : WebauthnCredential.for_user(persisted? ? id : nil)
+    @preloaded.fetch(:webauthn_credentials) { WebauthnCredential.for_user(persisted? ? id : nil) }
   end
 
   def ips
-    loaded, value = preloaded_value(:ips)
-    loaded ? value : UserIp.for_user(id)
+    @preloaded.fetch(:ips) { UserIp.for_user(id) }
   end
 
   def recent_ips
@@ -1485,8 +1448,7 @@ class User
   end
 
   def invite_request
-    loaded, value = preloaded_value(:invite_request)
-    return value if loaded
+    return @preloaded[:invite_request] if preloaded?(:invite_request)
 
     UserInviteRequest.for_user(id)
   end
@@ -1497,7 +1459,7 @@ class User
 
   def invite_request=(value)
     @registration_reason = value if new_record?
-    association(:invite_request).target = value
+    @preloaded[:invite_request] = value
     value.user = self if value
   end
 
@@ -1611,8 +1573,9 @@ class User
     ROTP::TOTP.new(otp_secret, issuer: issuer).provisioning_uri(account_name)
   end
   def webauthn_enabled?
-    loaded, value = preloaded_value(:webauthn_credentials)
-    loaded ? value.present? : WebauthnCredential.enabled_for?(persisted? ? id : nil)
+    return @preloaded[:webauthn_credentials].present? if preloaded?(:webauthn_credentials)
+
+    WebauthnCredential.enabled_for?(persisted? ? id : nil)
   end
 
   def two_factor_enabled? = otp_required_for_login? || webauthn_enabled?
@@ -1680,7 +1643,7 @@ class User
     %w(otp_required_for_login otp_secret otp_backup_codes updated_at).each do |attribute|
       self[attribute] = @original_attributes[attribute] = disabled[attribute]
     end
-    association(:webauthn_credentials).target = []
+    @preloaded[:webauthn_credentials] = []
     true
   end
 

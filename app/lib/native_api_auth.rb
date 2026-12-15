@@ -117,7 +117,7 @@ module NativeApiAuth
 
       @token = NativeApiAuth.instantiate(Doorkeeper::AccessToken, row.token_attributes)
       if load_application
-        NativeApiAuth.preload(@token, :application, NativeApiAuth.instantiate(Doorkeeper::Application, row.application_attributes))
+        NativeApiAuth.preload_application(@token, NativeApiAuth.instantiate(Doorkeeper::Application, row.application_attributes))
       end
     end
 
@@ -153,24 +153,22 @@ module NativeApiAuth
     model.instantiate(attributes.except(*model.ignored_columns)) if attributes
   end
 
-  def preload(record, association_name, target)
-    association = record.association(association_name)
-    association.set_inverse_instance(target) if target
-    association.target = target
+  def preload_application(token, application)
+    token.association(:application).target = application
   end
 
   def hydrate_owner(row, direct:)
     instantiate(User, row.user_attributes).tap do |user|
-      preload(user, :account, instantiate(Account, row.account_attributes))
+      user.preload_account(instantiate(Account, row.account_attributes))
       role = instantiate(UserRole, row.role_attributes)
       if user.role_id.nil? && (role || direct)
         user.instance_variable_set(:@native_api_auth_everyone_role, role)
         user.extend(PreloadedEveryoneRole)
       elsif user.role_id
-        preload(user, :role, role)
+        user.preload_role(role)
       end
       credentials = Array(row.webauthn_credentials).map { |attributes| instantiate(WebauthnCredential, attributes) }
-      user.association(:webauthn_credentials).target = credentials
+      user.preload_security_keys(credentials)
     end
   end
 
@@ -263,7 +261,7 @@ module NativeApiAuth
 
     id = token.application_id
     row = with_status_create_read(model) { |db| NativeApiAuthQueries::FindApplication.call(db, id:) } if id
-    preload(token, :application, row && instantiate(model, row.to_h.stringify_keys))
+    preload_application(token, row && instantiate(model, row.to_h.stringify_keys))
   end
 
   def with_status_create_read(model, &block)

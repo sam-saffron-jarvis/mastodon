@@ -150,56 +150,6 @@ class Account
   attribute :username, :string, default: ''
   attribute :rank, :decimal
 
-  # Explicit preload slot used by typed readers instead of ActiveRecord
-  # associations. It only carries the already-fetched target; no lazy load.
-  class PreloadedAssociation
-    attr_reader :name
-
-    def initialize(name)
-      @name = name
-      @loaded = false
-      @target = nil
-    end
-
-    def target
-      @target
-    end
-
-    def target=(value)
-      @loaded = true
-      @target = value
-    end
-
-    def loaded?
-      @loaded
-    end
-
-    def loaded!
-      @loaded = true
-    end
-
-    def set_inverse_instance(record)
-      record
-    end
-
-    def set_strict_loading(record)
-      record
-    end
-
-    def klass
-      nil
-    end
-
-    def reflection
-      nil
-    end
-
-    def mark_unloaded
-      @loaded = false
-      @target = nil
-    end
-  end
-
   PG_ERRORS = {
     PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
     PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
@@ -721,51 +671,24 @@ class Account
   def readonly? = false
   def strict_loading? = false
   def marked_for_destruction? = false
-  def association_cached?(name) = @preloaded[name.to_sym]&.loaded? || false
+  # A cached miss (nil) is different from a lookup not yet attempted.
+  def preloaded?(name) = @preloaded.key?(name)
 
   def persisted_new_record?
     @previously_new_record || false
   end
   alias previously_new_record? persisted_new_record?
 
-  def association(name)
-    @preloaded[name.to_sym] ||= PreloadedAssociation.new(name)
-  end
-
-  def preload_association(name, target)
-    association(name).target = target
-  end
-
   def preload_user(value)
-    association(:user).target = value
+    @preloaded[:user] = value
   end
 
   def preload_account_stat(value)
-    association(:account_stat).target = value
-  end
-
-  def preload_deletion_request(value)
-    association(:deletion_request).target = value
+    @preloaded[:account_stat] = value
   end
 
   def preload_moved_to_account(value)
-    association(:moved_to_account).target = value
-  end
-
-  def preload_reach_filter(value)
-    association(:reach_filter).target = value
-  end
-
-  def preload_notification_policy(value)
-    association(:notification_policy).target = value
-  end
-
-  def preload_statuses_cleanup_policy(value)
-    association(:statuses_cleanup_policy).target = value
-  end
-
-  def preload_follow_recommendation_suppression(value)
-    association(:follow_recommendation_suppression).target = value
+    @preloaded[:moved_to_account] = value
   end
 
   def read_attribute(name)
@@ -1050,11 +973,11 @@ class Account
   end
 
   def persist_assigned_user
-    loaded, user = preloaded_value(:user)
-    return unless loaded && user
+    user = @preloaded[:user]
+    return unless user
     return if user.respond_to?(:saving_record?) && user.saving_record?
 
-    user.association(:account).target = self if user.respond_to?(:association)
+    user&.preload_account(self)
     unless user.persisted?
       user.account_id = id if user.respond_to?(:account_id=)
       user.save
@@ -1062,8 +985,9 @@ class Account
   end
 
   def persist_assigned_keypairs
-    loaded, list = preloaded_value(:keypairs)
-    return unless loaded
+    return unless preloaded?(:keypairs)
+
+    list = @preloaded[:keypairs]
 
     @preloaded.delete(:keypairs)
     Array(list).each do |keypair|
@@ -1076,7 +1000,7 @@ class Account
 
   def create_dependent_after_insert
     generate_keys
-    if local? && !instance_actor? && !association_cached?(:reach_filter)
+    if local? && !instance_actor? && !preloaded?(:reach_filter)
       begin
         AccountReachFilter.provision_for_signed_fetch!(id)
       rescue Mastodon::Persistence::RecordNotUnique, Mastodon::Persistence::RecordInvalid
@@ -1130,13 +1054,13 @@ class Account
   def run_after_save
     @avatar_attachment.save if @avatar_attachment&.dirty?
     @header_attachment.save if @header_attachment&.dirty?
-    if association(:account_stat).loaded? && account_stat&.changed?
+    if preloaded?(:account_stat) && account_stat&.changed?
       account_stat.save
     end
 
-    loaded, filter = preloaded_value(:reach_filter)
-    if loaded && filter&.new_record?
-      association(:reach_filter).target = AccountReachFilter.install_staged_for_account!(filter, id)
+    filter = @preloaded[:reach_filter]
+    if filter&.new_record?
+      @preloaded[:reach_filter] = AccountReachFilter.install_staged_for_account!(filter, id)
     end
   end
 
@@ -1244,26 +1168,18 @@ class Account
   # Associations (explicit qsql / named readers; preloaded slots honoured)
   # ---------------------------------------------------------------------------
 
-  def preloaded_value(name)
-    assoc = @preloaded[name.to_sym]
-    return [true, assoc.target] if assoc&.loaded?
-
-    [false, nil]
-  end
-
   def user
-    loaded, value = preloaded_value(:user)
-    return value if loaded
+    return @preloaded[:user] if preloaded?(:user)
 
     live = User.find_by(account_id: id) if id
-    association(:user).target = live if id
+    @preloaded[:user] = live if id
     live
   end
 
   def build_user(attributes = {})
     user = User.new(attributes.merge(account_id: id))
-    user.association(:account).target = self if user.respond_to?(:association)
-    association(:user).target = user
+    user&.preload_account(self)
+    @preloaded[:user] = user
     user
   end
 
@@ -1274,17 +1190,17 @@ class Account
   end
 
   def user=(value)
-    association(:user).target = value
-    value.association(:account).target = self if value.respond_to?(:association)
+    @preloaded[:user] = value
+    value&.preload_account(self)
     self.user_id = value&.id if respond_to?(:user_id=)
   end
 
   def deletion_request
-    loaded, value = preloaded_value(:deletion_request)
-    return value if loaded && !value&.destroyed?
+    value = @preloaded[:deletion_request]
+    return value if preloaded?(:deletion_request) && !value&.destroyed?
 
     live = id ? AccountDeletionRequest.for_account(id) : nil
-    association(:deletion_request).target = live
+    @preloaded[:deletion_request] = live
     live
   end
 
@@ -1297,15 +1213,14 @@ class Account
   end
 
   def statuses_cleanup_policy
-    loaded, value = preloaded_value(:statuses_cleanup_policy)
-    return value if loaded
+    return @preloaded[:statuses_cleanup_policy] if preloaded?(:statuses_cleanup_policy)
 
     AccountStatusesCleanupPolicy.for_account(id)
   end
 
   def build_statuses_cleanup_policy(attributes = {})
     policy = AccountStatusesCleanupPolicy.new({ account_id: id }.merge(attributes))
-    association(:statuses_cleanup_policy).target = policy
+    @preloaded[:statuses_cleanup_policy] = policy
     policy
   end
 
@@ -1316,8 +1231,7 @@ class Account
   end
 
   def notification_policy
-    loaded, value = preloaded_value(:notification_policy)
-    return value if loaded
+    return @preloaded[:notification_policy] if preloaded?(:notification_policy)
 
     NotificationPolicy.find_by(account_id: id) || NotificationPolicy.new(account_id: id)
   end
@@ -1326,7 +1240,7 @@ class Account
     policy = NotificationPolicy.new(attributes)
     policy.account = self
     policy.save!
-    association(:notification_policy).target = policy
+    @preloaded[:notification_policy] = policy
   end
 
   def follow_recommendation_suppression
@@ -1338,28 +1252,27 @@ class Account
   end
 
   def reach_filter
-    loaded, value = preloaded_value(:reach_filter)
-    return value if loaded
+    return @preloaded[:reach_filter] if preloaded?(:reach_filter)
 
     AccountReachFilter.for_account(id)
   end
 
   def build_reach_filter
-    association(:reach_filter).target = AccountReachFilter.new(account: self)
+    @preloaded[:reach_filter] = AccountReachFilter.new(account: self)
   end
 
   def moved_to_account
-    loaded, value = preloaded_value(:moved_to_account)
-    return value if loaded && value&.id == moved_to_account_id
+    value = @preloaded[:moved_to_account]
+    return value if preloaded?(:moved_to_account) && value&.id == moved_to_account_id
 
     live = moved_to_account_id ? Account.find_by(id: moved_to_account_id) : nil
-    association(:moved_to_account).target = live
+    @preloaded[:moved_to_account] = live
     live
   end
 
   def moved_to_account=(value)
     self.moved_to_account_id = value&.id
-    association(:moved_to_account).target = value
+    @preloaded[:moved_to_account] = value
   end
 
   def reports = Report.where(account_id: id)
@@ -1386,8 +1299,7 @@ class Account
   end
 
   def keypairs
-    loaded, value = preloaded_value(:keypairs)
-    return value if loaded
+    return @preloaded[:keypairs] if preloaded?(:keypairs)
 
     Keypair.where(account_id: id)
   end
@@ -1405,7 +1317,7 @@ class Account
       end
       @preloaded.delete(:keypairs)
     else
-      association(:keypairs).target = list
+      @preloaded[:keypairs] = list
     end
   end
   def migrations = AccountMigration::Collection.new(self)
@@ -1445,10 +1357,6 @@ class Account
 
   def featured_tags
     FeaturedTags.for_account(self)
-  end
-
-  def association_target_preloaded(name)
-    @preloaded[name.to_sym]&.target
   end
 
   # ---------------------------------------------------------------------------
@@ -1596,9 +1504,8 @@ class Account
   end
 
   def keypair(type: nil)
-    loaded, keys = preloaded_value(:keypairs)
-    signing_key = if loaded
-                    Array(keys).select { |key| key.usable? && (type.blank? || Keypair.type_value_for(key.type) == Keypair.type_value_for(type)) }
+    signing_key = if preloaded?(:keypairs)
+                    Array(@preloaded[:keypairs]).select { |key| key.usable? && (type.blank? || Keypair.type_value_for(key.type) == Keypair.type_value_for(type)) }
                                .min_by { |key| key.id || Float::INFINITY }
                   else
                     Keypair.first_usable_for_account(id, type: type.presence)
