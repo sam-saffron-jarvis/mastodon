@@ -21,7 +21,7 @@ RSpec.describe Admin::CollectionBatchAction do
   let(:type) { 'report' }
 
   before 'create collection report' do
-    report.collections << collection
+    report.attach_collection_evidence!(collection.id)
     report.save!
   end
 
@@ -34,7 +34,7 @@ RSpec.describe Admin::CollectionBatchAction do
         collection_ids << other_collection.id
 
         expect { subject.save! }.to_not change(Report, :count)
-        expect(report.collections).to include(other_collection)
+        expect(report.reported_collections).to include(other_collection)
       end
     end
 
@@ -43,7 +43,7 @@ RSpec.describe Admin::CollectionBatchAction do
 
       it 'creates a new report from the collection_ids' do
         expect { subject.save! }.to change(Report, :count).by(1)
-        expect(Report.last.collections).to include(collection)
+        expect(Report.last.reported_collections).to include(collection)
       end
     end
 
@@ -52,7 +52,7 @@ RSpec.describe Admin::CollectionBatchAction do
       let(:type) { 'remove_from_report' }
 
       it 'does not remove report but removes collection' do
-        expect { subject.save! }.to change { report.reload.collections }.to([])
+        expect { subject.save! }.to change { report.reload.reported_collections }.to([])
           .and not_change(Report, :count)
       end
     end

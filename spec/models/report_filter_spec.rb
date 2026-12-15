@@ -54,7 +54,7 @@ RSpec.describe ReportFilter do
       target = Fabricate(:account, domain: 'matches.example')
       first = Fabricate(:report, account: reporter, target_account: target)
       second = Fabricate(:report, account: reporter, target_account: target)
-      second.collections << Fabricate(:collection, account: target)
+      second.attach_collection_evidence!(Fabricate(:collection, account: target).id)
       Fabricate(:report, account: reporter, target_account: target, action_taken_at: 1.day.ago)
       Fabricate(:report, account: reporter)
       Fabricate(:report, target_account: target)

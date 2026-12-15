@@ -282,7 +282,6 @@ module Mastodon
         CollectionReportQueries::Insert
         CollectionReportQueries::Delete
         CollectionReportQueries::DeleteByReportId
-        CollectionReportQueries::DeleteByCollectionId
       ).freeze,
       email_domain_block_write: %w(
         EmailDomainBlockQueries::Insert

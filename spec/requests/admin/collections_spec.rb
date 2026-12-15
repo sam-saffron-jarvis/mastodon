@@ -40,7 +40,7 @@ RSpec.describe 'Admin Collections' do
       let(:action_from_button) { 'report' }
 
       it 'redirects to the report page' do
-        report.collections << collection
+        report.attach_collection_evidence!(collection.id)
         subject
         expect(response).to redirect_to(admin_report_path(report.id))
         expect(response.body).to be_empty
@@ -64,7 +64,7 @@ RSpec.describe 'Admin Collections' do
       let(:action_from_button) { 'remove_from_report' }
 
       before do
-        report.collections << [second_collection, unreported_collection]
+        [second_collection, unreported_collection].each { |item| report.attach_collection_evidence!(item.id) }
       end
 
       it 'redirects to the account collections page' do

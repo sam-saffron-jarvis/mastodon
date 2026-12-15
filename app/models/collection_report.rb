@@ -19,7 +19,6 @@ class CollectionReport
   INSERT_LABEL = 'CollectionReportQueries::Insert'.freeze
   DELETE_LABEL = 'CollectionReportQueries::Delete'.freeze
   DELETE_BY_REPORT_LABEL = 'CollectionReportQueries::DeleteByReportId'.freeze
-  DELETE_BY_COLLECTION_LABEL = 'CollectionReportQueries::DeleteByCollectionId'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :collection_id, :integer, limit: 8
@@ -28,53 +27,6 @@ class CollectionReport
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
   validate :validate_associations
-
-  class Collection
-    include Enumerable
-
-    def initialize(conditions)
-      @conditions = conditions
-    end
-
-    def to_a
-      rows = CollectionReport.read do |db|
-        if @conditions.key?(:report_id)
-          CollectionReportQueries::ByReportId.call(db, report_id: @conditions[:report_id])
-        elsif @conditions.key?(:collection_id)
-          CollectionReportQueries::ByCollectionId.call(db, collection_id: @conditions[:collection_id])
-        else
-          []
-        end
-      end
-      rows.map { |row| CollectionReport.from_row(row) }
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-
-    def create!(attributes = {})
-      CollectionReport.create!(attributes.merge(@conditions))
-    end
-
-    def delete_all
-      if @conditions.key?(:report_id)
-        CollectionReport.write(CollectionReport::DELETE_BY_REPORT_LABEL) do |db|
-          CollectionReportQueries::DeleteByReportId.call(db, report_id: @conditions[:report_id])
-        end
-      elsif @conditions.key?(:collection_id)
-        CollectionReport.write(CollectionReport::DELETE_BY_COLLECTION_LABEL) do |db|
-          CollectionReportQueries::DeleteByCollectionId.call(db, collection_id: @conditions[:collection_id])
-        end
-      end
-    end
-  end
 
   class << self
     def i18n_scope = :activerecord
@@ -113,34 +65,19 @@ class CollectionReport
       write(DELETE_BY_REPORT_LABEL) { |db| CollectionReportQueries::DeleteByReportId.call(db, report_id:) }
     end
 
-    def where(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      attrs[:report_id] ||= attrs.delete(:report).id if attrs.key?(:report)
-      attrs[:collection_id] ||= attrs.delete(:collection).id if attrs.key?(:collection)
-      Collection.new(attrs)
-    end
-
     def find(id)
       row = read { |db| CollectionReportQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find CollectionReport with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:report_id] ||= attrs.delete(:report).id if attrs.key?(:report)
-      attrs[:collection_id] ||= attrs.delete(:collection).id if attrs.key?(:collection)
-      if attrs.key?(:collection_id) && attrs.key?(:report_id)
-        row = read { |db| CollectionReportQueries::FindByCollectionAndReport.call(db, collection_id: attrs[:collection_id], report_id: attrs[:report_id]) }
-        return row ? from_row(row) : nil
-      end
-      where(attrs).first
+    def attach!(report_id:, collection_id:)
+      row = read { |db| CollectionReportQueries::FindByCollectionAndReport.call(db, collection_id:, report_id:) }
+      row ? from_row(row) : create!(collection_id:, report_id:)
     end
 
-    def find_or_create_by!(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:report_id] ||= attrs.delete(:report).id if attrs.key?(:report)
-      attrs[:collection_id] ||= attrs.delete(:collection).id if attrs.key?(:collection)
-      find_by(attrs) || create!(attrs)
+    # The development data task still passes actual records.
+    def find_or_create_by!(collection:, report:)
+      attach!(collection_id: collection.id, report_id: report.id)
     end
 
     def count

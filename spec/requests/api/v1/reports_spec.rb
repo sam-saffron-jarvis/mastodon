@@ -45,16 +45,16 @@ RSpec.describe 'Reports' do
         )
       )
 
-      expect(target_account.targeted_reports).to_not be_empty
-      expect(target_account.targeted_reports.first.comment).to eq 'reasons'
-      expect(target_account.targeted_reports.first.application).to eq token.application
+      expect(Report.targeting_account(target_account.id)).to_not be_empty
+      expect(Report.targeting_account(target_account.id).first.comment).to eq 'reasons'
+      expect(Report.targeting_account(target_account.id).first.application).to eq token.application
 
       expect(emails.size)
         .to eq(1)
       expect(emails.first)
         .to have_attributes(
           to: contain_exactly(admin.email),
-          subject: eq(I18n.t('admin_mailer.new_report.subject', instance: Rails.configuration.x.local_domain, id: target_account.targeted_reports.first.id))
+          subject: eq(I18n.t('admin_mailer.new_report.subject', instance: Rails.configuration.x.local_domain, id: Report.targeting_account(target_account.id).first.id))
         )
     end
 
@@ -64,7 +64,7 @@ RSpec.describe 'Reports' do
       it 'saves category' do
         subject
 
-        expect(target_account.targeted_reports.first.spam?).to be true
+        expect(Report.targeting_account(target_account.id).first.spam?).to be true
       end
     end
 
@@ -76,8 +76,8 @@ RSpec.describe 'Reports' do
       it 'saves category and rule_ids' do
         subject
 
-        expect(target_account.targeted_reports.first.violation?).to be true
-        expect(target_account.targeted_reports.first.rule_ids).to contain_exactly(rule.id)
+        expect(Report.targeting_account(target_account.id).first.violation?).to be true
+        expect(Report.targeting_account(target_account.id).first.rule_ids).to contain_exactly(rule.id)
       end
     end
 

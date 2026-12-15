@@ -1250,8 +1250,6 @@ class Account
     @preloaded[:moved_to_account] = value
   end
 
-  def reports = Report.where(account_id: id)
-  def targeted_reports = Report.targeting_account(id)
   def account_warnings = AccountWarning.issued_by(id)
   def strikes = AccountWarning.targeting_account(id)
   def collections

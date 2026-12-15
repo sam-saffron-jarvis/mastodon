@@ -8,7 +8,6 @@ module CollectionReportQueries
   Find = one "SELECT #{COLUMNS} FROM collection_reports WHERE id = :id LIMIT 1"
   FindByCollectionAndReport = one "SELECT #{COLUMNS} FROM collection_reports WHERE collection_id = :collection_id AND report_id = :report_id ORDER BY id ASC LIMIT 1"
   ByReportId = many "SELECT #{COLUMNS} FROM collection_reports WHERE report_id = :report_id ORDER BY id ASC"
-  ByCollectionId = many "SELECT #{COLUMNS} FROM collection_reports WHERE collection_id = :collection_id ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM collection_reports'
 
   Insert = one <<~SQL
@@ -19,5 +18,4 @@ module CollectionReportQueries
 
   Delete = exec 'DELETE FROM collection_reports WHERE id = :id'
   DeleteByReportId = exec 'DELETE FROM collection_reports WHERE report_id = :report_id'
-  DeleteByCollectionId = exec 'DELETE FROM collection_reports WHERE collection_id = :collection_id'
 end

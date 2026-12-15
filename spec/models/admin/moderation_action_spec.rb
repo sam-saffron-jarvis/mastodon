@@ -38,7 +38,7 @@ RSpec.describe Admin::ModerationAction do
         let(:collections) { Fabricate.times(2, :collection, account: target_account) }
 
         before do
-          report.collections = collections
+          report.collection_ids = collections.map(&:id)
         end
 
         it 'deletes the collections and creates an action log' do
@@ -53,7 +53,7 @@ RSpec.describe Admin::ModerationAction do
         let(:target_account) { collection.account }
 
         before do
-          report.collections << collection
+          report.attach_collection_evidence!(collection.id)
         end
 
         it 'creates a tombstone' do
@@ -88,7 +88,7 @@ RSpec.describe Admin::ModerationAction do
         let(:collections) { Fabricate.times(2, :collection, account: target_account) }
 
         before do
-          report.collections = collections
+          report.collection_ids = collections.map(&:id)
         end
 
         it 'marks the collections as sensitive' do

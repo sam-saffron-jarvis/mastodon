@@ -21,7 +21,7 @@ RSpec.describe Antispam do
         it 'raises error and reports' do
           expect { subject }
             .to raise_error(described_class::SilentlyDrop)
-            .and change(spam_reports, :count).by(1)
+            .and change { spam_reports_count }.by(1)
         end
 
         context 'when report already exists' do
@@ -30,12 +30,12 @@ RSpec.describe Antispam do
           it 'raises error and does not report' do
             expect { subject }
               .to raise_error(described_class::SilentlyDrop)
-              .and not_change(spam_reports, :count)
+              .and not_change { spam_reports_count }
           end
         end
 
-        def spam_reports
-          Account.representative.reports.where(target_account: status.account).spam
+        def spam_reports_count
+          Report.targeting_account(status.account_id).count { |report| report.account_id == Account::INSTANCE_ACTOR_ID && report.spam? }
         end
       end
 
@@ -45,7 +45,7 @@ RSpec.describe Antispam do
         it 'raises error and reports' do
           expect { subject }
             .to raise_error(described_class::SilentlyDrop)
-            .and change(spam_reports, :count).by(1)
+            .and change { spam_reports_count }.by(1)
         end
 
         context 'when report already exists' do
@@ -54,12 +54,12 @@ RSpec.describe Antispam do
           it 'raises error and does not report' do
             expect { subject }
               .to raise_error(described_class::SilentlyDrop)
-              .and not_change(spam_reports, :count)
+              .and not_change { spam_reports_count }
           end
         end
 
-        def spam_reports
-          Account.representative.reports.where(target_account: status.account).spam
+        def spam_reports_count
+          Report.targeting_account(status.account_id).count { |report| report.account_id == Account::INSTANCE_ACTOR_ID && report.spam? }
         end
       end
 

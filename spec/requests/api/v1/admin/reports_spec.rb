@@ -33,7 +33,7 @@ RSpec.describe 'Reports' do
       let!(:reporter) { Fabricate(:account) }
       let!(:spammer)  { Fabricate(:account) }
       let(:expected_response) do
-        scope.map do |report|
+        expected_reports.map do |report|
           hash_including({
             id: report.id.to_s,
             action_taken: report.action_taken?,
@@ -47,15 +47,12 @@ RSpec.describe 'Reports' do
           })
         end
       end
-      let(:scope) { Report.unresolved }
-
-      before do
-        Fabricate(:report)
-        Fabricate(:report, target_account: spammer)
-        Fabricate(:report, account: reporter, target_account: spammer)
-        Fabricate(:report, action_taken_at: 4.days.ago, account: reporter)
-        Fabricate(:report, action_taken_at: 20.days.ago)
-      end
+      let!(:unrelated) { Fabricate(:report) }
+      let!(:for_spammer) { Fabricate(:report, target_account: spammer) }
+      let!(:from_reporter) { Fabricate(:report, account: reporter, target_account: spammer) }
+      let!(:resolved_by_reporter) { Fabricate(:report, action_taken_at: 4.days.ago, account: reporter) }
+      let!(:resolved_unrelated) { Fabricate(:report, action_taken_at: 20.days.ago) }
+      let(:expected_reports) { [unrelated, for_spammer, from_reporter] }
 
       it 'returns all unresolved reports' do
         subject
@@ -70,7 +67,7 @@ RSpec.describe 'Reports' do
 
       context 'with resolved param' do
         let(:params) { { resolved: true } }
-        let(:scope)  { Report.resolved }
+        let(:expected_reports) { [resolved_by_reporter, resolved_unrelated] }
 
         it 'returns only the resolved reports' do
           subject
@@ -81,7 +78,7 @@ RSpec.describe 'Reports' do
 
       context 'with both resolved and unresolved params' do
         let(:params) { { resolved: true, unresolved: true } }
-        let(:scope)  { Report.all }
+        let(:expected_reports) { [unrelated, for_spammer, from_reporter, resolved_by_reporter, resolved_unrelated] }
 
         it 'returns all reports' do
           subject
@@ -92,7 +89,7 @@ RSpec.describe 'Reports' do
 
       context 'with account_id param' do
         let(:params) { { account_id: reporter.id } }
-        let(:scope)  { Report.unresolved.where(account: reporter) }
+        let(:expected_reports) { [from_reporter] }
 
         it 'returns all unresolved reports filed by the specified account' do
           subject
@@ -103,7 +100,7 @@ RSpec.describe 'Reports' do
 
       context 'with target_account_id param' do
         let(:params) { { target_account_id: spammer.id } }
-        let(:scope)  { Report.unresolved.where(target_account: spammer) }
+        let(:expected_reports) { [for_spammer, from_reporter] }
 
         it 'returns all unresolved reports targeting the specified account' do
           subject

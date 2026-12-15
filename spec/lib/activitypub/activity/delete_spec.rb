@@ -63,7 +63,7 @@ RSpec.describe ActivityPub::Activity::Delete do
       let!(:reporter) { Fabricate(:account) }
 
       before do
-        reporter.reports.create!(target_account: status.account, status_ids: [status.id], forwarded: false)
+        Report.create!(account: reporter, target_account: status.account, status_ids: [status.id], forwarded: false)
         subject.perform
       end
 

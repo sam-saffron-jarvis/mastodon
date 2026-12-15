@@ -41,7 +41,7 @@ RSpec.describe ActivityPub::FlagSerializer do
   context 'with collection' do
     let(:target_account) { Fabricate(:account) }
     let(:collection) { Fabricate(:collection, account: target_account) }
-    let(:report) { Fabricate(:report, target_account:, collections: [collection]) }
+    let(:report) { Fabricate(:report, target_account:, collection_ids: [collection.id]) }
 
     it 'includes the collection URI in `object`' do
       expect(subject).to include({

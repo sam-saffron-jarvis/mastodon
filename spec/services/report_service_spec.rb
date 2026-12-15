@@ -123,9 +123,9 @@ RSpec.describe ReportService do
 
       it 'creates a report and attaches the DM to the report' do
         expect { subject.call }
-          .to change { target_account.targeted_reports.count }.from(0).to(1)
+          .to change { Report.targeting_account(target_account.id).count }.from(0).to(1)
 
-        expect(target_account.targeted_reports.pluck(:status_ids))
+        expect(Report.targeting_account(target_account.id).pluck(:status_ids))
           .to eq [[status.id]]
       end
     end
@@ -146,9 +146,9 @@ RSpec.describe ReportService do
 
         it 'creates a report and attaches DM to report' do
           expect { subject.call }
-            .to change { target_account.targeted_reports.count }.from(0).to(1)
+            .to change { Report.targeting_account(target_account.id).count }.from(0).to(1)
 
-          expect(target_account.targeted_reports.pluck(:status_ids))
+          expect(Report.targeting_account(target_account.id).pluck(:status_ids))
             .to eq [[status.id]]
         end
       end
@@ -156,7 +156,7 @@ RSpec.describe ReportService do
       context 'when it is not addressed to the reporter' do
         it 'does not add the DM to the report' do
           subject.call
-          expect(target_account.targeted_reports.pluck(:status_ids)).to eq [[]]
+          expect(Report.targeting_account(target_account.id).pluck(:status_ids)).to eq [[]]
         end
       end
     end

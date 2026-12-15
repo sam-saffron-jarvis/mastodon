@@ -3,6 +3,21 @@
 require 'rails_helper'
 
 RSpec.describe Report do
+  describe '#attach_collection_evidence!' do
+    it 'keeps one link for the same report and collection without touching another report’s evidence' do
+      report = Fabricate(:report)
+      other_report = Fabricate(:report)
+      collection = Fabricate(:collection, account: report.target_account)
+      other_collection = Fabricate(:collection, account: other_report.target_account)
+      other_report.attach_collection_evidence!(other_collection.id)
+
+      2.times { report.attach_collection_evidence!(collection.id) }
+
+      expect(report.reload.collection_ids).to eq([collection.id])
+      expect(other_report.reload.collection_ids).to eq([other_collection.id])
+    end
+  end
+
   describe 'statuses' do
     it 'returns the statuses for the report' do
       status = Fabricate(:status)
@@ -150,7 +165,7 @@ RSpec.describe Report do
     end
 
     context 'when the target account has no other reports' do
-      before { described_class.where(target_account: subject.target_account).destroy_all }
+      before { described_class.targeting_account(subject.target_account_id).each(&:destroy) }
 
       it { is_expected.to_not be_unresolved_siblings }
     end

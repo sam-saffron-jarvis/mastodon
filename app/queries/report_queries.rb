@@ -71,18 +71,10 @@ module ReportQueries
       AND a.domain = ANY(:domains::varchar[]) AND a.protocol = 1
   SQL
 
-  fragment :report_selection, 'FROM reports WHERE TRUE /*ids*/ /*reporters*/ /*targets*/ /*category*/ /*resolution*/'
-  SelectReports = many "SELECT #{COLUMNS} {report_selection} ORDER BY id ASC"
-  FirstReport = one "SELECT #{COLUMNS} {report_selection} ORDER BY id ASC LIMIT 1"
-  CountSelectedReports = value 'SELECT COUNT(*) {report_selection}'
-  [SelectReports, FirstReport, CountSelectedReports].each do |query|
-    query.optional(:ids, 'AND id = ANY(:ids::bigint[])')
-      .optional(:reporters, 'AND account_id = ANY(:reporters::bigint[])')
-      .optional(:targets, 'AND target_account_id = ANY(:targets::bigint[])')
-      .optional(:category, 'AND category = :category')
-      .optional(:resolved, resolution: 'AND action_taken_at IS NOT NULL')
-      .optional(:unresolved, resolution: 'AND action_taken_at IS NULL')
-  end
+  FirstFiledAgainst = one <<~SQL
+    SELECT #{COLUMNS} FROM reports WHERE account_id = :reporter_id AND target_account_id = :target_account_id
+    ORDER BY id LIMIT 1
+  SQL
 
   Insert = one <<~SQL
     INSERT INTO reports (action_taken_at, category, comment, forwarded, rule_ids, status_ids, uri,

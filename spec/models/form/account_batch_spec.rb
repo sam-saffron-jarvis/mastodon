@@ -83,13 +83,13 @@ RSpec.describe Form::AccountBatch do
       end
 
       def change_open_reports_for_accounts
-        change(relevant_account_unresolved_reports, :count)
+        change { relevant_account_unresolved_report_count }
           .from(2)
           .to(0)
       end
 
-      def relevant_account_unresolved_reports
-        Report.unresolved.where(target_account: [target_account, target_account2])
+      def relevant_account_unresolved_report_count
+        [target_account, target_account2].sum { |account| Report.open_for_target(account.id).size }
       end
 
       def relevant_account_suspension_statuses

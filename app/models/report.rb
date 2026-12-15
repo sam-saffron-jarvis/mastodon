@@ -85,119 +85,6 @@ class Report
   validate :validate_rule_ids_absence
   validate :validate_rule_ids
 
-  class CollectionsProxy
-    include Enumerable
-
-    def initialize(report)
-      @report = report
-      @records = report.reported_collections
-    end
-
-    def to_a = @records
-    alias to_ary to_a
-
-    def each(&block) = to_a.each(&block)
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-
-    def <<(items)
-      Array(items).flatten.compact.each do |collection|
-        @report.append_collection!(collection)
-        @records << collection unless @records.include?(collection)
-      end
-      self
-    end
-  end
-
-  # Deferred reads for callers that inspect or count a report selection. The
-  # web queues use the bounded ReviewQueuePage operation instead.
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters.freeze
-    end
-
-    def where(conditions)
-      conditions.reduce(self) do |selection, (key, value)|
-        predicate = case key.to_sym
-                    when :id, :ids then { ids: Array(value).map(&:to_i) }
-                    when :account, :account_id then { reporters: account_ids(value) }
-                    when :target_account, :target_account_id then { targets: account_ids(value) }
-                    when :category then { category: CATEGORIES.fetch(value.to_s) { raise ArgumentError, "Unknown report category: #{value}" } }
-                    else raise ArgumentError, "Unsupported report condition: #{key}"
-                    end
-        selection.merge(Collection.new(predicate))
-      end
-    end
-
-    def merge(other)
-      impossible = false
-      filters = @filters.merge(other.filters) do |_key, left, right|
-        if left.is_a?(Array)
-          left & right
-        else
-          impossible ||= left != right
-          left
-        end
-      end
-      filters[:ids] = [] if impossible
-      Collection.new(filters)
-    end
-
-    def spam = where(category: :spam)
-
-    def create!(attributes)
-      owners = @filters.slice(:reporters, :targets)
-      unless owners.any? && owners.size == @filters.size && owners.values.all? { |ids| ids.size == 1 }
-        raise ArgumentError, 'Report creation requires a single reporter or target'
-      end
-
-      attrs = attributes.symbolize_keys
-      if owners.key?(:reporters)
-        attrs.delete(:account)
-        attrs[:account_id] = owners[:reporters].first
-      end
-      if owners.key?(:targets)
-        attrs.delete(:target_account)
-        attrs[:target_account_id] = owners[:targets].first
-      end
-      Report.create!(attrs)
-    end
-
-    def to_a = read(ReportQueries::SelectReports).map { |row| Report.from_row(row) }
-    alias to_ary to_a
-
-    def each(&block) = to_a.each(&block)
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-    def count = read(ReportQueries::CountSelectedReports)
-    def first
-      row = read(ReportQueries::FirstReport)
-      row && Report.from_row(row)
-    end
-    def destroy_all = to_a.each(&:destroy)
-
-    protected
-
-    attr_reader :filters
-
-    private
-
-    def account_ids(value)
-      return value.pluck(:id) if value.respond_to?(:pluck) && !value.is_a?(Array)
-
-      Array(value).map { |account| account.respond_to?(:id) ? account.id : account.to_i }
-    end
-
-    def read(query)
-      binds = @filters.except(:resolution)
-      parts = binds.keys
-      parts << @filters[:resolution] if @filters.key?(:resolution)
-      Report.read { |db| query.variant(*parts).call(db, **binds) }
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -235,15 +122,6 @@ class Report
       else
         Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
-    end
-
-    def all = Collection.new
-    def none = Collection.new(ids: [])
-    def unresolved = Collection.new(resolution: :unresolved)
-    def resolved = Collection.new(resolution: :resolved)
-
-    def where(conditions)
-      Collection.new.where(conditions)
     end
 
     def find(id)
@@ -289,8 +167,9 @@ class Report
       read { |db| ReportQueries::OpenEvidenceIds.call(db, target_account_id:) }
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def first_filed_against(reporter_id, target_account_id)
+      row = read { |db| ReportQueries::FirstFiledAgainst.call(db, reporter_id:, target_account_id:) }
+      row && from_row(row)
     end
 
     def create(attributes = {})
@@ -312,10 +191,6 @@ class Report
 
     def count
       read { |db| ReportQueries::Count.call(db) }
-    end
-
-    def destroy_all
-      all.each(&:destroy)
     end
 
     def review_status_evidence(ids)
@@ -518,14 +393,6 @@ class Report
     end
   end
 
-  def collections
-    CollectionsProxy.new(self)
-  end
-
-  def collections=(value)
-    self.collection_ids = Array(value).flatten.compact.map(&:id)
-  end
-
   def collection_ids
     return @collection_ids_cache if @collection_ids_cache
     return Array(@pending_collection_ids) if new_record?
@@ -548,17 +415,13 @@ class Report
     end
   end
 
-  def append_collection!(collection)
+  def attach_collection_evidence!(collection_id)
     @collection_ids_cache = nil
     if persisted?
-      CollectionReport.find_or_create_by!(collection_id: collection.id, report_id: id)
+      CollectionReport.attach!(report_id: id, collection_id:)
     else
-      @pending_collection_ids = (Array(@pending_collection_ids) + [collection.id]).uniq
+      @pending_collection_ids = (Array(@pending_collection_ids) + [collection_id]).uniq
     end
-  end
-
-  def collection_reports
-    CollectionReport.where(report_id: id)
   end
 
   def object_type

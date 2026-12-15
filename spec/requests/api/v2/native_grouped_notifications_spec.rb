@@ -126,7 +126,7 @@ RSpec.describe 'Grouped notification pages' do
     target = report.target_account
     target.account_stat.update!(followers_count: 7, following_count: -2, statuses_count: 3, last_status_at: Time.utc(2025, 2, 6, 10))
     collection = Fabricate(:collection, account: target)
-    2.times { report.collection_reports.create!(collection:) }
+    2.times { CollectionReport.create!(report_id: report.id, collection_id: collection.id) }
     report.update!(category: :spam, forwarded: false, action_taken_at: Time.utc(2025, 2, 7))
 
     other_report = Fabricate(:report, account: report.account)
