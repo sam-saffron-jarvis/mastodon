@@ -69,7 +69,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     checks = []
     observe_target_quote_checks do |target, allowed|
       checks << [target, target.account, allowed]
-      next unless checks.one?
+      next unless checks.length == 1
 
       Status.where(id: target.id).update_all(quote_approval_policy: 0)
       Account.where(id: author_id).update_all(display_name: 'After authorization')
@@ -86,20 +86,14 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(posted_status.quote).to be_accepted
   end
 
-  it 'keeps the committed pending quote without dispatch when a concurrent block denies acceptance', :aggregate_failures do
+  it 'keeps the quote pending and dispatches the post when a concurrent block prevents acceptance', :aggregate_failures do
     checks = []
-    failure = nil
-    allow(Quotes::Creation).to receive(:finish!).and_wrap_original do |finish, *args|
-      finish.call(*args)
-    rescue Mastodon::Persistence::Error => error
-      failure = error
-      raise
-    end
     observe_target_quote_checks do |target, allowed|
       checks << allowed
-      if checks.one?
+      case checks.length
+      when 1
         insert_block(account_id: target.account_id, target_account_id: actor.id)
-      else
+      when 2
         expect(ApplicationRecord.current_transaction).not_to be_open
         pending = Quote.find_by!(status_id: actor.statuses.sole.id)
         expect(pending).to be_pending
@@ -107,17 +101,21 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
         expect(pending.status.mentions.sole).to have_attributes(account_id: target.account_id, silent: true)
       end
     end
+    expect(StatusGraphQueries::UpdateQuote).not_to receive(:call)
 
     post_quote
 
     expect(checks).to eq([true, false])
-    expect(response).to have_http_status(:unprocessable_content)
-    expect(failure).to be_a(Mastodon::Persistence::RecordInvalid), -> { [failure.class, failure.message, failure.backtrace.first(10)].inspect }
-    expect(response.parsed_body).to eq('error' => "Validation failed: #{I18n.t('statuses.errors.quoted_status_not_found')}")
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(quote: a_hash_including(state: 'pending'), mentions: [])
     expect(posted_status.quote).to be_pending
     expect(posted_status.mentions.sole).to have_attributes(account_id: quoted_status.account_id, silent: true)
     expect(quoted_status.reload.quotes_count).to eq(0)
-    expect(ActivityPub::DistributionWorker).not_to have_enqueued_sidekiq_job(posted_status.id)
+    expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.updated', 'Status', posted_status.id)
+    expect(LinkCrawlWorker).to have_enqueued_sidekiq_job(posted_status.id)
+    expect(DistributionWorker).to have_enqueued_sidekiq_job(posted_status.id)
+    expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(posted_status.id)
+    expect(ActivityPub::QuoteRequestWorker.jobs).to be_empty
   end
 
   it 'rejects an initially denied target just like a missing target without creating a post or quote', :aggregate_failures do
