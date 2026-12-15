@@ -34,6 +34,17 @@ class PostStatusService::ImmediateCreation
       return unless quote && quoted_status
 
       quote.ensure_quoted_access
+      return unless quoted_status.local?
+
+      # The pending quote and its access mention must be durable before local
+      # acceptance. Recheck the policy so a block added after authorization
+      # cannot publish an accepted quote or send a notification.
+      unless StatusPolicy.new(status.account, quoted_status).quote?
+        status.errors.add(:base, I18n.t('statuses.errors.quoted_status_not_found'))
+        raise Mastodon::Persistence::RecordInvalid, status
+      end
+
+      quote.accept!
     end
 
     def check_mentions!(status, allowed_mentions)
@@ -50,8 +61,6 @@ class PostStatusService::ImmediateCreation
       return if quoted_status.nil?
 
       quote = Quote.new(status: status, quoted_status: quoted_status, account: status.account, quoted_account: quoted_status.account, legacy: false)
-      accepted = quoted_status.local? && StatusPolicy.new(status.account, quoted_status).quote?
-      quote.state = accepted ? :accepted : :pending
       status.assign_pending_quote(quote)
     end
   end

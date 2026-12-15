@@ -317,6 +317,8 @@ module Mastodon
         StatusGraphQueries::IncrementStatusStatCount StatusGraphQueries::DecrementStatusStatCount
         StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
         StatusGraphQueries::InsertQuote StatusGraphQueries::UpdateQuote StatusGraphQueries::DeleteQuote
+        StatusGraphQueries::GrantQuotedAccountAccess StatusGraphQueries::TouchQuote
+        StatusGraphQueries::IncrementQuoteCount StatusGraphQueries::DecrementQuoteCount
         StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll
         PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
         StatusGraphQueries::InsertMention StatusGraphQueries::UpdateMention StatusGraphQueries::DeleteMention

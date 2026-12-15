@@ -793,6 +793,7 @@ module StatusGraphQueries
     SELECT * FROM quotes WHERE id = :id AND quoted_account_id = :quoted_account_id AND state = 1
   SQL
   LockQuote = one 'SELECT * FROM quotes WHERE id = :id FOR UPDATE'
+  TouchQuote = one 'UPDATE quotes SET updated_at = :updated_at WHERE id = :id RETURNING updated_at'
   IncrementQuoteCount = exec <<~SQL
     INSERT INTO status_stats (status_id, quotes_count, created_at, updated_at)
     VALUES (:status_id, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)

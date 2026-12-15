@@ -363,7 +363,7 @@ class Quote
       mark_persisted
       parent.preload_quote(self) if parent && parent.id == status_id
       update_quote_counts(db, previous, row) unless previous && legacy?
-      if previous.nil? || previous.state != state_value || previous.quoted_status_id != quoted_status_id
+      if previous ? previous.state != state_value || previous.quoted_status_id != quoted_status_id : accepted?
         transaction.after_commit { reset_parent_cache! }
       end
       true
@@ -384,6 +384,19 @@ class Quote
   def update!(attributes)
     assign_attributes(attributes)
     save!
+  end
+
+  def touch
+    return false unless persisted?
+
+    row = self.class.write do |db|
+      StatusGraphQueries::TouchQuote.call(db, id: id, updated_at: Time.current.getutc.floor(6))
+    end
+    return false unless row
+
+    self.updated_at = row.updated_at
+    @saved_snapshot['updated_at'] = updated_at
+    true
   end
 
   def destroy
