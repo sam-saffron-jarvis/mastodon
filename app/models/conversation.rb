@@ -104,11 +104,21 @@ class Conversation
 
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:parent_status_id]
+      case attrs.keys.sort
+      when [:parent_status_id]
         row = read { |db| StatusGraphQueries::ConversationByParentStatus.call(db, parent_status_id: attrs[:parent_status_id]) }
-        return row && instantiate(row.to_h.stringify_keys)
+      when %i(id parent_account_id)
+        id = cast_id(attrs[:id])
+        account_id = cast_id(attrs[:parent_account_id])
+        return unless id && account_id
+
+        row = read do |db|
+          StatusGraphQueries::ConversationByParentAccountAndId.call(db, id: id, parent_account_id: account_id)
+        end
+      else
+        return super
       end
-      super
+      row && instantiate(row.to_h.stringify_keys)
     end
 
     def local

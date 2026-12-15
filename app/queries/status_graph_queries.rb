@@ -704,6 +704,9 @@ module StatusGraphQueries
   SQL
 
   FindConversation = one 'SELECT * FROM conversations WHERE id = :id'
+  ConversationByParentAccountAndId = one <<~SQL
+    SELECT * FROM conversations WHERE parent_account_id = :parent_account_id AND id = :id
+  SQL
   ConversationByUri = one 'SELECT * FROM conversations WHERE uri = :uri LIMIT 1'
   LocalConversations = many 'SELECT * FROM conversations WHERE uri IS NULL'
   InsertConversation = one <<~SQL
