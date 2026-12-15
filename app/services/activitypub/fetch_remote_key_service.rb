@@ -50,7 +50,7 @@ class ActivityPub::FetchRemoteKeyService < BaseService
     actor = find_actor(actor_uri, actor_json)
     return if actor.nil?
 
-    keypair = actor.keypairs.find_by(uri: @uri)
+    keypair = Keypair.find_owned_by_uri(actor.id, @uri)
     return keypair if keypair.present?
 
     Keypair.from_legacy_account(actor, uri: @uri) if actor.public_key.present?

@@ -107,9 +107,6 @@ class Keypair
       end
     end
 
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
     def each(&block) = to_a.each(&block)
     def to_a
       @rows ||= self.class.load_rows(@parts, @binds)
@@ -382,6 +379,29 @@ class Keypair
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
     end
 
+    def find_owned_by_uri(account_id, uri)
+      return unless account_id && uri
+
+      row = read { |db| KeypairQueries::FindOwnedByUri.call(db, account_id:, uri:) }
+      instantiate(row&.attributes)
+    end
+
+    def first_for_account(account_id)
+      return unless account_id
+
+      row = read { |db| KeypairQueries::FirstForAccount.call(db, account_id:) }
+      instantiate(row&.attributes)
+    end
+
+    def first_usable_for_account(account_id, type: nil)
+      return unless account_id
+
+      row = read do |db|
+        KeypairQueries::FirstUsableForAccount.call(db, account_id:, type: type_value_for(type), now: Time.now.utc)
+      end
+      instantiate(row&.attributes)
+    end
+
     def find_by(attributes)
       return nil if attributes.nil?
 
@@ -407,7 +427,6 @@ class Keypair
     def all
       Collection.new
     end
-    alias unscoped all
 
     def unexpired
       Collection.new(parts: [:unexpired], binds: { now: Time.now.utc })
@@ -459,13 +478,15 @@ class Keypair
 
     def from_worker_arg(account, private_key_pem_or_hash)
       if private_key_pem_or_hash.is_a?(String)
-        account.keypairs.build(
+        Keypair.new(
+          account:,
           private_key: private_key_pem_or_hash,
           local_fragment: '#main-key',
           type: :rsa
         )
       else
-        account.keypairs.build(
+        Keypair.new(
+          account:,
           private_key: private_key_pem_or_hash['private_key'],
           public_key: private_key_pem_or_hash['public_key'],
           uri: private_key_pem_or_hash['uri'],

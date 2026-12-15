@@ -2481,14 +2481,14 @@ class Account
   end
 
   def keypair(type: nil)
-    scope = keypairs.usable.order(id: :asc)
-    scope = scope.where(type: type) if type.present?
-    case type
-    when :rsa, nil
-      scope.first || Keypair.from_legacy_account(self)
-    else
-      scope.first
-    end
+    loaded, keys = preloaded_value(:keypairs)
+    signing_key = if loaded
+                    Array(keys).select { |key| key.usable? && (type.blank? || Keypair.type_value_for(key.type) == Keypair.type_value_for(type)) }
+                               .min_by { |key| key.id || Float::INFINITY }
+                  else
+                    Keypair.first_usable_for_account(id, type: type.presence)
+                  end
+    signing_key || (Keypair.from_legacy_account(self) if type.nil? || type == :rsa)
   end
 
   def tags_as_strings=(tag_names)

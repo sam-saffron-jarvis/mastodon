@@ -78,4 +78,19 @@ RSpec.describe Keypair do
       end
     end
   end
+
+  describe '.first_usable_for_account' do
+    it 'chooses the oldest usable key for that account, not an expired, revoked or foreign key', :aggregate_failures do
+      other = Fabricate(:keypair)
+      actor = Fabricate(:account, keypairs: [])
+      Fabricate(:keypair, account: actor, expires_at: 1.minute.ago)
+      Fabricate(:keypair, account: actor, revoked: true)
+      available = Fabricate(:keypair, account: actor)
+      Fabricate(:keypair, account: actor)
+
+      expect(described_class.first_usable_for_account(actor.id, type: :rsa)).to eq(available)
+      expect(described_class.first_usable_for_account(actor.id, type: :ed25519)).to be_nil
+      expect(described_class.find_owned_by_uri(actor.id, other.full_uri)).to be_nil
+    end
+  end
 end

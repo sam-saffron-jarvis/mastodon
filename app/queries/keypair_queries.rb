@@ -5,6 +5,18 @@ module KeypairQueries
 
   Find = one 'SELECT to_jsonb(k) AS attributes FROM keypairs k WHERE k.id = :id LIMIT 1'
   FindByUri = one 'SELECT to_jsonb(k) AS attributes FROM keypairs k WHERE k.uri = :uri LIMIT 1'
+  FindOwnedByUri = one <<~SQL
+    SELECT to_jsonb(k) AS attributes FROM keypairs k WHERE k.account_id = :account_id AND k.uri = :uri LIMIT 1
+  SQL
+  FirstForAccount = one <<~SQL
+    SELECT to_jsonb(k) AS attributes FROM keypairs k WHERE k.account_id = :account_id ORDER BY k.id LIMIT 1
+  SQL
+  FirstUsableForAccount = one <<~SQL
+    SELECT to_jsonb(k) AS attributes FROM keypairs k
+    WHERE k.account_id = :account_id AND k.revoked = FALSE AND (k.expires_at IS NULL OR k.expires_at > :now)
+      AND (:type::integer IS NULL OR k.type = :type::integer)
+    ORDER BY k.id LIMIT 1
+  SQL
   Collection = many <<~SQL.squish
     SELECT to_jsonb(k) AS attributes FROM keypairs k
     WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*account_id*/ /*account_ids*/ /*uri*/ /*uri_not*/ /*uris_not*/
