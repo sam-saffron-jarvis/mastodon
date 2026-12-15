@@ -235,8 +235,20 @@ class MediaAttachment
       @scopes = scopes
     end
 
-    def attached = Collection.new(account_id: @account_id, conditions: @conditions, scopes: @scopes | [:attached])
-    def local = Collection.new(account_id: @account_id, conditions: @conditions, scopes: @scopes | [:local])
+    def attached = with_scope(:attached)
+    def unattached = with_scope(:unattached)
+    def local = with_scope(:local)
+    def remote = with_scope(:remote)
+    def cached = remote.with_scope(:cached)
+    def without_local_interaction = with_scope(:without_local_interaction)
+    def created_before(time) = where(created_at: ...time)
+    def updated_before(time) = where(updated_before: time)
+    def after_id(id) = where(after_id: id)
+    def by_account_domain(domain) = where(domain: TagManager.instance.normalize_domain(domain))
+
+    def with_scope(scope)
+      Collection.new(account_id: @account_id, conditions: @conditions, scopes: @scopes | [scope])
+    end
 
     def identified(identifier)
       identifier.size == SHORTCODE_LENGTH ? find_by!(shortcode: identifier) : find(identifier)
@@ -256,59 +268,90 @@ class MediaAttachment
     end
 
     def to_a
-      @to_a ||= begin
-        parts = @scopes.dup
-        binds = {}
-        if @account_id
-          parts << :account_id
-          binds[:account_id] = @account_id
-        end
-        @conditions.each do |key, value|
-          case key
-          when :account_id
-            if value.nil?
-              parts << :account_null
-            else
-              parts << :account_id
-              binds[:account_id] = cast_record_id(value)
-            end
-          when :scheduled_status_id
-            parts << :scheduled_status_id
-            binds[:scheduled_status_id] = value
-          when :status_id
-            if value.nil?
-              parts << :status_null
-            else
-              parts << :status_id
-              binds[:status_id] = value.respond_to?(:id) ? value.id : value.to_i
-            end
-          when :shortcode
-            parts << :shortcode
-            binds[:shortcode] = value
-          when :id
-            ids = Array(value).filter_map { |id| cast_record_id(id) }.uniq
-            if ids.empty?
-              return []
-            elsif ids.size == 1
-              parts << :id
-              binds[:id] = ids.first
-            else
-              parts << :ids
-              binds[:ids] = ids
-            end
-          else
-            raise ArgumentError, "Unsupported MediaAttachment condition: #{key.inspect}"
-          end
-        end
-        query = parts.empty? ? StatusGraphQueries::MediaCollection : StatusGraphQueries::MediaCollection.variant(*parts)
-        MediaAttachment.read { |db| query.call(db, **binds) }
-          .map { |row| MediaAttachment.instantiate(row.to_h.stringify_keys) }
-      end
+      @to_a ||= load_records
     end
+
+    def sum(column)
+      raise ArgumentError, "Unsupported media size column: #{column}" unless %i(file_file_size thumbnail_file_size).include?(column)
+
+      run_query(MediaAttachmentQueries::Sums).public_send(column)
+    end
+
+    private
+
+    def load_records(limit: nil, after_id: nil)
+      run_query(MediaAttachmentQueries::Records, limit: limit, after_id: after_id).map { |row| MediaAttachment.instantiate(row.to_h) }
+    end
+
+    def run_query(query, limit: nil, after_id: nil)
+      parts = @scopes.dup
+      binds = {}
+      if @account_id
+        parts << :account_id
+        binds[:account_id] = @account_id
+      end
+      @conditions.each do |key, value|
+        case key
+        when :account_id, :scheduled_status_id
+          if value.nil?
+            parts << (key == :account_id ? :account_null : :scheduled_status_null)
+          else
+            parts << key
+            binds[key] = cast_record_id(value)
+          end
+        when :status_id
+          if value.nil?
+            parts << :status_null
+          else
+            parts << :status_id
+            binds[:status_ids] = Array(value).filter_map { |status_id| cast_record_id(status_id) }.uniq
+          end
+        when :shortcode
+          parts << :shortcode
+          binds[:shortcode] = value
+        when :id
+          parts << :ids
+          binds[:ids] = Array(value).filter_map { |id| cast_record_id(id) }.uniq
+        when :domain
+          parts << :domain
+          binds.merge!(domain: value, suffix: ".#{value}")
+        when :created_at
+          raise ArgumentError, 'Media creation time must be a range' unless value.is_a?(Range)
+
+          if value.begin
+            parts << :created_after
+            binds[:created_after] = value.begin.getutc.floor(6)
+          end
+          if value.end
+            parts << :created_before
+            end_time = value.end.getutc.floor(6)
+            binds[:created_before] = value.exclude_end? ? end_time : end_time + Rational(1, 1_000_000)
+          end
+        when :updated_before
+          parts << :updated_before
+          binds[:updated_before] = value.getutc.floor(6)
+        when :after_id
+          after_id = [after_id, value].compact.max
+        else
+          raise ArgumentError, "Unsupported MediaAttachment condition: #{key.inspect}"
+        end
+      end
+      if after_id
+        parts << :after_id
+        binds[:after_id] = after_id
+      end
+      if limit
+        parts << :batch
+        binds[:limit] = limit
+      end
+      query = query.variant(*parts) unless parts.empty?
+      MediaAttachment.read { |db| query.call(db, **binds) }
+    end
+
     def cast_record_id(value)
       MediaAttachment.cast_id(value.respond_to?(:id) ? value.id : value)
     end
-    private :cast_record_id
+    public
 
     alias to_ary to_a
     def each(&block)
@@ -327,7 +370,7 @@ class MediaAttachment
     def any?(*a, &b) = to_a.any?(*a, &b)
     def size = to_a.size
     alias length size
-    def count(*a, &b) = a.empty? && !b ? to_a.size : to_a.count(*a, &b)
+    def count(*a, &b) = a.empty? && !b ? (@to_a&.size || run_query(MediaAttachmentQueries::Count)) : to_a.count(*a, &b)
     def first(*) = to_a.first(*)
     def last(*) = to_a.last(*)
     def take(n = 1) = to_a.take(n)
@@ -345,13 +388,23 @@ class MediaAttachment
     def find_by!(attributes = {})
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find MediaAttachment with #{attributes.inspect}")
     end
-    def find_each(&block)
-      return enum_for(:find_each) unless block
+    def find_each(batch_size: 1000)
+      return enum_for(:find_each, batch_size: batch_size) unless block_given?
 
-      to_a.each(&block)
+      find_in_batches(batch_size: batch_size) { |batch| batch.each { |record| yield record } }
     end
     def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
+      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
+
+      after_id = nil
+      loop do
+        batch = load_records(limit: batch_size, after_id: after_id)
+        break if batch.empty?
+
+        after_id = batch.last.id
+        yield batch
+        break if batch.size < batch_size
+      end
     end
     def in_batches(of: 1000, &block)
       return enum_for(:in_batches, of:) unless block
@@ -373,17 +426,29 @@ class MediaAttachment
     end
     def update_all(attributes)
       attrs = attributes.to_h.symbolize_keys
-      rows = to_a
-      rows.each do |record|
-        record.assign_attributes(attrs)
-        record.save(validate: false)
-      end
-      rows.size
+      query = if attrs == { shortcode: nil }
+                MediaAttachmentQueries::ClearShortcodes
+              elsif attrs == CACHED_FILE_ATTRIBUTES
+                MediaAttachmentQueries::ClearCachedFiles
+              else
+                raise ArgumentError, "Unsupported media batch update: #{attrs.keys.inspect}"
+              end
+      write_ids(query)
     end
-    def delete_all
-      to_a.each(&:destroy)
-      0
+    def delete_all = write_ids(MediaAttachmentQueries::DeleteMany)
+
+    CACHED_FILE_ATTRIBUTES = %i(file_file_name file_content_type file_file_size file_updated_at
+                                thumbnail_file_name thumbnail_content_type thumbnail_file_size thumbnail_updated_at).index_with(nil).freeze
+    private_constant :CACHED_FILE_ATTRIBUTES
+
+    def write_ids(query)
+      ids = to_a.map(&:id)
+      return 0 if ids.empty?
+
+      MediaAttachment.write { |db| query.call(db, ids: ids) }
     end
+    private :write_ids
+
     def new(attributes = {})
       attrs = attributes.to_h.transform_keys(&:to_sym)
       attrs[:account_id] ||= @account_id if @account_id
@@ -494,6 +559,8 @@ class MediaAttachment
     nil
   end
 
+  alias reset_file! download_file!
+
   def download_thumbnail!(url = nil)
     url ||= thumbnail_remote_url
     return if url.blank?
@@ -520,6 +587,8 @@ class MediaAttachment
     end
     nil
   end
+
+  alias reset_thumbnail! download_thumbnail!
 
   def account=(record)
     @account = record
@@ -778,6 +847,11 @@ class MediaAttachment
 
     def attached = Collection.new.attached
     def local = Collection.new.local
+    def remote = Collection.new.remote
+    def cached = Collection.new.cached
+    def unattached = Collection.new.unattached
+    def by_account_domain(domain) = Collection.new.by_account_domain(domain)
+    def storage_usage = read { |db| MediaAttachmentQueries::Usage.call(db) }
 
     def identified(identifier)
       identifier.size == SHORTCODE_LENGTH ? find_by!(shortcode: identifier) : find(identifier)
@@ -814,28 +888,13 @@ class MediaAttachment
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:status_id]
-        ids = Array(attrs[:status_id]).compact
-        return for_status_ids(ids)
-      end
-      if attrs.keys == [:account_id]
+      if attrs.keys == [:account_id] && attrs[:account_id].present?
         value = attrs[:account_id]
         account_id = cast_id(value.respond_to?(:id) ? value.id : value)
-        return Collection.new(conditions: { account_id: nil }) if value.nil?
-
         return account_id ? Collection.new(account_id: account_id) : Collection.new(conditions: { id: [] })
       end
-      if attrs.keys == [:scheduled_status_id]
-        return read { |db| StatusGraphQueries::MediaByScheduledStatus.call(db, scheduled_status_id: attrs[:scheduled_status_id]) }
-          .map { |row| instantiate(row.to_h.stringify_keys) }
-      end
-      return Collection.new(conditions: attrs) if attrs.keys == [:shortcode]
 
-      if attrs.keys == [:id]
-        ids = Array(attrs[:id]).filter_map { |id| cast_id(id.respond_to?(:id) ? id.id : id) }.uniq
-        return Collection.new(conditions: { id: ids })
-      end
-      raise ArgumentError, "Unsupported MediaAttachment condition: #{attributes.inspect}"
+      Collection.new(conditions: attrs)
     end
 
     def for_status_ids(ids)
@@ -885,7 +944,7 @@ class MediaAttachment
     validate = options.fetch(:validate, true)
     now = Time.now.utc
     self.created_at ||= now
-    self.updated_at = now
+    self.updated_at = now if updated_at.nil? || (persisted? && @saved_snapshot['updated_at'] == self[:updated_at])
     self.remote_url ||= ''
     if new_record?
       self.type = :unknown if file_file_name.blank? && file.queued_for_write[:original].blank? && !@type_explicitly_set
@@ -915,7 +974,11 @@ class MediaAttachment
     }
     self.class.write do |db, transaction|
       row = if was_new
-              StatusGraphQueries::InsertMediaAttachment.call(db, **binds)
+              if id
+                MediaAttachmentQueries::Insert.variant(:explicit_id).call(db, **binds, id: id)
+              else
+                MediaAttachmentQueries::Insert.call(db, **binds)
+              end
             else
               StatusGraphQueries::UpdateMediaAttachment.call(db, id: id, **binds.except(:created_at))
             end
@@ -985,6 +1048,12 @@ class MediaAttachment
     true
   end
 
+  def delete
+    self.class.write { |db| StatusGraphQueries::DeleteMediaAttachment.call(db, id: id) } if persisted?
+    mark_destroyed
+    self
+  end
+
   def destroy
     if persisted?
       paths = paths_to_cache_bust if Rails.configuration.x.cache_buster.enabled
@@ -998,5 +1067,15 @@ class MediaAttachment
     end
     mark_destroyed
     self
+  end
+  alias destroy! destroy
+
+  private
+
+  def reset_association_caches_for_reload
+    %i(@account @status @file_attachment @thumbnail_attachment @previous_snapshot).each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+    @file_assigned = @thumbnail_assigned = false
   end
 end

@@ -65,7 +65,7 @@ module Mastodon::CLI
       end
 
       unless options[:prune_profiles] || options[:remove_headers]
-        attachment_scope = MediaAttachment.cached.remote.where(created_at: ..time_ago)
+        attachment_scope = MediaAttachment.cached.created_before(time_ago)
 
         attachment_scope = attachment_scope.without_local_interaction if options[:keep_interacted]
 
@@ -236,18 +236,18 @@ module Mastodon::CLI
 
         scope = MediaAttachment.where(account_id: account.id)
       elsif options[:domain]
-        scope = MediaAttachment.joins(:account).merge(Account.by_domain_and_subdomains(options[:domain]))
+        scope = MediaAttachment.by_account_domain(options[:domain])
       elsif options[:days].present?
         scope = MediaAttachment.remote
       else
         fail_with_message 'Specify the source of media attachments'
       end
 
-      scope = scope.where('media_attachments.id > ?', Mastodon::Snowflake.id_at(options[:days].days.ago, with_random: false)) if options[:days].present?
+      scope = scope.after_id(Mastodon::Snowflake.id_at(options[:days].days.ago, with_random: false)) if options[:days].present?
 
       processed, aggregate = parallelize_with_progress(scope) do |media_attachment|
         next if media_attachment.remote_url.blank? || (!options[:force] && media_attachment.file_file_name.present?)
-        next if DomainBlock.reject_media?(media_attachment.account.domain)
+        next if DomainBlock.reject_media?(media_attachment.account&.domain)
 
         unless dry_run?
           media_attachment.reset_file!
