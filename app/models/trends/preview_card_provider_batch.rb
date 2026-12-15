@@ -7,27 +7,14 @@ class Trends::PreviewCardProviderBatch
   attr_accessor :preview_card_provider_ids, :action, :current_account
 
   def save
-    case action
-    when 'approve'
-      approve!
-    when 'reject'
-      reject!
+    return unless %w(approve reject).include?(action)
+
+    providers = PreviewCardProvider.find_many(preview_card_provider_ids)
+    providers.each { |provider| authorize(provider, :review?) }
+    return if providers.empty?
+
+    PreviewCardProvider.write do |db|
+      PreviewCardProviderQueries::ReviewMany.call(db, ids: providers.map(&:id), trendable: action == 'approve', reviewed_at: Time.now.utc.floor(6))
     end
-  end
-
-  private
-
-  def preview_card_providers
-    PreviewCardProvider.where(id: preview_card_provider_ids)
-  end
-
-  def approve!
-    preview_card_providers.each { |provider| authorize(provider, :review?) }
-    preview_card_providers.update_all(trendable: true, reviewed_at: Time.now.utc)
-  end
-
-  def reject!
-    preview_card_providers.each { |provider| authorize(provider, :review?) }
-    preview_card_providers.update_all(trendable: false, reviewed_at: Time.now.utc)
   end
 end

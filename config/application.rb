@@ -305,6 +305,14 @@ module Mastodon
         NativeGraphWriteQueries::IncrementFollowingCount
         NativeGraphWriteQueries::IncrementFollowersCount
       ).freeze,
+      trend_write: %w(
+        PreviewCardProviderQueries::ReviewMany PreviewCardProviderQueries::ReviewOne
+        RankedTrendQueries::UpsertStatuses RankedTrendQueries::UpsertTags RankedTrendQueries::UpsertLinks
+        RankedTrendQueries::DeleteStatuses RankedTrendQueries::DeleteTags RankedTrendQueries::DeleteLinks
+        RankedTrendQueries::RecalculateStatusRanks RankedTrendQueries::RecalculateTagRanks RankedTrendQueries::RecalculateLinkRanks
+        RankedTrendQueries::RequestProviderReview RankedTrendQueries::SetStatusTrendable RankedTrendQueries::ReviewTags
+        RankedTrendQueries::SetLinkTrendable RankedTrendQueries::UpdateTagPeak RankedTrendQueries::UpdateLinkPeak
+      ).freeze,
       status_graph_write: %w(
         StatusGraphQueries::InsertStatus StatusGraphQueries::InsertStatusWithId
         StatusGraphQueries::UpdateStatus StatusGraphQueries::DeleteStatus

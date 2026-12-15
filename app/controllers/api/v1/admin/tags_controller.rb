@@ -52,7 +52,7 @@ class Api::V1::Admin::TagsController < Api::BaseController
   def set_tags
     limit = limit_param(LIMIT)
     @native_domain_page = native_admin_domain_page(:admin_tags, NativeAdminDomainQueries::Tags, limit, account_id: current_user&.account_id)
-    @tags = @native_domain_page || Admin::IdPage.load(Tag, TagQueries::AdminCursor, limit, **params_slice(:max_id, :since_id, :min_id).symbolize_keys)
+    @tags = @native_domain_page || Admin::IdPage.load(Tag, TagQueries::AdminCursor, limit, **params_slice(:max_id, :since_id, :min_id).to_h.symbolize_keys)
   end
 
   def tag_params

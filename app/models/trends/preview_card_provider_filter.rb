@@ -1,51 +1,25 @@
 # frozen_string_literal: true
 
 class Trends::PreviewCardProviderFilter
-  KEYS = %i(
-    status
-  ).freeze
-
-  IGNORED_PARAMS = %w(page).freeze
-
-  attr_reader :params
+  KEYS = [:status].freeze
+  STATUSES = { 'approved' => 'trendable', 'rejected' => 'not_trendable', 'pending_review' => 'unreviewed' }.freeze
 
   def initialize(params)
     @params = params
   end
 
   def results
-    scope = PreviewCardProvider.unscoped
+    status = nil
+    @params.each do |key, value|
+      next if key.to_s == 'page' || value.blank?
+      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}" unless key.to_s == 'status'
 
-    params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
-
-      scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
+      status = STATUSES.fetch(value.to_s.strip) { raise Mastodon::InvalidParameterError, "Unknown status: #{value}" }
     end
 
-    scope.order(domain: :asc)
-  end
-
-  private
-
-  def scope_for(key, value)
-    case key.to_s
-    when 'status'
-      status_scope(value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
-
-  def status_scope(value)
-    case value.to_s
-    when 'approved'
-      PreviewCardProvider.trendable
-    when 'rejected'
-      PreviewCardProvider.not_trendable
-    when 'pending_review'
-      PreviewCardProvider.unreviewed
-    else
-      raise Mastodon::InvalidParameterError, "Unknown status: #{value}"
+    Trends::ReviewResults.new(PreviewCardProvider, page_query: PreviewCardProviderQueries::Filtered.variant(:page),
+                                                      count_query: PreviewCardProviderQueries::CountFiltered, binds: { status: status }) do |row|
+      PreviewCardProvider.instantiate(row.to_h)
     end
   end
 end

@@ -18,6 +18,7 @@
 #
 class PreviewCardProvider
   include StatusGraph::Record
+  include ActiveModel::Validations::Callbacks
 
   I = ActiveModel::Type::Integer.new(limit: 8)
   T = StatusGraph::Record::TimeType.new
@@ -35,7 +36,9 @@ class PreviewCardProvider
   attribute :created_at, T
   attribute :updated_at, T
 
-  validates :domain, presence: true
+  before_validation :normalize_domain
+  validates :domain, presence: true, domain: true
+  validate :validate_unique_domain
 
   def icon
     @icon ||= StatusGraph::Attachment.new(
@@ -69,7 +72,7 @@ class PreviewCardProvider
       variants = domain_variants(domain)
       return if variants.empty?
 
-      row = read { |db| StatusGraphQueries::PreviewCardProvidersByDomains.call(db, domains: variants) }.min_by { |r| r.domain.to_s.length }
+      row = read { |db| PreviewCardProviderQueries::MatchingDomain.call(db, domains: variants) }
       row && instantiate(row.to_h.stringify_keys)
     end
 
@@ -77,6 +80,22 @@ class PreviewCardProvider
       normalized = domain.to_s.downcase
       parts = normalized.split('.')
       (0...parts.length).map { |i| parts[i..].join('.') }
+    end
+
+    def find_many(ids)
+      ids = Array(ids).filter_map { |id| cast_id(id) }.uniq
+      return [] if ids.empty?
+
+      read { |db| PreviewCardProviderQueries::ByIds.call(db, ids:) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def reviewed = filtered('reviewed')
+    def unreviewed = filtered('unreviewed')
+    def trendable = filtered('trendable')
+    def not_trendable = filtered('not_trendable')
+
+    def filtered(status)
+      read { |db| PreviewCardProviderQueries::Filtered.call(db, status:) }.map { |row| instantiate(row.to_h) }
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -129,6 +148,16 @@ class PreviewCardProvider
     save
   end
 
+  def review!(trendable)
+    row = self.class.write do |db|
+      PreviewCardProviderQueries::ReviewOne.call(db, id: id, trendable: trendable, reviewed_at: Time.now.utc.floor(6))
+    end
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    assign_attributes(row.to_h)
+    mark_persisted
+  end
+
   def destroy
     self.class.write { |db| StatusGraphQueries::DeletePreviewCardProvider.call(db, id: id) } if persisted?
     mark_destroyed
@@ -139,4 +168,18 @@ class PreviewCardProvider
     !!self[:trendable]
   end
 
+  private
+
+  def normalize_domain
+    self.domain = TagManager.instance.normalize_domain(domain)
+  rescue Addressable::URI::InvalidURIError, IDN::Idna::IdnaError
+    errors.add(:domain, :invalid)
+  end
+
+  def validate_unique_domain
+    return if domain.blank? || errors.include?(:domain)
+
+    taken = self.class.read { |db| PreviewCardProviderQueries::DomainTaken.call(db, domain: domain, id: id) }
+    errors.add(:domain, :taken) if taken
+  end
 end
