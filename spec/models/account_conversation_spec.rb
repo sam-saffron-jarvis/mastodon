@@ -52,6 +52,17 @@ RSpec.describe AccountConversation do
       expect(new_conversation.status_ids).to eq [last_status.id, status.id]
     end
 
+    it 'does not append the same direct message twice or modify a different recipient’s entry' do
+      status = Fabricate(:status, account: alice, visibility: :direct)
+      status.mentions.create!(account: bob)
+      other = described_class.add_status(bob, status)
+      entry = described_class.add_status(alice, status)
+
+      expect(described_class.add_status(alice, status)).to eq(entry)
+      expect(entry.reload).to have_attributes(status_ids: [status.id], lock_version: 0, unread: false)
+      expect(other.reload).to have_attributes(status_ids: [status.id], lock_version: 0, unread: true)
+    end
+
     it 'creates new record when new participants are added' do
       last_status  = Fabricate(:status, account: alice, visibility: :direct)
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [last_status.id])
@@ -89,7 +100,7 @@ RSpec.describe AccountConversation do
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [last_status.id])
       last_status.mentions.create(account: bob)
       last_status.destroy!
-      expect(described_class.where(id: conversation.id).count).to eq 0
+      expect { conversation.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
     end
   end
 

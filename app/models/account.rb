@@ -1932,7 +1932,7 @@ class Account
     [
       [AccountModerationNote, :account_id], [AccountModerationNote, :target_account_id],
       [AccountWarning, :account_id], [AccountWarning, :target_account_id],
-      [Admin::ActionLog, :account_id], [AccountConversation, :account_id],
+      [Admin::ActionLog, :account_id],
       [MediaAttachment, :account_id], [Mention, :account_id],
       [NotificationPermission, :account_id],
       [NotificationRequest, :account_id], [Notification, :account_id],
@@ -2132,7 +2132,6 @@ class Account
     rows.map { |row| CollectionItem.instantiate(row.to_h).preload_account(featured_account) }
   end
 
-  def conversations = AccountConversation.where(account_id: id)
   def keypairs
     loaded, value = preloaded_value(:keypairs)
     return value if loaded

@@ -68,6 +68,8 @@ RSpec.describe AfterBlockService do
 
     subject
 
-    expect(AccountConversation.where(id: [removed.id, unrelated.id, foreign.id])).to contain_exactly(unrelated, foreign)
+    expect { removed.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    expect(unrelated.reload).to be_persisted
+    expect(foreign.reload).to be_persisted
   end
 end

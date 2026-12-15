@@ -73,7 +73,7 @@ RSpec.describe 'Conversation read ownership', :clean_committed_records, use_tran
 
     delete "/api/v1/conversations/#{own.id}", headers: headers
     expect(response).to have_http_status(:ok)
-    expect(AccountConversation.where(id: own.id)).to be_empty
+    expect { own.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
     expect(PushConversationWorker.jobs).to be_empty
   end
 

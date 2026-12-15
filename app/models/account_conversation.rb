@@ -96,80 +96,13 @@ class AccountConversation
     self
   end
 
-  class Collection
-    include Enumerable
-
-    def initialize(account_id)
-      @account_id = account_id
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @to_a ||= AccountConversation.read do |db|
-        AccountConversations::Queries::AccountConversationsForAccount.call(db, account_id: @account_id)
-          .map { |row| AccountConversation.instantiate(row.to_h) }
-      end
-    end
-    alias to_ary to_a
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-
-    def find(id)
-      AccountConversation.find_owned!(@account_id, id)
-    end
-  end
-
   class << self
-    def count
-      read { |db| AccountConversations::Queries::CountAccountConversations.call(db) }
-    end
-
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:id]
-        ids = Array(attrs[:id]).map { |id| id.respond_to?(:id) ? id.id : id }
-        return ids.filter_map do |id|
-          cast = cast_id(id)
-          row = cast && read { |db| AccountConversations::Queries::FindAccountConversation.call(db, id: cast) }
-          row && instantiate(row.to_h.stringify_keys)
-        end
-      end
-      account_id = attrs[:account]&.id || attrs[:account_id]
-      raise ArgumentError, "Unsupported AccountConversation condition: #{attributes.inspect}" unless attrs.keys.all? { |key| %i(account account_id).include?(key) } && account_id
-
-      Collection.new(account_id)
-    end
-
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| AccountConversations::Queries::FindAccountConversation.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountConversation with 'id'=#{id.inspect}"
-    end
-
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:account) && attrs.key?(:conversation_id) && attrs.key?(:participant_account_ids)
-        account_id = attrs[:account]&.id || attrs[:account_id]
-        row = read do |db|
-          AccountConversations::Queries::AccountConversationMatching.call(
-            db, account_id: account_id, conversation_id: attrs[:conversation_id],
-            participant_account_ids: Array(attrs[:participant_account_ids]).map(&:to_i).sort
-          )
-        end
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-      super
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -184,11 +117,6 @@ class AccountConversation
       block&.call(record)
       record.save!
       record
-    end
-
-    def find_or_initialize_by(attributes = nil, **kwargs)
-      attrs = (attributes || {}).to_h.merge(kwargs)
-      find_by(attrs.slice(:account, :account_id, :conversation_id, :participant_account_ids)) || new(attrs)
     end
 
     def find_owned!(account_id, id)
@@ -232,8 +160,9 @@ class AccountConversation
     end
 
     def add_status(recipient, status)
-      conversation = find_or_initialize_by(account: recipient, conversation_id: status.conversation_id,
-                                          participant_account_ids: participants_from_status(recipient, status))
+      participants = participants_from_status(recipient, status)
+      conversation = matching_conversation(recipient.id, status.conversation_id, participants) ||
+                     new(account: recipient, conversation_id: status.conversation_id, participant_account_ids: participants)
       return conversation if conversation.status_ids.include?(status.id)
 
       conversation.status_ids = conversation.status_ids + [status.id]
@@ -245,8 +174,7 @@ class AccountConversation
     end
 
     def remove_status(recipient, status)
-      conversation = find_by(account: recipient, conversation_id: status.conversation_id,
-                             participant_account_ids: participants_from_status(recipient, status))
+      conversation = matching_conversation(recipient.id, status.conversation_id, participants_from_status(recipient, status))
       return if conversation.nil?
 
       conversation.status_ids = conversation.status_ids - [status.id]
@@ -258,6 +186,15 @@ class AccountConversation
       conversation
     rescue Mastodon::Persistence::StaleObjectError
       retry
+    end
+
+    private
+
+    def matching_conversation(account_id, conversation_id, participant_account_ids)
+      row = read do |db|
+        AccountConversations::Queries::AccountConversationMatching.call(db, account_id:, conversation_id:, participant_account_ids:)
+      end
+      instantiate(row.to_h) if row
     end
 
     def participants_from_status(recipient, status)

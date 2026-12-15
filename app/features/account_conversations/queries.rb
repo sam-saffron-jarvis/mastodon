@@ -4,8 +4,6 @@ module AccountConversations
   module Queries
     extend Qsql::Queries
 
-    CountAccountConversations = value 'SELECT COUNT(*) FROM account_conversations'
-
     FindAccountConversation = one 'SELECT * FROM account_conversations WHERE id = :id'
     InsertAccountConversation = one <<~SQL
       INSERT INTO account_conversations (account_id, conversation_id, last_status_id, lock_version,
@@ -35,9 +33,6 @@ module AccountConversations
         AND (:min_id::bigint IS NULL OR last_status_id > :min_id)
         AND (:max_id::bigint IS NULL OR last_status_id < :max_id)
       ORDER BY last_status_id ASC LIMIT :limit
-    SQL
-    AccountConversationsForAccount = many <<~SQL
-      SELECT * FROM account_conversations WHERE account_id = :account_id ORDER BY last_status_id DESC
     SQL
     FindAccountConversationForAccount = one <<~SQL
       SELECT * FROM account_conversations WHERE id = :id AND account_id = :account_id

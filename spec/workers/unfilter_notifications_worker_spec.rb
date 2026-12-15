@@ -6,16 +6,20 @@ RSpec.describe UnfilterNotificationsWorker do
   let(:recipient) { Fabricate(:account) }
   let(:sender) { Fabricate(:account) }
   let(:worker) { described_class.new }
+  let(:private_message) { Fabricate(:status, account: sender, visibility: :direct) }
 
   before do
     # Populate multiple kinds of filtered notifications
-    private_message = Fabricate(:status, account: sender, visibility: :direct)
     mention = Fabricate(:mention, account: recipient, status: private_message)
     Fabricate(:notification, filtered: true, from_account: sender, account: recipient, type: :mention, activity: mention)
     follow_request = sender.request_follow!(recipient)
     Fabricate(:notification, filtered: true, from_account: sender, account: recipient, type: :follow_request, activity: follow_request)
     allow(redis).to receive(:publish)
     allow(redis).to receive(:exists?).and_return(false)
+  end
+
+  def conversation_status_ids
+    AccountConversation.owned_page(recipient, limit: 3).map(&:last_status_id)
   end
 
   shared_examples 'shared behavior' do
@@ -28,7 +32,7 @@ RSpec.describe UnfilterNotificationsWorker do
       it 'unfilters notifications, adds private messages to conversations, and pushes to redis' do
         expect { subject }
           .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
-          .and change { recipient.conversations.any? { |conversation| conversation.last_status_id == sender.statuses.first.id } }.to(true)
+          .and change { conversation_status_ids.include?(private_message.id) }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
         expect(redis).to have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}')
@@ -44,7 +48,7 @@ RSpec.describe UnfilterNotificationsWorker do
       it 'unfilters notifications, adds private messages to conversations, and does not push to redis' do
         expect { subject }
           .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
-          .and change { recipient.conversations.any? { |conversation| conversation.last_status_id == sender.statuses.first.id } }.to(true)
+          .and change { conversation_status_ids.include?(private_message.id) }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
         expect(redis).to_not have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}')
@@ -59,7 +63,7 @@ RSpec.describe UnfilterNotificationsWorker do
       it 'unfilters notifications, adds private messages to conversations, and does not push to redis' do
         expect { subject }
           .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
-          .and change { recipient.conversations.any? { |conversation| conversation.last_status_id == sender.statuses.first.id } }.to(true)
+          .and change { conversation_status_ids.include?(private_message.id) }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
         expect(redis).to_not have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}')
@@ -75,7 +79,7 @@ RSpec.describe UnfilterNotificationsWorker do
 
       it 'merges newest notification first across batches before pushing the merged event', :aggregate_failures do
         stub_const('UnfilterNotificationsWorker::BATCH_SIZE', 1)
-        initial = sender.statuses.first
+        initial = private_message
         later_status = Fabricate(:status, account: sender, visibility: :direct)
         later_mention = Fabricate(:mention, account: recipient, status: later_status)
         later_notification = Fabricate(:notification, filtered: true, account: recipient, type: :mention, activity: later_mention)
@@ -91,9 +95,9 @@ RSpec.describe UnfilterNotificationsWorker do
 
         subject
 
-        queued = PushConversationWorker.jobs.pluck('args').flatten.map { |id| recipient.conversations.find(id).last_status_id }
+        queued = PushConversationWorker.jobs.pluck('args').flatten.map { |id| AccountConversation.find_owned!(recipient.id, id).last_status_id }
         expect(queued).to eq([later_status.id, initial.id])
-        expect(recipient.conversations.map(&:last_status_id)).to match_array([later_status.id, initial.id])
+        expect(conversation_status_ids).to match_array([later_status.id, initial.id])
         expect(later_notification.reload).not_to be_filtered
         expect(public_notification.reload).not_to be_filtered
         expect(foreign_notification.reload).to be_filtered
