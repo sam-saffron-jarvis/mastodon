@@ -1706,7 +1706,7 @@ class Status
   def prepare_timestamps
     now = Time.now.utc
     self.created_at ||= now
-    self.updated_at = now
+    self.updated_at = now if !new_record? || updated_at.nil?
     self.reply = false if self[:reply].nil?
     self.sensitive = false if self[:sensitive].nil?
     self.spoiler_text = '' if self[:spoiler_text].nil?
@@ -1731,9 +1731,10 @@ class Status
 
   def insert_record(db)
     persist_status_associations!
-    self.id = Mastodon::Snowflake.id_at(created_at) if explicit_id?
     binds = status_binds
-    row = if id
+    row = if backdated_id?
+            insert_with_backdated_id(db, binds)
+          elsif id
             StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
           else
             StatusGraphQueries::InsertStatus.call(db, **binds)
@@ -1746,8 +1747,21 @@ class Status
     self
   end
 
-  def explicit_id?
-    override_timestamps || (created_at.present? && created_at < Time.now.utc - 1 && created_at == updated_at)
+  def backdated_id?
+    !override_timestamps && created_at < Time.now.utc && created_at != updated_at
+  end
+
+  def insert_with_backdated_id(db, binds)
+    query = StatusGraphQueries::InsertStatusWithId.variant(:ignore_id_collision)
+    101.times do
+      self.id = Mastodon::Snowflake.id_at(created_at)
+      row = query.call(db, id: id, **binds)
+      return row if row
+    end
+
+    # Surface the actual uniqueness error if the bounded ID retries fail.
+    self.id = Mastodon::Snowflake.id_at(created_at)
+    StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
   end
 
   def update_record(db)

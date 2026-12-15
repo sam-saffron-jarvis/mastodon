@@ -482,8 +482,9 @@ module StatusGraphQueries
       :fetched_replies_at, :language, :local, :ordered_media_attachment_ids::bigint[], :poll_id,
       :quote_approval_policy, :reblog_of_id, :reply, :sensitive, :spoiler_text, :text,
       :trendable, :updated_at, :uri, :url, :visibility, :in_reply_to_account_id, :in_reply_to_id
-    ) RETURNING *
+    ) /*ignore_id_collision*/ RETURNING *
   SQL
+  InsertStatusWithId.optional(:ignore_id_collision, 'ON CONFLICT (id) DO NOTHING')
 
   UpdateStatus = one <<~SQL
     UPDATE statuses SET
