@@ -202,6 +202,8 @@ class StatusPin
     self
   end
 
+  alias destroy! destroy
+
   private
 
   def invalidate_cleanup_info

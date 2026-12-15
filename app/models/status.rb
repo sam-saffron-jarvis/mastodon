@@ -1637,6 +1637,7 @@ class Status
     if persisted?
       self.class.write do |db|
         unlink_from_conversations!
+        quote&.destroy
         destroy_favourite_entries
         destroy_bookmark_entries
         StatusGraphQueries::DeleteStatus.call(db, id: id)
@@ -1693,6 +1694,10 @@ class Status
 
   def text_previously_changed?
     !@previous_snapshot.nil? && !@saved_snapshot.nil? && @previous_snapshot['text'] != @saved_snapshot['text']
+  end
+
+  def quote_approval_policy_previously_changed?
+    !@previous_snapshot.nil? && @previous_snapshot['quote_approval_policy'] != @saved_snapshot['quote_approval_policy']
   end
 
   def marked_for_destruction?
