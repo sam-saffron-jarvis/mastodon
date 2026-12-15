@@ -250,6 +250,11 @@ class AccountDeletionRequest
       record
     end
 
+    def oldest_first(limit:)
+      rows = read { |db| AccountDeletionRequestQueries::Collection.variant(:order_id_asc, :limit).call(db, limit:) }
+      rows.map { |row| from_row(row) }
+    end
+
     def count
       read { |db| AccountDeletionRequestQueries::Count.call(db) }
     end
