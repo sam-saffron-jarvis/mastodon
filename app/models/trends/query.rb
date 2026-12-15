@@ -94,6 +94,19 @@ class Trends::Query
     to_arel.to_a
   end
 
+  def fetch_ranked(query, parts: [], **binds)
+    parts << :allowed if @allowed
+    languages = Array(preferred_languages).compact
+    if languages.any?
+      parts << :preferred_language
+      binds[:languages] = languages
+    end
+    binds[:limit] = @limit
+    binds[:offset] = [0, @offset.to_i].max
+    query = query.variant(*parts) unless parts.empty?
+    klass.read { |db| query.call(db, **binds) }.map { |row| klass.instantiate(row.to_h) }
+  end
+
   def language_order_clause
     Arel::Nodes::Case.new.when(language_is_preferred).then(1).else(0).desc
   end

@@ -16,37 +16,19 @@ class Trends::Statuses < Trends::Base
     private
 
     def perform_queries
-      query = @allowed ? StatusGraphQueries::StatusTrendsOrdered.variant(:allowed) : StatusGraphQueries::StatusTrendsOrdered
-      trends = StatusTrend.read { |db| query.call(db) }
-      ids = trends.map(&:status_id).uniq
-      statuses = if ids.empty?
-                   {}
-                 else
-                   Status.read { |db| StatusGraphQueries::FindStatuses.call(db, ids: ids) }
-                         .map { |row| Status.instantiate(row.to_h.stringify_keys) }
-                         .index_by(&:id)
-                 end
-      excluded_accounts = @account ? @account.excluded_from_timeline_account_ids.to_set : nil
-      excluded_domains = @account ? @account.excluded_from_timeline_domains.to_set : nil
-      items = trends.filter_map do |trend|
-        status = statuses[trend.status_id]
-        next unless status
-        next if excluded_accounts&.include?(status.account_id)
-        if excluded_domains&.any?
-          domain = status.account&.domain
-          next if domain && excluded_domains.include?(domain)
-        end
-        [trend, status]
+      account_ids = Array(@account&.excluded_from_timeline_account_ids)
+      domains = Array(@account&.excluded_from_timeline_domains)
+      parts = []
+      binds = {}
+      if account_ids.any?
+        parts << :excluded_accounts
+        binds[:account_ids] = account_ids
       end
-      preferred = preferred_languages
-      if preferred.present?
-        items.sort_by! { |trend, _status| [preferred.include?(trend.language) ? 0 : 1, -trend.score.to_f, -trend.id.to_i] }
-      else
-        items.sort_by! { |trend, _status| [-trend.score.to_f, -trend.id.to_i] }
+      if domains.any?
+        parts << :excluded_domains
+        binds[:domains] = domains
       end
-      items = items.drop(@offset) if @offset.present?
-      items = items.first(@limit) if @limit.present?
-      items.map(&:last)
+      fetch_ranked(TrendReadQueries::Statuses, parts: parts, **binds)
     end
   end
 
