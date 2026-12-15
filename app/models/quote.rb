@@ -333,7 +333,7 @@ class Quote
 
     now = Time.now.utc
     self.created_at ||= now
-    self.updated_at = now
+    self.updated_at = now if persisted? || updated_at.nil?
 
     self.class.write do |db, transaction|
       previous = persisted? ? StatusGraphQueries::LockQuote.call(db, id: id) : nil

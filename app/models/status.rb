@@ -1122,7 +1122,7 @@ class Status
       kept discarded reblog_only poll_only no_polls without_replies not_reply without_reblogs reply_to_account
       not_replying_to remote local tagged_any tagged_all tagged_none excluded_accounts excluded_domains
       without_empty_attachments uri text language visibility in_reply_to_id reblog_of_id account_page account_ids ids
-      fetch_replies do_not_fetch_replies unsubscribed none
+      fetch_replies do_not_fetch_replies unsubscribed created_from created_before created_through none
     ).freeze
 
     def initialize(parts = [], binds = {}, kept: true)
@@ -1191,6 +1191,16 @@ class Status
         ids = Array(attrs[:id]).filter_map { |id| Status.cast_id(id.is_a?(Status) ? id.id : id) }
         ids &= @binds[:ids] if @parts.include?(:ids)
         return ScopedCollection.new(@parts + [:ids], @binds.merge(ids: ids), kept: @kept)
+      end
+      if attrs.keys == [:created_at] && attrs[:created_at].is_a?(Range)
+        range = attrs[:created_at]
+        bounds = {}
+        bounds[:created_from] = [@binds[:created_from], range.begin].compact.max if range.begin
+        if range.end
+          key = range.exclude_end? ? :created_before : :created_through
+          bounds[key] = [@binds[key], range.end].compact.min
+        end
+        return ScopedCollection.new(@parts + bounds.keys, @binds.merge(bounds), kept: @kept)
       end
       super
     end
@@ -1316,6 +1326,8 @@ class Status
         end
       end
 
+      created_filter = attrs.slice(:created_at)
+      attrs.delete(:created_at)
       parts = []
       binds = {}
       if attrs.key?(:account_id)
@@ -1357,7 +1369,8 @@ class Status
       end
       raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}" unless attrs.empty?
 
-      ScopedCollection.new(parts, binds)
+      scope = ScopedCollection.new(parts, binds)
+      created_filter.empty? ? scope : scope.where(created_filter)
     end
 
     def count
@@ -1624,7 +1637,7 @@ class Status
     if was_new
       self.class.write do |db, transaction|
         insert_record(db)
-        after_create(db)
+        after_create(db, transaction)
         if transaction.respond_to?(:after_commit)
           transaction.after_commit do
             @rate_limit_recorded = false
@@ -1742,7 +1755,7 @@ class Status
         destroy_bookmark_entries
         StatusGraphQueries::DeleteStatus.call(db, id: id)
         delete_children(db)
-        decrement_counter_caches(db)
+        decrement_counter_caches(db, transaction)
         transaction.after_commit { announce_deleted_content_to_subscribed_fasp }
       end
     end
@@ -2114,14 +2127,15 @@ class Status
     value
   end
 
-  def after_create(db)
+  def after_create(db, transaction)
     update_conversation if conversation && in_reply_to_id.nil?
     store_uri if local? && uri.nil?
-    increment_counter_caches(db)
+    increment_counter_caches(db, transaction)
     record_rate_limit if rate_limit? && account&.local?
   end
 
   def after_create_commit
+    reset_active_mentions
     update_statistics if local?
     trigger_create_webhooks if local?
     announce_new_content_to_subscribed_fasp
@@ -2216,10 +2230,12 @@ class Status
     ActivityTracker.increment('activity:statuses:local')
   end
 
-  def increment_counter_caches(db)
+  def increment_counter_caches(db, transaction)
     return if direct_visibility?
 
-    StatusGraphQueries::IncrementAccountStatusCount.call(db, account_id: account_id, status_created_at: created_at)
+    created = [created_at, Time.now.utc].min
+    stat = StatusGraphQueries::IncrementAccountStatusCount.call(db, account_id: account_id, status_created_at: created)
+    preload_written_account_stat(stat, transaction)
     adjust_related_status_counters(db, StatusGraphQueries::IncrementStatusStatCount)
   end
 
@@ -2231,11 +2247,19 @@ class Status
     BookmarkRepository.destroy_for_status(self)
   end
 
-  def decrement_counter_caches(db)
+  def decrement_counter_caches(db, transaction)
     return if direct_visibility?
 
-    StatusGraphQueries::DecrementAccountStatusCount.call(db, account_id: account_id)
+    stat = StatusGraphQueries::DecrementAccountStatusCount.call(db, account_id: account_id)
+    preload_written_account_stat(stat, transaction)
     adjust_related_status_counters(db, StatusGraphQueries::DecrementStatusStatCount)
+  end
+
+  def preload_written_account_stat(row, transaction)
+    author = @account
+    return unless row && author.respond_to?(:preload_account_stat)
+
+    transaction.after_commit { author.preload_account_stat(AccountStat.instantiate(row.to_h)) }
   end
 
   def adjust_related_status_counters(db, query)

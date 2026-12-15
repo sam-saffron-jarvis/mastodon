@@ -96,7 +96,8 @@ module StatusGraphQueries
       /*tagged_any*/ /*tagged_all*/ /*tagged_none*/ /*excluded_accounts*/ /*excluded_domains*/
       /*without_empty_attachments*/ /*uri*/ /*text*/ /*language*/ /*visibility*/ /*in_reply_to_id*/
       /*reblog_of_id*/ /*account_page*/ /*account_ids*/ /*ids*/
-      /*fetch_replies*/ /*do_not_fetch_replies*/ /*unsubscribed*/ /*none*/
+      /*fetch_replies*/ /*do_not_fetch_replies*/ /*unsubscribed*/
+      /*created_from*/ /*created_before*/ /*created_through*/ /*none*/
     ORDER BY s.id DESC /*limit*/
   SQL
   StatusScoped.optional(:kept, 'AND s.deleted_at IS NULL')
@@ -129,6 +130,9 @@ module StatusGraphQueries
     .optional(:fetch_replies, "AND (#{ActivityPubReplyFilterQueries::ELIGIBLE})")
     .optional(:do_not_fetch_replies, "AND NOT (#{ActivityPubReplyFilterQueries::ELIGIBLE})")
     .optional(:unsubscribed, "AND (#{ActivityPubReplyFilterQueries::UNSUBSCRIBED})")
+    .optional(:created_from, 'AND s.created_at >= :created_from')
+    .optional(:created_before, 'AND s.created_at < :created_before')
+    .optional(:created_through, 'AND s.created_at <= :created_through')
     .optional(:none, 'AND FALSE')
     .optional(:limit, 'LIMIT :limit')
 
@@ -655,13 +659,14 @@ module StatusGraphQueries
     RETURNING *
   SQL
 
-  IncrementAccountStatusCount = exec <<~SQL
+  IncrementAccountStatusCount = one <<~SQL
     INSERT INTO account_stats (account_id, statuses_count, last_status_at, created_at, updated_at)
     VALUES (:account_id, 1, :status_created_at, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     ON CONFLICT (account_id) DO UPDATE
     SET statuses_count = account_stats.statuses_count + 1,
         updated_at = CURRENT_TIMESTAMP,
         last_status_at = GREATEST(account_stats.last_status_at, EXCLUDED.last_status_at)
+    RETURNING *
   SQL
 
   DecrementStatusStatCount = exec <<~SQL
@@ -675,9 +680,10 @@ module StatusGraphQueries
     WHERE status_id = :status_id
   SQL
 
-  DecrementAccountStatusCount = exec <<~SQL
+  DecrementAccountStatusCount = one <<~SQL
     UPDATE account_stats SET statuses_count = GREATEST(statuses_count - 1, 0), updated_at = CURRENT_TIMESTAMP
     WHERE account_id = :account_id
+    RETURNING *
   SQL
 
   IncrementStatusStatCount = exec <<~SQL
