@@ -3,56 +3,6 @@
 module NativePolledReadQueries
   extend Qsql::Queries
 
-  fragment :unread_eligible, <<~SQL
-    SELECT n.id, n.group_key, n.type
-    FROM notifications n JOIN accounts a ON a.id = n.from_account_id
-    WHERE n.account_id = :account_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
-      AND n.id > COALESCE((SELECT last_read_id FROM markers WHERE user_id = :user_id AND timeline = 'notifications' LIMIT 1), '-9223372036854775808'::bigint)
-      AND (:include_filtered::boolean OR NOT n.filtered)
-      AND (:from_account_id::bigint IS NULL OR n.from_account_id = :from_account_id)
-      AND (:types::varchar[] IS NULL OR n.type = ANY(:types))
-  SQL
-
-  Unread = value(<<~SQL)
-    WITH eligible AS NOT MATERIALIZED ({unread_eligible})
-    SELECT count(*) FROM (SELECT id FROM eligible ORDER BY id LIMIT :limit) page
-  SQL
-
-  GroupedUnread = value(<<~SQL)
-    WITH RECURSIVE eligible AS NOT MATERIALIZED ({unread_eligible}),
-    keys AS NOT MATERIALIZED (
-      SELECT id, COALESCE(CASE WHEN :grouped_types::varchar[] IS NULL OR type = ANY(:grouped_types) THEN group_key END,
-                          'ungrouped-' || id) AS key
-      FROM eligible
-    ), page AS (
-      (SELECT id, ARRAY[key] AS seen FROM keys ORDER BY id LIMIT 1)
-      UNION ALL
-      SELECT next.id, array_append(page.seen, next.key)
-      FROM page CROSS JOIN LATERAL (
-        SELECT id, key FROM keys WHERE id > page.id AND key <> ALL(page.seen) ORDER BY id LIMIT 1
-      ) next WHERE cardinality(page.seen) < :limit::integer
-    )
-    SELECT count(*) FROM page
-  SQL
-
-  DefaultGroupedUnread = value(<<~SQL)
-    WITH RECURSIVE eligible AS NOT MATERIALIZED (
-      SELECT n.id, COALESCE(n.group_key, 'ungrouped-' || n.id) AS key
-      FROM notifications n JOIN accounts a ON a.id = n.from_account_id
-      WHERE n.account_id = :account_id AND NOT n.filtered
-        AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
-        AND (:marker::bigint IS NULL OR n.id > :marker)
-    ), page AS (
-      (SELECT id, ARRAY[key] AS seen FROM eligible ORDER BY id LIMIT 1)
-      UNION ALL
-      SELECT next.id, array_append(page.seen, next.key)
-      FROM page CROSS JOIN LATERAL (
-        SELECT id, key FROM eligible WHERE id > page.id AND key <> ALL(page.seen) ORDER BY id LIMIT 1
-      ) next WHERE cardinality(page.seen) < :limit::integer
-    )
-    SELECT count(*) FROM page
-  SQL
-
   AccountById = one(<<~SQL)
     SELECT a.id, a.domain, a.requested_deletion_at, u.approved, u.confirmed_at
     FROM accounts a LEFT JOIN LATERAL (

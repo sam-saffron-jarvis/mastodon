@@ -15,9 +15,6 @@ module NativeApiAuth
   ANNOUNCEMENT_REACTION_PATH = %r{\A/api/v1/announcements/([1-9][0-9]{0,18})/reactions/([A-Za-z0-9_]{2,128}|(?:[0-9*]|%23)?(?:%[89A-F][0-9A-F]){2,128})\z}
   private_constant :ANNOUNCEMENT_REACTION_PATH
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
-  ACCOUNT_SHOW_PREFIX = '/api/v1/accounts/'
-  ACCOUNT_SHOW_PATH = %r{\A/api/v1/accounts/[1-9][0-9]{0,18}\z}
-  MAX_ACCOUNT_SHOW_PATH = '/api/v1/accounts/9223372036854775807'
   ACCOUNT_LOOKUP_PATH = '/api/v1/accounts/lookup'
   ACCOUNT_LOOKUP_QUERY = /\Aacct=((?:@|%40)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:(?:@|%40)[A-Za-z0-9][A-Za-z0-9.-]*)?)\z/
   private_constant :ACCOUNT_LOOKUP_PATH, :ACCOUNT_LOOKUP_QUERY
@@ -51,7 +48,7 @@ module NativeApiAuth
   RELATIONSHIPS_QUERY = /\A(?:#{RELATIONSHIP_ID_PARAM}&)*with_suspended=true(?:&#{RELATIONSHIP_ID_PARAM})*\z/
   LONG_RELATIONSHIP_ID = /=([1-9][0-9]{18})(?:&|\z)/
   MAX_RELATIONSHIP_ID = '9223372036854775807'
-  ACCOUNT_STATUSES_PATH = %r{\A/api/v1/accounts/[0-9]{1,19}/statuses\z}
+
   FOLLOW_REQUESTS_PATH = '/api/v1/follow_requests'
   FOLLOW_REQUEST_WRITE_PATH = %r{\A/api/v1/follow_requests/([1-9][0-9]{0,18})/(authorize|reject)\z}
   private_constant :FOLLOW_REQUEST_WRITE_PATH
@@ -416,47 +413,6 @@ module NativeApiAuth
     request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
 
-  def account_show_path(request)
-    path = request.path_info
-    return unless path.ascii_only? && ACCOUNT_SHOW_PATH.match?(path)
-    return if path.bytesize == MAX_ACCOUNT_SHOW_PATH.bytesize && path > MAX_ACCOUNT_SHOW_PATH
-    return unless request.get? && !request.get_header('rack.methodoverride.original_method')
-
-    # Routing can collapse duplicate slashes and strip a trailing slash.
-    # Compare the original path without slicing off a possible query.
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return if original && original != path && !(original.getbyte(path.bytesize) == '?'.ord && original.start_with?(path))
-
-    path
-  end
-  private_class_method :account_show_path
-
-  def opt_in_account_show_id(request)
-    # The explicit override can ask for JSON, but cannot replace the path ID.
-    query = request.get_header('QUERY_STRING')
-    return unless query.nil? || query.empty? || query == 'format=json'
-
-    account_show_path(request)&.delete_prefix(ACCOUNT_SHOW_PREFIX)
-  end
-
-  def account_show_request?(request)
-    query = request.get_header('QUERY_STRING')
-    return false if query && !query.empty?
-
-    path = account_show_path(request)
-    return false unless path && request.get_header('HTTP_COOKIE').blank?
-    length = request.get_header('CONTENT_LENGTH')
-    return false unless (length.nil? || length == '' || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').blank?
-
-    if request.respond_to?(:path_parameters)
-      id = request.path_parameters[:id]
-      return false unless id.is_a?(String) && path.bytesize == ACCOUNT_SHOW_PREFIX.bytesize + id.bytesize && path.end_with?(id)
-      return false if request.request_parameters.any?
-    end
-
-    true
-  end
-
   def account_show_connection?
     return false if Mastodon::QsqlRuntime.ar_free?
     return false if DatabaseHelper.replica_enabled? || Account.current_role != :writing || Account.current_preventing_writes
@@ -549,10 +505,6 @@ module NativeApiAuth
       request.get_header('CONTENT_TYPE').to_s.match?(/\Aapplication\/json(?:;\s*charset=utf-8)?\z/i)
   end
   private_class_method :buffered_json_body?
-
-  def account_statuses_request?(request)
-    request.get? && ACCOUNT_STATUSES_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
-  end
 
   def public_timeline_request?(request)
     request.get? && request.path_info == PUBLIC_TIMELINE_PATH && !DatabaseHelper.replica_enabled?
@@ -826,21 +778,6 @@ module NativeApiAuth
   def translation_languages_request?(request)
     request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION') &&
       canonical_empty_get?(request, '/api/v1/instance/translation_languages')
-  end
-
-  def grouped_unread_request?(request)
-    return false unless request.get_header('PATH_INFO') == '/api/v2/notifications/unread_count'
-    return false unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION')
-    return false if request.get_header('HTTP_CONTENT_ENCODING') || request.get_header('CONTENT_ENCODING')
-
-    canonical_empty_get?(request, '/api/v2/notifications/unread_count')
-  end
-
-  def instance_request?(request)
-    return false unless request.get_header('PATH_INFO') == '/api/v2/instance'
-    return false unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION')
-
-    canonical_empty_get?(request, '/api/v2/instance') && !Rails.configuration.x.mastodon.limited_federation_mode
   end
 
   def status_pin_request?(request)

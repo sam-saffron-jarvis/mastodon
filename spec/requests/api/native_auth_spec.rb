@@ -13,9 +13,6 @@ RSpec.describe 'Native API authentication' do
     allow(NativeApiAuth).to receive(:home_request?).and_wrap_original do |predicate, request|
       !@force_stock_auth && predicate.call(request)
     end
-    allow(NativeApiAuth).to receive(:account_show_request?).and_wrap_original do |predicate, request|
-      !@force_stock_auth && predicate.call(request)
-    end
   end
 
   def request_with_auth(path, token = nil, native: false, stock: false, headers: {})
@@ -28,6 +25,13 @@ RSpec.describe 'Native API authentication' do
     observer = ->(*args) { events << args.last.fetch(:path) }
     ActiveSupport::Notifications.subscribed(observer, 'native.api_auth') { get path, headers: request_headers }
     [response.status, response.body, response.headers.slice('Link', 'WWW-Authenticate', 'Cache-Control'), events]
+  end
+
+  def revoke_after_bucket_charge
+    bucket = "throttle_per_token_api:#{token.id}"
+    allow(MastodonRequestThrottle.cache).to receive(:count).and_wrap_original do |count, key, period|
+      count.call(key, period).tap { token.update_column(:revoked_at, Time.current) if key == bucket }
+    end
   end
 
   def token_selects(&block)
@@ -194,12 +198,7 @@ RSpec.describe 'Native API authentication' do
 
   it 'sees revocation after MastodonRequestThrottle classified the token when the controller reads it again' do
     path = '/api/v1/timelines/home'
-    discriminator = "throttle_per_token_api:#{token.id}"
-    allow(MastodonRequestThrottle.cache).to receive(:count).and_wrap_original do |count, key, period|
-      count.call(key, period).tap do
-        token.update_column(:revoked_at, Time.current) if key == discriminator
-      end
-    end
+    revoke_after_bucket_charge
 
     stock = request_with_auth(path, token, stock: true)
     expect(stock.first).to eq(401)
@@ -223,9 +222,7 @@ RSpec.describe 'Native API authentication' do
     path = "/api/v1/accounts/#{user.account.id}/statuses"
     expect(request_with_auth(path, token).first).to eq(200)
 
-    allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
-      lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
-    end
+    revoke_after_bucket_charge
 
     expect(request_with_auth(path, token).first).to eq(401)
   end
@@ -353,9 +350,7 @@ RSpec.describe 'Native API authentication' do
     end
 
     it 'rechecks account show authorization after classifying the throttle bucket' do
-      allow(NativeApiAuth).to receive(:discriminator).and_wrap_original do |lookup, credential|
-        lookup.call(credential).tap { token.update_column(:revoked_at, Time.current) }
-      end
+      revoke_after_bucket_charge
 
       expect(request_with_auth(account_path, token).first).to eq(401)
     end

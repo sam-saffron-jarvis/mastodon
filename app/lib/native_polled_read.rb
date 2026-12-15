@@ -5,52 +5,6 @@ module NativePolledRead
 
   module_function
 
-  def grouped_unread_connection?(account)
-    return false unless account.instance_of?(Account) && account.persisted? && account.local? && ActiveRecord.query_transformers.empty?
-    return false if account.association_cached?(:notifications)
-
-    pool = ApplicationRecord.connection_pool
-    [Notification, Account].all? do |model|
-      model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
-    end
-  end
-
-  def grouped_unread_marker(user_id)
-    HomeTimelineDatabase.read_status_creation(ApplicationRecord) { |db| [NativeMarkerQueries::Notification.call(db, user_id:)] }
-  end
-
-  def grouped_unread(account_id, marker, limit:)
-    return unless limit.positive? && (marker.nil? || marker.is_a?(Integer))
-
-    HomeTimelineDatabase.read_status_creation(Notification) do |db|
-      Queries::DefaultGroupedUnread.call(db, account_id:, marker:, limit:)
-    end
-  end
-
-  def unread(user, params:, limit:, grouped:, include_filtered:)
-    grouped_types = params[:grouped_types] if grouped
-    return if grouped_types.present? && !(grouped_types.is_a?(Array) && grouped_types.all?(String))
-
-    sender = params[:account_id].presence unless grouped
-    if sender && !(sender.is_a?(String) && sender.match?(/\A[1-9]\d{0,18}\z/) && sender.to_i < 2**63)
-      return
-    end
-
-    types = Array(params[:types])
-    types = types.empty? ? Notification::TYPES.dup : types.map(&:to_sym) & Notification::TYPES
-    types -= Array(params[:exclude_types]).map(&:to_sym)
-    return { count: 0 } if limit.zero? || types.empty?
-
-    binds = { account_id: user.account_id, user_id: user.id, from_account_id: sender&.to_i,
-              include_filtered: include_filtered || !sender.nil?, types: (types.map(&:to_s) unless types.size == Notification::TYPES.size), limit: }
-    if grouped
-      binds[:grouped_types] = (grouped_types.map(&:to_sym) & Notification::Groups::GROUPABLE_NOTIFICATION_TYPES).map(&:to_s) if grouped_types.present?
-      binds[:grouped_types] ||= nil
-    end
-    statement = grouped ? Queries::GroupedUnread : Queries::Unread
-    { count: Qsql.with { |db| statement.call(db, **binds) } }
-  end
-
   def lookup(handle, viewer_id:, configuration:)
     return unless handle.is_a?(String) && handle.bytesize <= 512 && !handle.blank?
 
