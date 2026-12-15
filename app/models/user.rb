@@ -823,6 +823,10 @@ class User
       read { |db| UserQueries::Count.call(db) }
     end
 
+    def last
+      where.recent.limit(1).first
+    end
+
     def create(attributes = nil)
       record = new(attributes)
       record.save
@@ -1019,8 +1023,24 @@ class User
     end
 
     def new_with_session(params, _session)
-      new(params)
+      attributes = params.to_h.stringify_keys
+      keys = %w(date_of_birth(1i) date_of_birth(2i) date_of_birth(3i))
+      if keys.intersect?(attributes.keys)
+        parts = keys.map { |key| attributes.delete(key) }
+        attributes['date_of_birth'] = parse_birth_date(parts)
+      end
+      new(attributes)
     end
+
+    def parse_birth_date(parts)
+      return if parts.all?(&:blank?)
+
+      Date.new(*parts.map { |part| Integer(part.to_s, 10) })
+    rescue ArgumentError
+      issue = ActiveModel::Error.new(nil, :date_of_birth, :invalid)
+      raise Mastodon::Persistence::MultiparameterAssignmentErrors.new([issue])
+    end
+    private :parse_birth_date
 
     private
 
