@@ -369,7 +369,7 @@ class DeleteAccountService < BaseService
     # Keep both retired model branches in their stock association slots.
     case association_name
     when 'conversation_mutes'
-      NativeConversationMute.purge(@account.id)
+      ConversationMutes.purge(@account.id)
     when *MUTE_ASSOCIATIONS
       purge_mute_association(association_name)
     when 'reports'

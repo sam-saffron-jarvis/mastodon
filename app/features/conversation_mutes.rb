@@ -1,18 +1,10 @@
 # frozen_string_literal: true
 
-# Replacement for the retired ConversationMute ActiveRecord model. A mute is
-# private to its owning account and is keyed by (account_id, conversation_id).
-# The table has no timestamps, no validations and no callbacks, so the only
-# observable effects are the row itself and the notify/serializer decisions
-# callers take from the readers below.
-module NativeConversationMute
-  Queries = NativeConversationMuteQueries
-
-  # The retired association used ActiveRecord's default in_batches size. The
-  # purge must keep the same primary-key batches and one autocommit per batch.
+# Conversation mutes are private to their owner. Lookup uses the original
+# pair; only a concurrent unique-index loss can re-read the winning pair.
+module ConversationMutes
   BATCH_SIZE = 1000
 
-  # The readers callers and specs used on the retired record.
   Record = Data.define(:id, :account_id, :conversation_id, :destroyed) do
     def destroyed? = destroyed
   end
@@ -27,12 +19,6 @@ module NativeConversationMute
   end
 
   class << self
-    # find_or_create_by!(conversation:): SELECT first, then INSERT inside a
-    # savepoint (create_or_find_by!), re-reading the unique-index winner with
-    # FOR UPDATE when a transaction is open. A failed INSERT still burns one
-    # conversation_mutes_id_seq value, exactly as stock did. An unsaved owner
-    # raised RecordNotSaved before SQL, and belongs_to autosave persisted an
-    # unsaved conversation before the INSERT.
     def mute(account_id, conversation)
       raise Mastodon::Persistence::RecordNotSaved, 'You cannot call create unless the parent is saved' if account_id.nil?
 
@@ -75,9 +61,6 @@ module NativeConversationMute
       !with_db { |db| Queries::Exists.call(db, account_id:, conversation_id: id_for(conversation)) }.nil?
     end
 
-    # where(conversation_id: ids).where(account_id:).to_h { [id, true] }; an
-    # empty list was a false relation and never reached SQL. Stock accepted
-    # Account/Conversation objects as well as primary keys in those binds.
     def mutes_map(conversation_ids, account_id)
       return {} if conversation_ids.empty?
 
@@ -91,11 +74,8 @@ module NativeConversationMute
       rows.index_with(true)
     end
 
-    # DeleteAccountService's callback-free association purge. Stock's
-    # `association.in_batches.delete_all` reads the owner's primary keys in
-    # ascending batches of 1000 and issues one DELETE per batch, each
-    # autocommitting when the caller has no transaction. The cursor is the
-    # primary key, so a foreign account's interleaved row never moves it.
+    # Purge by primary key with one autocommit per batch. Unrelated owners
+    # may have interleaved rows; scope both the cursor and the delete.
     def purge(account_id)
       after_id = nil
 
@@ -127,18 +107,9 @@ module NativeConversationMute
     end
 
     def insert(account_id, conversation)
-      conversation_id = conversation.id
-      if conversation.new_record?
-        # Persist the belongs_to target and the mute in the same savepoint.
-        ApplicationRecord.transaction(requires_new: true) do
-          conversation.save
-          conversation_id = conversation.id
-          with_db { |db| Queries::Insert.call(db, account_id:, conversation_id:) }
-        end
-      else
-        Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
-          Queries::Insert.call(db, account_id:, conversation_id:)
-        end
+      Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
+        conversation.save if conversation.new_record?
+        Queries::Insert.call(db, account_id:, conversation_id: conversation.id)
       end
     rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
       # Check the same raw lookup key on retry, including an unsaved target's
@@ -146,12 +117,12 @@ module NativeConversationMute
       lookup_id = conversation.id if conversation.persisted?
       row = with_db do |db|
         if lookup_id.nil?
-          if ApplicationRecord.lease_connection.transaction_open?
+          if ApplicationRecord.current_transaction.open?
             Queries::LockedOwnedNullConversation.call(db, account_id:)
           else
             Queries::OwnedNullConversation.call(db, account_id:)
           end
-        elsif ApplicationRecord.lease_connection.transaction_open?
+        elsif ApplicationRecord.current_transaction.open?
           Queries::LockedOwned.call(db, account_id:, conversation_id: lookup_id)
         else
           Queries::Owned.call(db, account_id:, conversation_id: lookup_id)

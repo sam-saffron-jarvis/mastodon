@@ -2653,7 +2653,7 @@ class Account
   def request_follow!(other_account, **, &) = FollowRequests.request!(self, other_account, **, &)
   def block!(other_account, uri: nil) = Relationships::Blocks::Lifecycle.block!(self, other_account, uri:)
   def mute!(other_account, notifications: nil, duration: 0) = NativeMute.mute!(self, other_account, notifications: notifications, duration: duration)
-  def mute_conversation!(conversation) = NativeConversationMute.mute(id, conversation)
+  def mute_conversation!(conversation) = ConversationMutes.mute(id, conversation)
   def block_domain!(other_domain) = AccountDomainBlock.block!(id, other_domain)
 
   def unfollow!(other_account)
@@ -2663,7 +2663,7 @@ class Account
   def unblock!(other_account) = Relationships::Blocks::Lifecycle.unblock!(self, other_account)
 
   def unmute!(other_account) = NativeMute.unmute!(self, other_account)
-  def unmute_conversation!(conversation) = NativeConversationMute.unmute(id, conversation)
+  def unmute_conversation!(conversation) = ConversationMutes.unmute(id, conversation)
 
   def unblock_domain!(other_domain) = AccountDomainBlock.unblock!(id, other_domain)
 
@@ -2720,7 +2720,7 @@ class Account
     preloaded_relation(:muting, other_id) { NativeMute.muting?(id, other_account) }
   end
 
-  def muting_conversation?(conversation) = NativeConversationMute.muting?(id, conversation)
+  def muting_conversation?(conversation) = ConversationMutes.muting?(id, conversation)
   def muting_notifications?(other_account) = NativeMute.muting_notifications?(id, other_account)
   def muting_reblogs?(other_account) = Relationships::Reads.following?(id, other_account, without_reblogs: true)
 

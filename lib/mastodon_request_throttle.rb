@@ -165,7 +165,7 @@ class MastodonRequestThrottle
     def native_status_write_request?
       return false unless post? && @env['PATH_INFO']&.start_with?('/api/v1/statuses/')
 
-      NativeStatusMute.request_id(self) || NativeApiAuth.status_pin_request?(self)
+      NativeApiAuth.status_pin_request?(self)
     end
     private :native_status_write_request?
 

@@ -146,7 +146,7 @@ RSpec.describe Account, 'interactions' do
 
     it 'creates and returns the native record' do
       expect do
-        expect(subject).to be_a NativeConversationMute::Record
+        expect(subject).to be_a ConversationMutes::Record
       end.to change { conversation_mute_count(account) }.by 1
     end
   end
@@ -243,7 +243,7 @@ RSpec.describe Account, 'interactions' do
     context 'when muting the conversation' do
       it 'returns the destroyed native record' do
         create_conversation_mute(account, conversation)
-        expect(subject).to be_a NativeConversationMute::Record
+        expect(subject).to be_a ConversationMutes::Record
         expect(subject).to be_destroyed
       end
     end

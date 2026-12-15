@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe NativeConversationMute do
+RSpec.describe ConversationMutes do
   describe 'retirement' do
     it 'removes the ActiveRecord class and the account association' do
       expect(Object.const_defined?(:ConversationMute, false)).to be(false)
@@ -15,11 +15,13 @@ RSpec.describe NativeConversationMute do
     let(:conversation) { Fabricate(:conversation) }
 
     it 'inserts one owner-scoped row and returns its values', :aggregate_failures do
+      owner_id = account.id
+      target = conversation
       record = nil
-      labels = qsql_labels { record = described_class.mute(account.id, conversation) }
+      labels = qsql_labels { record = described_class.mute(owner_id, target) }
 
-      expect(labels).to eq(%w(NativeConversationMuteQueries::Owned NativeConversationMuteQueries::Insert))
-      expect(record).to be_a NativeConversationMute::Record
+      expect(labels).to eq(%w(ConversationMutes::Queries::Owned ConversationMutes::Queries::Insert))
+      expect(record).to be_a ConversationMutes::Record
       expect(record).to_not be_destroyed
       expect(record.account_id).to eq(account.id)
       expect(record.conversation_id).to eq(conversation.id)
@@ -47,7 +49,7 @@ RSpec.describe NativeConversationMute do
       sequence = conversation_mute_sequence
 
       labels = qsql_labels { expect(described_class.mute(account.id, conversation).id).to eq(first.id) }
-      expect(labels).to eq(%w(NativeConversationMuteQueries::Owned))
+      expect(labels).to eq(%w(ConversationMutes::Queries::Owned))
       expect(conversation_mute_sequence).to eq(sequence)
       expect(conversation_mute_count).to eq(1)
     end
@@ -93,7 +95,7 @@ RSpec.describe NativeConversationMute do
 
       record = described_class.unmute(account.id, conversation)
 
-      expect(record).to be_a NativeConversationMute::Record
+      expect(record).to be_a ConversationMutes::Record
       expect(record).to be_destroyed
       expect(record.id).to eq(id)
       expect(conversation_mute_ids(nil, conversation)).to eq([other_mute])
@@ -132,7 +134,7 @@ RSpec.describe NativeConversationMute do
 
       expect(described_class.mutes_map([conversation.id], account.id)).to eq(conversation.id => true)
       expect(qsql_labels { described_class.mutes_map([conversation.id], account.id) })
-        .to eq(%w(NativeConversationMuteQueries::MutesMap))
+        .to eq(%w(ConversationMutes::Queries::MutesMap))
     end
 
     it 'does not leak another account’s mute' do
@@ -165,9 +167,9 @@ RSpec.describe NativeConversationMute do
 
       labels = qsql_labels { described_class.purge(account.id) }
 
-      expect(labels).to eq(%w(NativeConversationMuteQueries::PurgeFirstBatchIds
-                              NativeConversationMuteQueries::PurgeBatch
-                              NativeConversationMuteQueries::PurgeNextBatchIds))
+      expect(labels).to eq(%w(ConversationMutes::Queries::PurgeFirstBatchIds
+                              ConversationMutes::Queries::PurgeBatch
+                              ConversationMutes::Queries::PurgeNextBatchIds))
       expect(conversation_mute_ids(account)).to be_empty
     end
 
@@ -178,10 +180,10 @@ RSpec.describe NativeConversationMute do
 
       labels = qsql_labels { described_class.purge(account.id) }
 
-      expect(labels).to eq(%w(NativeConversationMuteQueries::PurgeFirstBatchIds
-                              NativeConversationMuteQueries::PurgeBatch
-                              NativeConversationMuteQueries::PurgeNextBatchIds
-                              NativeConversationMuteQueries::PurgeBatch))
+      expect(labels).to eq(%w(ConversationMutes::Queries::PurgeFirstBatchIds
+                              ConversationMutes::Queries::PurgeBatch
+                              ConversationMutes::Queries::PurgeNextBatchIds
+                              ConversationMutes::Queries::PurgeBatch))
       expect(conversation_mute_ids(account)).to be_empty
       expect(conversation_mute_ids(foreign)).to eq([foreign_mute])
     end
@@ -196,10 +198,10 @@ RSpec.describe NativeConversationMute do
       events = qsql_events { described_class.purge(account.id) }
 
       expect(events).to eq([
-                             ['NativeConversationMuteQueries::PurgeFirstBatchIds', 1000],
-                             ['NativeConversationMuteQueries::PurgeBatch', 1000],
-                             ['NativeConversationMuteQueries::PurgeNextBatchIds', 2],
-                             ['NativeConversationMuteQueries::PurgeBatch', 2],
+                             ['ConversationMutes::Queries::PurgeFirstBatchIds', 1000],
+                             ['ConversationMutes::Queries::PurgeBatch', 1000],
+                             ['ConversationMutes::Queries::PurgeNextBatchIds', 2],
+                             ['ConversationMutes::Queries::PurgeBatch', 2],
                            ])
       expect(conversation_mute_ids(account)).to be_empty
       expect(conversation_mute_ids(foreign)).to eq([foreign_mute])

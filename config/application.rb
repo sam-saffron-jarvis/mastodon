@@ -341,6 +341,8 @@ module Mastodon
         StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
         PreviewCardQueries::ClearImages PreviewCardQueries::DeleteStatusLinks
         StatusGraphQueries::InsertStatusEdit StatusGraphQueries::DeleteStatusEdit
+        ConversationMutes::Queries::Insert ConversationMutes::Queries::Delete ConversationMutes::Queries::PurgeBatch
+        ConversationMutes::Queries::LockedOwned ConversationMutes::Queries::LockedOwnedNullConversation
         StatusPins::Queries::InsertStatusPin StatusPins::Queries::UpdateStatusPin StatusPins::Queries::DeleteStatusPin
         StatusPins::Queries::Transfer StatusPins::Queries::DeleteForAccount StatusPins::Queries::LockPinOwner
         ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch

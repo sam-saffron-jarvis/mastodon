@@ -1530,7 +1530,7 @@ class Status
     def mutes_map(conversation_ids, account)
       account_id = account.respond_to?(:id) ? account.id : account
       ids = Array(conversation_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
-      NativeConversationMute.mutes_map(ids, account_id)
+      ConversationMutes.mutes_map(ids, account_id)
     end
 
     def pins_map(status_ids, account)

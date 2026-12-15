@@ -18,7 +18,7 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
 
           label = event.payload[:label].to_s
           # Authentication and plain create callbacks are independent of the response experiment.
-          label.start_with?('NativeConversationMuteQueries::', 'NativeStatusCreationQueries::', 'NativeApiAuthQueries::') ||
+          label.start_with?('ConversationMutes::Queries::', 'NativeStatusCreationQueries::', 'NativeApiAuthQueries::') ||
             %w(FilterCacheQueries::Rules NativeFeaturedTagQueries::IncrementTargets NativeFeaturedTagQueries::IncrementFor).include?(label)
         end
     end

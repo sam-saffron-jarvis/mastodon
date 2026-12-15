@@ -56,7 +56,7 @@ class StatusCacheHydrator
     reblogged = Status.where(account_id: account.id, reblog_of_id: status.id).exists?
     favourited = FavouriteRepository.status_ids(account.id, [status.id]).any?
     bookmarked = BookmarkRepository.status_ids(account.id, [status.id]).any?
-    muted = status.conversation_id.present? && NativeConversationMute.muting?(account.id, status.conversation_id)
+    muted = status.conversation_id.present? && ConversationMutes.muting?(account.id, status.conversation_id)
 
     payload[:favourited] = favourited
     payload[:reblogged]  = reblogged
