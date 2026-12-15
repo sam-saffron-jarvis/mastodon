@@ -34,21 +34,13 @@ module NativeScheduledStatusQueries
     LIMIT 1
   SQL
 
-  # Match stock's unnamed validation and write statements: a first use must
-  # not need a separate Parse/Sync on each database connection.
-  # `validate_total_limit`
-  TotalCount = value(<<~SQL).custom_plan
-    SELECT COUNT(*)
+  # Read both limits from the same snapshot. The day is still the date
+  # derived from the database timestamp, not the requesting user's zone.
+  LimitCounts = one(<<~SQL).custom_plan
+    SELECT COUNT(*) AS total,
+           COUNT(*) FILTER (WHERE scheduled_at::date = (:scheduled_at::timestamp)::date) AS daily
     FROM scheduled_statuses
     WHERE account_id = :account_id
-  SQL
-
-  # `validate_daily_limit`: the retired model compared the server-side date.
-  DailyCount = value(<<~SQL).custom_plan
-    SELECT COUNT(*)
-    FROM scheduled_statuses
-    WHERE account_id = :account_id
-      AND scheduled_at::date = (:scheduled_at::timestamp)::date
   SQL
 
   # The retired model let the columns and sequence supply everything else.
@@ -62,7 +54,7 @@ module NativeScheduledStatusQueries
   Update = exec(<<~SQL).custom_plan
     UPDATE scheduled_statuses
     SET scheduled_at = :scheduled_at
-    WHERE id = :id
+    WHERE id = :id AND account_id = :account_id
   SQL
 
   # `has_many :media_attachments, dependent: :nullify` unlinks without a
@@ -71,11 +63,12 @@ module NativeScheduledStatusQueries
     UPDATE media_attachments
     SET scheduled_status_id = NULL
     WHERE scheduled_status_id = :id
+      AND EXISTS (SELECT 1 FROM scheduled_statuses WHERE id = :id AND account_id = :account_id)
   SQL
 
   Delete = one(<<~SQL).custom_plan
     DELETE FROM scheduled_statuses
-    WHERE id = :id
+    WHERE id = :id AND (:account_id::bigint IS NULL OR account_id = :account_id)
     RETURNING id, account_id, params, scheduled_at
   SQL
 

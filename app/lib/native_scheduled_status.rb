@@ -75,9 +75,9 @@ module NativeScheduledStatus
     def validate_with(db)
       errors.add(:scheduled_at, I18n.t('scheduled_statuses.too_soon')) if scheduled_at.present? && scheduled_at <= Time.now.utc + MINIMUM_OFFSET
 
-      errors.add(:base, I18n.t('scheduled_statuses.over_total_limit', count: TOTAL_LIMIT)) if Queries::TotalCount.call(db, account_id: account_id) >= TOTAL_LIMIT
-
-      errors.add(:base, I18n.t('scheduled_statuses.over_daily_limit', count: DAILY_LIMIT)) if Queries::DailyCount.call(db, account_id: account_id, scheduled_at: scheduled_at) >= DAILY_LIMIT
+      counts = Queries::LimitCounts.call(db, account_id:, scheduled_at:)
+      errors.add(:base, I18n.t('scheduled_statuses.over_total_limit', count: TOTAL_LIMIT)) if counts.total >= TOTAL_LIMIT
+      errors.add(:base, I18n.t('scheduled_statuses.over_daily_limit', count: DAILY_LIMIT)) if counts.daily >= DAILY_LIMIT
 
       errors
     end
@@ -177,7 +177,10 @@ module NativeScheduledStatus
         draft.validate_with(db)
         draft.validate!
 
-        Queries::Update.call(db, id: status.id, scheduled_at: scheduled_at) if provided && scheduled_at != status.scheduled_at
+        if provided && scheduled_at != status.scheduled_at
+          changed = Queries::Update.call(db, id: status.id, account_id: status.account_id, scheduled_at:)
+          raise Mastodon::Persistence::RecordNotFound, not_found_message(status.id) if changed.zero?
+        end
 
         status.with(scheduled_at: scheduled_at)
       end
@@ -186,8 +189,10 @@ module NativeScheduledStatus
     # `@status.destroy!`: unlink media first, then delete, in one transaction.
     def destroy!(status)
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, _transaction|
-        Queries::NullifyMedia.call(db, id: status.id)
-        Queries::Delete.call(db, id: status.id)
+        args = { id: status.id, account_id: status.account_id }
+        Queries::NullifyMedia.call(db, **args)
+        removed = Queries::Delete.call(db, **args)
+        raise Mastodon::Persistence::RecordNotFound, not_found_message(status.id) unless removed
       end
 
       status
@@ -198,7 +203,7 @@ module NativeScheduledStatus
     def take_for_publication!(raw_id)
       id = id_bind!(raw_id)
       row = Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, _transaction|
-        Queries::Delete.call(db, id: id)
+        Queries::Delete.call(db, id:, account_id: nil)
       end
       raise Mastodon::Persistence::RecordNotFound, not_found_message(raw_id) unless row
 

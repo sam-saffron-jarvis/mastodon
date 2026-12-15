@@ -6,15 +6,8 @@ RSpec.describe NativeScheduledStatus do
   let(:account) { Fabricate(:account) }
   let(:future) { Time.now.utc + 2.hours }
 
-  def capture_sql
-    events = []
-    subscription = ActiveSupport::Notifications.subscribe('sql.active_record') do |*, payload|
-      events << payload[:sql]
-    end
-    yield
-    events
-  ensure
-    ActiveSupport::Notifications.unsubscribe(subscription)
+  def capture_sql_labels(&block)
+    capture_notifications('sql.qsql', &block).filter_map { |event| event.payload[:label] }
   end
 
   def draft(scheduled_at:, owner: nil)
@@ -202,12 +195,20 @@ RSpec.describe NativeScheduledStatus do
     it 'SS-WR-04 issues no write for an unchanged or absent value', :aggregate_failures do
       row = create_scheduled_status(account: account, scheduled_at: future)
 
-      unchanged = capture_sql { described_class.update!(row, { scheduled_at: row.scheduled_at.iso8601(6) }) }
-      absent = capture_sql { described_class.update!(row, {}) }
+      unchanged = capture_sql_labels { described_class.update!(row, { scheduled_at: row.scheduled_at.iso8601(6) }) }
+      absent = capture_sql_labels { described_class.update!(row, {}) }
 
-      expect(unchanged.grep(/UPDATE "scheduled_statuses"/)).to be_empty
-      expect(absent.grep(/UPDATE "scheduled_statuses"/)).to be_empty
+      expect(unchanged).to eq(['NativeScheduledStatusQueries::LimitCounts'])
+      expect(absent).to eq(['NativeScheduledStatusQueries::LimitCounts'])
       expect(scheduled_status_row(row.id).scheduled_at.to_i).to eq(row.scheduled_at.to_i)
+    end
+
+    it 'cannot update a schedule after the publisher claims it' do
+      record = create_scheduled_status(account: account, scheduled_at: future)
+      expect(described_class.take_for_publication!(record.id).id).to eq(record.id)
+
+      expect { described_class.update!(record, scheduled_at: future + 1.hour) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(scheduled_status_row(record.id)).to be_nil
     end
 
     it 'SS-WR-04 rejects a too-soon value and keeps the stored row' do
@@ -251,6 +252,22 @@ RSpec.describe NativeScheduledStatus do
       expect(scheduled_status_row(row.id)).to be_nil
       expect(media.reload.scheduled_status_id).to be_nil
       expect(media.updated_at).to eq(previous_updated_at)
+    end
+  end
+
+  describe 'stale ownership' do
+    it 'cannot update, unlink uploads, or delete across the original owner boundary', :aggregate_failures do
+      replacement = Fabricate(:account)
+      media = Fabricate(:media_attachment, account: account)
+      stale = create_scheduled_status(account: account, media: [media], scheduled_at: future)
+      ApplicationRecord.with_connection do |connection|
+        connection.raw_connection.exec_params('UPDATE scheduled_statuses SET account_id = $1 WHERE id = $2', [replacement.id, stale.id])
+      end
+
+      expect { described_class.update!(stale, scheduled_at: future + 1.hour) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { described_class.destroy!(stale) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(described_class.find_owned!(replacement.id, stale.id)).to have_attributes(scheduled_at: be_within(0.001).of(future))
+      expect(media.reload.scheduled_status_id).to eq(stale.id)
     end
   end
 
