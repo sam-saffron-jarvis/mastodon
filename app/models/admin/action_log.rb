@@ -27,6 +27,13 @@ module Admin
 
     LOG_ATTRIBUTES = %i(usable trendable listable).freeze
 
+    ID_TARGET_TYPES = %w(
+      Account AccountWarning Announcement Appeal CanonicalEmailBlock Collection CustomEmoji
+      DomainBlock EmailDomainBlock IpBlock ModerationSubscription Relay Report Status Tag
+      TermsOfService UnavailableDomain User UserRole UsernameBlock
+    ).freeze
+    private_constant :ID_TARGET_TYPES
+
     INSERT_LABEL = 'Admin::ActionLogQueries::Insert'.freeze
     DELETE_LABEL = 'Admin::ActionLogQueries::Delete'.freeze
     DELETE_BY_ACCOUNT_LABEL = 'Admin::ActionLogQueries::DeleteByAccountId'.freeze
@@ -328,7 +335,8 @@ module Admin
       @new_record = false
       @destroyed = false
       @account = nil
-      remove_instance_variable(:@target) if instance_variable_defined?(:@target)
+      @target_key = nil
+      @target = nil
       @moderation_subscription = nil
       self
     end
@@ -374,7 +382,7 @@ module Admin
       end
     end
 
-    attr_writer :account, :target, :moderation_subscription
+    attr_writer :moderation_subscription
 
     def account
       return @account if defined?(@account) && @account
@@ -389,24 +397,23 @@ module Admin
     end
 
     def target
-      return @target if defined?(@target)
-      return nil if target_type.blank? || target_id.nil? || target_type == 'DomainAllow'
+      key = [target_type, target_id]
+      return @target if @target_key == key
 
-      klass = target_type.safe_constantize
-      @target = klass.respond_to?(:find_by) ? klass.find_by(id: target_id) : nil
+      @target = find_target
+      @target_key = key
+      @target
     end
 
     def target=(record)
-      @target = record
-      type = if record.nil?
-               nil
-             elsif record.class.respond_to?(:polymorphic_name)
-               record.class.polymorphic_name
-             else
-               record.class.name
-             end
-      self.target_type = type
+      self.target_type = if record&.class&.respond_to?(:polymorphic_name)
+                           record.class.polymorphic_name
+                         else
+                           record&.class&.name
+                         end
       self.target_id = record&.id
+      @target_key = [target_type, target_id]
+      @target = record
     end
 
     def moderation_subscription
@@ -488,6 +495,19 @@ module Admin
     end
 
     private
+
+    def find_target
+      # Domain allows have no model constant. Instance audit entries store a
+      # domain in the human identifier because the log's target_id is bigint.
+      return Instance.find(human_identifier) if target_type == 'Instance' && human_identifier.present?
+      return if target_id.nil?
+      return NativeDomainAllow.find(target_id) if target_type == 'DomainAllow'
+      return unless ID_TARGET_TYPES.include?(target_type)
+
+      target_type.constantize.find(target_id)
+    rescue Mastodon::Persistence::RecordNotFound
+      nil
+    end
 
     def mark_persisted!
       @new_record = false
