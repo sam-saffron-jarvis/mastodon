@@ -35,9 +35,7 @@ module Mastodon::CLI
     LONG_DESC
     def purge(*domains)
       domains            = domains.map { |domain| TagManager.instance.normalize_domain(domain) }
-      account_scope      = Account.none
       domain_block_scope = nil
-      emoji_scope        = CustomEmoji.none
 
       # Sanity check on command arguments
       if options[:limited_federation_mode] && !domains.empty?
@@ -48,15 +46,15 @@ module Mastodon::CLI
 
       # Build scopes from command arguments
       if options[:limited_federation_mode]
-        account_scope = Account.remote.where('accounts.domain NOT IN (SELECT domain FROM domain_allows)')
-        emoji_scope   = CustomEmoji.remote.where('custom_emojis.domain NOT IN (SELECT domain FROM domain_allows)')
+        account_scope = AccountDomainPurgeTargets.new(:outside_allowlist)
+        emoji_scope   = EmojiPurgeTargets.outside_allowlist
       else
         # Handle wildcard subdomains
-        subdomain_patterns = domains.filter_map { |domain| "%.#{Account.sanitize_sql_like(domain[2..])}" if domain.start_with?('*.') }
+        subdomain_patterns = domains.filter_map { |domain| "%.#{escape_like(domain[2..])}" if domain.start_with?('*.') }
         domains = domains.filter { |domain| !domain.start_with?('*.') }
         # Handle --include-subdomains
-        subdomain_patterns += domains.map { |domain| "%.#{Account.sanitize_sql_like(domain)}" } if options[:include_subdomains]
-        uri_patterns = (domains.map { |domain| Account.sanitize_sql_like(domain) } + subdomain_patterns).map { |pattern| "https://#{pattern}/%" }
+        subdomain_patterns += domains.map { |domain| "%.#{escape_like(domain)}" } if options[:include_subdomains]
+        uri_patterns = (domains.map { |domain| escape_like(domain) } + subdomain_patterns).map { |pattern| "https://#{pattern}/%" }
 
         if options[:purge_domain_blocks]
           domain_block_scope = DomainBlock.where(domain: domains)
@@ -64,13 +62,11 @@ module Mastodon::CLI
         end
 
         if options[:by_uri]
-          account_scope = Account.remote.where(Account.arel_table[:uri].matches_any(uri_patterns, false, true))
-          emoji_scope   = CustomEmoji.remote.where(CustomEmoji.arel_table[:uri].matches_any(uri_patterns, false, true))
+          account_scope = AccountDomainPurgeTargets.new(:uris, uri_patterns: uri_patterns)
+          emoji_scope   = EmojiPurgeTargets.uris(uri_patterns)
         else
-          account_scope = Account.remote.where(domain: domains)
-          account_scope = account_scope.or(Account.remote.where(Account.arel_table[:domain].matches_any(subdomain_patterns))) unless subdomain_patterns.empty?
-          emoji_scope   = CustomEmoji.where(domain: domains)
-          emoji_scope   = emoji_scope.or(CustomEmoji.remote.where(CustomEmoji.arel_table[:uri].matches_any(subdomain_patterns))) unless subdomain_patterns.empty?
+          account_scope = AccountDomainPurgeTargets.new(:domains, domains: domains, subdomain_patterns: subdomain_patterns)
+          emoji_scope   = EmojiPurgeTargets.domains(domains, subdomain_patterns)
         end
       end
 
@@ -88,7 +84,7 @@ module Mastodon::CLI
       end
 
       custom_emojis_count = emoji_scope.count
-      emoji_scope.in_batches.destroy_all unless dry_run?
+      emoji_scope.find_each(&:destroy!) unless dry_run?
 
       Instance.refresh unless dry_run?
 
@@ -188,6 +184,10 @@ module Mastodon::CLI
     end
 
     private
+
+    def escape_like(value)
+      value.gsub(/[\\%_]/) { |character| "\\#{character}" }
+    end
 
     def domain_block_suspended_domains
       DomainBlock.suspend.pluck(:domain)
