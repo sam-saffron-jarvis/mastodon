@@ -37,7 +37,7 @@ RSpec.describe AccountPin do
       older = Fabricate(:user).account
       newer = Fabricate(:account)
       suspended = Fabricate(:account, suspended: true)
-      deleting = Fabricate(:account, requested_deletion_at: Time.current)
+      deleting = Fabricate(:account, requested_deletion: true)
       # Pin creation order differs from account ID order.
       Fabricate(:account_pin, account: owner, target_account: newer)
       Fabricate(:account_pin, account: owner, target_account: older)
