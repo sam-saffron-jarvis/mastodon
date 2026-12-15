@@ -321,6 +321,7 @@ module Mastodon
         StatusGraphQueries::InsertStatus StatusGraphQueries::InsertStatusWithId
         StatusGraphQueries::InsertStatusWithId[ignore_id_collision]
         StatusGraphQueries::UpdateStatus StatusGraphQueries::DeleteStatus
+        StatusGraphQueries::PatchStatusesByIds
         StatusGraphQueries::DiscardStatus[updated_at] StatusGraphQueries::DiscardReblogs
         StatusGraphQueries::UpdateStatusUri StatusGraphQueries::UpdateStatusPollId
         StatusGraphQueries::UpdateStatusConversation

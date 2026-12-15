@@ -564,6 +564,15 @@ module StatusGraphQueries
 
   DeleteStatus = exec 'DELETE FROM statuses WHERE id = :id'
 
+  PatchStatusesByIds = exec <<~SQL
+    UPDATE statuses SET
+      deleted_at = CASE WHEN 'deleted_at' = ANY(:columns::text[]) THEN :deleted_at ELSE deleted_at END,
+      quote_approval_policy = CASE WHEN 'quote_approval_policy' = ANY(:columns::text[]) THEN :quote_approval_policy ELSE quote_approval_policy END,
+      text = CASE WHEN 'text' = ANY(:columns::text[]) THEN :text ELSE text END,
+      visibility = CASE WHEN 'visibility' = ANY(:columns::text[]) THEN :visibility ELSE visibility END
+    WHERE id = ANY(:ids::bigint[]) AND (:include_discarded OR deleted_at IS NULL)
+  SQL
+
   OldDiscardedStatusIds = column <<~SQL
     SELECT id FROM statuses WHERE deleted_at <= :cutoff /*after*/ ORDER BY id LIMIT :limit
   SQL

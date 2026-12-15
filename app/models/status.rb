@@ -1216,6 +1216,49 @@ class Status
       end
     end
 
+    # Maintenance writes operate only on an explicitly selected set. They do
+    # not invoke per-status lifecycle callbacks, like the CLI's prune path.
+    def delete_all
+      selected_ids = writable_ids
+      return 0 if selected_ids.empty?
+
+      count = Status.write { |db| BatchedRemoveStatusQueries::DeleteStatusesByIds.call(db, ids: selected_ids) }
+      @to_a = nil
+      count
+    end
+
+    def update_all(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      allowed = %i(deleted_at quote_approval_policy text visibility)
+      raise ArgumentError, 'Unsupported bulk status columns' unless (attrs.keys - allowed).empty?
+      return 0 if attrs.empty?
+
+      selected_ids = writable_ids
+      return 0 if selected_ids.empty?
+
+      draft = Status.new(attrs)
+      count = Status.write do |db|
+        StatusGraphQueries::PatchStatusesByIds.call(
+          db, ids: selected_ids, include_discarded: !@kept, columns: attrs.keys.map(&:to_s),
+          deleted_at: draft.deleted_at&.getutc&.floor(6), quote_approval_policy: draft.quote_approval_policy,
+          text: draft.text, visibility: draft.visibility_value
+        )
+      end
+      @to_a = nil
+      count
+    end
+
+    def writable_ids
+      unless @parts.intersect?(%i(ids account_page account_ids))
+        raise ArgumentError, 'Status bulk writes require explicit IDs or owners'
+      end
+
+      return @binds.fetch(:ids) if @parts == [:ids] && !@kept
+
+      self.class.load_rows(query_parts, @binds).map(&:id)
+    end
+    private :writable_ids
+
     def query_parts
       @kept ? [:kept, *@parts] : @parts
     end
@@ -1306,11 +1349,6 @@ class Status
       end
       if attrs.key?(:reblog) && !attrs.key?(:reblog_of_id)
         attrs[:reblog_of_id] = attrs.delete(:reblog)&.id
-      end
-      if attrs.keys == [:id]
-        value = attrs[:id]
-        ids = Array(value).map { |id| cast_id(id.is_a?(Status) ? id.id : id) }.compact.uniq
-        return Collection.new { find_many(ids) }
       end
       if attrs.keys == [:uri]
         uris = Array(attrs[:uri]).compact
