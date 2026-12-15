@@ -367,6 +367,7 @@ module Mastodon
         IdentityQueries::Insert
         IdentityQueries::InsertWithId
         IdentityQueries::UpdateAll
+        IdentityQueries::LinkUnassigned
         IdentityQueries::Delete
         LoginActivityQueries::Insert
         LoginActivityQueries::InsertWithId

@@ -561,7 +561,7 @@ class User
     def devise_modules
       @devise_modules ||= %i(
         two_factor_authenticatable two_factor_backupable registerable recoverable
-        validatable confirmable
+        validatable confirmable omniauthable
       )
     end
 

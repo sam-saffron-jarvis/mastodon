@@ -20,22 +20,16 @@ module User::Omniauthable
     def find_for_omniauth(auth, signed_in_resource = nil)
       # EOLE-SSO Patch
       auth.uid = (auth.uid[0][:uid] || auth.uid[0][:user]) if auth.uid.is_a? Hashie::Array
-      identity = Identity.find_for_omniauth(auth)
+      transaction do
+        identity = Identity.find_for_omniauth(auth)
+        linked_user = identity.user
 
-      # If a signed_in_resource is provided it always overrides the existing user
-      # to prevent the identity being locked with accidentally created accounts.
-      # Note that this may leave zombie accounts (with no associated identity) which
-      # can be cleaned up at a later date.
-      user   = signed_in_resource || identity.user
-      user ||= reattach_for_auth(auth)
-      user ||= create_for_auth(auth)
-
-      if identity.user.nil?
-        identity.user = user
-        identity.save!
+        # Keep the signed-in account when connecting a provider. Never replace
+        # an unrelated account's existing identity link.
+        user = signed_in_resource || linked_user || reattach_for_auth(auth) || create_for_auth(auth)
+        identity.link_user!(user) unless linked_user
+        user
       end
-
-      user
     end
 
     private

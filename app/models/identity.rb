@@ -66,10 +66,18 @@ class Identity
 
     def find_by(attributes)
       attrs = attributes.transform_keys(&:to_sym)
-      row = if attrs.key?(:id)
+      if attrs.key?(:user)
+        attrs[:user_id] = attrs.delete(:user)&.id
+        return if attrs[:user_id].nil?
+      end
+
+      row = case attrs.keys.sort
+            when [:id]
               attrs[:id] && read { |db| IdentityQueries::Find.call(db, id: attrs[:id].to_i) }
-            elsif attrs.key?(:uid) && attrs.key?(:provider)
-              read { |db| IdentityQueries::FindByUidProvider.call(db, uid: attrs[:uid], provider: attrs[:provider]) }
+            when [:provider, :uid]
+              read { |db| IdentityQueries::FindByUidProvider.call(db, **attrs) }
+            when [:user_id], [:provider, :user_id]
+              by_user(**attrs).first
             end
       row && instantiate(row.attributes)
     end
@@ -86,17 +94,14 @@ class Identity
     end
 
     def exists?(attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.key?(:uid) && attrs.key?(:provider)
-        read { |db| IdentityQueries::ExistsUidProvider.call(db, uid: attrs[:uid], provider: attrs[:provider], except_id: attrs[:id].to_i) }
-      elsif attrs.key?(:user_id)
-        read { |db| IdentityQueries::ByUser.call(db, user_id: attrs[:user_id].to_i) }.any?
-      else
-        find_by(attrs).present?
-      end
-    rescue StandardError
-      false
+      find_by(attributes).present?
     end
+
+    def by_user(user_id:, **filters)
+      query = IdentityQueries::ByUser.variant(*filters.keys)
+      read { |db| query.call(db, user_id:, **filters) }
+    end
+    private :by_user
 
     def find_for_omniauth(auth)
       find_or_create_by(uid: auth.uid, provider: auth.provider)
@@ -229,8 +234,22 @@ class Identity
     save!
   end
 
+  def link_user!(record)
+    raise ArgumentError, 'identity and user must be persisted' unless persisted? && record.persisted?
+
+    row = self.class.write { |db| IdentityQueries::LinkUnassigned.call(db, id: id, user_id: record.id, updated_at: Time.current.floor(6)) }
+    unless row
+      errors.add(:user, :taken)
+      raise Mastodon::Persistence::RecordInvalid, self
+    end
+
+    self.user = record
+    self.updated_at = row.updated_at
+    @original_attributes = current_attributes
+  end
+
   def user
-    assigned_association(:user) || User.find_by(id: user_id)
+    assigned_association(:user) || (User.find_by(id: user_id) if user_id)
   end
 
   def user=(record)
