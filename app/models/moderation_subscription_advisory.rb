@@ -21,6 +21,7 @@ class ModerationSubscriptionAdvisory
   TARGET_TYPES_MAP = { 0 => 'domain' }.freeze
   TARGET_TYPES = TARGET_TYPES_MAP.values.freeze
   TARGET_TYPE_CODES = TARGET_TYPES_MAP.invert.freeze
+  PROCESSING_BATCH_SIZE = 1_000
 
   I = ActiveModel::Type::Integer.new(limit: 8)
   S = ActiveModel::Type::String.new
@@ -39,24 +40,8 @@ class ModerationSubscriptionAdvisory
   validates :target_type, presence: true
 
   class << self
-    def table_name = 'moderation_subscription_advisories'
-    def primary_key = 'id'
-    def column_names = %w(id action target_key target_type created_at updated_at moderation_subscription_id)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
     def action_code(value) = value.nil? ? nil : (value.is_a?(Integer) ? value : ACTION_CODES[value.to_s])
     def target_type_code(value) = value.nil? ? nil : (value.is_a?(Integer) ? value : TARGET_TYPE_CODES[value.to_s])
-
-    def instantiate(attributes = {})
-      record = new(attributes || {})
-      record.send(:mark_persisted)
-      record
-    end
 
     def from_row(row)
       instantiate(
@@ -65,18 +50,6 @@ class ModerationSubscriptionAdvisory
         updated_at: row.updated_at,
         moderation_subscription_id: row.moderation_subscription_id
       )
-    end
-
-    def all
-      Collection.new
-    end
-
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
-    end
-
-    def none
-      Collection.new.tap(&:none!)
     end
 
     def for_review_targets(targets)
@@ -89,69 +62,67 @@ class ModerationSubscriptionAdvisory
       end
     end
 
-    def domain_target_type
-      where(target_type: 'domain')
+    def admin_page_for(subscription_id, page:)
+      limit = Kaminari.config.default_per_page
+      offset = ([page.to_i, 1].max - 1) * limit
+      count, rows = read do |db|
+        count = ModerationSubscriptionAdvisoryQueries::CountForSubscription.call(db, subscription_id:)
+        rows = if offset < count
+                 ModerationSubscriptionAdvisoryQueries::AdminPage.call(db, subscription_id:, limit:, offset:)
+               else
+                 []
+               end
+        [count, rows]
+      end
+      Kaminari.paginate_array(rows.map { |row| from_row(row) }, total_count: count, limit:, offset:)
     end
 
-    def accept_action
-      where(action: 'accept')
+    def for_application(subscription_id, actions)
+      action_ids = actions.map { |action| action_code(action) }
+      advisories = []
+      conflicting_ids = Set.new
+      after_id = nil
+      loop do
+        query = ModerationSubscriptionAdvisoryQueries::ApplicationPage
+        binds = { subscription_id:, actions: action_ids, limit: PROCESSING_BATCH_SIZE }
+        if after_id
+          query = query.variant(:after)
+          binds[:after_id] = after_id
+        end
+        rows = read { |db| query.call(db, **binds) }
+        rows.each do |row|
+          advisories << from_row(row)
+          conflicting_ids.add(row.id) if row.conflicting
+        end
+        break if rows.size < PROCESSING_BATCH_SIZE
+
+        after_id = rows.last.id
+      end
+      [advisories, conflicting_ids]
     end
 
-    def reject_action
-      where(action: 'reject')
+    def retained_domain_keys(subscription_id)
+      rows = read { |db| ModerationSubscriptionAdvisoryQueries::DomainActions.call(db, subscription_id:, target_type: target_type_code('domain')) }
+      allows, blocks = rows.partition { |row| row.action == action_code('accept') }
+      [allows.map(&:target_key), blocks.map(&:target_key)]
     end
 
-    def limit_action
-      where(action: 'limit')
+    def delete_for_subscription(subscription_id)
+      write { |db| ModerationSubscriptionAdvisoryQueries::DeleteForSubscription.call(db, moderation_subscription_id: subscription_id) }
     end
 
-    def conflicting_advisories(advisory)
-      subscription = advisory.moderation_subscription
-      priority = subscription&.priority
-      Collection.new.tap do |c|
-        c.apply_where(target_type: advisory.target_type, target_key: advisory.target_key)
-        c.apply_where(moderation_subscription_id: subscription.id) if subscription
-        c.exclude_subscription!(subscription.id) if subscription
-        c.exclude_action!(advisory.action)
-        c.priority_at_most!(priority) unless priority.nil?
+    def remove_obsolete(subscription_id, target_type, retained_keys)
+      write do |db|
+        ModerationSubscriptionAdvisoryQueries::DeleteWhere.call(db, subscription_id:, target_type: target_type_code(target_type), retained_keys:)
       end
     end
 
-    def superseding_advisories(advisory)
-      subscription = advisory.moderation_subscription
-      priority = subscription&.priority
-      Collection.new.tap do |c|
-        c.apply_where(
-          target_type: advisory.target_type,
-          target_key: advisory.target_key,
-          action: advisory.action
-        )
-        c.priority_below!(priority) unless priority.nil?
-      end
-    end
-
-    def find(id)
+    def find_one(id)
       cast = cast_id(id)
       row = (read { |db| ModerationSubscriptionAdvisoryQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}"
-    end
-
-    def find_by(attributes = nil, **keywords)
-      where((attributes || {}).merge(keywords)).first
-    end
-
-    def count
-      all.count
-    end
-
-    def exists?(attributes = nil, **keywords)
-      attributes || keywords.present? ? where((attributes || {}).merge(keywords)).exists? : all.exists?
-    end
-
-    def pluck(*columns)
-      all.pluck(*columns)
     end
 
     def create(attributes = nil, **kwargs)
@@ -166,7 +137,7 @@ class ModerationSubscriptionAdvisory
       record
     end
 
-    def upsert_all(rows, unique_by: nil)
+    def sync_entries(subscription_id, rows)
       now = Time.current.floor(6)
       Array(rows).each do |attrs|
         attrs = attrs.to_h.symbolize_keys
@@ -176,7 +147,7 @@ class ModerationSubscriptionAdvisory
             db,
             action: action_code(attrs[:action]), target_key: attrs[:target_key],
             target_type: target_type_code(attrs.fetch(:target_type, 'domain')),
-            moderation_subscription_id: attrs[:moderation_subscription_id],
+            moderation_subscription_id: subscription_id,
             created_at: attrs[:created_at] || now, updated_at: attrs[:updated_at] || now
           )
         end
@@ -188,233 +159,6 @@ class ModerationSubscriptionAdvisory
       return unless target_type_code(attrs.fetch(:target_type, 'domain')) == 0 && attrs[:target_key]
 
       attrs[:target_key] = TagManager.instance.normalize_domain(attrs[:target_key])
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = nil, excluded = nil, options = nil)
-      @filters = filters || {}
-      @excluded = excluded || {}
-      @options = options || {}
-      @loaded = nil
-      @alternates = []
-      @none = false
-    end
-
-    def create!(attributes = {})
-      owner = @filters.fetch(:moderation_subscription_id)
-      record = ModerationSubscriptionAdvisory.create!(attributes.merge(moderation_subscription_id: owner))
-      @loaded = nil
-      record
-    end
-
-    def none!
-      @none = true
-      @loaded = []
-      self
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :target_type
-          @filters[:target_types] = Array(value).map { |v| ModerationSubscriptionAdvisory.target_type_code(v) }
-        when :target_key
-          @filters[:target_keys] = Array(value).map(&:to_s)
-        when :action
-          @filters[:actions] = Array(value).map { |v| ModerationSubscriptionAdvisory.action_code(v) }
-        when :moderation_subscription_id, :moderation_subscription
-          @filters[:moderation_subscription_id] = value.respond_to?(:id) ? value.id : value
-        when :id
-          @filters[:id] = value
-        else
-          raise ArgumentError, "Unsupported ModerationSubscriptionAdvisory condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def not(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :target_key
-          @excluded[:target_keys] = Array(value).map(&:to_s)
-        when :action
-          @excluded[:actions] = Array(value).map { |v| ModerationSubscriptionAdvisory.action_code(v) }
-        when :id
-          @excluded[:ids] = Array(value).map(&:to_i)
-        when :moderation_subscription_id
-          @excluded[:subscription_id] = value.respond_to?(:id) ? value.id : value
-        else
-          raise ArgumentError, "Unsupported ModerationSubscriptionAdvisory negation: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-    alias where_not not
-
-    def exclude_target_keys!(keys)
-      @excluded[:target_keys] = Array(keys).map(&:to_s)
-      @loaded = nil
-      self
-    end
-
-    def exclude_action!(action)
-      @excluded[:actions] = [ModerationSubscriptionAdvisory.action_code(action)]
-      @loaded = nil
-      self
-    end
-
-    def exclude_subscription!(id)
-      @excluded[:subscription_id] = id
-      @loaded = nil
-      self
-    end
-
-    def priority_at_most!(priority)
-      @filters[:priority_lte] = priority
-      @loaded = nil
-      self
-    end
-
-    def priority_below!(priority)
-      @filters[:priority_lt] = priority
-      @loaded = nil
-      self
-    end
-
-    def joins(*)
-      self
-    end
-    alias includes joins
-    alias references joins
-    alias preload joins
-    alias by_subscription_priority joins
-
-    def domain_target_type = apply_where(target_type: 'domain')
-    def accept_action = apply_where(action: 'accept')
-    def reject_action = apply_where(action: 'reject')
-    def limit_action = apply_where(action: 'limit')
-
-    def or(other)
-      copy = dup
-      copy.instance_variable_set(:@alternates, @alternates + [other])
-      copy.instance_variable_set(:@loaded, nil)
-      copy
-    end
-
-    def order(ordering)
-      copy = dup
-      copy.instance_variable_set(:@order, ordering)
-      copy.instance_variable_set(:@loaded, nil)
-      copy
-    end
-    alias reorder order
-
-    def to_a
-      return [] if @none
-      return @loaded if @loaded && @alternates.empty?
-
-      list = @loaded || load_rows
-      @alternates.each do |other|
-        list = list + other.to_a.reject { |record| list.any? { |existing| existing.id == record.id } }
-      end
-      list = list.uniq(&:id)
-      if (ordering = @order)
-        field, direction = ordering.is_a?(Hash) ? ordering.first : [:id, ordering]
-        list = list.sort_by { |record| record.public_send(field).to_s }
-        list.reverse! if direction.to_s == 'desc'
-      end
-      @loaded = list
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def select(&block) = to_a.select(&block)
-    def group_by(&block) = to_a.group_by(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscriptionAdvisory with 'id'=#{id.inspect}")
-    end
-    def pluck(*columns)
-      values = to_a.map { |record| columns.map { |column| record.public_send(column) } }
-      columns.size == 1 ? values.map(&:first) : values
-    end
-    def exists?
-      return false if @none
-
-      binds = query_binds
-      !ModerationSubscriptionAdvisory.read { |db| ModerationSubscriptionAdvisoryQueries::Exists.call(db, **binds) }.nil?
-    end
-    def page(number)
-      per = defined?(Kaminari) ? Kaminari.config.default_per_page : 25
-      Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
-    end
-    def delete_all
-      return [] if @none
-
-      ModerationSubscriptionAdvisory.write do |db|
-        ModerationSubscriptionAdvisoryQueries::DeleteWhere.call(db, **query_binds)
-      end
-      @alternates.each(&:delete_all)
-      @loaded = []
-      self
-    end
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    private
-
-    def load_rows
-      rows = ModerationSubscriptionAdvisory.read { |db| ModerationSubscriptionAdvisoryQueries::Rows.call(db, **query_binds) }
-      rows.map { |row| ModerationSubscriptionAdvisory.from_row(row) }
-    end
-
-    def query_binds
-      {
-        target_types: @filters[:target_types] || [],
-        target_keys: @filters[:target_keys] || [],
-        actions: @filters[:actions] || [],
-        moderation_subscription_id: @filters[:moderation_subscription_id]&.to_i,
-        exclude_subscription_id: @excluded[:subscription_id]&.to_i,
-        excluded_target_keys: @excluded[:target_keys] || [],
-        excluded_actions: @excluded[:actions] || [],
-        priority_lte: @filters[:priority_lte],
-        priority_lt: @filters[:priority_lt],
-      }
-    end
-
-    def dup
-      copy = self.class.new(@filters.dup, @excluded.dup, @options.dup)
-      copy.instance_variable_set(:@order, @order)
-      copy.instance_variable_set(:@alternates, @alternates.dup)
-      copy.instance_variable_set(:@none, @none)
-      copy
     end
   end
 

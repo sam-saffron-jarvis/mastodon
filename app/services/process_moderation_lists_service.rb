@@ -10,10 +10,7 @@ class ProcessModerationListsService < BaseService
     @retractions = {}
 
     ModerationSubscription.for_application.each do |subscription|
-      advisories = subscription.advisories.where(action: applicable_actions).to_a
-
-      # TODO: optimize this
-      advisories.delete_if { |advisory| ModerationSubscriptionAdvisory.superseding_advisories(advisory).exists? }
+      advisories, conflicting_ids = ModerationSubscriptionAdvisory.for_application(subscription.id, applicable_actions)
 
       # 1. apply automatic suggestions, if possible/needed
       if subscription.apply_automatically
@@ -23,7 +20,7 @@ class ProcessModerationListsService < BaseService
 
         advisories.delete_if do |advisory|
           next false if subscription.preserve_relationships && advisory.target_type == 'domain' && domains_with_follows.include?(advisory.target_key)
-          next false if ModerationSubscriptionAdvisory.conflicting_advisories(advisory).exists?
+          next false if conflicting_ids.include?(advisory.id)
 
           apply_automatic_advisory!(advisory)
         end
@@ -55,7 +52,8 @@ class ProcessModerationListsService < BaseService
   private
 
   def collect_retractions!(subscription)
-    NativeDomainAllow.each_managed(subscription.id, subscription.advisories.domain_target_type.accept_action.pluck(:target_key)) do |domain_allow|
+    retained_allows, retained_blocks = ModerationSubscriptionAdvisory.retained_domain_keys(subscription.id)
+    NativeDomainAllow.each_managed(subscription.id, retained_allows) do |domain_allow|
       @retractions[domain_allow.domain] = Retraction.new(
         action: 'accept',
         target_type: 'domain',
@@ -64,7 +62,7 @@ class ProcessModerationListsService < BaseService
       )
     end
 
-    DomainBlock.where(moderation_subscription_id: subscription.id).where.not(domain: subscription.advisories.domain_target_type.where(action: ['limit', 'reject']).pluck(:target_key)).find_each do |domain_block|
+    DomainBlock.where(moderation_subscription_id: subscription.id).where.not(domain: retained_blocks).find_each do |domain_block|
       next if domain_block.noop?
 
       action = ModerationSubscription::DOMAIN_BLOCK_SEVERITY_TO_ACTION[domain_block.severity]

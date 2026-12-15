@@ -3,7 +3,6 @@
 class Admin::ModerationSubscriptionsController < Admin::BaseController
   before_action :check_feature_enabled
   before_action :set_moderation_subscription, only: [:show, :edit, :update, :destroy]
-  before_action :set_subscribed_advisories, only: :show
 
   def index
     authorize :moderation_subscription, :index?
@@ -12,6 +11,7 @@ class Admin::ModerationSubscriptionsController < Admin::BaseController
 
   def show
     authorize @moderation_subscription, :show?
+    @subscribed_advisories = ModerationSubscriptionAdvisory.admin_page_for(@moderation_subscription.id, page: params[:page])
   end
 
   def new
@@ -57,7 +57,7 @@ class Admin::ModerationSubscriptionsController < Admin::BaseController
     ModerationSubscription.transaction do
       # Re-run moderation list service with empty list to ensure
       # Retractions are handled properly
-      @moderation_subscription.advisories.delete_all
+      ModerationSubscriptionAdvisory.delete_for_subscription(@moderation_subscription.id)
       ProcessModerationListsService.new.call
 
       @moderation_subscription.destroy!
@@ -85,10 +85,6 @@ class Admin::ModerationSubscriptionsController < Admin::BaseController
 
   def set_moderation_subscription
     @moderation_subscription = ModerationSubscription.find(params[:id])
-  end
-
-  def set_subscribed_advisories
-    @subscribed_advisories = @moderation_subscription.advisories.order(id: :asc).page(params[:page])
   end
 
   def check_feature_enabled

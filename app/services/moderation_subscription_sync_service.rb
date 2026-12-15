@@ -46,7 +46,6 @@ class ModerationSubscriptionSyncService < BaseService
         {
           target_key: TagManager.instance.normalize_domain(row['#domain']),
           target_type: 'domain',
-          moderation_subscription_id: subscription.id,
           action: action,
         }
       end
@@ -75,7 +74,6 @@ class ModerationSubscriptionSyncService < BaseService
         {
           target_key: TagManager.instance.normalize_domain(block['domain']),
           target_type: 'domain',
-          moderation_subscription_id: subscription.id,
           action: action,
         }
       end
@@ -89,13 +87,12 @@ class ModerationSubscriptionSyncService < BaseService
   end
 
   def synchronize_advisories(subscription, advisories)
-    ModerationSubscriptionAdvisory.upsert_all(
-      advisories,
-      unique_by: [:target_type, :target_key, :moderation_subscription_id]
-    )
+    ModerationSubscriptionAdvisory.sync_entries(subscription.id, advisories)
 
+    keys_by_type = advisories.group_by { |advisory| advisory[:target_type] }
     ModerationSubscriptionAdvisory::TARGET_TYPES.each do |target_type|
-      subscription.advisories.where(target_type: target_type).where.not(target_key: advisories.filter_map { |advisory| advisory[:target_key] if advisory[:target_type] == target_type }).delete_all
+      retained_keys = keys_by_type.fetch(target_type, []).pluck(:target_key)
+      ModerationSubscriptionAdvisory.remove_obsolete(subscription.id, target_type, retained_keys)
     end
 
     subscription.touch(:last_synced_at)

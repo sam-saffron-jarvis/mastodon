@@ -152,10 +152,6 @@ class ModerationSubscription
   def override_unattributed? = !!override_unattributed
   def retract_automatically? = !!retract_automatically
 
-  def advisories
-    ModerationSubscriptionAdvisory.where(moderation_subscription_id: id)
-  end
-
   def to_log_human_identifier
     name
   end
@@ -223,7 +219,7 @@ class ModerationSubscription
 
   def destroy
     if persisted?
-      ModerationSubscriptionAdvisory.write { |db| ModerationSubscriptionAdvisoryQueries::DeleteForSubscription.call(db, moderation_subscription_id: id) }
+      ModerationSubscriptionAdvisory.delete_for_subscription(id)
       ModerationSuggestion.delete_for_subscription!(id)
       self.class.write { |db| ModerationSubscriptionQueries::Delete.call(db, id: id) }
     end

@@ -32,31 +32,31 @@ RSpec.describe ProcessModerationListsService do
       end
 
       %w(example.com).each do |domain|
-        high_priority_subscription.advisories.create!(action: :reject, target_type: :domain, target_key: domain)
+        ModerationSubscriptionAdvisory.create!(moderation_subscription_id: high_priority_subscription.id, action: :reject, target_type: :domain, target_key: domain)
       end
 
       %w(automatic-block.org upgradable-block.com prevented-automatic-block.org prevented-automatic-block-upgrade.org).each do |domain|
-        subscription_with_automatic_application.advisories.create!(action: :reject, target_type: :domain, target_key: domain)
+        ModerationSubscriptionAdvisory.create!(moderation_subscription_id: subscription_with_automatic_application.id, action: :reject, target_type: :domain, target_key: domain)
       end
 
       %w(bypassed-automatic-block.org bypassed-automatic-block-upgrade.org unattributed-upgradable-block.org).each do |domain|
-        subscription_with_unsafe_application.advisories.create!(action: :reject, target_type: :domain, target_key: domain)
+        ModerationSubscriptionAdvisory.create!(moderation_subscription_id: subscription_with_unsafe_application.id, action: :reject, target_type: :domain, target_key: domain)
       end
 
-      subscription_with_unsafe_application.advisories.create!(action: :limit, target_type: :domain, target_key: 'downgrade-block.org')
+      ModerationSubscriptionAdvisory.create!(moderation_subscription_id: subscription_with_unsafe_application.id, action: :limit, target_type: :domain, target_key: 'downgrade-block.org')
 
-      subscription_with_unattributed_override.advisories.create!(action: :reject, target_type: :domain, target_key: 'second-unattributed-upgradable-block.org')
+      ModerationSubscriptionAdvisory.create!(moderation_subscription_id: subscription_with_unattributed_override.id, action: :reject, target_type: :domain, target_key: 'second-unattributed-upgradable-block.org')
 
       %w(example.com good.org).each do |domain|
-        intermediate_priority_subscription.advisories.create!(action: :accept, target_type: :domain, target_key: domain)
+        ModerationSubscriptionAdvisory.create!(moderation_subscription_id: intermediate_priority_subscription.id, action: :accept, target_type: :domain, target_key: domain)
       end
 
       %w(example.com good.org evil.com carried-over-block.com).each do |domain|
-        low_priority_subscription.advisories.create!(action: :reject, target_type: :domain, target_key: domain)
+        ModerationSubscriptionAdvisory.create!(moderation_subscription_id: low_priority_subscription.id, action: :reject, target_type: :domain, target_key: domain)
       end
     end
 
-    it 'creates the epxected suggestions and audit log entries' do
+    it 'creates the expected suggestions and audit log entries' do
       expect { subject.call }
         .to change(ModerationSuggestion, :count)
         .and change { DomainBlock.find_by(domain: 'upgradable-block.com').severity }.from('silence').to('suspend')
@@ -91,6 +91,16 @@ RSpec.describe ProcessModerationListsService do
           ['domain', 'unattributed-upgradable-block.org', 'reject', subscription_with_unsafe_application.id]
         )
     end
+  end
+
+  it 'does not auto-apply a block that conflicts with a higher-priority allowance', :aggregate_failures do
+    preferred = Fabricate(:moderation_subscription, priority: 0)
+    automatic = Fabricate(:moderation_subscription, priority: 10, apply_automatically: true, preserve_relationships: false)
+    allowance = Fabricate(:moderation_subscription_advisory, moderation_subscription: preferred, target_key: 'conflicting.example', action: :accept)
+    Fabricate(:moderation_subscription_advisory, moderation_subscription: automatic, target_key: allowance.target_key, action: :reject)
+
+    expect { subject.call }.not_to change { DomainBlock.exists?(domain: allowance.target_key) }.from(false)
+    expect(ModerationSuggestion.for_target_action(target_type: 'domain', target_key: allowance.target_key, action: 'reject')).to have_attributes(moderation_subscription_id: automatic.id)
   end
 
   it 'groups all decisions with pending targets and omits targets with only dismissed suggestions' do

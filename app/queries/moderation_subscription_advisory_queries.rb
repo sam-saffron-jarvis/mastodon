@@ -5,26 +5,44 @@ module ModerationSubscriptionAdvisoryQueries
 
   fragment :columns, 'a.id, a.action, a.target_key, a.target_type, a.created_at, a.updated_at, a.moderation_subscription_id'
 
-  fragment :where, <<~SQL.squish
-    (cardinality(:target_types::integer[]) = 0 OR a.target_type = ANY(:target_types::integer[]))
-    AND (cardinality(:target_keys::varchar[]) = 0 OR a.target_key = ANY(:target_keys::varchar[]))
-    AND (cardinality(:actions::integer[]) = 0 OR a.action = ANY(:actions::integer[]))
-    AND (:moderation_subscription_id::bigint IS NULL OR a.moderation_subscription_id = :moderation_subscription_id::bigint)
-    AND (:exclude_subscription_id::bigint IS NULL OR a.moderation_subscription_id <> :exclude_subscription_id::bigint)
-    AND (cardinality(:excluded_target_keys::varchar[]) = 0 OR NOT (a.target_key = ANY(:excluded_target_keys::varchar[])))
-    AND (cardinality(:excluded_actions::integer[]) = 0 OR NOT (a.action = ANY(:excluded_actions::integer[])))
-    AND (:priority_lte::integer IS NULL OR ms.priority <= :priority_lte::integer)
-    AND (:priority_lt::integer IS NULL OR ms.priority < :priority_lt::integer)
-  SQL
-
   Find = one 'SELECT {columns} FROM moderation_subscription_advisories a WHERE a.id = :id LIMIT 1'
 
-  Rows = many <<~SQL
-    SELECT {columns}
+  CountForSubscription = value <<~SQL
+    SELECT COUNT(*) FROM moderation_subscription_advisories WHERE moderation_subscription_id = :subscription_id
+  SQL
+
+  AdminPage = many <<~SQL
+    SELECT {columns} FROM moderation_subscription_advisories a
+    WHERE a.moderation_subscription_id = :subscription_id
+    ORDER BY a.id LIMIT :limit OFFSET :offset
+  SQL
+
+  ApplicationPage = many <<~SQL
+    SELECT {columns}, EXISTS (
+      SELECT 1 FROM moderation_subscription_advisories competing
+      JOIN moderation_subscriptions other ON other.id = competing.moderation_subscription_id
+      WHERE competing.target_type = a.target_type AND competing.target_key = a.target_key
+        AND competing.action <> a.action AND competing.moderation_subscription_id <> a.moderation_subscription_id
+        AND (owner.priority IS NULL OR other.priority <= owner.priority)
+    ) AS conflicting
     FROM moderation_subscription_advisories a
-    LEFT JOIN moderation_subscriptions ms ON ms.id = a.moderation_subscription_id
-    WHERE {where}
-    ORDER BY ms.priority ASC NULLS LAST, a.id ASC
+    JOIN moderation_subscriptions owner ON owner.id = a.moderation_subscription_id
+    WHERE a.moderation_subscription_id = :subscription_id AND a.action = ANY(:actions::integer[])
+      AND NOT EXISTS (
+        SELECT 1 FROM moderation_subscription_advisories newer
+        JOIN moderation_subscriptions other ON other.id = newer.moderation_subscription_id
+        WHERE newer.target_type = a.target_type AND newer.target_key = a.target_key AND newer.action = a.action
+          AND (owner.priority IS NULL OR other.priority < owner.priority)
+      )
+      /*after*/
+    ORDER BY a.id LIMIT :limit
+  SQL
+  ApplicationPage.optional(:after, 'AND a.id > :after_id')
+
+  DomainActions = many <<~SQL
+    SELECT target_key, action FROM moderation_subscription_advisories
+    WHERE moderation_subscription_id = :subscription_id AND target_type = :target_type AND action IN (0, 1, 2)
+    ORDER BY id
   SQL
 
   ForReviewTargets = many <<~SQL
@@ -34,21 +52,6 @@ module ModerationSubscriptionAdvisoryQueries
     JOIN unnest(:target_types::integer[], :target_keys::varchar[]) AS targets(target_type, target_key)
       ON targets.target_type = a.target_type AND targets.target_key = a.target_key
     ORDER BY ms.priority ASC, a.id ASC
-  SQL
-
-  Exists = value <<~SQL
-    SELECT 1 AS present
-    FROM moderation_subscription_advisories a
-    LEFT JOIN moderation_subscriptions ms ON ms.id = a.moderation_subscription_id
-    WHERE {where}
-    LIMIT 1
-  SQL
-
-  Count = value <<~SQL
-    SELECT COUNT(*)
-    FROM moderation_subscription_advisories a
-    LEFT JOIN moderation_subscriptions ms ON ms.id = a.moderation_subscription_id
-    WHERE {where}
   SQL
 
   Insert = one <<~SQL
@@ -68,23 +71,11 @@ module ModerationSubscriptionAdvisoryQueries
 
   Delete = exec 'DELETE FROM moderation_subscription_advisories WHERE id = :id'
 
+  # Only synchronization may prune missing pairs for this subscription/type.
   DeleteWhere = exec <<~SQL
-    DELETE FROM moderation_subscription_advisories a
-    WHERE (cardinality(:target_types::integer[]) = 0 OR a.target_type = ANY(:target_types::integer[]))
-      AND (cardinality(:target_keys::varchar[]) = 0 OR a.target_key = ANY(:target_keys::varchar[]))
-      AND (cardinality(:actions::integer[]) = 0 OR a.action = ANY(:actions::integer[]))
-      AND (:moderation_subscription_id::bigint IS NULL OR a.moderation_subscription_id = :moderation_subscription_id::bigint)
-      AND (:exclude_subscription_id::bigint IS NULL OR a.moderation_subscription_id <> :exclude_subscription_id::bigint)
-      AND (cardinality(:excluded_target_keys::varchar[]) = 0 OR NOT (a.target_key = ANY(:excluded_target_keys::varchar[])))
-      AND (cardinality(:excluded_actions::integer[]) = 0 OR NOT (a.action = ANY(:excluded_actions::integer[])))
-      AND (:priority_lte::integer IS NULL OR EXISTS (
-        SELECT 1 FROM moderation_subscriptions ms
-        WHERE ms.id = a.moderation_subscription_id AND ms.priority <= :priority_lte::integer
-      ))
-      AND (:priority_lt::integer IS NULL OR EXISTS (
-        SELECT 1 FROM moderation_subscriptions ms
-        WHERE ms.id = a.moderation_subscription_id AND ms.priority < :priority_lt::integer
-      ))
+    DELETE FROM moderation_subscription_advisories
+    WHERE moderation_subscription_id = :subscription_id AND target_type = :target_type
+      AND target_key <> ALL(:retained_keys::varchar[])
   SQL
 
   DeleteForSubscription = exec 'DELETE FROM moderation_subscription_advisories WHERE moderation_subscription_id = :moderation_subscription_id'
