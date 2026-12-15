@@ -72,8 +72,16 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   def load_accounts
     rows = unlimited? ? list_members : list_member_page
     accounts = rows.map { |row| Account.instantiate(row.to_h.transform_keys!(&:name)) }
-    ActiveRecord::Associations::Preloader.new(records: accounts, associations: [:account_stat, :user]).call unless accounts.empty?
-    accounts
+    return accounts if accounts.empty?
+
+    ids = accounts.map(&:id)
+    stats = AccountStat.read { |db| AccountStatQueries::Collection.variant(:account_ids).call(db, account_ids: ids) }
+    stats_by_account = stats.map { |row| AccountStat.instantiate(row.attributes) }.index_by(&:account_id)
+    users_by_account = User.where(account_id: ids).index_by(&:account_id)
+    accounts.each do |account|
+      account.preload_account_stat(stats_by_account[account.id])
+      account.preload_user(users_by_account[account.id])
+    end
   end
 
   # Stock limit=0 arm: no order and no limit.
