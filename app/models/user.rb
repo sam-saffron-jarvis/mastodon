@@ -1385,7 +1385,7 @@ class User
   end
 
   def cleanup_dependents
-    LoginActivity.where(user_id: id).destroy_all if defined?(LoginActivity) && LoginActivity.respond_to?(:where)
+    LoginActivity.delete_for_user(id)
     if defined?(WebauthnCredential) && WebauthnCredential.respond_to?(:where)
       WebauthnCredential.where(user_id: id).destroy_all
     end
@@ -1822,10 +1822,7 @@ class User
   end
 
   def login_activities
-    loaded, value = preloaded_value(:login_activities)
-    return value if loaded
-
-    LoginActivity.where(user_id: id)
+    LoginActivity::OutcomeCounts.new(user_id: id, success: :any)
   end
 
   def webauthn_credentials

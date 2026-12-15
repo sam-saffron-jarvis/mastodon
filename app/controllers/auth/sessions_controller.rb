@@ -192,12 +192,7 @@ class Auth::SessionsController < Devise::SessionsController
     sign_in(user)
     flash.delete(:notice)
 
-    user.login_activities.create(
-      request_details.merge(
-        authentication_method: security_measure,
-        success: true
-      )
-    )
+    LoginActivity.record_attempt(user_id: user.id, authentication_method: security_measure, success: true, **request_details)
 
     UserMailer.suspicious_sign_in(user, request.remote_ip, request.user_agent, Time.now.utc).deliver_later! if @login_is_suspicious
   end
@@ -207,13 +202,7 @@ class Auth::SessionsController < Devise::SessionsController
   end
 
   def on_authentication_failure(user, security_measure, failure_reason)
-    user.login_activities.create(
-      request_details.merge(
-        authentication_method: security_measure,
-        failure_reason: failure_reason,
-        success: false
-      )
-    )
+    LoginActivity.record_attempt(user_id: user.id, authentication_method: security_measure, success: false, failure_reason:, **request_details)
 
     # No need to send a mail for failure to log in with a sign-in token, as that goes throug a mail
     # as well

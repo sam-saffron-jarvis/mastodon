@@ -38,7 +38,8 @@ class Auth::OmniauthCallbacksController < Devise::OmniauthCallbacksController
   private
 
   def record_login_activity
-    @user.login_activities.create(
+    LoginActivity.record_attempt(
+      user_id: @user.id,
       success: true,
       authentication_method: :omniauth,
       provider: @provider,

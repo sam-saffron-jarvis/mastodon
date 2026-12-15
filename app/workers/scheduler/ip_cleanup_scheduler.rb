@@ -19,7 +19,7 @@ class Scheduler::IpCleanupScheduler
     SessionActivation.revoke_expired(before: SESSION_RETENTION_PERIOD.ago)
     SessionActivation.erase_expired_ips(before: IP_RETENTION_PERIOD.ago)
     User.where(current_sign_in_at: ...IP_RETENTION_PERIOD.ago).find_each { |user| user.update(sign_up_ip: nil) }
-    LoginActivity.where(created_at: ...IP_RETENTION_PERIOD.ago).in_batches.destroy_all
+    LoginActivity.delete_expired(before: IP_RETENTION_PERIOD.ago)
     Doorkeeper::AccessToken.where(last_used_at: ...IP_RETENTION_PERIOD.ago).in_batches.update_all(last_used_ip: nil)
   end
 
