@@ -31,4 +31,65 @@ RSpec.describe UnfavouriteService do
       end
     end
   end
+
+  context 'with committed remote favourites', :clean_committed_records, use_transactional_tests: false do
+    let(:author) { Fabricate(:remote_account, protocol: :activitypub) }
+    let(:status) { Fabricate(:status, account: author) }
+    let(:actor) { Fabricate(:account) }
+    let(:favourite) { Fabricate(:favourite, account: actor, status: status) }
+
+    it 'rolls back the dependent removal and count without delivering Undo', :aggregate_failures do
+      notification = Fabricate(:notification, account: actor, activity: favourite, type: :favourite)
+
+      ApplicationRecord.transaction do
+        expect(subject.call(actor, status).id).to eq(favourite.id)
+        expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
+        expect(Notification.exists?(notification.id)).to be(false)
+        expect(status.favourites_count).to eq(0)
+        expect(ActivityPub::DeliveryWorker.jobs).to be_empty
+        raise Mastodon::Persistence::Rollback
+      end
+
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
+      expect(Notification.exists?(notification.id)).to be(true)
+      expect(status.favourites_count).to eq(1)
+      expect(ActivityPub::DeliveryWorker.jobs).to be_empty
+    end
+
+    it 'does not repeat the delete or issue Undo if the commit reply is lost', :aggregate_failures do
+      id = favourite.id
+      expect(FavouriteQueries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+        delete.call(db, **binds).tap do
+          connection = ApplicationRecord.connection_pool.active_connection
+          allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+            commit.call
+            raise Mastodon::Persistence::ConnectionFailed, 'lost unfavourite COMMIT acknowledgement'
+          end
+        end
+      end
+
+      expect { subject.call(actor, status) }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost unfavourite COMMIT acknowledgement')
+
+      expect(FavouriteRepository.fetch_entry(id)).to be_nil
+      expect(status.reload.favourites_count).to eq(0)
+      expect do
+        UnfavouriteWorker.new.perform(actor.id, status.id)
+      end.not_to change(ActivityPub::DeliveryWorker.jobs, :size)
+      expect(ActivityPub::DeliveryWorker.jobs).to be_empty
+    end
+  end
+
+  it 'invalidates cleanup progress for an owned status only when its favourite is removed' do
+    owner = Fabricate(:account)
+    status = Fabricate(:status, account: owner)
+    policy = owner.create_statuses_cleanup_policy!(keep_self_fav: true)
+    last_inspected = status.id + 10
+    policy.record_last_inspected(last_inspected)
+    other_favourite = Fabricate(:favourite, status: status)
+    self_favourite = Fabricate(:favourite, account: owner, status: status)
+
+    expect { subject.call(other_favourite.account, status) }.not_to change(policy, :last_inspected)
+    expect { subject.call(self_favourite.account, status) }.to change(policy, :last_inspected).from(last_inspected).to(status.id)
+  end
+
 end
