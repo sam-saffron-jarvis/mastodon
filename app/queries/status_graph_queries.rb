@@ -609,6 +609,11 @@ module StatusGraphQueries
   StatusPinByAccount = one 'SELECT * FROM status_pins WHERE account_id = :account_id LIMIT 1'
   StatusPinsByAccount = many 'SELECT * FROM status_pins WHERE account_id = :account_id ORDER BY id'
   StatusPinIdsByAccount = many 'SELECT status_id FROM status_pins WHERE account_id = :account_id ORDER BY id'
+  PinnedStatusesForAccount = many <<~SQL
+    SELECT s.* FROM status_pins p JOIN statuses s ON s.id = p.status_id
+    WHERE p.account_id = :account_id AND s.deleted_at IS NULL
+    ORDER BY s.id DESC
+  SQL
 
   MentionsForStatus = many <<~SQL
     SELECT m.* FROM mentions m WHERE m.status_id = :status_id ORDER BY m.id

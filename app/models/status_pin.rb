@@ -85,23 +85,25 @@ class StatusPin
 
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:status) || attrs.key?(:status_id) || attrs.key?(:account_id)
-        status_id = attrs[:status]&.id || attrs[:status_id]
-        account_id = attrs[:account]&.id || attrs[:account_id]
-        query = if status_id && account_id
-                  StatusGraphQueries::StatusPinPair
-                elsif status_id
-                  StatusGraphQueries::StatusPinByStatus
-                else
-                  StatusGraphQueries::StatusPinByAccount
-                end
-        row = read do |db|
-          binds = { status_id: status_id, account_id: account_id }.compact
-          query.call(db, **binds)
-        end
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-      super
+      return super if attrs.keys == [:id]
+
+      attrs[:account_id] = attrs.delete(:account)&.id if attrs.key?(:account)
+      attrs[:status_id] = attrs.delete(:status)&.id if attrs.key?(:status)
+      query = case attrs.keys.sort
+              when %i(account_id status_id) then StatusGraphQueries::StatusPinPair
+              when [:status_id] then StatusGraphQueries::StatusPinByStatus
+              when [:account_id] then StatusGraphQueries::StatusPinByAccount
+              else raise ArgumentError, "Unsupported StatusPin condition: #{attributes.inspect}"
+              end
+      binds = attrs.transform_values { |value| cast_id(value) }
+      return if binds.value?(nil)
+
+      row = read { |db| query.call(db, **binds) }
+      row && instantiate(row.to_h)
+    end
+
+    def exists?(attributes)
+      find_by(attributes).present?
     end
 
     class IdList < Array
@@ -152,6 +154,9 @@ class StatusPin
         end
         to_a.any? { |pin| attrs.all? { |key, value| pin.public_send(key) == value } }
       end
+      def reorder(*) = self
+      def find_each(&block) = to_a.each(&block)
+
       def empty? = to_a.empty?
       def size = to_a.size
       def first(*) = to_a.first(*)
@@ -164,6 +169,34 @@ class StatusPin
         return Pins.new(attrs[:account_id])
       end
       raise ArgumentError, "Unsupported StatusPin condition: #{attributes.inspect}"
+    end
+  end
+
+  class PinnedStatuses < Status::Collection
+    def initialize(account)
+      @account = account
+      super() do
+        next [] unless @account.persisted?
+
+        Status.read { |db| StatusGraphQueries::PinnedStatusesForAccount.call(db, account_id: @account.id) }
+          .map do |row|
+            status = Status.instantiate(row.to_h)
+            status.preload_account(@account) if status.account_id == @account.id
+            status
+          end
+      end
+    end
+
+    def <<(*statuses)
+      StatusPin.write do
+        statuses.flatten.each do |status|
+          next if StatusPin.exists?(account: @account, status: status)
+
+          StatusPin.create!(account: @account, status: status)
+        end
+      end
+      @to_a = nil
+      self
     end
   end
 
