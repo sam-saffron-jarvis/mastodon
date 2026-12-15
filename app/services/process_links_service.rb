@@ -50,7 +50,7 @@ class ProcessLinksService < BaseService
 
   def assign_tagged_objects!
     unless @status.persisted?
-      @status.tagged_objects = @current_objects
+      @status.tagged_objects = @current_objects.uniq
       return
     end
 

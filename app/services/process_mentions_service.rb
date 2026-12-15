@@ -81,7 +81,7 @@ class ProcessMentionsService < BaseService
     end
 
     unless @status.persisted?
-      @status.mentions = @current_mentions
+      @status.mentions = @current_mentions.uniq
       return
     end
 
