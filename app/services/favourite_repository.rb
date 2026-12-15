@@ -2,30 +2,12 @@
 
 class FavouriteRepository
   Queries = FavouriteQueries
-  TABLE = Arel::Table.new(:favourites) if defined?(Arel::Table)
   PageEntry = Data.define(:id, :status)
 
   class << self
     def find(account_id:, status_id:)
       row = run(Queries::Find, account_id: bigint(account_id), status_id: bigint(status_id))
       FavouriteEntry.new(row) if row
-    end
-
-    # Nil means admission failed before any mutation. A raw-key hit returns
-    # the existing entry without running any create effects.
-    def find_or_create_standalone!(account:, status:)
-      return unless standalone_candidate?(account, status)
-
-      entry, created = HomeTimelineDatabase.with_favourite_creation_writer do |db|
-        row = Queries::FindStandalone.call(db, account_id: bigint(account.id), status_id: bigint(status.id), author_id: status.account_id)
-        next unless row
-
-        row.id ? [FavouriteEntry.new(row), false] : [insert_standalone!(db, account, status), true]
-      end
-      return unless entry
-
-      announce_trend(status) if created
-      [entry, created]
     end
 
     def exists?(account_id:, status_id:)
@@ -91,23 +73,28 @@ class FavouriteRepository
 
     def create!(account:, status:)
       status = status.reblog if status&.reblog?
-      ApplicationRecord.transaction do
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
         validate_associations!(account, status)
-        row = insert_row!(account, status)
-        change_counter(status, 1)
+        row = insert_row!(db, account, status)
+        change_counter(db, transaction, status, 1)
         update_index(status)
-        ApplicationRecord.current_transaction.after_commit { announce_trend(status) }
-        FavouriteEntry.new(row, account: account, status: status)
+
+        entry = FavouriteEntry.new(row, account:, status:)
+        transaction.after_commit do
+          announce_trend(status)
+          yield entry if block_given?
+        end
+        entry
       end
     rescue PG::UniqueViolation => e
       raise Mastodon::Persistence::RecordNotUnique, e.message
     end
 
     def destroy(entry, account: nil, status: entry.status, bang: true)
-      ApplicationRecord.transaction do
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
         # Keep the dependent notification callback before DELETE. Lock the row so
         # overlapping removals cannot both run the side effects/counter decrement.
-        next unless run(Queries::Lock, id: entry.id)
+        next unless Queries::Lock.call(db, id: entry.id)
 
         # Use a new statement snapshot after any lock wait, so a notification
         # committed while waiting is visible to the dependent destroy.
@@ -118,13 +105,14 @@ class FavouriteRepository
           raise Mastodon::Persistence::Rollback
         end
 
-        run(Queries::Delete, id: entry.id)
+        Queries::Delete.call(db, id: entry.id)
         update_index(status)
-        change_counter(status, -1) if status
+        change_counter(db, transaction, status, -1) if status
         if status&.account_id == entry.account_id
           account ||= entry.account
           account.statuses_cleanup_policy&.invalidate_last_inspected(status, :unfav) if account&.local?
         end
+        transaction.after_commit { yield entry } if block_given?
         entry
       end
     end
@@ -201,35 +189,8 @@ class FavouriteRepository
 
     private
 
-    def standalone_candidate?(account, status)
-      # Chewy may synchronously read the uncommitted row on the Rails lease.
-      return false if Chewy.enabled? || !HomeTimelineDatabase.favourite_creation_writer_available?
-      return false unless account.instance_of?(Account) && account.persisted? && account.local? && !account.has_changes_to_save?
-
-      status.instance_of?(Status) && status.persisted? && !status.has_changes_to_save? && !status.marked_for_destruction? &&
-        !status.discarded? && status.local? && status.public_visibility? && status.account.local? &&
-        !status.reblog? && !status.reply? && !status.in_reply_to_account_id && !status.poll_id && !status.sensitive? && status.spoiler_text.blank?
-    end
-
-    def insert_standalone!(db, account, status)
-      db.transaction do
-        validate_associations!(account, status)
-        ActiveRecord::Base.clear_query_caches_for_current_thread if ApplicationRecord.connection_pool.dirties_query_cache
-        row = insert_row!(account, status, db: db)
-        change_counter(status, 1, db: db)
-        FavouriteEntry.new(row, account: account, status: status)
-      end
-    end
-
-    def insert_row!(account, status, db: nil)
-      account_id = account.id
-      status_id = status.id
-      now = Time.current.floor(6)
-      row = if db
-              Queries::Insert.call(db, account_id:, status_id:, now:)
-            else
-              run(Queries::Insert, account_id:, status_id:, now:)
-            end
+    def insert_row!(db, account, status)
+      row = Queries::Insert.call(db, account_id: account.id, status_id: status.id, now: Time.current.floor(6))
       return row if row
 
       entry = FavouriteEntry.new(account: account, status: status)
@@ -241,9 +202,7 @@ class FavouriteRepository
       Fasp::AnnounceTrendWorker.perform_async(status.id, 'favourite') if Mastodon::Feature.fasp_enabled?
     end
 
-    def run(statement, db: nil, **binds)
-      return statement.call(db, **binds) if db
-
+    def run(statement, **binds)
       Qsql.source.with(connection_owner: ApplicationRecord) { |connection| statement.call(connection, **binds) }
     end
 
@@ -273,11 +232,12 @@ class FavouriteRepository
       StatusesIndex.update_index(status) if Chewy.enabled? && Chewy.strategy.current.name != :bypass
     end
 
-    def change_counter(status, delta, db: nil)
+    def change_counter(db, transaction, status, delta)
       return if status.marked_for_destruction? || status.destroyed?
 
-      run(Queries::ChangeStat, db: db, status_id: status.id, delta: delta, local: status.local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.current.floor(6))
+      Queries::ChangeStat.call(db, status_id: status.id, delta:, local: status.local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.current.floor(6))
       status.reset_status_stat
+      transaction.after_rollback { status.reset_status_stat }
     end
   end
 end

@@ -40,7 +40,7 @@ RSpec.describe FavouriteRepository do
     BookmarkRepository.create_or_find!(account: bookmarker, status: status)
 
     expect(status.reload.searchable_by).to eq([account.id, bookmarker.id])
-    expect(StatusesIndex.adapter.default_scope.find(status.id).searchable_by).to eq([account.id, bookmarker.id])
+    expect(Status.chewy_statuses_scope(ids: [status.id]).sole.searchable_by).to eq([account.id, bookmarker.id])
   end
 
   it 'removes the notification and decrements the count when the actor is destroyed' do

@@ -89,7 +89,6 @@ RSpec.describe 'Favourites', :inline_jobs do
   describe 'favourite lifecycle', :clean_committed_records, inline_jobs: false, use_transactional_tests: false do
     let(:status) { Fabricate(:status) }
     let(:path) { "/api/v1/statuses/#{status.id}/favourite" }
-    let(:write_headers) { headers.merge('X-Qsql-Write' => '1', 'X-Qsql-Native' => '1') }
 
     it 'mutates via qsql once and preserves the rendered response and notification intent on a repeat', :aggregate_failures do
       allow(ActivityTracker).to receive(:increment).and_call_original
@@ -110,7 +109,7 @@ RSpec.describe 'Favourites', :inline_jobs do
       favourite = Fabricate(:favourite, account: user.account, status: status)
       user.account.block!(status.account)
 
-      expect { post path, headers: write_headers }.to(not_change { FavouriteRepository.count_for(status.id) })
+      expect { post path, headers: headers }.to(not_change { FavouriteRepository.count_for(status.id) })
       expect(response).to have_http_status(403)
       expect(FavouriteRepository.fetch_entry(favourite.id)).to_not be_nil
     end
@@ -119,21 +118,18 @@ RSpec.describe 'Favourites', :inline_jobs do
       let(:original) { Fabricate(:status) }
       let(:status) { Fabricate(:status, reblog: original) }
 
-      it 'keeps the stock validation error', :aggregate_failures do
+      it 'rejects the duplicate original rather than accepting a hit on the boost key', :aggregate_failures do
         Fabricate(:favourite, account: user.account, status: original)
 
         expect { post path, headers: headers }.to(not_change { FavouriteRepository.count_for(status.id) })
         expect(response).to have_http_status(422)
-        stock_body = response.body
-
-        expect { post path, headers: write_headers }.to(not_change { FavouriteRepository.count_for(status.id) })
-        expect(response).to have_http_status(422)
-        expect(response.body).to eq(stock_body)
+        expect(response.parsed_body[:error]).to include('has already been taken')
+        expect(FavouriteRepository.count_for(original.id)).to eq(1)
       end
     end
 
     def favourite_write_events
-      capture_notifications('sql.qsql') { post path, headers: write_headers }
+      capture_notifications('sql.qsql') { post path, headers: headers }
         .filter_map { |event| event.payload[:label] if event.payload[:label].start_with?('FavouriteQueries::') }
     end
   end
@@ -222,14 +218,12 @@ RSpec.describe 'Favourites', :inline_jobs do
     end
   end
 
-  it 'leaves the row and schedules asynchronous removal once even with legacy flags', :clean_committed_records, inline_jobs: false, use_transactional_tests: false do
+  it 'leaves the row intact and queues removal when first handling a committed favourite', :clean_committed_records, inline_jobs: false, use_transactional_tests: false do
     status = Fabricate(:status)
     favourite = Fabricate(:favourite, account: user.account, status: status)
     status.account.block!(user.account)
 
-    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1', QSQL_FAVOURITE_EXPERIMENT: '1') do
-      post "/api/v1/statuses/#{status.id}/unfavourite", headers: headers.merge('X-Qsql-Write' => '1', 'X-Qsql-Native' => '1')
-    end
+    post "/api/v1/statuses/#{status.id}/unfavourite", headers: headers
 
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to include(favourited: false, favourites_count: 0)

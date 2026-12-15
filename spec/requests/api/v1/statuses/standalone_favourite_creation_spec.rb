@@ -2,229 +2,180 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Standalone favourite creation', :clean_committed_records, use_transactional_tests: false do
-  let(:user) { Fabricate(:user) }
-  let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'write:favourites') }
+RSpec.describe 'Favourite transaction boundaries', :clean_committed_records, use_transactional_tests: false do
+  include_context 'with API authentication', oauth_scopes: 'write:favourites'
+
   let(:status) { Fabricate(:status) }
   let(:path) { "/api/v1/statuses/#{status.id}/favourite" }
-  let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
-  let(:opt_in_headers) { headers.merge('X-Qsql-Write' => '1') }
 
   before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-  end
-
-  around do |example|
-    ClimateControl.modify(QSQL_FAVOURITE_CREATE_EXPERIMENT: '1', QSQL_FAVOURITE_CREATE_ZERO_AR_EXPERIMENT: '0') { example.run }
-  end
-
-  before do
-    allow(Chewy).to receive(:enabled?).and_return(false)
-    allow(HomeTimelineDatabase).to receive(:with_favourite_creation_writer).and_call_original
     path
-    opt_in_headers
+    headers
   end
 
   it 'commits before FASP, trends, notification and activity, and emits nothing on repeat', :aggregate_failures do
-    check_independent_insert
     effects = observe_create_effects
-    allow(NativeApiAuth).to receive(:lookup).and_call_original
-    allow(FavouriteQueries::FindStandalone).to receive(:call).and_call_original
-    allow(FavouriteQueries::Find).to receive(:call).and_call_original
+    expect(FavouriteQueries::Insert).to receive(:call).once.and_call_original
 
-    post path, headers: opt_in_headers
+    post path, headers: headers
 
-    expect(response).to have_http_status(200)
+    expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(favourited: true, favourites_count: 1)
     expect(token.reload.last_used_at).to be_present
-    expect(FavouriteQueries::FindStandalone).to have_received(:call).once
     body = response.body
 
-    post path, headers: opt_in_headers
+    post path, headers: headers
 
-    expect(response).to have_http_status(200)
+    expect(response).to have_http_status(:ok)
     expect(response.body).to eq(body)
-    expect(NativeApiAuth).to_not have_received(:lookup)
-    expect(HomeTimelineDatabase).to have_received(:with_favourite_creation_writer).twice
-    expect(FavouriteQueries::Insert).to have_received(:call).once
-    expect(FavouriteQueries::FindStandalone).to have_received(:call).with(anything, account_id: user.account_id, status_id: status.id, author_id: status.account_id).twice
-    expect(FavouriteQueries::Find).to_not have_received(:call)
-    favourite = FavouriteRepository.find(account_id: user.account_id, status_id: status.id)
     expect(effects).to eq([[:fasp, status.id, 'favourite', 1], [:trends, status.id], [:notification, status.account_id, favourite.id, 'Favourite', 'favourite'], [:activity]])
   end
 
-  it 'does not enter the writer without both opt-ins', :aggregate_failures do
-    ClimateControl.modify(QSQL_FAVOURITE_CREATE_EXPERIMENT: nil) { post path, headers: opt_in_headers }
-    expect(response).to have_http_status(200)
-    post path, headers: headers
-    expect(response).to have_http_status(200)
-    expect(HomeTimelineDatabase).to_not have_received(:with_favourite_creation_writer)
-  end
-
-  it 'runs show authorization before scope checking, even on the opt-in request', :aggregate_failures do
-    status.account.block!(user.account)
-    token.update!(scopes: 'read')
-
-    post path, headers: opt_in_headers
-
-    expect(response).to have_http_status(404)
-    expect(HomeTimelineDatabase).to_not have_received(:with_favourite_creation_writer)
-  end
-
-  it 'keeps stock scope checking for a visible status', :aggregate_failures do
-    token.update!(scopes: 'read')
-
-    post path, headers: opt_in_headers
-
-    expect(response).to have_http_status(403)
-    expect(FavouriteRepository.count_for(status.id)).to eq(0)
-    expect(HomeTimelineDatabase).to_not have_received(:with_favourite_creation_writer)
-  end
-
-  it 'runs favourite authorization even when the raw-key row already exists', :aggregate_failures do
-    Fabricate(:favourite, account: user.account, status: status)
-    user.account.block!(status.account)
-
-    post path, headers: opt_in_headers
-
-    expect(response).to have_http_status(403)
-    expect(FavouriteRepository.count_for(status.id)).to eq(1)
-    expect(HomeTimelineDatabase).to_not have_received(:with_favourite_creation_writer)
-  end
-
-  it 'keeps boosts on stock and does not treat a canonical-key hit as a raw-key hit', :aggregate_failures do
-    Fabricate(:favourite, account: user.account, status: status)
-    boost = Fabricate(:status, reblog: status)
-
-    post "/api/v1/statuses/#{boost.id}/favourite", headers: opt_in_headers
-
-    expect(response).to have_http_status(422)
-    expect(FavouriteRepository.count_for(status.id)).to eq(1)
-    expect(HomeTimelineDatabase).to_not have_received(:with_favourite_creation_writer)
-  end
-
-  it 'declines targets with a stored non-plain association before any direct write', :aggregate_failures do
-    status.tags << Fabricate(:tag)
-    allow(FavouriteRepository).to receive(:create!).and_call_original
-
-    post path, headers: opt_in_headers
-
-    expect(response).to have_http_status(200)
-    expect(response.parsed_body[:tags]).to_not be_empty
-    expect(HomeTimelineDatabase).to have_received(:with_favourite_creation_writer).once
-    expect(FavouriteRepository).to have_received(:create!).once
-  end
-
-  it 'does not admit an existing raw-key row on a target with a silent mention', :aggregate_failures do
-    Fabricate(:favourite, account: user.account, status: status)
-    Fabricate(:mention, account: user.account, status: status, silent: true)
-    effects = observe_create_effects
-    allow(FavouriteQueries::FindStandalone).to receive(:call).and_call_original
-    allow(FavouriteQueries::Find).to receive(:call).and_call_original
-    allow(FavouriteQueries::Insert).to receive(:call).and_call_original
-
-    post path, headers: opt_in_headers
-
-    expect(response).to have_http_status(200)
-    expect(response.parsed_body).to include(favourited: true, favourites_count: 1, mentions: [])
-    expect(FavouriteQueries::FindStandalone).to have_received(:call).once
-    expect(FavouriteQueries::Find).to have_received(:call).with(anything, account_id: user.account_id, status_id: status.id).once
-    expect(FavouriteQueries::Insert).to_not have_received(:call)
-    expect(effects).to be_empty
-  end
-
-  it 'leaves indexed writes in the stock transaction', :aggregate_failures do
+  it 'updates the index while the row and count are visible in their transaction', :aggregate_failures do
     allow(Chewy).to receive(:enabled?).and_return(true)
-    allow(StatusesIndex).to receive(:update_index).with(status) do
+    expect(StatusesIndex).to receive(:update_index).with(status) do
       expect(ApplicationRecord.current_transaction).to be_open
       expect(FavouriteRepository.count_for(status.id)).to eq(1)
+      expect(status.favourites_count).to eq(1)
     end
 
-    Chewy.strategy(:mastodon) { FavouriteService.new.call(user.account, status, standalone: true) }
+    Chewy.strategy(:mastodon) { FavouriteService.new.call(user.account, status) }
 
-    expect(HomeTimelineDatabase).to_not have_received(:with_favourite_creation_writer)
-    expect(StatusesIndex).to have_received(:update_index).with(status).once
+    expect(favourite).to be_present
+    expect(status.favourites_count).to eq(1)
   end
 
-  it 'keeps an enclosing Rails transaction and does not announce a rolled-back favourite', :aggregate_failures do
+  it 'does not publish rolled-back favourites, even if the enclosing transaction saw the new count', :aggregate_failures do
     effects = observe_create_effects
 
     ApplicationRecord.transaction do
-      FavouriteService.new.call(user.account, status, standalone: true)
-      expect(FavouriteRepository.count_for(status.id)).to eq(1)
-      raise ActiveRecord::Rollback
+      FavouriteService.new.call(user.account, status)
+      expect(favourite).to be_present
+      expect(status.favourites_count).to eq(1)
+      expect(effects).to be_empty
+      raise Mastodon::Persistence::Rollback
     end
 
-    expect(FavouriteRepository.count_for(status.id)).to eq(0)
-    expect(effects.map(&:first)).to eq(%i(trends notification activity))
-    expect(HomeTimelineDatabase).to_not have_received(:with_favourite_creation_writer)
+    expect_no_favourite
+    expect(status.favourites_count).to eq(0)
+    expect(effects).to be_empty
   end
 
-  it 'keeps the stock taken error if a writer inserts after the raw-key miss', :aggregate_failures do
+  it 'publishes on the enclosing transaction commit, not when the repository returns', :aggregate_failures do
+    effects = observe_create_effects
+
+    ApplicationRecord.transaction do
+      FavouriteService.new.call(user.account, status)
+      expect(favourite).to be_present
+      expect(effects).to be_empty
+    end
+
+    expect(effects).to eq([[:fasp, status.id, 'favourite', 1], [:trends, status.id], [:notification, status.account_id, favourite.id, 'Favourite', 'favourite'], [:activity]])
+  end
+
+  it 'keeps the validation error if a winner commits after the raw-key miss', :aggregate_failures do
     actor = user.account
-    allow(FavouriteRepository).to receive(:create!).and_call_original
-    allow(FavouriteQueries::FindStandalone).to receive(:call).and_wrap_original do |find, db, **binds|
+    winner = nil
+    request_thread = Thread.current
+    allow(FavouriteQueries::Find).to receive(:call).and_wrap_original do |find, db, **binds|
       find.call(db, **binds).tap do |row|
-        FavouriteRepository.create!(account: actor, status: status) if row && row.id.nil?
+        next unless row.nil? && Thread.current == request_thread && !winner
+
+        winner = on_separate_database_connection(ApplicationRecord) do
+          FavouriteService.new.call(Account.find(actor.id), Status.find(status.id))
+        end
       end
     end
-    allow(LocalNotificationWorker).to receive(:perform_async).and_call_original
 
-    post path, headers: opt_in_headers
+    post path, headers: headers
 
-    expect(response).to have_http_status(422)
+    expect(response).to have_http_status(:unprocessable_content)
     expect(response.parsed_body[:error]).to include('has already been taken')
+    expect(favourite.id).to eq(winner.id)
+    expect(FavouriteRepository.count_for(status.id)).to eq(1)
     expect(status.reload.favourites_count).to eq(1)
-    expect(FavouriteRepository).to have_received(:create!).once # Only the intervening writer.
-    expect(LocalNotificationWorker).to_not have_received(:perform_async)
+    expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(status.account_id, favourite.id, 'Favourite', 'favourite').once
   end
 
   it 'rolls back a failed counter write without retrying or running create effects', :aggregate_failures do
     effects = observe_create_effects
-    allow(FavouriteRepository).to receive(:create!).and_call_original
-    allow(FavouriteQueries::ChangeStat).to receive(:call).and_wrap_original do |update, db, **binds|
+    expect(FavouriteQueries::ChangeStat).to receive(:call).once.and_wrap_original do |update, db, **binds|
       update.call(db, **binds)
-      db.pg.exec('SELECT 1 / 0')
+      db.pg.exec('SELECT 1 / 0').clear
     end
 
-    expect { post path, headers: opt_in_headers }.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
-    expect(FavouriteRepository.count_for(status.id)).to eq(0)
-    expect(status.reload.favourites_count).to eq(0)
-    expect(FavouriteRepository).to_not have_received(:create!)
-    expect(FavouriteQueries::ChangeStat).to have_received(:call).once
+    expect { post path, headers: headers }.to raise_error(PG::DivisionByZero, /division by zero/)
+
+    expect_no_favourite
     expect(effects).to be_empty
   end
 
-  it 'does not retry an uncertain commit or replay its missing effects on a subsequent request', :aggregate_failures do
+  it 'does not publish when PostgreSQL rejects COMMIT', :aggregate_failures do
     effects = observe_create_effects
-    allow(FavouriteRepository).to receive(:create!).and_call_original
-    simulate_lost_commit_acknowledgement
+    expect(FavouriteQueries::ChangeStat).to receive(:call).once.and_wrap_original do |update, db, **binds|
+      update.call(db, **binds).tap do
+        db.pg.exec('CREATE TEMP TABLE favourite_commit_check (n integer UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP').clear
+        db.pg.exec('INSERT INTO favourite_commit_check (n) VALUES (1), (1)').clear
+      end
+    end
 
-    expect { post path, headers: opt_in_headers }.to raise_error(ActiveRecord::ConnectionFailed, /lost commit acknowledgement/)
-    expect(FavouriteRepository.count_for(status.id)).to eq(1)
+    post path, headers: headers
 
-    post path, headers: opt_in_headers
-
-    expect(response).to have_http_status(200)
-    expect(response.parsed_body).to include(favourited: true, favourites_count: 1)
-    expect(FavouriteRepository).to_not have_received(:create!)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body).to include(error: 'Duplicate record')
+    expect_no_favourite
     expect(effects).to be_empty
   end
 
-  def check_independent_insert
-    allow(FavouriteQueries::Insert).to receive(:call).and_wrap_original do |insert, db, **binds|
-      # Stock policy has already run, but the mutation must use another backend.
-      ApplicationRecord.with_connection do |connection|
-        expect(db.pg.backend_pid).to_not eq(connection.raw_connection.backend_pid)
-      end
-      insert.call(db, **binds)
-    end
+  it 'does not retry an uncertain commit or replay its missing effects on the next request', :aggregate_failures do
+    effects = observe_create_effects
+    lose_commit_reply_after(FavouriteQueries::Insert)
+
+    expect { post path, headers: headers }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost favourite COMMIT acknowledgement')
+
+    expect(FavouriteRepository.count_for(status.id)).to eq(1)
+    expect(status.reload.favourites_count).to eq(1)
+    expect(effects).to be_empty
+
+    post path, headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(favourited: true, favourites_count: 1)
+    expect(effects).to be_empty
+  end
+
+  it 'does not retry a committed favourite after a notification effect raises', :aggregate_failures do
+    effects = observe_create_effects
+    expect(FavouriteQueries::Insert).to receive(:call).once.and_call_original
+    expect(LocalNotificationWorker).to receive(:perform_async).once.and_raise('notification queue failed')
+
+    expect { post path, headers: headers }.to raise_error('notification queue failed')
+
+    expect(FavouriteRepository.count_for(status.id)).to eq(1)
+    expect(status.reload.favourites_count).to eq(1)
+    expect(effects.map(&:first)).to eq(%i(fasp trends))
+
+    post path, headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(favourited: true, favourites_count: 1)
+    expect(effects.map(&:first)).to eq(%i(fasp trends))
+  end
+
+  def favourite
+    FavouriteRepository.find(account_id: user.account_id, status_id: status.id)
+  end
+
+  def expect_no_favourite
+    expect(favourite).to be_nil
+    expect(Status.find(status.id).favourites_count).to eq(0)
   end
 
   def observe_create_effects
     effects = []
     allow(Mastodon::Feature).to receive(:fasp_enabled?).and_return(true)
     allow(Fasp::AnnounceTrendWorker).to receive(:perform_async).and_wrap_original do |enqueue, status_id, source|
+      expect(ApplicationRecord.current_transaction).not_to be_open
       effects << [:fasp, status_id, source, Status.find(status_id).favourites_count]
       enqueue.call(status_id, source)
     end
@@ -243,17 +194,19 @@ RSpec.describe 'Standalone favourite creation', :clean_committed_records, use_tr
     effects
   end
 
-  def simulate_lost_commit_acknowledgement
-    allow(HomeTimelineDatabase).to receive(:with_favourite_creation_writer).and_wrap_original do |writer, &write|
-      writer.call do |db|
-        allow(db.pg).to receive(:exec).and_wrap_original do |exec, sql, *args, &result|
-          value = exec.call(sql, *args, &result)
-          raise PG::ConnectionBad, "lost commit acknowledgement
-" if sql == 'COMMIT'
+  def lose_commit_reply_after(query)
+    expect(query).to receive(:call).once.and_wrap_original do |write, db, **binds|
+      write.call(db, **binds).tap do
+        connection = ApplicationRecord.connection_pool.active_connection
+        lost = false
+        allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+          commit.call.tap do
+            next if lost
 
-          value
+            lost = true
+            raise Mastodon::Persistence::ConnectionFailed, 'lost favourite COMMIT acknowledgement'
+          end
         end
-        write.call(db)
       end
     end
   end
