@@ -1887,6 +1887,8 @@ class Account
     BookmarkRepository.destroy_for_account(self)
     FavouriteRepository.destroy_for_account(self)
     InstanceModerationNote.delete_for_account(id)
+    collections.find_each(&:destroy!)
+    collection_items.find_each(&:destroy!)
     destroy_dependent_rows
     true
   end
@@ -1897,8 +1899,7 @@ class Account
       [AccountNote, :account_id], [AccountNote, :target_account_id],
       [AccountPin, :account_id], [AccountPin, :target_account_id],
       [AccountWarning, :account_id], [AccountWarning, :target_account_id],
-      [Admin::ActionLog, :account_id], [Collection, :account_id],
-      [CollectionItem, :account_id], [AccountConversation, :account_id],
+      [Admin::ActionLog, :account_id], [AccountConversation, :account_id],
       [MediaAttachment, :account_id], [Mention, :account_id],
       [AccountMigration, :account_id], [NotificationPermission, :account_id],
       [NotificationRequest, :account_id], [Notification, :account_id],
