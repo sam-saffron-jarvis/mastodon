@@ -645,6 +645,8 @@ class Account
 
     def column_names = COLUMN_NAMES
 
+    def protocols = PROTOCOLS
+
     def ignored_columns = %w(private_key)
 
     def model_name
@@ -2018,6 +2020,13 @@ class Account
     NotificationPolicy.find_by(account_id: id) || NotificationPolicy.new(account_id: id)
   end
 
+  def create_notification_policy!(attributes = {})
+    policy = NotificationPolicy.new(attributes)
+    policy.account = self
+    policy.save!
+    association(:notification_policy).target = policy
+  end
+
   def follow_recommendation_suppression
     FollowRecommendationSuppression.find_by(account_id: id)
   end
@@ -2035,11 +2044,16 @@ class Account
 
   def moved_to_account
     loaded, value = preloaded_value(:moved_to_account)
-    return value if loaded
+    return value if loaded && value&.id == moved_to_account_id
 
     live = moved_to_account_id ? Account.find_by(id: moved_to_account_id) : nil
     association(:moved_to_account).target = live
     live
+  end
+
+  def moved_to_account=(value)
+    self.moved_to_account_id = value&.id
+    association(:moved_to_account).target = value
   end
 
   def statuses = Status.where(account_id: id)

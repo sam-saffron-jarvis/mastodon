@@ -1677,7 +1677,15 @@ class User
   end
 
   def created_by_application
+    loaded, value = preloaded_value(:created_by_application)
+    return value if loaded && value&.id == created_by_application_id
+
     created_by_application_id ? Doorkeeper::Application.find_by(id: created_by_application_id) : nil
+  end
+
+  def created_by_application=(value)
+    self.created_by_application_id = value&.id
+    association(:created_by_application).target = value
   end
 
   def role
