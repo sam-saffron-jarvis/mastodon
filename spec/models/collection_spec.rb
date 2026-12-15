@@ -142,14 +142,18 @@ RSpec.describe Collection do
     context 'when called multiple times' do
       let(:account) { subject.account }
 
-      it 'memoizes results' do
-        subject.items_for.to_a
+      it 'memoizes accepted and owner-visible results separately', :aggregate_failures do
+        first_reads = capture_notifications('sql.qsql') do
+          expect(subject.items_for).to match_array(accepted_items)
+          expect(subject.items_for(account)).to match_array(accepted_items + [pending_item])
+        end
+        expect(first_reads.count { |event| event.payload[:label] == 'FeaturedCollections::Queries::CollectionItemsFor' }).to eq(2)
 
-        expect { subject.items_for.to_a }.to_not execute_queries
-
-        expect { subject.items_for(account).to_a }.to execute_queries
-
-        expect { subject.items_for(account).to_a }.to_not execute_queries
+        repeat_reads = capture_notifications('sql.qsql') do
+          expect(subject.items_for).to match_array(accepted_items)
+          expect(subject.items_for(account)).to match_array(accepted_items + [pending_item])
+        end
+        expect(repeat_reads).to be_empty
       end
     end
   end
@@ -240,6 +244,17 @@ RSpec.describe Collection do
       expect { collection.destroy }
         .to change(described_class, :count).by(-1)
         .and change(Notification, :count).by(-2)
+    end
+
+    it 'rolls back dependent notification deletes when the collection delete fails' do
+      collection
+      allow(FeaturedCollections::Queries::DeleteCollection).to receive(:call).and_wrap_original do |query, db, **binds|
+        query.call(db, **binds)
+        raise 'collection delete failed'
+      end
+
+      expect { expect { collection.destroy }.to raise_error('collection delete failed') }.not_to change(Notification, :count)
+      expect(Collection.find(collection.id)).to eq(collection)
     end
   end
 

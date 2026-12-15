@@ -126,9 +126,8 @@ class Collection
   def items_for(account = nil, include_accounts: false)
     @items_for ||= {}
     @items_for[[account&.id, include_accounts]] ||= begin
-      items = collection_items
-      items = items.select { |i| i.accepted? || i.pending? } if account == self.account
-      items = items.select(&:accepted?) unless account == self.account
+      owner_view = account&.id.present? && account.id == account_id
+      items = collection_items.select { |item| item.accepted? || (owner_view && item.pending?) }
       if account
         blocked_ids = Block.blocked_ids(account.id)
         items = items.reject { |i| blocked_ids.include?(i.account_id) } if blocked_ids.any?
@@ -319,8 +318,10 @@ class Collection
 
   def destroy
     if persisted?
-      Notification.where(activity_type: 'Collection', activity_id: id).destroy_all
-      self.class.write { |db| FeaturedCollections::Queries::DeleteCollection.call(db, id: id) }
+      self.class.write do |db|
+        Notification.where(activity_type: 'Collection', activity_id: id).destroy_all
+        FeaturedCollections::Queries::DeleteCollection.call(db, id: id)
+      end
     end
     mark_destroyed
     self

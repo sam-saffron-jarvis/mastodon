@@ -62,6 +62,15 @@ class CollectionItem
     super(attrs)
   end
 
+  def position=(value)
+    @position_assigned = !value.nil?
+    super
+  end
+
+  def position_before_type_cast
+    @attributes['position'].value_before_type_cast
+  end
+
   def state
     STATES[state_value] if state_value && state_value.between?(0, STATES.size - 1)
   end
@@ -196,44 +205,45 @@ class CollectionItem
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now unless new_record? && updated_at
-    persist_belongs_to_records!([@collection, @account])
-    self.collection_id = @collection.id if @collection&.id
-    self.account_id = @account.id if @account&.id
-    if new_record? && (position.blank? || position == 1)
-      self.position = self.class.read { |db| FeaturedCollections::Queries::CollectionItemMaxPosition.call(db, collection_id: collection_id) }.to_i + 1
+    if new_record? && !@position_assigned
+      next_position = self.class.read { |db| FeaturedCollections::Queries::CollectionItemMaxPosition.call(db, collection_id:) }.to_i + 1
+      _write_attribute('position', next_position)
     end
     if new_record? && local_item_with_remote_account? && activity_uri.blank? && collection&.account
       self.activity_uri = [ActivityPub::TagManager.instance.uri_for(collection.account), '/feature_requests/', SecureRandom.uuid].join
     end
     return false if validate && !valid?
 
-    binds = {
-      activity_uri: activity_uri, approval_last_verified_at: approval_last_verified_at&.getutc&.floor(6),
-      approval_uri: approval_uri, object_uri: object_uri, position: position || 1, state: state_value || 0,
-      uri: uri, account_id: account_id, collection_id: collection&.id || collection_id,
-      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
-    }
     was_new = new_record?
     row = self.class.write do |db|
-      if was_new
-        result = FeaturedCollections::Queries::InsertCollectionItem.call(db, id:, **binds)
-        FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id:, delta: 1)
-        result
-      else
-        FeaturedCollections::Queries::UpdateCollectionItem.call(db, id:, **binds.except(:created_at))
-      end
+      persist_belongs_to_records!([@collection, @account])
+      self.collection_id = @collection.id if @collection&.id
+      self.account_id = @account.id if @account&.id
+      persist_item(db, was_new:)
     end
     raise Mastodon::Persistence::RecordNotFound unless row
 
     row.to_h.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
     mark_persisted
     true
-  rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
-
-    raise
   end
+
+  def persist_item(db, was_new:)
+    binds = {
+      activity_uri: activity_uri, approval_last_verified_at: approval_last_verified_at&.getutc&.floor(6),
+      approval_uri: approval_uri, object_uri: object_uri, position: position || 1, state: state_value || 0,
+      uri: uri, account_id: account_id, collection_id: collection&.id || collection_id,
+      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+    }
+    if was_new
+      result = FeaturedCollections::Queries::InsertCollectionItem.call(db, id:, **binds)
+      FeaturedCollections::Queries::IncrementCollectionItemCount.call(db, collection_id:, delta: 1)
+      result
+    else
+      FeaturedCollections::Queries::UpdateCollectionItem.call(db, id:, **binds.except(:created_at))
+    end
+  end
+  private :persist_item
 
   def save!(**)
     raise Mastodon::Persistence::RecordInvalid, self unless save(**)

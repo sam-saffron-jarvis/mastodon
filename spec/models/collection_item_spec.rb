@@ -6,9 +6,26 @@ RSpec.describe CollectionItem do
   describe 'Validations' do
     subject { Fabricate.build(:collection_item) }
 
-    it { is_expected.to define_enum_for(:state) }
+    it 'persists and reloads each named state' do
+      collection = Fabricate(:collection)
+      %i(pending accepted rejected revoked).each do |state|
+        item = Fabricate(:collection_item, collection:, state:)
+        expect(item.reload.state).to eq(state.to_s)
+      end
+    end
 
-    it { is_expected.to validate_numericality_of(:position).only_integer.is_greater_than(0) }
+    it 'rejects unknown states and a position that is not a positive integer', :aggregate_failures do
+      subject.state = :unknown
+      expect(subject).not_to be_valid
+      expect(subject.errors[:state]).not_to be_empty
+
+      subject.state = :pending
+      [0, -1, '1garbage', '1.5', 'abc'].each do |value|
+        subject.position = value
+        expect(subject).not_to be_valid
+        expect(subject.errors[:position]).not_to be_empty
+      end
+    end
 
     context 'when account inclusion is accepted' do
       subject { Fabricate.build(:collection_item, state: :accepted) }
@@ -75,10 +92,27 @@ RSpec.describe CollectionItem do
       expect(custom_item.position).to eq 7
     end
 
-    it 'automatically sets the position if excplicitly set to `nil`' do
+    it 'automatically sets the position if explicitly set to `nil`' do
       item = collection.collection_items.create!(account:, position: nil)
 
       expect(item.position).to eq 1
+    end
+
+    it 'keeps an explicit first position when other members already exist' do
+      collection.collection_items.create!(account:, position: 5)
+      item = collection.collection_items.create!(account: other_account, position: 1)
+
+      expect(item.reload.position).to eq(1)
+      expect(collection.reload.item_count).to eq(2)
+      expect(collection.collection_items.map(&:id).first).to eq(item.id)
+    end
+
+    it 'does not persist unsaved associations or increment counts for an invalid position', :aggregate_failures do
+      item = Fabricate.build(:collection_item, position: '1garbage')
+
+      expect { expect(item.save).to be(false) }.not_to change(Collection, :count)
+      expect(item.account).to be_new_record
+      expect(item.collection).to be_new_record
     end
 
     it 'automatically sets `activity_uri` when account is remote' do
