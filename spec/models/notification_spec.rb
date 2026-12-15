@@ -226,6 +226,50 @@ RSpec.describe Notification do
     GroupedNotificationPage.new(account.id, limit: 4, filters: {}, cursors:, include_filtered: true).load.map(&:id)
   end
 
+  describe '.destroy_for_activity' do
+    it 'reconciles each affected inbox request across batches but retains unrelated notifications', :aggregate_failures do
+      sender = Fabricate(:account)
+      first = Fabricate(:account)
+      second = Fabricate(:account)
+      activity = Fabricate(:status, account: sender)
+      another_activity = Fabricate(:status, account: sender)
+      removed = [first, second].map do |recipient|
+        Fabricate(:notification, account: recipient, activity:, type: :mention, filtered: true)
+      end
+      retained = Fabricate(:notification, account: second, activity: another_activity, type: :mention, filtered: true)
+      first_request = NotificationRequest.create!(account: first, from_account: sender, last_status: activity)
+      second_request = NotificationRequest.create!(account: second, from_account: sender, last_status: another_activity)
+      stub_const('Notification::CLEANUP_BATCH_SIZE', 1)
+
+      described_class.destroy_for_activity(activity)
+
+      expect(removed.map { |notification| described_class.exists?(notification.id) }).to all(be(false))
+      expect(NotificationRequest.exists?(first_request.id)).to be(false)
+      expect(second_request.reload.notifications_count).to eq(1)
+      expect(retained.reload).to be_filtered
+    end
+  end
+
+  context 'with the standalone writer', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'uses only the granted owner-and-sender write when removing a blocked sender’s notifications' do
+      recipient = Fabricate(:account)
+      sender = Fabricate(:account)
+      other_status = Fabricate(:status)
+      sender_status = Fabricate(:status, account: sender)
+      blocked = Fabricate(:notification, account: recipient, activity: sender_status)
+      other_sender = Fabricate(:notification, account: recipient, activity: other_status)
+      other_recipient = Fabricate(:notification, activity: sender_status)
+
+      with_standalone_writer { NotificationInbox.remove_from_sender(recipient.id, sender.id) }
+
+      expect(Notification.exists?(blocked.id)).to be(false)
+      expect(Notification.exists?(other_sender.id)).to be(true)
+      expect(Notification.exists?(other_recipient.id)).to be(true)
+    end
+  end
+
   it 'keeps preloaded nil values without querying, then replaces them on reload' do
     status = Fabricate(:status)
     notification = Fabricate(:notification, type: :status, activity: status)
