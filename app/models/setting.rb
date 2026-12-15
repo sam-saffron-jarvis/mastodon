@@ -128,7 +128,7 @@ class Setting
       key = var_name.to_s
       now = Time.now.utc
       encoded = value.to_yaml
-      row = write(UPDATE_LABEL) do |db|
+      row = write([INSERT_LABEL, UPDATE_LABEL]) do |db|
         existing = SettingQueries::RecordByKey.call(db, var: key)
         if existing
           SettingQueries::Update.call(db, id: existing.id, value: encoded, updated_at: now)
@@ -154,7 +154,7 @@ class Setting
 
     def write(label)
       if Mastodon::QsqlRuntime.ar_free?
-        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: Array(label)) { |db| yield db }
       else
         Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
