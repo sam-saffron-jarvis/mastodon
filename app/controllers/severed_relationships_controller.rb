@@ -8,7 +8,7 @@ class SeveredRelationshipsController < ApplicationController
   before_action :set_event, only: [:following, :followers]
 
   def index
-    @events = AccountRelationshipSeveranceEvent.where(account: current_account)
+    @events = AccountRelationshipSeveranceEvent.for_account(current_account.id)
   end
 
   def following
@@ -26,27 +26,27 @@ class SeveredRelationshipsController < ApplicationController
   private
 
   def set_event
-    @event = AccountRelationshipSeveranceEvent.where(account: current_account).find(params[:id])
+    @event = AccountRelationshipSeveranceEvent.fetch_for_account!(current_account.id, params[:id])
   end
 
   def following_data
     CSV.generate(headers: ['Account address', 'Show boosts', 'Notify on new posts', 'Languages'], write_headers: true) do |csv|
-      @event.severed_relationships.active.about_local_account(current_account).includes(:remote_account).reorder(id: :desc).each do |follow|
-        csv << [acct(follow.target_account), follow.show_reblogs, follow.notify, follow.languages&.join(', ')]
+      @event.following_export_rows.each do |follow|
+        csv << [acct(follow), follow.show_reblogs, follow.notify, follow.languages&.join(', ')]
       end
     end
   end
 
   def followers_data
     CSV.generate(headers: ['Account address'], write_headers: true) do |csv|
-      @event.severed_relationships.passive.about_local_account(current_account).includes(:remote_account).reorder(id: :desc).each do |follow|
-        csv << [acct(follow.account)]
+      @event.followers_export_rows.each do |follow|
+        csv << [acct(follow)]
       end
     end
   end
 
-  def acct(account)
-    account.local? ? account.local_username_and_domain : account.acct
+  def acct(row)
+    "#{row.username}@#{row.domain || Rails.configuration.x.local_domain}"
   end
 
   def filename

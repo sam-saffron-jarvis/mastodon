@@ -15,26 +15,6 @@ class RelationshipSeveranceEvent
   attribute :created_at, :datetime
   attribute :updated_at, :datetime
 
-  class Collection
-    include Enumerable
-    def initialize(rows) = @rows = rows
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    def empty? = @rows.empty?
-    def any?(*a, &b) = @rows.any?(*a, &b)
-    def first = @rows.first
-    def last = @rows.last
-    def size = @rows.size
-    alias length size
-    def count = @rows.size
-    def find_each(&b) = @rows.each(&b)
-    def includes(*) = self
-    def find(id)
-      @rows.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find RelationshipSeveranceEvent with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes) = @rows.find { |r| attributes.all? { |k, v| r.public_send(k.to_s) == v } }
-  end
-
   class << self
     def table_name = 'relationship_severance_events'
     def i18n_scope = :activerecord
@@ -60,57 +40,22 @@ class RelationshipSeveranceEvent
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
-    def find(id)
-      row = read { |db| RelationshipSeveranceEventQueries::Find.call(db, id: id.to_i) }
-      return instantiate(row.attributes) if row
+    def lookup(id)
+      id = Account.cast_id(id)
+      return if id.nil?
 
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find RelationshipSeveranceEvent with 'id'=#{id.inspect}"
+      row = read { |db| RelationshipSeveranceEventQueries::Find.call(db, id:) }
+      instantiate(row.attributes) if row
     end
 
-    def find_by(attributes)
-      where(attributes).first
-    end
-
-    def where(conditions = nil)
-      conditions = (conditions || {}).transform_keys(&:to_sym)
-      parts = []
-      binds = {}
-      conditions.each do |key, value|
-        case key
-        when :id
-          if value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :about_account
-          parts << :about_account
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :account
-          parts << :about_account
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        else
-          raise NotImplementedError, "unsupported RelationshipSeveranceEvent filter #{key}"
-        end
+    def mark_domain_purged!(domain)
+      write do |db|
+        RelationshipSeveranceEventQueries::MarkDomainPurged.call(db, domain:, types: TYPES.values_at('domain_block', 'user_domain_block'))
       end
-      rows = parts.empty? ? read { |db| RelationshipSeveranceEventQueries::Collection.call(db) } : read { |db| RelationshipSeveranceEventQueries::Collection.variant(*parts).call(db, **binds) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
     end
 
-    def about_local_account(account)
-      where(about_account: account)
-    end
-
-    def create(attributes = nil)
-      record = new(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil)
-      record = new(attributes)
+    def record_domain_block!(domain, initiated_by_account:)
+      record = new(type: initiated_by_account ? :user_domain_block : :domain_block, target_name: domain)
       record.save!
       record
     end

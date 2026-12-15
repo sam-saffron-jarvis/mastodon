@@ -12,7 +12,7 @@ class PurgeDomainService < BaseService
   end
 
   def purge_relationship_severance_events!
-    RelationshipSeveranceEvent.where(type: [:domain_block, :user_domain_block], target_name: @domain).in_batches.update_all(purged: true)
+    RelationshipSeveranceEvent.mark_domain_purged!(@domain)
   end
 
   def purge_accounts!

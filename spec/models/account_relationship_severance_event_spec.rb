@@ -17,4 +17,20 @@ RSpec.describe AccountRelationshipSeveranceEvent do
       it { is_expected.to eq('host.example-2026-03-15') }
     end
   end
+
+  describe '.record_for_account!' do
+    it 'snapshots both directions for the specific account and event' do
+      account = Fabricate(:account)
+      event = Fabricate(:relationship_severance_event)
+      Fabricate(:severed_relationship, relationship_severance_event: event, local_account: account, direction: :active)
+      Fabricate(:severed_relationship, relationship_severance_event: event, local_account: account, direction: :active)
+      Fabricate(:severed_relationship, relationship_severance_event: event, local_account: account, direction: :passive)
+      Fabricate(:severed_relationship, relationship_severance_event: event, direction: :passive)
+      Fabricate(:severed_relationship, local_account: account, direction: :passive)
+
+      record = described_class.record_for_account!(account: account, relationship_severance_event: event)
+
+      expect(described_class.fetch_for_account!(account.id, record.id)).to have_attributes(following_count: 2, followers_count: 1)
+    end
+  end
 end

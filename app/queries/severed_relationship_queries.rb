@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 module SeveredRelationshipQueries
   extend Qsql::Queries
 
@@ -18,6 +20,22 @@ module SeveredRelationshipQueries
     .optional(:chronological, order: 'ORDER BY s.id ASC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
+  CountsForAccount = one <<~SQL
+    SELECT count(*) FILTER (WHERE direction = 0) AS followers_count,
+           count(*) FILTER (WHERE direction = 1) AS following_count
+    FROM severed_relationships
+    WHERE local_account_id = :local_account_id AND relationship_severance_event_id = :relationship_severance_event_id
+  SQL
+
+  ExportForAccount = many <<~SQL
+    SELECT a.username, a.domain, s.show_reblogs, s.notify, to_jsonb(s.languages) AS languages
+    FROM severed_relationships s
+    JOIN accounts a ON a.id = s.remote_account_id
+    WHERE s.local_account_id = :local_account_id AND s.relationship_severance_event_id = :relationship_severance_event_id
+      AND s.direction = :direction
+    ORDER BY s.id DESC
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO severed_relationships (direction, languages, notify, show_reblogs, created_at, updated_at, local_account_id, relationship_severance_event_id, remote_account_id)
     VALUES (:direction_value, :languages::varchar[], :notify, :show_reblogs, :created_at, :updated_at, :local_account_id, :relationship_severance_event_id, :remote_account_id)

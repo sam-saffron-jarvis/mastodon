@@ -54,7 +54,7 @@ class BlockDomainService < BaseService
     # find_in_batches and perform_bulk both default to batches of 1000
     @domain_block_event.affected_local_accounts.reorder(nil).find_in_batches do |accounts|
       notification_jobs_args = accounts.map do |account|
-        event = AccountRelationshipSeveranceEvent.create!(account:, relationship_severance_event: @domain_block_event)
+        event = AccountRelationshipSeveranceEvent.record_for_account!(account:, relationship_severance_event: @domain_block_event)
         [account.id, event.id, 'AccountRelationshipSeveranceEvent', 'severed_relationships']
       end
 
@@ -67,6 +67,6 @@ class BlockDomainService < BaseService
   end
 
   def domain_block_event
-    @domain_block_event ||= RelationshipSeveranceEvent.create!(type: :domain_block, target_name: blocked_domain)
+    @domain_block_event ||= RelationshipSeveranceEvent.record_domain_block!(blocked_domain, initiated_by_account: false)
   end
 end

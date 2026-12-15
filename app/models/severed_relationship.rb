@@ -302,7 +302,7 @@ class SeveredRelationship
 
   def local_account = assigned_association(:local_account) || Account.find_by(id: local_account_id)
   def remote_account = assigned_association(:remote_account) || Account.find_by(id: remote_account_id)
-  def relationship_severance_event = assigned_association(:relationship_severance_event) || RelationshipSeveranceEvent.find_by(id: relationship_severance_event_id)
+  def relationship_severance_event = assigned_association(:relationship_severance_event) || RelationshipSeveranceEvent.lookup(relationship_severance_event_id)
   def local_account=(value)
     remember_association(:local_account, value)
     self.local_account_id = value&.id
