@@ -12,6 +12,7 @@ module AccountMerge::Transfer
       raise Mastodon::Persistence::RecordNotFound unless ids.size == 2
 
       now = Time.now.utc
+      StatusPins::Queries::Transfer.call(db, from_id:, into:, now:)
       AccountMerge::Queries::BlockedEmailReferences.call(db, from_id:, into:, now:)
       AccountMerge::Queries::WarningSubjects.call(db, from_id:, into:, now:)
       AccountMerge::Queries::AppealAuthors.call(db, from_id:, into:, now:)

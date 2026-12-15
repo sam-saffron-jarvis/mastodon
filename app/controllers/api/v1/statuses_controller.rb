@@ -115,7 +115,7 @@ class Api::V1::StatusesController < Api::BaseController
     json = render_to_body json: @status, serializer: REST::StatusSerializer, source_requested: true
 
     @status.discard_with_reblogs
-    StatusPin.find_by(status: @status)&.destroy
+    StatusPin.for_status(@status.id)&.destroy
     @status.account.statuses_count = @status.account.statuses_count - 1
 
     RemovalWorker.perform_async(@status.id, { 'redraft' => !truthy_param?(:delete_media) })

@@ -18,7 +18,7 @@ class Api::V1::Statuses::PinsController < Api::V1::Statuses::BaseController
   def destroy
     # Destroy can rewind the author's cleanup cursor before Remove is sent.
     native_write(:status_unpin) { nil }
-    pin = StatusPin.find_by(account: current_account, status: @status)
+    pin = StatusPin.for_pair(account_id: current_account.id, status_id: @status.id)
 
     if pin
       pin.destroy!

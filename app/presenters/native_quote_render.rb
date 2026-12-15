@@ -19,7 +19,6 @@ class NativeQuoteRender
   }.freeze
   AR_VERSION = Gem::Version.new('8.1.4.1')
   REBLOG_SQL = 'SELECT 1 AS one FROM "statuses" WHERE "statuses"."deleted_at" IS NULL AND "statuses"."reblog_of_id" = $1 AND "statuses"."account_id" = $2 LIMIT $3'
-  PIN_SQL = 'SELECT 1 AS one FROM "status_pins" WHERE "status_pins"."account_id" = $1 AND "status_pins"."status_id" = $2 LIMIT $3'
   INTEGER_RESULT = [(defined?(ActiveRecord::Type::Integer) ? ActiveRecord::Type::Integer.new(limit: 4) : ActiveModel::Type::Integer.new(limit: 4))].freeze
   VISIBILITY_NEUTRAL_OPTIONS = /\A(?:-c (?:lock_timeout=\d+|statement_timeout=\d+|jit=(?:on|off))(?:\s+|\z))*\z/
 
@@ -30,7 +29,7 @@ class NativeQuoteRender
       current_account.blocked_by?(author, source: NativeQuoteBlockReads)
     end
   end
-  private_constant :ASSOCIATIONS, :AR_VERSION, :REBLOG_SQL, :PIN_SQL, :INTEGER_RESULT, :VISIBILITY_NEUTRAL_OPTIONS, :RenderPolicy
+  private_constant :ASSOCIATIONS, :AR_VERSION, :REBLOG_SQL, :INTEGER_RESULT, :VISIBILITY_NEUTRAL_OPTIONS, :RenderPolicy
 
   def self.prepare_direct_reads
     return if Status.respond_to?(:plain_record?) && Status.plain_record?
@@ -170,16 +169,9 @@ class NativeQuoteRender
   end
 
   def pinned(status, viewer)
-    return yield unless status_viewer?(status, viewer) && unscoped?(StatusPin)
+    return yield unless status_viewer?(status, viewer)
 
-    read = ->(db) { NativeTimelineRelationshipQueries::RenderPinned.call(db, viewer_id: viewer.id, status_id: status.id) }
-    if direct_reflection?(viewer, :status_pins, StatusPin, 'account_id')
-      result = read_direct_flag(StatusPin.where(account_id: viewer.id), { status_id: status.id }, PIN_SQL, [viewer.id, status.id, 1], &read)
-      return result unless result.nil?
-    end
-
-    result = read_flag(viewer.status_pins, { status: }, PIN_SQL, [viewer.id, status.id, 1], &read)
-    result.nil? ? yield : result
+    StatusPin.exists?(account: viewer, status:)
   end
 
   def favourited?(status, viewer)

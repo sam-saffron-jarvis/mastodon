@@ -12,7 +12,6 @@ module Account::Merging
     raise ArgumentError, 'expected two persisted accounts' unless old_id && id && old_id != id
 
     move(Status, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
-    move(StatusPin, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     move(MediaAttachment, account_id: old_id) { |row| row.update!(account_id: id) }
     move(Poll, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     move(Report, account_id: old_id) { |row| row.update!(account_id: id) }

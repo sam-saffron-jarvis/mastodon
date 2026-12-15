@@ -46,7 +46,6 @@ module StatusGraphQueries
   CountQuotes = value 'SELECT COUNT(*) FROM quotes'
   CountMentions = value 'SELECT COUNT(*) FROM mentions'
   CountMediaAttachments = value 'SELECT COUNT(*) FROM media_attachments'
-  CountStatusPins = value 'SELECT COUNT(*) FROM status_pins'
   CountStatusEdits = value 'SELECT COUNT(*) FROM status_edits'
   CountPreviewCards = value 'SELECT COUNT(*) FROM preview_cards'
   CountTaggedObjects = value 'SELECT COUNT(*) FROM tagged_objects'
@@ -242,10 +241,6 @@ module StatusGraphQueries
     WHERE s.account_id = :account_id AND s.reblog_of_id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
   SQL
 
-  PinnedStatusIds = many(<<~SQL).skip_if_empty(:ids)
-    SELECT p.status_id FROM status_pins p
-    WHERE p.account_id = :account_id AND p.status_id = ANY(:ids::bigint[])
-  SQL
 
   FindStatusByUri = one <<~SQL
     SELECT s.* FROM statuses s
@@ -608,16 +603,6 @@ module StatusGraphQueries
     SELECT p.* FROM polls p WHERE p.account_id = :account_id ORDER BY p.id
   SQL
 
-  StatusPinPair = one 'SELECT * FROM status_pins WHERE account_id = :account_id AND status_id = :status_id LIMIT 1'
-  StatusPinByStatus = one 'SELECT * FROM status_pins WHERE status_id = :status_id LIMIT 1'
-  StatusPinByAccount = one 'SELECT * FROM status_pins WHERE account_id = :account_id LIMIT 1'
-  StatusPinsByAccount = many 'SELECT * FROM status_pins WHERE account_id = :account_id ORDER BY id'
-  StatusPinIdsByAccount = many 'SELECT status_id FROM status_pins WHERE account_id = :account_id ORDER BY id'
-  PinnedStatusesForAccount = many <<~SQL
-    SELECT s.* FROM status_pins p JOIN statuses s ON s.id = p.status_id
-    WHERE p.account_id = :account_id AND s.deleted_at IS NULL
-    ORDER BY p.created_at DESC, p.id DESC
-  SQL
 
   MentionsForStatus = many <<~SQL
     SELECT m.* FROM mentions m WHERE m.status_id = :status_id ORDER BY m.id
@@ -1045,18 +1030,6 @@ module StatusGraphQueries
   SQL
   DeleteStatusEdit = exec 'DELETE FROM status_edits WHERE id = :id'
 
-  FindStatusPin = one 'SELECT * FROM status_pins WHERE id = :id'
-  InsertStatusPin = one <<~SQL
-    INSERT INTO status_pins (account_id, status_id, created_at, updated_at)
-    VALUES (:account_id, :status_id, :created_at, :updated_at) RETURNING *
-  SQL
-  LockPinOwner = one 'SELECT id FROM accounts WHERE id = :id FOR NO KEY UPDATE'
-  UpdateStatusPin = one <<~SQL
-    UPDATE status_pins SET account_id = :account_id, status_id = :status_id, updated_at = :updated_at
-    WHERE id = :id RETURNING *
-  SQL
-  DeleteStatusPin = exec 'DELETE FROM status_pins WHERE id = :id'
-  StatusPinsForAccount = many 'SELECT * FROM status_pins WHERE account_id = :account_id AND status_id = ANY(:ids::bigint[])'
 
   StatusTrendsOrdered = many <<~SQL
     SELECT * FROM status_trends WHERE TRUE /*allowed*/ ORDER BY score DESC, id DESC

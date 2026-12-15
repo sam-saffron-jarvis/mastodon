@@ -1953,6 +1953,7 @@ class Account
     AccountReachFilter.remove_for_account(id)
     AccountMigration.delete_history_for_account(id)
     AccountDomainBlock.delete_for_account(id)
+    StatusPin.delete_for_account(id)
     AccountStatusesCleanupPolicy.delete_for_account(id)
     destroy_dependent_rows
     true
@@ -1968,7 +1969,7 @@ class Account
       [NotificationRequest, :account_id], [Notification, :account_id],
       [Notification, :from_account_id], [Poll, :account_id],
       [ReportNote, :account_id], [Report, :account_id], [Report, :target_account_id],
-      [StatusPin, :account_id], [Status, :account_id], [Keypair, :account_id],
+      [Status, :account_id], [Keypair, :account_id],
       [EmailSubscription, :account_id], [GeneratedAnnualReport, :account_id],
       [AccountDeletionRequest, :account_id], [FollowRecommendationSuppression, :account_id],
       [NotificationPolicy, :account_id],
@@ -2227,7 +2228,6 @@ class Account
   def reports = Report.where(account_id: id)
   def targeted_reports = Report.targeting_account(id)
   def polls = Poll.where(account_id: id)
-  def status_pins = StatusPin.where(account_id: id)
   def account_warnings = AccountWarning.where(account_id: id)
   def strikes = AccountWarning.where(target_account_id: id)
   def account_moderation_notes = AccountModerationNote.authored_by(id)
@@ -2322,7 +2322,7 @@ class Account
   end
 
   def pinned_statuses
-    StatusPin::PinnedStatuses.new(self)
+    StatusPin.pinned_statuses(self)
   end
 
   def featured_tags
@@ -2947,7 +2947,7 @@ class Account
 
     Status.find_by(account_id: id, reblog_of_id: proper.id).present?
   end
-  def pinned?(status) = status_pins.exists?(status: status)
+  def pinned?(status) = StatusPin.exists?(account: self, status:)
 
   def status_matches_filters(status)
     active_filters = FilterCache.for_account(id)

@@ -22,7 +22,7 @@ class RemoveStatusService < BaseService
     with_redis_lock("distribute:#{@status.id}") do
       @status.discard_with_reblogs
 
-      StatusPin.find_by(status: @status)&.destroy
+      StatusPin.for_status(@status.id)&.destroy
 
       remove_from_self if @account.local?
       remove_from_followers

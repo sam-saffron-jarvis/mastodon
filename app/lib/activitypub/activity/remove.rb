@@ -28,7 +28,7 @@ class ActivityPub::Activity::Remove < ActivityPub::Activity
 
     return unless !status.nil? && status.account_id == @account.id
 
-    pin = StatusPin.find_by(account: @account, status: status)
+    pin = StatusPin.for_pair(account_id: @account.id, status_id: status&.id)
     pin&.destroy
   end
 

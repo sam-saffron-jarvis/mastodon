@@ -264,8 +264,8 @@ RSpec.describe 'Accounts show response' do
 
         before do
           status_media.media_attachments << Fabricate(:media_attachment, account: account, type: :image)
-          account.pinned_statuses << status_pinned
-          account.pinned_statuses << status_private
+          StatusPin.create!(account:, status: status_pinned)
+          StatusPin.create!(account:, status: status_private)
         end
 
         context 'with a normal account in an RSS request' do

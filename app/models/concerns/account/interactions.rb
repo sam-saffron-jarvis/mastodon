@@ -228,7 +228,7 @@ module Account::Interactions
   end
 
   def pinned?(status)
-    status_pins.exists?(status: status)
+    StatusPin.exists?(account: self, status:)
   end
 
   def status_matches_filters(status)

@@ -58,12 +58,12 @@ class StatusPin
 
   class << self
     def count
-      read { |db| StatusGraphQueries::CountStatusPins.call(db) }
+      read { |db| StatusPins::Queries::CountStatusPins.call(db) }
     end
 
     def find_one(id)
       cast = cast_id(id)
-      row = (read { |db| StatusGraphQueries::FindStatusPin.call(db, id: cast) } if cast)
+      row = (read { |db| StatusPins::Queries::FindStatusPin.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find StatusPin with 'id'=#{id.inspect}"
@@ -83,120 +83,47 @@ class StatusPin
       record
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      return super if attrs.keys == [:id]
+    def for_pair(account_id:, status_id:)
+      return unless account_id && status_id
 
-      attrs[:account_id] = attrs.delete(:account)&.id if attrs.key?(:account)
-      attrs[:status_id] = attrs.delete(:status)&.id if attrs.key?(:status)
-      query = case attrs.keys.sort
-              when %i(account_id status_id) then StatusGraphQueries::StatusPinPair
-              when [:status_id] then StatusGraphQueries::StatusPinByStatus
-              when [:account_id] then StatusGraphQueries::StatusPinByAccount
-              else raise ArgumentError, "Unsupported StatusPin condition: #{attributes.inspect}"
-              end
-      binds = attrs.transform_values { |value| cast_id(value) }
-      return if binds.value?(nil)
-
-      row = read { |db| query.call(db, **binds) }
-      row && instantiate(row.to_h)
+      row = read { |db| StatusPins::Queries::StatusPinPair.call(db, account_id:, status_id:) }
+      instantiate(row.to_h) if row
     end
 
-    def exists?(attributes)
-      find_by(attributes).present?
+    def for_status(status_id)
+      return unless status_id
+
+      row = read { |db| StatusPins::Queries::StatusPinByStatus.call(db, status_id:) }
+      instantiate(row.to_h) if row
     end
 
-    class IdList < Array
-      def select(*columns, &block)
-        return super(&block) if block || columns.empty?
+    def exists?(account:, status:)
+      return false unless account&.id && status&.id
 
-        self
-      end
+      read { |db| NativeTimelineRelationshipQueries::RenderPinned.call(db, viewer_id: account.id, status_id: status.id) }
     end
 
-    class Pins
-      include Enumerable
-
-      def initialize(account_id)
-        @account_id = account_id
-      end
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def to_a
-        @to_a ||= StatusPin.read { |db| StatusGraphQueries::StatusPinsByAccount.call(db, account_id: @account_id) }
-          .map { |row| StatusPin.instantiate(row.to_h.stringify_keys) }
-      end
-      alias to_ary to_a
-
-      def select(*columns, &block)
-        return to_a.select(&block) if block || columns.empty?
-
-        IdList.new(to_a.map(&columns.first))
-      end
-
-      def count(*args, &block) = args.any? || block ? to_a.count(*args, &block) : to_a.size
-      def exists?(conditions = nil)
-        return !to_a.empty? if conditions.nil?
-
-        attrs = conditions.to_h.symbolize_keys
-        if attrs.key?(:status)
-          value = attrs.delete(:status)
-          attrs[:status_id] = value.respond_to?(:id) ? value.id : value
-        end
-        if attrs.key?(:account)
-          value = attrs.delete(:account)
-          attrs[:account_id] = value.respond_to?(:id) ? value.id : value
-        end
-        to_a.any? { |pin| attrs.all? { |key, value| pin.public_send(key) == value } }
-      end
-      def reorder(*) = self
-      def find_each(&block) = to_a.each(&block)
-
-      def empty? = to_a.empty?
-      def size = to_a.size
-      def first(*) = to_a.first(*)
-      def last(*) = to_a.last(*)
+    def count_for_account(account_id)
+      read { |db| StatusPins::Queries::CountForAccount.call(db, account_id:) }
     end
 
-    def where(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      return Pins.new(attrs[:account_id]) if attrs.keys == [:account_id]
-      return Status::Collection.new { [find_by(attrs)].compact } if attrs.keys.sort == %i(account_id status_id)
-
-      raise ArgumentError, "Unsupported StatusPin condition: #{attributes.inspect}"
+    def status_ids(account_id)
+      read { |db| StatusPins::Queries::StatusPinIdsByAccount.call(db, account_id:) }
     end
-  end
 
-  class PinnedStatuses < Status::Collection
-    def initialize(account)
-      @account = account
-      super() do
-        next [] unless @account.persisted?
+    def pinned_statuses(account)
+      return [] unless account.persisted?
 
-        Status.read { |db| StatusGraphQueries::PinnedStatusesForAccount.call(db, account_id: @account.id) }
-          .map do |row|
-            status = Status.instantiate(row.to_h)
-            status.preload_account(@account) if status.account_id == @account.id
-            status
-          end
+      rows = read { |db| StatusPins::Queries::PinnedStatusesForAccount.call(db, account_id: account.id) }
+      rows.map do |row|
+        status = Status.instantiate(row.to_h)
+        status.preload_account(account) if status.account_id == account.id
+        status
       end
     end
 
-    def <<(*statuses)
-      StatusPin.write do
-        statuses.flatten.each do |status|
-          next if StatusPin.exists?(account: @account, status: status)
-
-          StatusPin.create!(account: @account, status: status)
-        end
-      end
-      @to_a = nil
-      self
+    def delete_for_account(account_id)
+      write { |db| StatusPins::Queries::DeleteForAccount.call(db, account_id:) }
     end
   end
 
@@ -212,9 +139,9 @@ class StatusPin
       next false if validate && !valid_with_locked_status?(db)
 
       row = if new_record?
-              StatusGraphQueries::InsertStatusPin.call(db, account_id: account_id, status_id: status_id, created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6))
+              StatusPins::Queries::InsertStatusPin.call(db, account_id: account_id, status_id: status_id, created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6))
             else
-              StatusGraphQueries::UpdateStatusPin.call(db, id: id, account_id: account_id, status_id: status_id, updated_at: updated_at.getutc.floor(6))
+              StatusPins::Queries::UpdateStatusPin.call(db, id: id, account_id: account_id, status_id: status_id, updated_at: updated_at.getutc.floor(6))
             end
       next false unless row
 
@@ -222,15 +149,6 @@ class StatusPin
       mark_persisted
       true
     end
-  end
-
-  def update_attribute(name, value)
-    raise ArgumentError, 'Unsupported status pin column' unless %w(account_id status_id).include?(name.to_s)
-
-    public_send(:"#{name}=", value)
-    remove_instance_variable(:@account) if defined?(@account) && name.to_sym == :account_id
-    remove_instance_variable(:@status) if defined?(@status) && name.to_sym == :status_id
-    save(validate: false)
   end
 
   def save!(**)
@@ -241,7 +159,7 @@ class StatusPin
 
   def destroy
     if persisted?
-      self.class.write { |db| StatusGraphQueries::DeleteStatusPin.call(db, id: id) }
+      self.class.write { |db| StatusPins::Queries::DeleteStatusPin.call(db, id: id) }
       invalidate_cleanup_info
     end
     mark_destroyed
@@ -259,7 +177,7 @@ class StatusPin
     end
 
     # Serialize local pin-limit checks for the owner across different posts.
-    StatusGraphQueries::LockPinOwner.call(db, id: account_id) if account_local?
+    StatusPins::Queries::LockPinOwner.call(db, id: account_id) if account_local?
     row = StatusGraphQueries::LockStatus.call(db, id: status_id) if status_id
     if row.nil? || row.deleted_at
       errors.add(:status, :required)

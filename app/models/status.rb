@@ -1602,7 +1602,7 @@ class Status
       ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
       return {} if ids.empty?
 
-      read { |db| StatusGraphQueries::PinnedStatusIds.call(db, account_id: account_id, ids: ids) }
+      read { |db| StatusPins::Queries::PinnedStatusIds.call(db, account_id: account_id, ids: ids) }
         .to_h { |row| [row.status_id, true] }
     end
 
