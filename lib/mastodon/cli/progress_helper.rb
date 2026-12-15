@@ -3,7 +3,7 @@
 dev_null = Logger.new(File::NULL)
 
 Rails.logger                 = dev_null
-ActiveRecord::Base.logger    = dev_null
+ActiveRecord::Base.logger    = dev_null unless Mastodon::QsqlRuntime.ar_free?
 ActiveJob::Base.logger       = dev_null
 HttpLog.configuration.logger = dev_null if defined?(HttpLog)
 Paperclip.options[:log]      = false
@@ -48,8 +48,12 @@ module Mastodon::CLI
             progress.log("Processing #{item.id}") if options[:verbose]
 
             Chewy.strategy(:mastodon) do
-              result = ActiveRecord::Base.connection_pool.with_connection do
-                yield(item)
+              result = begin
+                if Mastodon::QsqlRuntime.ar_free?
+                  yield(item)
+                else
+                  ActiveRecord::Base.connection_pool.with_connection { yield(item) }
+                end
               ensure
                 RedisConnection.pool.checkin if Thread.current[:redis]
                 Thread.current[:redis] = nil
