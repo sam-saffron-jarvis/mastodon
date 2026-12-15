@@ -264,7 +264,6 @@ module Mastodon
         Admin::ServerCheckQueries::Insert
         Admin::ServerCheckQueries::Update
         Admin::ServerCheckQueries::Delete
-        Admin::ServerCheckQueries::DeleteAll
       ).freeze,
       email_subscription_write: %w(
         EmailSubscriptionQueries::Insert

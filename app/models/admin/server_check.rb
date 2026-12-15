@@ -23,7 +23,6 @@ class Admin::ServerCheck
   INSERT_LABEL = 'Admin::ServerCheckQueries::Insert'.freeze
   UPDATE_LABEL = 'Admin::ServerCheckQueries::Update'.freeze
   DELETE_LABEL = 'Admin::ServerCheckQueries::Delete'.freeze
-  DELETE_ALL_LABEL = 'Admin::ServerCheckQueries::DeleteAll'.freeze
 
   RUNNERS = [
     Admin::ServerCheck::SoftwareVersionRunner,
@@ -50,39 +49,6 @@ class Admin::ServerCheck
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
   delegate :async?, :sync?, :authorized?, to: :runner
-
-  class Collection
-    include Enumerable
-
-    def initialize(conditions = {})
-      @conditions = conditions.dup
-    end
-
-    def where(conditions = {})
-      Collection.new(@conditions.merge(conditions.to_h.symbolize_keys))
-    end
-
-    def to_a
-      keys = @conditions[:key]
-      keys = Array(keys).map(&:to_s) if keys
-      if keys
-        rows = Admin::ServerCheck.read { |db| Admin::ServerCheckQueries::ByKeys.call(db, keys:) }
-        rows.map { |row| Admin::ServerCheck.from_row(row) }
-      else
-        []
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = to_a.each(&block)
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def exists? = !to_a.empty?
-    def destroy_all = to_a.each(&:destroy)
-  end
 
   class << self
     def i18n_scope = :activerecord
@@ -123,31 +89,14 @@ class Admin::ServerCheck
       end
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
-
-    def where(conditions = {})
-      Collection.new(conditions)
-    end
-
     def find(id)
       row = read { |db| Admin::ServerCheckQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ServerCheck with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:key]
-        row = read { |db| Admin::ServerCheckQueries::FindByKey.call(db, key: attrs[:key].to_s) }
-        return row ? from_row(row) : nil
-      end
-      where(attrs).first
-    end
-
-    def find_or_initialize_by(attributes)
-      find_by(attributes) || new(attributes)
+    def for_management(key)
+      row = read { |db| Admin::ServerCheckQueries::FindByKey.call(db, key: key.to_s) }
+      row ? from_row(row) : new(key:)
     end
 
     def checks
@@ -167,10 +116,6 @@ class Admin::ServerCheck
 
         check.tap(&:prepare)
       end
-    end
-
-    def destroy_all
-      write(DELETE_ALL_LABEL) { |db| Admin::ServerCheckQueries::DeleteAll.call(db) }
     end
   end
 

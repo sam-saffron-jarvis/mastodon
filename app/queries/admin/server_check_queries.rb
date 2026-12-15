@@ -24,6 +24,5 @@ module Admin::ServerCheckQueries
   SQL
 
   Delete = exec 'DELETE FROM admin_server_checks WHERE id = :id'
-  DeleteAll = exec 'DELETE FROM admin_server_checks'
   SchemaVersions = many 'SELECT version FROM schema_migrations ORDER BY version ASC'
 end

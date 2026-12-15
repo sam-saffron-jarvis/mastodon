@@ -44,7 +44,7 @@ RSpec.describe Admin::ServerCheck do
 
     context 'when there are no records' do
       before do
-        described_class.destroy_all
+        described_class.checks.select(&:persisted?).each(&:destroy)
       end
 
       it 'returns new instances' do
@@ -64,6 +64,16 @@ RSpec.describe Admin::ServerCheck do
         expect(rule.new_record?).to be(false)
         expect(checks.reject { |c| c.key == 'rules' }.all?(&:new_record?)).to be(true)
       end
+    end
+  end
+
+  describe '.for_management' do
+    it 'loads only the selected existing check or prepares an unsaved check for a missing key' do
+      saved = Fabricate('Admin::ServerCheck', key: 'rules')
+      missing = described_class.for_management('media_privacy')
+
+      expect(described_class.for_management('rules')).to eq(saved)
+      expect(missing).to be_new_record.and have_attributes(key: 'media_privacy')
     end
   end
 

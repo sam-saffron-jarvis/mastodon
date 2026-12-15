@@ -13,7 +13,7 @@ RSpec.describe 'API V2 Admin ServerChecks' do
 
   describe 'GET #index' do
     before do
-      Admin::ServerCheck.destroy_all
+      Admin::ServerCheck.checks.select(&:persisted?).each(&:destroy)
 
       Fabricate('Admin::ServerCheck', key: 'rules', status: :pending, severity: :warning)
       Fabricate('Admin::ServerCheck', key: 'sidekiq_process', status: :pending, severity: :critical)
