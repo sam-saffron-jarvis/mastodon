@@ -82,7 +82,7 @@ RSpec.describe Keypair do
   describe '.first_usable_for_account' do
     it 'chooses the oldest usable key for that account, not an expired, revoked or foreign key', :aggregate_failures do
       other = Fabricate(:keypair, account: Fabricate(:account, domain: 'example.com'))
-      actor = Fabricate(:account, keypairs: [])
+      actor = Fabricate(:account, domain: 'example.net', keypairs: [])
       Fabricate(:keypair, account: actor, expires_at: 1.minute.ago)
       Fabricate(:keypair, account: actor, revoked: true)
       available = Fabricate(:keypair, account: actor)
