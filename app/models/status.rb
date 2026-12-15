@@ -730,10 +730,6 @@ class Status
     end
   end
 
-  def quotes
-    @quotes ||= Quote::Collection.new(id)
-  end
-
   def account_domain
     account&.domain
   end
@@ -817,10 +813,6 @@ class Status
 
   def increment_count!(key)
     adjust_count!(key, 1)
-  end
-
-  def increment_quote_count_with_native_sql!
-    increment_count!(:quotes_count)
   end
 
   def decrement_count!(key)
@@ -2381,14 +2373,12 @@ class Status
 
   def adjust_count!(key, delta)
     return unless persisted?
+    return Quotes::Counter.call(self, delta) if key == :quotes_count
 
     self.class.write do |db|
       case key
       when :favourites_count
         FavouriteQueries::ChangeStat.call(db, status_id: id, delta: delta, local: local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.now.utc.floor(6))
-      when :quotes_count
-        query = delta.positive? ? StatusGraphQueries::IncrementQuoteCount : StatusGraphQueries::DecrementQuoteCount
-        query.call(db, status_id: id)
       when :reblogs_count, :replies_count
         query = delta.positive? ? StatusGraphQueries::IncrementStatusStatCount : StatusGraphQueries::DecrementStatusStatCount
         query.call(db, status_id: id, replies_delta: key == :replies_count ? 1 : 0, reblogs_delta: key == :reblogs_count ? 1 : 0)

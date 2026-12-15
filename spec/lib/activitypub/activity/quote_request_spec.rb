@@ -92,7 +92,7 @@ RSpec.describe ActivityPub::Activity::QuoteRequest do
 
       it 'accepts the quote and sends an Accept activity' do
         expect { subject.perform }
-          .to change { quoted_post.reload.quotes.accepted.count }.by(1)
+          .to change { Quotes::Accepted.count(quoted_post.id) }.by(1)
           .and enqueue_sidekiq_job(ActivityPub::DeliveryWorker)
           .with(satisfying do |body|
             outgoing_json = JSON.parse(body)
@@ -110,7 +110,7 @@ RSpec.describe ActivityPub::Activity::QuoteRequest do
 
       it 'accepts the quote and sends an Accept activity' do
         expect { subject.perform }
-          .to change { quoted_post.reload.quotes.accepted.count }.by(1)
+          .to change { Quotes::Accepted.count(quoted_post.id) }.by(1)
           .and enqueue_sidekiq_job(ActivityPub::DeliveryWorker)
           .with(satisfying do |body|
             outgoing_json = JSON.parse(body)

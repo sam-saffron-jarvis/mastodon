@@ -95,7 +95,7 @@ class FanOutOnWriteService < BaseService
       end
     end
 
-    @status.quotes.accepted.find_in_batches do |quotes|
+    Quotes::Accepted.each_recipient_batch(@status.id) do |quotes|
       LocalNotificationWorker.push_bulk(quotes) do |quote|
         [quote.account_id, quote.status_id, 'Status', 'quoted_update']
       end

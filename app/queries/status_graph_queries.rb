@@ -416,34 +416,11 @@ module StatusGraphQueries
   ActivityPubReplies.optional(:only_other, 'AND s.account_id <> :account_id AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.suspended_at IS NULL)')
     .optional(:min_id, 'AND s.id > :min_id')
 
-  QuotesForQuotedStatus = many 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id ORDER BY id'
-  AcceptedQuotesForQuotedStatus = many 'SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id AND state = 1 ORDER BY id'
-  QuoteByQuotedStatusAndStatus = one <<~SQL
-    SELECT * FROM quotes WHERE quoted_status_id = :quoted_status_id AND status_id = :status_id /*accepted*/ LIMIT 1
-  SQL
-  QuoteByQuotedStatusAndStatus.optional(:accepted, 'AND state = 1')
-
-  GrantQuotedAccountAccess = one <<~SQL
-    INSERT INTO mentions (account_id, status_id, silent, created_at, updated_at)
-    SELECT quoted_account_id, status_id, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-    FROM quotes WHERE id = :quote_id AND quoted_account_id IS NOT NULL
-    ON CONFLICT (account_id, status_id) DO NOTHING
-    RETURNING *
-  SQL
   QuoteAccountIdsForQuotedStatus = many 'SELECT account_id FROM quotes WHERE quoted_status_id = :quoted_status_id ORDER BY id'
   LocalQuoteAccountIdsForQuotedStatus = many <<~SQL
     SELECT q.account_id FROM quotes q JOIN accounts a ON a.id = q.account_id
     WHERE q.quoted_status_id = :quoted_status_id AND a.domain IS NULL ORDER BY q.id
   SQL
-  QuotesAcceptedStatuses = many <<~SQL
-    SELECT s.* FROM statuses s JOIN quotes q ON q.status_id = s.id
-    WHERE q.quoted_status_id = :quoted_status_id AND q.state = 1 AND s.deleted_at IS NULL
-      /*max_id*/ /*since_id*/
-    ORDER BY s.id DESC LIMIT :limit
-  SQL
-  QuotesAcceptedStatuses.optional(:max_id, 'AND s.id < :max_id').optional(:since_id, 'AND s.id > :since_id')
-
-
   FavouritedByAccounts = many <<~SQL
     SELECT a.*, f.id AS favourite_cursor FROM accounts a JOIN favourites f ON f.account_id = a.id
     WHERE f.status_id = :status_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
@@ -841,16 +818,6 @@ module StatusGraphQueries
   SQL
   LockQuote = one 'SELECT * FROM quotes WHERE id = :id FOR UPDATE'
   TouchQuote = one 'UPDATE quotes SET updated_at = :updated_at WHERE id = :id RETURNING updated_at'
-  IncrementQuoteCount = exec <<~SQL
-    INSERT INTO status_stats (status_id, quotes_count, created_at, updated_at)
-    VALUES (:status_id, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    ON CONFLICT (status_id) DO UPDATE
-      SET quotes_count = GREATEST(status_stats.quotes_count, 0) + 1, updated_at = CURRENT_TIMESTAMP
-  SQL
-  DecrementQuoteCount = exec <<~SQL
-    UPDATE status_stats SET quotes_count = GREATEST(quotes_count - 1, 0), updated_at = CURRENT_TIMESTAMP
-    WHERE status_id = :status_id
-  SQL
   QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'
   QuoteRequestByActivityUri = one <<~SQL
     SELECT * FROM quotes WHERE activity_uri = :activity_uri AND quoted_account_id = :quoted_account_id LIMIT 1

@@ -190,65 +190,6 @@ class Quote
     true
   end
 
-  class Collection
-    include Enumerable
-
-    def initialize(quoted_status_id, accepted: false)
-      @quoted_status_id = quoted_status_id
-      @accepted = accepted
-    end
-
-    def accepted
-      Collection.new(@quoted_status_id, accepted: true)
-    end
-
-    def to_a
-      @to_a ||= begin
-        query = @accepted ? StatusGraphQueries::AcceptedQuotesForQuotedStatus : StatusGraphQueries::QuotesForQuotedStatus
-        Quote.read { |db| query.call(db, quoted_status_id: @quoted_status_id) }
-          .map { |row| Quote.instantiate(row.to_h.stringify_keys) }
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def count(*args, &block) = args.any? || block ? to_a.count(*args, &block) : to_a.size
-    def exists?(*args, &block) = args.empty? && !block ? !empty? : to_a.any?(*args, &block)
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size) { |batch| yield batch }
-    end
-    def pluck(*columns)
-      to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
-    end
-    def find_by!(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:status_id]
-        id = Status.cast_id(attrs[:status_id])
-        query = StatusGraphQueries::QuoteByQuotedStatusAndStatus
-        query = query.variant(:accepted) if @accepted
-        row = id && Quote.read { |db| query.call(db, quoted_status_id: @quoted_status_id, status_id: id) }
-        return Quote.instantiate(row.to_h.stringify_keys) if row
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with #{attributes.inspect}"
-      end
-
-      to_a.find { |quote| attrs.all? { |key, value| quote.public_send(key) == value } } ||
-        raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with #{attributes.inspect}")
-    end
-  end
-
   class << self
     def count
       read { |db| StatusGraphQueries::CountQuotes.call(db) }
