@@ -383,6 +383,9 @@ class BulkImport
   end
 
   def save(validate: true)
+    if defined?(@account) && @account && @account.respond_to?(:new_record?) && @account.new_record?
+      @account.save!
+    end
     self.account_id ||= @account&.id
     return false if validate && !valid?
 

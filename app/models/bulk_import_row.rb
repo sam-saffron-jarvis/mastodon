@@ -206,6 +206,20 @@ class BulkImportRow
       where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}")
     end
     def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
+    def create(attributes = nil, **kwargs)
+      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
+      attrs[:bulk_import_id] ||= @filters[:bulk_import_id]
+      record = BulkImportRow.new(attrs)
+      record.save
+      record
+    end
+    def create!(attributes = nil, **kwargs)
+      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
+      attrs[:bulk_import_id] ||= @filters[:bulk_import_id]
+      record = BulkImportRow.new(attrs)
+      record.save!
+      record
+    end
     def delete_all
       BulkImportRow.write { |db| BulkImportRowQueries::DeleteWhere.call(db, **delete_binds) }
       @loaded = []
@@ -249,6 +263,10 @@ class BulkImportRow
   end
 
   def save(validate: true)
+    if defined?(@bulk_import) && @bulk_import && @bulk_import.respond_to?(:new_record?) && @bulk_import.new_record?
+      @bulk_import.save!
+    end
+    self.bulk_import_id ||= @bulk_import&.id
     return false if validate && !valid?
 
     now = Time.current.floor(6)

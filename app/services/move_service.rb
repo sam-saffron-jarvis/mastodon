@@ -15,7 +15,7 @@ class MoveService < BaseService
   private
 
   def update_redirect!
-    @source_account.update!(moved_to_account: @target_account)
+    @source_account.update!(moved_to_account_id: @target_account.id)
   end
 
   def process_local_relationships!

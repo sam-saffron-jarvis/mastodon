@@ -40,33 +40,38 @@ class MoveWorker
       FollowRequests.authorize!(follow_request)
     end
 
+    local_account_ids = Account.local.pluck(:id)
+    target_local_follower_ids = @target_account.followers.local.pluck(:id)
+    source_follows = @source_account.passive_relationships.where(account_id: local_account_ids).to_a
+
     # Then handle accounts that follow both the old and new account
-    source_local_followers
-      .where(account: @target_account.followers.local)
-      .in_batches do |follows|
-        add_to_matching_lists!(follows.ids)
-      end
+    following_both, remaining = source_follows.partition do |follow|
+      target_local_follower_ids.include?(follow.account_id)
+    end
+    add_to_matching_lists!(following_both.map(&:id)) if following_both.any?
 
     # Finally, handle the common case of accounts not following the new account
-    source_local_followers
-      .where.not(account: @target_account.followers.local)
-      .where.not(account_id: @target_account.id)
-      .in_batches do |follows|
-        ListQueries.db do |db|
-          ListQueries::ReassignMembershipsForFollows.call(db, follow_ids: follows.ids, account_id: @target_account.id)
-        end
-        num_moved += follows.update_all(target_account_id: @target_account.id)
-
-        # Clear any relationship cache, since callbacks are not called
-        Rails.cache.delete_multi(follows.flat_map do |follow|
-          [
-            ['relationships', follow.account_id, follow.target_account_id],
-            ['relationships', follow.target_account_id, follow.account_id],
-            ['relationships', follow.account_id, @target_account.id],
-            ['relationships', @target_account.id, follow.account_id],
-          ]
-        end)
+    remaining = remaining.reject { |follow| follow.account_id == @target_account.id }
+    remaining.each_slice(1000) do |batch|
+      ids = batch.map(&:id)
+      ListQueries.db do |db|
+        ListQueries::ReassignMembershipsForFollows.call(db, follow_ids: ids, account_id: @target_account.id)
       end
+      Follow.write do |db|
+        MoveWorkerQueries::ReassignFollows.call(db, ids: ids, target_account_id: @target_account.id)
+      end
+      num_moved += ids.size
+
+      # Clear any relationship cache, since callbacks are not called
+      Rails.cache.delete_multi(batch.flat_map do |follow|
+        [
+          ['relationships', follow.account_id, follow.target_account_id],
+          ['relationships', follow.target_account_id, follow.account_id],
+          ['relationships', follow.account_id, @target_account.id],
+          ['relationships', @target_account.id, follow.account_id],
+        ]
+      end)
+    end
 
     num_moved
   end
@@ -82,7 +87,7 @@ class MoveWorker
   def source_local_followers
     @source_account
       .passive_relationships
-      .where(account: Account.local)
+      .where(account_id: Account.local.pluck(:id))
   end
 
   def queue_follow_unfollows!
@@ -119,7 +124,7 @@ class MoveWorker
   end
 
   def carry_blocks_over!
-    @source_account.blocked_by_relationships.where(account: Account.local).find_each do |block|
+    @source_account.blocked_by_relationships.where(account_id: Account.local.pluck(:id)).find_each do |block|
       unless skip_block_move?(block)
         BlockService.new.call(block.account, @target_account)
         add_account_note_if_needed!(block.account) { I18n.t('move_handler.carry_blocks_over_text', acct: @source_account.acct) }

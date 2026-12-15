@@ -642,6 +642,9 @@ module Mastodon
         FollowRecommendationSuppressionQueries::Delete
         FollowRecommendationSuppressionQueries::DeleteWhere
       ).freeze,
+      move_worker: %w(
+        MoveWorkerQueries::ReassignFollows
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 

@@ -24,7 +24,13 @@ class ActivityPub::MoveDistributionWorker
   private
 
   def inboxes
-    @inboxes ||= (@migration.account.followers.inboxes + @migration.account.blocked_by.inboxes).uniq
+    @inboxes ||= begin
+      urls = Account.read do |db|
+        MoveDistributionQueries::FollowerInboxes.call(db, account_id: @account.id) +
+          MoveDistributionQueries::BlockerInboxes.call(db, account_id: @account.id)
+      end.uniq
+      DeliveryFailureTracker.without_unavailable(urls)
+    end
   end
 
   def signed_payload
