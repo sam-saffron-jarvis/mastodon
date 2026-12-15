@@ -19,6 +19,15 @@ RSpec.describe Account do
     expect(account.reload.fields.first.value).to eq('Excited')
   end
 
+  it 'hydrates existing references once, but keeps find strict about missing rows', :aggregate_failures do
+    account = Fabricate(:account)
+    missing = 9_223_372_036_854_775_807
+
+    expect(described_class.by_ids([account.id.to_s, nil, account.id, missing])).to eq([account])
+    expect(described_class.by_ids([])).to eq([])
+    expect { described_class.find([account.id, missing]) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+  end
+
   describe 'account relationships' do
     let(:owner) { Fabricate(:account) }
     let(:other) { Fabricate(:account) }

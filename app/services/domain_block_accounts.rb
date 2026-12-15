@@ -14,7 +14,7 @@ class DomainBlockAccounts
 
   def each_suspended(&block)
     each_batch(:suspended_by_block, created_at: @created_at) do |ids|
-      Account.where(id: ids).each do |account|
+      Account.by_ids(ids).each do |account|
         block.call(account) if @domains.include?(account.domain) && account.suspended_at == @created_at
       end
     end

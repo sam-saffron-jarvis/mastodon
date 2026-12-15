@@ -228,7 +228,7 @@ module Lists
 
       def preload_accounts(lists)
         ids = lists.filter_map(&:account_id).uniq
-        accounts = Account.where(id: ids).includes(:user).index_by(&:id)
+        accounts = Account.by_ids(ids).index_by(&:id)
         lists.each { |list| list.instance_variable_set(:@account, accounts[list.account_id]) }
         lists
       end
@@ -350,7 +350,7 @@ module Lists
     end
 
     def active_accounts
-      Account.where(id: active_member_ids)
+      Account.by_ids(active_member_ids)
     end
 
     def show_list?
@@ -386,17 +386,17 @@ module Lists
       end
 
       def each(&block)
-        relation.each(&block)
+        to_a.each(&block)
       end
 
       def to_a
-        relation.to_a
+        Account.by_ids(@list.member_account_ids)
       end
 
       alias to_ary to_a
 
       def size
-        relation.size
+        @list.member_account_ids.size
       end
 
       def count
@@ -404,11 +404,7 @@ module Lists
       end
 
       def empty?
-        relation.empty?
-      end
-
-      def select(*columns)
-        relation.select(*columns)
+        @list.member_account_ids.empty?
       end
 
       def include?(account)
@@ -428,9 +424,6 @@ module Lists
         self
       end
 
-      def relation
-        Account.where(id: @list.member_account_ids)
-      end
     end
 
     class Memberships

@@ -20,7 +20,7 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   end
 
   def destroy
-    RemoveAccountsFromListService.new.call(@list, Account.where(id: account_ids))
+    RemoveAccountsFromListService.new.call(@list, Account.by_ids(account_ids))
     render_empty
   end
 

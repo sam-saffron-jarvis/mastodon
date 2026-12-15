@@ -116,7 +116,7 @@ class Collection
   end
 
   def accounts
-    Account.where(id: account_ids)
+    Account.by_ids(account_ids)
   end
 
   def accepted_collection_items
@@ -134,7 +134,7 @@ class Collection
       end
       if include_accounts
         ids = items.map(&:account_id).compact.uniq
-        accounts = Account.where(id: ids).index_by(&:id)
+        accounts = Account.by_ids(ids).index_by(&:id)
         items.each { |item| item.preload_account(accounts[item.account_id]) if item.account_id }
       end
       items

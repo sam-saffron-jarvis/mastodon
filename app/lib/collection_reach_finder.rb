@@ -13,6 +13,7 @@ class CollectionReachFinder < AccountReachFinder
   private
 
   def collection_member_inboxes
-    @collection.accounts.inboxes
+    urls = @collection.accounts.select(&:activitypub?).filter_map(&:preferred_inbox_url).uniq
+    DeliveryFailureTracker.without_unavailable(urls)
   end
 end

@@ -41,7 +41,7 @@ class ActivityPub::DistributePollUpdateWorker
     end
 
     vote_accounts = PollVoteRepository.run(PollVoteQueries::VoterAccounts, poll_id: @status.preloadable_poll.id)
-    accounts = Account.where(id: vote_accounts.uniq).index_by(&:id)
+    accounts = Account.by_ids(vote_accounts.uniq).index_by(&:id)
     vote_accounts.each do |id|
       account = accounts[id]
       @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?

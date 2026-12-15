@@ -17,7 +17,7 @@ class Form::RelayPreferencesBatch < Form::BaseBatch
     end
 
     preferences = RelayPreference.for_account(current_account.id).select { |preference| relays.key?(preference.relay_id) }
-    accounts = Account.where(id: relays.values.map(&:account_id).uniq).index_by(&:id)
+    accounts = Account.by_ids(relays.values.map(&:account_id).uniq).index_by(&:id)
 
     # Preserve unavailable relay preferences and only adjust relays offered in
     # settings. Block and Undo must target the selected relay actor.

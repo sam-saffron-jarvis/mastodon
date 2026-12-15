@@ -26,7 +26,7 @@ class Trends::StatusBatch
   end
 
   def status_accounts
-    @status_accounts ||= Account.where(id: statuses.map(&:account_id).uniq)
+    @status_accounts ||= Account.by_ids(statuses.map(&:account_id).uniq)
   end
 
   def approve!

@@ -207,7 +207,7 @@ class InstanceModerationNote
       ids = rows.filter_map(&:account_id).uniq
       return {} if ids.empty?
 
-      Account.where(id: ids).index_by(&:id)
+      Account.by_ids(ids).index_by(&:id)
     end
 
     def read(&block)

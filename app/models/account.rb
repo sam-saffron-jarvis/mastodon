@@ -837,6 +837,15 @@ class Account
       end
     end
 
+    # Bulk hydration for references that may have disappeared. Unlike find,
+    # missing IDs are skipped and ordering belongs to the calling feature.
+    def by_ids(ids)
+      keys = Array(ids).filter_map { |id| cast_id(id) }.uniq
+      return [] if keys.empty?
+
+      read { |db| AccountQueries::FindMany.call(db, ids: keys) }.map { |row| instantiate(row.account_attributes) }
+    end
+
     def find_by(attributes)
       case attributes
       when Hash
@@ -1226,9 +1235,8 @@ class Account
     end
 
     def find_some(ids)
-      cast_ids = ids.filter_map { |id| cast_id(id) }
-      rows = cast_ids.empty? ? [] : read { |db| AccountQueries::FindMany.call(db, ids: cast_ids) }
-      return rows.map { |row| instantiate(row.account_attributes) } if rows.size == ids.size
+      rows = by_ids(ids)
+      return rows if rows.size == ids.size
 
       raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."

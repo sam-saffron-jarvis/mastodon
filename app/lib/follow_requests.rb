@@ -370,7 +370,7 @@ module FollowRequests
       rows = run(query, after_id:, **binds)
       break if rows.empty?
 
-      accounts = preload_senders ? Account.where(id: rows.map(&:account_id)).index_by(&:id) : {}
+      accounts = preload_senders ? Account.by_ids(rows.map(&:account_id)).index_by(&:id) : {}
       rows.each { |row| yield from_row(row, account: accounts[row.account_id]) }
       break if rows.size < 1_000
 

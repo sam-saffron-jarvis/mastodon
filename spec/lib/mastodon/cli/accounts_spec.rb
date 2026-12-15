@@ -1380,7 +1380,7 @@ RSpec.describe Mastodon::CLI::Accounts do
     end
 
     def prunable_account_records
-      Account.where(id: prunable_accounts.pluck(:id))
+      Account.by_ids(prunable_accounts.pluck(:id))
     end
 
     context 'with --dry-run option' do
@@ -1389,7 +1389,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       def expect_no_account_prunes
         prunable_account_ids = prunable_accounts.pluck(:id)
 
-        expect(Account.where(id: prunable_account_ids).count).to eq(prunable_accounts.size)
+        expect(Account.by_ids(prunable_account_ids).count).to eq(prunable_accounts.size)
       end
 
       it 'displays a successful message with (DRY RUN) and doesnt prune anything' do

@@ -63,7 +63,7 @@ class FollowerAccountsController < ApplicationController
   def collection_presenter
     if page_requested?
       ids = follows.map(&:account_id)
-      accounts = Account.where(id: ids).index_by(&:id)
+      accounts = Account.by_ids(ids).index_by(&:id)
       ActivityPub::CollectionPresenter.new(
         id: page_url(params.fetch(:page, 1)),
         type: :ordered,

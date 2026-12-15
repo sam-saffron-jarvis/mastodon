@@ -435,7 +435,7 @@ class FeedManager
   private
 
   def each_account_with_stat(scope, &block)
-    scope.find_in_batches do |accounts|
+    scope.each_slice(1_000) do |accounts|
       AccountStat.preload_for_accounts(accounts).each(&block)
     end
   end

@@ -326,7 +326,7 @@ class Relay
       )
       records = rows.map { |row| Relay.from_row(row) }
       if @filters[:preload_accounts] && records.any?
-        accounts = Account.where(id: records.filter_map(&:account_id).uniq).index_by(&:id)
+        accounts = Account.by_ids(records.filter_map(&:account_id).uniq).index_by(&:id)
         records.each { |record| record.send(:assign_account, accounts[record.account_id]) }
       end
       @limit_one ? records.first(1) : records
