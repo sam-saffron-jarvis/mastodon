@@ -14,7 +14,7 @@ module GeneratedAnnualReportQueries
 
   Insert = one <<~SQL
     INSERT INTO generated_annual_reports (account_id, data, schema_version, share_key, viewed_at, year, created_at, updated_at)
-    VALUES (:account_id, CAST(:data AS jsonb), :schema_version, :share_key, :viewed_at, :year, :created_at, :updated_at)
+    VALUES (:account_id, :data::text::jsonb, :schema_version, :share_key, :viewed_at, :year, :created_at, :updated_at)
     RETURNING #{COLUMNS}
   SQL
 

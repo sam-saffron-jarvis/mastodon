@@ -32,6 +32,18 @@ RSpec.describe GenerateAnnualReportWorker do
   context 'with committed fixtures', :clean_committed_records, use_transactional_tests: false do
     include_context 'with the standalone writer'
 
+    it 'stores report data as a JSON object, not an encoded string' do
+      owner = account
+      with_standalone_writer { worker.perform(owner.id, year) }
+      report = GeneratedAnnualReport.find_by!(account_id: owner.id, year: year)
+      stored_type = ApplicationRecord.lease_connection.select_value(<<~SQL.squish)
+        SELECT jsonb_typeof(data) FROM generated_annual_reports WHERE id = #{Integer(report.id)}
+      SQL
+
+      expect(stored_type).to eq('object')
+      expect(report.data).to include('top_statuses' => a_hash_including('by_reblogs' => nil))
+    end
+
     it 'finishes even if another worker commits the same account and year during the read phase' do
       owner = account
       target_year = year
