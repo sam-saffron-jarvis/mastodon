@@ -267,6 +267,7 @@ class PreviewCard
 
   class << self
     def find_many(ids)
+      ids = Array(ids).filter_map { |id| cast_id(id) }
       read { |db| StatusGraphQueries::PreviewCardsByIds.call(db, ids: ids) }.map { |row| instantiate(row.to_h) }
     end
 

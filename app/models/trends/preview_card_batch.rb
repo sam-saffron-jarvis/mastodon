@@ -22,7 +22,7 @@ class Trends::PreviewCardBatch
   private
 
   def preview_cards
-    @preview_cards ||= PreviewCard.where(id: preview_card_ids)
+    @preview_cards ||= PreviewCard.find_many(preview_card_ids)
   end
 
   def preview_card_providers
@@ -31,7 +31,7 @@ class Trends::PreviewCardBatch
 
   def approve!
     preview_cards.each { |preview_card| authorize(preview_card, :review?) }
-    preview_cards.update_all(trendable: true)
+    set_trendable!(true)
   end
 
   def approve_providers!
@@ -41,12 +41,12 @@ class Trends::PreviewCardBatch
     end
 
     # Reset any individual overrides
-    preview_cards.update_all(trendable: nil)
+    set_trendable!(nil)
   end
 
   def reject!
     preview_cards.each { |preview_card| authorize(preview_card, :review?) }
-    preview_cards.update_all(trendable: false)
+    set_trendable!(false)
   end
 
   def reject_providers!
@@ -56,7 +56,14 @@ class Trends::PreviewCardBatch
     end
 
     # Reset any individual overrides
-    preview_cards.update_all(trendable: nil)
+    set_trendable!(nil)
+  end
+
+  def set_trendable!(value)
+    ids = preview_cards.map(&:id)
+    return if ids.empty?
+
+    PreviewCard.write { |db| RankedTrendQueries::SetLinkTrendable.call(db, ids: ids, trendable: value) }
   end
 
   def action_time

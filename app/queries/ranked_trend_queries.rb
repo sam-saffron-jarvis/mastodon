@@ -170,6 +170,18 @@ module RankedTrendQueries
     ORDER BY trend.score DESC, preview_cards.id DESC LIMIT :limit OFFSET :offset
   SQL
 
+  SetStatusTrendable = exec <<~SQL
+    UPDATE statuses SET trendable = :trendable WHERE id = ANY(:ids::bigint[]) AND deleted_at IS NULL
+  SQL
+
+  ReviewTags = exec <<~SQL
+    UPDATE tags SET trendable = :trendable, reviewed_at = :reviewed_at WHERE id = ANY(:ids::bigint[])
+  SQL
+
+  SetLinkTrendable = exec <<~SQL
+    UPDATE preview_cards SET trendable = :trendable WHERE id = ANY(:ids::bigint[])
+  SQL
+
   UpdateTagPeak = exec 'UPDATE tags SET max_score = :score, max_score_at = :at_time WHERE id = :id'
   UpdateLinkPeak = exec 'UPDATE preview_cards SET max_score = :score, max_score_at = :at_time WHERE id = :id'
 end

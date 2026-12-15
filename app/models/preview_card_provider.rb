@@ -124,6 +124,11 @@ class PreviewCardProvider
     true
   end
 
+  def update(attributes)
+    assign_attributes(attributes)
+    save
+  end
+
   def destroy
     self.class.write { |db| StatusGraphQueries::DeletePreviewCardProvider.call(db, id: id) } if persisted?
     mark_destroyed
