@@ -95,6 +95,7 @@ class UserRole
     def any?(*a, &b) = to_a.any?(*a, &b)
     def first = to_a.first
     def last = to_a.last
+    def take(n = nil) = n.nil? ? to_a.first : to_a.first(n)
     def size = to_a.size
     alias length size
     def count(*a, &b)

@@ -814,6 +814,16 @@ module Doorkeeper
     def saved_changes = @saved_changes || {}
     def saved_change_to_attribute?(name) = saved_changes.key?(name.to_s)
 
+    def changes_applied
+      diff = changes
+      @original_attributes = current_attributes
+      @saved_changes = diff
+    end
+
+    COLUMN_NAMES.each do |column|
+      define_method(:"will_save_change_to_#{column}?") { changes.key?(column) }
+    end
+
     def association(name)
       raise ArgumentError, "unsupported AccessToken association #{name}" unless name.to_sym == :application
 
