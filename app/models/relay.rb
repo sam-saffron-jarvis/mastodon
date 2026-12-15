@@ -88,56 +88,55 @@ class Relay
     def states = STATES
     def directions = DIRECTIONS
 
+    def admin_listing
+      preload_accounts(read { |db| RelayQueries::AdminList.call(db) }.map { |row| from_row(row) })
+    end
+
     def enabled_opt_in
-      rows_for(accepted: true, requires_opt_in: true, bidirectional: false, account_id: nil).map { |row| from_row(row) }
+      read { |db| RelayQueries::OptInOptions.call(db) }.map { |row| from_row(row) }
     end
 
-    def enabled
-      Collection.new.tap { |c| c.enabled! }
+    def opt_in_settings_relays
+      preload_accounts(enabled_opt_in)
     end
 
-    def may_forward_to_mastodon
-      Collection.new.tap { |c| c.bidirectional! }
+    def opt_in_available?
+      read { |db| RelayQueries::HasOptInOptions.call(db) }
     end
 
-    def where(attributes = {})
-      Collection.new.tap { |c| c.apply_where(attributes) }
+    def delivery_inboxes(account_id)
+      read { |db| RelayQueries::DeliveryInboxes.call(db, account_id:) }
     end
 
-    def includes(*)
-      Collection.new
+    def forwarding_actor?(account_id)
+      read { |db| RelayQueries::ForwardingActor.call(db, account_id:) }
     end
 
-    def all
-      Collection.new
+    def for_actor(account_id)
+      row = read { |db| RelayQueries::FindByAccount.call(db, account_id:) }
+      from_row(row) if row
     end
 
-    def find_by(attributes = nil, **keywords)
-      attributes = (attributes || {}).merge(keywords).symbolize_keys
-      row = if attributes.key?(:id)
-              id = cast_id(attributes[:id])
-              return nil unless id && ID_RANGE.cover?(id)
+    def for_follow_activity(activity_id)
+      row = read { |db| RelayQueries::FindByFollowActivityId.call(db, follow_activity_id: activity_id) }
+      from_row(row) if row
+    end
 
-              read { |db| RelayQueries::Find.call(db, id: id) }
-            elsif attributes.key?(:account)
-              account_id = attributes[:account].respond_to?(:id) ? attributes[:account].id : attributes[:account]
-              read { |db| RelayQueries::FindByAccount.call(db, account_id: account_id) }
-            elsif attributes.key?(:follow_activity_id)
-              read { |db| RelayQueries::FindByFollowActivityId.call(db, follow_activity_id: attributes[:follow_activity_id]) }
-            end
+    def lookup(raw_id)
+      id = cast_id(raw_id)
+      return unless id && ID_RANGE.cover?(id)
+
+      row = read { |db| RelayQueries::Find.call(db, id:) }
       from_row(row) if row
     end
 
     def find(id)
       raw = id.respond_to?(:id) ? id.id : id
-      record = find_by(id: raw)
-      return record if record
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Relay with 'id'=#{raw.inspect}"
+      lookup(raw) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Relay with 'id'=#{raw.inspect}")
     end
 
     def count
-      all.to_a.size
+      read { |db| RelayQueries::Count.call(db) }
     end
 
     def from_row(row)
@@ -155,19 +154,6 @@ class Relay
       )
       record.send(:mark_persisted)
       record
-    end
-
-    def rows_for(accepted:, bidirectional:, requires_opt_in:, account_id:)
-      parts = []
-      args = {}
-      parts << :accepted if accepted
-      parts << :bidirectional if bidirectional
-      parts << :requires_opt_in if requires_opt_in
-      unless account_id.nil?
-        parts << :for_account
-        args[:account_id] = account_id
-      end
-      read { |db| RelayQueries::Relays.variant(*parts).call(db, **args) }
     end
 
     def cast_id(value)
@@ -196,140 +182,12 @@ class Relay
 
       raise target, "#{e.class}: #{e.message}"
     end
-  end
-
-  # Explicit collection for the stock scope chains:
-  # enabled/where(requires_opt_in: true)/includes(:account)/for_account(id)/
-  # pluck(:inbox_url)/find_by(account:)/any?/each/first.
-  class Collection
-    include Enumerable
-
-    def initialize
-      @filters = { accepted: false, bidirectional: false, requires_opt_in: false, account_id: nil, preload_accounts: false }
-    end
-
-    def where(attributes = {})
-      apply_where(attributes) unless attributes.empty?
-      self
-    end
-
-    def enabled!
-      @filters[:accepted] = true
-      @loaded = nil
-      self
-    end
-
-    def enabled
-      dup_with(accepted: true)
-    end
-
-    def bidirectional!
-      @filters[:bidirectional] = true
-      @loaded = nil
-      self
-    end
-
-    def apply_where(attributes)
-      attributes.to_h.symbolize_keys.each do |key, value|
-        case key
-        when :requires_opt_in
-          @filters[:requires_opt_in] = !!value
-        when :state
-          @filters[:accepted] = value.to_s == 'accepted' if value.to_s == 'accepted'
-        when :direction
-          @filters[:bidirectional] = value.to_s == 'bidirectional'
-        else
-          raise ArgumentError, "Unsupported Relay.where key: #{key.inspect}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def for_account(account_id)
-      dup_with(account_id: account_id)
-    end
-
-    def includes(*names)
-      return dup_with(preload_accounts: true) if names.map(&:to_sym) == [:account]
-
-      self
-    end
-
-    def find_by(attributes = {})
-      attributes.symbolize_keys.tap do |copy|
-        account = attributes[:account]
-        copy[:account] = account.respond_to?(:id) ? account.id : account if attributes.key?(:account)
-      end.then do |attrs|
-        if attrs.key?(:account)
-          Collection.new.tap do |c|
-            c.instance_variable_set(:@filters, @filters.merge(account_id: attrs[:account]))
-            c.instance_variable_set(:@limit_one, true)
-          end.to_a.first
-        elsif attrs.key?(:id)
-          Relay.find_by(id: attrs[:id])
-        elsif attrs.key?(:follow_activity_id)
-          Relay.find_by(follow_activity_id: attrs[:follow_activity_id])
-        end
-      end
-    end
-
-    def pluck(column)
-      raise ArgumentError, "Unsupported pluck column: #{column}" unless column.to_sym == :inbox_url
-
-      to_a.map(&:inbox_url)
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @loaded ||= load
-    end
-    alias to_ary to_a
-
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def count = to_a.size
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-    def map(&block) = to_a.map(&block)
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-    def inspect = to_a.inspect
 
     private
 
-    def dup_with(changes)
-      Collection.new.tap do |copy|
-        copy.instance_variable_set(:@filters, @filters.merge(changes))
-      end
-    end
-
-    def load
-      rows = Relay.rows_for(
-        accepted: @filters[:accepted],
-        bidirectional: @filters[:bidirectional],
-        requires_opt_in: @filters[:requires_opt_in],
-        account_id: @filters[:account_id]
-      )
-      records = rows.map { |row| Relay.from_row(row) }
-      if @filters[:preload_accounts] && records.any?
-        accounts = Account.by_ids(records.filter_map(&:account_id).uniq).index_by(&:id)
-        records.each { |record| record.send(:assign_account, accounts[record.account_id]) }
-      end
-      @limit_one ? records.first(1) : records
+    def preload_accounts(relays)
+      accounts = Account.by_ids(relays.filter_map(&:account_id).uniq).index_by(&:id)
+      relays.each { |relay| relay.send(:assign_account, accounts[relay.account_id]) }
     end
   end
 

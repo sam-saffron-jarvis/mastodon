@@ -31,7 +31,7 @@ RSpec.describe Relay do
       relay = Fabricate(:relay, state: :accepted, direction: :broadcast)
 
       expect(relay.reload).to be_enabled.and be_broadcast
-      expect(described_class.may_forward_to_mastodon.find_by(account: relay.account)).to be_nil
+      expect(described_class.forwarding_actor?(relay.account_id)).to be(false)
     end
 
     it 'rejects unknown states and directions rather than using defaults' do
@@ -42,16 +42,21 @@ RSpec.describe Relay do
     end
   end
 
-  describe 'Scopes' do
-    describe 'enabled' do
-      let!(:accepted_relay) { Fabricate :relay, state: :accepted }
-      let!(:pending_relay) { Fabricate :relay, state: :pending }
+  describe '.delivery_inboxes' do
+    it 'includes accepted public and opted-in relays only for the owner of the preference', :aggregate_failures do
+      account = Fabricate(:account)
+      other_account = Fabricate(:account)
+      public_relay = Fabricate(:relay, state: :accepted, direction: :broadcast)
+      opted_in = Fabricate(:relay, state: :accepted, requires_opt_in: true)
+      opted_out = Fabricate(:relay, state: :accepted, requires_opt_in: true)
+      pending = Fabricate(:relay, state: :pending, requires_opt_in: true)
+      Fabricate(:relay_preference, account:, relay: opted_in)
+      Fabricate(:relay_preference, account:, relay: opted_out, enabled: false)
+      Fabricate(:relay_preference, account:, relay: pending)
 
-      it 'returns records in accepted state' do
-        expect(described_class.enabled)
-          .to contain_exactly(have_attributes(id: accepted_relay.id))
-        expect(described_class.find(pending_relay.id)).to be_pending
-      end
+      expect(described_class.delivery_inboxes(account.id)).to eq([public_relay.inbox_url, opted_in.inbox_url])
+      expect(described_class.delivery_inboxes(other_account.id)).to eq([public_relay.inbox_url])
+      expect(described_class.find(pending.id)).to be_pending
     end
   end
 

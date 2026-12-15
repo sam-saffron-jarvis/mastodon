@@ -16,7 +16,7 @@ class ActivityPub::MoveDistributionWorker
       [signed_payload, @account.id, inbox_url]
     end
 
-    ActivityPub::DeliveryWorker.push_bulk(Relay.enabled.for_account(@account.id).pluck(:inbox_url)) do |inbox_url|
+    ActivityPub::DeliveryWorker.push_bulk(Relay.delivery_inboxes(@account.id)) do |inbox_url|
       [signed_payload, @account.id, inbox_url]
     end
   rescue Mastodon::Persistence::RecordNotFound

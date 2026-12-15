@@ -39,7 +39,7 @@ RSpec.describe BlockService do
       let(:relay) { Fabricate(:relay) }
 
       it 'disables relay preference' do
-        expect { subject.call(sender, relay.account) }.to change { RelayPreference.find_by(relay: relay, account: sender)&.enabled }.from(nil).to(false)
+        expect { subject.call(sender, relay.account) }.to change { RelayPreference.for_account_and_relay(sender.id, relay.id)&.enabled }.from(nil).to(false)
       end
     end
 

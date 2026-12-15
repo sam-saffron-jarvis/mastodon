@@ -17,8 +17,8 @@ class BlockService < BaseService
     Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
       block = account.block!(target_account)
 
-      relay = Relay.find_by(account: target_account)
-      RelayPreference.upsert({ relay_id: relay.id, account_id: account.id, enabled: false }, unique_by: %w(account_id relay_id)) if relay
+      relay = Relay.for_actor(target_account.id)
+      RelayPreference.opt_out!(account.id, relay.id) if relay
 
       transaction.after_commit do
         BlockWorker.perform_async(account.id, target_account.id)

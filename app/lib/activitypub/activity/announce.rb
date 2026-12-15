@@ -73,7 +73,7 @@ class ActivityPub::Activity::Announce < ActivityPub::Activity
   end
 
   def requested_through_relay?
-    super || Relay.may_forward_to_mastodon.find_by(account: @account)&.enabled?
+    super || Relay.forwarding_actor?(@account.id)
   end
 
   def reblog_of_local_status?

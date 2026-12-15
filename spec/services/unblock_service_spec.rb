@@ -29,7 +29,7 @@ RSpec.describe UnblockService do
 
     it 'does not re-enable the relay preference' do
       expect { subject.call(sender, relay.account) }
-        .to_not(change { RelayPreference.find_by(relay: relay, account: sender)&.enabled })
+        .to_not(change { RelayPreference.for_account_and_relay(sender.id, relay.id)&.enabled })
     end
   end
 

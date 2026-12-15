@@ -16,27 +16,8 @@ module RelayPreferenceQueries
     LIMIT 1
   SQL
 
-  # `RelayPreference.where(...).includes(:relay).find_each` shapes. Optional
-  # markers cover the stock combinations in Form::RelayPreferencesBatch and
-  # Settings::RelayPreferencesController.
-  Rows = many <<~SQL
-    SELECT {columns} FROM relay_preferences
-    WHERE TRUE
-      /*account*/
-      /*relay*/
-      /*enabled*/
-      /*relay_ids*/
-      /*exclude_relay_ids*/
-    ORDER BY id ASC
-  SQL
-
-  Rows.optional(:account, 'AND account_id = :account_id')
-    .optional(:relay, 'AND relay_id = :relay_id')
-    .optional(:enabled, 'AND enabled = :enabled')
-    .optional(:relay_ids, 'AND relay_id = ANY(:relay_ids::bigint[])')
-    .optional(:exclude_relay_ids, 'AND relay_id <> ALL(:exclude_relay_ids::bigint[])')
-
-  Count = value 'SELECT COUNT(*) FROM relay_preferences'
+  ForAccount = many 'SELECT {columns} FROM relay_preferences WHERE account_id = :account_id ORDER BY id'
+  EnabledRelayIds = column 'SELECT relay_id FROM relay_preferences WHERE account_id = :account_id AND enabled ORDER BY id'
 
   Insert = one <<~SQL
     INSERT INTO relay_preferences (account_id, relay_id, enabled, created_at, updated_at)
@@ -55,7 +36,7 @@ module RelayPreferenceQueries
 
   Upsert = one <<~SQL
     INSERT INTO relay_preferences (account_id, relay_id, enabled, created_at, updated_at)
-    VALUES (:account_id, :relay_id, :enabled, :now, :now)
+    VALUES (:account_id, :relay_id, false, :now, :now)
     ON CONFLICT (account_id, relay_id)
     DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at
     RETURNING {columns}
@@ -63,9 +44,8 @@ module RelayPreferenceQueries
 
   UpsertAll = exec <<~SQL
     INSERT INTO relay_preferences (account_id, relay_id, enabled, created_at, updated_at)
-    SELECT account_id, relay_id, enabled, :now, :now
-    FROM UNNEST(:account_ids::bigint[], :relay_ids::bigint[], :enableds::boolean[])
-      AS rows(account_id, relay_id, enabled)
+    SELECT :account_id, relay_id, true, :now, :now
+    FROM UNNEST(:relay_ids::bigint[]) AS rows(relay_id)
     ON CONFLICT (account_id, relay_id)
     DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at
   SQL

@@ -26,17 +26,17 @@ class Form::RelayPreferencesBatch < Form::BaseBatch
       next if relay_ids.include?(preference.relay_id)
 
       BlockService.new.call(current_account, accounts.fetch(relays.fetch(preference.relay_id).account_id))
-      preference.update!(enabled: false)
+      preference.set_enabled!(false)
     end
 
     disabled.each do |preference|
       next unless relay_ids.include?(preference.relay_id)
 
       UnblockService.new.call(current_account, accounts.fetch(relays.fetch(preference.relay_id).account_id))
-      preference.update!(enabled: true)
+      preference.set_enabled!(true)
     end
 
-    RelayPreference.upsert_all((relay_ids - preferences.map(&:relay_id)).map { |relay_id| { account_id: current_account.id, relay_id:, enabled: true } })
+    RelayPreference.opt_in_to_relays!(current_account.id, relay_ids - preferences.map(&:relay_id))
     true
   end
 end

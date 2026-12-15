@@ -43,7 +43,7 @@ class AccountReachFinder
   end
 
   def relay_inboxes
-    Relay.enabled.for_account(@account.id).pluck(:inbox_url)
+    Relay.delivery_inboxes(@account.id)
   end
 
   def oldest_status_id

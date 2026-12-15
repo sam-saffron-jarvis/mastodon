@@ -434,7 +434,7 @@ class DeleteAccountService < BaseService
   end
 
   def delivery_inboxes
-    @delivery_inboxes ||= Relationships::Follows::Audience.inboxes(@account.id) + Relay.enabled.for_account(@account.id).pluck(:inbox_url)
+    @delivery_inboxes ||= Relationships::Follows::Audience.inboxes(@account.id) + Relay.delivery_inboxes(@account.id)
   end
 
   def low_priority_delivery_inboxes

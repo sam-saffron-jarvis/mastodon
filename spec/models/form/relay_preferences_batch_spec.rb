@@ -42,7 +42,7 @@ RSpec.describe Form::RelayPreferencesBatch do
       let(:relay_ids) { [relay.id] }
 
       it 'creates a relay preference' do
-        expect { subject }.to change { RelayPreference.where(account: current_account, relay:, enabled: true).count }.from(0).to(1)
+        expect { subject }.to change { RelayPreference.for_account_and_relay(current_account.id, relay.id)&.enabled? }.from(nil).to(true)
       end
     end
 

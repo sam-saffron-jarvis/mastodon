@@ -101,7 +101,7 @@ class StatusReachFinder
 
   def relay_inboxes
     if @status.public_visibility?
-      Relay.enabled.for_account(@status.account_id).pluck(:inbox_url)
+      Relay.delivery_inboxes(@status.account_id)
     else
       []
     end

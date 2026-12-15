@@ -153,6 +153,18 @@ RSpec.describe ActivityPub::Activity::Announce do
         end
       end
 
+      context 'when another bidirectional relay is enabled' do
+        before do
+          Fabricate(:relay, state: :accepted)
+          subject.perform
+        end
+
+        it 'does not treat the forwarding actor as an enabled relay' do
+          expect(a_request(:get, 'https://example.com/actor/hello-world')).to_not have_been_made
+          expect(Status.find_by_uri('https://example.com/actor/hello-world')).to be_nil
+        end
+      end
+
       context 'when the relay is disabled' do
         before do
           subject.perform
