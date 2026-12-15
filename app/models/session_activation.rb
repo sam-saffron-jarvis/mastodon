@@ -20,104 +20,6 @@ class SessionActivation
   attribute :user_id, :integer, limit: 8
   attribute :web_push_subscription_id, :integer, limit: 8
 
-  class BatchEnumerator
-    include Enumerable
-
-    def initialize(collection, batch_size)
-      @collection = collection
-      @batch_size = batch_size
-    end
-
-    def each
-      return enum_for(:each) unless block_given?
-
-      @collection.to_a.each_slice(@batch_size) { |slice| yield Collection.new(slice) }
-    end
-
-    def destroy_all = each.sum(&:destroy_all)
-    def update_all(attributes) = each.sum { |batch| batch.update_all(attributes) }
-  end
-
-  class Collection
-    include Enumerable
-
-    attr_reader :conditions
-
-    def initialize(rows, conditions = {})
-      @rows = rows
-      @conditions = conditions
-    end
-
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    def empty? = @rows.empty?
-    def any?(*a, &b) = @rows.any?(*a, &b)
-    def first(*) = @rows.first(*)
-    def last(*) = @rows.last(*)
-    def size = @rows.size
-    alias length size
-    def count(*a, &b)
-      return @rows.count(*a, &b) if a.any? || b
-      return @rows.size if @conditions.empty?
-
-      SessionActivation.where(@conditions).to_a.size
-    end
-    def find(id)
-      cast = Integer(id.to_s, 10)
-      @rows.find { |r| r.id == cast } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}")
-    rescue ArgumentError, TypeError
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
-    end
-    def find_by(attributes) = where(attributes).first
-    def find_by!(attributes) = find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find SessionActivation')
-    def where(conditions = nil)
-      return self if conditions.nil? || conditions.empty?
-
-      filtered = @rows.select { |r| conditions.all? { |k, v| r.public_send(k.to_s) == v } }
-      Collection.new(filtered, @conditions.merge(conditions.transform_keys(&:to_sym)))
-    end
-    def order(ordering)
-      h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
-      column, direction = h.first
-      sorted = @rows.sort_by { |r| r.public_send(column.to_s) || Time.at(0) }
-      sorted.reverse! if direction.to_s.downcase == 'desc'
-      Collection.new(sorted, @conditions)
-    end
-    def includes(*) = self
-    def limit(value) = Collection.new(@rows.first(value.to_i), @conditions)
-    def offset(value) = Collection.new(@rows.drop(value.to_i), @conditions)
-    def find_each(&b) = @rows.each(&b)
-    def find_in_batches(batch_size: 1000)
-      @rows.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-    def in_batches(of: 1000, &block)
-      return BatchEnumerator.new(self, of.to_i) unless block
-
-      @rows.each_slice(of.to_i) { |slice| yield Collection.new(slice) }
-      self
-    end
-    def ids = @rows.map(&:id)
-    def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def active?(id) = !!id && @rows.any? { |r| r.session_id == id }
-    def create(attrs = {}) = SessionActivation.create(@conditions.merge(attrs))
-    def create!(attrs = {}) = SessionActivation.create!(@conditions.merge(attrs))
-    def activate(attrs = {}) = SessionActivation.activate(**@conditions.merge(attrs))
-    def exclusive(id) = SessionActivation.exclusive(id, user_id: @conditions.fetch(:user_id))
-    def destroy_all
-      SessionActivation.destroy_selected(@rows).tap { @rows = [] }
-    end
-    def update_all(attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      ids = self.ids
-      return 0 if ids.empty?
-      raise NotImplementedError, "unsupported SessionActivation update_all #{attrs.keys.inspect}" unless attrs.keys == [:ip] && attrs[:ip].nil?
-
-      SessionActivation.write { |db| SessionActivationQueries::UpdateIpNullByIds.call(db, ids: ids) }
-      ids.size
-    end
-    def ==(other) = @rows == (other.respond_to?(:to_a) ? other.to_a : other)
-  end
-
   class << self
     def table_name = 'session_activations'
     def i18n_scope = :activerecord
@@ -142,91 +44,37 @@ class SessionActivation
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
-    def find(id)
-      row = read { |db| SessionActivationQueries::Find.call(db, id: id.to_i) }
-      return instantiate(row.attributes) if row
+    def recent_for_user(user_id)
+      return [] unless user_id
 
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
+      read { |db| SessionActivationQueries::RecentForUser.call(db, user_id:) }.map { |row| instantiate(row.attributes) }
     end
 
-    def find_by(attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.size == 1
-        key, value = attrs.first
-        case key
-        when :session_id
-          return nil if value.blank?
+    def for_cookie(session_id)
+      return if session_id.blank?
 
-          row = read { |db| SessionActivationQueries::FindBySessionId.call(db, session_id: value) }
-          return row && instantiate(row.attributes)
-        when :web_push_subscription_id
-          return nil if value.nil?
-
-          row = read { |db| SessionActivationQueries::FindByWebPushSubscriptionId.call(db, web_push_subscription_id: value.to_i) }
-          return row && instantiate(row.attributes)
-        when :id
-          return nil if value.nil?
-
-          return find(value)
-        end
-      end
-      where(attrs).first
-    rescue Mastodon::Persistence::RecordNotFound
-      nil
+      row = read { |db| SessionActivationQueries::FindBySessionId.call(db, session_id:) }
+      instantiate(row&.attributes)
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find SessionActivation')
+    def owned_for_cookie(user_id, session_id)
+      return if session_id.blank?
+
+      row = read { |db| SessionActivationQueries::FindOwnedBySessionId.call(db, user_id:, session_id:) }
+      instantiate(row&.attributes)
     end
 
-    def where(conditions = nil)
-      normalized = (conditions || {}).transform_keys(&:to_sym)
-      parts = []
-      binds = {}
-      normalized.each do |key, value|
-        case key
-        when :id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :user_id
-          parts << :user_id
-          binds[:user_id] = value.to_i
-        when :session_id
-          parts << :session_id
-          binds[:session_id] = value.to_s
-        when :web_push_subscription_id
-          parts << :web_push_subscription_id
-          binds[:web_push_subscription_id] = value.to_i
-        when :updated_at
-          if value.is_a?(Range)
-            if value.begin
-              parts << :updated_after
-              binds[:after_cutoff] = value.begin
-            end
-            if value.end
-              parts << :updated_before
-              binds[:before_cutoff] = value.end
-            end
-          else
-            raise NotImplementedError, 'SessionActivation updated_at equality is not supported'
-          end
-        else
-          raise NotImplementedError, "unsupported SessionActivation filter #{key}"
-        end
-      end
-      rows = if parts.empty?
-               read { |db| SessionActivationQueries::Collection.call(db) }
-             else
-               read { |db| SessionActivationQueries::Collection.variant(*parts.uniq).call(db, **binds) }
-             end
-      Collection.new(rows.map { |row| instantiate(row.attributes) }, normalized)
+    def owns_cookie?(user_id, session_id)
+      return false if session_id.blank?
+
+      !!read { |db| SessionActivationQueries::ExistsOwnedSession.call(db, user_id:, session_id:) }
+    end
+
+    def for_push_subscription(subscription_id)
+      return unless subscription_id
+
+      row = read { |db| SessionActivationQueries::FindByWebPushSubscriptionId.call(db, web_push_subscription_id: subscription_id) }
+      instantiate(row&.attributes)
     end
 
     def active?(id)
@@ -235,82 +83,124 @@ class SessionActivation
       !!read { |db| SessionActivationQueries::ExistsSession.call(db, session_id: id) }
     end
 
-    def activate(**attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      user = attrs.delete(:user)
-      user_id = attrs[:user_id] || (user.respond_to?(:id) ? user.id : user)
-      unless user_id
-        row = read { |db| SessionActivationQueries::FindBySessionId.call(db, session_id: attrs[:session_id]) }
-        # creation still proceeds only with an explicit owner in this API
-        user_id = row&.attributes&.dig('user_id')
-      end
-      raise ArgumentError, 'user_id required' if user_id.nil?
+    def activate(user: nil, user_id: user&.id, session_id:, user_agent: nil, ip: nil)
+      raise ArgumentError, 'user_id required' unless user_id
 
-      create!(attrs.merge(user_id: user_id)).tap { purge_old(user_id) }
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
+        activation = create!(user_id:, session_id:, user_agent:, ip:)
+        rows = SessionActivationQueries::BeyondUserLimit.call(db, user_id:, keep: activation_limit)
+        revoke_selected(db, transaction, rows)
+        activation
+      end
     end
 
     def count
       read { |db| SessionActivationQueries::Count.call(db) }
     end
 
-    def deactivate(id)
-      return if id.blank?
+    def deactivate(session_id)
+      return if session_id.blank?
 
-      find_by(session_id: id)&.destroy
+      revoke_matching(SessionActivationQueries::RevocationByCookie, session_id:)
     end
 
-    def purge_old(user_id = nil)
-      limit = Rails.configuration.x.max_session_activations
-      rows = if user_id
-               read { |db| SessionActivationQueries::Latest.call(db, user_id: user_id, limit: limit, offset: limit) }
-             else
-               read { |db| SessionActivationQueries::LatestGlobal.call(db, limit: limit, offset: limit) }
-             end
-      destroy_selected(rows.map { |row| instantiate(row.attributes) })
+    def revoke_for_user!(user_id, id)
+      activation_id = Integer(id.to_s, 10, exception: false)
+      return if activation_id&.between?(1, (2**63) - 1) && revoke_for_user(user_id, activation_id).positive?
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}"
     end
 
-    def exclusive(session_id, user_id: nil)
-      rows = if user_id
-               read { |db| SessionActivationQueries::Exclusive.call(db, user_id: user_id, session_id: session_id) }
-             else
-               read { |db| SessionActivationQueries::ExclusiveAll.call(db, session_id: session_id) }
-             end
-      destroy_selected(rows.map { |row| instantiate(row.attributes) })
+    def revoke_for_user(user_id, id)
+      revoke_matching(SessionActivationQueries::OwnedRevocationById, user_id:, id:)
     end
 
-    def destroy_selected(records)
-      activations = records.select(&:persisted?)
-      return 0 if activations.empty?
+    def revoke_all_for_user(user_id)
+      return 0 unless user_id
 
-      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
-        rows = SessionActivationQueries::DestroySelected.call(db, ids: activations.map(&:id), user_ids: activations.map(&:user_id))
-        token_ids = rows.filter_map do |row|
-          if row.web_push_subscription_id
-            SessionActivationQueries::DestroyOwnedSubscription.call(db, subscription_id: row.web_push_subscription_id, user_id: row.user_id)
-          end
-          if row.access_token_id
-            SessionActivationQueries::DestroyOwnedToken.call(db, token_id: row.access_token_id, user_id: row.user_id)
-          end
-        end
+      revoke_matching(SessionActivationQueries::AllUserRevocations, user_id:)
+    end
 
-        transaction.after_commit do
-          payload = { event: :kill }.to_json
-          token_ids.each { |token_id| redis.publish("timeline:access_token:#{token_id}", payload) }
-        end if token_ids.any?
-        rows.size
+    def revoke_other_sessions(user_id, session_id)
+      revoke_matching(SessionActivationQueries::OtherUserRevocations, user_id:, session_id:)
+    end
+
+    def purge_old
+      revoke_matching(SessionActivationQueries::BeyondGlobalLimit, keep: activation_limit)
+    end
+
+    def exclusive(session_id)
+      revoke_matching(SessionActivationQueries::AllOtherRevocations, session_id:)
+    end
+
+    def revoke_expired(before:)
+      each_cleanup_batch(SessionActivationQueries::ExpiredBatch, cutoff: before) do |db, transaction, batch|
+        revoke_selected(db, transaction, batch, inactive_before: before)
       end
     end
 
-    def create(attributes = nil)
-      record = new(attributes)
-      record.save
-      record
+    def erase_expired_ips(before:)
+      each_cleanup_batch(SessionActivationQueries::IpErasureBatch, cutoff: before) do |db, _transaction, batch|
+        SessionActivationQueries::UpdateIpNullByIds.call(db, ids: batch.map(&:id), cutoff: before)
+      end
     end
 
     def create!(attributes = nil)
       record = new(attributes)
       record.save!
       record
+    end
+
+    private
+
+    def each_cleanup_batch(query, cutoff:)
+      max_id = (2**63) - 1
+      loop do
+        next_id = Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
+          batch = query.call(db, cutoff:, max_id:)
+          unless batch.empty?
+            yield db, transaction, batch
+            batch.last.id - 1
+          end
+        end
+        break unless next_id
+
+        max_id = next_id
+      end
+    end
+
+    def activation_limit
+      Rails.configuration.x.max_session_activations.to_i
+    end
+
+    def revoke_matching(query, **binds)
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
+        revoke_selected(db, transaction, query.call(db, **binds))
+      end
+    end
+
+    # DELETE locks and rechecks ownership (and inactivity for cleanup). Only rows
+    # actually removed drive token/subscription cleanup and the streaming disconnect.
+    def revoke_selected(db, transaction, activations, inactive_before: nil)
+      return 0 if activations.empty?
+
+      rows = SessionActivationQueries::DestroySelected.call(db, ids: activations.map(&:id), user_ids: activations.map(&:user_id), inactive_before:)
+      token_ids = rows.filter_map do |row|
+        if row.web_push_subscription_id
+          SessionActivationQueries::DestroyOwnedSubscription.call(db, subscription_id: row.web_push_subscription_id, user_id: row.user_id)
+        end
+        if row.access_token_id
+          SessionActivationQueries::DestroyOwnedToken.call(db, token_id: row.access_token_id, user_id: row.user_id)
+        end
+      end
+
+      if token_ids.any?
+        transaction.after_commit do
+          payload = { event: :kill }.to_json
+          token_ids.each { |token_id| redis.publish("timeline:access_token:#{token_id}", payload) }
+        end
+      end
+      rows.size
     end
   end
 
@@ -489,7 +379,7 @@ class SessionActivation
   end
 
   def destroy
-    self.class.destroy_selected([self])
+    self.class.revoke_for_user(user_id, id) if persisted?
     @destroyed = true
     self
   end

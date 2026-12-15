@@ -4,47 +4,35 @@ module SessionActivationQueries
   Find = one 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.id = :id LIMIT 1'
   FindBySessionId = one 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.session_id = :session_id LIMIT 1'
   FindByWebPushSubscriptionId = one 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.web_push_subscription_id = :web_push_subscription_id LIMIT 1'
-  ByUser = many 'SELECT to_jsonb(s) AS attributes FROM session_activations s WHERE s.user_id = :user_id ORDER BY s.id DESC'
-  Collection = many <<~SQL.squish
+  FindOwnedBySessionId = one <<~SQL
     SELECT to_jsonb(s) AS attributes FROM session_activations s
-    WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*user_id*/ /*session_id*/ /*web_push_subscription_id*/
-      /*updated_before*/ /*updated_after*/ /*order*/ /*limit*/ /*offset*/
+    WHERE s.user_id = :user_id AND s.session_id = :session_id
   SQL
-  Collection.optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
-    .optional(:id, 'AND s.id = :id')
-    .optional(:id_null, 'AND FALSE')
-    .optional(:user_id, 'AND s.user_id = :user_id')
-    .optional(:session_id, 'AND s.session_id = :session_id')
-    .optional(:web_push_subscription_id, 'AND s.web_push_subscription_id = :web_push_subscription_id')
-    .optional(:updated_before, 'AND s.updated_at < :before_cutoff')
-    .optional(:updated_after, 'AND s.updated_at >= :after_cutoff')
-    .optional(:by_updated_at_desc, order: 'ORDER BY s.updated_at DESC, s.id DESC')
-    .optional(:by_updated_at_asc, order: 'ORDER BY s.updated_at ASC, s.id ASC')
-    .optional(:by_id_desc, order: 'ORDER BY s.id DESC')
-    .optional(:by_id_asc, order: 'ORDER BY s.id ASC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
-  ByUserExceptSession = many <<~SQL
+  RecentForUser = many <<~SQL
     SELECT to_jsonb(s) AS attributes FROM session_activations s
-    WHERE s.user_id = :user_id AND s.session_id <> :session_id ORDER BY s.id DESC
-  SQL
-  Exclusive = many <<~SQL
-    SELECT to_jsonb(s) AS attributes FROM session_activations s
-    WHERE s.user_id = :user_id AND s.session_id <> :session_id
-  SQL
-  ExclusiveAll = many <<~SQL
-    SELECT to_jsonb(s) AS attributes FROM session_activations s
-    WHERE s.session_id <> :session_id
-  SQL
-  Latest = many <<~SQL
-    SELECT to_jsonb(s) AS attributes FROM session_activations s
-    WHERE s.user_id = :user_id ORDER BY s.id DESC LIMIT :limit OFFSET :offset
-  SQL
-  LatestGlobal = many <<~SQL
-    SELECT to_jsonb(s) AS attributes FROM session_activations s
-    ORDER BY s.id DESC LIMIT :limit OFFSET :offset
+    WHERE s.user_id = :user_id ORDER BY s.updated_at DESC, s.id DESC
   SQL
   ExistsSession = value 'SELECT 1 AS one FROM session_activations WHERE session_id = :session_id LIMIT 1'
+  ExistsOwnedSession = value 'SELECT 1 AS one FROM session_activations WHERE session_id = :session_id AND user_id = :user_id LIMIT 1'
+
+  RevocationByCookie = many 'SELECT id, user_id FROM session_activations WHERE session_id = :session_id'
+  OwnedRevocationById = many 'SELECT id, user_id FROM session_activations WHERE id = :id AND user_id = :user_id'
+  AllUserRevocations = many 'SELECT id, user_id FROM session_activations WHERE user_id = :user_id'
+  OtherUserRevocations = many <<~SQL
+    SELECT id, user_id FROM session_activations WHERE user_id = :user_id AND session_id <> :session_id
+  SQL
+  AllOtherRevocations = many 'SELECT id, user_id FROM session_activations WHERE session_id <> :session_id'
+  BeyondUserLimit = many <<~SQL
+    SELECT id, user_id FROM session_activations WHERE user_id = :user_id ORDER BY id DESC OFFSET :keep
+  SQL
+  BeyondGlobalLimit = many 'SELECT id, user_id FROM session_activations ORDER BY id DESC OFFSET :keep'
+  ExpiredBatch = many <<~SQL
+    SELECT id, user_id FROM session_activations WHERE updated_at < :cutoff AND id <= :max_id ORDER BY id DESC LIMIT 1000
+  SQL
+  IpErasureBatch = many <<~SQL
+    SELECT id FROM session_activations WHERE updated_at < :cutoff AND ip IS NOT NULL AND id <= :max_id
+    ORDER BY id DESC LIMIT 1000
+  SQL
   Insert = one <<~SQL
     INSERT INTO session_activations (ip, user_agent, created_at, updated_at, access_token_id, session_id, user_id, web_push_subscription_id)
     VALUES (:ip, :user_agent, :created_at, :updated_at, :access_token_id, :session_id, :user_id, :web_push_subscription_id)
@@ -65,7 +53,7 @@ module SessionActivationQueries
   DestroySelected = many <<~SQL
     DELETE FROM session_activations s
     USING unnest(:ids::bigint[], :user_ids::bigint[]) selected(id, user_id)
-    WHERE s.id = selected.id AND s.user_id = selected.user_id
+    WHERE s.id = selected.id AND s.user_id = selected.user_id AND (:inactive_before::timestamp IS NULL OR s.updated_at < :inactive_before::timestamp)
     RETURNING s.id, s.user_id, s.access_token_id, s.web_push_subscription_id
   SQL
   DestroyOwnedToken = value <<~SQL
@@ -79,5 +67,7 @@ module SessionActivationQueries
   DeleteByUser = exec 'DELETE FROM session_activations WHERE user_id = :user_id'
   DeleteBySessionId = exec 'DELETE FROM session_activations WHERE session_id = :session_id'
   DeleteByIds = exec 'DELETE FROM session_activations WHERE id = ANY(:ids::bigint[])'
-  UpdateIpNullByIds = exec 'UPDATE session_activations SET ip = NULL WHERE id = ANY(:ids::bigint[])'
+  UpdateIpNullByIds = exec <<~SQL
+    UPDATE session_activations SET ip = NULL WHERE id = ANY(:ids::bigint[]) AND updated_at < :cutoff
+  SQL
 end

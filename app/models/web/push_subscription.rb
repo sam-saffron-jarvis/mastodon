@@ -278,9 +278,7 @@ class Web::PushSubscription
   end
 
   def session_activation
-    return nil unless id && defined?(SessionActivation) && SessionActivation.respond_to?(:find_by)
-
-    SessionActivation.find_by(web_push_subscription_id: id)
+    SessionActivation.for_push_subscription(id)
   end
 
   def locale

@@ -1389,7 +1389,7 @@ class User
     if defined?(WebauthnCredential) && WebauthnCredential.respond_to?(:where)
       WebauthnCredential.where(user_id: id).destroy_all
     end
-    SessionActivation.where(user_id: id).destroy_all if defined?(SessionActivation) && SessionActivation.respond_to?(:where)
+    revoke_sessions!
     UserInviteRequest.where(user_id: id).destroy_all if defined?(UserInviteRequest) && UserInviteRequest.respond_to?(:where)
   rescue StandardError => e
     Rails.logger.warn("user dependent cleanup failed: #{e.class}: #{e.message}")
@@ -1864,10 +1864,7 @@ class User
   end
 
   def session_activations
-    loaded, value = preloaded_value(:session_activations)
-    return value if loaded
-
-    SessionActivation.where(user_id: id)
+    @session_activations = SessionActivation.recent_for_user(id)
   end
 
   # ---------------------------------------------------------------------------
@@ -2005,7 +2002,8 @@ class User
   end
 
   def activate_session(request)
-    session_activations.activate(
+    SessionActivation.activate(
+      user_id: id,
       session_id: SecureRandom.hex,
       user_agent: request.user_agent,
       ip: request.remote_ip
@@ -2013,7 +2011,12 @@ class User
   end
 
   def clear_other_sessions(id)
-    session_activations.exclusive(id)
+    SessionActivation.revoke_other_sessions(self.id, id)
+  end
+
+  def revoke_sessions!
+    SessionActivation.revoke_all_for_user(id)
+    @session_activations&.clear
   end
 
   def web_push_subscription(session)
@@ -2169,7 +2172,7 @@ class User
   def change_password!(new_password)
     transaction do
       update!(password: new_password)
-      session_activations.destroy_all
+      revoke_sessions!
     end
     revoke_access!
   end

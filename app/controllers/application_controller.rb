@@ -127,7 +127,7 @@ class ApplicationController < ActionController::Base
   def current_session
     return @current_session if defined?(@current_session)
 
-    @current_session = SessionActivation.find_by(session_id: cookies.signed['_session_id']) if cookies.signed['_session_id'].present?
+    @current_session = SessionActivation.for_cookie(cookies.signed['_session_id'])
   end
 
   def check_self_destruct!

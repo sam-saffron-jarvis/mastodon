@@ -4,7 +4,7 @@ require 'devise/strategies/authenticatable'
 
 Warden::Manager.after_set_user except: :fetch do |user, warden|
   session_id = warden.cookies.signed['_session_id'] || warden.raw_session['auth_id']
-  session_id = user.activate_session(warden.request) unless user.session_activations.active?(session_id)
+  session_id = user.activate_session(warden.request) unless SessionActivation.owns_cookie?(user.id, session_id)
 
   warden.cookies.signed['_session_id'] = {
     value: session_id,
@@ -19,7 +19,7 @@ Warden::Manager.after_fetch do |user, warden|
 
   if session_id
     typed = NativeCookieEmojiSession.owned(warden.env, user, session_id) if warden.env.key?(NativeCookieEmojiSession::KEY)
-    session = typed ? typed.first : user.session_activations.find_by(session_id: session_id)
+    session = typed ? typed.first : SessionActivation.owned_for_cookie(user.id, session_id)
   end
 
   if session
@@ -77,7 +77,7 @@ module Devise
       end
 
       def authenticate!
-        resource = SessionActivation.find_by(session_id: session_cookie)&.user
+        resource = SessionActivation.for_cookie(session_cookie)&.user
 
         unless resource
           cookies.delete('_session_id')
