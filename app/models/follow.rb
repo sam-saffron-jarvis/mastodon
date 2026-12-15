@@ -8,6 +8,8 @@ class Follow
 
   COLUMN_NAMES = %w(id languages notify show_reblogs uri created_at updated_at account_id target_account_id).freeze
   ACTIVE_DURATION = 7.days
+  PAIR_INDEX = 'index_follows_on_account_id_and_target_account_id'
+  class PairConflict < Mastodon::Persistence::RecordNotUnique; end
 
   class ArrayType < ActiveModel::Type::Value
     def cast(value)
@@ -216,8 +218,10 @@ class Follow
 
       record = build_record(conditions)
       yield record if block
-      record.save!
+      record.save!(recover_pair_conflict: true)
       record
+    rescue PairConflict
+      find_by!(conditions)
     end
     def build(attrs = {})
       attributes = @create_with.symbolize_keys.merge(attrs.symbolize_keys)
@@ -393,8 +397,8 @@ class Follow
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
-    def transaction(&block)
-      Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
+    def transaction(**options, &block)
+      Account.translate_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, **options, &block) }
     end
 
     def find(id)
@@ -618,36 +622,29 @@ class Follow
     @preloaded[name.to_sym] ||= Account::PreloadedAssociation.new(name)
   end
 
-  def save(**options)
-    persist_assigned_association(:account, :account_id)
-    persist_assigned_association(:target_account, :target_account_id)
-    set_uri if new_record? && uri.nil?
-    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+  def save(validate: true, recover_pair_conflict: false)
+    return false if destroyed?
 
-    if @new_record
-      self.notify = false if notify.nil?
-      self.show_reblogs = true if show_reblogs.nil?
-      self.created_at ||= Time.current.floor(6)
-      self.updated_at ||= Time.current.floor(6)
-      binds = attributes_for_db
-      row = self.class.write do |db|
-        id.present? ? FollowQueries::InsertWithId.call(db, **binds) : FollowQueries::Insert.call(db, **binds.except(:id))
+    self.class.transaction(requires_new: recover_pair_conflict) do |db, transaction|
+      persist_assigned_association(:account, :account_id)
+      persist_assigned_association(:target_account, :target_account_id)
+      set_uri if new_record? && uri.nil?
+      next false if validate && !valid?
+
+      if new_record?
+        insert_record(db, transaction, recover_pair_conflict:)
+      elsif changed?
+        self.updated_at = Time.current.floor(6) unless changes.key?('updated_at')
+        row = FollowQueries::UpdateAll.call(db, **attributes_for_db.except(:created_at))
+        self.updated_at = row.updated_at if row
+        transaction.after_commit { invalidate_caches } if row
+        @previously_new_record = false
+      else
+        @previously_new_record = false
       end
-      self.id = row.id
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
-      @new_record = false
-      @previously_new_record = true
-      run_after_create
-    else
-      self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| FollowQueries::UpdateAll.call(db, **attributes_for_db.except(:created_at).merge(id: id, updated_at: updated_at)) }
-      self.updated_at = row&.updated_at || updated_at
-      @previously_new_record = false
-      invalidate_caches
+      changes_applied
+      true
     end
-    @original_attributes = current_attributes
-    true
   end
 
   def save!(**options)
@@ -700,19 +697,14 @@ class Follow
   end
 
   def destroy
-    return false if @destroyed
-
-    AccountPin.where(target_account_id: target_account_id, account_id: account_id).delete_all if defined?(AccountPin) && AccountPin.respond_to?(:where)
-    self.class.write { |db| FollowQueries::Delete.call(db, id: id) }
-    @destroyed = true
-    decrement_counters
-    invalidate_caches
-    true
+    destroy_row(FollowQueries::Delete)
   end
   alias destroy! destroy
 
   def destroy_with_native_delete!
-    destroy!
+    return destroy! if self.class.current_transaction.open?
+
+    destroy_row(NativeUnfollowQueries::DeleteFollow.variant)
   end
 
   def revoke_request!
@@ -736,35 +728,92 @@ class Follow
     }
   end
 
-  def run_after_create
-    if rate_limit? && account&.local?
-      begin
-        RateLimiter.new(account, family: :follows).record!
-        @rate_limit_recorded = true
-      rescue StandardError
-        nil
+  def insert_record(db, transaction, recover_pair_conflict:)
+    original_id = id
+    original_attributes = @original_attributes
+    self.notify = false if notify.nil?
+    self.show_reblogs = true if show_reblogs.nil?
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    binds = attributes_for_db
+    native_insert = @on_native_insert && original_id.nil? && uri.is_a?(String) && !uri.include?("\0") &&
+                    (languages.nil? || languages.all? { |language| language.is_a?(String) && language.valid_encoding? && !language.include?("\0") })
+
+    begin
+      if native_insert
+        self.id = NativeGraphWriteQueries::InsertFollow.call(db, **binds.except(:id))
+        raise Mastodon::Persistence::RecordNotSaved.new('Follow INSERT returned no ID', self) unless id
+      else
+        row = original_id ? FollowQueries::InsertWithId.call(db, **binds) : FollowQueries::Insert.call(db, **binds.except(:id))
+        self.id = row.id
+        self.created_at = row.created_at
+        self.updated_at = row.updated_at
       end
+    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique => e
+      violation = e.is_a?(PG::UniqueViolation) ? e : e.cause
+      raise unless recover_pair_conflict && violation.is_a?(PG::UniqueViolation) &&
+                   violation.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == PAIR_INDEX
+
+      raise PairConflict, e.message
     end
+
+    @new_record = false
+    @previously_new_record = true
+    limiter = RateLimiter.new(account, family: :follows) if rate_limit? && account&.local?
+    charged = ready_to_commit = false
+    transaction.after_rollback do
+      self.id = original_id
+      @new_record = true
+      @previously_new_record = false
+      @original_attributes = original_attributes
+      limiter.rollback! if charged && !(ready_to_commit && uncertain_commit?($!))
+    end
+
+    limiter&.record!
+    charged = !limiter.nil?
     account&.increment_count!(:following_count)
     target_account&.increment_count!(:followers_count)
-    invalidate_caches
+    transaction.after_commit { invalidate_caches }
+    @on_native_insert.call if native_insert
+    ready_to_commit = true
   end
 
-  def decrement_counters
-    account&.decrement_count!(:following_count)
-    target_account&.decrement_count!(:followers_count)
-  rescue StandardError => e
-    Rails.logger.warn("follow counter decrement failed: #{e.class}: #{e.message}")
+  def uncertain_commit?(error)
+    # A lost acknowledgement is not proof of rollback. Leave the charge in
+    # place on a connection loss rather than permitting a duplicate charge/use.
+    pg_error = error.is_a?(PG::Error) ? error : error&.cause
+    return false unless pg_error.is_a?(PG::Error)
+
+    sqlstate = pg_error.result&.error_field(PG::Result::PG_DIAG_SQLSTATE)
+    pg_error.is_a?(PG::ConnectionBad) || sqlstate&.start_with?('08') || sqlstate == '40003'
+  end
+
+  def destroy_row(query)
+    return self if destroyed?
+
+    self.class.transaction do |db, transaction|
+      affected = query.call(db, id:)
+      if affected.positive?
+        AccountPin.where(target_account_id:, account_id:).delete_all
+        account&.decrement_count!(:following_count)
+        target_account&.decrement_count!(:followers_count)
+        transaction.after_commit { invalidate_caches }
+      end
+      @destroyed = true
+      transaction.after_rollback { @destroyed = false }
+    end if persisted?
+    @destroyed = true
+    self
   end
 
   def invalidate_caches
     Rails.cache.delete(['relationships', account_id, target_account_id])
     Rails.cache.delete(['relationships', target_account_id, account_id])
     Rails.cache.delete("follow_recommendations/#{account_id}")
-    if account && target_account && !(account.local? && target_account.local?)
-      Rails.cache.delete("followers_hash:#{target_account_id}:#{account.synchronization_uri_prefix}")
+    source = account
+    target = target_account
+    if source && target && !(source.local? && target.local?)
+      Rails.cache.delete("followers_hash:#{target_account_id}:#{source.synchronization_uri_prefix}")
     end
-  rescue StandardError
-    nil
   end
 end

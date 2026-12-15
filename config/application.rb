@@ -425,6 +425,7 @@ module Mastodon
         FollowQueries::UpdateAll
         FollowQueries::Delete
         FollowQueries::DeleteWhere
+        NativeUnfollowQueries::DeleteFollow
         UserRoleQueries::Insert
         UserRoleQueries::InsertWithId
         UserRoleQueries::UpdateAll

@@ -174,6 +174,9 @@ class AccountStat
         when :account_id
           if value.nil?
             parts << :id_null
+          elsif value.is_a?(Array)
+            parts << :account_ids
+            binds[:account_ids] = value.filter_map { |item| Account.cast_id(item) }
           else
             parts << :account_id
             binds[:account_id] = value.to_i

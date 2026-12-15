@@ -97,7 +97,7 @@ module FollowRequests
       true
     end
 
-    def before_committed!; end
+    def before_committed!(*, **); end
 
     def committed!(should_run_callbacks: true)
       return unless should_run_callbacks

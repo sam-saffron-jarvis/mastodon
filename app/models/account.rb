@@ -1192,8 +1192,8 @@ class Account
       raise target, "#{e.class}: #{e.message}"
     end
 
-    def transaction(&block)
-      Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
+    def transaction(**options, &block)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, **options, &block)
     end
 
     def count
@@ -1617,8 +1617,8 @@ class Account
     valid?(new_record? ? :create : :update)
   end
 
-  def transaction(&block)
-    self.class.transaction(&block)
+  def transaction(...)
+    self.class.transaction(...)
   end
 
   # ---------------------------------------------------------------------------
