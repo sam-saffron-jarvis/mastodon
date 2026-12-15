@@ -36,23 +36,30 @@ class Invite
 
     def each(&b) = @rows.each(&b)
     def to_a = @rows
+    alias to_ary to_a
     def empty? = @rows.empty?
     def any?(*a, &b) = @rows.any?(*a, &b)
     def first = @rows.first
     def last = @rows.last
     def size = @rows.size
     alias length size
-    def count = @rows.size
+    def count
+      return @rows.size unless @conditions.keys == [:user_id]
+
+      Invite.read { |db| InviteQueries::CountByUser.call(db, user_id: @conditions[:user_id]) }
+    end
     def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
     alias eql? ==
     def hash = to_a.hash
     def inspect = to_a.inspect
-    def order(*) = self
-    def in_batches(*)
-      yield self
+    def order(ordering)
+      raise ArgumentError, 'unsupported invite ordering' unless ordering == { id: :desc }
+
+      self.class.new(@rows.sort_by(&:id).reverse, @conditions)
     end
-    def touch_all(column)
-      @rows.each { |r| r.update!(column => Time.now.utc) }
+
+    def find(id)
+      @rows.find { |row| row.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Invite")
     end
   end
 
@@ -80,6 +87,18 @@ class Invite
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
+    def count = read { |db| InviteQueries::AdminCount.call(db) }
+
+    def exists?(conditions)
+      return read { |db| InviteQueries::Unbounded.call(db) } if conditions == { expires_at: nil }
+
+      where(conditions).any?
+    end
+
+    def expire_available!
+      write { |db| InviteQueries::ExpireAvailable.call(db, now: Time.now.utc) }
+    end
+
     def find(id)
       row = read { |db| InviteQueries::Find.call(db, id: id.to_i) }
       return instantiate(row.attributes) if row
@@ -89,9 +108,9 @@ class Invite
 
     def find_by(attributes)
       attrs = attributes.transform_keys(&:to_sym)
-      row = if attrs.key?(:id)
+      row = if attrs.keys == [:id]
               attrs[:id] && read { |db| InviteQueries::Find.call(db, id: attrs[:id].to_i) }
-            elsif attrs.key?(:code)
+            elsif attrs.keys == [:code]
               read { |db| InviteQueries::FindByCode.call(db, code: attrs[:code]) }
             end
       return row && instantiate(row.attributes) if row
@@ -239,10 +258,15 @@ class Invite
     @expires_in = interval
   end
 
-  def touch(*)
-    update!(expires_at: Time.now.utc)
+  def expire!
+    row = self.class.write { |db| InviteQueries::Expire.call(db, id:, now: Time.now.utc) }
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    self.expires_at = row.expires_at
+    self.updated_at = row.updated_at
+    @original_attributes.merge!('expires_at' => expires_at, 'updated_at' => updated_at)
+    true
   end
-  alias expire! touch
 
   def reload
     row = self.class.read { |db| InviteQueries::Find.call(db, id: id) }

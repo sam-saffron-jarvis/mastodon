@@ -1,6 +1,22 @@
 module InviteQueries
   extend Qsql::Queries
 
+  AdminCount = value 'SELECT count(*) FROM invites i WHERE TRUE /*available*/ /*expired*/'
+  AdminPage = many <<~SQL
+    SELECT to_jsonb(i) AS attributes FROM invites i WHERE TRUE /*available*/ /*expired*/
+    ORDER BY i.created_at DESC, i.id DESC LIMIT :limit OFFSET :offset
+  SQL
+  [AdminPage, AdminCount].each do |query|
+    query.optional(:available, 'AND (i.expires_at IS NULL OR i.expires_at >= :now)')
+      .optional(:expired, 'AND i.expires_at IS NOT NULL AND i.expires_at < :now')
+  end
+  CountByUser = value 'SELECT count(*) FROM invites WHERE user_id = :user_id'
+  Unbounded = value 'SELECT EXISTS (SELECT 1 FROM invites WHERE expires_at IS NULL)'
+  ExpireAvailable = exec <<~SQL
+    UPDATE invites SET expires_at = :now, updated_at = :now WHERE expires_at IS NULL OR expires_at >= :now
+  SQL
+  Expire = one 'UPDATE invites SET expires_at = :now, updated_at = :now WHERE id = :id RETURNING expires_at, updated_at'
+
   Find = one 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.id = :id LIMIT 1'
   FindByCode = one 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.code = :code LIMIT 1'
   ByUser = many 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.user_id = :user_id ORDER BY i.id'

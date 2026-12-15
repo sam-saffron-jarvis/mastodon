@@ -408,6 +408,8 @@ module Mastodon
         InviteQueries::IncrementUses
         InviteQueries::Delete
         InviteQueries::DeleteUnused
+        InviteQueries::Expire
+        InviteQueries::ExpireAvailable
         AccountModerationNoteQueries::Insert
         AccountModerationNoteQueries::InsertWithId
         AccountModerationNoteQueries::UpdateAll

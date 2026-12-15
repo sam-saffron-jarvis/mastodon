@@ -5,7 +5,7 @@ module Admin
     def index
       authorize :invite, :index?
 
-      @invites = filtered_invites.includes(user: :account).page(params[:page])
+      @invites = filtered_invites
       @invite  = Invite.new
     end
 
@@ -18,7 +18,7 @@ module Admin
       if @invite.save
         redirect_to admin_invites_path
       else
-        @invites = Invite.page(params[:page])
+        @invites = filtered_invites
         render :index
       end
     end
@@ -32,7 +32,7 @@ module Admin
 
     def deactivate_all
       authorize :invite, :deactivate_all?
-      Invite.available.in_batches.touch_all(:expires_at)
+      Invite.expire_available!
       redirect_to admin_invites_path
     end
 
@@ -44,7 +44,7 @@ module Admin
     end
 
     def filtered_invites
-      InviteFilter.new(filter_params).results
+      InviteFilter.new(filter_params).results(page: params[:page])
     end
 
     def filter_params
