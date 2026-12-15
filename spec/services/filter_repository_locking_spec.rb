@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe FilterRepository, use_transactional_tests: false, clean_committed_records: true do
+  include_context 'with the standalone writer'
+
   let(:account) { Fabricate(:account) }
   let(:repository) { described_class.new(account) }
   let(:category) { Fabricate(:custom_filter, account:, title: 'category') }
@@ -86,24 +88,27 @@ RSpec.describe FilterRepository, use_transactional_tests: false, clean_committed
     expect(Status.find(status.id)).to eq(status)
   end
 
-  it 'exercises exactly the deployed filter write and lock shapes across CRUD and purge' do
+  it 'exercises exactly the deployed write and lock shapes on a standalone lease' do
     owner = account
     other = Fabricate(:custom_filter)
     status = Fabricate(:status)
     writes = capture_notifications('sql.qsql') do
-      filter = repository.create!(Filters::Category.new(title: 'category', context: ['home']))
-      keyword = repository.create_keyword!(filter.id, keyword: 'first')
-      repository.update_keyword!(keyword.id, keyword: 'single')
-      repository.update_legacy!(keyword.id, {}, { whole_word: false })
-      repository.update_legacy!(keyword.id, { title: 'renamed' }, { keyword: 'renamed' })
-      ApplicationRecord.transaction { repository.update_keyword!(keyword.id, keyword: 'in transaction') }
-      repository.update!(filter.id, title: 'new title', keywords_attributes: [{ id: keyword.id, keyword: 'updated nested' }])
-      repository.update!(filter.id, keywords_attributes: [{ id: keyword.id, _destroy: '1' }])
-      repository.destroy_keyword!(repository.create_keyword!(filter.id, keyword: 'remove').id)
-      repository.destroy_status_rule!(repository.create_status_rule!(filter.id, status_id: status.id).id)
-      repository.destroy!(filter.id)
-      repository.create!(Filters::Category.new(title: 'purge', context: ['home']))
-      repository.purge!
+      with_standalone_writer do
+        filter = repository.create!(Filters::Category.new(title: 'category', context: ['home']))
+        keyword = repository.create_keyword!(filter.id, keyword: 'first')
+        repository.update_keyword!(keyword.id, keyword: 'single')
+        repository.update_legacy!(keyword.id, {}, { whole_word: false })
+        repository.update_legacy!(keyword.id, { title: 'renamed' }, { keyword: 'renamed' })
+        expect { repository.update_keyword!(keyword.id, keyword: '') }.to raise_error(Mastodon::Persistence::RecordInvalid)
+        expect(repository.keyword(keyword.id).keyword).to eq('renamed')
+        repository.update!(filter.id, title: 'new title', keywords_attributes: [{ id: keyword.id, keyword: 'updated nested' }])
+        repository.update!(filter.id, keywords_attributes: [{ id: keyword.id, _destroy: '1' }])
+        repository.destroy_keyword!(repository.create_keyword!(filter.id, keyword: 'remove').id)
+        repository.destroy_status_rule!(repository.create_status_rule!(filter.id, status_id: status.id).id)
+        repository.destroy!(filter.id)
+        repository.create!(Filters::Category.new(title: 'purge', context: ['home']))
+        repository.purge!
+      end
     end
 
     labels = writes.filter_map { |event| event.payload[:label] }.grep(/\AFilterQueries::(?:Delete|Insert|Lock|Purge|Update|Category\[lock\])/).uniq
