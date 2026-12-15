@@ -9,7 +9,7 @@ class ProcessMentionsService < BaseService
     @status = status
     return unless @status.local?
 
-    @previous_mentions = @status.mentions.to_a.compact
+    @previous_mentions = @status.mentions.to_a.dup.compact
     @current_mentions = []
 
     Status.write do |_db|

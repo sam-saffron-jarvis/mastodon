@@ -8,7 +8,7 @@ class ProcessLinksService < BaseService
     return unless status.local?
 
     @status = status
-    @previous_objects = @status.tagged_objects.to_a.compact
+    @previous_objects = @status.tagged_objects.to_a.dup.compact
     @current_objects = []
 
     Status.write do |db|
