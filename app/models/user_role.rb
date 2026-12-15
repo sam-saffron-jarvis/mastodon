@@ -290,6 +290,21 @@ class UserRole
       Collection.new(nil, {}, [], {}, method(:load_collection))
     end
 
+    def order(ordering)
+      all.order(ordering)
+    end
+
+    def count
+      read { |db| UserRoleQueries::Count.call(db) }
+    end
+
+    def exists?(conditions = nil)
+      return false if conditions == false
+
+      conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
+      where(conditions).limit(1).any?
+    end
+
     def assignable
       all.not(id: EVERYONE_ROLE_ID).order(position: :asc)
     end
@@ -395,6 +410,7 @@ class UserRole
     @new_record = false
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
     @original_attributes = current_attributes
+    @computed_permissions = nil
     self
   end
   private :init_from_row
@@ -446,6 +462,11 @@ class UserRole
 
   def everyone? = id == EVERYONE_ROLE_ID
   def nobody? = id.nil?
+
+  def permissions=(value)
+    @computed_permissions = nil
+    self[:permissions] = value
+  end
 
   def permissions_as_keys
     FLAGS.keys.select { |privilege| permissions & FLAGS[privilege] == FLAGS[privilege] }.map(&:to_s)
@@ -535,6 +556,38 @@ class UserRole
   def update!(attrs = {})
     assign_attributes(attrs)
     save!
+  end
+
+  def reload
+    row = self.class.read { |db| UserRoleQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find UserRole with 'id'=#{id.inspect}" unless row
+
+    init_from_row(row.attributes.to_h.stringify_keys)
+  end
+
+  def update_columns(attributes)
+    return false unless persisted?
+
+    attrs = attributes.symbolize_keys
+    column_updates = attrs.except(:updated_at)
+    unless (column_updates.keys - UserRoleQueries::SELECTED_COLUMNS).empty?
+      raise ArgumentError, 'unsupported UserRole column update'
+    end
+
+    binds = column_updates.to_h { |key, value| [key, self.class.type_for_attribute(key).cast(value)] }
+    row = self.class.write do |db|
+      UserRoleQueries::UpdateSelected.variant(*binds.keys).call(
+        db, id: id, write_updated_at: attrs.key?(:updated_at),
+        updated_at: self.class.type_for_attribute(:updated_at).cast(attrs[:updated_at])&.floor(6), **binds
+      )
+    end
+    return false unless row
+
+    binds.merge(updated_at: row.updated_at).each do |key, value|
+      public_send(:"#{key}=", value)
+      @original_attributes[key.to_s] = self[key]
+    end
+    true
   end
 
   def destroy
