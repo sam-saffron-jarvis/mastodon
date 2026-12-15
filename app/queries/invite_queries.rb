@@ -19,20 +19,8 @@ module InviteQueries
 
   Find = one 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.id = :id LIMIT 1'
   FindByCode = one 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.code = :code LIMIT 1'
-  ByUser = many 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.user_id = :user_id ORDER BY i.id'
-  Collection = many <<~SQL
-    SELECT to_jsonb(i) AS attributes FROM invites i
-    WHERE TRUE /*ids*/ /*id*/ /*user_id*/ /*code*/ /*available*/ /*expired*/ /*order*/ /*limit*/ /*offset*/
-  SQL
-  Collection.optional(:ids, 'AND i.id = ANY(:ids::bigint[])')
-    .optional(:id, 'AND i.id = :id')
-    .optional(:user_id, 'AND i.user_id = :user_id')
-    .optional(:code, 'AND i.code = :code')
-    .optional(:available, 'AND (i.expires_at IS NULL OR i.expires_at >= :now)')
-    .optional(:expired, 'AND i.expires_at IS NOT NULL AND i.expires_at < :now')
-    .optional(:recent, order: 'ORDER BY i.id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+  ByUser = many 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.user_id = :user_id ORDER BY i.id DESC'
+  FindOwned = one 'SELECT to_jsonb(i) AS attributes FROM invites i WHERE i.user_id = :user_id AND i.id = :id LIMIT 1'
   ExistsCode = value 'SELECT 1 AS one FROM invites WHERE code = :code LIMIT 1'
   Insert = one <<~SQL
     INSERT INTO invites (autofollow, code, comment, expires_at, max_uses, uses, created_at, updated_at, user_id)

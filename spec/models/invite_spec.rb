@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe Invite do
-  it_behaves_like 'Expireable'
+  it_behaves_like 'Expireable', -> { InviteFilter.new(expired: true).results }
 
   describe 'Associations' do
     it { is_expected.to belong_to(:user).inverse_of(:invites) }
@@ -14,14 +14,14 @@ RSpec.describe Invite do
     it { is_expected.to validate_length_of(:comment).is_at_most(described_class::COMMENT_SIZE_LIMIT) }
   end
 
-  describe 'Scopes' do
-    describe '.available' do
+  describe 'Admin invite filtering' do
+    context 'with the available filter' do
       let!(:no_expires) { Fabricate :invite, expires_at: nil }
       let!(:past_expires) { Fabricate :invite, expires_at: 2.days.ago }
       let!(:future_expires) { Fabricate :invite, expires_at: 2.days.from_now }
 
-      it 'returns future and non-epiring records' do
-        expect(described_class.available)
+      it 'returns future and non-expiring records' do
+        expect(InviteFilter.new(available: true).results)
           .to include(no_expires, future_expires)
           .and not_include(past_expires)
       end

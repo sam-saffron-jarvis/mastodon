@@ -29,7 +29,7 @@ class InvitesController < ApplicationController
   end
 
   def destroy
-    @invite = invites.find(params[:id])
+    @invite = Invite.find_owned!(current_user.id, params[:id])
     authorize @invite, :destroy?
     @invite.expire!
     redirect_to invites_path
@@ -38,7 +38,7 @@ class InvitesController < ApplicationController
   private
 
   def invites
-    current_user.invites.order(id: :desc)
+    Invite.for_owner(current_user.id)
   end
 
   def resource_params

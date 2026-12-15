@@ -134,7 +134,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
 
   def set_invite
     @invite = begin
-      invite = Invite.find_by(code: invite_code) if invite_code.present?
+      invite = Invite.lookup_code(invite_code) if invite_code.present?
       invite if invite&.valid_for_use?
     end
   end

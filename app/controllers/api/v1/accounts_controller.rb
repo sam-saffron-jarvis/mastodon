@@ -167,7 +167,7 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def invite
-    Invite.find_by(code: params[:invite_code]) if params[:invite_code].present?
+    Invite.lookup_code(params[:invite_code]) if params[:invite_code].present?
   end
 
   def check_enabled_registrations

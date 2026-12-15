@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.shared_examples 'Expireable' do
+RSpec.shared_examples 'Expireable' do |expired_records = nil|
   subject { described_class.new(expires_at: expires_at) }
 
   let(:expires_at) { nil }
@@ -15,7 +15,9 @@ RSpec.shared_examples 'Expireable' do
 
     describe '.expired' do
       it 'returns expired records' do
-        expect(described_class.expired)
+        records = expired_records ? instance_exec(&expired_records) : described_class.expired
+
+        expect(records)
           .to include(expired_record)
           .and not_include(un_expired_record)
       end

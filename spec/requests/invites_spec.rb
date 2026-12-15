@@ -37,4 +37,13 @@ RSpec.describe 'Invites' do
         .to have_http_status(400)
     end
   end
+
+  describe 'DELETE /invites/:id' do
+    it 'does not expire an invite belonging to another user' do
+      other_invite = Fabricate(:invite)
+
+      expect { delete invite_path(other_invite) }.not_to change { other_invite.reload.expires_at }
+      expect(response).to have_http_status(:not_found)
+    end
+  end
 end

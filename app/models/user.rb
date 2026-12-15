@@ -1418,7 +1418,7 @@ class User
     loaded, value = preloaded_value(:invite)
     return value if loaded
 
-    invite_id ? Invite.find_by(id: invite_id) : nil
+    invite_id ? Invite.lookup(invite_id) : nil
   end
 
   def invite=(value)
@@ -1472,10 +1472,6 @@ class User
 
   def backups
     Backup.where(user_id: id)
-  end
-
-  def invites
-    Invite.where(user_id: id)
   end
 
   def registered_security_keys
@@ -1744,7 +1740,7 @@ class User
   end
 
   def invite_code=(code)
-    self.invite = Invite.find_by(code: code) if code.present?
+    self.invite = Invite.lookup_code(code) if code.present?
     @invite_code = code
   end
 

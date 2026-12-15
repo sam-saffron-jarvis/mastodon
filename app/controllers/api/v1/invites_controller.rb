@@ -20,7 +20,7 @@ class Api::V1::InvitesController < Api::BaseController
   private
 
   def set_invite
-    @invite = Invite.find_by!(code: params[:invite_code])
+    @invite = Invite.find_code!(params[:invite_code])
   end
 
   def check_valid_usage!

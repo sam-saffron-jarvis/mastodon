@@ -25,44 +25,6 @@ class Invite
   attribute :updated_at, :datetime
   attribute :user_id, :integer, limit: 8
 
-  class Collection
-    include Enumerable
-    attr_reader :conditions
-
-    def initialize(rows, conditions = {})
-      @rows = rows
-      @conditions = conditions
-    end
-
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    alias to_ary to_a
-    def empty? = @rows.empty?
-    def any?(*a, &b) = @rows.any?(*a, &b)
-    def first = @rows.first
-    def last = @rows.last
-    def size = @rows.size
-    alias length size
-    def count
-      return @rows.size unless @conditions.keys == [:user_id]
-
-      Invite.read { |db| InviteQueries::CountByUser.call(db, user_id: @conditions[:user_id]) }
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-    def order(ordering)
-      raise ArgumentError, 'unsupported invite ordering' unless ordering == { id: :desc }
-
-      self.class.new(@rows.sort_by(&:id).reverse, @conditions)
-    end
-
-    def find(id)
-      @rows.find { |row| row.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Invite")
-    end
-  end
-
   class << self
     def table_name = 'invites'
     def i18n_scope = :activerecord
@@ -89,10 +51,8 @@ class Invite
 
     def count = read { |db| InviteQueries::AdminCount.call(db) }
 
-    def exists?(conditions)
-      return read { |db| InviteQueries::Unbounded.call(db) } if conditions == { expires_at: nil }
-
-      where(conditions).any?
+    def without_expiration?
+      read { |db| InviteQueries::Unbounded.call(db) }
     end
 
     def expire_available!
@@ -100,55 +60,36 @@ class Invite
     end
 
     def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Invite with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
       row = read { |db| InviteQueries::Find.call(db, id: id.to_i) }
+      instantiate(row&.attributes)
+    end
+
+    def lookup_code(code)
+      row = read { |db| InviteQueries::FindByCode.call(db, code:) }
+      instantiate(row&.attributes)
+    end
+
+    def find_code!(code)
+      lookup_code(code) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Invite")
+    end
+
+    def for_owner(user_id)
+      read { |db| InviteQueries::ByUser.call(db, user_id:) }.map { |row| instantiate(row.attributes) }
+    end
+
+    def count_for_owner(user_id)
+      read { |db| InviteQueries::CountByUser.call(db, user_id:) }
+    end
+
+    def find_owned!(user_id, id)
+      row = read { |db| InviteQueries::FindOwned.call(db, user_id:, id: id.to_i) }
       return instantiate(row.attributes) if row
 
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Invite with 'id'=#{id.inspect}"
-    end
-
-    def find_by(attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      row = if attrs.keys == [:id]
-              attrs[:id] && read { |db| InviteQueries::Find.call(db, id: attrs[:id].to_i) }
-            elsif attrs.keys == [:code]
-              read { |db| InviteQueries::FindByCode.call(db, code: attrs[:code]) }
-            end
-      return row && instantiate(row.attributes) if row
-      where(attrs).first
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Invite')
-    end
-
-    def where(conditions = nil)
-      conditions = (conditions || {}).transform_keys(&:to_sym)
-      parts = []
-      binds = {}
-      conditions.each do |key, value|
-        case key
-        when :user_id, :code, :id
-          parts << key
-          binds[key] = value
-        when :user
-          parts << :user_id
-          binds[:user_id] = value.respond_to?(:id) ? value.id : value.to_i
-        else
-          raise NotImplementedError, "unsupported Invite filter #{key}"
-        end
-      end
-      rows = parts.empty? ? read { |db| InviteQueries::Collection.call(db) } : read { |db| InviteQueries::Collection.variant(*parts).call(db, **binds) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions)
-    end
-
-    def available
-      rows = read { |db| InviteQueries::Collection.variant(:available).call(db, now: Time.now.utc) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
-    end
-
-    def expired
-      rows = read { |db| InviteQueries::Collection.variant(:expired).call(db, now: Time.now.utc) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Invite"
     end
 
     def create(attributes = nil)
@@ -225,7 +166,7 @@ class Invite
   def set_code
     loop do
       self.code = VALID_CODE_CHARACTERS.sample(8).join
-      break if Invite.find_by(code: code).nil?
+      break unless self.class.read { |db| InviteQueries::ExistsCode.call(db, code:) }
     end
   end
 

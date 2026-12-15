@@ -32,7 +32,7 @@ RSpec.describe 'Invites' do
       fill_invite_form
 
       expect { submit_form }
-        .to change(user.invites, :count).by(1)
+        .to change { Invite.count_for_owner(user.id) }.by(1)
     end
   end
 
