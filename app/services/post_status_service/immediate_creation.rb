@@ -13,13 +13,13 @@ class PostStatusService::ImmediateCreation
       attach_quote!(status, quoted_status)
       Antispam.new(status).local_preflight_check!
 
-      status.save!
+      persist_status!(status)
       after_create_effects(status, quoted_status)
       status
     end
 
     def check_private_mention_quote!(status, quoted_status, visibility)
-      return if quoted_status.nil? || visibility.to_sym != :direct
+      return if quoted_status.nil? || visibility.to_s != 'direct'
 
       return if quoted_status.account_id == status.account_id || status.mentions.any? { |mention| mention.account_id == quoted_status.account_id && !mention.silent }
 
@@ -28,6 +28,34 @@ class PostStatusService::ImmediateCreation
     end
 
     private
+
+    def persist_status!(status)
+      attachments = status.media_attachments
+      ids = attachments.select(&:persisted?).map(&:id).uniq
+      return status.save! if ids.empty?
+
+      # Recheck upload ownership and readiness under row locks. A concurrent
+      # post can claim the same upload after the request's validation read.
+      Status.write do |db|
+        rows = StatusGraphQueries::UnattachedMediaForAccount.variant(:lock).call(db, account_id: status.account_id, ids: ids)
+        missing = ids - rows.map(&:id)
+        if missing.any?
+          raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_found', ids: missing.join(', '))
+        end
+
+        locked = rows.to_h { |row| [row.id, MediaAttachment.instantiate(row.to_h).preload_account(status.account)] }
+        current = attachments.map { |attachment| locked.fetch(attachment.id, attachment) }
+        if current.any?(&:not_processed?)
+          raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready')
+        end
+        if current.size > 1 && current.any?(&:audio_or_video?)
+          raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video')
+        end
+
+        status.preload_media_attachments(current)
+        status.save!
+      end
+    end
 
     def after_create_effects(status, quoted_status)
       quote = status.quote

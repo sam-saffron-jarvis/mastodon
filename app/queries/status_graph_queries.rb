@@ -766,9 +766,10 @@ module StatusGraphQueries
 
   UnattachedMediaForAccount = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments
-    WHERE account_id = :account_id AND status_id IS NULL
-      AND id = ANY(:ids::bigint[])
+    WHERE account_id = :account_id AND status_id IS NULL AND scheduled_status_id IS NULL
+      AND id = ANY(:ids::bigint[]) /*lock*/
   SQL
+  UnattachedMediaForAccount.optional(:lock, 'ORDER BY id FOR UPDATE')
 
   MediaForAccount = many <<~SQL
     SELECT * FROM media_attachments WHERE account_id = :account_id ORDER BY id ASC

@@ -382,7 +382,7 @@ class PostStatusService < BaseService
   def read_unattached_media(ids)
     return [] if ids.empty?
 
-    rows = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+    rows = Status.read do |db|
       StatusGraphQueries::UnattachedMediaForAccount.call(db, account_id: @account.id, ids: ids)
     end
     rows.map do |row|
