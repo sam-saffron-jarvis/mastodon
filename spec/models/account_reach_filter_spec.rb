@@ -252,4 +252,21 @@ RSpec.describe AccountReachFilter do
     expect(stale_filter.filter_inboxes(inboxes)).to eq(inboxes.first(2))
     expect(described_class.for_account(latest.account_id)).to include('previous.example', 'queued.example')
   end
+
+  it 'filters against staged inboxes without modifying the persisted filter before account save' do
+    persisted = Fabricate(:account_reach_filter, salt: 'test')
+    account = persisted.account
+    persisted.add('previous.example')
+    persisted.save!
+    staged = account.build_reach_filter
+    staged.add('staged.example')
+    inboxes = %w(https://previous.example/inbox https://staged.example/inbox)
+
+    expect(staged.filter_inboxes(inboxes)).to eq([inboxes.last])
+    expect(described_class.for_account(account.id)).to include('previous.example')
+
+    account.save!
+
+    expect(described_class.for_account(account.id)).to include('staged.example')
+  end
 end

@@ -1917,8 +1917,7 @@ class Account
 
     loaded, filter = preloaded_value(:reach_filter)
     if loaded && filter&.new_record?
-      filter.account_id = id
-      filter.save!
+      association(:reach_filter).target = AccountReachFilter.install_staged_for_account!(filter, id)
     end
   end
 
@@ -2193,7 +2192,7 @@ class Account
   end
 
   def build_reach_filter
-    association(:reach_filter).target = reach_filter || AccountReachFilter.new(account: self)
+    association(:reach_filter).target = AccountReachFilter.new(account: self)
   end
 
   def moved_to_account

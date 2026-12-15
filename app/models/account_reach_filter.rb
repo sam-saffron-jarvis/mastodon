@@ -110,6 +110,29 @@ class AccountReachFilter
       new(account_id:).save!
     end
 
+    def install_staged_for_account!(filter, account_id)
+      filter.account_id = account_id
+      current = for_account(account_id)
+      unless current
+        filter.save!
+        return filter
+      end
+
+      # Building a blank filter on an account that already tracks reach must
+      # not erase known inboxes. An explicitly populated replacement is
+      # installed with the same lock that protects queued additions.
+      return current if !filter.saturated? && filter.bloom_filters.empty?
+
+      with_consolidation_lock(current.id) do
+        current.reload
+        current.salt = filter.salt
+        current.bloom_filters = filter.bloom_filters
+        current.saturated = filter.saturated?
+        current.save!
+      end
+      current
+    end
+
     def record_reach_for(account_id, inbox_url)
       return remove_for_account(account_id) unless actors_require_signature?
       return if inbox_url.blank?
