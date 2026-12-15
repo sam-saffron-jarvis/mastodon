@@ -2648,7 +2648,7 @@ class Account
   end
 
   def follow!(other_account, **options)
-    Relationships::Follow::Write.call(self, other_account, **options)
+    Relationships::Follows::Write.call(self, other_account, **options)
   end
 
   def request_follow!(other_account, **, &) = FollowRequests.request!(self, other_account, **, &)

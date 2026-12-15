@@ -88,7 +88,7 @@ class FollowService < BaseService
     target_id = @target_account.id
     options = follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit])
 
-    Relationships::Follow::Write.call(@source_account, @target_account, **options) do |created|
+    Relationships::Follows::Write.call(@source_account, @target_account, **options) do |created|
       LocalNotificationWorker.perform_async(target_id, created.id, 'Follow', 'follow')
       MergeWorker.perform_async(target_id, source_id, 'home')
       MergeWorker.push_bulk(Lists::List.owned_ids_with_member(source_id, target_id)) do |list_id|

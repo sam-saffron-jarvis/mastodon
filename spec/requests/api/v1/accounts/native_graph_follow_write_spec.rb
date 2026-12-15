@@ -58,7 +58,7 @@ RSpec.describe 'Account follow behavior', :clean_committed_records, use_transact
 
   it 'checks both the follow cap and language validation before inserting or charging', :aggregate_failures do
     actor.account_stat.update!(following_count: FollowLimitValidator::LIMIT)
-    expect(FollowQueries::Insert).not_to receive(:call)
+    expect(Relationships::Follows::Queries::Insert).not_to receive(:call)
 
     request_follow(languages: ['xx-invalid'])
 
@@ -96,7 +96,7 @@ RSpec.describe 'Account follow behavior', :clean_committed_records, use_transact
 
   it 'rejects invalid option edits without changing the existing edge', :aggregate_failures do
     original = actor.follow!(target)
-    expect(FollowQueries::UpdateAll).not_to receive(:call)
+    expect(Relationships::Follows::Queries::UpdateAll).not_to receive(:call)
 
     request_follow(notify: true, languages: ['xx-invalid'])
 
@@ -108,7 +108,7 @@ RSpec.describe 'Account follow behavior', :clean_committed_records, use_transact
   end
 
   it 'does not retry the committed create if scheduling the notification raises', :aggregate_failures do
-    expect(FollowQueries::Insert).to receive(:call).once.and_call_original
+    expect(Relationships::Follows::Queries::Insert).to receive(:call).once.and_call_original
     expect(LocalNotificationWorker).to receive(:perform_async).once.and_raise('notification scheduling failed')
 
     expect { request_follow }.to raise_error('notification scheduling failed')

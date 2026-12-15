@@ -96,7 +96,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'rolls back the insert on quota rejection before applying either counter', :aggregate_failures do
-    expect(FollowQueries::Insert).to receive(:call).once.and_call_original
+    expect(Relationships::Follows::Queries::Insert).to receive(:call).once.and_call_original
     expect(AccountStatQueries::UpsertFollowingCount).not_to receive(:call)
     expect(AccountStatQueries::UpsertFollowersCount).not_to receive(:call)
 
@@ -126,7 +126,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'reads the live account stat before validating a new edge', :aggregate_failures do
-    expect(FollowQueries::Insert).not_to receive(:call)
+    expect(Relationships::Follows::Queries::Insert).not_to receive(:call)
     allow(HomeFeed).to receive(:new).and_wrap_original do |new_feed, *args|
       new_feed.call(*args).tap do
         on_separate_database_connection(ApplicationRecord) do
@@ -177,7 +177,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'does not refund quota, retry, invalidate caches, or deliver after losing the COMMIT reply', :aggregate_failures do
-    lose_commit_reply_after(FollowQueries::Insert)
+    lose_commit_reply_after(Relationships::Follows::Queries::Insert)
     expect_cache_unchanged
 
     expect { request_follow }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost follow COMMIT acknowledgement')
@@ -197,8 +197,8 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
 
   it 'does not retry an option update after losing its COMMIT reply', :aggregate_failures do
     previous = actor.follow!(target)
-    lose_commit_reply_after(FollowQueries::UpdateAll)
-    expect(FollowQueries::Insert).not_to receive(:call)
+    lose_commit_reply_after(Relationships::Follows::Queries::UpdateAll)
+    expect(Relationships::Follows::Queries::Insert).not_to receive(:call)
     expect_cache_unchanged
 
     expect { request_follow(notify: true) }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost follow COMMIT acknowledgement')
@@ -264,7 +264,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
 
   it 'rejects a duplicate that becomes visible to validation before inserting', :aggregate_failures do
     winner = nil
-    allow(FollowQueries::ExistsPair).to receive(:call).and_wrap_original do |exists, db, **binds|
+    allow(Relationships::Follows::Queries::ExistsPair).to receive(:call).and_wrap_original do |exists, db, **binds|
       winner = commit_winner if request_thread == Thread.current && !winner
       exists.call(db, **binds)
     end
@@ -282,7 +282,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   it 'recovers a real pair-constraint violation without retrying or duplicating delivery', :aggregate_failures do
     winner = nil
     request_attempts = 0
-    allow(FollowQueries::Insert).to receive(:call).and_wrap_original do |insert, db, **binds|
+    allow(Relationships::Follows::Queries::Insert).to receive(:call).and_wrap_original do |insert, db, **binds|
       if request_thread == Thread.current
         request_attempts += 1
         winner ||= commit_winner
@@ -303,11 +303,11 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
 
   it 'does not recreate an edge deleted while an option edit is in flight', :aggregate_failures do
     actor.follow!(target)
-    allow(FollowQueries::UpdateAll).to receive(:call).and_wrap_original do |update, db, **binds|
+    allow(Relationships::Follows::Queries::UpdateAll).to receive(:call).and_wrap_original do |update, db, **binds|
       on_separate_database_connection(ApplicationRecord) { Account.find(actor.id).unfollow!(Account.find(target.id)) }
       update.call(db, **binds)
     end
-    expect(FollowQueries::Insert).not_to receive(:call)
+    expect(Relationships::Follows::Queries::Insert).not_to receive(:call)
 
     request_follow(notify: true)
 

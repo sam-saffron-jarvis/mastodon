@@ -117,6 +117,6 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
     grants = Rails.configuration.x.qsql_direct_write_grants
     expect(grants).not_to have_key(:follow_creation)
     expect(grants.values.flatten.grep(/NativeUnfollowQueries|NativeGraphWriteQueries::.*Follow/)).to be_empty
-    expect(grants.values.flatten).to include(FollowQueries::Insert.variant.label, FollowQueries::Delete.variant.label)
+    expect(grants.values.flatten).to include(Relationships::Follows::Queries::Insert.variant.label, Relationships::Follows::Queries::Delete.variant.label)
   end
 end

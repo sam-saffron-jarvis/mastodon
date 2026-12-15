@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Relationships::Unfollow::Remove
+module Relationships::Follows::Remove
   def self.call(follower, followee, skip_unmerge: false)
     follow = ::Follow.find_pair(follower, followee)
     return unless follow

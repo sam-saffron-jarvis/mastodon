@@ -1,9 +1,16 @@
 # frozen_string_literal: true
 
-module FollowQueries
+module Relationships::Follows::Queries
   extend Qsql::Queries
 
-  Find = one 'SELECT to_jsonb(f) AS attributes FROM follows f WHERE f.id = :id LIMIT 1'
+  fragment :follow_columns, 'f.id, f.languages, f.notify, f.show_reblogs, f.uri, f.created_at, f.updated_at, f.account_id, f.target_account_id'
+
+  Find = one 'SELECT {follow_columns} FROM follows f WHERE f.id = :id'
+  FindPair = one <<~SQL
+    SELECT {follow_columns}
+    FROM follows f
+    WHERE f.account_id = :account_id AND f.target_account_id = :target_account_id
+  SQL
   ExistsPair = value 'SELECT 1 AS one FROM follows WHERE account_id = :account_id AND target_account_id = :target_account_id /*except_id*/ LIMIT 1'
   ExistsPair.optional(:except_id, 'AND id <> :id')
 
@@ -13,7 +20,7 @@ module FollowQueries
       /*uri*/ /*show_reblogs_false*/ /*notify*/ /*created_year*/ /*id_lt*/ /*id_gt*/
       /*except_account_ids*/ /*except_target_account_ids*/
   SQL
-  Collection = many 'SELECT to_jsonb(f) AS attributes {collection_source} /*order*/ /*limit*/ /*offset*/'
+  Collection = many 'SELECT {follow_columns} {collection_source} /*order*/ /*limit*/ /*offset*/'
   CountCollection = value 'SELECT count(*) {collection_source}'
 
   [Collection, CountCollection].each do |query|
@@ -65,7 +72,4 @@ module FollowQueries
   SQL
   Delete = exec 'DELETE FROM follows WHERE id = :id'
   DeleteSelected = exec 'DELETE FROM follows WHERE id = ANY(:ids::bigint[])'
-  DeleteWhere = exec 'DELETE FROM follows WHERE TRUE /*account_id*/ /*target_account_id*/'
-  DeleteWhere.optional(:account_id, 'AND account_id = :account_id')
-    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
 end

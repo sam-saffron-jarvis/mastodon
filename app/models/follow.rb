@@ -6,6 +6,9 @@ class Follow
   include ActiveModel::Attributes
   include PlainModelAssociations
 
+  Queries = Relationships::Follows::Queries
+  private_constant :Queries
+
   COLUMN_NAMES = %w(id languages notify show_reblogs uri created_at updated_at account_id target_account_id).freeze
   ACTIVE_DURATION = 7.days
   PAIR_INDEX = 'index_follows_on_account_id_and_target_account_id'
@@ -258,7 +261,7 @@ class Follow
       selected_ids = ids
       return 0 if selected_ids.empty?
 
-      affected = Follow.write { |db| FollowQueries::DeleteSelected.call(db, ids: selected_ids) }
+      affected = Follow.write { |db| Queries::DeleteSelected.call(db, ids: selected_ids) }
       @rows = nil
       affected
     end
@@ -351,7 +354,7 @@ class Follow
 
     def total_count
       filters = parts.uniq - %i(latest ascending limit offset)
-      Follow.read { |db| FollowQueries::CountCollection.variant(*filters).call(db, **binds.except(:limit, :offset)) }
+      Follow.read { |db| Queries::CountCollection.variant(*filters).call(db, **binds.except(:limit, :offset)) }
     end
   end
 
@@ -399,8 +402,8 @@ class Follow
 
     def find(id)
       cast = Account.cast_id(id)
-      row = cast && read { |db| FollowQueries::Find.call(db, id: cast) }
-      return instantiate(row.attributes) if row
+      row = cast && read { |db| Queries::Find.call(db, id: cast) }
+      return instantiate(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}"
     end
@@ -410,7 +413,7 @@ class Follow
       target_account_id = target_account.id
       return unless account_id && target_account_id
 
-      row = read { |db| Relationships::Follow::Queries::FindPair.call(db, account_id:, target_account_id:) }
+      row = read { |db| Queries::FindPair.call(db, account_id:, target_account_id:) }
       return unless row
 
       instantiate(row).tap do |follow|
@@ -470,11 +473,11 @@ class Follow
       parts = collection.send(:parts).uniq
       binds = collection.send(:binds)
       rows = if parts.empty?
-               read { |db| FollowQueries::Collection.call(db) }
+               read { |db| Queries::Collection.call(db) }
              else
-               read { |db| FollowQueries::Collection.variant(*parts).call(db, **binds) }
+               read { |db| Queries::Collection.variant(*parts).call(db, **binds) }
              end
-      rows.map { |row| instantiate(row.attributes) }
+      rows.map { |row| instantiate(row) }
     end
   end
 
@@ -562,7 +565,7 @@ class Follow
     return if account_id.blank? || target_account_id.blank?
 
     binds = { account_id: account_id, target_account_id: target_account_id }
-    query = FollowQueries::ExistsPair
+    query = Queries::ExistsPair
     if persisted?
       binds[:id] = id
       query = query.variant(:except_id)
@@ -622,7 +625,7 @@ class Follow
         self.updated_at = Time.current.floor(6) unless changes.key?('updated_at')
         raise ArgumentError, 'cannot change the ID of a persisted follow' if changes.key?('id')
 
-        row = FollowQueries::UpdateAll.call(db, **attributes_for_db.except(:created_at), changed: changes.keys,
+        row = Queries::UpdateAll.call(db, **attributes_for_db.except(:created_at), changed: changes.keys,
                                            original_account_id: @original_attributes.fetch('account_id'),
                                            original_target_account_id: @original_attributes.fetch('target_account_id'))
         self.updated_at = row.updated_at if row
@@ -666,16 +669,16 @@ class Follow
   end
 
   def reload
-    row = self.class.read { |db| FollowQueries::Find.call(db, id: id) }
+    row = self.class.read { |db| Queries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}" unless row
 
     @assigned_associations = nil
     @previously_new_record = false
-    init_from_row(row.attributes.to_h.stringify_keys)
+    init_from_row(row.to_h.stringify_keys)
   end
 
   def delete
-    self.class.write { |db| FollowQueries::Delete.call(db, id: id) } if persisted?
+    self.class.write { |db| Queries::Delete.call(db, id: id) } if persisted?
     @destroyed = true
     self
   end
@@ -689,7 +692,7 @@ class Follow
     self.class.transaction do |db|
       # A concurrent inbound Follow can replace the activity URI without
       # replacing the edge. Do not revoke the replacement on a stale Undo.
-      next unless FollowQueries::LockForRevocation.call(db, id:, account_id:, target_account_id:, uri:)
+      next unless Queries::LockForRevocation.call(db, id:, account_id:, target_account_id:, uri:)
 
       FollowRequests.create!(account:, target_account:, show_reblogs:, notify:, languages:, uri:)
       destroy!
@@ -721,7 +724,7 @@ class Follow
     self.updated_at ||= Time.current.floor(6)
     binds = attributes_for_db
     begin
-      row = original_id ? FollowQueries::InsertWithId.call(db, **binds) : FollowQueries::Insert.call(db, **binds.except(:id))
+      row = original_id ? Queries::InsertWithId.call(db, **binds) : Queries::Insert.call(db, **binds.except(:id))
       self.id = row.id
       self.created_at = row.created_at
       self.updated_at = row.updated_at
@@ -770,7 +773,7 @@ class Follow
 
     self.class.transaction do |db, transaction|
       Notification.find_by(activity_type: 'Follow', activity_id: id)&.destroy
-      affected = FollowQueries::Delete.call(db, id:)
+      affected = Queries::Delete.call(db, id:)
       if affected.positive?
         AccountPin.delete_after_unfollow(db, account_id:, target_account_id:)
         account&.decrement_count!(:following_count)

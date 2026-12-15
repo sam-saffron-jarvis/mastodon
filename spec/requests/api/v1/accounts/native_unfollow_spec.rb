@@ -11,7 +11,7 @@ RSpec.describe 'Typed unfollow authorization', :clean_committed_records, inline_
 
   it 'deletes one local follow without changing the response or enqueues', :aggregate_failures do
     follow = user.account.follow!(target)
-    expect(FollowQueries::Delete).to receive(:call).with(anything, id: follow.id).once.and_call_original
+    expect(Relationships::Follows::Queries::Delete).to receive(:call).with(anything, id: follow.id).once.and_call_original
 
     post path, headers: headers
 
@@ -29,7 +29,7 @@ RSpec.describe 'Typed unfollow authorization', :clean_committed_records, inline_
   it 'keeps the authorization check before deleting the follow', :aggregate_failures do
     follow = user.account.follow!(target)
     token.update!(scopes: 'read:accounts')
-    expect(FollowQueries::Delete).not_to receive(:call)
+    expect(Relationships::Follows::Queries::Delete).not_to receive(:call)
 
     post path, headers: headers
 

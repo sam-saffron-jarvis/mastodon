@@ -453,13 +453,12 @@ module Mastodon
         BlockQueries::UpdateAll
         BlockQueries::Delete
         BlockQueries::DeleteWhere
-        FollowQueries::Insert
-        FollowQueries::InsertWithId
-        FollowQueries::UpdateAll
-        FollowQueries::Delete
-        FollowQueries::DeleteSelected
-        FollowQueries::LockForRevocation
-        FollowQueries::DeleteWhere
+        Relationships::Follows::Queries::Insert
+        Relationships::Follows::Queries::InsertWithId
+        Relationships::Follows::Queries::UpdateAll
+        Relationships::Follows::Queries::Delete
+        Relationships::Follows::Queries::DeleteSelected
+        Relationships::Follows::Queries::LockForRevocation
         FollowRequestQueries::ByPair[locked]
         FollowRequestQueries::LockForAuthorization
         FollowRequestQueries::Insert

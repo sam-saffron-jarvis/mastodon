@@ -20,7 +20,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
     expect(RedisLock).to receive(:acquire).with(hash_including(key: "lock:relationship:#{[follower.id, followee.id].sort.join(':')}")).ordered.and_call_original
     expect(Lists::List).to receive(:owned_ids_with_member).with(follower.id, followee.id).ordered.and_call_original
-    expect(FollowQueries::Delete).to receive(:call).with(anything, id: follow.id).once.ordered.and_wrap_original do |delete, db, **binds|
+    expect(Relationships::Follows::Queries::Delete).to receive(:call).with(anything, id: follow.id).once.ordered.and_wrap_original do |delete, db, **binds|
       expect(Follow.current_transaction).to be_open
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
       expect(Notification.exists?(notification.id)).to be(false)
@@ -48,7 +48,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     notification = Notification.create!(account: followee, activity: follow, type: :follow)
     membership = list.list_accounts.create!(account: followee)
     expect(FollowRequests).to_not receive(:find_pair)
-    expect(FollowQueries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+    expect(Relationships::Follows::Queries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
       delete.call(db, **binds)
       raise 'delete acknowledgement failure'
     end
@@ -67,7 +67,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
       lookup.call(*args)
     end
     expect(FollowRequests).to_not receive(:find_pair)
-    expect(FollowQueries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+    expect(Relationships::Follows::Queries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
       delete.call(db, **binds).tap { |rows| expect(rows).to eq(0) }
     end
     allow(Rails.cache).to receive(:delete).and_call_original
@@ -80,7 +80,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
   it 'checks the pending request when there is no follow', :aggregate_failures do
     request = fabricate_follow_request(account: follower, target_account: followee)
-    expect(FollowQueries::Delete).to_not receive(:call)
+    expect(Relationships::Follows::Queries::Delete).to_not receive(:call)
     expect(Lists::List).to_not receive(:owned_ids_with_member)
 
     expect(unfollow).to have_attributes(id: request.id)
@@ -122,7 +122,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
     it 'does not send Undo or unmerge after losing the delete COMMIT reply', :aggregate_failures do
       follow_id = follow.id
-      expect(FollowQueries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
+      expect(Relationships::Follows::Queries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
         delete.call(db, **binds).tap do
           connection = ApplicationRecord.connection_pool.active_connection
           allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|

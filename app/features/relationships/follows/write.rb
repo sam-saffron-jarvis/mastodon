@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Relationships::Follow::Write
+module Relationships::Follows::Write
   def self.call(account, target_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false)
     follow = ::Follow.find_pair(account, target_account)
     unless follow

@@ -12,7 +12,7 @@ class UnfollowService < BaseService
   # @option [Boolean] :skip_unmerge
   def call(follower, followee, options = {})
     with_redis_lock("relationship:#{[follower.id, followee.id].sort.join(':')}") do
-      Relationships::Unfollow::Remove.call(follower, followee, skip_unmerge: options[:skip_unmerge]) do |follow, list_ids|
+      Relationships::Follows::Remove.call(follower, followee, skip_unmerge: options[:skip_unmerge]) do |follow, list_ids|
         publish_unfollow(follow, follower, followee, list_ids)
       end || undo_follow_request!(follower, followee)
     end
