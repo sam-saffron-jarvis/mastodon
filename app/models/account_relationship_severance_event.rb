@@ -91,14 +91,12 @@ class AccountRelationshipSeveranceEvent
     @destroyed = false
     super()
     assign_attributes(attributes) if attributes
-    @original_attributes = current_attributes
   end
 
   def init_from_row(attributes)
     initialize
     @new_record = false
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    @original_attributes = current_attributes
     self
   end
   private :init_from_row
@@ -110,8 +108,7 @@ class AccountRelationshipSeveranceEvent
   def []=(attribute, value)
     @attributes.write_from_user(attribute.to_s, value)
   end
-  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
-  def attributes = current_attributes
+  def attributes = COLUMN_NAMES.index_with { |name| self[name] }
   def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
@@ -120,11 +117,6 @@ class AccountRelationshipSeveranceEvent
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
-  def changed? = true
-  def has_changes_to_save? = changed?
 
   def account = assigned_association(:account) || Account.find_by(id: account_id)
   def account=(value)
@@ -179,7 +171,6 @@ class AccountRelationshipSeveranceEvent
       row = self.class.write { |db| AccountRelationshipSeveranceEventQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
       self.updated_at = row&.updated_at || updated_at
     end
-    @original_attributes = current_attributes
     true
   end
 
@@ -187,16 +178,6 @@ class AccountRelationshipSeveranceEvent
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
-  end
-
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
   end
 
   def destroy

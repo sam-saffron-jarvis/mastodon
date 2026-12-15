@@ -71,14 +71,12 @@ class RelationshipSeveranceEvent
       attrs = attrs.merge(type: cast_type(attrs[:type])) if attrs.is_a?(Hash) && attrs.key?(:type)
       assign_attributes(attrs)
     end
-    @original_attributes = current_attributes
   end
 
   def init_from_row(attributes)
     initialize
     @new_record = false
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    @original_attributes = current_attributes
     self
   end
   private :init_from_row
@@ -90,8 +88,7 @@ class RelationshipSeveranceEvent
   def []=(attribute, value)
     @attributes.write_from_user(attribute.to_s, value)
   end
-  def current_attributes = COLUMN_NAMES.index_with { |n| n == 'type' ? self[:type] : self[n] }
-  def attributes = COLUMN_NAMES.index_with { |n| n == 'type' ? self[:type] : self[n] }
+  def attributes = COLUMN_NAMES.index_with { |name| self[name] }
   def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
@@ -111,11 +108,6 @@ class RelationshipSeveranceEvent
   end
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
-  def changed? = true
-  def has_changes_to_save? = changed?
 
   def cast_type(value)
     return value if value.is_a?(Integer)
@@ -195,7 +187,6 @@ class RelationshipSeveranceEvent
       row = self.class.write { |db| RelationshipSeveranceEventQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
     end
-    @original_attributes = current_attributes
     true
   end
 
@@ -203,16 +194,6 @@ class RelationshipSeveranceEvent
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
-  end
-
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
   end
 
   def destroy

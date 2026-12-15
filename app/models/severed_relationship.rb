@@ -123,14 +123,12 @@ class SeveredRelationship
       attrs = attrs.merge(direction: cast_direction(attrs[:direction])) if attrs.is_a?(Hash) && attrs.key?(:direction)
       assign_attributes(attrs)
     end
-    @original_attributes = current_attributes
   end
 
   def init_from_row(attributes)
     initialize
     @new_record = false
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    @original_attributes = current_attributes
     self
   end
   private :init_from_row
@@ -142,8 +140,7 @@ class SeveredRelationship
   def []=(attribute, value)
     @attributes.write_from_user(attribute.to_s, value)
   end
-  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
-  def attributes = current_attributes
+  def attributes = COLUMN_NAMES.index_with { |name| self[name] }
   def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
@@ -229,7 +226,6 @@ class SeveredRelationship
       row = self.class.write { |db| SeveredRelationshipQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
     end
-    @original_attributes = current_attributes
     true
   end
 
