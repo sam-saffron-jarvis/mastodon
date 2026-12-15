@@ -3,6 +3,7 @@
 class AccountWarning
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Serialization
   include PlainModelAssociations
 
   ACTIONS = {

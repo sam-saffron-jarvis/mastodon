@@ -155,6 +155,10 @@ class Backup
       Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
     end
 
+    def recent_for_user?(user_id, since:)
+      read { |db| BackupQueries::RecentForUser.call(db, user_id:, since:) }
+    end
+
     def before(time)
       Collection.new.tap { |c| c.before!(time) }
     end

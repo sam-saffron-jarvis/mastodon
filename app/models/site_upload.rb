@@ -20,7 +20,9 @@
 class SiteUpload
   include ActiveModel::Model
   include ActiveModel::Attributes
-  extend ActiveModel::Naming
+  include ActiveSupport::Callbacks
+  include Paperclip::Callbacks
+  include Paperclip::Validators
 
   FAVICON_SIZES = [16, 32, 48].freeze
   APPLE_ICON_SIZES   = [57, 60, 72, 76, 114, 120, 144, 152, 167, 180, 1024].freeze
@@ -77,127 +79,11 @@ class SiteUpload
 
   validates :var, presence: true
   validate :validate_var_uniqueness
-  validate :validate_file_presence
-  validate :validate_file_content_type
-
-  class Attachment
-    def initialize(record)
-      @record = record
-    end
-
-    def paperclip
-      @paperclip ||= begin
-        adapter = Object.new
-        record = @record
-        adapter.define_singleton_method(:instance_read) do |key|
-          if %i[blurhash meta].include?(key.to_sym) && record.respond_to?(key)
-            record.public_send(key)
-          else
-            record.public_send("file_#{key}")
-          end
-        end
-        adapter.define_singleton_method(:instance_write) do |key, value|
-          if %i[blurhash meta].include?(key.to_sym) && record.respond_to?("#{key}=")
-            record.public_send("#{key}=", value)
-          else
-            record.public_send("file_#{key}=", value)
-          end
-        end
-        adapter.define_singleton_method(:var) { record.var }
-        adapter.define_singleton_method(:method_missing) do |name, *args, **kwargs|
-          record.respond_to?(name) ? record.public_send(name, *args, **kwargs) : super(name, *args, **kwargs)
-        end
-        adapter.define_singleton_method(:respond_to_missing?) do |name, include_private = false|
-          record.respond_to?(name, include_private) || super(name, include_private)
-        end
-        options = Paperclip::Attachment.default_options.merge(
-          styles: SiteUpload::STYLES[record.var.to_sym] || {},
-          convert_options: { all: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp' },
-          processors: [:lazy_thumbnail, :blurhash_transcoder, :type_corrector],
-          path: ':prefix_url:class/:attachment/:id_partition/:style/:filename'
-        )
-        Paperclip::Attachment.new(:file, adapter, options)
-      rescue StandardError
-        nil
-      end
-    end
-
-    def assign(io)
-      return if io.nil?
-
-      @pending_io = io
-      record.send(:assign_file_columns, io)
-      if io.respond_to?(:path)
-        size = FastImage.size(io.path.to_s) rescue nil
-        record.meta = { width: size[0], height: size[1] } if size
-      end
-      paperclip.assign(io) if paperclip
-    end
-
-    def save
-      if paperclip
-        paperclip.save unless paperclip.queued_for_write.empty?
-      end
-    rescue StandardError => e
-      Rails.logger.warn("site upload attachment save failed: #{e.class}: #{e.message}")
-    end
-
-    def destroy
-      begin
-        paperclip&.destroy
-      rescue StandardError
-        nil
-      end
-    end
-
-    def url(style = :original)
-      paperclip ? paperclip.url(style) : nil
-    end
-
-    def path(style = :original)
-      paperclip&.path(style) || ''
-    end
-
-    def default_url
-      paperclip&.default_url
-    end
-
-    def styles
-      paperclip ? paperclip.styles : { original: {} }
-    end
-
-    def style_name_as_path(style)
-      paperclip&.style_name_as_path(style) || "file/#{style}/#{@record.file_file_name}"
-    end
-
-    def content_type
-      @record.file_content_type
-    end
-
-    def queued_for_write
-      paperclip ? paperclip.queued_for_write : {}
-    end
-
-    def blank?
-      @record.file_file_name.blank? && @pending_io.nil?
-    end
-
-    def present? = !blank?
-    def exists? = !@record.file_file_name.blank?
-    def assigned? = present?
-
-    def instance_read(key)
-      @record.public_send("file_#{key}")
-    end
-
-    def instance_write(key, value)
-      @record.public_send("file_#{key}=", value)
-    end
-
-    private
-
-    attr_reader :record
-  end
+  define_paperclip_callbacks :post_process, :file_post_process, :file_validate
+  validates_attachment_content_type :file, content_type: %r{\Aimage/.*\z}
+  validates_media_type_spoof_detection :file, if: -> { file.dirty? }
+  validates :file, presence: true
+  validate { file.send(:flush_errors) }
 
   class Collection
     include Enumerable
@@ -357,12 +243,16 @@ class SiteUpload
   end
 
   def file
-    @file_attachment ||= Attachment.new(self)
+    @file_attachment ||= Paperclip::Attachment.new(
+      :file, self,
+      styles: ->(attachment) { STYLES.fetch(attachment.instance.var.to_sym, {}) },
+      convert_options: { all: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp' },
+      processors: [:lazy_thumbnail, :blurhash_transcoder, :type_corrector]
+    )
   end
 
   def file=(io)
-    file.destroy if io.nil?
-    file.assign(io) unless io.nil?
+    file.assign(io)
   end
 
   def cache_key
@@ -385,6 +275,11 @@ class SiteUpload
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
+    if (original = file.queued_for_write[:original])
+      width, height = FastImage.size(original.path)
+      self.meta = { width:, height: }
+    end
+
     now = Time.now.utc
     if new_record?
       row = self.class.write(INSERT_LABEL) do |db|
@@ -405,7 +300,7 @@ class SiteUpload
     end
     self.updated_at = row.updated_at
     @new_record = false
-    file.save if file.present? && !file.queued_for_write.empty?
+    file.save if file.dirty?
     clear_cache
     self
   end
@@ -452,25 +347,6 @@ class SiteUpload
     @new_record = false
   end
 
-  def assign_file_columns(io)
-    filename = if io.respond_to?(:original_filename)
-                 io.original_filename
-               elsif io.respond_to?(:path)
-                 File.basename(io.path.to_s)
-               else
-                 'file'
-               end
-    content_type = if io.respond_to?(:content_type)
-                     io.content_type
-                   else
-                     MIME::Types.type_for(filename).first&.content_type
-                   end
-    self.file_file_name = filename
-    self.file_content_type = content_type
-    self.file_file_size = io.respond_to?(:size) ? io.size : nil
-    self.file_updated_at = Time.now.utc
-  end
-
   def validate_var_uniqueness
     return if var.blank?
 
@@ -480,19 +356,5 @@ class SiteUpload
                self.class.read { |db| SiteUploadQueries::ExistsByVarExcept.call(db, var: var.to_s, except_id: id.to_i) }
              end
     errors.add(:var, :taken) if exists
-  end
-
-  def validate_file_presence
-    return if file.present? || file_file_name.present?
-
-    errors.add(:file, :blank)
-  end
-
-  def validate_file_content_type
-    type = file_content_type.presence || file.content_type
-    return if type.blank?
-    return if type.match?(%r{\Aimage/.*\z})
-
-    errors.add(:file, :invalid_content_type)
   end
 end

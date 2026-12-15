@@ -16,6 +16,7 @@
 class Rule
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Serialization
   extend ActiveModel::Naming
 
   TEXT_SIZE_LIMIT = 300

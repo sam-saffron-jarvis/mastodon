@@ -14,6 +14,10 @@ module BackupQueries
 
   SumDumpFileSize = value 'SELECT COALESCE(SUM(dump_file_size), 0) FROM backups'
 
+  RecentForUser = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM backups WHERE user_id = :user_id AND created_at >= :since)
+  SQL
+
   Rows = many <<~SQL
     SELECT {columns} FROM backups
     WHERE (:user_id::bigint IS NULL OR user_id = :user_id::bigint)

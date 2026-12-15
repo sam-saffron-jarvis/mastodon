@@ -167,7 +167,8 @@ module NativeFollowReads
 
     # Don't bypass or flush a request's existing Active Record snapshot, or
     # jump to a different session when a caller already holds the writer.
-    HomeTimelineDatabase.read_status_creation(model, &block)
+    owner = model == AccountDomainBlock ? ApplicationRecord : model
+    HomeTimelineDatabase.read_status_creation(owner, &block)
   end
   private_class_method :policy_read
 
