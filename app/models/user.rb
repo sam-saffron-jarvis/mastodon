@@ -136,7 +136,7 @@ class User
   attribute :website, :string
   attribute :confirm_password, :string
 
-  attr_accessor :registration_form_time, :password_confirmation
+  attr_accessor :registration_form_time, :password_confirmation, :otp_attempt
   attr_reader :password, :current_password
   attr_reader :invite_code, :sign_in_token_attempt, :current_account
   attr_writer :current_account
@@ -1271,8 +1271,7 @@ class User
 
   def update_columns(attributes)
     assign_attributes(attributes)
-    binds = attributes_for_database.except(:created_at).merge(id: id, updated_at: updated_at&.floor(6))
-    self.class.write { |db| UserQueries::UpdateAll.call(db, **binds) }
+    persist_update
     changes_applied
     true
   end
@@ -1488,8 +1487,7 @@ class User
     end
 
     self.updated_at = Time.current.floor(6)
-    binds = attributes_for_database.except(:created_at).merge(id: id, updated_at: updated_at&.floor(6))
-    row = self.class.write { |db| UserQueries::UpdateAll.call(db, **binds) }
+    row = persist_update
     self.updated_at = row&.updated_at || updated_at
     @previously_new_record = false
     changes_applied
@@ -1497,6 +1495,18 @@ class User
     run_after_commit(:update)
     true
   end
+
+  def persist_update
+    binds = attributes_for_database.except(:created_at).merge(updated_at: updated_at&.floor(6))
+    query = if changes.key?('consumed_timestep')
+              UserQueries::UpdateAll.variant(:consumed_timestep)
+            else
+              binds.delete(:consumed_timestep)
+              UserQueries::UpdateAll
+            end
+    self.class.write { |db| query.call(db, **binds) }
+  end
+  private :persist_update
 
   def prepare_update_security_fields
     if changes.key?('encrypted_password') || changes.key?('email')
@@ -1855,7 +1865,11 @@ class User
 
   def otp_enabled? = otp_required_for_login?
 
-  def otp_provisioning_uri(account_name, issuer: 'Mastodon')
+  def current_otp
+    ROTP::TOTP.new(otp_secret).now
+  end
+
+  def otp_provisioning_uri(account_name, otp_secret: self.otp_secret, issuer: 'Mastodon')
     ROTP::TOTP.new(otp_secret, issuer: issuer).provisioning_uri(account_name)
   end
   def webauthn_enabled? = webauthn_credentials.any?
@@ -1935,6 +1949,7 @@ class User
   def clean_up_passwords
     @password = nil
     self.password_confirmation = nil
+    self.otp_attempt = nil
   end
 
   def update_with_password(params)
@@ -2198,21 +2213,24 @@ class User
 
   # Two factor -------------------------------------------------------------
 
-  def validate_and_consume_otp!(code, otp_secret: nil, otp_required_for_login: nil)
-    return false if code.blank?
+  def validate_and_consume_otp!(code, otp_secret: self.otp_secret)
+    return false if !persisted? || code.blank? || otp_secret.blank?
 
-    secret = otp_secret.presence || self.otp_secret
-    return false if secret.blank?
-
-    totp = ROTP::TOTP.new(secret, issuer: 'Mastodon')
-    timestamp = totp.verify(code.to_s, drift: 30, after: consumed_timestep)
+    totp = ROTP::TOTP.new(otp_secret)
+    drift = self.class.otp_allowed_drift
+    after = consumed_timestep && consumed_timestep * totp.interval
+    timestamp = totp.verify(code.to_s.gsub(/\s+/, ''), drift_behind: drift, drift_ahead: drift, after: after)
     return false unless timestamp
 
-    self.consumed_timestep = timestamp.to_i
-    save(validate: false)
+    timestep = timestamp / totp.interval
+    row = self.class.write do |db|
+      UserQueries::ConsumeOtp.call(db, id: id, consumed_timestep: timestep, updated_at: Time.current.floor(6), expected_updated_at: @original_attributes['updated_at'])
+    end
+    return false unless row
+
+    self.consumed_timestep = @original_attributes['consumed_timestep'] = timestep
+    self.updated_at = @original_attributes['updated_at'] = row.updated_at
     true
-  rescue StandardError
-    false
   end
 
   def generate_otp_backup_codes!

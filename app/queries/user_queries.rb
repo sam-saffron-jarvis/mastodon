@@ -116,7 +116,7 @@ module UserQueries
       confirmation_sent_at = :confirmation_sent_at,
       confirmation_token = :confirmation_token,
       confirmed_at = :confirmed_at,
-      consumed_timestep = :consumed_timestep,
+      /*consumed_timestep*/
       created_by_application_id = :created_by_application_id,
       current_sign_in_at = :current_sign_in_at,
       disabled = :disabled,
@@ -144,6 +144,14 @@ module UserQueries
       webauthn_id = :webauthn_id
     WHERE id = :id
     RETURNING id, updated_at
+  SQL
+  UpdateAll.optional(:consumed_timestep, 'consumed_timestep = :consumed_timestep,')
+
+  ConsumeOtp = one <<~SQL.squish
+    UPDATE users SET consumed_timestep = :consumed_timestep, updated_at = :updated_at
+    WHERE id = :id AND updated_at IS NOT DISTINCT FROM :expected_updated_at
+      AND (consumed_timestep IS NULL OR consumed_timestep < :consumed_timestep)
+    RETURNING updated_at
   SQL
 
   Delete = exec 'DELETE FROM users WHERE id = :id'
