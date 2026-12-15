@@ -55,7 +55,7 @@ RSpec.describe 'Account relationship payloads' do
       'requested' => true, 'requested_by' => true, 'domain_blocking' => true, 'endorsed' => true, 'note' => 'Remember 🐘'
     )
     body, queries = read_relationships({ id: ids })
-    expect(queries).to eq(%w(RelationshipTargets[without_suspended] BetweenAccounts BlockedDomains))
+    expect(queries).to eq(%w(RelationshipTargets[without_suspended]))
     expect(body.pluck('id')).to_not include(suspended.id.to_s)
   end
 

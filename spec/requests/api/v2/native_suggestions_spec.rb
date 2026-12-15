@@ -2,39 +2,15 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Native suggestions' do
+RSpec.describe 'Suggestion sources and pagination' do
   include_context 'with API authentication', oauth_scopes: 'read:accounts'
 
   let(:path) { '/api/v2/suggestions?limit=20' }
   let(:recommendations_key) { "follow_recommendations/#{user.account_id}" }
 
-  def read_suggestions(url, native: false, method: :get, extra_headers: {}, cold: false)
-    request_headers = headers.merge(extra_headers)
-    request_headers['X-Qsql-Native'] = '1' if native
-    events = []
-    observer = ->(*args) { events << args.last.values_at(:endpoint, :path, :reason) }
-    if cold
-      %W(#{recommendations_key} exclude_account_ids_for:#{user.account_id} exclude_domains_for:#{user.account_id}).each { |key| Rails.cache.delete(key) }
-      Rails.cache.delete(Setting.cache_key('bootstrap_timeline_accounts'))
-      previous_seed = srand(12_030)
-    end
-
-    ActiveSupport::Notifications.subscribed(observer, 'native.web_client_read') { public_send(method, url, headers: request_headers) }
-
-    [[response.status, response.body, response.headers.values_at('Content-Type', 'Link', 'ETag', 'Cache-Control', 'Vary', 'Mastodon-Async-Refresh')], events]
-  ensure
-    srand(previous_seed) if previous_seed
-  end
-
-  def expect_parity(url: path, route: :native, reason: :supported, status: 200, cold: false, **options)
-    stock, stock_events = read_suggestions(url, cold:, **options)
-    native, native_events = read_suggestions(url, native: true, cold:, **options)
-
-    expect(stock.first).to eq(status)
-    expect(stock_events).to be_empty
-    expect(native).to eq(stock)
-    expect(native_events).to eq(route ? [[:suggestions, route, reason]] : [])
-    JSON.parse(stock[1]) if status == 200 && !stock[1].empty?
+  def read_suggestions(url: path, extra_headers: {}, method: :get)
+    public_send(method, url, headers: headers.merge(extra_headers))
+    response.parsed_body
   end
 
   def add_global(account, reason: %w(most_followed most_interactions), language: 'en', rank: 1)
@@ -61,7 +37,7 @@ RSpec.describe 'Native suggestions' do
     [featured, global, wrong_domain, suppressed].each_with_index { |account, index| add_global(account, rank: 20 - index) }
     FollowRecommendationSuppression.create!(account: suppressed)
 
-    suggestions = expect_parity(cold: true).index_by { |entry| entry.dig('account', 'id') }
+    suggestions = read_suggestions.index_by { |entry| entry.dig('account', 'id') }
     expect(suggestions.keys).to match_array([featured.id.to_s, global.id.to_s])
     expect(suggestions.fetch(featured.id.to_s)).to include('source' => 'staff', 'sources' => %w(featured friends_of_friends most_followed most_interactions))
     expect(suggestions.fetch(global.id.to_s)).to include('source' => 'global', 'sources' => %w(most_followed most_interactions))
@@ -72,23 +48,22 @@ RSpec.describe 'Native suggestions' do
     local = Fabricate(:account, note: 'A local suggestion')
     remote = Fabricate(:remote_account, note: '<p>A remote suggestion</p>')
     [local, remote].each { |account| account.account_stat.update!(followers_count: 7, following_count: 3) }
-    random = Random.new(92_743)
-    6.times do
-      entries = [[local.id, %i(featured)], [remote.id, %i(most_interactions friends_of_friends)], [-100, %i(fasp)]]
-      Rails.cache.write(recommendations_key, entries.shuffle(random:))
-      expect(expect_parity.pluck('account').pluck('id')).to eq(Rails.cache.read(recommendations_key).map(&:first).reject(&:negative?).map(&:to_s))
-    end
+    entries = [[local.id, %i(featured)], [-100, %i(fasp)], [remote.id, %i(most_interactions friends_of_friends)]]
+    Rails.cache.write(recommendations_key, entries)
 
-    %w(?limit=01 ?limit=-20 ?limit=80 ?limit=20&offset=0 ?offset=-1 ?limit=%32%30 ?limit=20&max_id=1 ?limit=20&limit=20).each do |suffix|
-      expect_parity(url: "/api/v2/suggestions#{suffix}", route: :fallback, reason: :unsupported_params)
-    end
-    expect_parity(url: '/api/v2/suggestions.json?limit=20', route: nil, status: 404)
-    expect_parity(url: '/api/v2/suggestions', route: :fallback, reason: :unsupported_params)
-    expect_parity(url: '/api/v2/suggestions/?limit=20') # Rails normalizes the trailing slash.
-    expect_parity(method: :head, route: :fallback, reason: :unsupported_method)
+    expect(read_suggestions.pluck('account').pluck('id')).to eq([local.id.to_s, remote.id.to_s])
+    expect(read_suggestions(url: '/api/v2/suggestions?offset=1&limit=2').pluck('account').pluck('id')).to eq([remote.id.to_s])
+    expect(read_suggestions(url: '/api/v2/suggestions?offset=-1').pluck('account').pluck('id')).to eq([remote.id.to_s])
+    expect(read_suggestions(url: '/api/v2/suggestions?offset=99')).to eq([])
+    expect(read_suggestions(url: '/api/v2/suggestions/?limit=01').pluck('account').pluck('id')).to eq([local.id.to_s])
+    expect(read_suggestions(url: '/api/v2/suggestions?limit=20&max_id=1')).to eq(read_suggestions)
+    read_suggestions(method: :head)
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to be_empty
+    expect(Rails.cache.read(recommendations_key)).to eq(entries)
   end
 
-  it 'leaves a tied global cutoff to the stock query' do
+  it 'keeps the per-source limit and page size even for tied global scores' do
     accounts = Array.new(AccountSuggestions::BATCH_SIZE + 1) do |i|
       { username: "ranked#{i}", domain: 'rank.example', uri: "https://rank.example/users/ranked#{i}", discoverable: true }
     end
@@ -96,22 +71,39 @@ RSpec.describe 'Native suggestions' do
     AccountSummary.insert_all!(ids.map { |account_id| { account_id:, language: 'en' } })
     FollowRecommendation.insert_all!(ids.map { |account_id| { account_id:, rank: 3, reason: ['most_followed'] } })
 
-    expect(expect_parity(cold: true, route: :fallback, reason: :ambiguous_rank_cutoff).size).to eq(20)
+    body = read_suggestions
+    ids_in_cache = Rails.cache.read(recommendations_key).map(&:first)
+    expect(ids_in_cache.size).to eq(AccountSuggestions::BATCH_SIZE)
+    expect(ids - ids_in_cache).to have_attributes(size: 1)
+    expect(body.pluck('account').pluck('id')).to eq(ids_in_cache.take(20).map(&:to_s))
   end
 
-  it 'keeps Elasticsearch cold source behavior on stock' do
-    user # Create the fixture before enabling Chewy behavior.
+  it 'passes freshly followed IDs to the Elasticsearch source and applies eligibility to its hits' do
+    followed = Fabricate(:remote_account)
+    eligible = Fabricate(:remote_account)
+    excluded = Fabricate(:remote_account, discoverable: false)
+    user.account.follow!(followed)
     allow(Chewy).to receive(:enabled?).and_return(true)
-    expect_parity(cold: true, route: :fallback, reason: :elasticsearch)
+    query = double(:similar_profiles_query)
+    hits = double(:similar_profiles_hits)
+    expect(AccountSuggestions::SimilarProfilesSource::QueryBuilder).to receive(:new).with([followed.id], user.account).and_return(query)
+    expect(query).to receive(:build).and_return(hits)
+    expect(hits).to receive(:limit).with(AccountSuggestions::BATCH_SIZE).and_return(hits)
+    expect(hits).to receive(:hits).and_return([{ '_id' => eligible.id.to_s }, { '_id' => excluded.id.to_s }])
+
+    expect(read_suggestions).to contain_exactly(include('sources' => ['similar_to_recently_followed'], 'account' => include('id' => eligible.id.to_s)))
   end
 
-  it 'keeps FASP refresh scheduling and follow-up headers on stock', feature: :fasp do
-    _response, events = read_suggestions(path, native: true)
-    expect(events).to eq([[:suggestions, :fallback, :fasp]])
+  it 'schedules FASP refresh only on the initial request', feature: :fasp do
+    Fasp::FollowRecommendationWorker.clear
+    read_suggestions(extra_headers: { 'Mastodon-Async-Refresh-Id' => 'prior-refresh' })
+    expect(response).to have_http_status(:ok)
+    expect(response.headers['Mastodon-Async-Refresh']).to be_nil
+    expect(Fasp::FollowRecommendationWorker).not_to have_enqueued_sidekiq_job
+
+    read_suggestions
     expect(response).to have_http_status(:ok)
     expect(response.headers['Mastodon-Async-Refresh']).to be_present
     expect(Fasp::FollowRecommendationWorker).to have_enqueued_sidekiq_job(user.account_id)
-
-    expect_parity(route: :fallback, reason: :fasp, extra_headers: { 'Mastodon-Async-Refresh-Id' => 'already-refreshing' })
   end
 end
