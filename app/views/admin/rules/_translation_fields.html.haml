@@ -9,7 +9,8 @@
 
       .fields-row__column.fields-group
         = f.hidden_field :id if f.object&.persisted? # Required so Rails doesn't put the field outside of the <tr/>
-        = link_to_remove_association(f, class: 'table-action-link') do
+        = f.hidden_field :_destroy, value: '0'
+        = link_to '#', class: ['table-action-link', 'remove_fields', f.object.persisted? ? 'existing' : 'dynamic'] do
           = safe_join([material_symbol('close'), t('filters.index.delete')])
 
     .fields-group

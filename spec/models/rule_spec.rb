@@ -63,4 +63,12 @@ RSpec.describe Rule do
       expect(rules.last.translation_for(:'fr-CA').text).to eq later.text
     end
   end
+
+  it 'ignores unused translation inputs when saving the rule text' do
+    rule = Fabricate(:rule)
+
+    expect(rule.update(text: 'Updated text', translations_attributes: { '0' => { language: 'fr', text: ' ' } })).to be true
+    expect(rule.reload.text).to eq 'Updated text'
+    expect(rule.translations).to be_empty
+  end
 end

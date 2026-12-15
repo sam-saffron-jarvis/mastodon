@@ -264,6 +264,8 @@ class Rule
     entries.each do |entry|
       attrs = entry.respond_to?(:to_h) ? entry.to_h.stringify_keys : entry.stringify_keys
       destroy = %w(1 true).include?(attrs['_destroy'].to_s)
+      next if attrs['text'].blank? && !destroy
+
       id = attrs['id'].presence&.to_i
       if id
         record = translations.to_a.find { |t| t.id == id }
