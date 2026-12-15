@@ -21,6 +21,25 @@ RSpec.describe NotificationRequest do
       end
     end
 
+    it 'counts only filtered mentions and quotes for this sender and owner', :aggregate_failures do
+      request = subject
+      sender = request.from_account
+      owner = request.account
+      status = Fabricate(:status, account: sender)
+      Fabricate(:notification, account: owner, activity: status, filtered: true, type: :mention)
+      quote = Fabricate(:quote, status: status, quoted_status: Fabricate(:status, account: owner))
+      Fabricate(:notification, account: owner, activity: quote, filtered: true, type: :quote)
+      Fabricate(:notification, account: owner, activity: status, filtered: false, type: :mention)
+      Fabricate(:notification, account: owner, activity: Fabricate(:follow, account: sender, target_account: owner), filtered: true, type: :follow)
+      Fabricate(:notification, activity: status, filtered: true, type: :mention)
+      Fabricate(:notification, account: owner, filtered: true, type: :mention)
+
+      request.reconsider_existence!
+
+      expect(request.reload.notifications_count).to eq(2)
+      expect(NotificationRequests.filtered_count(owner.id, sender.id, limit: 1)).to eq(1)
+    end
+
     context 'when there are no notifications' do
       before do
         subject.reconsider_existence!

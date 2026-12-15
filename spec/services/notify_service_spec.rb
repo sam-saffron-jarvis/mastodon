@@ -139,6 +139,25 @@ RSpec.describe NotifyService do
     end
   end
 
+  it 'keeps an established follower’s mention visible while filtering a new follower', :aggregate_failures do
+    policy = NotificationPolicy.create!(account: recipient, for_not_followers: :filter)
+    established = Fabricate(:remote_account)
+    recent = Fabricate(:remote_account)
+    travel_to(4.days.ago) { established.follow!(recipient) }
+    recent.follow!(recipient)
+
+    [established, recent].each do |follower|
+      status = Fabricate(:status, account: follower)
+      mention = Fabricate(:mention, account: recipient, status: status)
+      described_class.new.call(recipient, :mention, mention)
+    end
+
+    expect(recipient.notifications.where(type: :mention).pluck(:from_account_id, :filtered)).to contain_exactly([established.id, false], [recent.id, true])
+    expect(NotificationRequests.from_sender(recipient.id, established.id)).to be_nil
+    expect(NotificationRequests.from_sender(recipient.id, recent.id)).to have_attributes(notifications_count: 1)
+    expect(policy.reload.for_not_followers).to eq('filter')
+  end
+
   context 'when the blocked sender has a role' do
     let(:sender) { Fabricate(:user, role: sender_role).account }
     let(:activity) { Fabricate(:mention, status: Fabricate(:status, account: sender)) }
@@ -476,8 +495,9 @@ RSpec.describe NotifyService do
 
         context 'when sender follows recipient for longer than 3 days' do
           before do
-            follow = notification.from_account.follow!(notification.account)
-            follow.update(created_at: 4.days.ago)
+            follower = notification.from_account
+            recipient = notification.account
+            travel_to(4.days.ago) { follower.follow!(recipient) }
           end
 
           it 'returns false' do

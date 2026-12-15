@@ -1027,7 +1027,7 @@ class Notification
   end
 
   def remove_from_notification_request
-    notification_request = NotificationRequest.find_by(account_id: account_id, from_account_id: from_account_id)
+    notification_request = NotificationRequests.from_sender(account_id, from_account_id)
     notification_request&.reconsider_existence!
   end
 

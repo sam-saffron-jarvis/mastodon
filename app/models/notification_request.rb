@@ -534,12 +534,7 @@ class NotificationRequest
   end
 
   def prepare_notifications_count
-    self.notifications_count = Notification.where(
-      account: account || account_id,
-      from_account: from_account || from_account_id,
-      type: [:mention, :quote],
-      filtered: true
-    ).limit(MAX_MEANINGFUL_COUNT).count
+    self.notifications_count = NotificationRequests.filtered_count(account_id, from_account_id, limit: MAX_MEANINGFUL_COUNT)
   end
 
   def insert_record

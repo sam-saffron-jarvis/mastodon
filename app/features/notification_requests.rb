@@ -11,6 +11,15 @@ module NotificationRequests
     NotificationRequest.from_row(row)
   end
 
+  def from_sender(account_id, from_account_id)
+    row = NotificationRequest.read { |db| Queries::BySender.call(db, account_id:, from_account_id:) }
+    NotificationRequest.from_row(row) if row
+  end
+
+  def filtered_count(account_id, from_account_id, limit:)
+    NotificationRequest.read { |db| Queries::FilteredNotificationCount.call(db, account_id:, from_account_id:, limit:) }
+  end
+
   def selected(account_id, ids)
     return [] if ids.empty?
 
