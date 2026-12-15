@@ -21,8 +21,11 @@ class Api::V1::Accounts::RelationshipsController < Api::BaseController
   end
 
   def stock_relationships
-    accounts = Account.without_requested_deletion.where(id: account_ids).select(:id, :domain)
-    accounts.merge!(Account.without_suspended) unless truthy_param?(:with_suspended)
+    ids = account_ids.filter_map { |id| Account.cast_id(id) }
+    query = AccountQueries::RelationshipTargets
+    query = query.variant(:without_suspended) unless truthy_param?(:with_suspended)
+    rows = Account.read { |db| query.call(db, ids:) }
+    accounts = rows.map { |row| Account.instantiate(row.to_h) }
     [accounts, AccountRelationshipsPresenter.new(accounts, current_user.account_id)]
   end
 

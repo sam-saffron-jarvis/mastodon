@@ -12,6 +12,13 @@ module AccountQueries
     SELECT {account_json} FROM accounts a WHERE a.id = :id LIMIT 1
   SQL
 
+  # Relationship responses need only these two columns. Do not project an
+  # entire account as JSON or reuse a generic plan across unrelated ID sets.
+  RelationshipTargets = many(<<~SQL).optional(:without_suspended, 'AND suspended_at IS NULL').skip_if_empty(:ids).custom_plan
+    SELECT id, domain FROM accounts
+    WHERE requested_deletion_at IS NULL AND id = ANY(:ids::bigint[]) /*without_suspended*/
+  SQL
+
   FindMany = many <<~SQL.squish
     SELECT {account_json} FROM accounts a WHERE a.id = ANY(:ids::bigint[])
   SQL
