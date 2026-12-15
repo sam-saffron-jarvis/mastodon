@@ -54,7 +54,9 @@ module EmailSubscriptionQueries
   SQL
 
   Confirm = one <<~SQL
-    UPDATE email_subscriptions SET confirmed_at = :now, updated_at = :now WHERE id = :id RETURNING #{COLUMNS}
+    UPDATE email_subscriptions SET confirmed_at = :now, updated_at = :now
+    WHERE id = :id AND confirmed_at IS NULL
+    RETURNING #{COLUMNS}
   SQL
 
   Delete = exec 'DELETE FROM email_subscriptions WHERE id = :id'

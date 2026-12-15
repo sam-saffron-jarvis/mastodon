@@ -18,9 +18,16 @@ RSpec.describe EmailSubscription do
   describe '#confirm!' do
     subject { Fabricate(:email_subscription) }
 
-    it 'records confirmation time' do
+    it 'records confirmation time without overwriting a confirmation from another request' do
+      stale = described_class.find(subject.id)
       subject.confirm!
       expect(subject.confirmed_at).to_not be_nil
+
+      travel 1.hour do
+        stale.confirm!
+        expect(stale.confirmed_at).to eq(subject.confirmed_at)
+        expect(stale.updated_at).to eq(subject.updated_at)
+      end
     end
   end
 
@@ -38,6 +45,18 @@ RSpec.describe EmailSubscription do
           to: contain_exactly(subject.email),
           subject: eq(I18n.t('email_subscription_mailer.confirmation.subject', name: subject.account.username, domain: Rails.configuration.x.local_domain))
         )
+    end
+    it 'does not send a confirmation for a rolled back subscription', :inline_jobs do
+      account = Fabricate(:account)
+      emails = capture_emails do
+        ApplicationRecord.transaction(requires_new: true) do
+          Fabricate(:email_subscription, account: account)
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      expect(emails).to be_empty
+      expect(account.email_subscriptions.count).to eq(0)
     end
   end
 

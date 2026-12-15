@@ -443,28 +443,35 @@ class EmailSubscription
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
-    now = Time.now.utc
-    self.confirmation_token = Devise.friendly_token if new_record? && confirmation_token.blank? && !confirmed?
-    row = self.class.write(INSERT_LABEL) do |db|
-      EmailSubscriptionQueries::Insert.call(
-        db, account_id:, confirmation_token:, confirmed_at:, email: email.to_s, locale: locale.to_s,
-            created_at: now, updated_at: now
-      )
+    now = Time.current.floor(6)
+    self.confirmation_token = Devise.friendly_token unless confirmed?
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
+      row = self.class.write(INSERT_LABEL) do |db|
+        EmailSubscriptionQueries::Insert.call(
+          db, account_id:, confirmation_token:, confirmed_at:, email: email.to_s, locale: locale.to_s,
+              created_at: now, updated_at: now
+        )
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
+      mark_persisted!
+      transaction.after_commit do
+        EmailSubscriptionMailer.with(subscription_id: row.id).confirmation.deliver_later
+      end
     end
-    self.id = row.id
-    self.created_at = row.created_at
-    self.updated_at = row.updated_at
-    @new_record = false
-    @email_changed = false
-    send_confirmation_email
     self
   end
 
   def confirm!
-    now = Time.now.utc
+    now = Time.current.floor(6)
     row = self.class.write(CONFIRM_LABEL) { |db| EmailSubscriptionQueries::Confirm.call(db, id:, now:) }
-    self.confirmed_at = row.confirmed_at
-    self.updated_at = row.updated_at
+    if row
+      self.confirmed_at = row.confirmed_at
+      self.updated_at = row.updated_at
+    else
+      reload
+    end
     true
   end
 
@@ -512,10 +519,6 @@ class EmailSubscription
 
   def mark_destroyed!
     @destroyed = true
-  end
-
-  def send_confirmation_email
-    EmailSubscriptionMailer.with(subscription_id: id).confirmation.deliver_later
   end
 
   def validate_email_uniqueness
