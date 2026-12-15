@@ -44,16 +44,6 @@ module NativeTimelineAccountQueries
     WHERE a.id = ANY(:ids)
   SQL
 
-  # A single account show needs only one profile and two scalar settings.
-  SingleProfile = one(<<~SQL)
-    SELECT {profile_columns},
-           (SELECT jsonb_object_agg(var, value) FROM settings
-            WHERE var = 'noindex' OR (:include_email_subscriptions::boolean AND var = 'email_subscriptions')) AS profile_settings
-    FROM accounts a
-    {profile_joins}
-    WHERE a.id = :id
-  SQL
-
   ByHandle = many(<<~SQL).skip_if_empty(:usernames)
     SELECT a.id, a.username, a.domain, a.url, a.uri, a.id_scheme,
            request.username AS lookup_username, request.domain AS lookup_domain

@@ -77,7 +77,7 @@ RSpec.describe 'Native verify credentials' do
 
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to_not have_key(:source)
-    expect(queries).to include('NativeTimelineAccountQueries::ById')
-    expect(queries).to_not include('NativePolledReadQueries::FollowRequests')
+    expect(queries.count('AccountProfiles::Queries::Profile')).to eq(1)
+    expect(queries).not_to include('NativePolledReadQueries::FollowRequests')
   end
 end

@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Native account show' do
+RSpec.describe 'Account show visibility' do
   let(:viewer) { Fabricate(:user).account }
   let(:token) { Fabricate(:accessible_access_token, resource_owner_id: viewer.user.id, scopes: 'read:accounts') }
 
@@ -30,16 +30,15 @@ RSpec.describe 'Native account show' do
     end
   end
 
-  it 'reads the target visibility in the same batch as the account row and settings' do
-    target = viewer
-    sql = []
-    listener = ->(*, payload) { sql << payload[:label] }
-    stock = request_account(target.id)
-    ActiveSupport::Notifications.subscribed(listener, 'sql.qsql') do
-      expect(request_account(target.id, native: true)).to eq(stock)
-    end
+  it 'does not perform a separate stat read for the projected account' do
+    target = Fabricate(:user).account
+    stat = Fabricate(:account_stat, account: target)
+    events = capture_notifications('sql.qsql') { request_account(target.id) }
 
-    expect(sql).to include('NativeTimelineAccountQueries::ById', 'NativeTimelineAccountQueries::Settings')
-    expect(sql).not_to include('NativePolledReadQueries::AccountById')
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(id: target.id.to_s, statuses_count: stat.statuses_count)
+    labels = events.filter_map { |event| event.payload[:label] }
+    expect(labels.count('AccountProfiles::Queries::Profile')).to eq(1)
+    expect(labels.grep(/AccountStatQueries::ForAccount/)).to be_empty
   end
 end

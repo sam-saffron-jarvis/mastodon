@@ -31,16 +31,10 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def show
-    payload = native_account_show
-    raise Mastodon::Persistence::RecordNotFound if payload == :missing
-    unless payload
-      set_account
-      check_account_approval
-      check_account_confirmation
-    end
+    @account = AccountProfiles::Profile.find!(params[:id])
+    check_account_approval
+    check_account_confirmation
     cache_if_unauthenticated!
-    return render json: payload if payload
-
     render json: @account, serializer: REST::AccountSerializer
   end
 
@@ -130,32 +124,6 @@ class Api::V1::AccountsController < Api::BaseController
       with_rate_limit: true,
       ref: params[:ref]
     )
-  end
-
-  def native_account_show
-    canonical = canonical_account_show_request?
-    direct = canonical && NativeApiAuth.account_show_connection?
-    return unless direct || request.get_header('HTTP_X_QSQL_NATIVE') == '1'
-
-    ActiveSupport::Notifications.instrument('native.polled_read', endpoint: :account_show) do |event|
-      id = canonical ? request.path_parameters[:id] : NativeApiAuth.opt_in_account_show_id(request)
-      if id && !replica_enabled? && native_account_show_params?(id, direct:)
-        source = direct ? HomeTimelineDatabase : Qsql.source
-        payload = NativePolledRead.account(id.to_i, viewer_id: current_account&.id, require_functional_target: true, source:)
-      end
-      event[:path] = payload.nil? ? :fallback : :native
-      payload
-    end
-  end
-
-  def native_account_show_params?(id, direct:)
-    return false unless request.request_parameters.empty? && params[:id] == id
-
-    if direct
-      (params.keys - %w(controller action id)).empty?
-    else
-      (params.keys - %w(controller action id format)).empty? && [nil, 'json'].include?(params[:format])
-    end
   end
 
   def set_account

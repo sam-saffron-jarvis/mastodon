@@ -51,38 +51,6 @@ module NativePolledRead
     { count: Qsql.with { |db| statement.call(db, **binds) } }
   end
 
-  def account(id, viewer_id:, require_functional_target:, source: Qsql.source)
-    use_noindex_default = false
-    payload = source.with(connection_owner: Account) do |db|
-      if source.equal?(HomeTimelineDatabase)
-        profile = NativeTimelineAccountQueries::SingleProfile.call(db, id:, viewer_id:, include_email_subscriptions: Rails.application.config.x.email_subscriptions)
-        next :missing unless profile
-
-        accounts = NativeTimeline::Accounts.from_single_profile(profile, viewer_id)
-      else
-        accounts = NativeTimeline::Accounts.new(db, [id], viewer_id)
-      end
-      row = accounts[id]
-      next :missing if !row || row.requested_deletion_at || (require_functional_target && row.local? && (row.user_approved == false || row.user_confirmed_at.nil?))
-
-      # Let the stock serializer handle nested moves and bootstrap Everyone
-      # at the same point as before if there is no role to render.
-      next if row.moved? || (row.local? && !row.unavailable? && row.user_id && row.role_id.nil?)
-
-      render_loaded_account(db, accounts, id).tap do |result|
-        use_noindex_default = result && row.local? && row.user_id && row.preference('noindex', nil).nil?
-      end
-    end
-    return payload unless payload.is_a?(Hash)
-
-    # Use the same cached defaults as the stock serializer. Do not acquire
-    # another database handle while the account projection is still leased.
-    return if Rails.application.config.x.email_subscriptions && Setting['email_subscriptions', source:]
-
-    payload[:noindex] = Setting['noindex', source:] if use_noindex_default
-    payload
-  end
-
   def lookup(handle, viewer_id:, configuration:)
     return unless handle.is_a?(String) && handle.bytesize <= 512 && !handle.blank?
 

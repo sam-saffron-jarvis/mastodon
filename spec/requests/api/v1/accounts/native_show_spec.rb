@@ -2,132 +2,109 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Native account show API' do
+RSpec.describe 'Public account API profile' do
   include_context 'with API authentication', oauth_scopes: 'read:accounts'
 
   let(:account) { Fabricate(:account) }
   let(:path) { "/api/v1/accounts/#{account.id}" }
 
-  before do
-    allow(NativeApiAuth).to receive(:account_show_request?).and_wrap_original do |predicate, request|
-      !@stock_show && predicate.call(request)
+  def read_account(request_path = path, request_headers: {})
+    get request_path, headers: { 'Accept' => 'application/json' }.merge(request_headers)
+  end
+
+  it 'serves the uncommitted profile with the same owner and role on both accepted request shapes', :aggregate_failures do
+    role = Fabricate(:user_role, highlighted: true)
+    target = Fabricate(:user, role:, settings_attributes: { noindex: true }).account
+    target.update!(display_name: 'In this transaction')
+    url = "/api/v1/accounts/#{target.id}"
+
+    read_account(url)
+    expect(response).to have_http_status(200)
+    payload = response.parsed_body
+    expect(payload).to include(display_name: target.display_name, noindex: true, roles: [include(id: role.id.to_s)])
+
+    read_account("#{url}?format=json", request_headers: { 'X-Qsql-Native' => '1' })
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to eq(payload)
+  end
+
+  it 'returns the viewer-specific profile from one target projection without caching it publicly', :aggregate_failures do
+    role = Fabricate(:user_role, highlighted: true)
+    account.update!(locked: true, discoverable: true, note: 'Hello!', fields: [{ name: 'Profile', value: 'https://example.com' }])
+    account.user.update!(role:, settings_attributes: { noindex: true })
+    user.account.follow!(account)
+
+    events = capture_notifications('sql.qsql') { read_account(request_headers: headers) }
+
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(noindex: true, feature_approval: include(current_user: 'automatic'), roles: [include(id: role.id.to_s)])
+    expect(response.headers['Cache-Control']).not_to include('public')
+    expect(events.count { |event| event.payload[:label] == 'AccountProfiles::Queries::Profile' }).to eq(1)
+  end
+
+  it 'keeps the public cache policy, the cached noindex default, and remote payloads', :aggregate_failures do
+    Setting.noindex = true
+    Setting.where(var: 'noindex').update_all(value: false.to_yaml)
+    remote = Fabricate(:remote_account)
+
+    read_account
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body[:noindex]).to be(true)
+    expect(response.headers['Cache-Control']).to include('public')
+    expect(response.headers['Vary']).to include('Authorization')
+
+    read_account("/api/v1/accounts/#{remote.id}")
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(id: remote.id.to_s, acct: remote.acct)
+    expect(response.parsed_body).not_to have_key(:noindex)
+  end
+
+  it 'does not expose deleted, unapproved, unconfirmed, and absent accounts' do
+    deleted = Fabricate(:account, requested_deletion: true)
+    unapproved = Fabricate(:account).tap { |target| target.user.update_column(:approved, false) }
+    unconfirmed = Fabricate(:account).tap { |target| target.user.update_column(:confirmed_at, nil) }
+
+    [deleted.id, unapproved.id, unconfirmed.id, 2**63 - 1].each do |id|
+      read_account("/api/v1/accounts/#{id}")
+      expect(response).to have_http_status(404)
     end
   end
 
-  def read_account(request_path = path, request_headers: {}, stock: false)
-    @stock_show = stock
-    @show_events = capture_notifications('native.polled_read') do
-      get request_path, headers: { 'Accept' => 'application/json' }.merge(request_headers)
-    end
-    [response.status, response.parsed_body, response.headers.slice('Cache-Control', 'Vary', 'Content-Type', 'ETag')]
+  it 'redacts suspended profiles and serializes moved and invalidated handles', :aggregate_failures do
+    suspended = Fabricate(:account, suspended: true, note: 'Redacted bio', display_name: 'Redacted name')
+    moved = Fabricate(:account, moved_to_account: account)
+    invalid = Fabricate(:remote_account).tap(&:invalidate_username!)
+
+    read_account("/api/v1/accounts/#{suspended.id}")
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(suspended: true, display_name: '', note: '')
+
+    read_account("/api/v1/accounts/#{moved.id}")
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(moved: include(id: account.id.to_s))
+
+    read_account("/api/v1/accounts/#{invalid.id}")
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(invalid_handle: true, acct: "#{invalid.id}@handle.invalid")
   end
 
-  def show_paths
-    @show_events.map { |event| event.payload.values_at(:endpoint, :path) }
+  it 'initializes Everyone when the local profile needs a role and there is none', :aggregate_failures do
+    target = account
+    everyone_id = UserRole::EVERYONE_ROLE_ID
+    UserRole.where(id: everyone_id).delete_all
+
+    expect { read_account("/api/v1/accounts/#{target.id}") }.to change { UserRole.exists?(everyone_id) }.from(false).to(true)
+    expect(response).to have_http_status(:ok)
   end
 
-  it 'keeps an open Rails transaction on stock by default and preserves the explicit opt-in' do
-    stock = read_account(stock: true)
-    json_path = "#{path}?format=json"
-    stock_json = read_account(json_path, stock: true)
-    expect(stock.first).to eq(200)
-    expect(stock_json.first).to eq(200)
-    ApplicationRecord.transaction(requires_new: true) do
-      expect(Account.exists?(account.id)).to be(true)
-      expect(ApplicationRecord.connection_pool.active_connection&.transaction_open?).to be(true)
-      expect(read_account).to eq(stock)
-      expect(show_paths).to be_empty
+  it 'keeps path ownership with extra parameters and rejects IDs outside the database range', :aggregate_failures do
+    other = Fabricate(:account)
 
-      expect(read_account(json_path, request_headers: { 'X-Qsql-Native' => '1' })).to eq(stock_json)
-      expect(show_paths).to eq([[:account_show, :native]])
-    end
-  end
+    read_account("#{path}?id[]=#{other.id}&format=json&format=json", request_headers: { 'X-Qsql-Native' => '1' })
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body[:id]).to eq(account.id.to_s)
 
-  describe 'committed accounts', :clean_committed_records, use_transactional_tests: false do
-    it 'matches the stock viewer-specific profile and cache policy without account SQL through AR', :aggregate_failures do
-      role = Fabricate(:user_role, highlighted: true)
-      account.update!(locked: true, discoverable: true, note: 'Hello!', fields: [{ name: 'Profile', value: 'https://example.com' }])
-      account.user.update!(role:, settings_attributes: { noindex: true })
-      token.update!(last_used_at: Time.current)
-      user.account.follow!(account)
-
-      stock = read_account(request_headers: headers, stock: true)
-      expect(stock.first).to eq(200)
-      expect(stock[1]).to include(noindex: true, feature_approval: include(current_user: 'automatic'), roles: [include(id: role.id.to_s)])
-
-      sql = capture_notifications(/\Asql\.(active_record|qsql)\z/) do
-        expect(read_account(request_headers: headers)).to eq(stock)
-      end
-      expect(show_paths).to eq([[:account_show, :native]])
-      labels = sql.map { |event| event.payload[:label] }
-      expect(labels).to include('NativeTimelineAccountQueries::SingleProfile')
-      expect(labels).not_to include('NativeTimelineAccountQueries::Settings')
-      ar_queries = sql.filter_map { |event| event.payload[:sql] if event.name == 'sql.active_record' }
-      expect(ar_queries).not_to include(a_string_matching(/\b(?:FROM|JOIN)\s+"?(?:accounts|users|user_roles|oauth_access_tokens)\b/i))
-    end
-
-    it 'matches the public cache policy, the cached noindex default, and remote payloads' do
-      Setting.noindex = true
-      # Stock serves the cached setting even if the database row has changed.
-      Setting.where(var: 'noindex').update_all(value: false.to_yaml)
-      remote = Fabricate(:remote_account)
-      [path, "/api/v1/accounts/#{remote.id}"].each do |request_path|
-        stock = read_account(request_path, stock: true)
-        expect(stock.first).to eq(200)
-        expect(stock[1][:noindex]).to be(true) if request_path == path
-        expect(stock.last).to include('cache-control' => a_string_including('public'), 'vary' => a_string_including('Authorization'))
-        expect(read_account(request_path)).to eq(stock)
-        expect(show_paths).to eq([[:account_show, :native]])
-      end
-    end
-
-    it 'matches stock missing responses for deleted, unapproved, unconfirmed, and absent accounts' do
-      deleted = Fabricate(:account, requested_deletion: true)
-      unapproved = Fabricate(:account).tap { |target| target.user.update_column(:approved, false) }
-      unconfirmed = Fabricate(:account).tap { |target| target.user.update_column(:confirmed_at, nil) }
-
-      [deleted.id, unapproved.id, unconfirmed.id, 2**63 - 1].each do |id|
-        request_path = "/api/v1/accounts/#{id}"
-        stock = read_account(request_path, stock: true)
-        expect(stock.first).to eq(404)
-        expect(read_account(request_path)).to eq(stock)
-        expect(show_paths).to eq([[:account_show, :native]])
-      end
-    end
-
-    it 'keeps suspended profiles redacted and delegates moved and invalidated handles to stock' do
-      suspended = Fabricate(:account, suspended: true, note: 'Redacted bio', display_name: 'Redacted name')
-      moved = Fabricate(:account, moved_to_account: account)
-      invalid = Fabricate(:remote_account).tap(&:invalidate_username!)
-
-      [[suspended, :native], [moved, :fallback], [invalid, :fallback]].each do |target, route|
-        request_path = "/api/v1/accounts/#{target.id}"
-        stock = read_account(request_path, stock: true)
-        expect(stock.first).to eq(200)
-        expect(read_account(request_path)).to eq(stock)
-        expect(show_paths).to eq([[:account_show, route]])
-      end
-    end
-
-    it 'lets the stock serializer create Everyone when needed', :aggregate_failures do
-      request_path = path
-      everyone_id = UserRole::EVERYONE_ROLE_ID
-      saved = UserRole.find_by(id: everyone_id)&.attributes
-      UserRole.where(id: everyone_id).delete_all
-
-      expect { read_account(request_path) }.to change { UserRole.exists?(everyone_id) }.from(false).to(true)
-      expect(response).to have_http_status(:ok)
-      expect(show_paths).to eq([[:account_show, :fallback]])
-    ensure
-      UserRole.upsert(saved) if saved
-    end
-
-    it 'leaves noncanonical paths and ambiguous parameters on stock, even with the render opt-in' do
-      ["#{path}/", "#{path}x", "#{path}?id[]=#{account.id}", "#{path}?format=json&format=json"].each do |request_path|
-        stock = read_account(request_path, stock: true)
-        expect(read_account(request_path, request_headers: { 'X-Qsql-Native' => '1' })).to eq(stock)
-        expect(show_paths).to eq([[:account_show, :fallback]])
-      end
-    end
+    read_account("/api/v1/accounts/#{2**63}")
+    expect(response).to have_http_status(404)
   end
 end

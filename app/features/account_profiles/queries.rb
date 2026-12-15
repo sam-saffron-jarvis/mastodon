@@ -4,6 +4,21 @@ module AccountProfiles
   module Queries
     extend Qsql::Queries
 
+    Profile = one(<<~SQL)
+      SELECT to_jsonb(a) - 'private_key' AS account_attributes,
+             to_jsonb(stats) AS stat_attributes,
+             to_jsonb(owner) AS owner_attributes,
+             to_jsonb(role) AS role_attributes
+      FROM accounts a
+      LEFT JOIN account_stats stats ON stats.account_id = a.id
+      LEFT JOIN LATERAL (
+        SELECT id, account_id, role_id, settings, approved, confirmed_at
+        FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
+      ) owner ON a.domain IS NULL
+      LEFT JOIN user_roles role ON role.id = COALESCE(owner.role_id, -99) AND owner.id IS NOT NULL
+      WHERE a.id = :id AND a.requested_deletion_at IS NULL
+    SQL
+
     DirectoryPage = many(<<~SQL)
       SELECT to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(stats) AS stat_attributes
       FROM accounts a JOIN account_stats stats ON stats.account_id = a.id
