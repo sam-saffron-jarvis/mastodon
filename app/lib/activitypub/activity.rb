@@ -150,7 +150,7 @@ class ActivityPub::Activity
   end
 
   def quote_request_from_object
-    @quote_request_from_object ||= Quote.find_by(quoted_account: @account, activity_uri: object_uri) unless object_uri.nil?
+    @quote_request_from_object ||= Quote.find_request(object_uri, quoted_account_id: @account.id) unless object_uri.nil?
   end
 
   def follow_from_object

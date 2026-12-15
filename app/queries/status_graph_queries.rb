@@ -710,6 +710,17 @@ module StatusGraphQueries
 
   FindQuote = one 'SELECT * FROM quotes WHERE id = :id'
   QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'
+  QuoteRequestByActivityUri = one <<~SQL
+    SELECT * FROM quotes WHERE activity_uri = :activity_uri AND quoted_account_id = :quoted_account_id LIMIT 1
+  SQL
+  RevocableQuoteByApprovalUri = one <<~SQL
+    SELECT * FROM quotes WHERE approval_uri = :approval_uri AND quoted_account_id = :quoted_account_id
+      AND state IN (0, 1)
+    LIMIT 1
+  SQL
+  QuoteByAccountAndQuotedStatus = one <<~SQL
+    SELECT * FROM quotes WHERE account_id = :account_id AND quoted_status_id = :quoted_status_id LIMIT 1
+  SQL
   InsertQuote = one <<~SQL
     INSERT INTO quotes (account_id, activity_uri, approval_uri, legacy, state, created_at, updated_at,
                         quoted_account_id, quoted_status_id, status_id)

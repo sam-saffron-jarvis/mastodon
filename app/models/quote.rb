@@ -260,11 +260,30 @@ class Quote
 
     def find_by(attributes)
       attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:status_id]
-        row = read { |db| StatusGraphQueries::QuoteForStatus.call(db, status_id: attrs[:status_id]) }
-        return row && instantiate(row.to_h.stringify_keys)
+      query = case attrs.keys.sort
+              when [:status_id]
+                StatusGraphQueries::QuoteForStatus
+              when [:account_id, :quoted_status_id]
+                StatusGraphQueries::QuoteByAccountAndQuotedStatus
+              else
+                return super
+              end
+      row = read { |db| query.call(db, **attrs) }
+      row && instantiate(row.to_h.stringify_keys)
+    end
+
+    def find_request(activity_uri, quoted_account_id:)
+      row = read do |db|
+        StatusGraphQueries::QuoteRequestByActivityUri.call(db, activity_uri: activity_uri, quoted_account_id: quoted_account_id)
       end
-      super
+      row && instantiate(row.to_h.stringify_keys)
+    end
+
+    def find_revocable_approval(approval_uri, quoted_account_id:)
+      row = read do |db|
+        StatusGraphQueries::RevocableQuoteByApprovalUri.call(db, approval_uri: approval_uri, quoted_account_id: quoted_account_id)
+      end
+      row && instantiate(row.to_h.stringify_keys)
     end
 
     def find_one(id)

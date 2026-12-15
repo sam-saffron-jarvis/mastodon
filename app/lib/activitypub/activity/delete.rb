@@ -56,7 +56,7 @@ class ActivityPub::Activity::Delete < ActivityPub::Activity
   end
 
   def revoke_quote
-    @quote = Quote.find_by(approval_uri: object_uri, quoted_account: @account, state: [:pending, :accepted])
+    @quote = Quote.find_revocable_approval(object_uri, quoted_account_id: @account.id)
     return if @quote.nil?
 
     ActivityPub::Forwarder.new(@account, @options[:forwardable_json], @quote.status).forward! if @quote.status.present?
