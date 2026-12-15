@@ -1,6 +1,7 @@
 module IdentityQueries
   extend Qsql::Queries
 
+  Count = value 'SELECT count(*) FROM identities'
   Find = one 'SELECT to_jsonb(i) AS attributes FROM identities i WHERE i.id = :id LIMIT 1'
   FindByUidProvider = one 'SELECT to_jsonb(i) AS attributes FROM identities i WHERE i.uid = :uid AND i.provider = :provider LIMIT 1'
   ByUser = many 'SELECT to_jsonb(i) AS attributes FROM identities i WHERE i.user_id = :user_id ORDER BY i.id'

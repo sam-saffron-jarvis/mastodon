@@ -52,6 +52,10 @@ class Identity
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
+    def count
+      read { |db| IdentityQueries::Count.call(db) }
+    end
+
     def find(id)
       cast = ActiveModel::Type::Integer.new(limit: 8).cast(id)
       row = cast && read { |db| IdentityQueries::Find.call(db, id: cast) }
@@ -202,7 +206,7 @@ class Identity
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| IdentityQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      row = self.class.write { |db| IdentityQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
       self.updated_at = row&.updated_at || updated_at
     end
     @original_attributes = current_attributes
