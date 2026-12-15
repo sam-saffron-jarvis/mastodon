@@ -70,10 +70,17 @@ module PlainModelTransaction
     end
   end
 
-  def connection_pool
-    return nil if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?
+  # Keep the legacy native guard calls working without advertising
+  # connection_pool through respond_to?: plain models use qsql, and shared
+  # Rails-only fast paths must remain disabled for them.
+  def method_missing(name, *args, **kwargs, &block)
+    if name == :connection_pool && args.empty? && kwargs.empty? && !block
+      return nil if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?
 
-    ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
+      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
+    else
+      super
+    end
   end
 
   def with_connection(**_options)

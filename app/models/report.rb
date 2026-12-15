@@ -25,6 +25,7 @@ class Report
   include ActiveModel::Model
   include ActiveModel::Attributes
   extend ActiveModel::Naming
+  include PlainModelAssociations
 
   COMMENT_SIZE_LIMIT = 1_000
 
@@ -767,6 +768,7 @@ class Report
   end
 
   def account=(value)
+    remember_association(:account, value)
     association(:account).target = value
     self.account_id = value&.id
   end
@@ -779,6 +781,7 @@ class Report
   end
 
   def target_account=(value)
+    remember_association(:target_account, value)
     association(:target_account).target = value
     self.target_account_id = value&.id
   end
@@ -791,6 +794,7 @@ class Report
   end
 
   def action_taken_by_account=(value)
+    remember_association(:action_taken_by_account, value)
     association(:action_taken_by_account).target = value
     self.action_taken_by_account_id = value&.id
   end
@@ -803,6 +807,7 @@ class Report
   end
 
   def assigned_account=(value)
+    remember_association(:assigned_account, value)
     association(:assigned_account).target = value
     self.assigned_account_id = value&.id
   end
@@ -815,6 +820,7 @@ class Report
   end
 
   def application=(value)
+    remember_association(:application, value)
     association(:application).target = value
     self.application_id = value&.id
   end
@@ -1012,6 +1018,12 @@ class Report
 
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+    persist_assigned_association(:account, :account_id)
+    persist_assigned_association(:target_account, :target_account_id)
+    persist_assigned_association(:action_taken_by_account, :action_taken_by_account_id)
+    persist_assigned_association(:assigned_account, :assigned_account_id)
+    persist_assigned_association(:application, :application_id)
 
     now = Time.now.utc
     was_new = new_record?

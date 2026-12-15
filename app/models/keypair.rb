@@ -325,12 +325,6 @@ class Keypair
     def ignored_columns = []
     def primary_key = 'id'
 
-    def connection_pool
-      return nil if Mastodon::QsqlRuntime.ar_free?
-
-      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
-    end
-
     def current_scope = nil
     def global_current_scope = nil
     def default_scopes? = false
