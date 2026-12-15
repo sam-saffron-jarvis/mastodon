@@ -2,7 +2,6 @@
 
 class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseController
   include Authorization
-  include Api::NativeWriteExperiment
 
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }, only: :index
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, except: :index
@@ -17,14 +16,12 @@ class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseControl
   end
 
   def create
-    endorsed = !Mastodon::QsqlRuntime.ar_free? && native_write(:account_endorse) { NativeGraphWrite.new(current_account).endorse(@account) }
-    AccountPin.endorse!(current_account, @account) unless endorsed
+    AccountPin.endorse!(current_account, @account)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 
   def destroy
-    unendorsed = !Mastodon::QsqlRuntime.ar_free? && native_write(:account_unendorse) { NativeGraphWrite.new(current_account).unendorse(@account) }
-    AccountPin.unendorse!(current_account, @account) unless unendorsed
+    AccountPin.unendorse!(current_account, @account)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 

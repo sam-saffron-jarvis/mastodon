@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
 class Api::V1::DomainBlocksController < Api::BaseController
-  include Api::NativeWriteExperiment
-
   BLOCK_LIMIT = 100
 
   before_action -> { doorkeeper_authorize! :follow, :read, :'read:blocks' }, only: :show
@@ -17,16 +15,14 @@ class Api::V1::DomainBlocksController < Api::BaseController
 
   def create
     domain = domain_block_params[:domain]
-    blocked = !Mastodon::QsqlRuntime.ar_free? && native_write(:domain_block) { NativeGraphWrite.new(current_account).block_domain(domain) }
-    current_account.block_domain!(domain) unless blocked
+    current_account.block_domain!(domain)
     AfterAccountDomainBlockWorker.perform_async(current_account.id, domain)
     render_empty
   end
 
   def destroy
     domain = domain_block_params[:domain]
-    unblocked = !Mastodon::QsqlRuntime.ar_free? && native_write(:domain_unblock) { NativeGraphWrite.new(current_account).unblock_domain(domain) }
-    current_account.unblock_domain!(domain) unless unblocked
+    current_account.unblock_domain!(domain)
     render_empty
   end
 

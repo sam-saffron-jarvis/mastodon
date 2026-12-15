@@ -2097,7 +2097,6 @@ class Account
   def strikes = AccountWarning.targeting_account(id)
   def account_moderation_notes = AccountModerationNote.authored_by(id)
   def targeted_moderation_notes = AccountModerationNote.where(target_account_id: id)
-  def account_notes = AccountNote.where(account_id: id)
   def endorsed_accounts
     Collection.new(kind: :endorsed, binds: { account_id: id })
   end

@@ -4,12 +4,8 @@ module NativeApiAuth
   TOKEN_METHODS = %i(from_bearer_authorization from_access_token_param from_bearer_param).freeze
   REQUEST_SNAPSHOT = 'mastodon.native_api_auth.snapshot'
   private_constant :REQUEST_SNAPSHOT
-  SUGGESTIONS_PATH = '/api/v2/suggestions'
-  SUGGESTIONS_QUERY = 'limit=20'
-  SUGGESTIONS_TARGET = "#{SUGGESTIONS_PATH}?#{SUGGESTIONS_QUERY}".freeze
   TOKEN_BODY = %r{[A-Za-z0-9._~+/-]+=*}
   TOKEN_PATTERN = /\A#{TOKEN_BODY}\z/
-  SUGGESTIONS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
   GROUPED_NOTIFICATIONS_PATH = '/api/v2/notifications'
   ANNOUNCEMENTS_PATH = '/api/v1/announcements'
@@ -576,28 +572,6 @@ module NativeApiAuth
       request.get_header('CONTENT_TYPE').to_s.match?(/\Aapplication\/json(?:;\s*charset=utf-8)?\z/i)
   end
   private_class_method :buffered_json_body?
-
-  def suggestions_request?(request)
-    return false unless request.path_info == SUGGESTIONS_PATH && request.get? && request.script_name.empty?
-    return false unless request.get_header('QUERY_STRING') == SUGGESTIONS_QUERY
-
-    # Throttle and routing can normalize PATH_INFO. Require an exact raw
-    # target, including on servers that expose it only as ORIGINAL_FULLPATH.
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (request.get_header('REQUEST_URI') || original) == SUGGESTIONS_TARGET
-    return false if original && original != SUGGESTIONS_TARGET
-    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
-    return false unless request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request)
-    return false if request.get_header('rack.request.form_hash').present?
-    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
-
-    authorization = request.get_header('HTTP_AUTHORIZATION')
-    return false unless authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && SUGGESTIONS_AUTHORIZATION.match?(authorization)
-    return false if request.respond_to?(:request_parameters) && (request.request_parameters.any? || request.query_parameters != { 'limit' => '20' })
-    return false if Rails.application.config.qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
-
-    !Mastodon::Feature.fasp_enabled?
-  end
 
   def account_statuses_request?(request)
     request.get? && ACCOUNT_STATUSES_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?

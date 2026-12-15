@@ -39,7 +39,7 @@ RSpec.describe 'Accounts Pins API' do
     it 'creates account_pin', :aggregate_failures do
       expect do
         subject
-      end.to change { AccountPin.where(account: user.account, target_account: kevin.account).count }.by(1)
+      end.to change { AccountPin.find_pair(user.account_id, kevin.account_id) }.from(nil).to(be_persisted)
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
@@ -56,7 +56,7 @@ RSpec.describe 'Accounts Pins API' do
     it 'destroys account_pin', :aggregate_failures do
       expect do
         subject
-      end.to change { AccountPin.where(account: user.account, target_account: kevin.account).count }.by(-1)
+      end.to change { AccountPin.find_pair(user.account_id, kevin.account_id) }.from(be_persisted).to(nil)
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')

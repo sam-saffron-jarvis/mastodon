@@ -28,27 +28,6 @@ class AccountPin
   validates :account_id, :target_account_id, presence: true
   validate :validate_follow_relationship
 
-  class Collection
-    def initialize(account_id:, target_account_id:)
-      @account_id = account_id
-      @target_account_id = target_account_id
-    end
-
-    def count = exists? ? 1 : 0
-    def exists? = !pin.nil?
-    def sole = Array(pin).sole
-
-    def create!
-      AccountPin.create!(account_id: @account_id, target_account_id: @target_account_id)
-    end
-
-    private
-
-    def pin
-      AccountPin.find_pair(@account_id, @target_account_id)
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -147,10 +126,6 @@ class AccountPin
 
     def create!(attributes = {})
       new(attributes).save!
-    end
-
-    def where(account: nil, target_account: nil, account_id: account&.id, target_account_id: target_account&.id)
-      Collection.new(account_id:, target_account_id:)
     end
 
     def exists?(id)

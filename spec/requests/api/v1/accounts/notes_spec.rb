@@ -35,7 +35,7 @@ RSpec.describe 'Accounts Notes API' do
         expect(response).to have_http_status(422)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(AccountNote.where(account_id: user.account.id, target_account_id: account.id)).to_not exist
+        expect(AccountNote.exists_between?(user.account_id, account.id)).to be(false)
       end
     end
   end

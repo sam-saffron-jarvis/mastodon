@@ -37,30 +37,6 @@ class AccountNote
   validates :comment, length: { maximum: COMMENT_SIZE_LIMIT }
   validate :validate_account_uniqueness
 
-  class Collection
-    def initialize(account_id:, target_account_id:)
-      @account_id = account_id
-      @target_account_id = target_account_id
-    end
-
-    def where(target_account:)
-      raise ArgumentError, 'target already specified' if @target_account_id
-
-      self.class.new(account_id: @account_id, target_account_id: target_account.id)
-    end
-
-    def exists? = !note.nil?
-    def sole = Array(note).sole
-
-    private
-
-    def note
-      raise ArgumentError, 'an account and target account are required' unless @account_id && @target_account_id
-
-      AccountNote.find_pair(@account_id, @target_account_id)
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -161,10 +137,6 @@ class AccountNote
 
     def create!(attributes = {})
       new(attributes).save!
-    end
-
-    def where(account_id:, target_account_id: nil)
-      Collection.new(account_id:, target_account_id:)
     end
 
     def find_by(account: nil, target_account: nil, account_id: account&.id, target_account_id: target_account&.id)
