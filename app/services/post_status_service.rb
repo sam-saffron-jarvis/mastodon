@@ -52,7 +52,7 @@ class PostStatusService < BaseService
     preprocess_attributes!
 
     with_idempotency do
-      validate_media!
+      @media = Posting::Media.load(@account, @options[:media_ids])
       @status = if scheduled?
                   schedule_status!
                 else
@@ -83,65 +83,11 @@ class PostStatusService < BaseService
   end
 
   def schedule_status!
-    draft = Status.new(status_attributes, account: @account)
-    if @options[:allowed_mentions] || (@quoted_status && @visibility.to_s == 'direct')
-      ProcessMentionsService.new.call(draft)
-      Posting::Create.validate_mentions!(draft, allowed_mentions: @options[:allowed_mentions], quoted_status: @quoted_status, visibility: @visibility)
-    end
-    Quotes::Draft.attach(draft, @quoted_status) if @quoted_status
-    Antispam.new(draft).local_preflight_check!
-    raise Mastodon::Persistence::RecordInvalid, draft unless draft.valid?
-
-    draft.delete
-    persist_scheduled_status!
-  rescue Antispam::SilentlyDrop
-    NativeScheduledStatus.unsaved(account_id: @account.id, **scheduled_status_attributes)
-  end
-
-  def persist_scheduled_status!
-    return NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes) if @media.empty?
-
-    Status.write do |db|
-      ids = @media.map(&:id)
-      locked = read_unattached_media(ids, db: db)
-      validate_media_claim!(ids, locked)
-      @media = locked
-      NativeScheduledStatus.create!(account_id: @account.id, **scheduled_status_attributes)
-    end
-  end
-
-  def validate_media!
-    ids = @options[:media_ids]
-    @media = []
-    return if ids.blank? || !ids.is_a?(Enumerable)
-
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.too_many') if ids.size > Status::MEDIA_ATTACHMENTS_LIMIT
-
-    ids = ids.map(&:to_i)
-    @media = read_unattached_media(ids)
-    validate_media_claim!(ids, @media)
-  end
-
-  def validate_media_claim!(ids, media)
-    not_found_ids = ids - media.map(&:id)
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_found', ids: not_found_ids.join(', ')) if not_found_ids.any?
-
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video') if media.size > 1 && media.any?(&:audio_or_video?)
-    raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready') if media.any?(&:not_processed?)
-  end
-
-  def read_unattached_media(ids, db: nil)
-    return [] if ids.empty?
-
-    query = StatusGraphQueries::UnattachedMediaForAccount
-    args = { account_id: @account.id, ids: ids }
-    rows = if db
-             query.variant(:lock).call(db, **args)
-           else
-             Status.read { |reader| query.call(reader, **args) }
-           end
-    rows.map do |row|
-      MediaAttachment.instantiate(row.to_h.stringify_keys).tap { |media| media.preload_account(@account) }
+    Posting::Schedule.create(@account, status_attributes, scheduled_at: @scheduled_at, options: @options) do |draft|
+      if @options[:allowed_mentions] || (@quoted_status && @visibility.to_s == 'direct')
+        ProcessMentionsService.new.call(draft)
+        Posting::Create.validate_mentions!(draft, allowed_mentions: @options[:allowed_mentions], quoted_status: @quoted_status, visibility: @visibility)
+      end
     end
   end
 
@@ -202,28 +148,10 @@ class PostStatusService < BaseService
     }.compact
   end
 
-  def scheduled_status_attributes
-    {
-      scheduled_at: @scheduled_at,
-      media_attachments: @media || [],
-      params: scheduled_options,
-    }
-  end
-
   def poll_attributes
     return if @options[:poll].blank?
 
     @options[:poll].merge(account: @account, voters_count: 0)
   end
 
-  def scheduled_options
-    @options.dup.tap do |options_hash|
-      options_hash[:in_reply_to_id]  = options_hash.delete(:thread)&.id
-      options_hash[:application_id]  = options_hash.delete(:application)&.id
-      options_hash[:quoted_status_id] = options_hash.delete(:quoted_status)&.id
-      options_hash[:scheduled_at]    = nil
-      options_hash[:idempotency]     = nil
-      options_hash[:with_rate_limit] = false
-    end
-  end
 end

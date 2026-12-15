@@ -37,28 +37,8 @@ module Posting::Create
 
     def with_claimable_media(status)
       attachments = status.media_attachments
-      ids = attachments.select(&:persisted?).map(&:id).uniq
-      return yield if ids.empty?
-
-      # Recheck upload ownership and readiness under row locks. A concurrent
-      # post can claim the same upload after the request's validation read.
-      Status.write do |db|
-        rows = StatusGraphQueries::UnattachedMediaForAccount.variant(:lock).call(db, account_id: status.account_id, ids: ids)
-        missing = ids - rows.map(&:id)
-        if missing.any?
-          raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_found', ids: missing.join(', '))
-        end
-
-        locked = rows.to_h { |row| [row.id, MediaAttachment.instantiate(row.to_h).preload_account(status.account)] }
-        current = attachments.map { |attachment| locked.fetch(attachment.id, attachment) }
-        if current.any?(&:not_processed?)
-          raise Mastodon::ValidationError, I18n.t('media_attachments.validations.not_ready')
-        end
-        if current.size > 1 && current.any?(&:audio_or_video?)
-          raise Mastodon::ValidationError, I18n.t('media_attachments.validations.images_and_video')
-        end
-
-        status.preload_media_attachments(current)
+      Posting::Media.with_claimed(status.account, attachments) do |locked|
+        status.preload_media_attachments(locked) unless locked.equal?(attachments)
         yield
       end
     end

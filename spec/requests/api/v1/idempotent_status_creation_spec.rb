@@ -136,7 +136,7 @@ RSpec.describe 'Immediate idempotent status creation', :clean_committed_records,
 
     expect(response).to have_http_status(:unprocessable_content)
     expect(redis.get(redis_key)).to be_nil
-    expect(response.headers['X-RateLimit-Remaining']).to eq('300')
+    expect(RateLimiter.new(user.account, family: :statuses).to_headers['X-RateLimit-Remaining']).to eq('300')
     expect(user.account.statuses).to be_empty
 
     create_status(status: 'Valid retry')
