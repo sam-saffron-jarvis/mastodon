@@ -128,7 +128,7 @@ RSpec.describe User do
       specified = Fabricate(:user, email: 'specified@spec')
       Fabricate(:user, email: 'unspecified@spec')
 
-      expect(AccountFilter.new(email: 'specified').results).to contain_exactly(specified.account)
+      expect(AccountFilter.new(email: 'specified').page(1)).to contain_exactly(specified.account)
     end
 
     it 'finds each matching account once when more than one known IP is in the subnet' do
@@ -139,7 +139,7 @@ RSpec.describe User do
       Fabricate(:session_activation, user: other, ip: '2160:8888::24', session_id: '3')
       Fabricate(:session_activation, user: other, ip: '2160:8888::25', session_id: '4')
 
-      expect(AccountFilter.new(ip: '2160:2160::/32').results).to contain_exactly(matching.account)
+      expect(AccountFilter.new(ip: '2160:2160::/32').page(1)).to contain_exactly(matching.account)
     end
   end
 
