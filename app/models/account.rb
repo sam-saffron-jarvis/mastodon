@@ -19,6 +19,7 @@ class Account
   REFRESH_DEADLINE = 6.hours
   STALE_THRESHOLD = 1.day
   DEFAULT_FIELDS_SIZE = 4
+  ATTRIBUTION_DOMAINS_LIMIT = AttributionDomains::ATTRIBUTION_DOMAINS_LIMIT
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
   INSTANCE_ACTOR_ID = -99
   INSTANCE_ACTOR_USERNAME = 'mastodon.internal'
@@ -735,6 +736,17 @@ class Account
 
     def protocols = PROTOCOLS
 
+    def normalize_value_for(name, value)
+      case name.to_sym
+      when :username
+        value&.to_s&.squish
+      when :attribution_domains
+        Array(value).filter_map { |domain| domain.to_s.strip.delete_prefix('http://').delete_prefix('https://').delete_prefix('*.').presence }.uniq
+      else
+        value
+      end
+    end
+
     def ignored_columns = %w(private_key)
 
     def model_name
@@ -1324,7 +1336,7 @@ class Account
   def numeric_ap_id? = raw_attribute('id_scheme') == 1
 
   def username=(value)
-    self[:username] = value.nil? ? nil : value.to_s.squish
+    self[:username] = self.class.normalize_value_for(:username, value)
   end
 
   def also_known_as
@@ -1332,8 +1344,7 @@ class Account
   end
 
   def attribution_domains=(value)
-    cleaned = Array(value).filter_map { |str| str.to_s.strip.delete_prefix('http://').delete_prefix('https://').delete_prefix('*.').presence }.uniq
-    self[:attribution_domains] = cleaned
+    self[:attribution_domains] = self.class.normalize_value_for(:attribution_domains, value)
   end
 
   def raw_attribute(name)
@@ -1692,7 +1703,7 @@ class Account
 
   def validate_attribution_domains
     DomainValidator.new(attributes: [:attribution_domains]).validate_each(self, :attribution_domains, attribution_domains)
-    errors.add(:attribution_domains, :too_long, count: AttributionDomains::ATTRIBUTION_DOMAINS_LIMIT) if attribution_domains.size > AttributionDomains::ATTRIBUTION_DOMAINS_LIMIT
+    errors.add(:attribution_domains, :too_long, count: ATTRIBUTION_DOMAINS_LIMIT) if attribution_domains.size > ATTRIBUTION_DOMAINS_LIMIT
   end
 
   def validate_attachment_limits

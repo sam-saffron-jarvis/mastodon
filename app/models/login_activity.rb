@@ -271,6 +271,10 @@ class LoginActivity
 
   def success? = !!success
 
+  METHODS.each do |name|
+    define_method(:"#{name}?") { authentication_method == name }
+  end
+
   def detection
     @detection = Browser.new(user_agent.to_s) if !defined?(@detection) || @detected_user_agent != user_agent
     @detected_user_agent = user_agent

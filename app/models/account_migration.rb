@@ -338,12 +338,18 @@ class AccountMigration
     _write_attribute(attribute.to_s, value)
   end
 
+  def self.normalize_value_for(attribute, value)
+    return value unless %i(acct current_username).include?(attribute.to_sym) && value.is_a?(String)
+
+    value.strip.delete_prefix('@')
+  end
+
   def acct=(value)
-    self[:acct] = value.is_a?(String) ? value.strip.delete_prefix('@') : value
+    self[:acct] = self.class.normalize_value_for(:acct, value)
   end
 
   def current_username=(value)
-    self[:current_username] = value.is_a?(String) ? value.strip.delete_prefix('@') : value
+    self[:current_username] = self.class.normalize_value_for(:current_username, value)
   end
 
   def account
