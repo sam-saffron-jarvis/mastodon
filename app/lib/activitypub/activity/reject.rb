@@ -32,7 +32,7 @@ class ActivityPub::Activity::Reject < ActivityPub::Activity
   end
 
   def reject_quote!(quote)
-    return unless quote.quoted_account == @account && quote.status.local?
+    return unless quote.quoted_account == @account && quote.status&.local?
 
     # TODO: broadcast an update?
     quote.reject!
