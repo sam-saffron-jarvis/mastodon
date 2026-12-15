@@ -157,8 +157,6 @@ class IpBlock
       dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
     end
 
-    def includes(*) = self
-    def references(*) = self
 
     def page(number = 1, per: Kaminari.config.default_per_page)
       Kaminari.paginate_array(to_a).page(number).per(per)

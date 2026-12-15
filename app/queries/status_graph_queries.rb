@@ -278,6 +278,12 @@ module StatusGraphQueries
     SELECT id FROM search_tree ORDER BY path LIMIT :limit
   SQL
 
+  PublicIndexPage = many <<~SQL
+    SELECT * FROM statuses WHERE account_id = :account_id AND id > :after_id
+      AND visibility = 0 AND deleted_at IS NULL AND reblog_of_id IS NULL
+    ORDER BY id LIMIT :limit
+  SQL
+
   ChewyPublicStatuses = many <<~SQL
     SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
     WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NULL AND s.visibility = 0 AND a.indexable /*ids*/

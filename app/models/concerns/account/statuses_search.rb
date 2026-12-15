@@ -1,13 +1,6 @@
 # frozen_string_literal: true
 
 module Account::StatusesSearch
-  extend ActiveSupport::Concern
-
-  included do
-    after_update_commit :enqueue_update_public_statuses_index, if: :saved_change_to_indexable?
-    after_destroy_commit :enqueue_remove_from_public_statuses_index, if: :indexable?
-  end
-
   def enqueue_update_public_statuses_index
     if indexable?
       enqueue_add_to_public_statuses_index
@@ -31,8 +24,16 @@ module Account::StatusesSearch
   def add_to_public_statuses_index!
     return unless Chewy.enabled?
 
-    statuses.without_reblogs.public_visibility.reorder(nil).find_in_batches do |batch|
-      PublicStatusesIndex.import(batch)
+    after_id = 0
+    loop do
+      rows = Status.read do |db|
+        StatusGraphQueries::PublicIndexPage.call(db, account_id: id, after_id:, limit: 1_000)
+      end
+      break if rows.empty?
+
+      after_id = rows.last.id
+      PublicStatusesIndex.import(rows.map { |row| Status.instantiate(row.to_h) })
+      break if rows.length < 1_000
     end
   end
 

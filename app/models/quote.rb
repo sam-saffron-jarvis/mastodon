@@ -237,10 +237,6 @@ class Quote
     def pluck(*columns)
       to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
     end
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-    def reorder(*) = self
     def find_by!(attributes)
       attrs = attributes.to_h.symbolize_keys
       if attrs.keys == [:status_id]

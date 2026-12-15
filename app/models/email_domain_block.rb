@@ -119,9 +119,6 @@ class EmailDomainBlock
       dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
     end
 
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
 
     def page(number = 1, per: Kaminari.config.default_per_page)
       Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
@@ -409,6 +406,11 @@ class EmailDomainBlock
   def parent=(value)
     @parent = value
     self.parent_id = value&.id
+  end
+
+  def preload_children(records)
+    @children = records
+    self
   end
 
   def children

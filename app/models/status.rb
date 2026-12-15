@@ -1033,10 +1033,6 @@ class Status
     def find_in_batches(batch_size: 1000)
       to_a.each_slice(batch_size) { |batch| yield batch }
     end
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-    def reorder(*) = self
     def unscoped = self
     def kept = Collection.new { to_a.reject(&:discarded?) }
     def discarded = Collection.new { to_a.select(&:discarded?) }

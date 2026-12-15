@@ -15,6 +15,7 @@ class Account
   include Paperclip::Validators
   include Attachmentable
   include Redisable
+  include Account::StatusesSearch
 
   BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
   REFRESH_DEADLINE = 6.hours
@@ -2731,40 +2732,6 @@ class Account
 
   def trigger_update_webhooks
     TriggerWebhookWorker.perform_async('account.updated', 'Account', id) if local?
-  end
-
-  def enqueue_update_public_statuses_index
-    if indexable?
-      enqueue_add_to_public_statuses_index
-    else
-      enqueue_remove_from_public_statuses_index
-    end
-  end
-
-  def enqueue_add_to_public_statuses_index
-    return unless Chewy.enabled?
-
-    AddToPublicStatusesIndexWorker.perform_async(id)
-  end
-
-  def enqueue_remove_from_public_statuses_index
-    return unless Chewy.enabled?
-
-    RemoveFromPublicStatusesIndexWorker.perform_async(id)
-  end
-
-  def add_to_public_statuses_index!
-    return unless Chewy.enabled?
-
-    statuses.without_reblogs.public_visibility.reorder(nil).find_in_batches do |batch|
-      PublicStatusesIndex.import(batch)
-    end
-  end
-
-  def remove_from_public_statuses_index!
-    return unless Chewy.enabled?
-
-    PublicStatusesIndex.filter(term: { account_id: id }).delete_all
   end
 
   def announce_fasp(action)

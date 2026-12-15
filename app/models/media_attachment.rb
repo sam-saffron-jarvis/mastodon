@@ -422,11 +422,6 @@ class MediaAttachment
 
       find_in_batches(batch_size: of, &block)
     end
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-    def order(*) = self
-    def reorder(*) = self
     def unscoped = self
     def pluck(*columns)
       to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }

@@ -76,7 +76,6 @@ class UsernameBlock
       end
     end
 
-    def includes(*) = self
 
     def page(number = 1, per: Kaminari.config.default_per_page)
       Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
