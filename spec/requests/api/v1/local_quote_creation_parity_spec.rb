@@ -105,6 +105,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(checks).to eq([true, false])
     expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body).to eq(error: "Validation failed: #{I18n.t('statuses.errors.quoted_status_not_found')}")
     expect(posted_status.quote).to be_pending
     expect(posted_status.mentions.sole).to have_attributes(account_id: quoted_status.account_id, silent: true)
     expect(quoted_status.reload.quotes_count).to eq(0)

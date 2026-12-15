@@ -82,46 +82,6 @@ module NativeStatusCreationQueries
   LinkRootConversation.optional :timestamp, ', updated_at = :updated_at'
   LinkRootConversation.variant(:timestamp)
 
-  # Use only for Rails' full local pending-row INSERT, never for acceptance.
-  InsertPendingQuote = value <<~SQL
-    INSERT INTO quotes (account_id, activity_uri, approval_uri, created_at, legacy,
-                        quoted_account_id, quoted_status_id, state, status_id, updated_at)
-    VALUES (:account_id, NULL, NULL, :created_at, FALSE, :quoted_account_id, :quoted_status_id, 0, :status_id, :updated_at)
-    RETURNING id
-  SQL
-
-  InsertQuoteSilentMention = value <<~SQL
-    INSERT INTO mentions (account_id, status_id, silent, created_at, updated_at)
-    VALUES (:account_id, :status_id, TRUE, :created_at, :updated_at)
-    RETURNING id
-  SQL
-
-  # Use the loaded primary key, like update!. Do not add a state predicate:
-  # Rails observes the affected row count and owns its commit callbacks.
-  AcceptPendingQuote = exec <<~SQL
-    UPDATE quotes SET state = 1 /*updated_at*/ WHERE id = :id
-  SQL
-  AcceptPendingQuote.optional(:updated_at, ', updated_at = :updated_at')
-  AcceptPendingQuote.variant(:updated_at)
-
-  # Keep the first insert separate from the unlocked sampled-row update.
-  # In particular an insert conflict must not become an upsert.
-  InsertQuoteTargetStat = value <<~SQL
-    INSERT INTO status_stats (
-      status_id, replies_count, favourites_count, reblogs_count, quotes_count,
-      untrusted_favourites_count, untrusted_reblogs_count, created_at, updated_at
-    ) VALUES (
-      :status_id, :replies_count, :favourites_count, :reblogs_count, :quotes_count,
-      :untrusted_favourites_count, :untrusted_reblogs_count, :created_at, :updated_at
-    ) RETURNING id
-  SQL
-
-  UpdateQuoteTargetStat = exec <<~SQL
-    UPDATE status_stats SET quotes_count = :quotes_count /*updated_at*/ WHERE id = :id
-  SQL
-  UpdateQuoteTargetStat.optional(:updated_at, ', updated_at = :updated_at')
-  UpdateQuoteTargetStat.variant(:updated_at)
-
   # A retry can point at an older or edited post. Only preload empty render
   # associations when the stored row and its current children establish that.
   OwnedPlainRetry = one <<~SQL
