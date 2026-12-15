@@ -63,9 +63,6 @@ module NativeApiAuth
   STATUS_CREATION_PATH = '/api/v1/statuses'
   STATUS_DETAIL_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/(source|history)\z}
   private_constant :STATUS_DETAIL_PATH
-  BOOKMARK_CREATION_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/bookmark\z}
-  BOOKMARK_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
-  REBLOG_AUTH_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/(reblog|unreblog)\z}
   TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
 
   # User#role reads (and can create) the everyone role when role_id is nil;
@@ -112,8 +109,8 @@ module NativeApiAuth
     # include model attributes, cached data or the credential in that output.
     def as_json(*) = inspect
 
-    def lookup(status_create: false, lazy_everyone: status_create, stock_everyone_fallback: false)
-      Lookup.new(@row, load_application: false, direct: true, status_create: lazy_everyone, stock_everyone_fallback:, fresh_owner: true)
+    def lookup(status_create: false, lazy_everyone: status_create)
+      Lookup.new(@row, load_application: false, direct: true, status_create: lazy_everyone, fresh_owner: true)
     end
   end
   private_constant :Snapshot
@@ -121,11 +118,10 @@ module NativeApiAuth
   class Lookup
     attr_reader :token
 
-    def initialize(row, load_application:, direct:, status_create: false, stock_everyone_fallback: false, fresh_owner: false)
+    def initialize(row, load_application:, direct:, status_create: false, fresh_owner: false)
       @row = row
       @direct = direct
       @status_create = status_create
-      @stock_everyone_fallback = stock_everyone_fallback
       @fresh_owner = fresh_owner
       return unless row
 
@@ -149,7 +145,7 @@ module NativeApiAuth
 
       return NativeApiAuth.hydrate_status_create_owner(@row) if @status_create
 
-      NativeApiAuth.hydrate_owner(@row, direct: @direct && !@stock_everyone_fallback)
+      NativeApiAuth.hydrate_owner(@row, direct: @direct)
     end
 
     private
@@ -157,11 +153,7 @@ module NativeApiAuth
     def fresh_owner
       # A lookup belongs to a single controller token. It may be consulted
       # more than once across callbacks; retain the first controller read.
-      @owner ||= if @stock_everyone_fallback
-                   NativeApiAuth.request_owner(@token, status_create: false, stock_everyone_fallback: true)
-                 else
-                   NativeApiAuth.request_owner(@token, status_create: @status_create)
-                 end
+      @owner ||= NativeApiAuth.request_owner(@token, status_create: @status_create)
     end
   end
 
@@ -205,7 +197,7 @@ module NativeApiAuth
   end
   private_class_method :unscoped_owner_models?
 
-  def request_owner(token, status_create:, stock_everyone_fallback: false)
+  def request_owner(token, status_create:)
     id = token.resource_owner_id
     raise Mastodon::Persistence::RecordNotFound unless id
     result = read_request_owner(id)
@@ -214,16 +206,7 @@ module NativeApiAuth
     row = result.first
     raise Mastodon::Persistence::RecordNotFound unless row
 
-    status_create ? hydrate_status_create_owner(row) : hydrate_owner(row, direct: !stock_everyone_fallback)
-  end
-
-  def bookmark_owner(token)
-    id = token.resource_owner_id
-    raise Mastodon::Persistence::RecordNotFound unless id
-
-    row = read_request_owner(id)&.first
-    # Incomplete owners use stock loading, including its Everyone-role behavior.
-    hydrate_owner(row, direct: true) if row&.user_attributes && row.account_attributes && row.role_attributes.present?
+    status_create ? hydrate_status_create_owner(row) : hydrate_owner(row, direct: true)
   end
 
   def read_request_owner(id)
@@ -587,45 +570,6 @@ module NativeApiAuth
       request.get_header('HTTP_COOKIE').blank? && status_create_owner_connection? &&
       !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
   end
-
-  def bookmark_creation_request?(request)
-    # Keep anonymous requests on the cheap stock path; there is nothing to
-    # classify as a bearer before reaching the experiment or transport checks.
-    authorization = request.get_header('HTTP_AUTHORIZATION')
-    return false unless authorization.is_a?(String) && authorization.start_with?('Bearer ')
-
-    return false unless authorization.bytesize <= 1_031 && authorization.ascii_only? && BOOKMARK_AUTHORIZATION.match?(authorization)
-    return false unless bookmark_creation_transport?(request)
-    return false if Rails.application.config.qsql.skip_boot || ENV['QSQL_SKIP_BOOT'] == '1'
-
-    # The middleware checks the reader before capture. The controller must
-    # claim the cache marker before checking for an empty cache again.
-    !Chewy.enabled? && !Mastodon::Feature.fasp_enabled? &&
-      status_create_owner_connection? && supported_connection?(load_application: true) && User.connection_pool.equal?(ApplicationRecord.connection_pool) &&
-      [Doorkeeper::AccessToken, Doorkeeper::Application].none? { |model| model.current_scope || model.default_scopes? }
-  end
-
-  def bookmark_creation_transport?(request)
-    return false unless request.get_header('REQUEST_METHOD') == 'POST' && request.get_header('HTTP_COOKIE').to_s.empty?
-    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
-    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('QUERY_STRING').to_s.empty?
-
-    path = request.path_info
-    # Routing can normalize PATH_INFO; a missing raw target cannot prove that
-    # the caller sent the canonical path (or that it didn't end in '?').
-    return false unless request.get_header('REQUEST_URI') == path
-
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false if original && original != path
-
-    id = path[BOOKMARK_CREATION_PATH, 1]
-    return false unless id && id.to_i < (2**63) && bodyless_request?(request)
-
-    return true unless request.respond_to?(:path_parameters)
-
-    request.path_parameters[:status_id] == id && request.request_parameters.empty?
-  end
-  private_class_method :bookmark_creation_transport?
 
   def bodyless_request?(request)
     length = request.get_header('CONTENT_LENGTH')
@@ -1003,28 +947,6 @@ module NativeApiAuth
     authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
   end
   private_class_method :canonical_bearer_headers?
-
-  def reblog_auth_request?(request)
-    return false unless request.post?
-    return false unless request.get_header('HTTP_AUTHORIZATION')
-
-    path = request.path_info
-    return false unless path.ascii_only? && request.get_header('REQUEST_URI') == path
-
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false if original && original != path
-
-    match = REBLOG_AUTH_PATH.match(path)
-    return false unless match && match[1].to_i < (2**63)
-    mode = ENV['QSQL_REBLOG_AUTH_EXPERIMENT']
-    return false unless (mode.nil? && HomeTimelineDatabase.direct_available?) || (mode == '1' && request.get_header('HTTP_X_QSQL_WRITE') == '1')
-    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |header| request.get_header(header).to_s.empty? }
-    return false unless canonical_bodyless_bearer?(request)
-    return true unless request.respond_to?(:path_parameters)
-
-    action = match[2] == 'reblog' ? 'create' : 'destroy'
-    request.path_parameters.values_at(:status_id, :action) == [match[1], action] && request.request_parameters.empty? && request.query_parameters.empty?
-  end
 
   def capture_request_token(request, credential, path: nil)
     return unless snapshot_available?(request)

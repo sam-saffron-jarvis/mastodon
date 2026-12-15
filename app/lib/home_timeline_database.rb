@@ -108,25 +108,6 @@ module HomeTimelineDatabase
   end
   private_class_method :standalone_primary_writer_available?, :standalone_primary_pool
 
-  def with_bookmark_creation_writer(&block)
-    raise Mastodon::Persistence::ReadOnlyError, 'bookmark creation requires the direct writer' unless standalone_primary_writer_available?
-
-    with_write(:bookmark_creation, ApplicationRecord, &block)
-  end
-
-  def unbookmark_writer_available?
-    return true if ar_free?
-
-    standalone_primary_writer_available? &&
-      status_creation_reader_available?(ApplicationRecord) && Qsql.direct_source.writes_validated?
-  end
-
-  def with_unbookmark_writer(&block)
-    raise Mastodon::Persistence::ReadOnlyError, 'unbookmark requires the direct writer' unless standalone_primary_writer_available?
-
-    with_write(:unbookmark, ApplicationRecord, &block)
-  end
-
   def with_scheduled_status_creation_writer(&block)
     raise Mastodon::Persistence::ReadOnlyError, 'scheduled status creation requires the direct writer' unless scheduled_status_creation_writer_available?
 
