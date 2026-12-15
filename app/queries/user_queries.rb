@@ -42,60 +42,83 @@ module UserQueries
     SELECT {user_json} FROM users u WHERE u.reset_password_token = :reset_password_token LIMIT 1
   SQL
 
-  Collection = many <<~SQL.squish
-    SELECT {user_json} FROM users u
-    WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*email*/ /*email_prefix*/ /*account_id*/ /*account_ids*/ /*role_ids*/
-      /*approved*/ /*pending*/ /*disabled*/ /*enabled*/ /*confirmed*/ /*unconfirmed*/
-      /*confirmation_sent_null*/ /*confirmation_sent_at_before*/ /*confirmation_sent_at_through*/ /*confirmation_sent_at_from*/ /*confirmation_sent_at_eq*/ /*confirmation_token*/ /*reset_password_token*/ /*unconfirmed_email*/ /*signed_recently*/ /*not_signed_recently*/
-      /*current_sign_in_lt*/ /*current_sign_in_lte*/ /*current_sign_in_gte*/ /*created_at_gt*/ /*created_at_gte*/ /*created_at_lt*/ /*created_at_lte*/
-      /*account_available*/ /*except_ids*/ /*matches_ip*/ /*order*/ /*limit*/ /*offset*/
+  FindByUnconfirmedEmail = one <<~SQL
+    SELECT {user_json} FROM users u WHERE lower(u.unconfirmed_email) = lower(:email) LIMIT 1
   SQL
-  Collection.optional(:ids, 'AND u.id = ANY(:ids::bigint[])')
-    .optional(:id, 'AND u.id = :id')
-    .optional(:id_null, 'AND FALSE')
-    .optional(:email, 'AND lower(u.email) = lower(:email)')
-    .optional(:email_prefix, 'AND lower(u.email) LIKE lower(:email_prefix) || \'%\'')
-    .optional(:account_id, 'AND u.account_id = :account_id')
-    .optional(:account_ids, 'AND u.account_id = ANY(:account_ids::bigint[])')
-    .optional(:role_ids, 'AND u.role_id = ANY(:role_ids::bigint[])')
-    .optional(:approved, 'AND u.approved = :approved')
-    .optional(:pending, 'AND u.approved = FALSE')
-    .optional(:disabled, 'AND u.disabled = TRUE')
-    .optional(:enabled, 'AND u.disabled = FALSE')
-    .optional(:confirmed, 'AND u.confirmed_at IS NOT NULL')
-    .optional(:unconfirmed, 'AND u.confirmed_at IS NULL')
-    .optional(:confirmation_sent_null, 'AND u.confirmation_sent_at IS NULL')
-    .optional(:confirmation_sent_at_before, 'AND u.confirmation_sent_at < :confirmation_before')
-    .optional(:confirmation_sent_at_through, 'AND u.confirmation_sent_at <= :confirmation_before')
-    .optional(:confirmation_sent_at_from, 'AND u.confirmation_sent_at >= :confirmation_from')
-    .optional(:confirmation_sent_at_eq, 'AND u.confirmation_sent_at = :confirmation_sent_at')
-    .optional(:confirmation_token, 'AND u.confirmation_token IS NOT DISTINCT FROM :confirmation_token')
-    .optional(:reset_password_token, 'AND u.reset_password_token IS NOT DISTINCT FROM :reset_password_token')
-    .optional(:unconfirmed_email, 'AND lower(u.unconfirmed_email) = lower(:unconfirmed_email)')
-    .optional(:signed_recently, 'AND u.current_sign_in_at >= :signed_cutoff')
-    .optional(:not_signed_recently, 'AND u.current_sign_in_at < :signed_cutoff')
-    .optional(:current_sign_in_lt, 'AND u.current_sign_in_at < :before_time')
-    .optional(:current_sign_in_lte, 'AND u.current_sign_in_at <= :before_time')
-    .optional(:current_sign_in_gte, 'AND u.current_sign_in_at >= :after_time')
-    .optional(:created_at_gt, 'AND u.created_at > :after_time')
-    .optional(:created_at_gte, 'AND u.created_at >= :after_time')
-    .optional(:created_at_lt, 'AND u.created_at < :before_time')
-    .optional(:created_at_lte, 'AND u.created_at <= :before_time')
-    .optional(:account_available, <<~SQL.squish)
-      AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = u.account_id
-                  AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL)
-    SQL
-    .optional(:except_ids, 'AND u.id <> ALL(:except_ids::bigint[])')
-    .optional(:matches_ip, <<~SQL.squish)
-      AND EXISTS (SELECT 1 FROM user_ips ui WHERE ui.user_id = u.id AND ui.ip << :cidr::inet)
-    SQL
-    .optional(:recent, order: 'ORDER BY u.id DESC')
-    .optional(:id_ascending, order: 'ORDER BY u.id ASC')
-    .optional(:oldest_first, order: 'ORDER BY u.created_at ASC, u.id ASC')
-    .optional(:newest_first, order: 'ORDER BY u.created_at DESC, u.id DESC')
-    .optional(:last_updated_first, order: 'ORDER BY u.updated_at DESC, u.id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+
+  FindForLdapUsername = one <<~SQL
+    SELECT {user_json} FROM users u JOIN accounts a ON a.id = u.account_id
+    WHERE lower(a.username) = lower(:username) LIMIT 1
+  SQL
+
+  FindForPamUsername = one <<~SQL
+    SELECT {user_json} FROM users u JOIN accounts a ON a.id = u.account_id
+    WHERE a.username = :username LIMIT 1
+  SQL
+
+  Latest = one 'SELECT {user_json} FROM users u ORDER BY u.id DESC LIMIT 1'
+  Exists = value 'SELECT 1 AS one FROM users WHERE id = :id LIMIT 1'
+  PendingRegistrationCount = value 'SELECT count(*) FROM users WHERE approved = FALSE'
+
+  RegistrationCountBetween = value <<~SQL
+    SELECT count(*) FROM users WHERE created_at >= :from AND created_at <= :through
+  SQL
+
+  AssignedUserCounts = many(<<~SQL).index_by(:role_id).skip_if_empty(:role_ids)
+    SELECT role_id, count(*) AS user_count FROM users WHERE role_id = ANY(:role_ids::bigint[])
+    GROUP BY role_id
+  SQL
+
+  PendingRegistrationBatch = many <<~SQL
+    SELECT u.id, {user_json} FROM users u
+    WHERE u.approved = FALSE AND (:after_id::bigint IS NULL OR u.id > :after_id)
+    ORDER BY u.id LIMIT :limit
+  SQL
+
+  OldestPendingRegistrations = many <<~SQL
+    SELECT u.id, {user_json} FROM users u WHERE u.approved = FALSE
+    ORDER BY u.created_at, u.id LIMIT :limit
+  SQL
+
+  PendingRegistrationNotices = many <<~SQL
+    SELECT u.id, u.account_id FROM users u
+    WHERE u.approved = FALSE AND u.confirmation_sent_at IS NULL AND (:after_id::bigint IS NULL OR u.id > :after_id)
+    ORDER BY u.id LIMIT :limit
+  SQL
+
+  fragment :users_with_roles_page, <<~SQL
+    WHERE u.role_id = ANY(:role_ids::bigint[]) AND (:after_id::bigint IS NULL OR u.id > :after_id)
+    ORDER BY u.id LIMIT :limit
+  SQL
+
+  UsersWithRolesBatch = many(<<~SQL).skip_if_empty(:role_ids)
+    SELECT u.id, {user_json} FROM users u {users_with_roles_page}
+  SQL
+
+  UsersWithRolesAndAccountsBatch = many(<<~SQL).skip_if_empty(:role_ids)
+    SELECT u.id, {user_json}, to_jsonb(a) - 'private_key' AS account_attributes
+    FROM users u LEFT JOIN accounts a ON a.id = u.account_id
+    {users_with_roles_page}
+  SQL
+
+  RecentlySignedInBatch = many <<~SQL
+    SELECT u.id, {user_json}, to_jsonb(a) - 'private_key' AS account_attributes
+    FROM users u LEFT JOIN accounts a ON a.id = u.account_id
+    WHERE u.current_sign_in_at >= :cutoff AND (:after_id::bigint IS NULL OR u.id > :after_id)
+    ORDER BY u.id LIMIT :limit
+  SQL
+
+  EarlierSignInsBatch = many <<~SQL
+    SELECT u.id, {user_json} FROM users u
+    WHERE u.current_sign_in_at < :cutoff AND (:after_id::bigint IS NULL OR u.id > :after_id)
+    ORDER BY u.id LIMIT :limit
+  SQL
+
+  ByConfirmationBatch = many <<~SQL
+    SELECT u.id, {user_json} FROM users u
+    WHERE (u.confirmed_at IS NOT NULL) = :confirmed AND (:after_id::bigint IS NULL OR u.id > :after_id)
+    ORDER BY u.id LIMIT :limit
+  SQL
 
   LockForAccountSecurity = one 'SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE'
 
@@ -124,7 +147,6 @@ module UserQueries
   SQL
 
   Count = value 'SELECT count(*) FROM users'
-  DeleteMany = exec 'DELETE FROM users WHERE id = ANY(:ids::bigint[])'
 
   InsertColumns = %w(
     account_id age_verified_at approved chosen_languages confirmation_sent_at

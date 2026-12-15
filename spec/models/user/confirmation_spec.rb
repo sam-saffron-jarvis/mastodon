@@ -3,20 +3,20 @@
 require 'rails_helper'
 
 RSpec.describe User::Confirmation do
-  describe 'Scopes' do
+  describe '.each_by_confirmation' do
     let!(:unconfirmed_user) { Fabricate :user, confirmed_at: nil }
     let!(:confirmed_user) { Fabricate :user, confirmed_at: Time.now.utc }
 
-    describe '.confirmed' do
+    context 'when requesting confirmed users' do
       it 'returns users who are confirmed' do
-        expect(User.confirmed)
+        expect(User.each_by_confirmation(confirmed: true).to_a)
           .to contain_exactly(confirmed_user)
       end
     end
 
-    describe '.unconfirmed' do
+    context 'when requesting unconfirmed users' do
       it 'returns users who are not confirmed' do
-        expect(User.unconfirmed)
+        expect(User.each_by_confirmation(confirmed: false).to_a)
           .to contain_exactly(unconfirmed_user)
       end
     end

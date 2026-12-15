@@ -25,7 +25,7 @@ class InviteFilter
       [count, records]
     end
     records = rows.map { |row| Invite.instantiate(row.attributes) }
-    users = User.where(id: records.map(&:user_id).uniq).index_by(&:id)
+    users = User.lookup_many(records.map(&:user_id).uniq).index_by(&:id)
     records.each { |record| record.user = users.fetch(record.user_id) }
     Kaminari.paginate_array(records, total_count: total, limit:, offset:)
   end

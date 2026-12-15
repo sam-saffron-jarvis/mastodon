@@ -131,7 +131,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_users
-          User.where(email: duplicate_email)
+          described_class::User.where(email: duplicate_email)
         end
 
         def prepare_duplicate_data
@@ -159,7 +159,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_users
-          User.where(confirmation_token: duplicate_confirmation_token)
+          described_class::User.where(confirmation_token: duplicate_confirmation_token)
         end
 
         def prepare_duplicate_data
@@ -187,7 +187,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_users
-          User.where(reset_password_token: duplicate_reset_password_token)
+          described_class::User.where(reset_password_token: duplicate_reset_password_token)
         end
 
         def prepare_duplicate_data

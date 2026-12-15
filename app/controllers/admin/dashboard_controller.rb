@@ -10,7 +10,7 @@ module Admin
       @pending_appeals_count = Appeal.pending_count
       @pending_reports_count = Report.read { |db| ReportQueries::PendingCount.call(db) }
       @pending_tags_count    = pending_tags.count
-      @pending_users_count   = User.pending.count
+      @pending_users_count   = User.pending_registration_count
       @pending_server_checks = Admin::ServerCheck.checks_for(current_user).count(&:important?)
       @time_period           = (29.days.ago.to_date..Time.now.utc.to_date)
     end

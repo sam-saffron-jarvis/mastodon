@@ -100,7 +100,7 @@ module User::Omniauthable
       username = starting_username
       i        = 0
 
-      while Account.exists?(username: username, domain: nil)
+      while Account.find_local(username)
         i       += 1
         username = "#{starting_username}_#{i}"
       end

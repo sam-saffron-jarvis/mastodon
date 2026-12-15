@@ -34,6 +34,8 @@ class User
     unconfirmed_email updated_at webauthn_id
   ).freeze
 
+  READ_BATCH_SIZE = 1_000
+
   IGNORED_COLUMNS = %w(encrypted_otp_secret encrypted_otp_secret_iv encrypted_otp_secret_salt skip_sign_in_token).freeze
 
   DEVISE_DEFAULTS = {
@@ -162,330 +164,6 @@ class User
     def set_strict_loading(record) = record
     def klass = nil
     def reflection = nil
-  end
-
-  class Collection
-    include Enumerable
-
-    SCOPES = {
-      confirmed: :confirmed,
-      unconfirmed: :unconfirmed,
-      pending: :pending,
-      approved: :approved,
-      disabled: :disabled,
-      enabled: :enabled,
-      account_available: :account_available,
-    }.freeze
-
-    def initialize(parts: [], binds: {}, order: nil, limit: nil, offset: nil, static_rows: nil)
-      @parts = parts.dup
-      @binds = binds.dup
-      @order = order
-      @limit_value = limit
-      @offset_value = offset
-      @loaded = static_rows
-      @static_rows = !static_rows.nil?
-    end
-
-    def where(conditions = nil)
-      return self if conditions.nil?
-
-      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-    end
-
-    def not(conditions = nil)
-      dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions) }
-    end
-
-    SCOPES.each do |name, fragment|
-      define_method(name) do
-        dup_collection.tap { |c| c.parts << fragment }
-      end
-    end
-
-    def signed_in_recently
-      dup_collection.tap do |c|
-        c.parts << :signed_recently
-        c.binds[:signed_cutoff] = User::Activity::ACTIVE_DURATION.ago
-      end
-    end
-
-    def not_signed_in_recently
-      dup_collection.tap do |c|
-        c.parts << :not_signed_recently
-        c.binds[:signed_cutoff] = User::Activity::ACTIVE_DURATION.ago
-      end
-    end
-
-    def active
-      confirmed.signed_in_recently.account_available
-    end
-
-    def recent
-      order(id: :desc)
-    end
-
-    def order(ordering)
-      key, direction = ordering.is_a?(Hash) && ordering.size == 1 ? ordering.first : [ordering, :asc]
-      part = case [key.to_s, direction.to_s]
-             when %w(id asc) then :id_ascending
-             when %w(id desc) then :recent
-             when %w(created_at asc) then :oldest_first
-             when %w(created_at desc) then :newest_first
-             when %w(updated_at desc) then :last_updated_first
-             else raise ArgumentError, "unsupported User order #{ordering.inspect}"
-             end
-      dup_collection.tap do |scope|
-        scope.parts.reject! { |item| %i(id_ascending recent oldest_first newest_first last_updated_first).include?(item) }
-        scope.parts << part
-      end
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.parts << :limit; c.binds[:limit] = value.to_i }
-    end
-
-    def offset(value)
-      dup_collection.tap { |c| c.parts << :offset; c.binds[:offset] = value.to_i }
-    end
-
-    def includes(*)
-      self
-    end
-
-    def joins(*)
-      self
-    end
-
-    def preload(*)
-      self
-    end
-
-    def references(*)
-      self
-    end
-
-    def merge(other)
-      self
-    end
-
-    def or(other)
-      self
-    end
-
-    def find_each(&block)
-      to_a.each(&block)
-    end
-
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-
-    def in_batches(of: 1000, &block)
-      return enum_for(:in_batches, of:) unless block
-
-      find_in_batches(batch_size: of, &block)
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @loaded ||= load_rows
-    end
-    alias to_ary to_a
-    alias all to_a
-    alias load to_a
-
-    def size = to_a.size
-    alias length size
-    def count(*args, &block)
-      return to_a.count(*args, &block) if args.any? || block
-      return to_a.size if @static_rows
-
-      @loaded = nil
-      to_a.size
-    end
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def exists?(conditions = nil)
-      return any? if conditions.nil?
-
-      where(conditions).any?
-    end
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-    def pluck(*columns) = to_a.map { |u| columns.size == 1 ? u.public_send(columns.first) : columns.map { |c| u.public_send(c) } }
-    def pick(*columns) = pluck(*columns).first
-    def ids = pluck(:id)
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-    def index_by(&block) = to_a.index_by(&block)
-    def delete_all
-      ids = self.ids
-      return 0 if ids.empty?
-
-      User.write { |db| UserQueries::DeleteMany.call(db, ids: ids) }
-    end
-    def update_all(attributes)
-      to_a.each { |u| u.update(attributes) }
-    end
-    def async_count
-      count
-    end
-    def distinct = self
-    def current_scope = nil
-    def unscoped = self
-    def dup_collection
-      self.class.new(parts: @parts, binds: @binds, order: @order, limit: @limit_value, offset: @offset_value)
-    end
-
-    protected
-
-    attr_reader :parts, :binds
-
-    private
-
-    def apply_conditions(conditions)
-      return unless conditions.is_a?(Hash)
-
-      conditions.each do |key, value|
-        case key.to_sym
-        when :id
-          if value.is_a?(Array)
-            raise NotImplementedError, 'subquery id filter' if value.any? { |v| v.respond_to?(:to_sql) }
-            ids = value.map { |v| ActiveModel::Type::Integer.new(limit: 8).cast(v) }.compact
-            if ids.empty?
-              parts << :id_null
-            else
-              parts << :ids
-              binds[:ids] = ids
-            end
-          elsif value.nil?
-            parts << :id_null
-          else
-            cast = ActiveModel::Type::Integer.new(limit: 8).cast(value)
-            if cast.nil?
-              parts << :id_null
-            else
-              parts << :id
-              binds[:id] = cast
-            end
-          end
-        when :email
-          parts << :email
-          binds[:email] = value.to_s
-        when :account_id
-          if value.is_a?(Array)
-            parts << :account_ids
-            binds[:account_ids] = value.map(&:to_i)
-          else
-            parts << :account_id
-            binds[:account_id] = value.to_i
-          end
-        when :role_id
-          if value.is_a?(Array)
-            parts << :role_ids
-            binds[:role_ids] = value.map(&:to_i)
-          else
-            parts << :role_ids
-            binds[:role_ids] = [value.to_i]
-          end
-        when :approved
-          parts << (value ? :approved : :pending)
-          binds[:approved] = true if value
-        when :disabled
-          parts << (value ? :disabled : :enabled)
-        when :confirmed_at
-          parts << (value.nil? ? :unconfirmed : :confirmed)
-        when :confirmation_sent_at
-          apply_confirmation_sent_at_filter(value)
-        when :confirmation_token, :reset_password_token
-          parts << key.to_sym
-          binds[key.to_sym] = value
-        when :unconfirmed_email
-          parts << :unconfirmed_email
-          binds[:unconfirmed_email] = value.to_s
-        when :current_sign_in_at
-          apply_time_range(key, value, 'current_sign_in')
-        when :created_at
-          apply_time_range(key, value, 'created_at')
-        when :invite_id
-          parts << :ids if value.nil?
-          raise NotImplementedError, 'invite_id filter is not supported' unless value.nil?
-        else
-          raise NotImplementedError, "unsupported User filter #{key}"
-        end
-      end
-    end
-
-    def apply_confirmation_sent_at_filter(value)
-      if value.nil?
-        parts << :confirmation_sent_null
-      elsif value.is_a?(Range)
-        if value.begin
-          parts << :confirmation_sent_at_from
-          binds[:confirmation_from] = User.type_for_attribute(:confirmation_sent_at).cast(value.begin)
-        end
-        if value.end
-          parts << (value.exclude_end? ? :confirmation_sent_at_before : :confirmation_sent_at_through)
-          binds[:confirmation_before] = User.type_for_attribute(:confirmation_sent_at).cast(value.end)
-        end
-      else
-        parts << :confirmation_sent_at_eq
-        binds[:confirmation_sent_at] = User.type_for_attribute(:confirmation_sent_at).cast(value)
-      end
-    end
-
-    def apply_time_range(_key, value, prefix)
-      if value.is_a?(Range)
-        if value.begin
-          parts << :"#{prefix}_gte"
-          binds[:after_time] = value.begin.is_a?(Date) ? value.begin.in_time_zone : value.begin
-        end
-        if value.end
-          parts << :"#{prefix}_#{value.exclude_end? ? 'lt' : 'lte'}"
-          binds[:before_time] = value.end.is_a?(Date) ? value.end.in_time_zone : value.end
-        end
-      elsif value.nil?
-        parts << :"#{prefix}_lt"
-        binds[:before_time] = Time.at(0)
-      else
-        parts << :"#{prefix}_gte"
-        binds[:after_time] = value
-      end
-    end
-
-    def apply_negated_conditions(conditions)
-      return unless conditions.is_a?(Hash)
-
-      conditions.each do |key, value|
-        case key.to_sym
-        when :confirmed_at
-          parts << (value.nil? ? :confirmed : :unconfirmed)
-        when :id
-          parts << :except_ids
-          binds[:except_ids] = Array(value).map(&:to_i)
-        else
-          raise NotImplementedError, "unsupported negated User filter #{key}"
-        end
-      end
-    end
-
-    def load_rows
-      return [] if @parts.include?(:ids) && binds[:ids].empty?
-      return [] if @parts.include?(:account_ids) && binds[:account_ids].empty?
-
-      parts = @parts.uniq
-      rows = User.read { |db| UserQueries::Collection.variant(*parts).call(db, **binds) }
-      rows.map { |row| User.instantiate(row.user_attributes) }
-    end
   end
 
   AssociationReflection = Struct.new(:name, :macro, :options, keyword_init: true) do
@@ -707,132 +385,78 @@ class User
       end
     end
 
+    # Devise's adapter and model hooks pass attributes, not a relation.
     def find_by(attributes)
-      case attributes
-      when Hash
-        attrs = attributes.transform_keys(&:to_sym)
-        if attrs.size == 1
-          key, value = attrs.first
-          case key
-          when :id
-            return nil if value.nil?
+      attrs = attributes.transform_keys(&:to_sym)
+      row = case attrs.keys
+            when [:id]
+              cast_id = type_for_attribute(:id).cast(attrs[:id])
+              cast_id && read { |db| UserQueries::Find.call(db, id: cast_id) }
+            when [:email]
+              attrs[:email] && read { |db| UserQueries::FindByEmail.call(db, email: attrs[:email].to_s.strip) }
+            when [:account_id]
+              attrs[:account_id] && read { |db| UserQueries::FindByAccountId.call(db, account_id: attrs[:account_id].to_i) }
+            when [:confirmation_token]
+              token = attrs[:confirmation_token].presence
+              token && read { |db| UserQueries::FindByConfirmationToken.call(db, confirmation_token: token.to_s) }
+            when [:reset_password_token]
+              token = attrs[:reset_password_token].presence
+              token && read { |db| UserQueries::FindByResetPasswordToken.call(db, reset_password_token: token.to_s) }
+            else
+              raise NotImplementedError, "unsupported User lookup #{attrs.keys.inspect}"
+            end
+      instantiate(row&.user_attributes)
+    end
 
-            return find_one(value)
-          when :email
-            return nil if value.nil?
+    def lookup_many(ids)
+      cast_ids = ids.filter_map { |id| type_for_attribute(:id).cast(id) }
+      return [] if cast_ids.empty?
 
-            row = read { |db| UserQueries::FindByEmail.call(db, email: value.to_s.strip) }
-            return row && instantiate(row.user_attributes)
-          when :account_id
-            return nil if value.nil?
+      read { |db| UserQueries::FindMany.call(db, ids: cast_ids) }.map { |row| instantiate(row.user_attributes) }
+    end
 
-            row = read { |db| UserQueries::FindByAccountId.call(db, account_id: value.to_i) }
-            return row && instantiate(row.user_attributes)
-          when :confirmation_token
-            return nil if value.blank?
+    def pending_registration_count
+      read { |db| UserQueries::PendingRegistrationCount.call(db) }
+    end
 
-            row = read { |db| UserQueries::FindByConfirmationToken.call(db, confirmation_token: value.to_s) }
-            return row && instantiate(row.user_attributes)
-          when :reset_password_token
-            return nil if value.blank?
+    def registration_count_between(from:, through:)
+      read { |db| UserQueries::RegistrationCountBetween.call(db, from:, through:) }
+    end
 
-            row = read { |db| UserQueries::FindByResetPasswordToken.call(db, reset_password_token: value.to_s) }
-            return row && instantiate(row.user_attributes)
-          end
-        end
-        where(attrs).first
-      when String, Integer
-        find_one(attributes)
-      else
-        nil
+    def assigned_user_counts(role_ids)
+      return {} if role_ids.empty?
+
+      read { |db| UserQueries::AssignedUserCounts.call(db, role_ids:) }.transform_values(&:user_count)
+    end
+
+    def each_pending_registration
+      return enum_for(__method__) unless block_given?
+
+      each_user_batch(UserQueries::PendingRegistrationBatch) { |row| yield instantiate(row.user_attributes) }
+    end
+
+    def oldest_pending_registrations(limit:)
+      read { |db| UserQueries::OldestPendingRegistrations.call(db, limit:) }.map { |row| instantiate(row.user_attributes) }
+    end
+
+    def each_pending_registration_notice(after_id:)
+      return enum_for(__method__, after_id:) unless block_given?
+
+      each_user_batch(UserQueries::PendingRegistrationNotices, after_id:) { |row| yield row }
+    end
+
+    def each_with_permissions(*privileges, with_accounts: false)
+      return enum_for(__method__, *privileges, with_accounts:) unless block_given?
+
+      role_ids = UserRole.that_can(*privileges).map(&:id)
+      return if role_ids.empty?
+
+      query = with_accounts ? UserQueries::UsersWithRolesAndAccountsBatch : UserQueries::UsersWithRolesBatch
+      each_user_batch(query, role_ids:) do |row|
+        user = instantiate(row.user_attributes)
+        user.preload_account(Account.instantiate(row.account_attributes)) if with_accounts
+        yield user
       end
-    rescue Mastodon::Persistence::RecordNotFound
-      nil
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name}")
-    end
-
-    def where(conditions = nil)
-      collection = Collection.new
-      conditions.nil? ? collection : collection.where(conditions)
-    end
-
-    def none
-      Collection.new(static_rows: [])
-    end
-
-    def all
-      Collection.new
-    end
-
-    def order(ordering) = all.order(ordering)
-    def pluck(*columns) = all.pluck(*columns)
-
-    def recent
-      Collection.new.recent
-    end
-
-    def pending
-      Collection.new.pending
-    end
-
-    def approved
-      Collection.new.approved
-    end
-
-    def enabled
-      Collection.new.enabled
-    end
-
-    def disabled
-      Collection.new.disabled
-    end
-
-    def confirmed
-      Collection.new.confirmed
-    end
-
-    def unconfirmed
-      Collection.new.unconfirmed
-    end
-
-    def signed_in_recently
-      Collection.new.signed_in_recently
-    end
-
-    def not_signed_in_recently
-      Collection.new.not_signed_in_recently
-    end
-
-    def active
-      Collection.new.active
-    end
-
-    def account_available
-      Collection.new.account_available
-    end
-
-    def matches_email(value)
-      Collection.new.tap do |c|
-        c.send(:parts) << :email_prefix
-        c.send(:binds)[:email_prefix] = value.to_s
-      end
-    end
-
-    def matches_ip(value)
-      Collection.new.tap do |c|
-        c.send(:parts) << :matches_ip
-        c.send(:binds)[:cidr] = value.to_s
-      end
-    end
-
-    def those_who_can(*any_of_privileges)
-      matching_role_ids = UserRole.that_can(*any_of_privileges).map(&:id)
-      return none if matching_role_ids.empty?
-
-      where(role_id: matching_role_ids)
     end
 
     def normalize_value_for(name, value)
@@ -880,14 +504,13 @@ class User
     end
 
     def last
-      where.recent.limit(1).first
+      row = read { |db| UserQueries::Latest.call(db) }
+      instantiate(row&.user_attributes)
     end
 
-    def exists?(conditions = nil)
-      return false if conditions == false
-
-      conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
-      where(conditions).limit(1).any?
+    def exists?(id)
+      cast_id = type_for_attribute(:id).cast(id)
+      !!(cast_id && read { |db| UserQueries::Exists.call(db, id: cast_id) })
     end
 
     def create(attributes = nil)
@@ -900,10 +523,6 @@ class User
       record = new(attributes)
       record.save!
       record
-    end
-
-    def find_or_initialize_by(attributes)
-      where(attributes).first || new(attributes)
     end
 
     def generate_otp_secret(length = otp_secret_length)
@@ -938,15 +557,9 @@ class User
       conditions = raw.transform_keys(&:to_sym)
       conditions = conditions.merge(opts.transform_keys(&:to_sym))
       conditions.transform_values! { |v| v.is_a?(String) ? v.strip : v }
-      if conditions[:email].present?
-        conditions[:email] = conditions[:email].downcase
-      end
-      return find_by(email: conditions[:email]) if conditions[:email].present? && conditions.keys == [:email]
-      return find_by(id: conditions[:id]) if conditions[:id].present? && conditions.keys == [:id]
-      return find_by(confirmation_token: conditions[:confirmation_token]) if conditions[:confirmation_token].present? && conditions.keys == [:confirmation_token]
-      return find_by(reset_password_token: conditions[:reset_password_token]) if conditions[:reset_password_token].present? && conditions.keys == [:reset_password_token]
+      return if conditions.empty?
 
-      where(conditions).first
+      find_by(conditions)
     rescue NotImplementedError
       raise
     rescue StandardError
@@ -1055,7 +668,10 @@ class User
       raw = attributes.respond_to?(:to_h) ? attributes.to_h : (attributes || {})
       attrs = raw.transform_keys(&:to_sym)
       email = attrs[:email]
-      existing = email.present? ? where(unconfirmed_email: email.to_s.strip.downcase).first : nil
+      if email.present?
+        row = read { |db| UserQueries::FindByUnconfirmedEmail.call(db, email: email.to_s.strip) }
+        existing = instantiate(row&.user_attributes)
+      end
       return existing if existing
 
       new(attrs.slice(*confirmation_keys)).tap do |record|
@@ -1107,18 +723,23 @@ class User
 
     private
 
-    def find_one(id)
-      cast_id = ActiveModel::Type::Integer.new(limit: 8).cast(id)
-      row = cast_id ? read { |db| UserQueries::Find.call(db, id: cast_id) } : nil
-      return instantiate(row.user_attributes) if row
+    def each_user_batch(query, after_id: nil, **binds)
+      loop do
+        rows = read { |db| query.call(db, **binds, after_id:, limit: READ_BATCH_SIZE) }
+        rows.each { |row| yield row }
+        break if rows.size < READ_BATCH_SIZE
 
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
+        after_id = rows.last.id
+      end
+    end
+
+    def find_one(id)
+      find_by(id:) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}")
     end
 
     def find_some(ids)
-      cast_ids = ids.map { |id| ActiveModel::Type::Integer.new(limit: 8).cast(id) }.compact
-      rows = cast_ids.empty? ? [] : read { |db| UserQueries::FindMany.call(db, ids: cast_ids) }
-      return rows.map { |row| instantiate(row.user_attributes) } if rows.size == ids.size
+      rows = lookup_many(ids)
+      return rows if rows.size == ids.size
 
       raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
@@ -2520,7 +2141,7 @@ class User
   end
 
   def notify_staff_about_pending_account!
-    User.those_who_can(:manage_users).includes(:account).find_each do |u|
+    User.each_with_permissions(:manage_users, with_accounts: true) do |u|
       next unless u.allows_pending_account_emails?
 
       AdminMailer.with(recipient: u.account).new_pending_account(self).deliver_later

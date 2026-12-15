@@ -34,7 +34,7 @@ module Trends
 
     return if links_requiring_review.empty? && tags_requiring_review.empty? && statuses_requiring_review.empty?
 
-    User.those_who_can(:manage_taxonomies).includes(:account).find_each do |user|
+    User.each_with_permissions(:manage_taxonomies, with_accounts: true) do |user|
       AdminMailer.with(recipient: user.account).new_trends(links_requiring_review, tags_requiring_review, statuses_requiring_review).deliver_later! if user.allows_trends_review_emails?
     end
   end

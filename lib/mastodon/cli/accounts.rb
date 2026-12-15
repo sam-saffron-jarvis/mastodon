@@ -482,10 +482,10 @@ module Mastodon::CLI
       fail_with_message 'Number must be positive' if options[:number]&.negative?
 
       if options[:all]
-        User.pending.find_each(&:approve!)
+        User.each_pending_registration(&:approve!)
         say('OK', :green)
       elsif options[:number]&.positive?
-        User.pending.order(created_at: :asc).limit(options[:number]).each(&:approve!)
+        User.oldest_pending_registrations(limit: options[:number].to_i).each(&:approve!)
         say('OK', :green)
       elsif username.present?
         account = Account.find_local(username)

@@ -10,11 +10,15 @@ class Admin::Metrics::Measure::NewUsersMeasure < Admin::Metrics::Measure::BaseMe
   protected
 
   def perform_total_query
-    User.where(created_at: time_period).count
+    count_registrations(time_period)
   end
 
   def perform_previous_total_query
-    User.where(created_at: previous_time_period).count
+    count_registrations(previous_time_period)
+  end
+
+  def count_registrations(period)
+    User.registration_count_between(from: period.begin.in_time_zone, through: period.end.in_time_zone)
   end
 
   def sql_array

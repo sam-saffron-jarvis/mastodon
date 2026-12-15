@@ -40,7 +40,8 @@ module User::PamAuthenticable
       return nil unless attributes[:email]
 
       resource = if Devise.check_at_sign && !attributes[:email].index('@')
-                   joins(:account).find_by(accounts: { username: attributes[:email] })
+                   row = read { |db| UserQueries::FindForPamUsername.call(db, username: attributes[:email]) }
+                   instantiate(row&.user_attributes)
                  else
                    find_by(email: attributes[:email])
                  end

@@ -213,7 +213,7 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(User.where(id: account.user.id)).to_not exist
+        expect(User.exists?(account.user.id)).to be false
 
         expect(latest_admin_action_log)
           .to be_present

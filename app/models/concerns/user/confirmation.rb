@@ -4,12 +4,10 @@ module User::Confirmation
   extend ActiveSupport::Concern
 
   class_methods do
-    def confirmed
-      User.where.not(confirmed_at: nil)
-    end
+    def each_by_confirmation(confirmed:)
+      return enum_for(__method__, confirmed:) unless block_given?
 
-    def unconfirmed
-      User.where(confirmed_at: nil)
+      each_user_batch(UserQueries::ByConfirmationBatch, confirmed:) { |row| yield instantiate(row.user_attributes) }
     end
   end
 

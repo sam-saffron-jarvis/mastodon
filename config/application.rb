@@ -424,7 +424,6 @@ module Mastodon
         UserQueries::InsertWithId
         UserQueries::UpdateAll
         UserQueries::Delete
-        UserQueries::DeleteMany
         UserQueries::LockExpiredRegistrations
         IdentityQueries::Insert
         IdentityQueries::InsertWithId

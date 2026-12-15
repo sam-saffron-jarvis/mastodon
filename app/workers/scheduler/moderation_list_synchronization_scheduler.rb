@@ -26,7 +26,7 @@ class Scheduler::ModerationListSynchronizationScheduler
     ids = ModerationSuggestion.new_suggestion_ids
     return if ids.empty?
 
-    User.those_who_can(:manage_federation).find_each do |user|
+    User.each_with_permissions(:manage_federation) do |user|
       next unless user.settings['notification_emails.moderation_suggestions']
 
       AdminMailer.with(recipient_id: user.account_id).new_moderation_suggestions.deliver_later

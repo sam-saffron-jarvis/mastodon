@@ -96,51 +96,43 @@ RSpec.describe User do
     it { is_expected.to accept_nested_attributes_for(:invite_request) }
   end
 
-  describe 'scopes', :inline_jobs do
-    describe 'recent' do
-      it 'returns an array of recent users ordered by id' do
-        first_user = Fabricate(:user)
-        second_user = Fabricate(:user)
-        expect(described_class.recent).to eq [second_user, first_user]
-      end
+  describe '.last' do
+    it 'returns the highest user ID rather than the newest creation time' do
+      Fabricate(:user, created_at: 1.day.ago)
+      highest_id = Fabricate(:user, created_at: 2.days.ago)
+
+      expect(described_class.last).to eq(highest_id)
+    end
+  end
+
+  describe 'account discovery from user data', :inline_jobs do
+    it 'omits suspended and deleting accounts when finding active feed candidates' do
+      suspended_account = Fabricate(:account, suspended_at: 10.days.ago)
+      non_suspended_account = Fabricate(:account, suspended_at: nil)
+      deleted_account = Fabricate(:account, requested_deletion_at: 10.days.ago)
+      [suspended_account, non_suspended_account, deleted_account].each { |account| Fabricate(:user, account:) }
+
+      accounts = FeedMaintenance.each_active_account_batch(User::Activity::ACTIVE_DURATION.ago).flat_map(&:itself)
+
+      expect(accounts).to include(non_suspended_account).and not_include(suspended_account, deleted_account)
     end
 
-    describe 'account_available' do
-      it 'returns with linked accounts that are not suspended' do
-        suspended_account = Fabricate(:account, suspended_at: 10.days.ago)
-        non_suspended_account = Fabricate(:account, suspended_at: nil)
-        suspended_user = Fabricate(:user, account: suspended_account)
-        non_suspended_user = Fabricate(:user, account: non_suspended_account)
-        deleted_account = Fabricate(:account, requested_deletion_at: 10.days.ago)
-        deleted_user = Fabricate(:user, account: deleted_account)
+    it 'finds accounts whose owner email starts with the admin search term' do
+      specified = Fabricate(:user, email: 'specified@spec')
+      Fabricate(:user, email: 'unspecified@spec')
 
-        expect(described_class.account_available)
-          .to include(non_suspended_user)
-          .and not_include(suspended_user)
-          .and not_include(deleted_user)
-      end
+      expect(AccountFilter.new(email: 'specified').results).to contain_exactly(specified.account)
     end
 
-    describe 'matches_email' do
-      it 'returns a relation of users whose email starts with the given string' do
-        specified = Fabricate(:user, email: 'specified@spec')
-        Fabricate(:user, email: 'unspecified@spec')
+    it 'finds each matching account once when more than one known IP is in the subnet' do
+      matching = Fabricate(:user)
+      other = Fabricate(:user)
+      Fabricate(:session_activation, user: matching, ip: '2160:2160::22', session_id: '1')
+      Fabricate(:session_activation, user: matching, ip: '2160:2160::23', session_id: '2')
+      Fabricate(:session_activation, user: other, ip: '2160:8888::24', session_id: '3')
+      Fabricate(:session_activation, user: other, ip: '2160:8888::25', session_id: '4')
 
-        expect(described_class.matches_email('specified')).to contain_exactly(specified)
-      end
-    end
-
-    describe 'matches_ip' do
-      it 'returns a relation of users whose ip address is matching with the given CIDR' do
-        user1 = Fabricate(:user)
-        user2 = Fabricate(:user)
-        Fabricate(:session_activation, user: user1, ip: '2160:2160::22', session_id: '1')
-        Fabricate(:session_activation, user: user1, ip: '2160:2160::23', session_id: '2')
-        Fabricate(:session_activation, user: user2, ip: '2160:8888::24', session_id: '3')
-        Fabricate(:session_activation, user: user2, ip: '2160:8888::25', session_id: '4')
-
-        expect(described_class.matches_ip('2160:2160::/32')).to contain_exactly(user1)
-      end
+      expect(AccountFilter.new(ip: '2160:2160::/32').results).to contain_exactly(matching.account)
     end
   end
 
@@ -800,20 +792,20 @@ RSpec.describe User do
     end
   end
 
-  describe '.those_who_can' do
+  describe '.each_with_permissions' do
     before { Fabricate(:moderator_user) }
 
     context 'when there are not any user roles' do
       before { UserRole.all.each(&:destroy) }
 
       it 'returns an empty list' do
-        expect(described_class.those_who_can(:manage_blocks)).to eq([])
+        expect(described_class.each_with_permissions(:manage_blocks).to_a).to eq([])
       end
     end
 
     context 'when there are not users with the needed role' do
       it 'returns an empty list' do
-        expect(described_class.those_who_can(:manage_blocks)).to eq([])
+        expect(described_class.each_with_permissions(:manage_blocks).to_a).to eq([])
       end
     end
 
@@ -821,8 +813,46 @@ RSpec.describe User do
       let!(:admin_user) { Fabricate(:admin_user) }
 
       it 'returns the users with the role' do
-        expect(described_class.those_who_can(:manage_blocks)).to eq([admin_user])
+        expect(described_class.each_with_permissions(:manage_blocks).to_a).to eq([admin_user])
       end
+
+      it 'preloads the accounts on every batch without reading unrelated users' do
+        stub_const('User::READ_BATCH_SIZE', 1)
+        owner = Fabricate(:owner_user)
+        Fabricate(:user)
+
+        results = described_class.each_with_permissions(:manage_blocks, with_accounts: true).to_a
+
+        expect(results).to eq([admin_user, owner])
+        expect(results).to all(be_association_cached(:account))
+        expect(results.map(&:account)).to eq([admin_user.account, owner.account])
+      end
+    end
+  end
+
+  describe '.each_pending_registration_notice' do
+    it 'yields only pending registrations past the cursor without a sent confirmation, in ID order' do
+      stub_const('User::READ_BATCH_SIZE', 1)
+      previous, first, mailed, approved, last = Fabricate.times(5, :user)
+      [previous, first, mailed, last].each { |user| user.update_column(:approved, false) }
+      mailed.update_column(:confirmation_sent_at, Time.current)
+      expect(approved).to be_approved
+
+      notices = described_class.each_pending_registration_notice(after_id: previous.id)
+
+      expect(notices.map(&:account_id)).to eq([first.account_id, last.account_id])
+    end
+  end
+
+  describe '.assigned_user_counts' do
+    it 'counts explicitly assigned users, not users who fall back to Everyone' do
+      role = Fabricate(:user_role)
+      everyone = UserRole.everyone
+      Fabricate(:user, role: role)
+      Fabricate(:user, role: role)
+      Fabricate(:user, role: nil)
+
+      expect(described_class.assigned_user_counts([role.id, everyone.id])).to eq(role.id => 2)
     end
   end
 

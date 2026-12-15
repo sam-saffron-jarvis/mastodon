@@ -533,7 +533,7 @@ RSpec.describe Mastodon::CLI::Accounts do
     let(:action) { :approve }
     let(:total_users) { 4 }
 
-    before do
+    let!(:registrations) do
       Form::AdminSettings.new(registrations_mode: 'approved').save
       Fabricate.times(total_users, :user)
     end
@@ -545,7 +545,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         expect { subject }
           .to output_results('OK')
 
-        expect(User.pluck(:approved).all?(true)).to be(true)
+        expect(registrations.map(&:reload)).to all(be_approved)
       end
     end
 
@@ -562,11 +562,11 @@ RSpec.describe Mastodon::CLI::Accounts do
         end
 
         def n_earliest_pending_registrations
-          User.order(created_at: :asc).first(options[:number])
+          registrations.sort_by { |user| [user.created_at, user.id] }.first(options[:number]).map(&:reload)
         end
 
         def pending_registrations
-          User.order(created_at: :asc).last(total_users - options[:number])
+          registrations.sort_by { |user| [user.created_at, user.id] }.drop(options[:number]).map(&:reload)
         end
       end
 
@@ -585,7 +585,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         it 'approves all users and does not raise any error' do
           expect { subject }
             .to output_results('OK')
-          expect(User.pluck(:approved).all?(true)).to be(true)
+          expect(registrations.map(&:reload)).to all(be_approved)
         end
       end
     end

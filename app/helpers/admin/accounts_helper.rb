@@ -14,6 +14,6 @@ module Admin::AccountsHelper
   private
 
   def pending_user_count_label
-    number_with_delimiter User.pending.count
+    number_with_delimiter User.pending_registration_count
   end
 end

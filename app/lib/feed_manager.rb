@@ -16,7 +16,7 @@ class FeedManager
   # @yield [Account]
   # @return [void]
   def with_active_accounts(&block)
-    User.signed_in_recently.to_a.each do |user|
+    User.each_recent_sign_in do |user|
       account = user.account
       block.call(account) if account
     end

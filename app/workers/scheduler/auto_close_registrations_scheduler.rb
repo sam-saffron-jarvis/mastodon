@@ -21,7 +21,7 @@ class Scheduler::AutoCloseRegistrationsScheduler
 
   def active_moderators?
     cutoff = OPEN_REGISTRATIONS_MODERATOR_THRESHOLD.ago
-    User.those_who_can(:manage_reports).any? do |user|
+    User.each_with_permissions(:manage_reports).any? do |user|
       user.current_sign_in_at.present? && user.current_sign_in_at >= cutoff
     end
   end
@@ -29,7 +29,7 @@ class Scheduler::AutoCloseRegistrationsScheduler
   def switch_to_approval_mode!
     Setting.registrations_mode = 'approved'
 
-    User.those_who_can(:manage_settings).find_each do |user|
+    User.each_with_permissions(:manage_settings) do |user|
       AdminMailer.with(recipient_id: user.account_id).auto_close_registrations.deliver_later
     end
   end

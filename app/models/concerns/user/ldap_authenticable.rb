@@ -22,7 +22,8 @@ module User::LdapAuthenticable
         safe_username = safe_username.gsub(keys, replacement)
       end
 
-      resource = joins(:account).merge(Account.with_username(safe_username)).take
+      row = read { |db| UserQueries::FindForLdapUsername.call(db, username: safe_username) }
+      resource = instantiate(row&.user_attributes)
 
       if resource.blank?
         resource = new(

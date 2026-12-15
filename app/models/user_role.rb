@@ -324,10 +324,6 @@ class UserRole
     permissions & FLAGS[:administrator] == FLAGS[:administrator]
   end
 
-  def users
-    User.where(role_id: id)
-  end
-
   def save(**options)
     set_position
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
