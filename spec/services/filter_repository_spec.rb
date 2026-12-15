@@ -56,7 +56,7 @@ RSpec.describe FilterRepository do
     repository.destroy_status_rules!(category.id, [first.id, outside.id, 2**80])
     expect(repository.status_rules(category.id).map(&:id)).to eq([second.id])
     expect(repository.status_rule(outside.id).id).to eq(outside.id)
-    expect(Status.exists?(first.status_id)).to be true
+    expect(Status.find(first.status_id).id).to eq(first.status_id)
   end
 
   it 'publishes once per destroyed rule in the settings batch' do
@@ -83,7 +83,7 @@ RSpec.describe FilterRepository do
     repository.destroy!(category.id)
     expect { repository.keyword(keyword.id) }.to raise_error(ActiveRecord::RecordNotFound)
     expect { repository.status_rule(surviving_rule.id) }.to raise_error(ActiveRecord::RecordNotFound)
-    expect(Status.exists?(surviving_status.id)).to be true
+    expect(Status.find(surviving_status.id)).to eq(surviving_status)
   end
 
   it 'silently purges the account’s filter rows and keeps other accounts unchanged', :aggregate_failures do

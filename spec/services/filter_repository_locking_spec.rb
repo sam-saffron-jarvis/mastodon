@@ -83,7 +83,59 @@ RSpec.describe FilterRepository, use_transactional_tests: false, clean_committed
     rule = with_blocking_write(-> { repository.create_status_rule!(id, status_id: status.id) }) { repository.destroy!(id) }
 
     expect { repository.status_rule(rule.id) }.to raise_error(ActiveRecord::RecordNotFound)
-    expect(Status.exists?(status.id)).to be true
+    expect(Status.find(status.id)).to eq(status)
+  end
+
+  it 'exercises exactly the deployed filter write and lock shapes across CRUD and purge' do
+    owner = account
+    other = Fabricate(:custom_filter)
+    status = Fabricate(:status)
+    writes = capture_notifications('sql.qsql') do
+      filter = repository.create!(Filters::Category.new(title: 'category', context: ['home']))
+      keyword = repository.create_keyword!(filter.id, keyword: 'first')
+      repository.update_keyword!(keyword.id, keyword: 'single')
+      repository.update_legacy!(keyword.id, {}, { whole_word: false })
+      repository.update_legacy!(keyword.id, { title: 'renamed' }, { keyword: 'renamed' })
+      ApplicationRecord.transaction { repository.update_keyword!(keyword.id, keyword: 'in transaction') }
+      repository.update!(filter.id, title: 'new title', keywords_attributes: [{ id: keyword.id, keyword: 'updated nested' }])
+      repository.update!(filter.id, keywords_attributes: [{ id: keyword.id, _destroy: '1' }])
+      repository.destroy_keyword!(repository.create_keyword!(filter.id, keyword: 'remove').id)
+      repository.destroy_status_rule!(repository.create_status_rule!(filter.id, status_id: status.id).id)
+      repository.destroy!(filter.id)
+      repository.create!(Filters::Category.new(title: 'purge', context: ['home']))
+      repository.purge!
+    end
+
+    labels = writes.filter_map { |event| event.payload[:label] }.grep(/\AFilterQueries::(?:Delete|Insert|Lock|Purge|Update|Category\[lock\])/).uniq
+    expect(labels).to match_array(Rails.configuration.x.qsql_direct_write_grants.fetch(:filter_write))
+    expect(FilterRepository.new(owner).categories).to be_empty
+    expect(FilterRepository.new(Account.find(other.account_id)).find(other.id).id).to eq(other.id)
+  end
+
+  it 'retains the cached rules and emits no event when a transaction rolls back', :aggregate_failures do
+    filter = category
+    keyword = repository.create_keyword!(filter.id, keyword: 'kept')
+    cache_key = "filters:v3:#{account.id}"
+    before = FilterCache.for_account(account.id)
+    allow(redis).to receive(:publish).and_call_original
+
+    ApplicationRecord.transaction do
+      repository.update_keyword!(keyword.id, keyword: 'rolled back')
+      expect(repository.keyword(keyword.id).keyword).to eq('rolled back')
+      raise ActiveRecord::Rollback
+    end
+
+    expect(Rails.cache.exist?(cache_key)).to be(true)
+    expect(FilterCache.for_account(account.id).first.last).to eq(before.first.last)
+    expect(repository.keyword(keyword.id).keyword).to eq('kept')
+    expect(redis).not_to have_received(:publish)
+
+    repository.update_keyword!(keyword.id, keyword: 'committed')
+
+    expect(Rails.cache.exist?(cache_key)).to be(false)
+    expect(FilterCache.for_account(account.id).first.last[:keywords]).to match('committed')
+    expect(redis).to have_received(:publish).with("timeline:#{account.id}", '{"event":"filters_changed"}').once
+    expect(redis).to have_received(:publish).with("timeline:system:#{account.id}", '{"event":"filters_changed"}').once
   end
 
   def with_blocking_write(write)
