@@ -68,7 +68,7 @@ module NativeCookieEmojiSession
 
     activation = NativeApiAuth.instantiate(SessionActivation, rows.first&.attributes)
     if activation
-      NativeApiAuth.preload(activation, :user, user)
+      activation.user = user
       env[KEY] = :owned
     end
     [activation]
