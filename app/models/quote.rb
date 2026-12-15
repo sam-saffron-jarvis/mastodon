@@ -368,7 +368,7 @@ class Quote
             else
               attrs = binds.except(:created_at)
               attrs.each_key do |key|
-                next if key == :updated_at || @saved_snapshot[key.to_s] != self[key]
+                next if @saved_snapshot[key.to_s] != self[key]
 
                 attrs[key] = previous.public_send(key)
               end
@@ -400,6 +400,14 @@ class Quote
   def update!(attributes)
     assign_attributes(attributes)
     save!
+  end
+
+  def refresh_from_snapshot!(snapshot)
+    raise ArgumentError, 'The quote snapshot belongs to a different record' unless persisted? && snapshot.id == id
+
+    assign_attributes(snapshot.attributes)
+    reset_association_caches_for_reload
+    mark_persisted
   end
 
   def update_attribute(name, value)

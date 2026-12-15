@@ -1815,6 +1815,16 @@ class Status
     hydrate_persisted_row(row)
   end
 
+  def reload_for_federated_edit
+    loaded_quote = @quote if @quote&.persisted?
+    reload
+    if loaded_quote && kept? && quote == loaded_quote
+      loaded_quote.refresh_from_snapshot!(quote)
+      preload_quote(loaded_quote.preload_status(self))
+    end
+    self
+  end
+
   # Local edits must snapshot the previous text and attachments only after
   # competing writers have finished. Scope the locked row to the same author
   # that the caller observed before entering the transaction.

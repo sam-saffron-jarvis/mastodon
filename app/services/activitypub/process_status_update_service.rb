@@ -32,7 +32,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     # Serialize the version check as well as the update. A job can have read
     # its status before another worker published a newer version.
     with_redis_lock("create:#{@uri}") do
-      @status.reload
+      @status.reload_for_federated_edit
       next if @status.discarded? || @status.account_id != @account.id || already_updated_more_recently?
 
       if @status_parser.edited_at.present? && (@status.edited_at.nil? || @status_parser.edited_at > @status.edited_at)
