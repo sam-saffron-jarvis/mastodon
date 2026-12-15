@@ -8,6 +8,6 @@ class Scheduler::Fasp::FollowRecommendationCleanupScheduler
   def perform
     return unless Mastodon::Feature.fasp_enabled?
 
-    Fasp::FollowRecommendation.outdated.delete_all
+    Fasp::FollowRecommendation.delete_outdated
   end
 end

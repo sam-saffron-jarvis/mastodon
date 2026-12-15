@@ -20,6 +20,16 @@ RSpec.describe 'Api::Fasp::DataSharing::V0::Continuations', feature: :fasp do
 
     it_behaves_like 'forbidden for unconfirmed provider'
 
+    context 'when another confirmed provider owns the request' do
+      let(:backfill_request) { Fabricate(:fasp_backfill_request, fasp_provider: Fabricate(:confirmed_fasp)) }
+
+      it 'does not enqueue a continuation for that request' do
+        backfill_request
+        expect { subject }.not_to change { Fasp::BackfillWorker.jobs.size }
+        expect(response).to have_http_status(:not_found)
+      end
+    end
+
     it 'queues a job to continue the given backfill request' do
       subject
       expect(response).to have_http_status(204)

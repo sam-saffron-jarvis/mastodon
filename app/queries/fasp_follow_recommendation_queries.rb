@@ -17,12 +17,6 @@ module FaspFollowRecommendationQueries
     LIMIT 1
   SQL
 
-  ForAccountNewest = many <<~SQL
-    SELECT {columns} FROM fasp_follow_recommendations
-    WHERE requesting_account_id = :account_id
-    ORDER BY created_at DESC, id DESC
-  SQL
-
   RecommendedAccountIds = column <<~SQL
     SELECT recommended_account_id FROM fasp_follow_recommendations
     WHERE requesting_account_id = :account_id

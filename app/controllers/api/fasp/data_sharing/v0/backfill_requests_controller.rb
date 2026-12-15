@@ -2,7 +2,7 @@
 
 class Api::Fasp::DataSharing::V0::BackfillRequestsController < Api::Fasp::BaseController
   def create
-    backfill_request = current_provider.fasp_backfill_requests.new(backfill_request_params)
+    backfill_request = Fasp::BackfillRequest.new(backfill_request_params.merge(fasp_provider: current_provider))
 
     respond_to do |format|
       format.json do

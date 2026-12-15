@@ -404,10 +404,6 @@ class Fasp::Provider
     save!
   end
 
-  def fasp_backfill_requests
-    Fasp::BackfillRequest.where(fasp_provider_id: id)
-  end
-
   def fasp_subscriptions
     Fasp::Subscription.where(fasp_provider_id: id)
   end

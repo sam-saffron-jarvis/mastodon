@@ -25,7 +25,7 @@ class Fasp::FollowRecommendationWorker < Fasp::BaseWorker
           new_account = fetch_service.call(uri)
 
           if new_account.present?
-            Fasp::FollowRecommendation.find_or_create_by(requesting_account: account, recommended_account: new_account)
+            Fasp::FollowRecommendation.record(requesting_account: account, recommended_account: new_account)
             async_refresh.increment_result_count(by: 1)
           end
         end

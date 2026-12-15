@@ -41,8 +41,6 @@ module Fasp
     attribute :created_at, :datetime
     attribute :updated_at, :datetime
 
-    attr_writer :fasp_provider
-
     validates :fasp_provider_id, presence: true
 
     def initialize(attributes = nil)
@@ -73,12 +71,8 @@ module Fasp
         raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::DebugCallback with 'id'=#{id.inspect}"
       end
 
-      def includes(*)
-        Collection.new
-      end
-
-      def order(attributes = {})
-        Collection.new.tap { |c| c.apply_order(attributes) }
+      def admin_list
+        read { |db| FaspDebugCallbackQueries::AdminList.call(db) }
       end
 
       def create(attributes = nil)
@@ -135,61 +129,6 @@ module Fasp
         raise unless target
 
         raise target, "#{e.class}: #{e.message}"
-      end
-    end
-
-    class Collection
-      include Enumerable
-
-      def initialize
-        @order = :desc
-      end
-
-      def includes(*)
-        self
-      end
-
-      def apply_order(attributes = {})
-        attrs = attributes.to_h.symbolize_keys
-        @order = attrs[:created_at]&.to_s == 'asc' ? :asc : :desc if attrs.key?(:created_at)
-        @order = attrs[:id]&.to_s == 'asc' ? :asc : :desc if attrs.key?(:id) && !attrs.key?(:created_at)
-        @loaded = nil
-        self
-      end
-
-      def order(attributes = {})
-        apply_order(attributes)
-      end
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def to_a
-        @loaded ||= load
-      end
-      alias to_ary to_a
-
-      def empty? = to_a.empty?
-      def size = to_a.size
-      alias length size
-
-      def ==(other)
-        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-      end
-      alias eql? ==
-
-      def hash = to_a.hash
-      def inspect = to_a.inspect
-
-      private
-
-      def load
-        part = @order == :asc ? :ascending : :descending
-        rows = Fasp::DebugCallback.read { |db| FaspDebugCallbackQueries::Rows.variant(part).call(db) }
-        rows.map { |row| Fasp::DebugCallback.from_row(row) }
       end
     end
 

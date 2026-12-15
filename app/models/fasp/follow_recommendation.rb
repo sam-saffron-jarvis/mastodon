@@ -58,17 +58,12 @@ module Fasp
         @model_name ||= ActiveModel::Name.new(self, nil, 'Fasp::FollowRecommendation')
       end
 
-      def for_account(account)
-        account_id = account.respond_to?(:id) ? account.id : account
-        Collection.new(account_id)
-      end
-
       def recommended_account_ids(account_id)
-        read { |db| FaspFollowRecommendationQueries::RecommendedAccountIds.call(db, account_id: account_id.respond_to?(:id) ? account_id.id : account_id) }
+        read { |db| FaspFollowRecommendationQueries::RecommendedAccountIds.call(db, account_id:) }
       end
 
-      def outdated
-        Collection.new(nil, outdated: true)
+      def delete_outdated
+        write { |db| FaspFollowRecommendationQueries::DeleteOutdated.call(db, cutoff: MAX_AGE.ago) }
       end
 
       def count
@@ -95,15 +90,11 @@ module Fasp
         record
       end
 
-      def find_or_create_by(attributes = nil, **keywords)
-        attrs = (attributes || {}).merge(keywords).symbolize_keys
-        requesting_account = attrs[:requesting_account]
-        recommended_account = attrs[:recommended_account]
-        requesting_id = attrs[:requesting_account_id] || requesting_account&.id
-        recommended_id = attrs[:recommended_account_id] || recommended_account&.id
-
+      def record(requesting_account:, recommended_account:)
         row = read do |db|
-          FaspFollowRecommendationQueries::FindPair.call(db, requesting_account_id: requesting_id, recommended_account_id: recommended_id)
+          FaspFollowRecommendationQueries::FindPair.call(
+            db, requesting_account_id: requesting_account.id, recommended_account_id: recommended_account.id
+          )
         end
         return from_row(row) if row
 
@@ -148,63 +139,6 @@ module Fasp
 
         raise target, "#{e.class}: #{e.message}"
       end
-    end
-
-    class Collection
-      include Enumerable
-
-      def initialize(account_id, outdated: false)
-        @account_id = account_id
-        @outdated = outdated
-      end
-
-      def newest_first
-        self
-      end
-
-      def select(*)
-        to_a
-      end
-
-      def delete_all
-        return 0 unless @outdated
-
-        Fasp::FollowRecommendation.write do |db|
-          FaspFollowRecommendationQueries::DeleteOutdated.call(db, cutoff: MAX_AGE.ago)
-        end
-      end
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def to_a
-        @to_a ||= if @outdated
-                    []
-                  else
-                    rows = Fasp::FollowRecommendation.read do |db|
-                      FaspFollowRecommendationQueries::ForAccountNewest.call(db, account_id: @account_id)
-                    end
-                    rows.map { |row| Fasp::FollowRecommendation.from_row(row) }
-                  end
-      end
-      alias to_ary to_a
-
-      def empty? = to_a.empty?
-      def size = to_a.size
-      alias length size
-      def count = to_a.size
-      def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-
-      def ==(other)
-        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-      end
-      alias eql? ==
-
-      def hash = to_a.hash
-      def inspect = to_a.inspect
     end
 
     def requesting_account

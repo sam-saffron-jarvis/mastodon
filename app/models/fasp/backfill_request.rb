@@ -45,8 +45,6 @@ module Fasp
     attribute :created_at, :datetime
     attribute :updated_at, :datetime
 
-    attr_writer :fasp_provider
-
     validates :category, presence: true, inclusion: Fasp::DATA_CATEGORIES
     validates :max_count, presence: true, numericality: { only_integer: true }
 
@@ -63,10 +61,6 @@ module Fasp
         @model_name ||= ActiveModel::Name.new(self, nil, 'Fasp::BackfillRequest')
       end
 
-      def where(attributes = {})
-        Collection.new.tap { |c| c.apply_where(attributes) }
-      end
-
       def find(id)
         cast = cast_id(id)
         row = cast && ID_RANGE.cover?(cast) ? read { |db| FaspBackfillRequestQueries::Find.call(db, id: cast) } : nil
@@ -75,11 +69,14 @@ module Fasp
         raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::BackfillRequest with 'id'=#{id.inspect}"
       end
 
-      def find_by(attributes = nil, **keywords)
-        attrs = (attributes || {}).merge(keywords).symbolize_keys
-        return find(attrs[:id]) if attrs.key?(:id)
+      def find_owned!(provider_id, id)
+        cast = cast_id(id)
+        if cast && ID_RANGE.cover?(cast)
+          row = read { |db| FaspBackfillRequestQueries::FindOwned.call(db, id: cast, fasp_provider_id: provider_id) }
+          return from_row(row) if row
+        end
 
-        where(attrs).first
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::BackfillRequest with 'id'=#{id.inspect}"
       end
 
       def create(attributes = nil)
@@ -142,48 +139,6 @@ module Fasp
         raise unless target
 
         raise target, "#{e.class}: #{e.message}"
-      end
-    end
-
-    class Collection
-      include Enumerable
-
-      def initialize
-        @provider_id = nil
-      end
-
-      def apply_where(attributes)
-        attrs = attributes.to_h.symbolize_keys
-        if attrs.key?(:fasp_provider_id)
-          @provider_id = attrs[:fasp_provider_id]
-        elsif attrs[:fasp_provider].respond_to?(:id)
-          @provider_id = attrs[:fasp_provider].id
-        end
-        self
-      end
-
-      def new(attributes = nil)
-        attrs = (attributes || {}).to_h.symbolize_keys
-        attrs[:fasp_provider_id] ||= @provider_id
-        Fasp::BackfillRequest.new(attrs)
-      end
-
-      def create!(attributes = nil)
-        record = new(attributes)
-        record.save!
-        record
-      end
-
-      def find(id)
-        cast = Fasp::BackfillRequest.cast_id(id)
-        row = if cast && ID_RANGE.cover?(cast)
-                Fasp::BackfillRequest.read do |db|
-                  FaspBackfillRequestQueries::FindOwned.call(db, id: cast, fasp_provider_id: @provider_id)
-                end
-              end
-        return Fasp::BackfillRequest.from_row(row) if row
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::BackfillRequest with 'id'=#{id.inspect}"
       end
     end
 
