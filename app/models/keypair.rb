@@ -23,32 +23,6 @@ class Keypair
     end
   end
 
-  class PreloadedAssociation
-    attr_reader :name
-
-    def initialize(name)
-      @name = name
-      @loaded = false
-      @target = nil
-    end
-
-    def target = @target
-    def target=(value)
-      @loaded = true
-      @target = value
-    end
-    def loaded? = @loaded
-    def loaded! = @loaded = true
-    def set_inverse_instance(record) = record
-    def set_strict_loading(record) = record
-    def klass = nil
-    def reflection = nil
-    def mark_unloaded
-      @loaded = false
-      @target = nil
-    end
-  end
-
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
   attribute :created_at, :datetime
@@ -287,8 +261,8 @@ class Keypair
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
-    @preloaded = {}
-    @saved_changes = {}
+    @cached_account = nil
+    @cached_account_id = nil
     super()
     @original_attributes = current_attributes
     assign_attributes(attributes) if attributes
@@ -298,8 +272,6 @@ class Keypair
     initialize
     @new_record = false
     @destroyed = false
-    @preloaded = {}
-    @saved_changes = {}
     attributes.each do |key, value|
       next unless COLUMN_NAMES.include?(key)
 
@@ -341,25 +313,18 @@ class Keypair
   def has_changes_to_save? = changed?
   def changed_attribute_names_to_save = changes.keys.map(&:to_sym)
 
-  def association(name)
-    raise ArgumentError, "unsupported Keypair association #{name}" unless name.to_sym == :account
-
-    @preloaded ||= {}
-    @preloaded[:account] ||= PreloadedAssociation.new(:account)
-  end
-
   def account
-    assoc = association(:account)
-    return assoc.target if assoc.loaded?
+    return @cached_account if @cached_account_id == account_id
 
-    record = account_id ? Account.find_by(id: account_id) : nil
-    assoc.target = record
-    record
+    @cached_account = account_id && Account.find_by(id: account_id)
+    @cached_account_id = account_id
+    @cached_account
   end
 
   def account=(record)
     self.account_id = record&.id
-    association(:account).target = record
+    @cached_account = record
+    @cached_account_id = account_id
   end
   alias actor account
 

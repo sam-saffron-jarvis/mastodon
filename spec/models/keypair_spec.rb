@@ -11,6 +11,34 @@ RSpec.describe Keypair do
     end
   end
 
+  describe '#account' do
+    it 'loads the owner once, invalidates when the foreign key changes, and resets on reload' do
+      owner = Fabricate(:account)
+      other = Fabricate(:account)
+      keypair = Fabricate(:keypair, account: owner).reload
+
+      reads = capture_notifications('sql.qsql') do
+        expect(keypair.account).to eq(owner)
+        expect(keypair.actor).to eq(owner)
+      end
+      expect(reads.count { |event| event.payload[:label] == 'AccountQueries::Find' }).to eq(1)
+
+      keypair.account_id = other.id
+      expect(keypair.account).to eq(other)
+      expect(keypair.reload.account).to eq(owner)
+    end
+
+    it 'uses the assigned owner without reading it again' do
+      owner = Fabricate(:account)
+      keypair = described_class.new(account: owner)
+
+      reads = capture_notifications('sql.qsql') do
+        expect(keypair.account).to equal(owner)
+      end
+      expect(reads).to be_empty
+    end
+  end
+
   describe '#full_uri' do
     let(:keypair) { Fabricate(:keypair, account: account) }
 
