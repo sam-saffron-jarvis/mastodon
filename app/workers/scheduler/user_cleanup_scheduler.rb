@@ -27,9 +27,14 @@ class Scheduler::UserCleanupScheduler
         rows = UserQueries::LockExpiredRegistrations.call(db, cutoff:, after_id:, limit:)
         next rows if rows.empty?
 
-        account_ids = rows.map(&:account_id)
-        AccountModerationNoteQueries::DeleteForTargetAccounts.call(db, target_account_ids: account_ids)
-        Account.where(id: account_ids).delete_all
+        # The account locks exclude new FK references. Read the owners again
+        # after any lock wait, in case a concurrent reattachment committed first.
+        owner_ids = User.where(account_id: rows.map(&:account_id)).group_by(&:account_id)
+        account_ids = rows.filter_map { |row| row.account_id if owner_ids.fetch(row.account_id, []).map(&:id) == [row.id] }
+        if account_ids.any?
+          AccountModerationNoteQueries::DeleteForTargetAccounts.call(db, target_account_ids: account_ids)
+          Account.where(id: account_ids).delete_all
+        end
         rows
       end
       break if accounts.size < limit

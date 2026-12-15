@@ -87,11 +87,11 @@ module UserQueries
     .optional(:offset, 'OFFSET :offset')
 
   LockExpiredRegistrations = many <<~SQL.squish
-    SELECT u.id, u.account_id FROM users u
+    SELECT u.id, u.account_id FROM users u JOIN accounts a ON a.id = u.account_id
     WHERE u.confirmed_at IS NULL AND u.confirmation_sent_at <= :cutoff
       AND (:after_id::bigint IS NULL OR u.id > :after_id)
       AND NOT EXISTS (SELECT 1 FROM users other WHERE other.account_id = u.account_id AND other.id <> u.id)
-    ORDER BY u.id ASC LIMIT :limit FOR UPDATE OF u
+    ORDER BY u.id ASC LIMIT :limit FOR UPDATE OF u, a
   SQL
 
   Count = value 'SELECT count(*) FROM users'
