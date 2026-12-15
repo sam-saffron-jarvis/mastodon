@@ -170,6 +170,16 @@ class WebauthnCredential
 
   def new_record? = @new_record
 
+  def initialize_dup(other)
+    super
+    @attributes = @attributes.deep_dup if @attributes.respond_to?(:deep_dup)
+    self[:id] = nil
+    @new_record = true
+    @destroyed = false
+    @errors = nil
+    @original_attributes = current_attributes
+  end
+
   def ==(other)
     return true if equal?(other)
 
