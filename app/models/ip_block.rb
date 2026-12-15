@@ -45,7 +45,7 @@ class IpBlock
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
-  validates :ip, presence: true
+  validates :ip, :severity, presence: true
   validate :validate_ip_format
   validate :validate_severity
   validate :validate_ip_uniqueness
@@ -161,7 +161,7 @@ class IpBlock
     def references(*) = self
 
     def page(number = 1, per: Kaminari.config.default_per_page)
-      Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
+      Kaminari.paginate_array(to_a).page(number).per(per)
     end
 
     def to_a_paginated_by_id(limit, options = {})
@@ -212,6 +212,10 @@ class IpBlock
       to_a.each(&block)
     end
 
+    def pluck(*columns)
+      to_a.map { |record| columns.one? ? record.public_send(columns.first) : columns.map { |column| record.public_send(column) } }
+    end
+
     def empty? = to_a.empty?
     def size = to_a.size
     alias length size
@@ -233,7 +237,7 @@ class IpBlock
     def add_network(part, value)
       dup_collection.tap do |c|
         c.parts << part
-        c.binds[:network] = value.to_s
+        c.binds[:network] = IpBlock.network_string(value)
       end
     end
   end
@@ -313,6 +317,8 @@ class IpBlock
       end
     end
 
+    def first = order(id: :asc).first
+
     def find(id)
       row = read { |db| IpBlockQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find IpBlock with 'id'=#{id.inspect}")
@@ -372,8 +378,15 @@ class IpBlock
   end
 
   def new_record? = @new_record == true
-  def persisted? = !new_record?
+  def persisted? = !new_record? && !destroyed?
   def destroyed? = @destroyed == true
+
+  def ==(other)
+    equal?(other) || (other.instance_of?(self.class) && id.present? && id == other.id)
+  end
+  alias eql? ==
+
+  def hash = id ? [self.class, id].hash : super
 
   def reload(*)
     fresh = self.class.find(id)
@@ -427,7 +440,7 @@ class IpBlock
            when Integer then value
            when String, Symbol then SEVERITIES[value.to_s]
            end
-    self[:severity] = code if code
+    self[:severity] = code
   end
 
   SEVERITIES.each_key do |name|
@@ -544,11 +557,11 @@ class IpBlock
   end
 
   def validate_severity
-    errors.add(:severity, :inclusion) unless SEVERITY_NAMES.key?(self[:severity])
+    errors.add(:severity, :inclusion) if severity.present? && !SEVERITY_NAMES.key?(self[:severity])
   end
 
   def validate_ip_uniqueness
-    return if self[:ip].blank?
+    return unless ip.is_a?(IPAddr)
 
     exists = if new_record?
                self.class.read { |db| IpBlockQueries::ExistsByIp.call(db, ip: self[:ip].to_s) }
