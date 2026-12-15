@@ -68,7 +68,7 @@ module ModerationSuggestionQueries
     WHERE id = ANY(:ids::bigint[]) AND moderation_subscription_id IS NOT DISTINCT FROM :subscription_id::bigint
   SQL
   UpdateStateByIds = exec <<~SQL
-    UPDATE moderation_suggestions SET state = :state
+    UPDATE moderation_suggestions SET state = :state, updated_at = COALESCE(:updated_at, updated_at)
     WHERE id = ANY(:ids::bigint[]) AND (cardinality(:from_states::integer[]) = 0 OR state = ANY(:from_states::integer[]))
   SQL
   UpdateSubscriptionByIds = exec <<~SQL

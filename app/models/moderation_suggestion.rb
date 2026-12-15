@@ -216,11 +216,11 @@ class ModerationSuggestion
       read { |db| ModerationSuggestionQueries::TargetIds.call(db, target_type:, target_key:) }
     end
 
-    def set_states(ids, state, from_states: [])
+    def set_states(ids, state, from_states: [], updated_at: nil)
       return 0 if ids.empty?
 
       write(UPDATE_STATE_LABEL) do |db|
-        ModerationSuggestionQueries::UpdateStateByIds.call(db, ids:, state: encode_state(state), from_states:)
+        ModerationSuggestionQueries::UpdateStateByIds.call(db, ids:, state: encode_state(state), from_states:, updated_at:)
       end
     end
 
@@ -383,14 +383,16 @@ class ModerationSuggestion
   def mark_as_applied!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
+    now = Time.now.utc
     ApplicationRecord.transaction do
-      changed = self.class.set_states([id], 'applied')
+      changed = self.class.set_states([id], 'applied', updated_at: now)
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}" if changed.zero?
 
       siblings = self.class.target_ids(target_type: target_type_value, target_key:) - [id]
       self.class.set_states(siblings, 'dismissed')
     end
     self.state = :applied
+    self.updated_at = now
     self
   end
 
