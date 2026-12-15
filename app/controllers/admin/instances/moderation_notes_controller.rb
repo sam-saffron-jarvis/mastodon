@@ -36,7 +36,7 @@ class Admin::Instances::ModerationNotesController < Admin::BaseController
   end
 
   def set_instance
-    @instance = Instance.find_or_initialize_by(domain: normalized_domain)
+    @instance = Instance.for_moderation(normalized_domain)
   end
 
   def normalized_domain

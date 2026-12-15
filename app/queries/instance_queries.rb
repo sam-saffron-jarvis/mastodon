@@ -58,46 +58,30 @@ module InstanceQueries
 
   RefreshConcurrently = exec 'REFRESH MATERIALIZED VIEW CONCURRENTLY instances'
 
-  # Instance named scopes. Each optional part is an explicit stock condition;
-  # combinations are selected with Qsql variants.
-  Rows = many <<~SQL
-    SELECT {columns} FROM instances
-    WHERE TRUE
-      /*searchable*/
-      /*matches_domain*/
-      /*domain_starts_with*/
-      /*subdomains*/
-      /*domains_in*/
-      /*with_domain_follows*/
-    ORDER BY domain ASC
+  fragment :searchable, 'NOT EXISTS (SELECT 1 FROM domain_blocks db WHERE db.domain = instances.domain)'
+
+  PublicPeerDomains = column 'SELECT domain FROM instances WHERE {searchable} ORDER BY domain'
+
+  PeerPrefix = column <<~SQL
+    SELECT domain FROM instances WHERE {searchable} AND domain ILIKE :pattern ORDER BY domain LIMIT :limit
   SQL
 
-  Rows.optional(:searchable, "AND NOT EXISTS (SELECT 1 FROM domain_blocks db WHERE db.domain = instances.domain)")
-    .optional(:matches_domain, 'AND domain LIKE :matches_pattern')
-    .optional(:domain_starts_with, 'AND domain ILIKE :starts_pattern')
-    .optional(:subdomains, "AND reverse('.' || domain) LIKE reverse(:subdomain_pattern)")
-    .optional(:domains_in, 'AND domain = ANY(:domains::varchar[])')
-    .optional(:with_domain_follows, <<~SQL)
-      AND domain = ANY(:domains::varchar[]) AND EXISTS (
-        SELECT 1
-        FROM follows
-        JOIN accounts ON follows.account_id = accounts.id OR follows.target_account_id = accounts.id
-        WHERE accounts.domain = instances.domain
-      )
-    SQL
-
-  # Bounded keyset batches for Chewy importers walking the searchable view.
-  Batch = many <<~SQL
-    SELECT {columns} FROM instances
-    WHERE TRUE
-      /*searchable*/
-      /*after_domain*/
-    ORDER BY domain ASC
-    LIMIT :limit
+  DomainFamily = column <<~SQL
+    SELECT domain FROM instances WHERE reverse('.' || domain) LIKE reverse(:subdomain_pattern) ORDER BY domain
   SQL
 
-  Batch.optional(:searchable, "AND NOT EXISTS (SELECT 1 FROM domain_blocks db WHERE db.domain = instances.domain)")
-    .optional(:after_domain, 'AND domain > :after_domain')
+  DomainsWithFollows = column <<~SQL
+    SELECT domain FROM instances WHERE domain = ANY(:domains::varchar[]) AND EXISTS (
+      SELECT 1 FROM follows
+      JOIN accounts ON follows.account_id = accounts.id OR follows.target_account_id = accounts.id
+      WHERE accounts.domain = instances.domain
+    ) ORDER BY domain
+  SQL
+
+  SearchableBatch = many <<~SQL
+    SELECT {columns} FROM instances WHERE {searchable} /*after_domain*/ ORDER BY domain LIMIT :limit
+  SQL
+  SearchableBatch.optional(:after_domain, 'AND domain > :after_domain')
 
   # Admin::InstancesController filters via InstanceFilter. The three row
   # statements keep the ordering column in the FROM clause explicitly: each

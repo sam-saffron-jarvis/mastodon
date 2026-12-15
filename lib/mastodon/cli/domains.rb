@@ -113,7 +113,7 @@ module Mastodon::CLI
       processed       = Concurrent::AtomicFixnum.new(0)
       failed          = Concurrent::AtomicFixnum.new(0)
       start_at        = Time.now.to_f
-      seed            = start ? [start] : Instance.pluck(:domain)
+      seed            = start ? [start] : Instance.domains
       blocked_domains = /\.?(#{Regexp.union(domain_block_suspended_domains).source})$/
       progress        = create_progress_bar
 

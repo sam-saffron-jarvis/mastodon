@@ -2,7 +2,7 @@
 
 class Importer::InstancesIndexImporter < Importer::BaseImporter
   def import!
-    Instance.searchable.find_in_batches(batch_size: @batch_size) do |tmp|
+    Instance.each_searchable_batch(batch_size: @batch_size) do |tmp|
       in_work_unit(tmp) do |instances|
         bulk = build_bulk_body(instances)
 

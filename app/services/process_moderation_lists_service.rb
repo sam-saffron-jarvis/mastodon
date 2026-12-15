@@ -15,7 +15,7 @@ class ProcessModerationListsService < BaseService
       # 1. apply automatic suggestions, if possible/needed
       if subscription.apply_automatically
         if subscription.preserve_relationships
-          domains_with_follows = Instance.with_domain_follows(advisories.filter_map { |advisory| advisory.target_key if advisory.target_type == 'domain' && advisory.action == 'reject' }).pluck(:domain)
+          domains_with_follows = Instance.domains_with_follows(advisories.filter_map { |advisory| advisory.target_key if advisory.target_type == 'domain' && advisory.action == 'reject' })
         end
 
         advisories.delete_if do |advisory|

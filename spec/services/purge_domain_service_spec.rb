@@ -23,7 +23,7 @@ RSpec.describe PurgeDomainService do
     end
 
     def domain_instance_exists
-      Instance.exists?(domain: domain)
+      Instance.known_domain?(domain)
     end
   end
 

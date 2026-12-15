@@ -47,10 +47,7 @@ class Instance
       end
     end
 
-    def find_by(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      domain = attrs[:domain]
-      domain = attrs[:id] if domain.nil? && attrs.key?(:id)
+    def lookup(domain)
       return if domain.nil?
 
       row = read { |db| InstanceQueries::FindByDomain.call(db, domain: domain.to_s) }
@@ -59,21 +56,14 @@ class Instance
 
     def find(id)
       domain = id.respond_to?(:domain) ? id.domain : id
-      record = find_by(domain: domain)
-      return record if record
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Instance with 'id'=#{id.inspect}"
+      lookup(domain) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Instance with 'id'=#{id.inspect}")
     end
 
-    def find_or_initialize_by(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      find_by(attrs) || new(attrs.slice(:domain, :accounts_count))
+    def for_moderation(domain)
+      lookup(domain) || new(domain:)
     end
 
-    def exists?(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      domain = attrs[:domain]
-      domain = attrs[:id] if domain.nil? && attrs.key?(:id)
+    def known_domain?(domain)
       return false if domain.nil?
 
       read { |db| !InstanceQueries::ExistsByDomain.call(db, domain: domain.to_s).nil? }
@@ -83,215 +73,55 @@ class Instance
       read { |db| InstanceQueries::Count.call(db) }
     end
 
-    def pluck(*columns)
-      all.pluck(*columns)
+    def domains
+      read { |db| InstanceQueries::Domains.call(db) }
     end
 
-    def all
-      Collection.new
+    def public_peer_domains
+      read { |db| InstanceQueries::PublicPeerDomains.call(db) }
     end
 
-    def where(attributes = {})
-      Collection.new.tap { |c| c.apply_where(attributes) }
+    def search_peer_domains(prefix, limit:)
+      escaped = prefix.to_s.gsub(/[\\%_]/) { |char| "\\#{char}" }
+      pattern = "#{escaped}%"
+      read { |db| InstanceQueries::PeerPrefix.call(db, pattern:, limit:) }
     end
 
-    def searchable
-      Collection.new.tap(&:searchable!)
+    def domain_family(domain)
+      subdomain_pattern = "%.#{domain}"
+      read { |db| InstanceQueries::DomainFamily.call(db, subdomain_pattern:) }
     end
 
-    def matches_domain(value)
-      Collection.new.tap { |c| c.matches_domain!(value) }
+    def domains_with_follows(domains)
+      return [] if domains.empty?
+
+      read { |db| InstanceQueries::DomainsWithFollows.call(db, domains: Array(domains).map(&:to_s)) }
     end
 
-    def domain_starts_with(value)
-      Collection.new.tap { |c| c.domain_starts_with!(value) }
-    end
+    def each_searchable_batch(batch_size: 1_000)
+      return enum_for(__method__, batch_size:) unless block_given?
 
-    def by_domain_and_subdomains(domain)
-      Collection.new.tap { |c| c.by_domain_and_subdomains!(domain) }
-    end
+      after_domain = nil
+      loop do
+        rows = read do |db|
+          query = InstanceQueries::SearchableBatch
+          if after_domain
+            query.variant(:after_domain).call(db, limit: batch_size, after_domain:)
+          else
+            query.call(db, limit: batch_size)
+          end
+        end
+        break if rows.empty?
 
-    def with_domain_follows(domains)
-      Collection.new.tap { |c| c.with_domain_follows!(domains) }
+        yield rows.map { |row| from_row(row) }
+        break if rows.size < batch_size
+
+        after_domain = rows.last.domain
+      end
     end
 
     def from_row(row)
       instantiate(domain: row.domain, accounts_count: row.accounts_count)
-    end
-  end
-
-  # Explicit immutable chain for the stock Instance scopes. It only exposes
-  # the finite query shapes callers need; each terminal method runs a named
-  # statement in InstanceQueries.
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters
-    end
-
-    def searchable!
-      @filters = @filters.merge(searchable: true)
-      self
-    end
-
-    def apply_where(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:domain)
-        @filters = @filters.merge(domains: Array(attrs[:domain]).map(&:to_s))
-      elsif attrs.key?(:id)
-        @filters = @filters.merge(domains: Array(attrs[:id]).map(&:to_s))
-      else
-        raise ArgumentError, "Unsupported Instance condition: #{attributes.inspect}"
-      end
-      self
-    end
-
-    def where(attributes = {})
-      apply_where(attributes)
-    end
-
-    def matches_domain!(value)
-      @filters = @filters.merge(matches_pattern: "%#{value}%")
-      self
-    end
-
-    def matches_domain(value)
-      matches_domain!(value)
-    end
-
-    def domain_starts_with!(value)
-      @filters = @filters.merge(starts_pattern: "#{value.to_s.gsub(/[\\%_]/) { |char| "\\#{char}" }}%")
-      self
-    end
-
-    def domain_starts_with(value)
-      domain_starts_with!(value)
-    end
-
-    def by_domain_and_subdomains!(domain)
-      @filters = @filters.merge(subdomain_pattern: "%.#{domain}")
-      self
-    end
-
-    def by_domain_and_subdomains(domain)
-      by_domain_and_subdomains!(domain)
-    end
-
-    def with_domain_follows!(domains)
-      @filters = @filters.merge(with_domain_follows: Array(domains).map(&:to_s))
-      self
-    end
-
-    def with_domain_follows(domains)
-      with_domain_follows!(domains)
-    end
-
-    def limit(count)
-      @limit = count
-      self
-    end
-
-    def pluck(*columns)
-      columns = columns.map(&:to_sym)
-      values = to_a.map { |record| columns.map { |column| record.public_send(column) } }
-      columns.size == 1 ? values.map(&:first) : values
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @to_a ||= load_rows.map { |row| Instance.from_row(row) }.then { |records| @limit ? records.first(@limit) : records }
-    end
-    alias to_ary to_a
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def find_in_batches(batch_size: 1000)
-      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
-
-      if searchable_only?
-        after = nil
-        loop do
-          parts = [:searchable]
-          binds = { limit: batch_size }
-          unless after.nil?
-            parts << :after_domain
-            binds[:after_domain] = after
-          end
-          rows = Instance.read { |db| InstanceQueries::Batch.variant(*parts).call(db, **binds) }
-          break if rows.empty?
-
-          yield rows.map { |row| Instance.from_row(row) }
-          break if rows.size < batch_size
-
-          after = rows.last.domain
-        end
-      else
-        to_a.each_slice(batch_size) { |batch| yield batch }
-      end
-    end
-
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def exists? = !to_a.empty?
-    def size = to_a.size
-    alias length size
-    def count = to_a.size
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def map(&block) = to_a.map(&block)
-    def [](index) = to_a[index]
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    private
-
-    def searchable_only?
-      @filters.keys == [:searchable] && @limit.nil?
-    end
-
-    def load_rows
-      parts = []
-      binds = {}
-      if @filters[:searchable]
-        parts << :searchable
-      end
-      if @filters.key?(:matches_pattern)
-        parts << :matches_domain
-        binds[:matches_pattern] = @filters[:matches_pattern]
-      end
-      if @filters.key?(:starts_pattern)
-        parts << :domain_starts_with
-        binds[:starts_pattern] = @filters[:starts_pattern]
-      end
-      if @filters.key?(:subdomain_pattern)
-        parts << :subdomains
-        binds[:subdomain_pattern] = @filters[:subdomain_pattern]
-      end
-      if @filters.key?(:domains)
-        parts << :domains_in
-        binds[:domains] = @filters[:domains]
-      end
-      if @filters.key?(:with_domain_follows)
-        parts << :with_domain_follows
-        binds[:domains] = @filters[:with_domain_follows]
-      end
-      Instance.read { |db| InstanceQueries::Rows.variant(*parts).call(db, **binds) }
     end
   end
 

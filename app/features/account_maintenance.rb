@@ -22,7 +22,7 @@ module AccountMaintenance
   end
 
   def domain_batches(domain)
-    domains = Instance.by_domain_and_subdomains(domain).pluck(:domain)
+    domains = Instance.domain_family(domain)
     batches(Queries::OnDomains, [], domains:)
   end
 

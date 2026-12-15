@@ -1718,7 +1718,7 @@ class Account
   def requires_review_notification? = requires_review? && !requested_review?
 
   def refresh_instances_view
-    return if domain.nil? || Instance.exists?(domain: domain)
+    return if domain.nil? || Instance.known_domain?(domain)
 
     Instance.refresh
     canonical_email_domain = PublicSuffix.domain(domain, ignore_private: true)

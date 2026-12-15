@@ -2,7 +2,7 @@
 
 class DomainBlockAccounts
   def initialize(block)
-    @domains = Instance.by_domain_and_subdomains(block.domain).pluck(:domain)
+    @domains = Instance.domain_family(block.domain)
     @created_at = block.created_at
   end
 

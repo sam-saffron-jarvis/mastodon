@@ -47,7 +47,7 @@ module Admin
         next
       end
 
-      @warning_domains = instances_from_imported_blocks.pluck(:domain)
+      @warning_domains = Instance.domains_with_follows(@domain_blocks.map(&:domain))
     rescue ActionController::ParameterMissing
       flash.now[:alert] = I18n.t('admin.export_domain_blocks.no_file')
       set_dummy_import!
@@ -55,10 +55,6 @@ module Admin
     end
 
     private
-
-    def instances_from_imported_blocks
-      Instance.with_domain_follows(@domain_blocks.map(&:domain))
-    end
 
     def export_filename
       'domain_blocks.csv'

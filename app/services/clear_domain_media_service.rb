@@ -23,7 +23,7 @@ class ClearDomainMediaService < BaseService
   end
 
   def clear_account_attachments!
-    domains = Instance.by_domain_and_subdomains(blocked_domain).pluck(:domain)
+    domains = Instance.domain_family(blocked_domain)
     after_id = 0
     loop do
       rows = DomainBlock.read { |db| DomainBlockQueries::MediaBatch.call(db, domains:, after_id:) }

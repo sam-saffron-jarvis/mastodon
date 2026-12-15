@@ -40,7 +40,7 @@ class Api::V1::Peers::SearchController < Api::BaseController
       }).limit(LIMIT).pluck(:domain)
     else
       domain = normalized_domain
-      @domains = Instance.searchable.domain_starts_with(domain).limit(LIMIT).pluck(:domain)
+      @domains = Instance.search_peer_domains(domain, limit: LIMIT)
     end
   rescue Addressable::URI::InvalidURIError
     @domains = []

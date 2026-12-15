@@ -346,7 +346,7 @@ module NativeDomainAllow
 
     # DomainMaterializable#refresh_instances_view, called after commit.
     def materialize(domain)
-      return if domain.nil? || Instance.exists?(domain: domain)
+      return if domain.nil? || Instance.known_domain?(domain)
 
       Instance.refresh
       second_and_top_level_domain = PublicSuffix.domain(domain, ignore_private: true)

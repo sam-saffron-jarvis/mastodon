@@ -187,11 +187,11 @@ RSpec.describe NativeDomainAllow do
     after { cleanup_keys }
 
     it 'refreshes the instances view and records the unique subdomain after commit' do
-      expect(Instance.exists?(domain: 'probe-materialise.example')).to be false
+      expect(Instance.known_domain?('probe-materialise.example')).to be false
 
       described_class.create!(domain: 'probe-materialise.example')
 
-      expect(Instance.exists?(domain: 'probe-materialise.example')).to be true
+      expect(Instance.known_domain?('probe-materialise.example')).to be true
       with_redis do |redis|
         expect(redis.pfcount('unique_subdomains_for:probe-materialise.example')).to eq 1
         expect(redis.ttl('unique_subdomains_for:probe-materialise.example')).to be_positive
@@ -211,10 +211,10 @@ RSpec.describe NativeDomainAllow do
     it 'defers the effects until the caller transaction commits' do
       ApplicationRecord.transaction do
         described_class.create!(domain: 'probe-deferred.example')
-        expect(Instance.exists?(domain: 'probe-deferred.example')).to be false
+        expect(Instance.known_domain?('probe-deferred.example')).to be false
       end
 
-      expect(Instance.exists?(domain: 'probe-deferred.example')).to be true
+      expect(Instance.known_domain?('probe-deferred.example')).to be true
       with_redis { |redis| expect(redis.exists?('unique_subdomains_for:probe-deferred.example')).to be true }
     end
 
@@ -226,18 +226,18 @@ RSpec.describe NativeDomainAllow do
         end
       end.to_not change(described_class, :count)
 
-      expect(Instance.exists?(domain: 'probe-rollback.example')).to be false
+      expect(Instance.known_domain?('probe-rollback.example')).to be false
       with_redis { |redis| expect(redis.exists?('unique_subdomains_for:probe-rollback.example')).to be false }
     end
 
     it 'does not refresh the instances view on destroy' do
       record = described_class.create!(domain: 'probe-destroy.example')
-      expect(Instance.exists?(domain: 'probe-destroy.example')).to be true
+      expect(Instance.known_domain?('probe-destroy.example')).to be true
 
       described_class.destroy(record)
 
       expect(record).to be_destroyed
-      expect(Instance.exists?(domain: 'probe-destroy.example')).to be true
+      expect(Instance.known_domain?('probe-destroy.example')).to be true
       expect(described_class.count).to eq 0
     end
   end

@@ -58,7 +58,7 @@ module Admin
     private
 
     def set_instance
-      @instance = Instance.find_or_initialize_by(domain: normalized_domain)
+      @instance = Instance.for_moderation(normalized_domain)
     end
 
     def normalized_domain
@@ -78,7 +78,7 @@ module Admin
     end
 
     def filtered_instances
-      InstanceFilter.new(limited_federation_mode? ? { allowed: true } : filter_params).results
+      InstanceFilter.new(limited_federation_mode? ? { allowed: true } : filter_params)
     end
 
     def filter_params
