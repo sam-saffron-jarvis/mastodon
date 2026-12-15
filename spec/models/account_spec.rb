@@ -5,6 +5,20 @@ require 'rails_helper'
 RSpec.describe Account do
   it_behaves_like 'Reviewable'
 
+  it 'persists profile fields as JSON arrays accessible to SQL on insert and update', :aggregate_failures do
+    account = Fabricate(:account, fields: [{ name: 'Mood', value: 'Happy' }])
+    read = lambda do
+      ApplicationRecord.with_connection do |connection|
+        connection.raw_connection.exec_params("SELECT jsonb_typeof(fields), fields #>> '{0,value}' FROM accounts WHERE id = $1", [account.id]).values.first
+      end
+    end
+
+    expect(read.call).to eq(%w(array Happy))
+    account.update!(fields: [{ name: 'Mood', value: 'Excited' }])
+    expect(read.call).to eq(%w(array Excited))
+    expect(account.reload.fields.first.value).to eq('Excited')
+  end
+
   describe 'account relationships' do
     let(:owner) { Fabricate(:account) }
     let(:other) { Fabricate(:account) }

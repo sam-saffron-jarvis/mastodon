@@ -1349,13 +1349,9 @@ class Account
   private :raw_attribute
 
   def attributes_for_database
-    attrs = {}
-    COLUMN_NAMES.each do |column|
-      value = raw_attribute(column)
-      value = JSON.generate(value) if column == 'fields'
-      attrs[column.to_sym] = value
-    end
-    attrs
+    # qsql encodes the jsonb bind. Pre-encoding fields stores a string,
+    # invisible to JSON operators and readers outside this model.
+    COLUMN_NAMES.to_h { |column| [column.to_sym, raw_attribute(column)] }
   end
 
   def current_attributes
