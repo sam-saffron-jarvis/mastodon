@@ -6,8 +6,8 @@ class ActivityPub::Activity::Block < ActivityPub::Activity
 
     return if target_account.nil? || !target_account.local?
 
-    if @account.blocking?(target_account)
-      @account.block_relationships.find_by(target_account: target_account).update(uri: @json['id']) if @json['id'].present?
+    if (existing = Relationships::Blocks::Lifecycle.find_pair(@account, target_account))
+      Relationships::Blocks::Lifecycle.update_federation_uri!(existing, @json['id']) if @json['id'].present?
       return
     end
 
@@ -16,8 +16,9 @@ class ActivityPub::Activity::Block < ActivityPub::Activity
     RejectFollowService.new.call(target_account, @account) if target_account.requested?(@account)
 
     unless delete_arrived_first?(@json['id'])
-      BlockWorker.perform_async(@account.id, target_account.id)
-      @account.block!(target_account, uri: @json['id'])
+      block = @account.block!(target_account, uri: @json['id'])
+      ApplicationRecord.current_transaction.after_commit { BlockWorker.perform_async(@account.id, target_account.id) }
+      block
     end
   end
 end

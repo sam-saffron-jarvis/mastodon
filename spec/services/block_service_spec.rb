@@ -67,5 +67,20 @@ RSpec.describe BlockService do
       expect(a_request(:post, 'http://example.com/inbox'))
         .to have_been_made.once
     end
+
+    it 'does not queue block effects or persist a block when the caller rolls back', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+      sender
+      bob
+      expect(BlockWorker).not_to receive(:perform_async)
+      expect(ActivityPub::DeliveryWorker).not_to receive(:perform_async)
+
+      ApplicationRecord.transaction do
+        subject.call(sender, bob)
+        expect(sender).to be_blocking(bob)
+        raise ActiveRecord::Rollback
+      end
+
+      expect(sender).not_to be_blocking(bob)
+    end
   end
 end

@@ -34,6 +34,27 @@ RSpec.describe Block do
     end
   end
 
+  it 'returns the same persisted block when the pair is already blocked', :aggregate_failures do
+    account = Fabricate(:account)
+    target = Fabricate(:account)
+    original = account.block!(target, uri: 'https://example.org/blocks/original')
+
+    expect(account.block!(target, uri: 'https://example.org/blocks/repeated'))
+      .to have_attributes(id: original.id, uri: original.uri)
+    expect(account.block_relationships.count).to eq(1)
+  end
+
+  it 'does not remove a refreshed block when an obsolete federation URI is undone', :aggregate_failures do
+    account = Fabricate(:remote_account)
+    target = Fabricate(:account)
+    original = account.block!(target, uri: 'https://example.org/blocks/original')
+    receipt = 'https://example.org/blocks/new'
+    Relationships::Blocks::Lifecycle.update_federation_uri!(original, receipt)
+
+    expect(UnblockService.new.call(account, target, expected_block: original)).to be_nil
+    expect(Relationships::Blocks::Lifecycle.find_pair(account, target)).to have_attributes(id: original.id, uri: receipt)
+  end
+
   it 'removes blocking cache after creation' do
     account = Fabricate(:account)
     target_account = Fabricate(:account)

@@ -68,13 +68,11 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def try_undo_block
-    block = @account.block_relationships.find_by(uri: object_uri)
-    if block.present?
-      UnblockService.new.call(@account, block.target_account)
-      true
-    else
-      false
-    end
+    block = Relationships::Blocks::Lifecycle.find_by_federation_uri(@account, object_uri)
+    return false unless block
+
+    # A newer Block may have replaced this URI while the Undo was in flight.
+    UnblockService.new.call(@account, block.target_account, expected_block: block).present?
   end
 
   def undo_announce

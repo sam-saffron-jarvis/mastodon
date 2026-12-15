@@ -2801,7 +2801,7 @@ class Account
   end
 
   def request_follow!(other_account, **) = FollowRequests.request!(self, other_account, **)
-  def block!(other_account, uri: nil) = block_relationships.create_with(uri: uri).find_or_create_by!(target_account: other_account)
+  def block!(other_account, uri: nil) = Relationships::Blocks::Lifecycle.block!(self, other_account, uri:)
   def mute!(other_account, notifications: nil, duration: 0) = NativeMute.mute!(self, other_account, notifications: notifications, duration: duration)
   def mute_conversation!(conversation) = NativeConversationMute.mute(id, conversation)
   def block_domain!(other_domain) = AccountDomainBlock.block!(id, other_domain)
@@ -2810,10 +2810,7 @@ class Account
     Follow.find_pair(self, other_account)&.destroy
   end
 
-  def unblock!(other_account)
-    block = block_relationships.find_by(target_account: other_account)
-    block&.destroy
-  end
+  def unblock!(other_account) = Relationships::Blocks::Lifecycle.unblock!(self, other_account)
 
   def unmute!(other_account) = NativeMute.unmute!(self, other_account)
   def unmute_conversation!(conversation) = NativeConversationMute.unmute(id, conversation)

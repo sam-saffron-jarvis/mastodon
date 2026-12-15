@@ -445,6 +445,9 @@ module Mastodon
         AccountRelationshipSeveranceEventQueries::InsertWithId
         AccountRelationshipSeveranceEventQueries::UpdateAll
         AccountRelationshipSeveranceEventQueries::Delete
+        Relationships::Blocks::Queries::InsertPair
+        Relationships::Blocks::Queries::UpdateFederationUri
+        Relationships::Blocks::Queries::DeletePair
         BlockQueries::Insert
         BlockQueries::InsertWithId
         BlockQueries::UpdateAll

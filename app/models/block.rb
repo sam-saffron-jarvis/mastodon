@@ -570,14 +570,21 @@ class Block
     return self if destroyed?
 
     affected = self.class.write { |db| BlockQueries::Delete.call(db, id:) } if persisted?
-    @destroyed = true
     if affected&.positive?
-      self.class.current_transaction.after_rollback { @destroyed = false }
-      self.class.current_transaction.after_commit { invalidate_caches }
+      transaction = self.class.current_transaction
+      mark_destroyed!(transaction)
+      transaction.after_commit { invalidate_caches }
+    else
+      @destroyed = true
     end
     self
   end
   alias destroy! destroy
+
+  def mark_destroyed!(transaction)
+    @destroyed = true
+    transaction.after_rollback { @destroyed = false }
+  end
 
   def delete
     self.class.write { |db| BlockQueries::Delete.call(db, id: id) }
