@@ -29,10 +29,6 @@ module CustomEmojiCategoryQueries
     SELECT {columns} FROM custom_emoji_categories WHERE name = :name LIMIT 1 FOR UPDATE
   SQL
 
-  LockByNullName = one <<~SQL.squish
-    SELECT {columns} FROM custom_emoji_categories WHERE name IS NULL LIMIT 1 FOR UPDATE
-  SQL
-
   ByName = many <<~SQL.squish
     SELECT {columns} FROM custom_emoji_categories WHERE name = :name
   SQL

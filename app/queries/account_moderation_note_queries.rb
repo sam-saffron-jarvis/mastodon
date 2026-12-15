@@ -31,14 +31,6 @@ module AccountModerationNoteQueries
     RETURNING #{COLUMNS}
   SQL
 
-  ReassignAccountId = exec <<~SQL
-    UPDATE account_moderation_notes SET account_id = :value, updated_at = :updated_at WHERE id = :id
-  SQL
-
-  ReassignTargetAccountId = exec <<~SQL
-    UPDATE account_moderation_notes SET target_account_id = :value, updated_at = :updated_at WHERE id = :id
-  SQL
-
   Delete = exec 'DELETE FROM account_moderation_notes WHERE id = :id'
 
   DeleteForTargetAccounts = exec <<~SQL

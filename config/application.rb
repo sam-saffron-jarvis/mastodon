@@ -126,6 +126,27 @@ module Mastodon
         InstanceTerms::Queries::RequireInterstitial
         InstanceTerms::Queries::Delete
       ).freeze,
+      warning_preset_write: %w(
+        AccountWarningPresetQueries::Insert
+        AccountWarningPresetQueries::InsertWithId
+        AccountWarningPresetQueries::Update[action_category]
+        AccountWarningPresetQueries::Update[action_category,text]
+        AccountWarningPresetQueries::Update[action_category,text,title]
+        AccountWarningPresetQueries::Update[action_category,title]
+        AccountWarningPresetQueries::Update[text]
+        AccountWarningPresetQueries::Update[text,title]
+        AccountWarningPresetQueries::Update[title]
+        AccountWarningPresetQueries::Delete
+      ).freeze,
+      custom_emoji_category_write: %w(
+        CustomEmojiCategoryQueries::Insert
+        CustomEmojiCategoryQueries::InsertWithId
+        CustomEmojiCategoryQueries::LockByName
+        CustomEmojiCategoryQueries::Update[featured_emoji_id]
+        CustomEmojiCategoryQueries::Update[featured_emoji_id,name]
+        CustomEmojiCategoryQueries::Update[name]
+        CustomEmojiCategoryQueries::Delete
+      ).freeze,
       cache_recount: %w(
         CounterRecount::Queries::RecountAccounts
         CounterRecount::Queries::RecountStatuses

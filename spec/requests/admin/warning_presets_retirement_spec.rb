@@ -25,9 +25,9 @@ RSpec.describe 'Admin warning preset retirement' do
       expect(response).to redirect_to(admin_warning_presets_path)
 
       created = AccountWarningPreset.alphabetic.find { |item| item.text == 'New text' }
-      patch admin_warning_preset_path(created), params: { account_warning_preset: { text: 'Updated text' } }
+      patch admin_warning_preset_path(created), params: { account_warning_preset: { title: 'Updated', text: 'Updated text', action_category: 'suspend' } }
       expect(response).to redirect_to(admin_warning_presets_path)
-      expect(AccountWarningPreset.find(created.id).text).to eq('Updated text')
+      expect(AccountWarningPreset.find(created.id)).to have_attributes(title: 'Updated', text: 'Updated text', action_category: 'suspend')
 
       expect do
         delete admin_warning_preset_path(created)

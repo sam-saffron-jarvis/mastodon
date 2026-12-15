@@ -290,22 +290,16 @@ class CustomEmojiCategory
       # save already uses requires_new. Its transaction has rolled back;
       # recover on the caller's connection without creating another savepoint.
       category_name = attrs.fetch(:name)
+      # The ordinary unique index does not conflict on NULL names.
+      raise error if category_name.nil?
+
       row = ApplicationRecord.with_connection(prevent_permanent_checkout: true) do |connection|
-        locked = connection.transaction_open?
-        read do |db|
-          if category_name.nil?
-            query = locked ? CustomEmojiCategoryQueries::LockByNullName : CustomEmojiCategoryQueries::FindByNullName
-            query.call(db)
-          else
-            query = locked ? CustomEmojiCategoryQueries::LockByName : CustomEmojiCategoryQueries::FindByName
-            query.call(db, name: category_name)
-          end
-        end
+        query = connection.transaction_open? ? CustomEmojiCategoryQueries::LockByName : CustomEmojiCategoryQueries::FindByName
+        read { |db| query.call(db, name: category_name) }
       end
       return from_row(row) if row
 
-      predicate = category_name.nil? ? 'IS NULL' : '= $1'
-      message = "Couldn't find #{name} with [WHERE \"custom_emoji_categories\".\"name\" #{predicate}]"
+      message = "Couldn't find #{name} with [WHERE \"custom_emoji_categories\".\"name\" = $1]"
       raise Mastodon::Persistence::RecordNotFound.new(message, name, 'id')
     end
 
