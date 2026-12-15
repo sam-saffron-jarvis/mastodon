@@ -63,12 +63,14 @@ RSpec.describe ReblogService do
       ApplicationRecord.transaction do
         boost = subject.call(alice, original, with_rate_limit: true)
         expect(subject.call(alice, original, with_rate_limit: true).id).to eq(boost.id)
-        expect(original.reload.reblogs_count).to eq(1)
-        expect(alice.reload.statuses_count).to eq(1)
+        expect(original.reload.reblogs_count).to eq(0)
+        expect(alice.reload.statuses_count).to eq(0)
         expect(remaining).to eq('299')
         expect_no_boost_jobs(boost)
       end
 
+      expect(original.reload.reblogs_count).to eq(1)
+      expect(alice.reload.statuses_count).to eq(1)
       expect(Fasp::AnnounceContentLifecycleEventWorker).to have_enqueued_sidekiq_job(boost.uri, 'new').once
       expect(Fasp::AnnounceTrendWorker).to have_enqueued_sidekiq_job(original.id, 'reblog').once
       expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', boost.id).once
@@ -78,14 +80,14 @@ RSpec.describe ReblogService do
       expect(remaining).to eq('299')
     end
 
-    it 'rolls back counters, conversation, quota, and all boost effects', :aggregate_failures do
+    it 'rolls back the conversation and quota without touching counters or emitting boost effects', :aggregate_failures do
       original
       alice
       conversations = Conversation.count
       boost = nil
       ApplicationRecord.transaction do
         boost = subject.call(alice, original, with_rate_limit: true)
-        expect(original.reload.reblogs_count).to eq(1)
+        expect(original.reload.reblogs_count).to eq(0)
         expect(remaining).to eq('299')
         expect_no_boost_jobs(boost)
         raise ActiveRecord::Rollback
@@ -110,11 +112,33 @@ RSpec.describe ReblogService do
 
       expect { subject.call(alice, original, with_rate_limit: true) }.to raise_error(ActiveRecord::ConnectionFailed, 'lost boost COMMIT reply')
       boost = Reblogs::Persistence.find_owned(alice.id, original.id)
-      expect(boost).to have_attributes(account_id: alice.id, reblog_of_id: original.id)
-      expect(original.reload.reblogs_count).to eq(1)
-      expect(alice.reload.statuses_count).to eq(1)
+      expect(boost).to have_attributes(account_id: alice.id, reblog_of_id: original.id, uri: nil)
+      expect(original.reload.reblogs_count).to eq(0)
+      expect(alice.reload.statuses_count).to eq(0)
       expect(remaining).to eq('299')
       expect_no_boost_jobs(boost)
+    end
+
+    it 'keeps the committed boost, account increment, and webhook when the related counter fails', :aggregate_failures do
+      original
+      alice
+      conversations = Conversation.count
+      expect(StatusGraphQueries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: original.id, replies_delta: 0, reblogs_delta: 1).once.and_wrap_original do |_increment, db, **|
+        db.pg.exec('SELECT 1 / 0').clear
+      end
+
+      expect { subject.call(alice, original, with_rate_limit: true) }.to raise_error(PG::DivisionByZero)
+      boost = Reblogs::Persistence.find_owned(alice.id, original.id)
+      expect(boost).to have_attributes(account_id: alice.id, reblog_of_id: original.id, uri: nil)
+      expect(Conversation.count).to eq(conversations + 1)
+      expect(alice.reload.statuses_count).to eq(1)
+      expect(original.reload.reblogs_count).to eq(0)
+      expect(remaining).to eq('299')
+      expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', boost.id).once
+      expect(Fasp::AnnounceTrendWorker).not_to have_enqueued_sidekiq_job(original.id, 'reblog')
+      expect(DistributionWorker).not_to have_enqueued_sidekiq_job(boost.id)
+      expect(ActivityPub::DistributionWorker).not_to have_enqueued_sidekiq_job(boost.id)
+      expect(LocalNotificationWorker).not_to have_enqueued_sidekiq_job(original.account_id, boost.id, 'Status', 'reblog')
     end
 
     def remaining

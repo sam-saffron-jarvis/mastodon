@@ -24,6 +24,21 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
     expect { Status.with_discarded.find(boost.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
   end
 
+  it 'runs the local update webhook before the confirmed removal intent', :aggregate_failures do
+    expect(TriggerWebhookWorker).to receive(:perform_async).with('status.updated', 'Status', boost.id).once.ordered.and_call_original
+    expect(RemovalWorker).to receive(:perform_async).with(boost.id).once.ordered.and_call_original
+
+    ApplicationRecord.transaction do
+      expect(undo.count).to eq(0)
+      expect(Status.with_discarded.find(boost.id)).to be_discarded
+      expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.updated', 'Status', boost.id)
+      expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+    end
+
+    expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.updated', 'Status', boost.id).once
+    expect(RemovalWorker).to have_enqueued_sidekiq_job(boost.id).once
+  end
+
   it 'leaves the original and worker untouched when the caller rolls back', :aggregate_failures do
     ApplicationRecord.transaction do
       expect(undo.count).to eq(0)
@@ -34,6 +49,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
 
     expect(Status.find(boost.id)).not_to be_discarded
     expect(target.reload.reblogs_count).to eq(1)
+    expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.updated', 'Status', boost.id)
     expect(RemovalWorker).not_to have_enqueued_sidekiq_job
   end
 

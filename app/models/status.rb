@@ -1630,7 +1630,7 @@ class Status
     if was_new
       self.class.write do |db, transaction|
         insert_record(db)
-        after_create(db, transaction)
+        after_create
         if transaction.respond_to?(:after_commit)
           transaction.after_commit do
             @rate_limit_recorded = false
@@ -1899,7 +1899,7 @@ class Status
   def persist_discard(include_already_discarded:)
     return false unless persisted?
 
-    discard_time = self.class.write do |db|
+    discard_time = self.class.write do |db, transaction|
       current = StatusGraphQueries::LockStatus.call(db, id: id)
       next if current.nil? || (current.deleted_at && !include_already_discarded)
 
@@ -1908,6 +1908,7 @@ class Status
       if current.reblog_of_id.nil?
         StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: now, old_deleted_at: current.deleted_at)
       end
+      transaction.after_commit { after_update_commit }
       now
     end
     return false unless discard_time
@@ -2141,17 +2142,17 @@ class Status
     value
   end
 
-  def after_create(db, transaction)
+  def after_create
     update_conversation if conversation && in_reply_to_id.nil?
-    store_uri if local? && uri.nil?
-    increment_counter_caches(db, transaction)
     record_rate_limit if rate_limit? && account&.local?
   end
 
   def after_create_commit
     reset_active_mentions
-    update_statistics if local?
     trigger_create_webhooks if local?
+    increment_counter_caches
+    store_uri if local?
+    update_statistics if local?
     announce_new_content_to_subscribed_fasp
     announce_trends_to_subscribed_fasp
   end
@@ -2248,13 +2249,14 @@ class Status
     ActivityTracker.increment('activity:statuses:local')
   end
 
-  def increment_counter_caches(db, transaction)
+  def increment_counter_caches
     return if direct_visibility?
 
-    created = [created_at, Time.now.utc].min
-    stat = StatusGraphQueries::IncrementAccountStatusCount.call(db, account_id: account_id, status_created_at: created)
-    preload_written_account_stat(stat, transaction)
-    adjust_related_status_counters(db, StatusGraphQueries::IncrementStatusStatCount)
+    # The stock callbacks commit the account increment before touching a
+    # related status. A related counter failure must not undo the post.
+    account&.increment_count!(:statuses_count, status_created_at: created_at)
+    reblog&.increment_count!(:reblogs_count) if reblog?
+    thread&.increment_count!(:replies_count) if in_reply_to_id && distributable?
   end
 
   def destroy_favourite_entries

@@ -634,16 +634,6 @@ module StatusGraphQueries
     RETURNING *
   SQL
 
-  IncrementAccountStatusCount = one <<~SQL
-    INSERT INTO account_stats (account_id, statuses_count, last_status_at, created_at, updated_at)
-    VALUES (:account_id, 1, :status_created_at, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    ON CONFLICT (account_id) DO UPDATE
-    SET statuses_count = account_stats.statuses_count + 1,
-        updated_at = CURRENT_TIMESTAMP,
-        last_status_at = GREATEST(account_stats.last_status_at, EXCLUDED.last_status_at)
-    RETURNING *
-  SQL
-
   DecrementStatusStatCount = exec <<~SQL
     UPDATE status_stats SET
       replies_count = GREATEST(replies_count - :replies_delta, 0),

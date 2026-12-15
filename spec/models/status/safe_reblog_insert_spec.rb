@@ -15,10 +15,12 @@ RSpec.describe 'Boost creation persistence', :clean_committed_records, use_trans
       boost.save!
 
       expect(boost.id >> 16).to eq(transaction_ms)
-      expect(boost.reload).to have_attributes(account_id: account.id, reblog_of_id: target.id, text: '', visibility: 'public', uri: be_present)
+      expect(boost.reload).to have_attributes(account_id: account.id, reblog_of_id: target.id, text: '', visibility: 'public', uri: nil)
       expect(boost.conversation).to have_attributes(parent_status_id: boost.id, parent_account_id: account.id)
-      expect(target.reload.reblogs_count).to eq(1)
+      expect(target.reload.reblogs_count).to eq(0)
     end
+    expect(boost.reload.uri).to be_present
+    expect(target.reload.reblogs_count).to eq(1)
   end
 
   it 'keeps explicit Snowflake IDs and the same guarded relationship' do
