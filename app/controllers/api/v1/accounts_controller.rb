@@ -83,7 +83,7 @@ class Api::V1::AccountsController < Api::BaseController
   def unfollow
     # The service owns the lock and callbacks for both delete paths, even for no-ops.
     typed_delete = native_unfollow_delete?
-    native_write(:account_unfollow) { nil } unless typed_delete
+    native_write(:account_unfollow) { nil } unless typed_delete || Mastodon::QsqlRuntime.ar_free?
     UnfollowService.new.call(current_user.account, @account, native_delete: typed_delete)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships
   end
@@ -182,6 +182,11 @@ class Api::V1::AccountsController < Api::BaseController
       with_rate_limit: true,
       ref: params[:ref],
     }
+    if Mastodon::QsqlRuntime.ar_free?
+      return follow_with_plain_writer(service, actor, options) if plain_follow_writer_available?
+
+      return service.call(actor, @account, options)
+    end
     if @default_follow_snapshot && @standalone_follow_target_read && standalone_follow_boundaries?
       return service.call(actor, @account, options.merge(following_source: NativeFollowReads, policy_source: NativeFollowReads)) do |operation, value|
         follow_with_standalone_writer(actor, value, default_follow: true) if operation == :create
@@ -206,6 +211,35 @@ class Api::V1::AccountsController < Api::BaseController
     end
     native_write(:account_follow) { nil } unless dispatched
     follow
+  end
+
+  def plain_follow_writer_available?
+    # The controller has already performed stock token, owner, scope and
+    # target checks. Admission only selects the writer, never an auth result.
+    return false unless HomeTimelineDatabase.default_follow_write_enabled? && HomeTimelineDatabase.writes_validated_source?
+    return false unless Mastodon::QsqlRuntime.current_role == :writing && !Qsql.source.transaction_open? && !replica_enabled?
+    return false unless request.post? && (NativeApiAuth.canonical_bodyless_bearer?(request) || NativeApiAuth.canonical_json_bearer?(request))
+    return false unless %w(SCRIPT_NAME QUERY_STRING CONTENT_ENCODING HTTP_CONTENT_ENCODING).all? { |name| request.get_header(name).to_s.empty? }
+
+    id = request.path_parameters[:id]
+    return false unless id.is_a?(String) && id.match?(/\A[1-9][0-9]{0,18}\z/) && id == params[:id]
+    return false unless request.path_info == "/api/v1/accounts/#{id}/follow" && request.path_info == request.get_header('REQUEST_URI')
+    return false unless [nil, request.path_info].include?(request.get_header('ORIGINAL_FULLPATH'))
+
+    doorkeeper_token&.resource_owner_id == current_user.id
+  end
+
+  def follow_with_plain_writer(service, actor, options)
+    service.call(actor, @account, options.merge(following_source: NativeFollowReads, policy_source: NativeFollowReads)) do |operation, create_options|
+      next unless operation == :create
+
+      writer = StandaloneFollowWrite.new(actor, @account, read_source: NativeFollowReads)
+      next unless writer.supported?
+
+      follow = actor.follow!(@account, **create_options, persist_follow: writer.method(:find_or_create!))
+      ActiveSupport::Notifications.instrument('native.write_spike', endpoint: :account_follow, path: writer.inserted? ? :native : :stock)
+      follow
+    end
   end
 
   def follow_with_standalone_writer(actor, options, default_follow: false)
