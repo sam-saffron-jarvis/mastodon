@@ -54,7 +54,7 @@ class ActivityPub::ProcessAccountService < BaseService
       # (typically, losing database or switching ActivityPub server implementation)
       @account ||= Account.find_remote(@username, @domain) if @webfinger_verified
 
-      @old_public_keys = @account.present? ? (@account.keypairs.pluck(:public_key) + [@account.public_key.presence].compact) : []
+      @old_public_keys = @account.present? ? (@account.public_keys_from_keypairs + [@account.public_key.presence].compact) : []
       @old_protocol = @account&.protocol
       @suspension_changed = false
       @uri_changed = @account.present? && @account.uri != @uri
@@ -266,8 +266,8 @@ class ActivityPub::ProcessAccountService < BaseService
   end
 
   def set_fetchable_key!
-    @account.keypairs.upsert_all(public_keys, unique_by: :uri)
-    @account.keypairs.where.not(uri: public_keys.pluck(:uri)).delete_all
+    Keypair.store_remote_keys(@account.id, public_keys)
+    Keypair.discard_unpublished_keys(@account.id, public_keys.pluck(:uri))
 
     # Unset legacy public key attribute
     @account.public_key = ''

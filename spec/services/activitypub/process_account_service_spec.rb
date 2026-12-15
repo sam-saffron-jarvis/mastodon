@@ -207,7 +207,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new key' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.reload.keypairs.to_a }.from([]).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
+          .and change { alice.reload.keypairs }.from([]).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
       end
     end
 
@@ -215,13 +215,13 @@ RSpec.describe ActivityPub::ProcessAccountService do
       let!(:alice) { Fabricate(:account, uri: 'https://foo.test/actor', domain: 'foo.test', username: 'alice') }
 
       before do
-        alice.keypairs.delete_all
+        Keypair.delete_for_account(alice.id)
         Fabricate(:keypair, account: alice, uri: 'https://foo.test/actor#old-key', type: :rsa)
       end
 
       it 'invalidates the old key and stores the new key' do
         expect { subject.call(payload) }
-          .to change { alice.reload.keypairs.to_a }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
+          .to change { alice.reload.keypairs }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
 
         expect(alice.reload.public_key)
           .to eq ''
@@ -306,7 +306,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new key' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.reload.keypairs.to_a }.from([]).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
+          .and change { alice.reload.keypairs }.from([]).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
       end
     end
 
@@ -314,13 +314,13 @@ RSpec.describe ActivityPub::ProcessAccountService do
       let!(:alice) { Fabricate(:account, uri: 'https://foo.test/actor', domain: 'foo.test', username: 'alice') }
 
       before do
-        alice.keypairs.delete_all
+        Keypair.delete_for_account(alice.id)
         Fabricate(:keypair, account: alice, uri: 'https://foo.test/actor#old-key', type: :rsa)
       end
 
       it 'invalidates the legacy key and stores the new key' do
         expect { subject.call(payload) }
-          .to change { alice.reload.keypairs.to_a }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
+          .to change { alice.reload.keypairs }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
 
         expect(alice.reload.public_key)
           .to eq ''
@@ -376,7 +376,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new keys' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.keypairs.to_a }.from([]).to(
+          .and change { alice.keypairs }.from([]).to(
             contain_exactly(
               have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: 'foo' }),
               have_attributes({ uri: 'https://foo.test/actor#key2', type: 'rsa', public_key: 'bar' })
@@ -434,7 +434,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new keys' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.keypairs.to_a }.from([]).to(
+          .and change { alice.keypairs }.from([]).to(
             contain_exactly(
               have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa' }),
               have_attributes({ uri: 'https://foo.test/actor#key2', type: 'rsa' })

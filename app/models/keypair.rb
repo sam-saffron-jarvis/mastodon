@@ -10,7 +10,6 @@ class Keypair
 
   TYPES = { 'rsa' => 0, 'ed25519' => 1, 'ml-dsa-44' => 2 }.freeze
   COLUMN_NAMES = %w(id account_id created_at expires_at local_fragment private_key public_key revoked type uri updated_at).freeze
-  SCOPE_ORDER_PARTS = %i(by_id_asc by_id_desc).freeze
 
   class EnumType < ActiveModel::Type::Value
     def cast(value)
@@ -47,258 +46,6 @@ class Keypair
     def mark_unloaded
       @loaded = false
       @target = nil
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    attr_reader :conditions
-
-    def initialize(parts: [], binds: {}, conditions: {}, rows: nil)
-      @parts = parts.dup
-      @binds = binds.dup
-      @conditions = conditions.dup
-      @rows = rows
-    end
-
-    def where(conditions = nil)
-      return self if conditions.nil? || conditions.empty?
-
-      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-    end
-
-    def not(conditions = nil)
-      dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions || {}) }
-    end
-
-    def usable
-      dup_collection.tap { |c| c.parts << :usable }
-    end
-
-    def unexpired
-      dup_collection.tap { |c| c.parts << :unexpired }
-    end
-
-    def order(ordering)
-      dup_collection.tap do |c|
-        h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
-        raise NotImplementedError, 'multi-column Keypair order is not supported' unless h.size == 1
-
-        column, direction = h.first
-        raise NotImplementedError, "unsupported Keypair order #{ordering.inspect}" unless column.to_sym == :id
-
-        c.parts.reject! { |p| SCOPE_ORDER_PARTS.include?(p) }
-        c.parts << (direction.to_s.downcase == 'desc' ? :by_id_desc : :by_id_asc)
-      end
-    end
-
-    def limit(value)
-      dup_collection.tap do |c|
-        c.parts << :limit
-        c.binds[:limit] = value.to_i
-      end
-    end
-
-    def offset(value)
-      dup_collection.tap do |c|
-        c.parts << :offset
-        c.binds[:offset] = value.to_i
-      end
-    end
-
-    def each(&block) = to_a.each(&block)
-    def to_a
-      @rows ||= self.class.load_rows(@parts, @binds)
-    end
-    alias to_ary to_a
-    alias all to_a
-    alias load to_a
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def none?(*args, &block) = to_a.none?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*) = to_a.first(*)
-    def last = to_a.last
-    def find_each(&block) = to_a.each(&block)
-    def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-    def ids = pluck(:id)
-    def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
-
-    def find(id)
-      cast = Integer(id.to_s, 10)
-      record = to_a.find { |r| r.id == cast }
-      return record if record
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
-    rescue ArgumentError, TypeError
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
-    end
-
-    def find_by(conditions)
-      where(conditions).first
-    end
-
-    def find_by!(conditions)
-      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair")
-    end
-
-    def <<(record)
-      record = Keypair.new(record) unless record.is_a?(Keypair)
-      account_id = @conditions[:account_id]
-      record.account_id ||= account_id if account_id
-      record.save!
-      self
-    end
-    alias push <<
-
-    def concat(records)
-      records.each { |record| self << record }
-      self
-    end
-
-    def build(attributes = {})
-      attrs = @conditions.merge(attributes)
-      Keypair.new(attrs)
-    end
-
-    def create(attributes = {})
-      record = build(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = {})
-      record = build(attributes)
-      record.save!
-      record
-    end
-
-    def upsert_all(entries, unique_by: nil)
-      raise NotImplementedError, "unsupported Keypair upsert unique_by #{unique_by.inspect}" unless unique_by == :uri
-
-      account_id = @conditions[:account_id]
-      raise ArgumentError, 'Keypair upsert_all requires account_id scope' if account_id.nil?
-
-      now = Time.current.floor(6)
-      Keypair.write do |db|
-        entries.each do |entry|
-          attrs = entry.transform_keys(&:to_sym)
-          KeypairQueries::UpsertRemote.call(
-            db,
-            account_id: account_id,
-            created_at: now,
-            expires_at: attrs[:expires_at],
-            local_fragment: attrs[:local_fragment],
-            private_key_ciphertext: nil,
-            public_key: attrs[:public_key],
-            revoked: !!attrs[:revoked],
-            type: Keypair.type_value_for(attrs[:type]),
-            uri: attrs[:uri],
-            updated_at: now
-          )
-        end
-      end
-    end
-
-    def delete_all
-      ids = self.ids
-      return 0 if ids.empty?
-
-      Keypair.write { |db| KeypairQueries::DeleteByIds.call(db, ids: ids) }
-      @rows = []
-      ids.size
-    end
-
-    def destroy_all
-      to_a.each(&:destroy)
-      0
-    end
-
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-
-    def self.load_rows(parts, binds)
-      binds = binds.dup
-      binds[:now] ||= Time.now.utc if parts.any? { |p| %i(unexpired usable).include?(p) }
-      rows = Keypair.read do |db|
-        KeypairQueries::Collection.variant(*parts.uniq).call(db, **binds)
-      end
-      rows.map { |row| Keypair.instantiate(row.attributes) }
-    end
-
-    protected
-
-    attr_reader :parts, :binds
-
-    private
-
-    def dup_collection
-      self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
-    end
-
-    def apply_conditions(conditions)
-      conditions.each do |key, value|
-        case key.to_sym
-        when :id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        when :account_id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Array)
-            parts << :account_ids
-            binds[:account_ids] = value.map(&:to_i)
-          else
-            parts << :account_id
-            binds[:account_id] = value.to_i
-          end
-        when :account
-          parts << :account_id
-          binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :uri
-          raise NotImplementedError, 'Keypair uri nil filter is not supported' if value.nil?
-
-          parts << :uri
-          binds[:uri] = value
-        when :type
-          parts << :type
-          binds[:type] = Keypair.type_value_for(value)
-        when :local_fragment
-          parts << :local_fragment
-          binds[:local_fragment] = value
-        else
-          raise NotImplementedError, "unsupported Keypair filter #{key}"
-        end
-      end
-      @conditions.merge!(conditions.transform_keys(&:to_sym))
-      @rows = nil
-    end
-
-    def apply_negated_conditions(conditions)
-      conditions.each do |key, value|
-        case key.to_sym
-        when :uri
-          if value.is_a?(Array)
-            parts << :uris_not
-            binds[:uris] = value.map(&:to_s)
-          else
-            parts << :uri_not
-            binds[:uri] = value.to_s
-          end
-        else
-          raise NotImplementedError, "unsupported negated Keypair filter #{key}"
-        end
-      end
-      @rows = nil
     end
   end
 
@@ -402,43 +149,64 @@ class Keypair
       instantiate(row&.attributes)
     end
 
-    def find_by(attributes)
-      return nil if attributes.nil?
+    def for_account(account_id)
+      return [] unless account_id
 
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.size == 1 && attrs.key?(:uri)
-        value = attrs[:uri]
-        return nil if value.nil?
+      read { |db| KeypairQueries::ForAccount.call(db, account_id:) }.map { |row| instantiate(row.attributes) }
+    end
 
-        row = read { |db| KeypairQueries::FindByUri.call(db, uri: value) }
-        return row && instantiate(row.attributes)
+    def any_for_account?(account_id)
+      return false unless account_id
+
+      !!read { |db| KeypairQueries::ExistsForAccount.call(db, account_id:) }
+    end
+
+    def public_keys_for_account(account_id)
+      return [] unless account_id
+
+      read { |db| KeypairQueries::PublicKeysForAccount.call(db, account_id:) }
+    end
+
+    def find_by_uri(uri)
+      return if uri.nil?
+
+      row = read { |db| KeypairQueries::FindByUri.call(db, uri:) }
+      instantiate(row&.attributes)
+    end
+
+    def store_remote_keys(account_id, keys)
+      raise ArgumentError, 'Keypair storage requires an account ID' unless account_id
+      return if keys.empty?
+
+      now = Time.current.floor(6)
+      write do |db|
+        keys.each do |key|
+          KeypairQueries::UpsertRemote.call(
+            db, account_id:, created_at: now, expires_at: key[:expires_at],
+                local_fragment: key[:local_fragment], private_key_ciphertext: nil,
+                public_key: key[:public_key], revoked: !!key[:revoked], type: type_value_for(key[:type]),
+                uri: key[:uri], updated_at: now
+          )
+        end
       end
-      where(attrs).first
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair")
+    def discard_unpublished_keys(account_id, published_uris)
+      return unless account_id
+
+      ids = read { |db| KeypairQueries::UnpublishedIds.call(db, account_id:, published_uris:) }
+      return if ids.empty?
+
+      write { |db| KeypairQueries::DeleteByIds.call(db, account_id:, ids:) }
     end
 
-    def where(conditions = nil)
-      Collection.new.where(conditions)
+    def delete_for_account(account_id)
+      return unless account_id
+
+      write { |db| KeypairQueries::DeleteByAccountId.call(db, account_id:) }
     end
 
-    def all
-      Collection.new
-    end
-
-    def unexpired
-      Collection.new(parts: [:unexpired], binds: { now: Time.now.utc })
-    end
-
-    def usable
-      Collection.new(parts: [:usable], binds: { now: Time.now.utc })
-    end
-
-    def count(conditions = nil)
-      return where(conditions).count unless conditions.nil?
-
+    def count
       read { |db| KeypairQueries::Count.call(db) }
     end
 
@@ -457,7 +225,7 @@ class Keypair
     def from_keyid(uri)
       return if uri.blank?
 
-      keypair = find_by(uri: uri)
+      keypair = find_by_uri(uri)
       return keypair unless keypair.nil?
 
       account = ActivityPub::TagManager.instance.uri_to_actor(uri)

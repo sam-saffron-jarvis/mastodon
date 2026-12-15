@@ -88,7 +88,7 @@ RSpec.describe ActivityPub::LinkedDataSignature do
 
         # Unset key
         old_key = sender.keypair.public_key
-        sender.keypairs.delete_all
+        Keypair.delete_for_account(sender.id)
 
         allow(ActivityPub::FetchRemoteKeyService).to receive(:new).and_return(service_stub)
 

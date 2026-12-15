@@ -1038,7 +1038,7 @@ class Account
   end
 
   def generate_keys
-    return unless local? && public_key.blank? && keypairs.empty?
+    return unless local? && public_key.blank? && !keypairs_present?
 
     keypair = OpenSSL::PKey::RSA.new(2048)
     Keypair.create!(
@@ -1116,7 +1116,7 @@ class Account
     cleanup_dependency(ReportNote) { ReportNote.authored_by(id).each(&:destroy) }
     cleanup_dependency(Report) { Report.filed_by_account(id).each(&:destroy) }
     cleanup_dependency(Report) { Report.targeting_account(id).each(&:destroy) }
-    cleanup_dependency(Keypair) { Keypair.where(account_id: id).destroy_all }
+    cleanup_dependency(Keypair) { Keypair.delete_for_account(id) }
     cleanup_dependency(GeneratedAnnualReport) { GeneratedAnnualReport.delete_for_account(id) }
     cleanup_dependency(AccountDeletionRequest) { AccountDeletionRequest.delete_for_account(id) }
     cleanup_dependency(FollowRecommendationSuppression) { FollowRecommendationSuppression.remove_for_accounts([id]) }
@@ -1276,14 +1276,26 @@ class Account
   def keypairs
     return @preloaded[:keypairs] if preloaded?(:keypairs)
 
-    Keypair.where(account_id: id)
+    Keypair.for_account(id)
+  end
+
+  def keypairs_present?
+    return @preloaded[:keypairs].present? if preloaded?(:keypairs)
+
+    Keypair.any_for_account?(id)
+  end
+
+  def public_keys_from_keypairs
+    return @preloaded[:keypairs].map(&:public_key) if preloaded?(:keypairs)
+
+    Keypair.public_keys_for_account(id)
   end
 
   def keypairs=(records)
     list = Array(records).map { |record| record.is_a?(Keypair) ? record : Keypair.new(record) }
 
     if persisted?
-      existing = Keypair.where(account_id: id).to_a
+      existing = Keypair.for_account(id)
       keep_ids = list.filter_map(&:id)
       existing.each { |keypair| keypair.destroy unless keep_ids.include?(keypair.id) }
       list.each do |keypair|
@@ -1609,7 +1621,7 @@ class Account
   end
 
   def ensure_keys!
-    return unless local? && public_key.blank? && keypairs.empty?
+    return unless local? && public_key.blank? && !keypairs_present?
 
     generate_keys
     save!

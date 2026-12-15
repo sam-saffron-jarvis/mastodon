@@ -79,6 +79,25 @@ RSpec.describe Keypair do
     end
   end
 
+  describe '.discard_unpublished_keys' do
+    it 'deletes only stale keys of the selected actor, including when no keys are published' do
+      actor = Fabricate(:account, domain: 'example.org')
+      advertised = Fabricate(:keypair, account: actor)
+      Fabricate(:keypair, account: actor)
+      foreign = Fabricate(:keypair, account: Fabricate(:account, domain: 'example.net'))
+
+      described_class.discard_unpublished_keys(actor.id, [advertised.uri])
+
+      expect(described_class.for_account(actor.id)).to contain_exactly(advertised)
+      expect(described_class.find(foreign.id)).to eq(foreign)
+
+      described_class.discard_unpublished_keys(actor.id, [])
+
+      expect(described_class.for_account(actor.id)).to be_empty
+      expect(described_class.find(foreign.id)).to eq(foreign)
+    end
+  end
+
   describe '.first_usable_for_account' do
     it 'chooses the oldest usable key for that account, not an expired, revoked or foreign key', :aggregate_failures do
       other = Fabricate(:keypair, account: Fabricate(:account, domain: 'example.com'))
