@@ -43,6 +43,28 @@ RSpec.describe BulkImport do
   describe 'standalone lifecycle', :clean_committed_records, use_transactional_tests: false do
     include_context 'with the standalone writer'
 
+    it 'stores row data as JSON objects on both insert paths', :aggregate_failures do
+      import = Fabricate(:bulk_import)
+      data = { 'acct' => 'person@example.com', 'languages' => %w(en fr) }
+      connection = ApplicationRecord.lease_connection
+
+      ids = with_standalone_writer do
+        row = import.rows.create!(data: data)
+        inserted = BulkImportRow.insert_all!([{ bulk_import_id: import.id, data: data }]).sole
+        [row.id, inserted.id]
+      end
+
+      ids.each do |id|
+        stored = connection.select_one(<<~SQL.squish)
+          SELECT jsonb_typeof(data) AS kind, data->>'acct' AS acct
+          FROM bulk_import_rows WHERE id = #{connection.quote(id)}
+        SQL
+
+        expect(stored).to eq('kind' => 'object', 'acct' => data.fetch('acct'))
+        expect(BulkImportRow.find(id).data).to eq(data)
+      end
+    end
+
     it 'claims a scheduled import once and consumes successful rows exactly once', :aggregate_failures do
       import = Fabricate(:bulk_import, state: :unconfirmed, total_items: 2)
       first = import.rows.create!(data: { 'acct' => 'first@example.com' })
