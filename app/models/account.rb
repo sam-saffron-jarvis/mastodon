@@ -147,6 +147,7 @@ class Account
   attribute :uri, :string
   attribute :url, :string
   attribute :username, :string, default: ''
+  attribute :rank, :decimal
 
   # Explicit preload slot used by typed readers instead of ActiveRecord
   # associations. It only carries the already-fetched target; no lazy load.
@@ -231,7 +232,6 @@ class Account
       without_memorial: :without_memorial,
       non_automated: :non_automated,
       discoverable: :discoverable,
-      searchable: :unapproved,
       without_unapproved: :unapproved,
       moved_null: :moved_null,
       feature_policy_nonzero: :feature_policy_nonzero,
@@ -319,6 +319,17 @@ class Account
     SCOPES.each do |name, fragment|
       define_method(name) do
         dup_collection.tap { |c| c.parts << fragment }
+      end
+    end
+
+    def searchable
+      without_unapproved.without_suspended.moved_null
+    end
+
+    def matches_uri_prefix(value)
+      dup_collection.tap do |scope|
+        scope.parts << :uri_prefix
+        scope.binds[:uri_prefix] = value
       end
     end
 
@@ -989,9 +1000,7 @@ class Account
       where.non_automated
     end
 
-    def searchable
-      where.without_unapproved.without_suspended.moved_null
-    end
+    def searchable = where.searchable
 
     def discoverable
       searchable.without_silenced.with_account_stat.where(discoverable: true)
@@ -1055,9 +1064,7 @@ class Account
       Collection.new(parts: [:display_name_prefix], binds: { display_name_prefix: "#{value}%" })
     end
 
-    def matches_uri_prefix(value)
-      where
-    end
+    def matches_uri_prefix(value) = where.matches_uri_prefix(value)
 
     def duplicate_uris
       where
@@ -1067,16 +1074,19 @@ class Account
       all.paginate_by_max_id(limit, max_id, since_id)
     end
 
-    def search_for(terms, limit: 10, offset: 0)
-      tsquery = "' #{terms} ':*"
-      read_rows(AccountQueries::Search, tsquery:, limit:, offset:)
+    def search_for(terms, limit: Search::DEFAULT_LIMIT, offset: 0)
+      read_ranked_accounts(AccountQueries::Search, tsquery: search_query(terms), limit:, offset:)
     end
 
-    def advanced_search_for(terms, account, limit: 10, following: false, offset: 0)
-      tsquery = "' #{terms} ':*"
+    def advanced_search_for(terms, account, limit: Search::DEFAULT_LIMIT, following: false, offset: 0)
       query = following ? AccountQueries::AdvancedSearchFollowing : AccountQueries::AdvancedSearch
-      read_rows(query, id: account.id, tsquery:, limit:, offset:)
+      read_ranked_accounts(query, id: account.id, tsquery: search_query(terms), limit:, offset:)
     end
+
+    def search_query(terms)
+      "' #{terms.gsub(Search::DISALLOWED_TSQUERY_CHARACTERS, ' ')} ':*"
+    end
+    private :search_query
 
     def inboxes
       urls = Account.read { |db| AccountQueries::Inboxes.call(db) }
@@ -1178,10 +1188,12 @@ class Account
       Collection.new(parts: [:"#{column}_not_null"], binds: {})
     end
 
-    def read_rows(query, **binds)
+    def read_ranked_accounts(query, **binds)
       rows = read { |db| query.call(db, **binds) }
-      Collection.new(kind: :static).load_rows(rows.map { |row| instantiate(row.account_attributes) })
+      accounts = rows.map { |row| instantiate(row.account_attributes).tap { |account| account.rank = row.rank } }
+      Collection.new(kind: :static).load_rows(accounts)
     end
+    private :read_ranked_accounts
 
     def read(&block)
       translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }

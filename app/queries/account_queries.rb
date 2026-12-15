@@ -83,7 +83,7 @@ module AccountQueries
   # fragments below. No dynamic SQL or method_missing relation emulation.
   fragment :collection_source, <<~SQL.squish
     FROM accounts a /*relationship*/
-    WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*domain*/ /*domain_null*/ /*not_domain*/ /*uris_not*/ /*uri*/
+    WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*domain*/ /*domain_null*/ /*not_domain*/ /*uris_not*/ /*uri*/ /*uri_prefix*/
       /*uri_null*/ /*username*/ /*username_lower*/ /*actor_type*/ /*locked*/ /*not_locked*/
       /*suspended*/ /*suspended_null*/ /*requested_deletion*/ /*without_requested_deletion*/ /*without_suspended*/
       /*moved_null*/ /*moved_present*/ /*dormant*/ /*without_internal*/ /*without_instance_actor*/ /*local*/ /*remote*/
@@ -118,6 +118,7 @@ module AccountQueries
       .optional(:not_domain, 'AND lower(a.domain) <> lower(:except_domain)')
       .optional(:uris_not, 'AND (a.domain IS NULL OR lower(a.domain) <> ALL(:except_domains::text[]))')
       .optional(:uri, 'AND a.uri = :uri')
+      .optional(:uri_prefix, "AND (a.uri = :uri_prefix OR starts_with(a.uri, :uri_prefix || '/'))")
       .optional(:uri_null, 'AND a.uri IS NULL')
       .optional(:username, 'AND a.username = :username')
       .optional(:username_lower, 'AND lower(a.username) = ANY(:usernames::text[])')
@@ -290,7 +291,6 @@ module AccountQueries
              setweight(to_tsvector('simple', coalesce(a.domain, '')), 'C'),
              to_tsquery('simple', :tsquery), 32) AS rank
     FROM accounts a
-    LEFT JOIN users u ON a.id = u.account_id
     LEFT JOIN account_stats s ON a.id = s.account_id
     WHERE to_tsquery('simple', :tsquery) @@ (
         setweight(to_tsvector('simple', a.display_name), 'A') ||
@@ -298,7 +298,9 @@ module AccountQueries
         setweight(to_tsvector('simple', coalesce(a.domain, '')), 'C'))
       AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
       AND a.moved_to_account_id IS NULL
-      AND (a.domain IS NOT NULL OR (u.approved = TRUE AND u.confirmed_at IS NOT NULL))
+      AND (a.domain IS NOT NULL OR EXISTS (
+        SELECT 1 FROM users u WHERE u.account_id = a.id AND u.approved = TRUE AND u.confirmed_at IS NOT NULL
+      ))
     ORDER BY rank DESC
     LIMIT :limit OFFSET :offset
   SQL
@@ -316,7 +318,6 @@ module AccountQueries
            count(f.id) AS followed
     FROM accounts a
     LEFT OUTER JOIN follows f ON (a.id = f.account_id AND f.target_account_id = :id) OR (a.id = f.target_account_id AND f.account_id = :id)
-    LEFT JOIN users u ON a.id = u.account_id
     LEFT JOIN account_stats s ON a.id = s.account_id
     WHERE to_tsquery('simple', :tsquery) @@ (
         setweight(to_tsvector('simple', a.display_name), 'A') ||
@@ -324,7 +325,9 @@ module AccountQueries
         setweight(to_tsvector('simple', coalesce(a.domain, '')), 'C'))
       AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
       AND a.moved_to_account_id IS NULL
-      AND (a.domain IS NOT NULL OR (u.approved = TRUE AND u.confirmed_at IS NOT NULL))
+      AND (a.domain IS NOT NULL OR EXISTS (
+        SELECT 1 FROM users u WHERE u.account_id = a.id AND u.approved = TRUE AND u.confirmed_at IS NOT NULL
+      ))
     GROUP BY a.id, s.id
     ORDER BY followed DESC, rank DESC
     LIMIT :limit OFFSET :offset
