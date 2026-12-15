@@ -10,12 +10,13 @@ RSpec.describe RelationshipSeveranceEvent do
   describe '#import_from_active_follows!' do
     before do
       local_account.follow!(remote_account)
+      Fabricate(:severed_relationship, local_account: local_account, remote_account: remote_account)
     end
 
     it 'imports the follow relationships with the expected direction' do
       event.import_from_active_follows!(Follow.each_outgoing(local_account.id))
 
-      relationships = event.severed_relationships.to_a
+      relationships = SeveredRelationship.for_event(event.id)
       expect(relationships.size).to eq 1
       expect(relationships[0].account).to eq local_account
       expect(relationships[0].target_account).to eq remote_account
@@ -30,7 +31,7 @@ RSpec.describe RelationshipSeveranceEvent do
     it 'imports the follow relationships with the expected direction' do
       event.import_from_passive_follows!(Follow.each_incoming(local_account.id))
 
-      relationships = event.severed_relationships.to_a
+      relationships = SeveredRelationship.for_event(event.id)
       expect(relationships.size).to eq 1
       expect(relationships[0].account).to eq remote_account
       expect(relationships[0].target_account).to eq local_account
@@ -39,7 +40,7 @@ RSpec.describe RelationshipSeveranceEvent do
 
   describe '#affected_local_accounts' do
     before do
-      event.severed_relationships.create!(local_account: local_account, remote_account: remote_account, direction: :active)
+      Fabricate(:severed_relationship, relationship_severance_event: event, local_account: local_account, remote_account: remote_account, direction: :active)
     end
 
     it 'correctly lists local accounts' do

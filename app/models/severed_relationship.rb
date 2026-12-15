@@ -34,22 +34,6 @@ class SeveredRelationship
   attribute :relationship_severance_event_id, :integer, limit: 8
   attribute :remote_account_id, :integer, limit: 8
 
-  class Collection
-    def initialize(event_id)
-      @event_id = event_id
-    end
-
-    def to_a
-      SeveredRelationship.for_event(@event_id)
-    end
-
-    def create!(local_account:, remote_account:, direction:)
-      record = SeveredRelationship.new(local_account:, remote_account:, direction:, relationship_severance_event_id: @event_id)
-      record.save!
-      record
-    end
-  end
-
   class << self
     def table_name = 'severed_relationships'
     def i18n_scope = :activerecord

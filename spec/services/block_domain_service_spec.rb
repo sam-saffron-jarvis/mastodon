@@ -38,7 +38,7 @@ RSpec.describe BlockDomainService do
       expect { bad_attachment.reload }.to raise_exception ActiveRecord::RecordNotFound
 
       # Records severed relationships
-      severed_relationships = local_account.severed_relationships.to_a
+      severed_relationships = SeveredRelationship.for_local_account(local_account.id)
       expect(severed_relationships.count).to eq 2
       expect(severed_relationships[0].relationship_severance_event).to eq severed_relationships[1].relationship_severance_event
       expect(severed_relationships.map { |rel| [rel.account, rel.target_account] }).to contain_exactly([bystander, local_account], [local_account, bad_account])

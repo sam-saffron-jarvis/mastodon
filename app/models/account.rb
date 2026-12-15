@@ -1303,7 +1303,6 @@ class Account
       @preloaded[:keypairs] = list
     end
   end
-  def severed_relationships = SeveredRelationship.for_local_account(id)
   def account_aliases = AccountAlias.where(account_id: id) rescue []
 
   def tags

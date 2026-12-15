@@ -130,10 +130,6 @@ class RelationshipSeveranceEvent
 
   def purged? = !!self[:purged]
 
-  def severed_relationships
-    SeveredRelationship::Collection.new(id)
-  end
-
   def affected_local_accounts
     self.class.read { |db| RelationshipSeveranceEventQueries::AffectedAccounts.call(db, event_id: id) }
         .map { |row| Account.instantiate(row.account_attributes) }
