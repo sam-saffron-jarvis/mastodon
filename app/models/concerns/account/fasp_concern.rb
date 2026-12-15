@@ -1,37 +1,20 @@
 # frozen_string_literal: true
 
 module Account::FaspConcern
-  extend ActiveSupport::Concern
+  def announce_fasp_after_commit(action)
+    return unless Mastodon::Feature.fasp_enabled?
 
-  included do
-    after_commit :announce_new_account_to_subscribed_fasp, on: :create
-    after_commit :announce_updated_account_to_subscribed_fasp, on: :update
-    after_commit :announce_deleted_account_to_subscribed_fasp, on: :destroy
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
+      announce_fasp(action, transaction:)
+    end
   end
 
-  private
-
-  def announce_new_account_to_subscribed_fasp
+  def announce_fasp(action, transaction:)
     return unless Mastodon::Feature.fasp_enabled?
-    return unless discoverable?
+    return unless discoverable? || (action == :update && saved_change_to_discoverable?)
 
     uri = ActivityPub::TagManager.instance.uri_for(self)
-    Fasp::AnnounceAccountLifecycleEventWorker.perform_async(uri, 'new')
-  end
-
-  def announce_updated_account_to_subscribed_fasp
-    return unless Mastodon::Feature.fasp_enabled?
-    return unless discoverable? || saved_change_to_discoverable?
-
-    uri = ActivityPub::TagManager.instance.uri_for(self)
-    Fasp::AnnounceAccountLifecycleEventWorker.perform_async(uri, 'update')
-  end
-
-  def announce_deleted_account_to_subscribed_fasp
-    return unless Mastodon::Feature.fasp_enabled?
-    return unless discoverable?
-
-    uri = ActivityPub::TagManager.instance.uri_for(self)
-    Fasp::AnnounceAccountLifecycleEventWorker.perform_async(uri, 'delete')
+    event = { create: 'new', update: 'update', destroy: 'delete' }.fetch(action)
+    transaction.after_commit { Fasp::AnnounceAccountLifecycleEventWorker.perform_async(uri, event) }
   end
 end

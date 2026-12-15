@@ -14,14 +14,22 @@ class Account
   include Paperclip::Validators
   include Attachmentable
   include Redisable
+  include Account::AttributionDomains
   include Account::Counters
+  include Account::FaspConcern
+  include Account::FinderConcern
+  include Account::InteractionPolicyConcern
+  include Account::Search
+  include Account::Sensitizes
+  include Account::Silences
+  include Account::Suspensions
   include Account::StatusesSearch
 
   BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
   REFRESH_DEADLINE = 6.hours
   STALE_THRESHOLD = 1.day
   DEFAULT_FIELDS_SIZE = 4
-  ATTRIBUTION_DOMAINS_LIMIT = AttributionDomains::ATTRIBUTION_DOMAINS_LIMIT
+  ATTRIBUTION_DOMAINS_LIMIT = 100
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
   INSTANCE_ACTOR_ID = -99
   INSTANCE_ACTOR_USERNAME = 'mastodon.internal'
@@ -287,37 +295,6 @@ class Account
       row && instantiate(row.account_attributes)
     end
 
-    def find_local(username)
-      find_remote(username, nil)
-    end
-
-    def find_local!(username)
-      find_local(username) || raise(Mastodon::Persistence::RecordNotFound)
-    end
-
-    def find_remote(username, domain)
-      return if domain == 'handle.invalid'
-
-      query = domain.nil? ? AccountQueries::ByUsernameAndDomain.variant(:local) : AccountQueries::ByUsernameAndDomain.variant(:remote)
-      binds = { username: username }
-      binds[:domain] = domain unless domain.nil?
-      row = Account.read { |db| query.call(db, **binds) }
-      row && instantiate(row.account_attributes)
-    end
-
-    def find_remote!(username, domain)
-      find_remote(username, domain) || raise(Mastodon::Persistence::RecordNotFound)
-    end
-
-    def representative
-      find(INSTANCE_ACTOR_ID).tap do |actor|
-        actor.ensure_keys!
-        actor.update!(username: INSTANCE_ACTOR_USERNAME) if actor.username.include?(':')
-      end
-    rescue Mastodon::Persistence::RecordNotFound
-      create!(id: INSTANCE_ACTOR_ID, actor_type: 'Application', locked: true, username: INSTANCE_ACTOR_USERNAME)
-    end
-
     def exists?(id)
       key = cast_id(id)
       !key.nil? && read { |db| AccountQueries::Exists.call(db, id: key) }.present?
@@ -349,20 +326,6 @@ class Account
         .map { |row| instantiate(row.account_attributes) }
     end
 
-    def search_for(terms, limit: Search::DEFAULT_LIMIT, offset: 0)
-      read_ranked_accounts(AccountQueries::Search, tsquery: search_query(terms), limit:, offset:)
-    end
-
-    def advanced_search_for(terms, account, limit: Search::DEFAULT_LIMIT, following: false, offset: 0)
-      query = following ? AccountQueries::AdvancedSearchFollowing : AccountQueries::AdvancedSearch
-      read_ranked_accounts(query, id: account.id, tsquery: search_query(terms), limit:, offset:)
-    end
-
-    def search_query(terms)
-      "' #{terms.gsub(Search::DISALLOWED_TSQUERY_CHARACTERS, ' ')} ':*"
-    end
-    private :search_query
-
     def inboxes
       urls = Account.read { |db| AccountQueries::Inboxes.call(db) }
       DeliveryFailureTracker.without_unavailable(urls.compact)
@@ -385,12 +348,6 @@ class Account
       segments = domain.to_s.split('.')
       Array.new(segments.size) { |i| segments[i..].join('.') }
     end
-
-    def read_ranked_accounts(query, **binds)
-      rows = read { |db| query.call(db, **binds) }
-      rows.map { |row| instantiate(row.account_attributes).tap { |account| account.rank = row.rank } }
-    end
-    private :read_ranked_accounts
 
     def read(&block)
       translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
@@ -1303,7 +1260,6 @@ class Account
       @preloaded[:keypairs] = list
     end
   end
-  def account_aliases = AccountAlias.where(account_id: id) rescue []
 
   def tags
     ids = self.class.read { |db| AccountQueries::Tags.call(db, account_id: id) }.map(&:id)
@@ -1617,101 +1573,6 @@ class Account
     save!
   end
 
-  def feature_interaction_policy
-    InteractionPolicy.new(feature_approval_policy.to_i)
-  end
-
-  def feature_policy_as_keys(kind)
-    raise ArgumentError unless kind.in?(%i(automatic manual))
-    return local_feature_policy(kind) if local?
-
-    feature_interaction_policy.send(kind).as_keys
-  end
-
-  def feature_policy_for_account(other_account, follow_source: nil)
-    return :denied if other_account.nil? || (local? && !discoverable?)
-    return locked? && !followed_by?(other_account, source: follow_source) && self != other_account ? :denied : :automatic if local?
-    return :automatic if self == other_account
-    return :missing if feature_approval_policy.zero?
-
-    automatic_policy = feature_interaction_policy.automatic
-    following_self = nil
-    followed_by_self = nil
-    return :automatic if automatic_policy.public?
-
-    if automatic_policy.followers?
-      following_self = followed_by?(other_account, source: follow_source)
-      return :automatic if following_self
-    end
-    if automatic_policy.following?
-      followed_by_self = following?(other_account, source: follow_source)
-      return :automatic if followed_by_self
-    end
-    manual_policy = feature_interaction_policy.manual
-    return :manual if manual_policy.public?
-
-    if manual_policy.followers?
-      following_self = followed_by?(other_account, source: follow_source) if following_self.nil?
-      return :manual if following_self
-    end
-    if manual_policy.following?
-      followed_by_self = following?(other_account, source: follow_source) if followed_by_self.nil?
-      return :manual if followed_by_self
-    end
-    return :unknown if [automatic_policy, manual_policy].any?(&:unsupported_policy?)
-
-    :denied
-  end
-
-  def local_feature_policy(kind)
-    return [] if kind == :manual || !discoverable?
-
-    [locked? ? :followers : :public]
-  end
-  private :local_feature_policy
-
-  def featureable_by?(other_account)
-    return discoverable? && (!locked? || followed_by?(other_account) || other_account.id == id) if local?
-
-    feature_policy_for_account(other_account).in?(%i(automatic manual))
-  end
-
-  def can_be_attributed_from?(domain)
-    variants = self.class.domain_variants(domain).to_set
-    self[:attribution_domains].to_set.intersect?(variants)
-  end
-
-  def suspended? = suspended_at.present? && !instance_actor?
-  def suspended_locally? = suspended? && suspension_origin_local?
-  def suspended_permanently? = suspended? && deletion_request.nil?
-  def suspended_temporarily? = suspended? && deletion_request.present?
-  def unavailable? = deleted? || suspended?
-  def permanently_unavailable? = unavailable? && deletion_request.nil?
-
-  def suspend!(date: Time.now.utc, origin: :local, block_email: true)
-    transaction do
-      create_deletion_request!
-      update!(suspended_at: date, suspension_origin: origin)
-      create_canonical_email_block! if block_email
-    end
-    redis.publish("timeline:system:#{id}", { event: :kill }.to_json) if local?
-  end
-
-  def unsuspend!
-    transaction do
-      deletion_request&.destroy!
-      update!(suspended_at: nil, suspension_origin: nil)
-      destroy_canonical_email_block!
-    end
-  end
-
-  def silenced? = silenced_at.present?
-  def silence!(date = Time.now.utc) = update!(silenced_at: date)
-  def unsilence! = update!(silenced_at: nil)
-  def sensitized? = sensitized_at.present?
-  def sensitize!(date = Time.now.utc) = update!(sensitized_at: date)
-  def unsensitize! = update!(sensitized_at: nil)
-
   def requires_review? = reviewed_at.nil?
   def reviewed? = reviewed_at.present?
   def requested_review? = requested_review_at.present?
@@ -1730,51 +1591,6 @@ class Account
 
   def trigger_update_webhooks
     TriggerWebhookWorker.perform_async('account.updated', 'Account', id) if local?
-  end
-
-  def announce_fasp_after_commit(action)
-    return unless Mastodon::Feature.fasp_enabled?
-
-    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
-      announce_fasp(action, transaction:)
-    end
-  end
-
-  def announce_fasp(action, transaction:)
-    return unless Mastodon::Feature.fasp_enabled?
-    return unless discoverable? || (action == :update && saved_change_to_discoverable?)
-
-    uri = ActivityPub::TagManager.instance.uri_for(self)
-    event = { create: 'new', update: 'update', destroy: 'delete' }.fetch(action)
-    transaction.after_commit { Fasp::AnnounceAccountLifecycleEventWorker.perform_async(uri, event) }
-  end
-
-  def create_canonical_email_block!
-    return unless local? && user_email.present?
-
-    begin
-      CanonicalEmailBlock.create(reference_account: self, email: user_email)
-    rescue Mastodon::Persistence::RecordNotUnique
-      # already blocked
-    end
-  end
-
-  def destroy_canonical_email_block!
-    return unless local?
-
-    CanonicalEmailBlock.unblock_account(id)
-  end
-
-  def searchable_text
-    PlainTextFormatter.new(note, local?).to_s if discoverable?
-  end
-
-  def searchable_properties
-    [].tap do |properties|
-      properties << 'bot' if bot?
-      properties << 'verified' if fields.any?(&:verified?)
-      properties << 'discoverable' if discoverable?
-    end
   end
 
   # ---------------------------------------------------------------------------
@@ -1923,8 +1739,8 @@ class Account
   # a model name nor an id and cannot generate stock storage paths or URLs.
   # ---------------------------------------------------------------------------
 
-  extend Avatar::ClassMethods
-  extend Header::ClassMethods
+  include Account::Avatar
+  include Account::Header
 
   def self.attachment_definitions
     @attachment_definitions ||= %i(avatar header).index_with do |name|
@@ -1958,22 +1774,6 @@ class Account
 
   def header?
     header_file_name.present? || header_remote_url.present?
-  end
-
-  def avatar_original_url
-    avatar.url(:original)
-  end
-
-  def avatar_static_url
-    avatar_content_type == 'image/gif' ? avatar.url(:static) : avatar_original_url
-  end
-
-  def header_original_url
-    header.url(:original)
-  end
-
-  def header_static_url
-    header_content_type == 'image/gif' ? header.url(:static) : header_original_url
   end
 
   def download_avatar!(url = nil)

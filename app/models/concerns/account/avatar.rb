@@ -19,16 +19,6 @@ module Account::Avatar
     private :avatar_styles
   end
 
-  included do
-    # Avatar upload
-    has_attached_file :avatar, styles: ->(f) { avatar_styles(f) }, convert_options: { all: '+profile "!icc,*" +set date:modify +set date:create +set date:timestamp' }, processors: [:lazy_thumbnail]
-    validates_attachment_content_type :avatar, content_type: AVATAR_IMAGE_MIME_TYPES
-    validates_attachment_size :avatar, less_than: AVATAR_LIMIT
-    remotable_attachment :avatar, AVATAR_LIMIT, suppress_errors: false
-
-    validates :avatar_description, length: { maximum: MAX_DESCRIPTION_LENGTH }, if: -> { local? && will_save_change_to_avatar_description? }
-  end
-
   def avatar_original_url
     avatar.url(:original)
   end

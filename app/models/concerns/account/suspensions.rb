@@ -1,37 +1,12 @@
 # frozen_string_literal: true
 
 module Account::Suspensions
-  extend ActiveSupport::Concern
-
-  included do
-    scope :suspended, -> { where.not(suspended_at: nil) }
-    scope :without_requested_deletion, -> { where(requested_deletion_at: nil) }
-    scope :without_suspended, -> { without_requested_deletion.where(suspended_at: nil) }
-  end
-
-  def suspended?
-    suspended_at.present? && !instance_actor?
-  end
-
-  def suspended_locally?
-    suspended? && suspension_origin_local?
-  end
-
-  def suspended_permanently?
-    suspended? && deletion_request.nil?
-  end
-
-  def suspended_temporarily?
-    suspended? && deletion_request.present?
-  end
-
-  def unavailable?
-    deleted? || suspended?
-  end
-
-  def permanently_unavailable?
-    unavailable? && deletion_request.nil?
-  end
+  def suspended? = suspended_at.present? && !instance_actor?
+  def suspended_locally? = suspended? && suspension_origin_local?
+  def suspended_permanently? = suspended? && deletion_request.nil?
+  def suspended_temporarily? = suspended? && deletion_request.present?
+  def unavailable? = deleted? || suspended?
+  def permanently_unavailable? = unavailable? && deletion_request.nil?
 
   def suspend!(date: Time.now.utc, origin: :local, block_email: true)
     transaction do
@@ -39,9 +14,6 @@ module Account::Suspensions
       update!(suspended_at: date, suspension_origin: origin)
       create_canonical_email_block! if block_email
     end
-
-    # This terminates all connections for the given account with the streaming
-    # server:
     redis.publish("timeline:system:#{id}", { event: :kill }.to_json) if local?
   end
 
@@ -51,5 +23,21 @@ module Account::Suspensions
       update!(suspended_at: nil, suspension_origin: nil)
       destroy_canonical_email_block!
     end
+  end
+
+  def create_canonical_email_block!
+    return unless local? && user_email.present?
+
+    begin
+      CanonicalEmailBlock.create(reference_account: self, email: user_email)
+    rescue Mastodon::Persistence::RecordNotUnique
+      # already blocked
+    end
+  end
+
+  def destroy_canonical_email_block!
+    return unless local?
+
+    CanonicalEmailBlock.unblock_account(id)
   end
 end
