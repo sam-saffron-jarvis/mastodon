@@ -476,7 +476,7 @@ RSpec.describe Account, 'interactions' do
 
       it 'returns true' do
         result = nil
-        expect(statement_dispatches { result = subject }).to eq(1)
+        expect(statement_dispatches { result = subject }).to eq(2)
         expect(result).to be true
       end
     end

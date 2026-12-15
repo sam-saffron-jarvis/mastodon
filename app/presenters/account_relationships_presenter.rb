@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
 class AccountRelationshipsPresenter
+  class Target < ActiveModelSerializers::Model
+    attributes :id, :domain
+  end
+
   KINDS = Relationships::Reads::KINDS
 
   attr_reader(*KINDS, :domain_blocking)

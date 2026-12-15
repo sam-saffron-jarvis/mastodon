@@ -5,7 +5,8 @@ class Api::V1::Accounts::RelationshipsController < Api::BaseController
   before_action :require_user!
 
   def index
-    accounts = Relationships::Reads.accounts(account_ids, with_suspended: truthy_param?(:with_suspended))
+    targets = Relationships::Reads.accounts(account_ids, with_suspended: truthy_param?(:with_suspended))
+    accounts = targets.map { |row| AccountRelationshipsPresenter::Target.new(id: row.id, domain: row.domain) }
     presenter = AccountRelationshipsPresenter.new(accounts, current_user.account_id)
 
     render json: accounts, each_serializer: REST::RelationshipSerializer, relationships: presenter
