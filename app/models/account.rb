@@ -76,10 +76,10 @@ class Account
 
   class JsonType < ActiveModel::Type::Value
     def cast(value)
-      return nil if value.nil?
-      return value unless value.is_a?(String)
+      value = JSON.parse(value) if value.is_a?(String)
+      return value unless value.is_a?(Array)
 
-      JSON.parse(value)
+      value.map { |field| field.is_a?(Hash) ? field.stringify_keys : field }
     rescue JSON::ParserError
       value
     end
@@ -1341,7 +1341,10 @@ class Account
   end
 
   def current_attributes
-    COLUMN_NAMES.index_with { |name| raw_attribute(name) }
+    COLUMN_NAMES.index_with do |name|
+      value = raw_attribute(name)
+      name == 'fields' ? value.deep_dup : value
+    end
   end
 
   def changes
@@ -1651,12 +1654,8 @@ class Account
   end
 
   def validate_empty_profile_field_names
-    return if fields.empty?
-
-    errors.add(:fields, :fields_with_values_missing_labels) if fields.any? do |field|
-      name = field[:name] || field['name']
-      value = field[:value] || field['value']
-      name.blank? && value.present?
+    if fields.any? { |field| field.name.blank? && field.value.present? }
+      errors.add(:fields, :fields_with_values_missing_labels)
     end
   end
 
@@ -2406,37 +2405,41 @@ class Account
   end
 
   def fields
-    (self[:fields] || []).filter_map do |f|
-      Account::Field.new(self, f)
-    rescue StandardError
+    raw_profile_fields.filter_map do |field|
+      next unless field.is_a?(Hash) && field['name'].is_a?(String) && field['value'].is_a?(String)
+
+      Account::Field.new(self, field)
+    rescue ArgumentError
       nil
     end
   end
 
   def fields_attributes=(attributes)
-    new_fields = []
-    old_fields = self[:fields] || []
-    old_fields = [] if old_fields.is_a?(Hash)
-    attributes = attributes.values if attributes.is_a?(Hash)
-    Array(attributes).each do |attr|
-      attr = attr.symbolize_keys if attr.respond_to?(:symbolize_keys)
-      next if attr[:name].blank? && attr[:value].blank?
+    old_fields = raw_profile_fields
+    attributes = attributes.to_h.values if !attributes.is_a?(Array) && attributes.respond_to?(:to_h)
+    self[:fields] = Array(attributes).filter_map do |attributes_for_field|
+      attribute_hash = attributes_for_field.to_h.stringify_keys
+      name, value = attribute_hash.values_at('name', 'value').map(&:to_s)
+      next if name.blank? && value.blank?
 
-      previous = old_fields.find { |item| item['value'] == attr[:value] }
-      attr[:verified_at] = previous['verified_at'] if previous && previous['verified_at'].present?
-      new_fields << attr
+      previous = old_fields.find { |field| field.is_a?(Hash) && field['value'] == value }
+      { 'name' => name, 'value' => value, 'verified_at' => previous&.fetch('verified_at', nil) }
     end
-    self[:fields] = new_fields
   end
 
   def build_fields
     return if fields.size >= DEFAULT_FIELDS_SIZE
 
-    tmp = self[:fields] || []
-    tmp = [] if tmp.is_a?(Hash)
-    (DEFAULT_FIELDS_SIZE - tmp.size).times { tmp << { name: '', value: '' } }
-    self.fields = tmp
+    existing = raw_profile_fields.dup
+    (DEFAULT_FIELDS_SIZE - existing.size).times { existing << { 'name' => '', 'value' => '' } }
+    self.fields = existing
   end
+
+  def raw_profile_fields
+    value = self[:fields]
+    value.is_a?(Array) ? value : []
+  end
+  private :raw_profile_fields
 
   def hides_followers? = hide_collections?
   def hides_following? = hide_collections?
