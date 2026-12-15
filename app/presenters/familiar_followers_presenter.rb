@@ -5,20 +5,26 @@ class FamiliarFollowersPresenter
     attributes :id, :accounts
   end
 
-  def initialize(ids, current_account_id)
-    @ids = ids
+  def self.for_ids(ids, current_account_id)
+    targets = Account.read { |db| Relationships::Reads::Queries::FamiliarFollowerTargets.call(db, ids:) }
+    new(targets, current_account_id)
+  end
+
+  def initialize(targets, current_account_id)
+    @targets = targets
     @current_account_id = current_account_id
   end
 
   def accounts
     queries = Relationships::Reads::Queries
-    targets, groups = Account.read do |db|
-      targets = queries::FamiliarFollowerTargets.call(db, ids: @ids)
-      visible_ids = targets.reject(&:hide_collections).map(&:id)
-      [targets, queries::FamiliarFollowers.call(db, ids: visible_ids, viewer_id: @current_account_id)]
-    end
+    visible_ids = @targets.reject(&:hide_collections).map(&:id)
+    groups = if visible_ids.empty?
+               {}
+             else
+               Account.read { |db| queries::FamiliarFollowers.call(db, ids: visible_ids, viewer_id: @current_account_id) }
+             end
 
-    targets.map do |target|
+    @targets.map do |target|
       followers = groups.fetch(target.id, []).map do |row|
         Account.instantiate(row.account_attributes).tap do |follower|
           follower.preload_account_stat(AccountStat.instantiate(row.stat_attributes))

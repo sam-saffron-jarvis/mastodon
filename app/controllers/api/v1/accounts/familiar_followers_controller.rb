@@ -5,7 +5,7 @@ class Api::V1::Accounts::FamiliarFollowersController < Api::BaseController
   before_action :require_user!
 
   def index
-    presenter = FamiliarFollowersPresenter.new(account_ids, current_user.account_id)
+    presenter = FamiliarFollowersPresenter.for_ids(account_ids, current_user.account_id)
     render json: presenter.accounts, each_serializer: REST::FamiliarFollowersSerializer
   end
 

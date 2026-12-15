@@ -3,116 +3,72 @@
 require 'rails_helper'
 
 RSpec.describe AccountRelationshipsPresenter do
-  describe '.initialize' do
-    before do
-      allow(Account).to receive(:following_map).with(accounts.pluck(:id), current_account_id).and_return(default_map)
-      allow(Account).to receive(:followed_by_map).with(accounts.pluck(:id), current_account_id).and_return(default_map)
-      allow(Account).to receive(:blocking_map).with(accounts.pluck(:id), current_account_id).and_return(default_map)
-      allow(Account).to receive(:muting_map).with(accounts.pluck(:id), current_account_id).and_return(default_map)
-      allow(Account).to receive(:requested_map).with(accounts.pluck(:id), current_account_id).and_return(default_map)
-      allow(Account).to receive(:requested_by_map).with(accounts.pluck(:id), current_account_id).and_return(default_map)
-    end
+  let(:viewer) { Fabricate(:account) }
+  let(:target) { Fabricate(:remote_account) }
+  let(:unrelated) { Fabricate(:remote_account, domain: 'unrelated.example') }
+  let(:targets) { [target, unrelated] }
+  let(:follow_preferences) { { reblogs: false, notify: true, languages: ['fr'] } }
+  let(:request_preferences) { { reblogs: true, notify: false, languages: nil } }
+  let(:mute_preferences) { { notifications: false, expires_at: nil } }
 
-    let(:presenter)          { described_class.new(accounts, current_account_id, **options) }
-    let(:current_account_id) { Fabricate(:account).id }
-    let(:accounts)           { [Fabricate(:account)] }
-    let(:default_map)        { { accounts[0].id => true } }
+  before do
+    viewer.follow!(target, **follow_preferences)
+    target.follow!(viewer)
+    viewer.block!(target)
+    viewer.mute!(target, notifications: false)
+    FollowRequests.create!(account: viewer, target_account: target)
+    FollowRequests.create!(account: target, target_account: viewer)
+    viewer.block_domain!(target.domain)
+  end
 
-    context 'when options are not set' do
-      let(:options) { {} }
+  it 'reads real follow and request preferences, directed edges and domain blocks', :aggregate_failures do
+    presenter = described_class.new(targets, viewer.id)
 
-      it 'sets default maps' do
-        expect(presenter).to have_attributes(
-          following: default_map,
-          followed_by: default_map,
-          blocking: default_map,
-          muting: default_map,
-          requested: default_map,
-          domain_blocking: { accounts[0].id => nil }
-        )
-      end
-    end
+    expect(presenter).to have_attributes(
+      following: { target.id => follow_preferences }, followed_by: { target.id => true },
+      blocking: { target.id => true }, muting: { target.id => mute_preferences },
+      requested: { target.id => request_preferences }, requested_by: { target.id => true },
+      domain_blocking: { target.id => true, unrelated.id => nil }
+    )
+  end
 
-    context 'with a warm cache' do
-      let(:options) { {} }
+  it 'reuses positive and negative cache entries without additional SQL' do
+    described_class.new(targets, viewer.id)
+    expected = {
+      following: { target.id => follow_preferences, unrelated.id => nil },
+      followed_by: { target.id => true, unrelated.id => nil },
+      blocking: { target.id => true, unrelated.id => nil },
+      muting: { target.id => mute_preferences, unrelated.id => nil },
+      requested: { target.id => request_preferences, unrelated.id => nil },
+      requested_by: { target.id => true, unrelated.id => nil },
+      domain_blocking: { target.id => true, unrelated.id => nil },
+    }
 
-      before do
-        described_class.new(accounts, current_account_id, **options)
+    expect(statement_dispatches { expect(described_class.new(targets, viewer.id)).to have_attributes(expected) }).to eq(0)
+  end
 
-        allow(Account).to receive(:following_map).with([], current_account_id).and_return({})
-        allow(Account).to receive(:followed_by_map).with([], current_account_id).and_return({})
-        allow(Account).to receive(:blocking_map).with([], current_account_id).and_return({})
-        allow(Account).to receive(:muting_map).with([], current_account_id).and_return({})
-        allow(Account).to receive(:requested_map).with([], current_account_id).and_return({})
-        allow(Account).to receive(:requested_by_map).with([], current_account_id).and_return({})
-      end
+  it 'applies write-response overrides without polluting cold or warm cache entries', :aggregate_failures do
+    overrides = {
+      following_map: { target.id => nil, unrelated.id => follow_preferences },
+      followed_by_map: { target.id => false }, blocking_map: { target.id => false },
+      muting_map: { target.id => nil }, requested_map: { target.id => false },
+      requested_by_map: { target.id => false }, domain_blocking_map: { target.id => false },
+    }
 
-      it 'sets returns expected values' do
-        expect(presenter).to have_attributes(
-          following: default_map,
-          followed_by: default_map,
-          blocking: default_map,
-          muting: default_map,
-          requested: default_map,
-          domain_blocking: { accounts[0].id => nil }
-        )
-      end
-    end
-
-    context 'when options[:following_map] is set' do
-      let(:options) { { following_map: { 2 => true } } }
-
-      it 'sets @following merged with default_map and options[:following_map]' do
-        expect(presenter.following).to eq default_map.merge(options[:following_map])
-      end
-    end
-
-    context 'when options[:followed_by_map] is set' do
-      let(:options) { { followed_by_map: { 3 => true } } }
-
-      it 'sets @followed_by merged with default_map and options[:followed_by_map]' do
-        expect(presenter.followed_by).to eq default_map.merge(options[:followed_by_map])
-      end
-    end
-
-    context 'when options[:blocking_map] is set' do
-      let(:options) { { blocking_map: { 4 => true } } }
-
-      it 'sets @blocking merged with default_map and options[:blocking_map]' do
-        expect(presenter.blocking).to eq default_map.merge(options[:blocking_map])
-      end
-    end
-
-    context 'when options[:muting_map] is set' do
-      let(:options) { { muting_map: { 5 => true } } }
-
-      it 'sets @muting merged with default_map and options[:muting_map]' do
-        expect(presenter.muting).to eq default_map.merge(options[:muting_map])
-      end
-    end
-
-    context 'when options[:requested_map] is set' do
-      let(:options) { { requested_map: { 6 => true } } }
-
-      it 'sets @requested merged with default_map and options[:requested_map]' do
-        expect(presenter.requested).to eq default_map.merge(options[:requested_map])
-      end
-    end
-
-    context 'when options[:requested_by_map] is set' do
-      let(:options) { { requested_by_map: { 6 => true } } }
-
-      it 'sets @requested merged with default_map and options[:requested_by_map]' do
-        expect(presenter.requested_by).to eq default_map.merge(options[:requested_by_map])
-      end
-    end
-
-    context 'when options[:domain_blocking_map] is set' do
-      let(:options) { { domain_blocking_map: { 7 => true } } }
-
-      it 'sets @domain_blocking merged with default_map and options[:domain_blocking_map]' do
-        expect(presenter.domain_blocking).to eq({ accounts[0].id => nil }.merge(options[:domain_blocking_map]))
-      end
+    2.times do
+      presenter = described_class.new(targets, viewer.id, **overrides)
+      expect(presenter).to have_attributes(
+        following: { target.id => nil, unrelated.id => follow_preferences },
+        followed_by: include(target.id => false), blocking: include(target.id => false),
+        muting: include(target.id => nil), requested: include(target.id => false),
+        requested_by: include(target.id => false), domain_blocking: include(target.id => false)
+      )
+      expect(described_class.new(targets, viewer.id)).to have_attributes(
+        following: { target.id => follow_preferences, unrelated.id => nil },
+        followed_by: include(target.id => true), blocking: include(target.id => true),
+        muting: include(target.id => mute_preferences), requested: include(target.id => request_preferences),
+        requested_by: include(target.id => true), domain_blocking: include(target.id => true)
+      )
     end
   end
 end
