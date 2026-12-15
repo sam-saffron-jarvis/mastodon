@@ -39,7 +39,7 @@ class UpdateAccountService < BaseService
   end
 
   def process_attribution_domains(account)
-    return unless account.attribute_previously_changed?(:attribution_domains)
+    return unless account.saved_change_to_attribution_domains?
 
     # Go through the most recent cards, and do the rest in a background job
     preview_cards = PreviewCard.where(unverified_author_account: account).reorder(id: :desc).limit(PREVIEW_CARD_REATTRIBUTION_LIMIT).to_a
