@@ -6,7 +6,10 @@ class UnblockService < BaseService
   def call(account, target_account)
     return unless account.blocking?(target_account)
 
-    unblock = account.unblock!(target_account)
+    unblock = Block.find_by(account_id: account.id, target_account_id: target_account.id)
+    return unless unblock
+
+    unblock.destroy
     create_notification(unblock) if !target_account.local? && target_account.activitypub?
     unblock
   end
