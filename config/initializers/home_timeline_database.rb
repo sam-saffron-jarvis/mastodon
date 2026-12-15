@@ -4,14 +4,4 @@ Rails.application.config.after_initialize do |app|
   next if Mastodon::QsqlRuntime.ar_free?
 
   HomeTimelineDatabase.configure_sidecar!(app) if Qsql.direct_source
-
-  # The typed first bookmark page no longer warms the generated HABTM
-  # join model; Rails still uses it for cursor pages on the same pool.
-  if Rails.env.production? && !app.config.qsql.skip_boot && ENV['QSQL_SKIP_BOOT'] != '1' && Status.respond_to?(:reflect_on_association)
-    ApplicationRecord.connection_pool.with_connection(prevent_permanent_checkout: true) do
-      join = Status.reflect_on_association(:tags).join_table
-      Status.schema_cache.columns_hash(join)
-      Status.schema_cache.primary_keys(join)
-    end
-  end
 end

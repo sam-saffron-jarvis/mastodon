@@ -103,15 +103,6 @@ class Follow
     def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
     def ids = pluck(:id)
     def to_h(&block) = to_a.to_h(&block)
-    def includes(*)
-      self
-    end
-    def preload(*)
-      self
-    end
-    def references(*)
-      self
-    end
     def recent = reorder(id: :desc)
 
     def page(number)
@@ -265,12 +256,6 @@ class Follow
       @rows = nil
       affected
     end
-    def select(*)
-      self
-    end
-    def unscoped = self
-    def current_scope = nil
-
     def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
     alias eql? ==
     def hash = to_a.hash
@@ -365,19 +350,6 @@ class Follow
     def column_names = COLUMN_NAMES
     def ignored_columns = []
     def primary_key = 'id'
-
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-
-    def reflect_on_association(name)
-      case name.to_sym
-      when :account
-        User::AssociationReflection.new(name: :account, macro: :belongs_to, options: { class_name: 'Account', active_record: self, required: true, optional: false })
-      when :target_account
-        User::AssociationReflection.new(name: :target_account, macro: :belongs_to, options: { class_name: 'Account', active_record: self, required: true, optional: false })
-      end
-    end
 
     def instantiate(attributes)
       return if attributes.nil?
@@ -494,7 +466,6 @@ class Follow
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
-    @preloaded = {}
     super()
     assign_attributes(attributes) if attributes
     @original_attributes = current_attributes
@@ -504,7 +475,6 @@ class Follow
     initialize
     @new_record = false
     @destroyed = false
-    @preloaded = {}
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
     @original_attributes = current_attributes
     self
@@ -581,33 +551,27 @@ class Follow
   def local? = false
 
   def account
-    loaded = @preloaded[:account]
-    return loaded.target if loaded&.loaded?
+    assigned = assigned_association(:account)
+    return assigned if assigned && assigned.id == account_id
 
-    Account.find_by(id: account_id)
+    Account.find_by(id: account_id) if account_id
   end
 
   def target_account
-    loaded = @preloaded[:target_account]
-    return loaded.target if loaded&.loaded?
+    assigned = assigned_association(:target_account)
+    return assigned if assigned && assigned.id == target_account_id
 
-    Account.find_by(id: target_account_id)
+    Account.find_by(id: target_account_id) if target_account_id
   end
 
   def account=(value)
     remember_association(:account, value)
-    association(:account).target = value
     self.account_id = value&.id
   end
 
   def target_account=(value)
     remember_association(:target_account, value)
-    association(:target_account).target = value
     self.target_account_id = value&.id
-  end
-
-  def association(name)
-    @preloaded[name.to_sym] ||= Account::PreloadedAssociation.new(name)
   end
 
   def save(validate: true, recover_pair_conflict: false)

@@ -219,19 +219,6 @@ class Block
     def ignored_columns = []
     def primary_key = 'id'
 
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-
-    def reflect_on_association(name)
-      case name.to_sym
-      when :account
-        User::AssociationReflection.new(name: :account, macro: :belongs_to, options: { class_name: 'Account', active_record: self, required: true, optional: false })
-      when :target_account
-        User::AssociationReflection.new(name: :target_account, macro: :belongs_to, options: { class_name: 'Account', active_record: self, required: true, optional: false })
-      end
-    end
-
     def instantiate(attributes)
       return if attributes.nil?
 
@@ -338,7 +325,6 @@ class Block
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
-    @preloaded = {}
     super()
     assign_attributes(Block.normalize_condition_keys(attributes)) if attributes
     @original_attributes = current_attributes
@@ -348,7 +334,6 @@ class Block
     initialize
     @new_record = false
     @destroyed = false
-    @preloaded = {}
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
     @original_attributes = current_attributes
     self
@@ -409,33 +394,27 @@ class Block
   def local? = false
 
   def account
-    loaded = @preloaded[:account]
-    return loaded.target if loaded&.loaded?
+    assigned = assigned_association(:account)
+    return assigned if assigned && assigned.id == account_id
 
-    Account.find_by(id: account_id)
+    Account.find_by(id: account_id) if account_id
   end
 
   def target_account
-    loaded = @preloaded[:target_account]
-    return loaded.target if loaded&.loaded?
+    assigned = assigned_association(:target_account)
+    return assigned if assigned && assigned.id == target_account_id
 
-    Account.find_by(id: target_account_id)
+    Account.find_by(id: target_account_id) if target_account_id
   end
 
   def account=(value)
     remember_association(:account, value)
-    association(:account).target = value
     self.account_id = value&.id
   end
 
   def target_account=(value)
     remember_association(:target_account, value)
-    association(:target_account).target = value
     self.target_account_id = value&.id
-  end
-
-  def association(name)
-    @preloaded[name.to_sym] ||= Account::PreloadedAssociation.new(name)
   end
 
   def save(**options)

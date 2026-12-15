@@ -2752,36 +2752,11 @@ class Account
   end
 
   def remote_followers_hash(url)
-    url_prefix = url[Account::URL_PREFIX_RE]
-    return if url_prefix.blank?
-
-    Rails.cache.fetch("followers_hash:#{id}:#{url_prefix}/") do
-      digest = "\x00" * 32
-      Follow.where(target_account_id: id).includes(:account).find_each do |follow|
-        account = follow.account
-        next unless account&.remote?
-
-        uri = account.uri.to_s
-        next unless uri == url_prefix || uri.start_with?("#{url_prefix}/")
-
-        Xorcist.xor!(digest, Digest::SHA256.digest(uri))
-      end
-      digest.unpack1('H*')
-    end
+    Relationships::Follows::FollowerDigest.remote(id, url)
   end
 
   def local_followers_hash
-    Rails.cache.fetch("followers_hash:#{id}:local") do
-      digest = "\x00" * 32
-      Follow.where(target_account_id: id).includes(:account).find_each do |follow|
-        account = follow.account
-        next unless account&.local?
-
-        uri = account.id_scheme == 'numeric_ap_id' ? ActivityPub::TagManager.instance.uri_for_account_id(account.id) : ActivityPub::TagManager.instance.uri_for_username(account.username)
-        Xorcist.xor!(digest, Digest::SHA256.digest(uri))
-      end
-      digest.unpack1('H*')
-    end
+    Relationships::Follows::FollowerDigest.local(id)
   end
 
   def normalized_domain(domain)

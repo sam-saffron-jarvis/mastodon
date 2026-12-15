@@ -3,9 +3,25 @@
 require 'rails_helper'
 
 RSpec.describe Block do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:account).required }
-    it { is_expected.to belong_to(:target_account).required }
+  describe 'relationship endpoints' do
+    it 'requires a source account' do
+      edge = described_class.new(target_account: Fabricate(:account))
+      expect(edge).not_to be_valid
+      expect(edge.errors[:account]).not_to be_empty
+    end
+
+    it 'requires a target account' do
+      edge = described_class.new(account: Fabricate(:account))
+      expect(edge).not_to be_valid
+      expect(edge.errors[:target_account]).not_to be_empty
+    end
+
+    it 'does not expose an earlier account after changing the endpoint id' do
+      edge = described_class.new(account: Fabricate(:account), target_account: Fabricate(:account))
+      replacement = Fabricate(:account)
+      edge.target_account_id = replacement.id
+      expect(edge.target_account).to eq(replacement)
+    end
   end
 
   describe '#local?' do

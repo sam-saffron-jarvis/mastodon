@@ -37,7 +37,7 @@ class FollowingAccountsController < ApplicationController
 
     scope = Follow.where(account: @account)
     scope = scope.where.not(target_account_id: current_account.excluded_from_timeline_account_ids) if user_signed_in?
-    @follows = scope.recent.page(params[:page]).per(FOLLOW_PER_PAGE).preload(:target_account)
+    @follows = scope.recent.page(params[:page]).per(FOLLOW_PER_PAGE)
   end
 
   def protect_hidden_collections
@@ -62,11 +62,13 @@ class FollowingAccountsController < ApplicationController
 
   def collection_presenter
     if page_requested?
+      ids = follows.map(&:target_account_id)
+      accounts = Account.where(id: ids).index_by(&:id)
       ActivityPub::CollectionPresenter.new(
         id: page_url(params.fetch(:page, 1)),
         type: :ordered,
         size: @account.following_count,
-        items: follows.map { |follow| ActivityPub::TagManager.instance.uri_for(follow.target_account) },
+        items: ids.map { |id| ActivityPub::TagManager.instance.uri_for(accounts.fetch(id)) },
         part_of: ActivityPub::TagManager.instance.following_uri_for(@account),
         next: next_page_url,
         prev: prev_page_url
