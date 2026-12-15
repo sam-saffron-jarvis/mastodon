@@ -250,7 +250,13 @@ class CustomEmoji
     def remote = with(remote: true, local: nil)
     def enabled = with(enabled: true, disabled: nil)
     def disabled = with(disabled: true, enabled: nil)
-    def alphabetic = self
+    def alphabetic = with(order: :alphabetic)
+
+    def order(column)
+      raise ArgumentError, "Unsupported CustomEmoji order: #{column}" unless column == :id
+
+      with(order: :id)
+    end
 
     def by_domain_and_subdomains(domain)
       with(domain_subdomains: true, domain: domain)
@@ -336,12 +342,19 @@ class CustomEmoji
       per = CustomEmoji.default_per_page
       offset = ([number.to_i, 1].max - 1) * per
       total = self.class.rows(@conditions, count_only: true)
-      records = offset < total ? self.class.load(@conditions, limit: per, offset: offset) : []
+      records = if @conditions[:order] == :id
+                  to_a.slice(offset, per) || []
+                elsif offset < total
+                  self.class.load(@conditions, limit: per, offset: offset)
+                else
+                  []
+                end
       Kaminari.paginate_array(records, total_count: total, limit: per, offset: offset)
     end
 
     def self.load(conditions, **pagination)
       records = rows(conditions, **pagination).map { |row| CustomEmoji.instantiate(row.to_h) }
+      records.sort_by!(&:id) if conditions[:order] == :id
       CustomEmojiCategory.preload(records)
       records
     end
@@ -547,15 +560,25 @@ class CustomEmoji
     self.shortcode = '' if self[:shortcode].nil?
     return false if validate && !valid?
 
-    binds = {
-      disabled: disabled? || false, domain: domain_value, image_content_type: image_content_type,
-      image_file_name: image_file_name, image_file_size: image_file_size, image_remote_url: image_remote_url,
-      image_storage_schema_version: image_storage_schema_version,
-      image_updated_at: image_updated_at&.getutc&.floor(6), shortcode: shortcode, uri: uri,
-      visible_in_picker: visible_in_picker?, category_id: category_id,
-      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
-    }
+    pending_category = @category if @loaded_category_id == category_id && @category&.new_record?
+    if validate && pending_category && !pending_category.valid?
+      errors.add(:category, :invalid)
+      return false
+    end
+
     self.class.write do |db, transaction|
+      if pending_category
+        pending_category.save!
+        self.category = pending_category
+      end
+      binds = {
+        disabled: disabled? || false, domain: domain_value, image_content_type: image_content_type,
+        image_file_name: image_file_name, image_file_size: image_file_size, image_remote_url: image_remote_url,
+        image_storage_schema_version: image_storage_schema_version,
+        image_updated_at: image_updated_at&.getutc&.floor(6), shortcode: shortcode, uri: uri,
+        visible_in_picker: visible_in_picker?, category_id: category_id,
+        created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
+      }
       row = if new_record?
               StatusGraphQueries::InsertCustomEmoji.call(db, **binds)
             else
@@ -600,6 +623,8 @@ class CustomEmoji
     mark_destroyed
     self
   end
+
+  alias destroy! destroy
 
   def disabled?
     !!self[:disabled]

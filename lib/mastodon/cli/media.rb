@@ -312,9 +312,10 @@ module Mastodon::CLI
     def object_storage_summary
       media = MediaAttachment.storage_usage
       profiles = MediaAttachment.read { |db| MediaAttachmentQueries::ProfileUsage.call(db) }
+      emojis = CustomEmoji.read { |db| EmojiMaintenanceQueries::StorageUsage.call(db) }
       [
         [:attachments, media.total, media.local],
-        [:custom_emoji, CustomEmoji.sum(:image_file_size), CustomEmoji.local.sum(:image_file_size)],
+        [:custom_emoji, emojis.total, emojis.local],
         [:avatars, profiles.avatars, profiles.local_avatars],
         [:headers, profiles.headers, profiles.local_headers],
         [:preview_cards, PreviewCard.storage_bytes, nil],

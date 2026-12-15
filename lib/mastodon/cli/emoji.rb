@@ -126,8 +126,7 @@ module Mastodon::CLI
           end
         end
       else
-        scope = options[:remote_only] ? CustomEmoji.remote : CustomEmoji
-        scope.in_batches.destroy_all
+        EmojiPurgeTargets.all(remote_only: options[:remote_only]).find_each(&:destroy!)
       end
 
       say('OK', :green)
