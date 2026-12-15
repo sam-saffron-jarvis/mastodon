@@ -522,10 +522,10 @@ module Mastodon
         UserRoleQueries::Delete
       ).freeze,
       federation_write: %w(
-        TombstoneQueries::Insert
-        TombstoneQueries::Update
-        TombstoneQueries::Delete
-        TombstoneQueries::DeleteByAccount
+        Tombstones::Queries::Insert
+        Tombstones::Queries::Update
+        Tombstones::Queries::Delete
+        Tombstones::Queries::DeleteByAccount
         WebhookQueries::Insert
         WebhookQueries::Update
         WebhookQueries::Delete

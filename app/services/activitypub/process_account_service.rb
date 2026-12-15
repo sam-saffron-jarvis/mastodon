@@ -556,7 +556,7 @@ class ActivityPub::ProcessAccountService < BaseService
   end
 
   def clear_tombstones!
-    Tombstone.where(account_id: @account.id).delete_all
+    Tombstone.delete_for_account(@account.id)
   end
 
   def protocol_changed?

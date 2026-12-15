@@ -1,9 +1,6 @@
 # frozen_string_literal: true
 
-# Every remaining statement against tombstones. The Tombstone ActiveRecord
-# model is retired; this module is the only application-level SQL surface for
-# the table.
-module TombstoneQueries
+module Tombstones::Queries
   extend Qsql::Queries
 
   fragment :columns, 'id, account_id, by_moderator, uri, created_at, updated_at'
@@ -12,9 +9,12 @@ module TombstoneQueries
 
   FindByUri = one 'SELECT {columns} FROM tombstones WHERE uri = :uri LIMIT 1'
 
-  # `find_or_create_by(uri:, account:)`: the lookup keys are the assigned
-  # attributes, including the timestamps and by_moderator when given.
-  FindByUriAndAccount = one 'SELECT {columns} FROM tombstones WHERE uri = :uri AND account_id = :account_id LIMIT 1'
+  FindByUriAndAccount = one <<~SQL
+    SELECT {columns} FROM tombstones
+    WHERE uri = :uri AND account_id = :account_id /*by_moderator*/
+    ORDER BY id LIMIT 1
+  SQL
+  FindByUriAndAccount.optional(:by_moderator, 'AND by_moderator IS NOT DISTINCT FROM :by_moderator')
 
   ExistsByUri = value 'SELECT 1 AS present FROM tombstones WHERE uri = :uri LIMIT 1'
 
@@ -28,13 +28,17 @@ module TombstoneQueries
 
   DeleteByAccount = exec 'DELETE FROM tombstones WHERE account_id = :account_id'
 
-  Update = exec <<~SQL
+  Update = one <<~SQL
     UPDATE tombstones
     SET account_id = :account_id, by_moderator = :by_moderator, uri = :uri, updated_at = :updated_at
     WHERE id = :id
+    RETURNING {columns}
   SQL
 
-  IdsForAccount = column 'SELECT id FROM tombstones WHERE account_id = :account_id ORDER BY id ASC'
+  AccountPage = many <<~SQL
+    SELECT {columns} FROM tombstones WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT :limit
+  SQL
+  AccountPage.optional(:after, 'AND id > :after_id')
 
   Count = value 'SELECT COUNT(*) FROM tombstones'
 

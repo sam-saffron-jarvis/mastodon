@@ -12,10 +12,8 @@
 #  account_id   :bigint(8)        not null
 #
 
-# Replacement for the retired Tombstone ActiveRecord model. Reads and writes are
-# named statements in TombstoneQueries. The small compatibility collection and
-# update helpers keep the handful of stock callers (account merging, admin
-# moderation actions, maintenance specs) working without Active Record.
+# Records remote deletions and moderation removals so a delayed Create cannot
+# recreate a deleted object.
 class Tombstone
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -45,77 +43,21 @@ class Tombstone
   attribute :created_at, ActiveModel::Type::DateTime.new
   attribute :updated_at, ActiveModel::Type::DateTime.new
 
-  attr_writer :account
-
   validates :uri, presence: true
   validate :account_must_exist
 
   # The stock association's lazy reader, and a way for `Fabricate(:tombstone)`
   # to assign the associated account record directly.
   def account
-    return @account if defined?(@account) && @account
-    return nil if account_id.nil?
+    return @account if @account && (@account.id == account_id || (new_record? && account_id.nil?))
 
-    @account = Account.find_by(id: account_id)
+    @account = account_id && Account.find_by(id: account_id)
   end
 
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
     super(attributes || {})
-  end
-
-  # The explicit collection used by the stock callers:
-  # - ProcessAccountService: `Tombstone.where(account_id: id).delete_all`
-  # - Account::Merging: `Tombstone.where(account_id: id).reorder(nil).find_each`
-  class Collection
-    include Enumerable
-
-    def initialize(account_id)
-      @account_id = account_id
-      @ids = nil
-    end
-
-    def reorder(*)
-      self
-    end
-
-    def delete_all
-      Tombstone.send(:write) { |db| TombstoneQueries::DeleteByAccount.call(db, account_id: @account_id) }
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      ids.each do |id|
-        row = Tombstone.send(:read) { |db| TombstoneQueries::Find.call(db, id: id) }
-        yield Tombstone.from_row(row) if row
-      end
-    end
-
-    def each(&block)
-      return enum_for(:each) unless block
-
-      find_each(&block)
-    end
-
-    def to_a
-      ids.filter_map do |id|
-        row = Tombstone.send(:read) { |db| TombstoneQueries::Find.call(db, id: id) }
-        Tombstone.from_row(row) if row
-      end
-    end
-    alias to_ary to_a
-
-    def empty?
-      ids.empty?
-    end
-
-    private
-
-    def ids
-      @ids ||= Tombstone.send(:read) { |db| TombstoneQueries::IdsForAccount.call(db, account_id: @account_id) }
-    end
   end
 
   class << self
@@ -134,7 +76,7 @@ class Tombstone
 
       attributes = attributes.merge(id_or_attributes) if id_or_attributes.is_a?(Hash)
       if attributes.key?(:uri)
-        read { |db| !TombstoneQueries::ExistsByUri.call(db, uri: attributes[:uri]).nil? }
+        read { |db| !Tombstones::Queries::ExistsByUri.call(db, uri: attributes[:uri]).nil? }
       elsif attributes.key?(:id)
         !find_by(id: attributes[:id]).nil?
       else
@@ -148,9 +90,9 @@ class Tombstone
               id = cast_id(attributes[:id])
               return nil if id.nil? || !ID_RANGE.cover?(id)
 
-              read { |db| TombstoneQueries::Find.call(db, id: id) }
+              read { |db| Tombstones::Queries::Find.call(db, id: id) }
             elsif attributes.key?(:uri)
-              read { |db| TombstoneQueries::FindByUri.call(db, uri: attributes[:uri]) }
+              read { |db| Tombstones::Queries::FindByUri.call(db, uri: attributes[:uri]) }
             else
               return nil
             end
@@ -166,25 +108,43 @@ class Tombstone
     end
 
     def first
-      row = read { |db| TombstoneQueries::First.call(db) }
+      row = read { |db| Tombstones::Queries::First.call(db) }
       from_row(row) if row
     end
 
     def last
-      row = read { |db| TombstoneQueries::Last.call(db) }
+      row = read { |db| Tombstones::Queries::Last.call(db) }
       from_row(row) if row
     end
 
     def count
-      read { |db| TombstoneQueries::Count.call(db) }
+      read { |db| Tombstones::Queries::Count.call(db) }
     end
 
-    def where(attributes = {})
-      attributes = attributes.symbolize_keys
-      if attributes.key?(:account_id) && attributes.size == 1
-        Collection.new(attributes[:account_id])
-      else
-        raise ArgumentError, "Tombstone.where only supports account_id, got #{attributes.inspect}"
+    # Kept for the shared account merge dispatcher. Return an explicit scan,
+    # not a relation; merge keeps each row's existing update lifecycle.
+    def where(account_id:)
+      each_for_account(account_id)
+    end
+
+    def each_for_account(account_id)
+      return enum_for(__method__, account_id) unless block_given?
+
+      after_id = nil
+      limit = 1_000
+      query = Tombstones::Queries::AccountPage
+      loop do
+        rows = read do |db|
+          if after_id
+            query.variant(:after).call(db, account_id: account_id, after_id: after_id, limit: limit)
+          else
+            query.call(db, account_id: account_id, limit: limit)
+          end
+        end
+        rows.each { |row| yield from_row(row) }
+        break if rows.size < limit
+
+        after_id = rows.last.id
       end
     end
 
@@ -197,7 +157,8 @@ class Tombstone
 
     def create(attributes = nil, &block)
       record = new(attributes, &block)
-      record.save ? record : record
+      record.save
+      record
     end
 
     def create!(attributes = nil, &block)
@@ -209,21 +170,25 @@ class Tombstone
     # ActivityPub::Activity::Delete and Admin::ModerationAction.
     def find_or_create_by(attributes = nil, **keywords)
       attributes = (attributes || {}).merge(keywords).symbolize_keys
-      uri = attributes[:uri]
-      account = attributes[:account]
-      account_id = attributes[:account_id] || account&.id
-      by_moderator = attributes[:by_moderator]
+      record = new(attributes)
+      if record.uri && record.account_id
+        binds = { uri: record.uri, account_id: record.account_id }
+        query = Tombstones::Queries::FindByUriAndAccount
+        if attributes.key?(:by_moderator)
+          query = query.variant(:by_moderator)
+          binds[:by_moderator] = record.by_moderator
+        end
 
-      if uri && account_id
-        row = read { |db| TombstoneQueries::FindByUriAndAccount.call(db, uri: uri, account_id: account_id) }
+        row = read { |db| query.call(db, **binds) }
         return from_row(row) if row
       end
 
-      create!(attributes.except(:account).merge(account_id:, by_moderator:))
+      record.save
+      record
     end
 
     def delete_for_account(account_id)
-      write { |db| TombstoneQueries::DeleteByAccount.call(db, account_id: account_id) }
+      write { |db| Tombstones::Queries::DeleteByAccount.call(db, account_id: account_id) }
     end
 
     def from_row(row)
@@ -313,7 +278,7 @@ class Tombstone
   end
 
   def reload
-    row = self.class.read { |db| TombstoneQueries::Find.call(db, id: id) }
+    row = self.class.read { |db| Tombstones::Queries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Tombstone with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
@@ -378,11 +343,6 @@ class Tombstone
   def mark_persisted
     @new_record = false
     @destroyed = false
-    @original_attributes = current_attributes
-  end
-
-  def current_attributes
-    %w(id account_id by_moderator uri created_at updated_at).index_with { |name| public_send(name) }
   end
 
   def insert_record
@@ -390,11 +350,11 @@ class Tombstone
     self.created_at ||= now
     self.updated_at ||= now
 
-    @account.save! if @account&.new_record?
-    self.account_id ||= @account&.id
-
     row = self.class.transaction do |db|
-      TombstoneQueries::Insert.call(
+      owner = account
+      owner.save! if owner&.new_record?
+      self.account_id ||= owner&.id
+      Tombstones::Queries::Insert.call(
         db,
         account_id: account_id,
         by_moderator: by_moderator,
@@ -404,33 +364,31 @@ class Tombstone
       )
     end
     assign_row(row)
-    @new_record = false
-    @destroyed = false
-    @original_attributes = current_attributes
+    mark_persisted
     true
   end
 
   def update_record
     row = self.class.transaction do |db|
-      TombstoneQueries::Update.call(
+      Tombstones::Queries::Update.call(
         db,
         id: id,
         account_id: account_id,
         by_moderator: by_moderator,
         uri: uri,
-        updated_at: (updated_at || Time.current).floor(6)
+        updated_at: Time.current.floor(6)
       )
-      TombstoneQueries::Find.call(db, id: id)
     end
+    return false unless row
+
     assign_row(row)
-    @original_attributes = current_attributes
     true
   end
 
   def delete_row
     if persisted?
       self.class.transaction do |db|
-        TombstoneQueries::Delete.call(db, id: id)
+        Tombstones::Queries::Delete.call(db, id: id)
       end
     end
     @destroyed = true
