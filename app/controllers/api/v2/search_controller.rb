@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V2::SearchController < Api::BaseController
+  include Api::RequestTokenSnapshot
   include AsyncRefreshesConcern
   include Authorization
 
@@ -26,23 +27,8 @@ class Api::V2::SearchController < Api::BaseController
 
   private
 
-  def doorkeeper_token
-    return @doorkeeper_token if @native_search_auth
-    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
-    return super unless NativeApiAuth.search_request?(request)
-
-    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
-    return super unless snapshot
-
-    @native_search_auth = true
-    @native_api_auth_lookup = snapshot.lookup(status_create: true)
-    @doorkeeper_token = @native_api_auth_lookup.token
-  end
-
-  def track_access_token_last_use(token)
-    return super unless @native_search_auth && token.resource_owner_id
-
-    NativeApiAuth.track_guarded_last_use(token, request)
+  def request_snapshot_allowed?
+    NativeApiAuth.search_request?(request)
   end
 
   def validate_search_params!

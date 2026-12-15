@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::ProfilesController < Api::BaseController
+  include Api::RequestTokenSnapshot
+
   before_action -> { doorkeeper_authorize! :profile, :read, :'read:accounts' }, except: [:update]
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, only: [:update]
   before_action :require_user!
@@ -43,22 +45,7 @@ class Api::V1::ProfilesController < Api::BaseController
 
   private
 
-  def doorkeeper_token
-    return @doorkeeper_token if @native_profile_read_auth
-    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
-    return super unless NativeApiAuth.profile_read_request?(request)
-
-    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
-    return super unless snapshot
-
-    @native_profile_read_auth = true
-    @native_api_auth_lookup = snapshot.lookup(status_create: true)
-    @doorkeeper_token = @native_api_auth_lookup.token
-  end
-
-  def track_access_token_last_use(token)
-    return super unless @native_profile_read_auth && token.resource_owner_id
-
-    NativeApiAuth.track_guarded_last_use(token, request)
+  def request_snapshot_allowed?
+    NativeApiAuth.profile_read_request?(request)
   end
 end

@@ -23,6 +23,19 @@ RSpec.describe 'Typed profile editor read authorization', :clean_committed_recor
     expect(response.headers['Cache-Control']).not_to include('public')
   end
 
+  it 'does not reuse an owner after the controller declines a captured token', :aggregate_failures do
+    expect(NativeApiAuthQueries::RequestToken).to receive(:call).once.and_call_original
+    expect(NativeApiAuth).to receive(:profile_read_request?).at_least(:once).and_call_original
+    expect(NativeApiAuth).to receive(:request_snapshot).with(anything, path: '/api/v1/profile').and_return(nil)
+    expect(NativeApiAuthQueries::StatusCreateOwner).not_to receive(:call)
+    expect(Doorkeeper::AccessToken).to receive(:by_token).with(token.token).and_call_original
+
+    read_profile
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body[:id]).to eq(user.account_id.to_s)
+  end
+
   it 'does not admit a profile update to the read shortcut' do
     path = '/api/v1/profile'
     request_headers = headers
