@@ -9,7 +9,7 @@ RSpec.describe NativeMarker do
     it 'keeps the timeline whitelist without the ActiveRecord model or association' do
       expect(described_class::TIMELINES).to eq(%w(home notifications))
       expect(Object.const_defined?(:Marker, false)).to be(false)
-      expect(User.reflect_on_association(:markers)).to be_nil
+      expect(User.instance_methods).not_to include(:markers)
     end
   end
 

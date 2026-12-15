@@ -35,9 +35,26 @@ RSpec.describe User do
   end
 
   describe 'Associations' do
-    it { is_expected.to belong_to(:account).required }
-    it { is_expected.to belong_to(:invite).optional }
-    it { is_expected.to have_many(:invites).inverse_of(:user).dependent(false) }
+    it 'requires an account on registration' do
+      user = Fabricate.build(:user, account: nil)
+      expect(user).not_to be_valid
+      expect(user.errors[:account]).to be_present
+    end
+
+    it 'persists a registration without an invite' do
+      expect(Fabricate(:user, invite: nil).reload.invite).to be_nil
+    end
+
+    it 'leaves invite deletion to the owner foreign key and preserves other owners' do
+      owner = Fabricate(:user)
+      owned = Fabricate(:invite, user: owner)
+      other = Fabricate(:invite)
+      expect(Invite.for_owner(owner.id)).to eq([owned])
+      expect(owned).not_to receive(:destroy)
+      owner.destroy!
+      expect(Invite.lookup(owned.id)).to be_nil
+      expect(Invite.lookup(other.id)).to eq(other)
+    end
 
     it 'removes login history when the owning user is destroyed' do
       user = Fabricate(:user)
@@ -46,7 +63,14 @@ RSpec.describe User do
 
       expect { user.destroy }.to change { LoginActivity.count_for_user(user.id) }.from(1).to(0)
     end
-    it { is_expected.to have_one(:invite_request).inverse_of(:user).dependent(:destroy).class_name(UserInviteRequest) }
+
+    it 'deletes the registration request with its user' do
+      owner = Fabricate(:user, invite_request_attributes: { text: 'Registration reason' })
+      request = owner.reload.invite_request
+      expect(request).to be_a(UserInviteRequest)
+      expect(request.user).to eq(owner)
+      expect { owner.destroy! }.to change { UserInviteRequest.for_user(owner.id)&.text }.from('Registration reason').to(nil)
+    end
 
     describe 'invite' do
       let(:invite) { Fabricate(:invite) }
@@ -112,7 +136,12 @@ RSpec.describe User do
   end
 
   describe 'Nesting' do
-    it { is_expected.to accept_nested_attributes_for(:invite_request) }
+    it 'accepts the nested request text without accepting an alternate owner' do
+      user = Fabricate.build(:user)
+      user.invite_request_attributes = { 'text' => 'My reason', 'user_id' => 123 }
+      expect(user.invite_request.text).to eq('My reason')
+      expect(user.invite_request.user).to equal(user)
+    end
   end
 
   describe '.last' do

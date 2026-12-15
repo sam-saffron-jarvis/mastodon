@@ -191,7 +191,6 @@ class Account
       @model_name ||= ActiveModel::Name.new(self, nil, 'Account')
     end
 
-    def reflect_on_association(_name) = nil
     def schema_cache = nil
 
     def arel_table

@@ -10,7 +10,7 @@ RSpec.describe FilterRepository do
   let(:status) { Fabricate(:status) }
 
   it 'has no association or Active Record model for a filter row' do
-    expect(Account.reflect_on_association(:custom_filters)).to be_nil
+    expect(Account.instance_methods).not_to include(:custom_filters)
     expect(CustomFilter.ancestors).to_not include(ActiveRecord::Base)
     expect(defined?(CustomFilterKeyword)).to be_nil
     expect(defined?(CustomFilterStatus)).to be_nil

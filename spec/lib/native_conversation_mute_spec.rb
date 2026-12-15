@@ -6,7 +6,7 @@ RSpec.describe ConversationMutes do
   describe 'retirement' do
     it 'removes the ActiveRecord class and the account association' do
       expect(Object.const_defined?(:ConversationMute, false)).to be(false)
-      expect(Account.reflect_on_association(:conversation_mutes)).to be_nil
+      expect(Account.instance_methods).not_to include(:conversation_mutes)
     end
   end
 

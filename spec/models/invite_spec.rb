@@ -6,8 +6,20 @@ RSpec.describe Invite do
   it_behaves_like 'Expireable', -> { InviteFilter.new(expired: true).results }
 
   describe 'Associations' do
-    it { is_expected.to belong_to(:user).inverse_of(:invites) }
-    it { is_expected.to have_many(:users).inverse_of(:invite) }
+    it 'loads the issuing user and lists the invite for that owner' do
+      invite = Fabricate(:invite)
+      owner = invite.user
+      expect(described_class.find(invite.id).user).to eq(owner)
+      expect(described_class.for_owner(owner.id)).to include(invite)
+    end
+
+    it 'allows multiple registrations on the same invite without replacing its issuer' do
+      invite = Fabricate(:invite)
+      registrations = Array.new(2) { Fabricate(:user, invite:) }
+      expect(registrations.map { |user| user.reload.invite }).to eq([invite, invite])
+      expect(invite.reload.uses).to eq(2)
+      expect(registrations).not_to include(invite.user)
+    end
   end
 
   describe 'Validations' do
