@@ -2,455 +2,348 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_transactional_tests: false do
-  include_context 'with API authentication'
+RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transactional_tests: false do
+  include_context 'with API authentication', oauth_scopes: 'write:statuses'
 
-  let(:scopes) { 'write:statuses' }
-  let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
-  let(:original) { Fabricate(:status, account: Fabricate(:user).account, visibility: :public) }
-  let(:owned_status) { Fabricate(:status, account: user.account) }
+  let(:actor) { user.account }
+  let(:original) { Fabricate(:status, visibility: :public) }
+  let(:owned_status) { Fabricate(:status, account: actor, text: 'Original status') }
 
-  def probe_status_write(opt_in: '1', &block)
-    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: opt_in) do
-      capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/, &block)
-        .reject do |event|
-          next false unless event.name == 'sql.qsql'
-
-          label = event.payload[:label].to_s
-          # Authentication and plain create callbacks are independent of the response experiment.
-          label.start_with?('ConversationMutes::Queries::', 'NativeStatusCreationQueries::', 'NativeApiAuthQueries::') ||
-            %w(FilterCacheQueries::Rules NativeFeaturedTagQueries::IncrementTargets NativeFeaturedTagQueries::IncrementFor).include?(label)
+  describe 'creating a status' do
+    it 'commits the normalized status, URI, conversation and count before distributing it', :aggregate_failures do
+      actor_id = actor.id
+      expect(ActivityPub::DistributionWorker).to receive(:perform_async).once.and_wrap_original do |enqueue, status_id|
+        on_separate_database_connection(ApplicationRecord) do
+          saved = Status.find(status_id)
+          expect(saved).to have_attributes(text: 'New status', local: true, ordered_media_attachment_ids: [], uri: be_present)
+          expect(saved.conversation).to have_attributes(parent_status_id: saved.id, parent_account_id: actor_id)
+          expect(Account.find(actor_id).statuses_count).to eq(1)
         end
-    end
-  end
-
-  # Stock status writes still use the serializer's independent typed
-  # Bookmark and Favourite readers; none of these labels selects a native
-  # status-lifecycle path or performs a write.
-  def interaction_reads(events)
-    labels = %w(Bookmarks::Queries::Exists Bookmarks::Queries::StatusIds Favourites::Queries::Exists Favourites::Queries::StatusIds)
-    events.select { |event| event.name == 'sql.qsql' && labels.include?(event.payload[:label]) }
-  end
-
-  def expect_stock_write(events, endpoint, reason: :unsupported_shape)
-    reads = interaction_reads(events)
-    expect(reads.count { |event| event.payload[:label].start_with?('Bookmarks::Queries::') }).to be <= 2
-    expect(reads.count { |event| event.payload[:label].start_with?('Favourites::Queries::') }).to be <= 2
-    expected = { endpoint: endpoint, path: :stock, reason: }
-    expect((events - reads).map { |event| [event.name, event.payload] }).to eq([['native.write_spike', expected]])
-  end
-
-  def expect_native_response(events, endpoint)
-    expect(events.map(&:name)).to eq(%w(sql.qsql native.write_spike))
-    expect(events.first.payload[:label]).to eq('NativeTimelineRelationshipQueries::StatusFlags')
-    expect(events.last.payload).to eq(endpoint: endpoint, path: :native, reason: :supported)
-  end
-
-  it 'posts through the stock callbacks and distribution path with both opt-ins' do
-    events = probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
-
-    expect(response).to have_http_status(200)
-    status = user.account.statuses.sole
-    expect(status).to have_attributes(text: 'New status', uri: be_present)
-    expect(status.conversation.parent_status).to eq(status)
-    expect(user.account.reload.statuses_count).to eq(1)
-    expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', status.id)
-    expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status.id)
-    expect_native_response(events, :status_create)
-  end
-
-  it 'returns a successful stock response when the post-commit native flag read fails' do
-    allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call) do |db, status_ids:, **|
-      expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
-      expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status_ids.sole)
-      db.pg.exec('EXECUTE qsql_spec_missing_status_flags')
-    end
-
-    events = probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
-
-    status = user.account.statuses.sole
-    expect(response).to have_http_status(200)
-    expect(response.parsed_body).to include(id: status.id.to_s, content: '<p>New status</p>', favourited: false, reblogged: false, bookmarked: false, muted: false, pinned: false)
-    expect(user.account.reload.statuses_count).to eq(1)
-    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
-    expect(NativeTimelineRelationshipQueries::StatusFlags).to have_received(:call).once
-    expect_stock_write(events, :status_create, reason: :read_error)
-  end
-
-  it 'does not suppress programmer errors in the native flag read' do
-    allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call).and_raise(NoMethodError, 'unexpected bug')
-
-    expect do
-      probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
-    end.to raise_error(NoMethodError, 'unexpected bug')
-  end
-
-  it 'does not suppress native connection errors' do
-    allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call).and_raise(PG::ConnectionBad, 'connection lost')
-
-    expect do
-      probe_status_write { post '/api/v1/statuses', headers: write_headers, params: { status: 'New status' } }
-    end.to raise_error(PG::ConnectionBad, 'connection lost')
-  end
-
-  it 'does not run a native relationship query for a tagged status' do
-    events = probe_status_write do
-      post '/api/v1/statuses', headers: write_headers, params: { status: 'New #tagged status' }
-    end
-
-    expect(response).to have_http_status(200)
-    expect_stock_write(events, :status_create)
-  end
-
-  it 'inserts a plain post on the existing transaction and keeps the stock callbacks', :aggregate_failures do
-    allow(NativeStatusCreationQueries::InsertPlainStatus).to receive(:call).and_wrap_original do |query, db, **binds|
-      expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
-      expect(Conversation.exists?(binds.fetch(:conversation_id))).to be(true)
-      query.call(db, **binds)
-    end
-
-    events = capture_notifications('sql.qsql') do
-      post '/api/v1/statuses', headers: headers, params: { status: '  Native plain insert  ' }
-    end
-
-    labels = events.map { |event| event.payload[:label] }.grep(/\ANativeStatusCreationQueries::/)
-    expect(labels.take(2)).to eq(%w(NativeStatusCreationQueries::InsertRootConversation NativeStatusCreationQueries::InsertPlainStatus))
-    expect(labels[2]).to match(/\ANativeStatusCreationQueries::LinkRootConversation(?:\[timestamp\])?\z/)
-
-    status = user.account.statuses.sole
-    expect(response).to have_http_status(:ok)
-    expect(status).to have_attributes(text: 'Native plain insert', local: true, ordered_media_attachment_ids: [])
-    expect(status.conversation).to have_attributes(parent_status: status, parent_account: status.account)
-    expect(status.conversation.reload).to have_attributes(parent_status_id: status.id, parent_account_id: status.account_id)
-    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
-    expect(NativeStatusCreationQueries::InsertPlainStatus).to have_received(:call).once
-  end
-
-  it 'stores a plain post URI on the writer after the creation transaction commits', :aggregate_failures do
-    allow(NativeStatusCreationQueries::StoreLocalUri).to receive(:call).and_wrap_original do |query, db, id:, uri:|
-      expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
-      expect(Status.find(id).uri).to be_nil
-      query.call(db, id:, uri:)
-    end
-
-    post '/api/v1/statuses', headers: headers, params: { status: 'New plain status' }
-
-    expect(response).to have_http_status(:ok)
-    status = user.account.statuses.sole
-    expect(status.uri).to eq(response.parsed_body[:uri])
-    expect(NativeStatusCreationQueries::StoreLocalUri).to have_received(:call).once
-    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
-  end
-
-  it 'uses the plain URI callback for an eligible idempotent post' do
-    allow(NativeStatusCreationQueries::StoreLocalUri).to receive(:call).and_call_original
-
-    post '/api/v1/statuses', headers: headers.merge('Idempotency-Key' => 'plain-retry'), params: { status: 'New plain status', visibility: 'public' }
-
-    expect(response).to have_http_status(:ok)
-    expect(NativeStatusCreationQueries::StoreLocalUri).to have_received(:call).once
-    expect(user.account.statuses.sole.uri).to eq(response.parsed_body[:uri])
-  end
-
-  it 'keeps the duplicate URI error after commit without retrying status creation', :aggregate_failures do
-    allow(NativeStatusCreationQueries::StoreLocalUri).to receive(:call).and_raise(PG::UniqueViolation)
-
-    expect do
-      post '/api/v1/statuses', headers: headers, params: { status: 'New plain status' }
-    end.to change { user.account.statuses.count }.by(1)
-
-    expect(response).to have_http_status(:unprocessable_content)
-    expect(response.parsed_body).to include(error: 'Duplicate record')
-    expect(user.account.statuses.sole.uri).to be_nil
-    expect(ActivityPub::DistributionWorker.jobs).to be_empty
-  end
-
-  it 'increments plain post counters after commit without changing last status ordering', :aggregate_failures do
-    last_status_at = 2.days.from_now.change(usec: 0)
-    user.account.account_stat.update!(statuses_count: 3, last_status_at:)
-    allow(NativeStatusCreationQueries::IncrementAccountStatusCount).to receive(:call).and_wrap_original do |query, db, **binds|
-      expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
-      query.call(db, **binds)
-    end
-
-    post '/api/v1/statuses', headers: headers, params: { status: 'Plain post for account counters' }
-
-    expect(response).to have_http_status(:ok)
-    expect(user.account.reload.account_stat).to have_attributes(statuses_count: 4, last_status_at:)
-    expect(NativeStatusCreationQueries::IncrementAccountStatusCount).to have_received(:call).once
-  end
-
-  it 'advances the plain post counter to the exact status timestamp in another time zone' do
-    user.account.account_stat.update!(last_status_at: 2.days.ago)
-    Time.use_zone('Pacific/Auckland') do
-      post '/api/v1/statuses', headers: headers, params: { status: 'Plain post with a newer timestamp' }
-    end
-
-    expect(response).to have_http_status(:ok)
-    expect(user.account.reload.account_stat.last_status_at).to eq(user.account.statuses.sole.created_at)
-  end
-
-  it 'creates the account counter row for a plain post if it was absent' do
-    AccountStat.where(account_id: user.account_id).delete_all
-
-    post '/api/v1/statuses', headers: headers, params: { status: 'Plain post with no previous counters' }
-
-    expect(response).to have_http_status(:ok)
-    expect(AccountStat.find_by!(account_id: user.account_id)).to have_attributes(statuses_count: 1, last_status_at: user.account.statuses.sole.created_at)
-  end
-
-  it 'keeps stock account counter refresh when the caller already loaded the association' do
-    account = user.account
-    stats = account.account_stat
-    stats.update!(statuses_count: 3)
-    allow(NativeStatusCreationQueries::IncrementAccountStatusCount).to receive(:call).and_call_original
-
-    PostStatusService.new.call(account, text: 'Plain post with loaded counters', native_plain_commit: true)
-
-    expect(account.account_stat).to equal(stats)
-    expect(stats.statuses_count).to eq(4)
-    expect(NativeStatusCreationQueries::IncrementAccountStatusCount).not_to have_received(:call)
-  end
-
-  it 'keeps edit snapshots and broadcast on the stock path' do
-    original_text = owned_status.text
-    events = probe_status_write do
-      put "/api/v1/statuses/#{owned_status.id}", headers: write_headers, params: { status: 'Revised status' }
-    end
-
-    expect(response).to have_http_status(200)
-    expect(owned_status.reload.text).to eq('Revised status')
-    expect(owned_status.edits.pluck(:text)).to contain_exactly(original_text, 'Revised status')
-    expect(ActivityPub::StatusUpdateDistributionWorker).to have_enqueued_sidekiq_job(owned_status.id)
-    expect_stock_write(events, :status_update)
-  end
-
-  it 'discards a status and queues stock redraft removal' do
-    events = probe_status_write { delete "/api/v1/statuses/#{owned_status.id}", headers: write_headers }
-
-    expect(response).to have_http_status(200)
-    expect(Status.with_discarded.find(owned_status.id)).to be_discarded
-    expect(RemovalWorker).to have_enqueued_sidekiq_job(owned_status.id, { 'redraft' => true })
-    expect_stock_write(events, :status_delete)
-  end
-
-  it 'creates a boost with the original counters and distribution effects' do
-    post "/api/v1/statuses/#{original.id}/reblog", headers: write_headers
-
-    expect(response).to have_http_status(200)
-    reblog = user.account.statuses.sole
-    expect(reblog).to have_attributes(reblog_of_id: original.id, uri: be_present)
-    expect(original.reload.reblogs_count).to eq(1)
-    expect(response.parsed_body).to include(reblog: include(id: original.id.to_s, reblogs_count: 1))
-    expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(reblog.id)
-    expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(original.account_id, reblog.id, 'Status', 'reblog')
-  end
-
-  it 'discards the boost and returns the count predicted for removal' do
-    reblog = ReblogService.new.call(user.account, original)
-    post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers
-
-    expect(response).to have_http_status(200)
-    expect(Status.with_discarded.find(reblog.id)).to be_discarded
-    expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
-    expect(RemovalWorker).to have_enqueued_sidekiq_job(reblog.id).once
-  end
-
-  it 'returns the original when the viewer has not boosted it' do
-    post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers
-
-    expect(response).to have_http_status(200)
-    expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
-    expect(RemovalWorker).not_to have_enqueued_sidekiq_job
-  end
-
-  it 'does not boost a hidden target' do
-    private_status = Fabricate(:status, account: original.account, visibility: :private)
-    post "/api/v1/statuses/#{private_status.id}/reblog", headers: write_headers
-
-    expect(response).to have_http_status(404)
-    expect(user.account).not_to be_reblogged(private_status)
-    expect(DistributionWorker).not_to have_enqueued_sidekiq_job
-  end
-
-  it 'checks for a poll at the original dispatch boundary for a plain post' do
-    allow(NativeStatusCreationQueries::PollPresent).to receive(:call).and_wrap_original do |query, db, status_id:|
-      expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
-      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status_id]])
-      query.call(db, status_id:)
-    end
-
-    post '/api/v1/statuses', headers: headers, params: { status: 'No attached poll' }
-
-    expect(response).to have_http_status(:ok)
-    expect(NativeStatusCreationQueries::PollPresent).to have_received(:call).once
-    expect(PollExpirationNotifyWorker.jobs).to be_empty
-  end
-
-  it 'dispatches a poll attached after committing the plain status' do
-    allow(ActivityPub::DistributionWorker).to receive(:perform_async).and_wrap_original do |enqueue, status_id|
-      Poll.create!(status_id: status_id, account: user.account, options: %w(Yes No), expires_at: 1.hour.from_now)
-      enqueue.call(status_id)
-    end
-
-    post '/api/v1/statuses', headers: headers, params: { status: 'Late poll' }
-
-    poll = Poll.find_by!(status_id: user.account.statuses.sole.id)
-    expect(response).to have_http_status(:ok)
-    expect(PollExpirationNotifyWorker.jobs.pluck('args')).to eq([[poll.id]])
-  end
-
-  it 'reads a plain response snapshot after commit on the writer', :aggregate_failures do
-    allow(NativeStatusCreationQueries::ResponseSnapshot).to receive(:call).and_wrap_original do |query, db, **binds|
-      expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
-      query.call(db, **binds).tap { |row| expect(row.account_stat.fetch('statuses_count')).to eq(1) }
-    end
-
-    events = capture_notifications('sql.active_record') do
-      post '/api/v1/statuses', headers: headers, params: { status: 'Read committed counters' }
-    end
-
-    expect(response).to have_http_status(:ok)
-    expect(response.parsed_body).to include(replies_count: 0, reblogs_count: 0, favourites_count: 0, quotes_count: 0)
-    expect(response.parsed_body[:account]).to include(statuses_count: 1)
-    expect(response.parsed_body).to include(mentions: [], card: nil)
-    reads = events.filter_map { |event| event.payload[:sql] if event.payload[:name] != 'SCHEMA' }
-    expect(reads).not_to include(a_string_matching(/\ASELECT.*\bFROM "?(account_stats|status_stats|mentions|tagged_objects|preview_cards_statuses)"?/m))
-    expect(NativeStatusCreationQueries::ResponseSnapshot).to have_received(:call).once
-  end
-
-  it 'still renders an active mention written after the status committed' do
-    author = Fabricate(:user).account
-    allow(LinkCrawlWorker).to receive(:perform_async).and_wrap_original do |enqueue, id|
-      Mention.create!(status_id: id, account: author)
-      enqueue.call(id)
-    end
-
-    post '/api/v1/statuses', headers: headers, params: { status: 'Created before the mention' }
-
-    expect(response).to have_http_status(:ok)
-    expect(response.parsed_body[:mentions].pluck(:id)).to eq([author.id.to_s])
-  end
-
-  it 'keeps the committed response when the optional snapshot read fails' do
-    allow(NativeStatusCreationQueries::ResponseSnapshot).to receive(:call) do |db, **|
-      db.pg.exec('EXECUTE qsql_spec_missing_response_stats')
-    end
-
-    post '/api/v1/statuses', headers: headers, params: { status: 'Read counters through stock fallback' }
-
-    status = user.account.statuses.sole
-    expect(response).to have_http_status(:ok)
-    expect(response.parsed_body[:account]).to include(statuses_count: 1)
-    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
-    expect(NativeStatusCreationQueries::ResponseSnapshot).to have_received(:call).once
-  end
-
-  it 'batches plain create response flags without entering the opt-in experiment' do
-    events = probe_status_write(opt_in: nil) do
-      post '/api/v1/statuses', headers: headers, params: { status: 'Default path' }
-    end
-
-    expect(response).to have_http_status(:ok)
-    expect(response.parsed_body).to include(favourited: false, reblogged: false, bookmarked: false, muted: false, pinned: false)
-    expect(events.map { |event| [event.name, event.payload[:label]] }).to eq([['sql.qsql', 'NativeTimelineRelationshipQueries::StatusFlags']])
-  end
-
-  context 'with the standalone reply writer available' do
-    before do
-      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-    end
-
-    def post_reply(id, text: 'A plain reply')
-      request_headers = headers
-      ApplicationRecord.connection_pool.release_connection
-      post '/api/v1/statuses', headers: request_headers, params: { status: text, visibility: 'public', in_reply_to_id: id.to_s }, as: :json
-    end
-
-    it 'looks up the visible parent directly and renders stock JSON with the actual conversation mute', :aggregate_failures do
-      user.account.mute_conversation!(original.conversation)
-      allow(NativeStatusContextQueries::RootStatus).to receive(:call).and_wrap_original do |query, db, **binds|
-        expect(Status.connection_pool.active_connection?).to be_falsey
-        query.call(db, **binds)
+        enqueue.call(status_id)
       end
-      allow(NativeStatusCreationQueries::ResponseConversationId).to receive(:call).and_call_original
 
-      post_reply(original.id)
+      create_status(status: '  New status  ')
 
       expect(response).to have_http_status(:ok)
-      expect(response.parsed_body).to include(content: '<p>A plain reply</p>', in_reply_to_id: original.id.to_s,
+      status = actor.statuses.sole
+      expect(response.parsed_body).to include(id: status.id.to_s, uri: status.uri, content: '<p>New status</p>',
+                                              favourited: false, reblogged: false, bookmarked: false, muted: false, pinned: false,
+                                              replies_count: 0, reblogs_count: 0, favourites_count: 0, quotes_count: 0,
+                                              mentions: [], card: nil, account: include(statuses_count: 1))
+      expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', status.id).once
+      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
+      expect(PollExpirationNotifyWorker.jobs).to be_empty
+    end
+
+    it 'returns an idempotent status with its original URI and no duplicate publication', :aggregate_failures do
+      request_headers = headers.merge('Idempotency-Key' => 'posted-status')
+      create_status(request_headers:, status: 'First text')
+      original_response = response.parsed_body
+
+      create_status(request_headers:, status: 'Replacement text')
+
+      expect(response).to have_http_status(:ok)
+      status = actor.statuses.sole
+      expect(response.parsed_body).to eq(original_response)
+      expect(status).to have_attributes(text: 'First text', uri: original_response.fetch(:uri))
+      expect(status.uri).to be_present
+      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
+    end
+
+    it 'rolls back the status and conversation when its generated URI violates uniqueness', :aggregate_failures do
+      conflict = original.uri
+      headers
+      expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.and_wrap_original do |update, db, id:, **|
+        update.call(db, id:, uri: conflict)
+      end
+
+      expect { create_status(status: 'New status with a colliding URI') }
+        .to not_change(Status, :count).and not_change(Conversation, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body).to include(error: 'Duplicate record')
+      expect(actor.statuses).to be_empty
+      expect(actor.reload.statuses_count).to eq(0)
+      expect(status_rate_remaining).to eq('300')
+      expect_no_create_jobs
+    end
+
+    it 'does not publish when a deferred database constraint rejects the creation commit', :aggregate_failures do
+      headers
+      expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+        insert.call(db, **binds).tap do
+          db.pg.exec('CREATE TEMP TABLE status_lifecycle_commit_check (n integer UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP').clear
+          db.pg.exec('INSERT INTO status_lifecycle_commit_check (n) VALUES (1), (1)').clear
+        end
+      end
+
+      expect { create_status(status: 'A post rejected at commit') }
+        .to not_change(Status, :count).and not_change(Conversation, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body).to include(error: 'Duplicate record')
+      expect(actor.reload.statuses_count).to eq(0)
+      expect(status_rate_remaining).to eq('300')
+      expect_no_create_jobs
+    end
+
+    it 'increments the count without moving a later last-post timestamp backward', :aggregate_failures do
+      last_status_at = 2.days.from_now.change(usec: 0)
+      actor.account_stat.update!(statuses_count: 3, last_status_at:)
+
+      create_status(status: 'Plain post for account counters')
+
+      expect(response).to have_http_status(:ok)
+      expect(actor.reload.account_stat).to have_attributes(statuses_count: 4, last_status_at:)
+      expect(response.parsed_body[:account]).to include(statuses_count: 4)
+    end
+
+    it 'advances last-post time to the exact persisted instant in another time zone', :aggregate_failures do
+      actor.account_stat.update!(last_status_at: 2.days.ago)
+      Time.use_zone('Pacific/Auckland') { create_status(status: 'A newer post') }
+
+      expect(response).to have_http_status(:ok)
+      expect(actor.reload.account_stat.last_status_at).to eq(actor.statuses.sole.created_at)
+    end
+
+    it 'creates the missing counter row with the exact persisted status timestamp', :aggregate_failures do
+      AccountStat.where(account_id: actor.id).delete_all
+
+      create_status(status: 'A post with no previous counters')
+
+      expect(response).to have_http_status(:ok)
+      expect(AccountStat.find_by!(account_id: actor.id)).to have_attributes(statuses_count: 1, last_status_at: actor.statuses.sole.created_at)
+    end
+
+    it 'refreshes an already loaded account counter in place', :aggregate_failures do
+      stats = actor.account_stat
+      stats.update!(statuses_count: 3)
+
+      PostStatusService.new.call(actor, text: 'Post with loaded counters')
+
+      expect(actor.account_stat).to equal(stats)
+      expect(stats.statuses_count).to eq(4)
+    end
+
+    it 'renders tags and an active mention committed after creation', :aggregate_failures do
+      mention_account = Fabricate(:account)
+      expect(LinkCrawlWorker).to receive(:perform_async).once.and_wrap_original do |enqueue, id|
+        on_separate_database_connection(ApplicationRecord) do
+          Mention.create!(status_id: id, account: Account.find(mention_account.id))
+        end
+        enqueue.call(id)
+      end
+
+      create_status(status: 'New #tagged status')
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(tags: [include(name: 'tagged')], mentions: [include(id: mention_account.id.to_s)])
+      expect(actor.statuses.sole.tags.map(&:name)).to eq(['tagged'])
+    end
+
+    it 'schedules expiry for a poll attached by a committed distribution hook', :aggregate_failures do
+      actor_id = actor.id
+      expect(ActivityPub::DistributionWorker).to receive(:perform_async).once.and_wrap_original do |enqueue, id|
+        on_separate_database_connection(ApplicationRecord) do
+          Poll.create!(status_id: id, account: Account.find(actor_id), options: %w(Yes No), expires_at: 1.hour.from_now)
+        end
+        enqueue.call(id)
+      end
+
+      create_status(status: 'Post with a late poll')
+
+      expect(response).to have_http_status(:ok)
+      poll = Poll.find_by!(status_id: actor.statuses.sole.id)
+      expect(PollExpirationNotifyWorker.jobs.pluck('args')).to eq([[poll.id]])
+    end
+
+    it 'surfaces an unexpected response read failure without undoing or replaying the committed post', :aggregate_failures do
+      request_headers = headers.merge('Idempotency-Key' => 'render-error')
+      failed = false
+      allow(Favourites::Queries::Exists).to receive(:call).and_wrap_original do |read, db, **binds|
+        unless failed
+          failed = true
+          raise PG::ConnectionBad, 'response connection lost'
+        end
+        read.call(db, **binds)
+      end
+
+      expect { create_status(request_headers:, status: 'Committed before rendering') }.to raise_error(PG::ConnectionBad, 'response connection lost')
+      status = actor.statuses.sole
+      expect(status.uri).to be_present
+      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
+
+      create_status(request_headers:, status: 'Do not replay')
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: status.id.to_s)
+      expect(actor.reload.statuses_count).to eq(1)
+      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
+    end
+  end
+
+  describe 'editing and deleting a status' do
+    it 'returns the revised text and broadcasts only after the edit history commits', :aggregate_failures do
+      status_id = owned_status.id
+      expect(ActivityPub::StatusUpdateDistributionWorker).to receive(:perform_async).with(status_id).once.and_wrap_original do |enqueue, id|
+        on_separate_database_connection(ApplicationRecord) do
+          expect(Status.find(id).edits.pluck(:text)).to contain_exactly('Original status', 'Revised status')
+        end
+        enqueue.call(id)
+      end
+
+      put "/api/v1/statuses/#{status_id}", headers: headers, params: { status: 'Revised status' }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(content: '<p>Revised status</p>')
+      expect(owned_status.reload).to have_attributes(text: 'Revised status', edited_at: be_present)
+    end
+
+    it 'restores the content and history when the caller rolls back the edit', :aggregate_failures do
+      status_id = owned_status.id
+      headers
+      ApplicationRecord.transaction do
+        put "/api/v1/statuses/#{status_id}", headers: headers, params: { status: 'Rolled back edit' }
+
+        expect(response).to have_http_status(:ok)
+        expect(Status.find(status_id).edits.pluck(:text)).to contain_exactly('Original status', 'Rolled back edit')
+        expect(ActivityPub::StatusUpdateDistributionWorker.jobs).to be_empty
+        raise Mastodon::Persistence::Rollback
+      end
+
+      expect(owned_status.reload).to have_attributes(text: 'Original status', edited_at: nil)
+      expect(owned_status.edits).to be_empty
+      expect(ActivityPub::StatusUpdateDistributionWorker.jobs).to be_empty
+    end
+
+    it 'returns the status for redrafting and queues one removal for the discarded row', :aggregate_failures do
+      status_id = owned_status.id
+
+      delete "/api/v1/statuses/#{status_id}", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: status_id.to_s, text: 'Original status')
+      expect(Status.with_discarded.find(status_id)).to be_discarded
+      expect(RemovalWorker).to have_enqueued_sidekiq_job(status_id, { 'redraft' => true }).once
+    end
+  end
+
+  describe 'boosting and undoing a boost' do
+    it 'publishes a boost once with the updated original counter', :aggregate_failures do
+      post "/api/v1/statuses/#{original.id}/reblog", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      boost = actor.statuses.sole
+      expect(boost).to have_attributes(reblog_of_id: original.id, uri: be_present)
+      expect(original.reload.reblogs_count).to eq(1)
+      expect(response.parsed_body).to include(reblog: include(id: original.id.to_s, reblogs_count: 1))
+      expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(boost.id).once
+      expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(original.account_id, boost.id, 'Status', 'reblog').once
+    end
+
+    it 'discards an owned boost and returns the predicted counter without scheduling twice', :aggregate_failures do
+      boost = ReblogService.new.call(actor, original)
+      2.times do
+        post "/api/v1/statuses/#{original.id}/unreblog", headers: headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
+      end
+      expect(Status.with_discarded.find(boost.id)).to be_discarded
+      expect(RemovalWorker).to have_enqueued_sidekiq_job(boost.id).once
+    end
+
+    it 'denies boosting a hidden target and never queues publication or removal', :aggregate_failures do
+      original.update!(visibility: :private)
+
+      post "/api/v1/statuses/#{original.id}/reblog", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(actor.statuses).to be_empty
+      expect_no_create_jobs
+      expect(RemovalWorker.jobs).to be_empty
+    end
+  end
+
+  describe 'replying to a status' do
+    it 'uses the actual parent conversation and its mute flag', :aggregate_failures do
+      actor.mute_conversation!(original.conversation)
+
+      reply_to(original.id)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(content: '<p>A reply</p>', in_reply_to_id: original.id.to_s,
                                               in_reply_to_account_id: original.account_id.to_s, muted: true,
                                               mentions: [], tags: [], media_attachments: [], poll: nil, card: nil, quote: nil)
-      expect(NativeStatusContextQueries::RootStatus).to have_received(:call).once
-      expect(NativeStatusCreationQueries::ResponseConversationId).to have_received(:call).with(anything, id: original.conversation_id).once
+      expect(actor.statuses.sole.conversation_id).to eq(original.conversation_id)
     end
 
-    it 'falls back to the stock parent read after a translated cancellation', :aggregate_failures do
+    it 'recovers a cancelled typed parent read through the same visibility policy', :aggregate_failures do
+      original.account.block!(actor)
       expect(NativeStatusContextQueries::RootStatus).to receive(:call).once do
-        raise ActiveRecord::QueryCanceled, cause: PG::QueryCanceled.new
+        raise Mastodon::Persistence::QueryCanceled, cause: PG::QueryCanceled.new
       end
-      allow(Status).to receive(:find).and_call_original
 
-      post_reply(original.id)
+      reply_to(original.id)
 
-      expect(Status).to have_received(:find).with(original.id.to_s)
-      expect(response).to have_http_status(:ok)
-      expect(response.parsed_body).to include(in_reply_to_id: original.id.to_s)
+      expect(response).to have_http_status(:not_found)
+      expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
+      expect(actor.statuses).to be_empty
+      expect_no_create_jobs
     end
 
-    it 'does not use a dangling conversation ID for response flags', :aggregate_failures do
-      id = original.conversation_id
-      Conversation.delete(id)
-      allow(NativeTimelineRelationshipQueries::StatusFlags).to receive(:call).and_call_original
+    it 'does not report a conversation mute for a missing parent conversation', :aggregate_failures do
+      original_id = original.id
+      conversation_id = original.conversation_id
+      actor.mute_conversation!(original.conversation)
+      Conversation.delete(conversation_id)
 
-      post_reply(original.id)
+      reply_to(original_id)
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(muted: false)
-      expect(user.account.statuses.sole.conversation_id).to eq(id)
-      expect(NativeTimelineRelationshipQueries::StatusFlags).to have_received(:call).with(anything, hash_including(conversation_ids: [nil])).once
+      expect(actor.statuses.sole.conversation_id).to eq(conversation_id)
     end
 
     it 'keeps a forbidden parent indistinguishable from a missing parent', :aggregate_failures do
-      original.account.block!(user.account)
-      allow(HomeTimelineDatabase).to receive(:with_status_creation_writer).and_call_original
-
-      post_reply(original.id)
+      original.account.block!(actor)
+      reply_to(original.id)
       hidden = [response.status, response.parsed_body]
-      post_reply((2**63) - 1)
+
+      reply_to((2**63) - 1)
 
       expect(hidden).to eq([404, response.parsed_body])
       expect(response).to have_http_status(:not_found)
-      expect(user.account.statuses).to be_empty
-      expect(HomeTimelineDatabase).not_to have_received(:with_status_creation_writer)
+      expect(actor.statuses).to be_empty
     end
 
-    it 'keeps rich replies and noncanonical IDs on the stock writer', :aggregate_failures do
-      allow(HomeTimelineDatabase).to receive(:with_status_creation_writer).and_call_original
-
-      post_reply(original.id, text: 'A #tagged reply')
+    it 'accepts rich replies and compatible noncanonical IDs', :aggregate_failures do
+      reply_to(original.id, text: 'A #tagged reply')
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body[:tags].pluck(:name)).to eq(['tagged'])
-      post_reply("0#{original.id}")
+
+      reply_to("0#{original.id}")
+
       expect(response).to have_http_status(:ok)
-      expect(response.parsed_body[:in_reply_to_id]).to eq(original.id.to_s)
-      expect(HomeTimelineDatabase).not_to have_received(:with_status_creation_writer)
+      expect(response.parsed_body).to include(in_reply_to_id: original.id.to_s)
     end
   end
 
-  it 'does not enter the write experiment without the environment flag' do
-    events = probe_status_write(opt_in: nil) do
-      post '/api/v1/statuses', headers: write_headers, params: { status: 'Stock' }
-    end
-
-    expect(response).to have_http_status(200)
-    expect(events.map(&:name)).not_to include('native.write_spike')
+  def create_status(request_headers: headers, **params)
+    post '/api/v1/statuses', headers: request_headers, params: params
   end
 
-  it 'does not enter the write experiment without the header' do
-    events = probe_status_write { post '/api/v1/statuses', headers: headers, params: { status: 'Default path' } }
+  def reply_to(id, text: 'A reply')
+    create_status(status: text, visibility: 'public', in_reply_to_id: id.to_s)
+  end
 
-    expect(response).to have_http_status(200)
-    expect(events.map(&:name)).not_to include('native.write_spike')
+  def status_rate_remaining
+    RateLimiter.new(actor, family: :statuses).to_headers.fetch('X-RateLimit-Remaining')
+  end
+
+  def expect_no_create_jobs
+    expect(TriggerWebhookWorker.jobs.pluck('args').map(&:first)).not_to include('status.created')
+    expect(ActivityPub::DistributionWorker.jobs).to be_empty
+    expect(DistributionWorker.jobs).to be_empty
   end
 end
