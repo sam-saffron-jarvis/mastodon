@@ -59,7 +59,7 @@ class Form::AccountBatch < Form::BaseBatch
   end
 
   def account_domains
-    accounts.group(:domain).pluck(:domain).compact
+    accounts.pluck(:domain).compact.uniq
   end
 
   def accounts
