@@ -1577,13 +1577,18 @@ class Account
     update!(updated_at: Time.current)
   end
 
+  def delete
+    self.class.write { |db| AccountQueries::Delete.call(db, id: id) } if persisted?
+    @destroyed = true
+    @new_record = false
+    self
+  end
+
   def destroy
     return false unless run_before_destroy
     return true if @destroyed
 
-    self.class.write { |db| AccountQueries::Delete.call(db, id: id) }
-    @destroyed = true
-    @new_record = false
+    delete
     run_after_destroy_commit
     self
   end

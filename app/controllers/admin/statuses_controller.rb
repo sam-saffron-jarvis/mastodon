@@ -62,11 +62,7 @@ module Admin
     end
 
     def set_statuses
-      @statuses = Admin::StatusFilter.new(@account, filter_params).results.preload(*preload_columns, reblog: [:account, *preload_columns]).page(params[:page]).per(PER_PAGE)
-    end
-
-    def preload_columns
-      [:application, :preloadable_poll, :media_attachments, active_mentions: :account]
+      @statuses = Admin::StatusFilter.new(@account, filter_params).page(params[:page], per: PER_PAGE)
     end
 
     def filter_params
