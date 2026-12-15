@@ -7,7 +7,7 @@ module Admin
     def index
       authorize :dashboard, :index?
 
-      @pending_appeals_count = Appeal.pending.count
+      @pending_appeals_count = Appeal.pending_count
       @pending_reports_count = Report.read { |db| ReportQueries::PendingCount.call(db) }
       @pending_tags_count    = pending_tags.count
       @pending_users_count   = User.pending.count

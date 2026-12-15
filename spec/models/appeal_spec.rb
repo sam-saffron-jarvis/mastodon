@@ -113,4 +113,22 @@ RSpec.describe Appeal do
       end
     end
   end
+
+  describe 'moderation review pages' do
+    it 'counts and pages only the requested state, loading the strike and its moderator' do
+      oldest = Fabricate(:appeal)
+      newest = Fabricate(:appeal)
+      Fabricate(:appeal, approved_at: 1.day.ago)
+      Fabricate(:appeal, rejected_at: 1.day.ago)
+      allow(Kaminari.config).to receive(:default_per_page).and_return(1)
+
+      filter = Admin::AppealFilter.new(status: 'pending')
+      page = filter.page(1)
+
+      expect(described_class.pending_count).to eq 2
+      expect(page).to have_attributes(total_count: 2, to_a: [newest])
+      expect(page.first.strike.account).to eq newest.strike.account
+      expect(filter.page(2).to_a).to eq [oldest]
+    end
+  end
 end

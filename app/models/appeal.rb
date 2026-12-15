@@ -188,30 +188,46 @@ class Appeal
       end
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
-
     def where(conditions = {})
       Collection.new(conditions: conditions.to_h.symbolize_keys)
     end
 
-    def order(ordering = {})
-      desc = ordering.is_a?(Hash) ? ordering.values.first.to_s == 'desc' : ordering.to_s == 'desc'
-      Collection.new(order_dir: desc ? :desc : :asc)
+    def approved = in_state(:approved)
+    def rejected = in_state(:rejected)
+    def pending = in_state(:pending)
+
+    def pending_count
+      read { |db| AppealQueries::Count.variant(:pending).call(db) }
     end
 
-    def approved
-      Collection.new(conditions: { status: :approved })
+    def filed_by_account(account_id)
+      read { |db| AppealQueries::FiledByAccount.call(db, account_id:) }.map { |row| from_row(row) }
     end
 
-    def rejected
-      Collection.new(conditions: { status: :rejected })
+    def for_strike(account_warning_id)
+      return if account_warning_id.nil?
+
+      row = read { |db| AppealQueries::FindByAccountWarningId.call(db, account_warning_id:) }
+      row && from_row(row)
     end
 
-    def pending
-      Collection.new(conditions: { status: :pending })
+    def for_display(db, rows)
+      return [] if rows.empty?
+
+      warnings = AccountWarningQueries::ForAppealPage.call(db, ids: rows.map(&:account_warning_id).uniq)
+        .transform_values { |row| AccountWarning.instantiate(row.attributes) }
+      ids = (rows.map(&:account_id) + warnings.values.map(&:account_id)).compact.uniq
+      accounts = AccountQueries::FindMany.call(db, ids:).to_h do |row|
+        account = Account.instantiate(row.account_attributes)
+        [account.id, account]
+      end
+      warnings.each_value { |warning| warning.preload_actor(accounts[warning.account_id]) }
+      rows.map do |row|
+        from_row(row).tap do |appeal|
+          appeal.preload_strike(warnings[row.account_warning_id])
+          appeal.preload_appellant(accounts[row.account_id])
+        end
+      end
     end
 
     def find(id)
@@ -219,15 +235,15 @@ class Appeal
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def first
+      row = read { |db| AppealQueries::First.call(db) }
+      row && from_row(row)
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal")
+    def last
+      row = read { |db| AppealQueries::Last.call(db) }
+      row && from_row(row)
     end
-
-    def last = order(id: :desc).first
 
     def count
       read { |db| AppealQueries::Count.call(db) }
@@ -243,6 +259,12 @@ class Appeal
       record = new(attributes)
       record.save
       record
+    end
+
+    private
+
+    def in_state(state)
+      read { |db| AppealQueries::InState.variant(state).call(db) }.map { |row| from_row(row) }
     end
   end
 
@@ -263,8 +285,8 @@ class Appeal
     assign_attributes(fresh.attributes)
     @new_record = false
     @destroyed = false
-    @account = nil
-    @strike = nil
+    remove_instance_variable(:@account) if instance_variable_defined?(:@account)
+    remove_instance_variable(:@strike) if instance_variable_defined?(:@strike)
     self
   end
 
@@ -289,13 +311,16 @@ class Appeal
     self[:text] = value.to_s
   end
 
-  attr_writer :account, :strike
-
   def account
     return @account if defined?(@account) && @account
     return nil if account_id.nil?
 
     @account = Account.find_by(id: account_id)
+  end
+
+  def preload_appellant(record)
+    @account = record
+    self
   end
 
   def account=(value)
@@ -308,6 +333,11 @@ class Appeal
     return nil if account_warning_id.nil?
 
     @strike = AccountWarning.find_by(id: account_warning_id)
+  end
+
+  def preload_strike(record)
+    @strike = record
+    self
   end
 
   def strike=(value)
@@ -370,11 +400,20 @@ class Appeal
   def update_attribute(attribute, value)
     raise ArgumentError, "unsupported Appeal attribute #{attribute.inspect}" unless attribute.to_sym == :account_id
 
+    reassign_account!(value)
+  end
+
+  def reassign_account!(account_id)
     now = Time.now.utc
-    self.class.write(REASSIGN_ACCOUNT_LABEL) { |db| AppealQueries::ReassignAccountId.call(db, id:, value:, updated_at: now) }
-    self.account_id = value
+    changed = self.class.write(REASSIGN_ACCOUNT_LABEL) do |db|
+      AppealQueries::ReassignAccountId.call(db, id:, value: account_id, updated_at: now)
+    end
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Appeal with 'id'=#{id.inspect}" if changed.zero?
+
+    self.account_id = account_id
     self.updated_at = now
-    true
+    remove_instance_variable(:@account) if instance_variable_defined?(:@account)
+    self
   end
 
   def save

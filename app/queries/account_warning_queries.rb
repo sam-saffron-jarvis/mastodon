@@ -3,6 +3,10 @@ module AccountWarningQueries
 
   Count = value 'SELECT count(*) FROM account_warnings'
   Find = one 'SELECT to_jsonb(w) AS attributes FROM account_warnings w WHERE w.id = :id LIMIT 1'
+  ForAppealPage = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT w.id, to_jsonb(w) AS attributes FROM account_warnings w WHERE w.id = ANY(:ids::bigint[])
+  SQL
+
   Collection = many <<~SQL
     SELECT to_jsonb(w) AS attributes FROM account_warnings w
     WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*target_account_id*/ /*report_id*/ /*custom*/

@@ -6,8 +6,8 @@ class Admin::Disputes::AppealsController < Admin::BaseController
   def index
     authorize :appeal, :index?
 
-    @pending_appeals_count = Appeal.pending.async_count
-    @appeals = filtered_appeals.page(params[:page])
+    @pending_appeals_count = Appeal.pending_count
+    @appeals = Admin::AppealFilter.new(filter_params.with_defaults(status: 'pending')).page(params[:page])
   end
 
   def approve
@@ -26,10 +26,6 @@ class Admin::Disputes::AppealsController < Admin::BaseController
   end
 
   private
-
-  def filtered_appeals
-    Admin::AppealFilter.new(filter_params.with_defaults(status: 'pending')).results.includes(strike: :account)
-  end
 
   def filter_params
     params.slice(:page, *Admin::AppealFilter::KEYS).permit(:page, *Admin::AppealFilter::KEYS)

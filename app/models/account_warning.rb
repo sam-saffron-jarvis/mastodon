@@ -257,6 +257,15 @@ class AccountWarning
   def []=(attribute, value)
     @attributes.write_from_user(attribute.to_s, value)
   end
+  def ==(other)
+    other.instance_of?(self.class) && !id.nil? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    [self.class, id].hash
+  end
+
   def current_attributes = COLUMN_NAMES.index_with { |n| n == 'action' ? self[:action] : self[n] }
   def attributes = COLUMN_NAMES.index_with { |n| n == 'action' ? self[:action] : self[n] }
   def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
@@ -285,6 +294,7 @@ class AccountWarning
     raise Mastodon::Persistence::RecordNotFound unless row
 
     @assigned_associations = {}
+    remove_instance_variable(:@actor) if instance_variable_defined?(:@actor)
     init_from_row(row.attributes)
   end
 
@@ -300,7 +310,14 @@ class AccountWarning
     define_method(:"#{name}_action?") { self[:action] == ACTIONS[name] }
   end
 
+  def preload_actor(record)
+    @actor = record
+    self
+  end
+
   def account
+    return @actor if defined?(@actor)
+
     assigned = assigned_association(:account)
     return assigned if assigned && assigned.id == account_id
 
@@ -328,7 +345,7 @@ class AccountWarning
   end
 
   def appeal
-    Appeal.find_by(strike_id: id)
+    Appeal.for_strike(id)
   end
 
   def build_appeal(attributes = {})
