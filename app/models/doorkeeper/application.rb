@@ -639,7 +639,10 @@ module Doorkeeper
     end
 
     def created_users
-      User.where(created_by_application_id: id)
+      return [] if id.nil?
+
+      rows = self.class.read { |db| ApplicationRegistrations::Queries::RegisteredUsers.call(db, application_id: id) }
+      rows.map { |row| User.instantiate(row.user_attributes) }
     end
 
     def secret_matches?(input)
