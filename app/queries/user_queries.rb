@@ -75,6 +75,10 @@ module UserQueries
       AND EXISTS (SELECT 1 FROM user_ips ui WHERE ui.user_id = u.id AND ui.ip << :cidr::inet)
     SQL
     .optional(:recent, order: 'ORDER BY u.id DESC')
+    .optional(:id_ascending, order: 'ORDER BY u.id ASC')
+    .optional(:oldest_first, order: 'ORDER BY u.created_at ASC, u.id ASC')
+    .optional(:newest_first, order: 'ORDER BY u.created_at DESC, u.id DESC')
+    .optional(:last_updated_first, order: 'ORDER BY u.updated_at DESC, u.id DESC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
 

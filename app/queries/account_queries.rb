@@ -68,6 +68,11 @@ module AccountQueries
     SELECT {account_json} FROM accounts a WHERE lower(a.domain) = lower(:domain) ORDER BY a.id ASC LIMIT 1
   SQL
 
+  ByOwnerEmail = one <<~SQL.squish
+    SELECT {account_json} FROM accounts a JOIN users u ON a.id = u.account_id
+    WHERE u.email = :email LIMIT 1
+  SQL
+
   # Explicit compatibility collection: every predicate is one of the named
   # fragments below. No dynamic SQL or method_missing relation emulation.
   fragment :collection_source, <<~SQL.squish
@@ -82,7 +87,7 @@ module AccountQueries
       /*non_automated*/ /*unapproved*/ /*feature_policy_nonzero*/ /*reviewed_at_null*/ /*reviewed_at_not_null*/
       /*followers_of*/ /*following_of*/ /*blocks_of*/ /*blocked_by_of*/ /*except_id*/ /*except_ids*/
       /*id_lt*/ /*id_gt*/ /*activitypub*/ /*with_account_stat*/ /*domains*/ /*username_prefix*/ /*display_name_prefix*/
-      /*user_pending*/ /*user_disabled*/ /*user_email*/ /*user_role*/ /*user_ip*/ /*invited_by*/
+      /*user_pending*/ /*user_disabled*/ /*user_email*/ /*user_role*/ /*user_ip*/ /*invited_by*/ /*prunable*/
   SQL
   Collection = many 'SELECT {account_json} {collection_source} /*order*/ /*limit*/ /*offset*/'
   CountCollection = value 'SELECT count(*) {collection_source}'
@@ -143,6 +148,21 @@ module AccountQueries
       .optional(:not_show_featured, 'AND a.show_featured = FALSE')
       .optional(:hide_collections, 'AND a.hide_collections = TRUE')
       .optional(:not_hide_collections, 'AND a.hide_collections = FALSE')
+      .optional(:prunable, <<~SQL.squish)
+        AND a.domain IS NOT NULL AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL AND a.silenced_at IS NULL
+        AND a.actor_type NOT IN ('Application', 'Service', 'Group')
+        AND NOT EXISTS (SELECT 1 FROM mentions m WHERE m.account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM favourites f WHERE f.account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM statuses s WHERE s.account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.target_account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.target_account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.target_account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.target_account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM follow_requests r WHERE r.account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM follow_requests r WHERE r.target_account_id = a.id)
+      SQL
       .optional(:non_automated, "AND (a.actor_type IS NULL OR a.actor_type NOT IN ('Application', 'Service'))")
       .optional(:unapproved, <<~SQL.squish)
         AND (a.domain IS NOT NULL OR a.id IN (

@@ -235,6 +235,7 @@ class Account
       without_unapproved: :unapproved,
       moved_null: :moved_null,
       feature_policy_nonzero: :feature_policy_nonzero,
+      prunable: :prunable,
       with_account_stat: :with_account_stat,
     }.freeze
 
@@ -840,6 +841,13 @@ class Account
     def find_by!(attributes)
       find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name}")
     end
+
+    def find_by_owner_email(email)
+      row = read { |db| AccountQueries::ByOwnerEmail.call(db, email:) }
+      row && instantiate(row.account_attributes)
+    end
+
+    def prunable = Collection.new.prunable
 
     def find_local(username)
       find_remote(username, nil)

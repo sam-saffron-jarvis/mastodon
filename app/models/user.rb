@@ -222,17 +222,22 @@ class User
     end
 
     def recent
-      dup_collection.tap { |c| c.parts << :recent }
+      order(id: :desc)
     end
 
     def order(ordering)
-      dup_collection.tap do |c|
-        if ordering.is_a?(Hash)
-          key, dir = ordering.first
-          c.parts << :recent if key.to_sym == :id && dir.to_s.downcase == 'desc'
-        elsif ordering.respond_to?(:to_sym) && ordering.to_sym == :id
-          c.parts << :recent
-        end
+      key, direction = ordering.is_a?(Hash) && ordering.size == 1 ? ordering.first : [ordering, :asc]
+      part = case [key.to_s, direction.to_s]
+             when %w(id asc) then :id_ascending
+             when %w(id desc) then :recent
+             when %w(created_at asc) then :oldest_first
+             when %w(created_at desc) then :newest_first
+             when %w(updated_at desc) then :last_updated_first
+             else raise ArgumentError, "unsupported User order #{ordering.inspect}"
+             end
+      dup_collection.tap do |scope|
+        scope.parts.reject! { |item| %i(id_ascending recent oldest_first newest_first last_updated_first).include?(item) }
+        scope.parts << part
       end
     end
 
@@ -718,6 +723,9 @@ class User
       Collection.new
     end
 
+    def order(ordering) = all.order(ordering)
+    def pluck(*columns) = all.pluck(*columns)
+
     def recent
       Collection.new.recent
     end
@@ -810,6 +818,7 @@ class User
     def reflect_on_association(name)
       @associations ||= {
         account: AssociationReflection.new(name: :account, macro: :belongs_to, options: { class_name: 'Account', inverse_of: :user, required: true, optional: false }),
+        role: AssociationReflection.new(name: :role, macro: :belongs_to, options: { class_name: 'UserRole', optional: true }),
         invite: AssociationReflection.new(name: :invite, macro: :belongs_to, options: { class_name: 'Invite', inverse_of: :users, optional: true }),
         invites: AssociationReflection.new(name: :invites, macro: :has_many, options: { class_name: 'Invite', inverse_of: :user, dependent: nil }),
         login_activities: AssociationReflection.new(name: :login_activities, macro: :has_many, options: { class_name: 'LoginActivity' }),
@@ -1365,6 +1374,7 @@ class User
   # ---------------------------------------------------------------------------
 
   validates :email, presence: true, email_address: true, length: { maximum: 320 }
+  validates :email, format: { with: ->(user) { user.class.email_regexp } }, allow_blank: true
   validate :validate_email_uniqueness
   validate :validate_password
   validates :email, email_mx: { attempt_ip: :sign_up_ip }, if: :validate_email_dns?
@@ -1375,7 +1385,7 @@ class User
   validates :confirm_password, absence: true, on: :create
   validates :date_of_birth, presence: true, date_of_birth: true, on: :create, if: -> { Setting.min_age.present? && !bypass_registration_checks? }
   validate :validate_role_elevation
-  validate :validate_account_presence
+  validate :validate_account
   validate :validate_invite_request_presence
   validate :validate_password_confirmation
 
@@ -1421,8 +1431,13 @@ class User
     errors.add(:role_id, :elevated) if defined?(@current_account) && role&.overrides?(@current_account&.user_role)
   end
 
-  def validate_account_presence
-    errors.add(:account, :blank, message: :required) if account.nil?
+  def validate_account
+    record = account
+    if record.nil?
+      errors.add(:account, :blank, message: :required)
+    elsif (record.new_record? || @pending_account_attributes.present?) && !record.valid?(record.new_record? ? :create : :update)
+      record.errors.each { |error| errors.import(error, attribute: :"account.#{error.attribute}") }
+    end
   end
 
   def validate_email_dns?
@@ -1655,7 +1670,7 @@ class User
                     else
                       open_registrations? || valid_bypassing_invitation? || external?
                     end
-    self.disabled = !approved && Setting.postpone_confirmation_emails if disabled.nil?
+    self.disabled ||= !approved && Setting.postpone_confirmation_emails
   end
 
   def set_age_verified_at
@@ -1700,7 +1715,7 @@ class User
     if account
       account.assign_attributes(attrs)
     else
-      association(:account).target = Account.new(attrs)
+      self.account = Account.new(attrs)
     end
   end
 

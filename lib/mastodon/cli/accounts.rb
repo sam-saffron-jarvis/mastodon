@@ -103,7 +103,14 @@ module Mastodon::CLI
       account.requested_deletion_at = nil
       user.account = account
 
-      if user.save
+      existing_account = account.persisted?
+      saved = User.transaction do
+        next false unless user.save
+
+        account.save! if existing_account && account.changed?
+        true
+      end
+      if saved
         if options[:confirmed]
           user.confirmed_at = nil
           user.mark_email_as_confirmed!
@@ -220,7 +227,7 @@ module Mastodon::CLI
         account = Account.find_local(username)
         fail_with_message 'No user with such username' if account.nil?
       else
-        account = Account.left_joins(:user).find_by(user: { email: options[:email] })
+        account = Account.find_by_owner_email(options[:email])
         fail_with_message 'No user with such email' if account.nil?
       end
 
@@ -503,7 +510,7 @@ module Mastodon::CLI
       - not muted/blocked by us
     LONG_DESC
     def prune
-      _, deleted = parallelize_with_progress(prunable_accounts) do |account|
+      _, deleted = parallelize_with_progress(Account.prunable) do |account|
         account.destroy unless dry_run?
         1
       end
@@ -563,45 +570,6 @@ module Mastodon::CLI
     end
 
     private
-
-    def prunable_accounts
-      Account
-        .remote
-        .non_automated
-        .without_suspended
-        .without_silenced
-        .where.not(actor_type: 'Group')
-        .where.not(referencing_account(Mention, :account_id))
-        .where.not(favourites_reference_account)
-        .where.not(referencing_account(Status, :account_id))
-        .where.not(referencing_account(Follow, :account_id))
-        .where.not(referencing_account(Follow, :target_account_id))
-        .where.not(referencing_account(Block, :account_id))
-        .where.not(referencing_account(Block, :target_account_id))
-        .where.not(mutes_reference_account)
-        .where.not(referencing_account(Report, :target_account_id))
-        .where.not('EXISTS (SELECT 1 FROM follow_requests WHERE follow_requests.account_id = accounts.id)')
-        .where.not('EXISTS (SELECT 1 FROM follow_requests WHERE follow_requests.target_account_id = accounts.id)')
-    end
-
-    def favourites_reference_account
-      table = FavouriteRepository::TABLE
-      table.project(1).where(table[:account_id].eq(Account.arel_table[:id])).exists
-    end
-
-    def referencing_account(model, attribute)
-      model
-        .where(model.arel_table[attribute].eq Account.arel_table[:id])
-        .select(1)
-        .arel
-        .exists
-    end
-
-    # The retired Mute model: same NOT EXISTS scope over the mutes table.
-    def mutes_reference_account
-      table = NativeMute::TABLE
-      table.project(1).where(table[:target_account_id].eq(Account.arel_table[:id])).exists
-    end
 
     def report_errors(errors)
       message = errors.map do |error|
