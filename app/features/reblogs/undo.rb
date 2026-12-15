@@ -3,7 +3,7 @@
 class Reblogs::Undo
   include Authorization
 
-  Result = Data.define(:original, :count)
+  Result = Data.define(:original, :owned_boost, :count)
 
   def call(account, requested_id)
     boost = Reblogs::Persistence.find_owned(account.id, requested_id)
@@ -22,7 +22,7 @@ class Reblogs::Undo
       end
     end
 
-    Result.new(original:, count:)
+    Result.new(original:, owned_boost: boost, count:)
   end
 
   private
@@ -31,6 +31,6 @@ class Reblogs::Undo
     original = Status.find(requested_id)
     count = original.reblogs_count
     authorize_with account, original, :show?
-    Result.new(original:, count:)
+    Result.new(original:, owned_boost: nil, count:)
   end
 end

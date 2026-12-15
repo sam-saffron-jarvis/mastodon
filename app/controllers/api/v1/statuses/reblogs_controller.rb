@@ -22,7 +22,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
   def destroy
     result = Reblogs::Undo.new.call(current_account, params[:status_id])
     original = result.original
-    relationships = StatusRelationshipsPresenter.new([original], current_account.id, reblogs_map: { original.id => false }, attributes_map: { original.id => { reblogs_count: result.count } })
+    relationships = StatusRelationshipsPresenter.new([result.owned_boost], current_account.id, reblogs_map: { original.id => false }, attributes_map: { original.id => { reblogs_count: result.count } })
     render json: original, serializer: REST::StatusSerializer, relationships: relationships
   rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found

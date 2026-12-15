@@ -28,16 +28,24 @@ RSpec.describe 'API V1 Statuses Reblogs' do
     it 'does not normalize a wrapper passed to unreblog, but can remove the boost by original ID', :aggregate_failures do
       wrapper = Fabricate(:status, reblog: original)
       owned = ReblogService.new.call(user.account, original)
+      FavouriteService.new.call(user.account, original)
+      BookmarkRepository.create_or_find!(account: user.account, status: original)
 
       post "/api/v1/statuses/#{wrapper.id}/unreblog", headers: headers
       expect(response).to have_http_status(:ok)
-      expect(response.parsed_body).to include(id: wrapper.id.to_s, reblog: include(id: original.id.to_s))
+      expect(response.parsed_body).to include(id: wrapper.id.to_s, reblog: include(id: original.id.to_s, favourited: false, reblogged: false, bookmarked: false))
       expect(Status.find(owned.id)).not_to be_discarded
       expect(RemovalWorker).not_to have_enqueued_sidekiq_job
 
       post "/api/v1/statuses/#{original.id}/unreblog", headers: headers
       expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: original.id.to_s, favourited: true, reblogged: false, bookmarked: true)
       expect(Status.with_discarded.find(owned.id)).to be_discarded
+      expect(RemovalWorker).to have_enqueued_sidekiq_job(owned.id).once
+
+      post "/api/v1/statuses/#{original.id}/unreblog", headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: original.id.to_s, favourited: false, reblogged: false, bookmarked: false)
       expect(RemovalWorker).to have_enqueued_sidekiq_job(owned.id).once
     end
 
