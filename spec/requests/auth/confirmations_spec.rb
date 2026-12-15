@@ -13,6 +13,43 @@ RSpec.describe 'Auth Confirmation' do
   end
 
   describe 'GET /auth/confirmation' do
+    it 'leaves unconfirmed users unchanged when the token is missing or invalid' do
+      user = Fabricate(:user, confirmation_token: 'expected-token', confirmed_at: nil)
+
+      [nil, 'invalid-token'].each do |token|
+        expect { get user_confirmation_path(confirmation_token: token) }
+          .to not_change { user.reload.confirmed_at }
+          .and not_change { BootstrapTimelineWorker.jobs.size }
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include(I18n.t('auth.resend_confirmation'))
+      end
+    end
+
+    it 'rotates the token for a new email and rejects the original confirmation link' do
+      user = Fabricate(:user, confirmation_token: 'original-token', confirmed_at: nil)
+      get user_confirmation_path(confirmation_token: user.confirmation_token)
+      expect(response).to redirect_to(new_user_session_path)
+      expect(user.reload).to be_confirmed
+      old_email = user.email
+
+      user.update!(email: 'changed@example.com')
+      rotated_token = user.reload.confirmation_token
+      expect(rotated_token).to be_present.and not_eq('original-token')
+      expect(user.unconfirmed_email).to eq('changed@example.com')
+
+      expect { get user_confirmation_path(confirmation_token: 'original-token') }
+        .to not_change { user.reload.email }.from(old_email)
+        .and not_change { user.reload.unconfirmed_email }.from('changed@example.com')
+        .and not_change { BootstrapTimelineWorker.jobs.size }
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include(I18n.t('auth.resend_confirmation'))
+
+      expect { get user_confirmation_path(confirmation_token: rotated_token) }
+        .to change { user.reload.email }.from(old_email).to('changed@example.com')
+        .and not_change { BootstrapTimelineWorker.jobs.size }
+      expect(response).to redirect_to(new_user_session_path)
+      expect(user.reload.unconfirmed_email).to be_nil
+    end
     context 'when user is unconfirmed' do
       let!(:user) { Fabricate(:user, confirmation_token: 'foobar', confirmed_at: nil) }
 

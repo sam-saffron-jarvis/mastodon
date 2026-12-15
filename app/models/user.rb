@@ -2372,8 +2372,6 @@ class User
 
     wrap_email_confirmation do
       self.confirmed_at = Time.now.utc
-      self.confirmation_token = nil
-      self.confirmation_sent_at = nil
       saved = if pending_reconfirmation?
                 skip_reconfirmation!
                 self.email = unconfirmed_email
