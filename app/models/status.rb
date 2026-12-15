@@ -424,13 +424,39 @@ class Status
     @application = application_id && Doorkeeper::Application.find_by(id: application_id)
   end
 
-  class MentionList < Array
+  class AssociationList < Array
     attr_reader :owner
 
-    def initialize(owner, records = [])
+    def initialize(owner, records = nil)
       @owner = owner
-      super(records)
+      super(records || read_records)
     end
+
+    def reload
+      replace(read_records)
+    end
+
+    def pluck(*columns)
+      map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |column| record.public_send(column) } }
+    end
+
+    private
+
+    def read_records
+      return [] unless owner.persisted?
+
+      rows = Status.read { |db| self.class::QUERY.call(db, status_id: owner.id) }
+      rows.map do |row|
+        record = self.class::MODEL.instantiate(row.to_h)
+        record.preload_status(owner) if record.respond_to?(:preload_status)
+        record
+      end
+    end
+  end
+
+  class MentionList < AssociationList
+    QUERY = StatusGraphQueries::MentionsForStatus
+    MODEL = Mention
 
     def build(attributes = {})
       attrs = attributes.to_h.symbolize_keys
@@ -440,7 +466,7 @@ class Status
       mention = Mention.new(attrs)
       mention.preload_account(account) if account
       mention.preload_status(owner)
-      super_push(mention)
+      push(mention)
       mention
     end
 
@@ -462,28 +488,21 @@ class Status
       super
     end
 
-    def pluck(*columns)
-      map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
-    end
     def sole
       raise Mastodon::Persistence::RecordNotFound, 'Expected one record, found none' if empty?
       raise Mastodon::Persistence::RecordNotUnique, 'Expected one record, found many' if size > 1
 
       first
     end
+  end
 
-    private
-
-    def super_push(record)
-      push(record)
-    end
+  class ActiveMentionList < AssociationList
+    QUERY = StatusGraphQueries::ActiveMentionsForStatus
+    MODEL = Mention
   end
 
   def mentions
-    return @mentions if defined?(@mentions)
-    return @mentions = MentionList.new(self, []) unless id
-
-    @mentions = MentionList.new(self, graph_list(StatusGraphQueries::MentionsForStatus, id, Mention))
+    @mentions ||= MentionList.new(self)
   end
 
   def preload_mentions(records)
@@ -493,26 +512,18 @@ class Status
 
   def mentions=(records)
     preload_mentions(records)
-    @active_mentions = (@mentions || []).reject(&:silent?)
+    preload_active_mentions(@mentions.reject(&:silent?))
     self
   end
 
   def build_mention(account:, silent: false)
-    mention = Mention.new(account_id: account.id, status_id: id, silent: silent)
-    mention.preload_account(account)
-    mention.preload_status(self)
-    @mentions = MentionList.new(self, []) unless @mentions.is_a?(MentionList)
-    @mentions << mention
-    @mentions_loaded = true
-    @active_mentions = @mentions.reject(&:silent?)
+    mention = mentions.build(account: account, silent: silent)
+    preload_active_mentions(mentions.reject(&:silent?))
     mention
   end
 
   def active_mentions
-    return @active_mentions unless @active_mentions.nil?
-    return @active_mentions = [] unless id
-
-    @active_mentions = graph_list(StatusGraphQueries::ActiveMentionsForStatus, id, Mention)
+    @active_mentions ||= ActiveMentionList.new(self)
   end
 
   def reset_mentions
@@ -526,14 +537,16 @@ class Status
   end
 
   def preload_active_mentions(records)
-    @active_mentions = records || []
+    @active_mentions = ActiveMentionList.new(self, records || [])
     self
   end
 
-  class MediaList < Array
-    def initialize(owner, records = [])
-      @owner = owner
-      super(records)
+  class MediaList < AssociationList
+    QUERY = StatusGraphQueries::MediaForStatus
+    MODEL = MediaAttachment
+
+    def ordered
+      sort_by(&:id)
     end
 
     def build(attributes = {})
@@ -553,7 +566,7 @@ class Status
   def media_attachments
     return @media_attachments if defined?(@media_attachments)
 
-    @media_attachments = MediaList.new(self, id ? graph_list(StatusGraphQueries::MediaForStatus, id, MediaAttachment) : [])
+    @media_attachments = MediaList.new(self)
   end
 
   def preload_draft_media_attachment(media)
@@ -584,11 +597,9 @@ class Status
     defined?(@media_attachments) ? true : false
   end
 
-  class TagList < Array
-    def initialize(owner, records = [])
-      @owner = owner
-      super(records)
-    end
+  class TagList < AssociationList
+    QUERY = StatusGraphQueries::TagsForStatus
+    MODEL = Tag
 
     def <<(*tags)
       tags.flatten.each do |tag|
@@ -613,7 +624,7 @@ class Status
   def tags
     return @tags if defined?(@tags)
 
-    @tags = TagList.new(self, id ? graph_list(StatusGraphQueries::TagsForStatus, id, Tag) : [])
+    @tags = TagList.new(self)
   end
 
   def preload_tags(records)
@@ -623,20 +634,23 @@ class Status
 
   def tags=(records)
     records = Array(records)
-    previous = defined?(@tags) ? @tags : (id ? graph_list(StatusGraphQueries::TagsForStatus, id, Tag) : [])
+    previous = tags
     @tags = TagList.new(self, records)
     persist_tag_delta(previous, records) if persisted?
     self
   end
 
-  def tagged_objects
-    return @tagged_objects if defined?(@tagged_objects)
+  class TaggedObjectList < AssociationList
+    QUERY = StatusGraphQueries::TaggedObjectsForStatus
+    MODEL = TaggedObject
+  end
 
-    @tagged_objects = id ? graph_list(StatusGraphQueries::TaggedObjectsForStatus, id, TaggedObject) : []
+  def tagged_objects
+    @tagged_objects ||= TaggedObjectList.new(self)
   end
 
   def preload_tagged_objects(records)
-    @tagged_objects = records || []
+    @tagged_objects = TaggedObjectList.new(self, records || [])
     self
   end
 
@@ -649,7 +663,7 @@ class Status
                               object_id: object&.id, uri: uri, status_id: id)
     tagged.preload_object(object)
     tagged.preload_status(self)
-    (@tagged_objects ||= []) << tagged
+    tagged_objects << tagged
     tagged
   end
 
@@ -681,18 +695,23 @@ class Status
                           end
   end
 
-  class StatusEditList < Array
-    def ordered
-      sort_by(&:id)
+  class StatusEditList < AssociationList
+    QUERY = StatusGraphQueries::StatusEditsForStatus
+    MODEL = StatusEdit
+
+    def create!(attributes = {})
+      edit = StatusEdit.create!(attributes, status: owner)
+      push(edit)
+      edit
     end
 
-    def pluck(*columns)
-      map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
+    def ordered
+      sort_by(&:id)
     end
   end
 
   def edits
-    id ? StatusEditList.new(graph_list(StatusGraphQueries::StatusEditsForStatus, id, StatusEdit)) : StatusEditList.new
+    StatusEditList.new(self)
   end
 
   def reblogs
@@ -1814,10 +1833,6 @@ class Status
       @saved_snapshot[key] = attributes[key] if @saved_snapshot.key?(key)
     end
     @saved_snapshot
-  end
-
-  def graph_list(query, id, model)
-    self.class.read { |db| query.call(db, status_id: id) }.map { |row| model.instantiate(row.to_h.stringify_keys) }
   end
 
   def prepare_timestamps
