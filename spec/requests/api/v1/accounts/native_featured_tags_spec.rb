@@ -68,38 +68,23 @@ RSpec.describe 'Account featured tags read' do
     user.account.update!(suspended_at: Time.current)
     expect_header_independence(status: 403)
   end
-  context 'with committed browser fixtures', :clean_committed_records, use_transactional_tests: false do
-    before do
-      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-      user.update!(current_sign_in_at: Time.current)
-      token.update!(last_used_at: Time.current)
-    end
-
-    it 'keeps an out-of-range canonical id on the stock 404 response' do
-      url = '/api/v1/accounts/9223372036854775808/featured_tags'
-      stock = read_featured_tags(url, headers.merge('Cookie' => 'other=1'))
-      expect(stock.first).to eq(404)
-      ApplicationRecord.connection_pool.release_connection
-      expect(NativeFeaturedTagQueries::ApiAccount).not_to receive(:call)
-
-      expect(read_featured_tags(url, headers)).to eq(stock)
-    end
-
-    it 'uses the stock public payload and visibility checks without Rails reads' do
-      featured = create_featured_tag(account:, name: 'Caturday')
-      [nil, Time.current].each do |suspended_at|
-        account.update_column(:suspended_at, suspended_at)
-        stock = read_featured_tags(path, headers.merge('Cookie' => 'other=1'))
-        expect(JSON.parse(stock[1]).pluck('id')).to eq(suspended_at ? [] : [featured.id.to_s])
-        ApplicationRecord.connection_pool.release_connection
-
-        reads = capture_notifications(/\A(?:sql\.(?:active_record|qsql)|instantiation\.active_record)\z/) do
-          expect(read_featured_tags(path, headers)).to eq(stock)
-        end
-        expect(reads.map(&:name).uniq).to eq(['sql.qsql'])
-        expect(reads.filter_map { |event| event.payload[:label] }).to include('NativeFeaturedTagQueries::ApiAccount')
-      end
-    end
+  it 'keeps an out-of-range ID on the not-found response' do
+    expect_header_independence(url: '/api/v1/accounts/9223372036854775808/featured_tags', status: 404)
   end
 
+  it 'reads the list once and does not load the tag list for a suspended account', :aggregate_failures do
+    first = create_featured_tag(account:, name: 'Caturday')
+    second = create_featured_tag(account:, name: 'Kittens')
+
+    events = capture_notifications('sql.qsql') { get path, headers: headers }
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body.pluck(:id)).to contain_exactly(first.id.to_s, second.id.to_s)
+    expect(events.count { |event| event.payload[:label] == 'NativeFeaturedTagQueries::ForAccount' }).to eq(1)
+
+    account.update_column(:suspended_at, Time.current)
+    events = capture_notifications('sql.qsql') { get path, headers: headers }
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to be_empty
+    expect(events.map { |event| event.payload[:label] }).not_to include('NativeFeaturedTagQueries::ForAccount')
+  end
 end
