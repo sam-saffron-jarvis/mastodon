@@ -55,7 +55,7 @@ class NativeGraphWrite
     return true unless note.changed?
     return unless note.valid?
 
-    now = Time.current
+    now = Time.current.floor(6)
     if note.new_record?
       return unless query(Queries::InsertNote, **pair, comment: note.comment, now:)
     elsif !query(Queries::UpdateNote, id: note.id, comment: note.comment, now:)

@@ -358,6 +358,25 @@ class Account
       self.class.new(kind: :base, parts: [:ids], binds: { ids: ids & other_ids })
     end
 
+    def <<(account)
+      expected = { followers: [:without_requested_deletion], following: [:without_requested_deletion], endorsed: [] }
+      unless expected.key?(kind) && parts == expected.fetch(kind) && binds.keys == [:account_id]
+        raise ArgumentError, 'cannot append to a filtered account collection'
+      end
+      unless account.is_a?(Account) && account.persisted? && !account.unavailable?
+        raise ArgumentError, 'a persisted available account is required'
+      end
+
+      owner = Account.find(binds.fetch(:account_id))
+      case kind
+      when :followers then account.follow!(owner)
+      when :following then owner.follow!(account)
+      when :endorsed then owner.account_pins.find_or_create_by!(target_account: account)
+      end
+      @loaded = nil
+      self
+    end
+
     def select(*_columns, &block)
       return to_a.select(&block) if block
 
@@ -2205,8 +2224,7 @@ class Account
   def targeted_account_notes = AccountNote.where(target_account_id: id)
   def account_pins = AccountPin.where(account_id: id)
   def endorsed_accounts
-    ids = AccountPin.where(account_id: id).to_a.map(&:target_account_id)
-    Account.where(id: ids)
+    Collection.new(kind: :endorsed, binds: { account_id: id })
   end
   def collections = ::Collection.where(account_id: id)
 

@@ -171,6 +171,7 @@ class UserIp
     alias unscoped all
 
     def by_latest_used = all.by_latest_used
+    def contained_by(value) = all.contained_by(value)
 
     def count(conditions = nil)
       return where(conditions).count unless conditions.nil?

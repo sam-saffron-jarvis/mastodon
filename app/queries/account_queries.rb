@@ -113,6 +113,7 @@ module AccountQueries
     blocking: 'JOIN blocks relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id',
     blocked_by: 'JOIN blocks relationship ON relationship.account_id = a.id AND relationship.target_account_id = :account_id',
     muting: 'JOIN mutes relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id',
+    endorsed: 'JOIN account_pins relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id',
   }.each do |name, join|
     Collection.optional(name, relationship: join, order: 'ORDER BY relationship.id DESC')
     Collection.optional(:"#{name}_unordered", relationship: join)

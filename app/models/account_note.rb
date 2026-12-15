@@ -314,9 +314,9 @@ class AccountNote
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
-    @changed = false
-    super(attributes || {})
-    @changed = true if @new_record && attributes.present?
+    super()
+    @original_values = tracked_values
+    assign_attributes(attributes) if attributes
   end
 
   def new_record? = @new_record == true
@@ -331,24 +331,19 @@ class AccountNote
     _write_attribute(attribute.to_s, value)
   end
 
-  def comment=(value)
-    @changed = true
-    self[:comment] = value
-  end
-
   def account_id=(value)
-    @changed = true
+    previous_id = account_id
     self[:account_id] = value
+    remove_instance_variable(:@account) if defined?(@account) && previous_id != account_id
   end
 
   def target_account_id=(value)
-    @changed = true
+    previous_id = target_account_id
     self[:target_account_id] = value
+    remove_instance_variable(:@target_account) if defined?(@target_account) && previous_id != target_account_id
   end
 
-  def changed?
-    @changed == true
-  end
+  def changed? = @original_values != tracked_values
 
   def account
     return @account if defined?(@account)
@@ -358,8 +353,8 @@ class AccountNote
 
   def account=(value)
     remember_association(:account, value)
-    @account = value
     self.account_id = value&.id
+    @account = value
   end
 
   def target_account
@@ -370,8 +365,8 @@ class AccountNote
 
   def target_account=(value)
     remember_association(:target_account, value)
-    @target_account = value
     self.target_account_id = value&.id
+    @target_account = value
   end
 
   def save
@@ -388,7 +383,9 @@ class AccountNote
 
     persist_assigned_association(:account, :account_id) if account_id.nil?
     persist_assigned_association(:target_account, :target_account_id) if target_account_id.nil?
-    now = Time.now.utc
+    return self if persisted? && !changed?
+
+    now = Time.now.utc.floor(6)
     row = if new_record?
             self.class.write(INSERT_LABEL) do |db|
               AccountNoteQueries::Insert.call(db, comment: comment.to_s, account_id:, target_account_id:, created_at: now, updated_at: now)
@@ -401,7 +398,6 @@ class AccountNote
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    @changed = false
     invalidate_caches!
     self
   end
@@ -434,7 +430,6 @@ class AccountNote
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    @changed = false
     self
   end
 
@@ -464,9 +459,11 @@ class AccountNote
     errors.add(:account_id, :taken) if exists
   end
 
+  def tracked_values = [account_id, target_account_id, comment&.dup]
+
   def mark_persisted!
     @new_record = false
-    @changed = false
+    @original_values = tracked_values
   end
 
   def assign_row(row)
@@ -474,7 +471,7 @@ class AccountNote
     assign_attributes(attrs.slice(*self.class.attribute_names))
     @new_record = false
     @destroyed = false
-    @changed = false
+    @original_values = tracked_values
   end
 
   def invalidate_caches!
