@@ -29,6 +29,47 @@ RSpec.describe NotificationPolicy do
     end
   end
 
+  describe 'persisting policy changes' do
+    let(:owner) { Fabricate(:account) }
+
+    it 'does not overwrite unrelated fields from another writer or touch a no-op save', :aggregate_failures do
+      policy = NotificationPolicy.create!(account: owner, updated_at: 1.day.ago)
+      stale = NotificationPolicy.find_by(account: owner)
+      original_updated_at = stale.updated_at
+
+      travel_to(1.hour.ago) { policy.update!(for_not_following: :drop) }
+      stale.update!(for_bots: :filter)
+      stale.reload
+
+      expect(stale).to have_attributes(for_not_following: 'drop', for_bots: 'filter')
+      expect(stale.updated_at).to be > original_updated_at
+      expect { stale.update!(for_bots: :filter) }.not_to change { stale.reload.updated_at }
+    end
+
+    it 'leaves the winning policy intact when another creation collides' do
+      losing_policy = NotificationPolicy.new(account: owner, for_bots: :drop)
+      winning_policy = NotificationPolicy.create!(account: owner, for_bots: :filter)
+
+      expect do
+        ApplicationRecord.transaction(requires_new: true) { losing_policy.save! }
+      end.to raise_error(Mastodon::Persistence::RecordNotUnique)
+
+      expect(NotificationPolicy.find_by(account: owner)).to have_attributes(id: winning_policy.id, for_bots: 'filter')
+    end
+
+    it 'rolls back updates with the caller transaction' do
+      policy = NotificationPolicy.create!(account: owner)
+
+      ApplicationRecord.transaction(requires_new: true) do
+        policy.update!(for_bots: :drop)
+        expect(NotificationPolicy.find_by(account: owner).for_bots).to eq('drop')
+        raise ActiveRecord::Rollback
+      end
+
+      expect(policy.reload.for_bots).to eq('accept')
+    end
+  end
+
   describe 'for_bots attribute' do
     subject { Fabricate(:notification_policy) }
 

@@ -505,9 +505,9 @@ module Mastodon
         NotificationPermissionQueries::Delete[from_accounts]
         NotificationPermissionQueries::Delete[account,from_account]
         NotificationPermissionQueries::Delete[account,from_accounts]
-        NotificationPolicyQueries::Insert
-        NotificationPolicyQueries::Update
-        NotificationPolicyQueries::Delete
+        NotificationPolicies::Queries::Insert
+        NotificationPolicies::Queries::Update
+        NotificationPolicies::Queries::Delete
         FaspFollowRecommendationQueries::Insert
         FaspFollowRecommendationQueries::Delete
         FaspFollowRecommendationQueries::DeleteOutdated

@@ -16,7 +16,7 @@
 #  account_id           :bigint(8)        not null
 #
 # Replacement for the retired NotificationPolicy ActiveRecord model. Reads and
-# writes are named statements in NotificationPolicyQueries.
+# writes are named statements in NotificationPolicies::Queries.
 class NotificationPolicy
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -54,10 +54,6 @@ class NotificationPolicy
     end
   end
 
-  ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
-  ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
-  MAX_MEANINGFUL_COUNT = 100
-
   PG_ERRORS = {
     PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
     PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
@@ -83,7 +79,6 @@ class NotificationPolicy
   attribute :updated_at, :datetime
 
   attr_reader :pending_requests_count, :pending_notifications_count
-  attr_writer :account
 
   def initialize(attributes = nil)
     @new_record = true
@@ -99,12 +94,7 @@ class NotificationPolicy
     end
 
     def count
-      read { |db| NotificationPolicyQueries::Count.call(db) }
-    end
-
-    # There is at most one notification policy per account.
-    def where(account:)
-      Array.wrap(find_by(account:))
+      read { |db| NotificationPolicies::Queries::Count.call(db) }
     end
 
     def find_by(attributes = nil, **keywords)
@@ -112,7 +102,7 @@ class NotificationPolicy
       account_id = resolve_account_id(attrs)
       return nil if account_id.nil?
 
-      row = read { |db| NotificationPolicyQueries::FindByAccount.call(db, account_id: account_id) }
+      row = read { |db| NotificationPolicies::Queries::FindByAccount.call(db, account_id: account_id) }
       from_row(row) if row
     end
 
@@ -135,15 +125,6 @@ class NotificationPolicy
     def create!(attributes = nil)
       record = new(attributes)
       record.save!
-      record
-    end
-
-    # Used by NativeNotificationPolicy to hydrate a read-only snapshot from
-    # `to_jsonb(notification_policies)`.
-    def instantiate(attributes)
-      attrs = attributes.to_h.each_with_object({}) { |(key, value), out| out[key.to_s] = value }
-      record = new(attrs)
-      record.send(:mark_persisted)
       record
     end
 
@@ -175,10 +156,6 @@ class NotificationPolicy
     end
 
     def read(&block)
-      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
-    end
-
-    def write(&block)
       translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
@@ -252,32 +229,12 @@ class NotificationPolicy
     self.account_id ||= @account&.id
     return false if account_id.nil?
 
-    now = Time.current.floor(6)
-    self.created_at ||= now
-    self.updated_at ||= now
     if persisted?
-      row = self.class.transaction do |db|
-        NotificationPolicyQueries::Update.call(db, id: id, **enum_binds, updated_at: updated_at&.floor(6))
-      end
+      update_record
     else
-      row = self.class.transaction do |db|
-        NotificationPolicyQueries::Insert.call(
-          db,
-          account_id: account_id,
-          for_bots: enum_value(for_bots),
-          for_limited_accounts: enum_value(for_limited_accounts),
-          for_new_accounts: enum_value(for_new_accounts),
-          for_not_followers: enum_value(for_not_followers),
-          for_not_following: enum_value(for_not_following),
-          for_private_mentions: enum_value(for_private_mentions),
-          created_at: created_at&.floor(6),
-          updated_at: updated_at&.floor(6)
-        )
-      end
+      insert_record
     end
-    assign_row(row)
-    @new_record = false
-    @destroyed = false
+    mark_persisted
     true
   end
 
@@ -300,7 +257,7 @@ class NotificationPolicy
 
   def destroy
     if persisted?
-      self.class.transaction { |db| NotificationPolicyQueries::Delete.call(db, id: id) }
+      self.class.transaction { |db| NotificationPolicies::Queries::Delete.call(db, id: id) }
     end
     @destroyed = true
     @new_record = false
@@ -312,12 +269,11 @@ class NotificationPolicy
   end
 
   def reload
-    row = self.class.read { |db| NotificationPolicyQueries::Find.call(db, id: id) }
+    row = self.class.read { |db| NotificationPolicies::Queries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationPolicy with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    @new_record = false
-    @destroyed = false
+    mark_persisted
     self
   end
 
@@ -330,6 +286,29 @@ class NotificationPolicy
   end
 
   private
+
+  def insert_record
+    now = Time.current.floor(6)
+    self.created_at ||= now
+    self.updated_at ||= now
+
+    row = self.class.transaction do |db|
+      NotificationPolicies::Queries::Insert.call(db, account_id:, **enum_binds, created_at: created_at.floor(6), updated_at: updated_at.floor(6))
+    end
+    assign_row(row)
+  end
+
+  def update_record
+    values = enum_binds
+    changed = values.keys.reject { |name| values.fetch(name) == @persisted_values.fetch(name) }
+    return if changed.empty? && updated_at == @persisted_updated_at
+
+    timestamp = updated_at == @persisted_updated_at ? Time.current.floor(6) : updated_at&.floor(6)
+    self.class.transaction do |db|
+      NotificationPolicies::Queries::Update.call(db, id:, account_id:, changed: changed.map(&:to_s), **values, updated_at: timestamp)
+    end
+    self.updated_at = timestamp
+  end
 
   def enum_value(name)
     ENUM_VALUES.fetch(name.to_s) unless name.nil?
@@ -348,7 +327,7 @@ class NotificationPolicy
 
   def read_summary
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NativeNotificationPolicyQueries::Summary.call(db, account_id: account_id)
+      NotificationPolicies::Queries::Summary.call(db, account_id: account_id)
     end
   end
 
@@ -368,6 +347,8 @@ class NotificationPolicy
   def mark_persisted
     @new_record = false
     @destroyed = false
+    @persisted_values = enum_binds
+    @persisted_updated_at = updated_at
   end
 end
 

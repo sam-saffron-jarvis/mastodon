@@ -5,73 +5,61 @@ require 'rails_helper'
 RSpec.describe 'Notification policy write', use_transactional_tests: false, clean_committed_records: true do
   include_context 'with API authentication', oauth_scopes: 'write:notifications'
 
-  before { Setting.registrations_mode = 'open' }
-
-  let(:write_headers) { headers.merge('X-Qsql-Write' => '1') }
   let(:path) { '/api/v2/notifications/policy' }
 
-  def update_policy(native:, params: {})
-    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: (native ? '1' : nil)) do
-      put path, headers: write_headers, as: :json, params:
-    end
+  def update_policy(params = {})
+    put path, headers: headers, as: :json, params: params
   end
 
-  def capture_policy_events(&block)
-    capture_notifications(/\A(?:native\.write_spike|sql\.qsql)\z/, &block)
+  it 'changes permitted fields for the bearer owner and retains the summary', :aggregate_failures do
+    policy = NotificationPolicy.create!(account: user.account, for_new_accounts: :filter, for_bots: :filter)
+    foreign = NotificationPolicy.create!(account: Fabricate(:account), for_bots: :filter)
+    NotificationRequest.insert_all!([
+      { account_id: user.account_id, from_account_id: Fabricate(:remote_account).id, notifications_count: 7 },
+      { account_id: user.account_id, from_account_id: Fabricate(:remote_account, suspended: true).id, notifications_count: 30 },
+      { account_id: foreign.account_id, from_account_id: Fabricate(:remote_account).id, notifications_count: 15 },
+    ])
+
+    update_policy(for_bots: 'drop', for_private_mentions: 0, for_new_accounts: ['invalid'], id: foreign.id, account_id: foreign.account_id)
+
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(for_bots: 'drop', for_private_mentions: 'accept', for_new_accounts: 'filter',
+                                            summary: { pending_requests_count: 1, pending_notifications_count: 7 })
+    expect(policy.reload).to have_attributes(for_bots: 'drop', for_private_mentions: 'accept', account_id: user.account_id)
+    expect(foreign.reload).to have_attributes(for_bots: 'filter', for_private_mentions: 'filter')
   end
 
-  invalid_enum_values = ['invalid', '1', 3]
+  it 'persists defaults when no policy exists and no fields were provided', :aggregate_failures do
+    expect { update_policy }.to change { NotificationPolicy.find_by(account: user.account)&.for_bots }.from(nil).to('accept')
 
-  [false, true].each do |native|
-    it "changes permitted fields and retains the summary with native=#{native}", :aggregate_failures do
-      policy = NotificationPolicy.create!(account: user.account, for_new_accounts: :filter, for_bots: :filter)
-      foreign = Fabricate(:account)
-      requests = [
-        { account_id: user.account_id, from_account_id: Fabricate(:remote_account).id, notifications_count: 7 },
-        { account_id: user.account_id, from_account_id: Fabricate(:remote_account, suspended: true).id, notifications_count: 30 },
-        { account_id: foreign.id, from_account_id: Fabricate(:remote_account).id, notifications_count: 15 },
-      ]
-      NotificationRequest.insert_all!(requests)
+    expect(response).to have_http_status(200)
+    expect(response.parsed_body).to include(for_bots: 'accept', for_private_mentions: 'filter', summary: { pending_requests_count: 0, pending_notifications_count: 0 })
+  end
 
-      events = capture_policy_events do
-        update_policy(native:, params: { for_bots: 'drop', for_private_mentions: 0, for_new_accounts: ['invalid'], account_id: foreign.id })
-      end
-
-      expect(response).to have_http_status(200)
-      expect(response.parsed_body).to include(for_bots: 'drop', for_private_mentions: 'accept', for_new_accounts: 'filter',
-                                              summary: { pending_requests_count: 1, pending_notifications_count: 7 })
-      expect(events.filter_map { |event| event.payload[:label] }).to eq(native ? %w(NativeNotificationPolicyQueries::Policy NativeNotificationPolicyQueries::Summary) : [])
-      expect(events.select { |event| event.name == 'native.write_spike' }.map(&:payload)).to eq(native ? [{ endpoint: :notification_policy_update, path: :native, reason: :supported }] : [])
-      expect(policy.reload).to have_attributes(for_bots: 'drop', for_private_mentions: 'accept', account_id: user.account_id)
-    end
-
-    it "persists default values for an absent policy with native=#{native}", :aggregate_failures do
-      expect { update_policy(native:) }.to change { NotificationPolicy.where(account: user.account).count }.from(0).to(1)
-
-      expect(response).to have_http_status(200)
-      expect(response.parsed_body).to include(for_bots: 'accept', for_private_mentions: 'filter', summary: { pending_requests_count: 0, pending_notifications_count: 0 })
-    end
-
-    invalid_enum_values.each do |value|
-      it "rejects #{value.inspect} through stock Rails with native=#{native}", :aggregate_failures do
-        policy = NotificationPolicy.create!(account: user.account)
-        events = capture_policy_events do
-          expect { update_policy(native:, params: { for_bots: value }) }.to raise_error(ArgumentError, "'#{value}' is not a valid for_bots")
-        end
-
-        expect(events.map(&:payload)).to eq(native ? [{ endpoint: :notification_policy_update, path: :stock, reason: :unsupported_shape }] : [])
-        expect(policy.reload.for_bots).to eq('accept')
-      end
-    end
-
-    it "leaves blank enum values to the database constraint with native=#{native}", :aggregate_failures do
+  ['invalid', '1', 3].each do |value|
+    it "rejects #{value.inspect} without applying other fields" do
       policy = NotificationPolicy.create!(account: user.account)
-      events = capture_policy_events do
-        expect { update_policy(native:, params: { for_bots: '' }) }.to raise_error(ActiveRecord::NotNullViolation, /null value in column "for_bots"/)
-      end
 
-      expect(events.filter_map { |event| event.payload[:label] }).to eq(native ? %w(NativeNotificationPolicyQueries::Policy NativeNotificationPolicyQueries::Summary) : [])
-      expect(policy.reload.for_bots).to eq('accept')
+      expect { update_policy(for_not_following: 'drop', for_bots: value) }
+        .to raise_error(ArgumentError, "'#{value}' is not a valid for_bots")
+      expect(policy.reload).to have_attributes(for_bots: 'accept', for_not_following: 'accept')
+    end
+  end
+
+  it 'rolls back the whole update if a blank enum violates the database constraint' do
+    policy = NotificationPolicy.create!(account: user.account)
+
+    expect { update_policy(for_not_following: 'drop', for_bots: '') }
+      .to raise_error(Mastodon::Persistence::NotNullViolation, /null value in column "for_bots"/)
+    expect(policy.reload).to have_attributes(for_bots: 'accept', for_not_following: 'accept')
+  end
+
+  context 'with a read-only token' do
+    let(:scopes) { 'read:notifications' }
+
+    it 'does not create a policy', :aggregate_failures do
+      expect { update_policy(for_bots: 'drop') }.not_to change { NotificationPolicy.find_by(account: user.account) }
+      expect(response).to have_http_status(:forbidden)
     end
   end
 end
