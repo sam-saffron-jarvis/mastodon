@@ -213,6 +213,7 @@ class Account
     SCOPES = {
       local: :local,
       remote: :remote,
+      activitypub: :activitypub,
       without_internal: :without_internal,
       without_instance_actor: :without_instance_actor,
       without_suspended: :without_suspended,
@@ -345,8 +346,9 @@ class Account
 
     def find(id)
       cast = ActiveModel::Type::Integer.new(limit: 8).cast(id)
+      cast = nil if cast && cast.bit_length >= 64
       # Preserve membership of materialized collections and SQL pages.
-      record = if cast && (@loaded || kind != :base || parts.intersect?(%i(limit offset)))
+      record = if cast && (@loaded || kind == :static || parts.intersect?(%i(limit offset)))
                  to_a.find { |account| account.id == cast }
                elsif cast && (!parts.include?(:id) || binds[:id] == cast)
                  where(id: cast).first
@@ -409,7 +411,27 @@ class Account
     def include?(record) = to_a.include?(record)
     def pluck(*columns) = to_a.map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
     def pick(*columns) = pluck(*columns).first
-    def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
+    def exists?(conditions = nil)
+      return false if conditions == false
+      conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
+      if kind == :static
+        return to_a.any? unless conditions
+
+        return to_a.any? do |account|
+          conditions.all? { |key, value| value.is_a?(Array) ? value.include?(account.public_send(key)) : account.public_send(key) == value }
+        end
+      end
+
+      scope = conditions ? where(conditions) : self
+      return false if scope.parts.include?(:limit) && scope.binds[:limit].zero?
+
+      scope.limit(1).any?
+    end
+    def with_domain(domain) = where(domain: domain)
+    def inboxes
+      urls = to_a.select(&:activitypub?).map(&:preferred_inbox_url).compact.uniq
+      DeliveryFailureTracker.without_unavailable(urls)
+    end
     def ids = pluck(:id)
     def destroy_all
       records = to_a
@@ -620,17 +642,12 @@ class Account
       if kind == :static
         []
       else
-        query = case kind
-                when :followers then AccountQueries::Followers
-                when :following then AccountQueries::Following
-                when :blocking then AccountQueries::Blocking
-                when :blocked_by then AccountQueries::BlockedBy
-                when :muting then AccountQueries::Muting
-                else AccountQueries::Collection
-                end
         parts = self.parts.uniq
-        parts << :without_requested_deletion if kind != :base && !parts.include?(:without_requested_deletion)
-        rows = Account.read { |db| query.variant(*parts).call(db, **binds) }
+        unless kind == :base
+          parts << kind
+          parts << :by_relationship unless parts.intersect?(ORDERINGS.values)
+        end
+        rows = Account.read { |db| AccountQueries::Collection.variant(*parts).call(db, **binds) }
         rows.map { |row| Account.instantiate(row.account_attributes) }
       end
     end
@@ -778,6 +795,10 @@ class Account
       Collection.new(kind: :static).load_rows([])
     end
 
+    def exists?(conditions = nil)
+      where.exists?(conditions)
+    end
+
     def all
       Collection.new
     end
@@ -816,6 +837,10 @@ class Account
 
     def remote
       where.remote
+    end
+
+    def activitypub
+      where.activitypub
     end
 
     def without_internal
@@ -953,7 +978,7 @@ class Account
 
     def inboxes
       urls = Account.read { |db| AccountQueries::Inboxes.call(db) }
-      DeliveryFailureTracker.without_unavailable(urls)
+      DeliveryFailureTracker.without_unavailable(urls.compact)
     end
 
     def from_text(text)

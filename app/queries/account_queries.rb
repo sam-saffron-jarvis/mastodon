@@ -56,7 +56,7 @@ module AccountQueries
   # Explicit compatibility collection: every predicate is one of the named
   # fragments below. No dynamic SQL or method_missing relation emulation.
   Collection = many <<~SQL.squish
-    SELECT {account_json} FROM accounts a
+    SELECT {account_json} FROM accounts a /*relationship*/
     WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*domain*/ /*domain_null*/ /*not_domain*/ /*uris_not*/ /*uri*/
       /*uri_null*/ /*username*/ /*username_lower*/ /*actor_type*/ /*locked*/ /*not_locked*/
       /*suspended*/ /*suspended_null*/ /*requested_deletion*/ /*without_requested_deletion*/ /*without_suspended*/
@@ -66,9 +66,14 @@ module AccountQueries
       /*show_featured*/ /*not_show_featured*/ /*hide_collections*/ /*not_hide_collections*/
       /*non_automated*/ /*unapproved*/ /*feature_policy_nonzero*/ /*reviewed_at_null*/ /*reviewed_at_not_null*/
       /*followers_of*/ /*following_of*/ /*blocks_of*/ /*blocked_by_of*/ /*except_id*/ /*except_ids*/
-      /*id_lt*/ /*id_gt*/ /*order*/ /*limit*/ /*offset*/
+      /*id_lt*/ /*id_gt*/ /*activitypub*/ /*order*/ /*limit*/ /*offset*/
   SQL
-  Collection.optional(:ids, 'AND a.id = ANY(:ids::bigint[])')
+  Collection.optional(:followers, relationship: 'JOIN follows relationship ON relationship.account_id = a.id AND relationship.target_account_id = :account_id')
+    .optional(:following, relationship: 'JOIN follows relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id')
+    .optional(:blocking, relationship: 'JOIN blocks relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id')
+    .optional(:blocked_by, relationship: 'JOIN blocks relationship ON relationship.account_id = a.id AND relationship.target_account_id = :account_id')
+    .optional(:muting, relationship: 'JOIN mutes relationship ON relationship.target_account_id = a.id AND relationship.account_id = :account_id')
+    .optional(:ids, 'AND a.id = ANY(:ids::bigint[])')
     .optional(:id, 'AND a.id = :id')
     .optional(:id_null, 'AND FALSE')
     .optional(:domain, 'AND lower(a.domain) = lower(:domain)')
@@ -124,6 +129,8 @@ module AccountQueries
     .optional(:except_ids, 'AND a.id <> ALL(:except_ids::bigint[])')
     .optional(:id_lt, 'AND a.id < :max_id')
     .optional(:id_gt, 'AND a.id > :since_id')
+    .optional(:activitypub, 'AND a.protocol = 1')
+    .optional(:by_relationship, order: 'ORDER BY relationship.id DESC')
     .optional(:recent, order: 'ORDER BY a.id DESC')
     .optional(:by_id_asc, order: 'ORDER BY a.id ASC')
     .optional(:limit, 'LIMIT :limit')
@@ -265,8 +272,8 @@ module AccountQueries
   SQL
 
   Inboxes = column <<~SQL.squish
-    SELECT coalesce(nullif(accounts.shared_inbox_url, ''), accounts.inbox_url) AS preferred_inbox_url
-    FROM accounts WHERE accounts.protocol = 1 ORDER BY accounts.id
+    SELECT DISTINCT coalesce(nullif(accounts.shared_inbox_url, ''), accounts.inbox_url) AS preferred_inbox_url
+    FROM accounts WHERE accounts.protocol = 1
   SQL
 
   UpdateAll = one <<~SQL.squish
