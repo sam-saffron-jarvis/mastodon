@@ -142,7 +142,7 @@ module ReportQueries
     ORDER BY s.id DESC
   SQL
 
-  EvidenceMediaCount = value(<<~SQL).skip_if_empty(:ids)
+  EvidenceMediaCount = value <<~SQL
     SELECT COALESCE(SUM(COALESCE(cardinality(s.ordered_media_attachment_ids), (
       SELECT COUNT(*) FROM media_attachments m WHERE m.status_id = s.id
     ))), 0)::bigint
