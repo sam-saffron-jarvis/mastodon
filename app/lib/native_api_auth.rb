@@ -560,7 +560,6 @@ module NativeApiAuth
 
   def follow_requests_request?(request)
     return false unless request.path_info == FOLLOW_REQUESTS_PATH && request.get?
-    return false unless ENV.fetch('QSQL_FOLLOW_REQUESTS_EXPERIMENT', '1') == '1'
     # Throttle/routing can normalize the path. Admit only the original URL.
     return false unless request.get_header('ORIGINAL_FULLPATH') == FOLLOW_REQUESTS_PATH && request.script_name.empty?
     return false if request.get_header('rack.methodoverride.original_method')
