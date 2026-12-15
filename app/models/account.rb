@@ -1583,17 +1583,29 @@ class Account
   end
 
   def update_column(name, value)
-    self[name] = value
-    update_record
+    update_columns(name => value)
   end
 
   def update_columns(attributes)
+    return false unless persisted?
+
+    columns = attributes.keys.map(&:to_s)
+    raise ArgumentError, 'unsupported account column' unless (columns - (COLUMN_NAMES - %w(id created_at))).empty?
+    return true if columns.empty?
+
     attributes.each { |key, value| self[key] = value }
-    update_record
+    row = write_changed_columns(columns)
+    return false unless row
+
+    self.updated_at = row.updated_at if columns.include?('updated_at')
+    @saved_changes = changes.slice(*columns)
+    @original_attributes.merge!(current_attributes.slice(*columns))
+    true
   end
 
-  def touch(*names)
-    update!(updated_at: Time.current)
+  def touch(*names, time: Time.current)
+    stamp = time.floor(6)
+    update_columns(names.index_with(stamp).merge(updated_at: stamp))
   end
 
   def delete
@@ -1840,25 +1852,30 @@ class Account
   end
 
   def update_record
-    diff = changes
-    if diff.empty?
+    if !changed?
       run_after_save
       return true
     end
 
-    self.updated_at = Time.current.floor(6)
-    binds = attributes_for_database.except(:created_at)
-    binds[:fields] = JSON.generate(raw_attribute('fields')) unless raw_attribute('fields').nil?
-    binds[:id] = id
-    binds[:updated_at] = updated_at&.floor(6)
-    row = self.class.write { |db| AccountQueries::UpdateAll.call(db, **binds) }
-    self.updated_at = row&.updated_at || updated_at
+    self.updated_at = Time.current.floor(6) unless will_save_change_to_updated_at?
+    row = write_changed_columns(changes.keys - %w(id created_at))
+    return false unless row
+
+    self.updated_at = row.updated_at
     @previously_new_record = false
     changes_applied
     run_after_save
     run_after_update
     run_after_commit(:update)
     true
+  end
+
+  def write_changed_columns(columns)
+    raise ArgumentError, 'cannot change the ID of a persisted account' if will_save_change_to_id?
+
+    binds = attributes_for_database.except(:created_at)
+    binds[:updated_at] = updated_at&.floor(6)
+    self.class.write { |db| AccountQueries::UpdateAll.call(db, **binds, changed: columns) }
   end
 
   def generate_keys
@@ -2987,11 +3004,7 @@ class Account
         elsif klass == :tag_follows
           TagFollows.merge_to!(from: other_account, into: self)
         else
-          klass.where(attribute => other_account.id).reorder(nil).find_each do |record|
-            record.update_attribute(attribute, id)
-          rescue Mastodon::Persistence::RecordNotUnique
-            next
-          end
+          merge_owned_records!(klass.where(attribute => other_account.id), attribute, other_account.id)
         end
       end
     end
@@ -2999,6 +3012,25 @@ class Account
     Rails.cache.delete_matched("relationships:#{id}:*")
     Rails.cache.delete_matched("relationships:*:#{id}")
   end
+
+  def merge_owned_records!(scope, foreign_key, previous_id)
+    scope = scope.reorder(nil) if scope.respond_to?(:reorder)
+    iterator = scope.respond_to?(:find_each) ? :find_each : :each
+    scope.public_send(iterator) do |record|
+      next unless record.public_send(foreign_key) == previous_id
+
+      Account.transaction(requires_new: true) do
+        if record.respond_to?(:update_attribute)
+          record.update_attribute(foreign_key, id)
+        else
+          record.update!(foreign_key => id)
+        end
+      end
+    rescue Mastodon::Persistence::RecordNotUnique
+      next
+    end
+  end
+  private :merge_owned_records!
 
   def merge_list_accounts!(other_account)
     rows = ListQueries.db { |db| ListQueries::MembershipRowsForAccount.call(db, account_id: other_account.id) }
