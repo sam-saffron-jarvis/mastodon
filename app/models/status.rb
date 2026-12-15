@@ -356,9 +356,10 @@ class Status
   end
 
   def quote
-    return @quote if defined?(@quote) && @quote
+    return @quote if @quote && !@quote.destroyed?
 
     @quote = id && Quote.find_by(status_id: id)
+    @quote&.preload_status(self)
   end
 
   def preload_quote(record)

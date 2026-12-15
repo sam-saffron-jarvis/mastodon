@@ -341,6 +341,7 @@ class Quote
       # Hold the associated objects while autosave assigns their new IDs. A
       # lookup using the old foreign keys would otherwise discard those objects.
       author, quoted_author, parent, target = account, quoted_account, status, quoted_status
+      parent.preload_quote(self) if parent&.new_record?
       persist_belongs_to_records!([author, quoted_author, parent, target])
       self.account_id = author.id if author
       self.quoted_account_id = quoted_author.id if quoted_author
@@ -434,7 +435,7 @@ class Quote
   end
 
   def validate_visibility
-    return if account_id == quoted_account_id || quoted_status.nil? || quoted_status.distributable?
+    return if quoted_status.nil? || quoted_status.distributable? || (account && account == quoted_account)
 
     errors.add(:quoted_status_id, :visibility_mismatch)
   end
