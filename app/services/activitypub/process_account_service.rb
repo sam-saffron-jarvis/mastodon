@@ -585,6 +585,7 @@ class ActivityPub::ProcessAccountService < BaseService
 
     emoji ||= CustomEmoji.new(domain: @account.domain, shortcode: shortcode, uri: uri)
     emoji.image_remote_url = image_url
+    emoji.download_image!
     emoji.save
   end
 

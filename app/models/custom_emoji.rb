@@ -22,6 +22,11 @@
 #
 class CustomEmoji
   include StatusGraph::Record
+  include ActiveSupport::Callbacks
+  include Paperclip::Callbacks
+  include Paperclip::Validators
+  include Attachmentable
+  include Remotable
 
   LIMIT = 256.kilobytes
   MINIMUM_SHORTCODE_SIZE = 2
@@ -36,6 +41,10 @@ class CustomEmoji
   SHORTCODE_ONLY_RE = /\A#{SHORTCODE_RE_FRAGMENT}\z/
 
   IMAGE_MIME_TYPES = %w(image/png image/gif image/webp).freeze
+  IMAGE_OPTIONS = {
+    styles: { static: { format: 'png', convert_options: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp', file_geometry_parser: FastGeometryParser } },
+    processors: [:lazy_thumbnail],
+  }.freeze
 
   I = ActiveModel::Type::Integer.new(limit: 8)
   T = StatusGraph::Record::TimeType.new
@@ -78,6 +87,18 @@ class CustomEmoji
   validates :shortcode, length: { maximum: MAX_SHORTCODE_SIZE }, if: :local?
   validates_with UniquenessValidator, attributes: [:shortcode], scope: :domain
 
+  define_paperclip_callbacks :post_process, :image_post_process, :image_validate
+  validates :image, presence: true
+  validates_attachment_content_type :image, content_type: IMAGE_MIME_TYPES
+  validates_attachment_size :image, less_than: LIMIT
+  validates_media_type_spoof_detection :image, if: -> { @image&.dirty? }
+  before_image_validate { check_image_dimension(image) }
+  validate { @image&.send(:flush_errors) }
+
+  # Database hydration only assigns the URL. Federation callers decide when
+  # to download it, using Remotable's SSRF-safe, byte-bounded request path.
+  remotable_attachment :image, LIMIT, download_on_assign: false
+
   def domain
     domain_value
   end
@@ -94,16 +115,14 @@ class CustomEmoji
     :emoji
   end
 
+  def self.attachment_definitions = { image: IMAGE_OPTIONS }
+
   def image
-    @image ||= StatusGraph::Attachment.new(
-      collection: :custom_emojis, attachment: :image, record: self,
-      filename: image_file_name, content_type: image_content_type,
-      local: local?, storage_schema_version: image_storage_schema_version
-    )
+    @image ||= Paperclip::Attachment.new(:image, self, IMAGE_OPTIONS)
   end
 
-  def image=(_value)
-    nil
+  def image=(io)
+    image.assign(io)
   end
 
   def image?
@@ -153,12 +172,14 @@ class CustomEmoji
   def reload
     remove_instance_variable(:@category) if defined?(@category)
     remove_instance_variable(:@local_counterpart) if defined?(@local_counterpart)
+    @image = nil
     super
   end
 
   def copy!
     copy = self.class.find_or_initialize_by(domain: nil, shortcode: shortcode)
-    copy.save!
+    copy.image = image
+    copy.tap(&:save!)
   end
 
   def to_log_human_identifier
@@ -533,20 +554,20 @@ class CustomEmoji
       visible_in_picker: visible_in_picker?, category_id: category_id,
       created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertCustomEmoji.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateCustomEmoji.call(db, id: id, **binds.except(:created_at)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    Rails.cache.delete(EntityCache.instance.to_key(:emoji, shortcode, domain))
-    true
-  rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
+    self.class.write do |db, transaction|
+      row = if new_record?
+              StatusGraphQueries::InsertCustomEmoji.call(db, **binds)
+            else
+              StatusGraphQueries::UpdateCustomEmoji.call(db, id: id, **binds.except(:created_at))
+            end
+      next false unless row
 
-    raise
+      assign_attributes(row.to_h)
+      image.save if @image&.dirty?
+      mark_persisted
+      transaction.after_commit { remove_entity_cache }
+      true
+    end
   end
 
   def save!(**)
@@ -566,7 +587,15 @@ class CustomEmoji
   end
 
   def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteCustomEmoji.call(db, id: id) } if persisted?
+    if persisted?
+      self.class.write do |db, transaction|
+        StatusGraphQueries::DeleteCustomEmoji.call(db, id: id)
+        transaction.after_commit do
+          image.destroy if image?
+          remove_entity_cache
+        end
+      end
+    end
     mark_destroyed
     self
   end
@@ -579,6 +608,12 @@ class CustomEmoji
 
   def visible_in_picker?
     !!self[:visible_in_picker]
+  end
+
+  private
+
+  def remove_entity_cache
+    Rails.cache.delete(EntityCache.instance.to_key(:emoji, shortcode, domain))
   end
 
 end
