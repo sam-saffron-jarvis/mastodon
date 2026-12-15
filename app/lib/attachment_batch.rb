@@ -46,6 +46,8 @@ class AttachmentBatch
       Account.by_ids(records.map(&:id)).each { |account| account.update(attributes) }
     elsif klass == MediaAttachment
       MediaAttachment.clear_cached_files_for_ids(records.map(&:id))
+    elsif klass == PreviewCard
+      PreviewCard.clear_cached_images_for_ids(records.map(&:id))
     else
       batch.update_all(nullified_attributes)
     end

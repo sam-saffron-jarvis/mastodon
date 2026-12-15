@@ -13,11 +13,6 @@ module PreviewCardQueries
   [CachedCount, CachedBatch].each { |query| query.optional(:link_only, 'AND type = 0') }
   CachedBatch.optional(:after, 'AND id > :after_id')
 
-  StatusIds = column <<~SQL
-    SELECT s.id FROM preview_cards_statuses p JOIN statuses s ON s.id = p.status_id
-    WHERE p.preview_card_id = :preview_card_id AND s.deleted_at IS NULL ORDER BY s.id DESC
-  SQL
-
   StorageBytes = value 'SELECT COALESCE(SUM(image_file_size), 0) FROM preview_cards'
   UrlTaken = value 'SELECT EXISTS (SELECT 1 FROM preview_cards WHERE url = :url AND id IS DISTINCT FROM :id::bigint)'
 

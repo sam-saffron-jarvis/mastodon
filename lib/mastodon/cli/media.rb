@@ -339,7 +339,11 @@ module Mastodon::CLI
       end
 
       preload_map.each_with_object({}) do |(model_name, record_ids), model_map|
-        records = model_name == 'MediaAttachment' ? MediaAttachment.by_ids(record_ids) : model_name.constantize.where(id: record_ids)
+        records = case model_name
+                  when 'MediaAttachment' then MediaAttachment.by_ids(record_ids)
+                  when 'PreviewCard' then PreviewCard.find_many(record_ids)
+                  else model_name.constantize.where(id: record_ids)
+                  end
         model_map[model_name] = records.index_by(&:id)
       end
     end

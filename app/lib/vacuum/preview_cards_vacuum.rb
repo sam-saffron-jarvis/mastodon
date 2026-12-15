@@ -12,15 +12,11 @@ class Vacuum::PreviewCardsVacuum
   private
 
   def vacuum_cached_images!
-    preview_cards_past_retention_period.find_in_batches do |preview_card|
-      AttachmentBatch.new(PreviewCard, preview_card).clear
+    PreviewCard.cached_image_batches(before: @retention_period.ago).each do |cards|
+      AttachmentBatch.new(PreviewCard, cards).clear
     rescue => e
       Rails.logger.error("Skipping batch while removing cached preview cards due to error: #{e}")
     end
-  end
-
-  def preview_cards_past_retention_period
-    PreviewCard.cached_before(@retention_period.ago)
   end
 
   def retention_period?

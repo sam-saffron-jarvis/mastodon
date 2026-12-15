@@ -291,48 +291,11 @@ class PreviewCard
     end
   end
 
-  class CachedImages
-    def initialize(before:, link_only:)
-      @binds = { before: before.getutc.floor(6) }
-      @parts = link_only ? [:link_only] : []
-    end
-
-    def count
-      query = @parts.empty? ? PreviewCardQueries::CachedCount : PreviewCardQueries::CachedCount.variant(*@parts)
-      PreviewCard.read { |db| query.call(db, **@binds) }
-    end
-
-    def reorder(order)
-      raise ArgumentError, 'Preview card batches order by ID' unless order.nil?
-
-      self
-    end
-
-    def find_in_batches(batch_size: 1000)
-      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
-
-      after_id = nil
-      loop do
-        parts = after_id ? @parts + [:after] : @parts
-        query = parts.empty? ? PreviewCardQueries::CachedBatch : PreviewCardQueries::CachedBatch.variant(*parts)
-        binds = @binds.merge(limit: batch_size)
-        binds[:after_id] = after_id if after_id
-        rows = PreviewCard.read { |db| query.call(db, **binds) }
-        break if rows.empty?
-
-        after_id = rows.last.id
-        yield rows.map { |row| PreviewCard.instantiate(row.to_h) }
-        break if rows.size < batch_size
-      end
-    end
-  end
-
   class ByIds
     include Enumerable
 
-    def initialize(ids, descending: false)
+    def initialize(ids)
       @ids = ids
-      @descending = descending
     end
 
     def each(&block)
@@ -342,53 +305,38 @@ class PreviewCard
     end
 
     def to_a
-      @records ||= PreviewCard.find_many(@ids).sort_by { |record| @descending ? -record.id : record.id }
-    end
-
-    def order(id:)
-      raise ArgumentError, "Unsupported preview card order: #{id}" unless %i(asc desc).include?(id)
-
-      self.class.new(@ids, descending: id == :desc)
-    end
-
-    def update_all(attributes)
-      unless attributes.to_h.symbolize_keys == { image_file_name: nil, image_content_type: nil, image_file_size: nil, image_updated_at: nil }
-        raise ArgumentError, "Unsupported preview card batch update: #{attributes.keys.inspect}"
-      end
-      return 0 if @ids.empty?
-
-      PreviewCard.write { |db| PreviewCardQueries::ClearImages.call(db, ids: @ids) }
+      @records ||= PreviewCard.find_many(@ids).sort_by(&:id)
     end
   end
-
-  class Statuses
-    include Enumerable
-
-    def initialize(owner)
-      @owner = owner
-    end
-
-    def each(&block)
-      return enum_for(:each) unless block
-      return self unless @owner.persisted?
-
-      ids = PreviewCard.read { |db| PreviewCardQueries::StatusIds.call(db, preview_card_id: @owner.id) }
-      Status.find_many(ids).each(&block)
-    end
-
-    def <<(status)
-      @owner.save! if @owner.new_record?
-      status.save! if status.new_record?
-      PreviewCardsStatus.create!(status: status, preview_card: @owner)
-      self
-    end
-  end
-
-  def statuses = Statuses.new(self)
 
   class << self
-    def cached_before(time, link_only: false)
-      CachedImages.new(before: time, link_only: link_only)
+    def cached_image_count(before:, link_only: false)
+      query = link_only ? PreviewCardQueries::CachedCount.variant(:link_only) : PreviewCardQueries::CachedCount
+      read { |db| query.call(db, before: before.getutc.floor(6)) }
+    end
+
+    def cached_image_batches(before:, link_only: false)
+      return enum_for(__method__, before:, link_only:) unless block_given?
+
+      parts = link_only ? [:link_only] : []
+      binds = { before: before.getutc.floor(6), limit: 1000 }
+      query = parts.empty? ? PreviewCardQueries::CachedBatch : PreviewCardQueries::CachedBatch.variant(*parts)
+      loop do
+        rows = read { |db| query.call(db, **binds) }
+        break if rows.empty?
+
+        yield rows.map { |row| instantiate(row.to_h) }
+        break if rows.size < binds[:limit]
+
+        query = PreviewCardQueries::CachedBatch.variant(*parts, :after)
+        binds[:after_id] = rows.last.id
+      end
+    end
+
+    def clear_cached_images_for_ids(ids)
+      return 0 if ids.empty?
+
+      write { |db| PreviewCardQueries::ClearImages.call(db, ids:) }
     end
 
     def storage_bytes = read { |db| PreviewCardQueries::StorageBytes.call(db) }
