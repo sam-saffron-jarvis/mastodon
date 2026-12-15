@@ -9,6 +9,14 @@ module Quotes::Persistence
     Quotes::Queries::UpdateQuote.call(db, id: quote.id, columns:, **binds(quote)).positive?
   end
 
+  def self.transfer_author(from_id:, into:)
+    Quote.write { |db| Quotes::Queries::TransferAuthor.call(db, from_id:, into:, now: Time.current.getutc.floor(6)) }
+  end
+
+  def self.transfer_target(from_id:, into:)
+    Quote.write { |db| Quotes::Queries::TransferTarget.call(db, from_id:, into:, now: Time.current.getutc.floor(6)) }
+  end
+
   def self.touch(db, quote)
     Quotes::Queries::TouchQuote.call(db, id: quote.id, updated_at: Time.current.getutc.floor(6))
   end

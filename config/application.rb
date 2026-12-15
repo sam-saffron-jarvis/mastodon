@@ -334,7 +334,7 @@ module Mastodon
         StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
         StatusGraphQueries::InsertConversationForUri StatusGraphQueries::SetConversationRoot
         Quotes::Queries::InsertQuote Quotes::Queries::UpdateQuote Quotes::Queries::DeleteQuote
-        Quotes::Queries::TouchQuote
+        Quotes::Queries::TouchQuote Quotes::Queries::TransferAuthor Quotes::Queries::TransferTarget
         StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll
         PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
         StatusGraphQueries::InsertMention StatusGraphQueries::UpdateMention StatusGraphQueries::DeleteMention

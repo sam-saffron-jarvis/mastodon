@@ -6,6 +6,11 @@ module Quotes
 
     CountQuotes = value 'SELECT COUNT(*) FROM quotes'
 
+    # Unlike follows, neither ownership column participates in a unique key.
+    # A transfer cannot change approval state, activity identity or counters.
+    TransferAuthor = exec 'UPDATE quotes SET account_id = :into, updated_at = :now WHERE account_id = :from_id'
+    TransferTarget = exec 'UPDATE quotes SET quoted_account_id = :into, updated_at = :now WHERE quoted_account_id = :from_id'
+
     FindQuote = one 'SELECT * FROM quotes WHERE id = :id'
     TouchQuote = one 'UPDATE quotes SET updated_at = :updated_at WHERE id = :id RETURNING updated_at'
     QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'

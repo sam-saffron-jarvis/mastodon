@@ -29,7 +29,7 @@ module Account::Merging
     AccountNote.reassign_outgoing!(old_id, id)
     move(FollowRecommendationSuppression, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     TagFollows.merge_to!(from:, into:)
-    move(Quote, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    Quotes::Persistence.transfer_author(from_id: old_id, into: id)
 
     move(Notification, from_account_id: old_id) { |row| row.update_attribute(:from_account_id, id) }
     move(NotificationPermission, from_account_id: old_id) { |row| row.update_attribute(:from_account_id, id) }
@@ -42,7 +42,7 @@ module Account::Merging
     AccountNote.reassign_incoming!(old_id, id)
     SeveredRelationship.reassign_local_accounts!(old_id, id)
     SeveredRelationship.reassign_remote_accounts!(old_id, id)
-    move(Quote, quoted_account_id: old_id) { |row| row.update_attribute(:quoted_account_id, id) }
+    Quotes::Persistence.transfer_target(from_id: old_id, into: id)
 
     Rails.cache.delete_matched("followers_hash:#{id}:*")
     Rails.cache.delete_matched("relationships:#{id}:*")

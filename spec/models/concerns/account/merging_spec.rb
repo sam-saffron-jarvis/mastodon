@@ -18,6 +18,23 @@ RSpec.describe Account::Merging do
         .and change { reverse_follow.reload.target_account_id }.to(account.id)
     end
 
+    it 'moves both sides of a quote without replaying acceptance or changing the activity', :aggregate_failures do
+      target = Fabricate(:status)
+      outgoing = Quote.create!(status:, quoted_status: target, state: :accepted)
+      incoming = Quote.create!(status: Fabricate(:status), quoted_status: status, state: :pending)
+      unrelated = Fabricate(:quote)
+      original = unrelated.attributes
+      activity = outgoing.activity_uri
+      count = target.reload.quotes_count
+
+      account.merge_with!(other_account)
+
+      expect(outgoing.reload).to have_attributes(account_id: account.id, quoted_account_id: target.account_id, activity_uri: activity, state: 'accepted')
+      expect(incoming.reload).to have_attributes(quoted_account_id: account.id, state: 'pending')
+      expect(target.reload.quotes_count).to eq(count)
+      expect(unrelated.reload.attributes).to eq(original)
+    end
+
     it 'reattributes hashtag follows, skipping a tag both accounts already follow' do
       shared_tag = Fabricate(:tag)
       only_other = Fabricate(:tag)
