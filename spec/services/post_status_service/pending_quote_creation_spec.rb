@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactional_tests: false do
+RSpec.describe Quotes::Creation, '.save_pending!', :clean_committed_records, use_transactional_tests: false do
   let(:account) { Fabricate(:account) }
   let(:target) { Fabricate(:status, visibility: :public) }
   let(:draft) { Status.new(account:, text: '  A local quote  ', visibility: :public, rate_limit: true) }
@@ -40,7 +40,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
     expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.ordered.and_call_original
     expect(ActivityTracker).to receive(:increment).with('activity:statuses:local').once.ordered.and_call_original
 
-    quote = described_class.call(draft, target)
+    quote = described_class.save_pending!(draft, target)
 
     expect(quote).to be_persisted.and be_pending
     expect(quote.status).to equal(draft)
@@ -60,7 +60,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
     initial_remaining = remaining
 
     expect do
-      expect { described_class.call(draft, target) }.to raise_error(Mastodon::Persistence::RecordInvalid) do |error|
+      expect { described_class.save_pending!(draft, target) }.to raise_error(Mastodon::Persistence::RecordInvalid) do |error|
         expect(error.record).to equal(draft)
         expect(draft.errors[:text]).to include(I18n.t('statuses.over_character_limit', max: StatusLengthValidator::MAX_CHARS))
       end
@@ -81,7 +81,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
     end
 
     expect do
-      expect { described_class.call(draft, target) }.to raise_error(IOError, 'quote insert result unavailable before commit')
+      expect { described_class.save_pending!(draft, target) }.to raise_error(IOError, 'quote insert result unavailable before commit')
     end.to not_change(Status, :count).and not_change(Conversation, :count).and not_change(Quote, :count)
 
     expect(draft).to be_new_record
@@ -103,7 +103,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
       raise ActiveRecord::ConnectionFailed, 'lost pending quote COMMIT acknowledgement' if pending_status_id
     end
 
-    expect { described_class.call(draft, target) }.to raise_error(ActiveRecord::ConnectionFailed, 'lost pending quote COMMIT acknowledgement')
+    expect { described_class.save_pending!(draft, target) }.to raise_error(ActiveRecord::ConnectionFailed, 'lost pending quote COMMIT acknowledgement')
 
     expect(Quote.find_by!(status_id: pending_status_id)).to be_pending
     committed = Status.find(pending_status_id)
@@ -118,7 +118,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
     expect(AccountStatQueries::UpsertStatusesCount).not_to receive(:call)
     expect(StatusGraphQueries::UpdateStatusUri).not_to receive(:call)
 
-    expect { described_class.call(draft, target) }.to raise_error(IOError, 'webhook enqueue failed')
+    expect { described_class.save_pending!(draft, target) }.to raise_error(IOError, 'webhook enqueue failed')
 
     expect(Quote.find_by!(status_id: draft.id)).to be_pending
     expect(Status.find(draft.id).uri).to be_nil
@@ -133,7 +133,7 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
 
     expect do
       ApplicationRecord.transaction do
-        quote = described_class.call(draft, target)
+        quote = described_class.save_pending!(draft, target)
         expect(Quote.find(quote.id)).to be_pending
         expect(draft.uri).to be_nil
         Qsql.direct_source.with(connection_owner: ApplicationRecord) do |db|

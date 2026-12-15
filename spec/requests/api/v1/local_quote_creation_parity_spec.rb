@@ -758,7 +758,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'refreshes the same loaded author counter after committing a pending quote', :aggregate_failures do
     loaded_stats = nil
-    expect(Quotes::PendingCreation).to receive(:call).once.and_wrap_original do |create, status, target|
+    expect(Quotes::Creation).to receive(:save_pending!).once.and_wrap_original do |create, status, target|
       loaded_stats = status.account.account_stat
       create.call(status, target).tap do
         expect(status.account.account_stat).to equal(loaded_stats)
@@ -799,7 +799,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   it 'does not restart creation when the result of the committed pending phase is lost', :aggregate_failures do
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
     expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
-    expect(Quotes::PendingCreation).to receive(:call).once.and_wrap_original do |create, status, target|
+    expect(Quotes::Creation).to receive(:save_pending!).once.and_wrap_original do |create, status, target|
       create.call(status, target)
       raise IOError, 'pending phase result lost'
     end

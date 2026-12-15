@@ -14,7 +14,7 @@ class PostStatusService::ImmediateCreation
       ProcessLinksService.new.call(status) if scan
 
       if quoted_status
-        quote = with_claimable_media(status) { Quotes::PendingCreation.call(status, quoted_status) }
+        quote = with_claimable_media(status) { Quotes::Creation.save_pending!(status, quoted_status) }
         Quotes::Creation.finish!(status, quote)
       else
         Antispam.new(status).local_preflight_check!

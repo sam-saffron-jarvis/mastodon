@@ -2,13 +2,13 @@
 
 require 'rails_helper'
 
-RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_tests: false do
+RSpec.describe Quotes::Creation, '.save_final!', :clean_committed_records, use_transactional_tests: false do
   let(:account) { Fabricate(:account) }
   let(:target) { Fabricate(:status, visibility: :public) }
   let(:status) { Status.new(account:, text: 'A quote', visibility: :public) }
 
   before do
-    quote = Quotes::PendingCreation.call(status, target)
+    quote = Quotes::Creation.save_pending!(status, target)
     quote.ensure_quoted_access
     quote.accept!
     allow(TriggerWebhookWorker).to receive(:perform_async).and_call_original
@@ -26,7 +26,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
       enqueue.call(*args)
     end
 
-    described_class.call(status)
+    described_class.save_final!(status)
 
     expect(status.poll).to be_nil
     expect(status.changes).to be_empty
@@ -36,7 +36,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
   it 'reads an independently committed poll with its exact types and status inverse', :aggregate_failures do
     id = insert_poll
 
-    described_class.call(status)
+    described_class.save_final!(status)
 
     expect(status.poll).to have_attributes(id:, options: ['One, two', 'Three'], cached_tallies: [1, 2], status_id: status.id, changes: be_empty)
     expect(status.poll.status).to equal(status)
@@ -48,7 +48,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
     expect(status.poll).to be_nil
     id = insert_poll
 
-    events = capture_notifications('sql.qsql') { described_class.call(status) }
+    events = capture_notifications('sql.qsql') { described_class.save_final!(status) }
 
     expect(events.map { |event| event.payload[:label] }).not_to include('StatusGraphQueries::PollForStatus')
     expect(status.poll).to be_nil
@@ -62,7 +62,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
     expect(poll.options).to eq(['One, two', 'Three'])
     Poll.find(id).update_columns(options: %w(Four Five))
 
-    described_class.call(status)
+    described_class.save_final!(status)
 
     expect(status.poll).to equal(poll)
     expect(status.poll.options).to eq(['One, two', 'Three'])
@@ -73,7 +73,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
   it 'preserves an independently changed status when the final save is clean', :aggregate_failures do
     Status.find(status.id).update_columns(text: 'Concurrent edit')
 
-    described_class.call(status)
+    described_class.save_final!(status)
 
     expect(Status.find(status.id).text).to eq('Concurrent edit')
     expect(status.text).to eq('A quote')
@@ -88,7 +88,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
       enqueue.call(*args)
     end
 
-    described_class.call(status)
+    described_class.save_final!(status)
 
     expect(status.changes).to be_empty
     expect(status.quote).to be_accepted
@@ -99,7 +99,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     expect(StatusGraphQueries::UpdateStatus).not_to receive(:call)
 
-    expect { described_class.call(status) }.to raise_error(Mastodon::Persistence::RecordInvalid) do |error|
+    expect { described_class.save_final!(status) }.to raise_error(Mastodon::Persistence::RecordInvalid) do |error|
       expect(error.record).to equal(status)
       expect(error.record.errors[:text]).to be_present
     end
@@ -118,7 +118,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
     expect(StatusGraphQueries::UpdateStatus).not_to receive(:call)
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
 
-    expect { described_class.call(status) }.to raise_error(IOError, 'lost poll read result during final quote save')
+    expect { described_class.save_final!(status) }.to raise_error(IOError, 'lost poll read result during final quote save')
 
     expect(Quote.find_by!(status_id: status.id)).to be_accepted
     expect(status.mentions.sole).to be_silent
@@ -134,7 +134,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
       raise ActiveRecord::ConnectionFailed, 'lost final quote COMMIT acknowledgement'
     end
 
-    expect { described_class.call(status) }.to raise_error(ActiveRecord::ConnectionFailed, 'lost final quote COMMIT acknowledgement')
+    expect { described_class.save_final!(status) }.to raise_error(ActiveRecord::ConnectionFailed, 'lost final quote COMMIT acknowledgement')
 
     expect(Status.find(status.id).text).to eq('Text submitted on the final save')
     expect(Quote.find_by!(status_id: status.id)).to be_accepted
@@ -145,7 +145,7 @@ RSpec.describe Quotes::FinalSave, :clean_committed_records, use_transactional_te
     status.text = 'Should not commit'
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     ApplicationRecord.transaction do
-      described_class.call(status)
+      described_class.save_final!(status)
       expect(Status.find(status.id).text).to eq('Should not commit')
       raise Mastodon::Persistence::Rollback
     end
