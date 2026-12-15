@@ -161,7 +161,9 @@ module Mastodon
       ).freeze,
       announcement_write: %w(
         Announcements::Queries::Insert
-        Announcements::Queries::Update
+        Announcements::Queries::Edit
+        Announcements::Queries::Publish Announcements::Queries::Unpublish
+        Announcements::Queries::PrepareBroadcast
         Announcements::Queries::Expire
         Announcements::Queries::ClaimDistribution
         Announcements::Queries::Delete

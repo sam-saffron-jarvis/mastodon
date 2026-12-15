@@ -54,11 +54,32 @@ module Announcements::Queries
     RETURNING #{COLUMNS}
   SQL
 
-  Update = one <<~SQL
-    UPDATE announcements SET all_day = :all_day, ends_at = :ends_at, notification_sent_at = :notification_sent_at,
-      published = :published, published_at = :published_at, scheduled_at = :scheduled_at, starts_at = :starts_at,
-      status_ids = CAST(:status_ids AS bigint[]), text = :text, updated_at = :updated_at
+  Edit = one <<~SQL
+    UPDATE announcements SET all_day = :all_day, ends_at = :ends_at, starts_at = :starts_at,
+      scheduled_at = CASE WHEN published THEN scheduled_at ELSE :scheduled_at END,
+      text = :text, updated_at = :now
     WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
+  Publish = one <<~SQL
+    UPDATE announcements SET published = TRUE, published_at = :now, scheduled_at = NULL, updated_at = :now
+    WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
+  Unpublish = one <<~SQL
+    UPDATE announcements SET published = FALSE, scheduled_at = NULL, updated_at = :now
+    WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
+  # Fetching links may involve remote services. Only attach them to the text
+  # we actually parsed. A cancelled or postponed job must not publish a draft.
+  PrepareBroadcast = one <<~SQL
+    UPDATE announcements SET status_ids = :status_ids::bigint[], updated_at = :now,
+      published_at = CASE WHEN published THEN published_at ELSE :now END,
+      scheduled_at = CASE WHEN published THEN scheduled_at ELSE NULL END, published = TRUE
+    WHERE id = :id AND text = :text AND (published OR scheduled_at <= :now)
+      AND (ends_at IS NULL OR ends_at > :now)
+    RETURNING #{COLUMNS}
   SQL
 
   Delete = exec 'DELETE FROM announcements WHERE id = :id'

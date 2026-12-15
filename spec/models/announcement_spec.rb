@@ -212,4 +212,28 @@ RSpec.describe Announcement do
       expect(described_class.load(filters: { published: '1', unpublished: '1' }, number: 1).records).to be_empty
     end
   end
+
+  describe 'administrative changes' do
+    it 'preserves the publication and distribution state across a stale form edit' do
+      announcement = Fabricate(:announcement, scheduled_at: 1.day.from_now, published: false)
+      stale = Announcement.find(announcement.id)
+      announcement.publish!
+      Announcements::Distribution.enqueue!(announcement.id)
+      stale.edit(text: 'Corrected')
+
+      expect(announcement.reload).to have_attributes(text: 'Corrected', published: true, scheduled_at: nil)
+      expect(announcement.notification_sent_at).to be_present
+      expect { stale.edit(published: false) }.to raise_error(ArgumentError)
+    end
+
+    it 'rolls back the edit and does not enqueue when the audit entry fails' do
+      announcement = Fabricate(:announcement, text: 'Original')
+      manager = Announcements::Manage.new(announcement, actor_id: Fabricate(:admin_user).account_id)
+      allow(Admin::ActionLog).to receive(:create!).and_raise('audit unavailable')
+      expect(PublishScheduledAnnouncementWorker).not_to receive(:perform_async)
+
+      expect { ApplicationRecord.transaction(requires_new: true) { manager.edit(text: 'Correction') } }.to raise_error('audit unavailable')
+      expect(announcement.reload.text).to eq('Original')
+    end
+  end
 end

@@ -25,8 +25,6 @@ class Announcement
   extend ActiveModel::Naming
 
   INSERT_LABEL = 'Announcements::Queries::Insert'.freeze
-  UPDATE_LABEL = 'Announcements::Queries::Update'.freeze
-  DELETE_LABEL = 'Announcements::Queries::Delete'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :all_day, :boolean, default: false
@@ -137,10 +135,10 @@ class Announcement
   end
 
   def new_record? = @new_record == true
-  def persisted? = !new_record?
+  def persisted? = !new_record? && !destroyed?
   def destroyed? = @destroyed == true
 
-  def reload(*)
+  def reload
     fresh = self.class.find(id)
     assign_attributes(fresh.attributes)
     @new_record = false
@@ -174,11 +172,13 @@ class Announcement
   end
 
   def publish!
-    update!(published: true, published_at: Time.now.utc, scheduled_at: nil)
+    row = self.class.write('Announcements::Queries::Publish') { |db| Announcements::Queries::Publish.call(db, id:, now: Time.now.utc) }
+    load_row!(row)
   end
 
   def unpublish!
-    update!(published: false, scheduled_at: nil)
+    row = self.class.write('Announcements::Queries::Unpublish') { |db| Announcements::Queries::Unpublish.call(db, id:, now: Time.now.utc) }
+    load_row!(row)
   end
 
   def mentions
@@ -208,60 +208,52 @@ class Announcement
   end
 
   def save
+    return save_edits unless new_record?
+
+    apply_create_defaults!
     return false unless valid?
 
-    save!
+    now = Time.now.utc
+    row = self.class.write(INSERT_LABEL) do |db|
+      Announcements::Queries::Insert.call(
+        db, all_day: all_day?, ends_at:, notification_sent_at:, published: published?, published_at:,
+        scheduled_at:, starts_at:, status_ids:, text:, created_at: now, updated_at: now
+      )
+    end
+    load_row!(row)
     true
-  rescue Mastodon::Persistence::RecordInvalid
-    false
   end
 
   def save!
-    apply_create_defaults! if new_record?
-    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless save
 
-    now = Time.now.utc
-    if new_record?
-      row = self.class.write(INSERT_LABEL) do |db|
-        Announcements::Queries::Insert.call(
-          db, all_day: all_day? ? true : false, ends_at:, notification_sent_at:,
-              published: published? ? true : false, published_at:, scheduled_at:, starts_at:,
-              status_ids: status_ids, text: text.to_s, created_at: now, updated_at: now
-        )
-      end
-      self.id = row.id
-      self.created_at = row.created_at
-    else
-      row = self.class.write(UPDATE_LABEL) do |db|
-        Announcements::Queries::Update.call(
-          db, id:, all_day: all_day? ? true : false, ends_at:, notification_sent_at:,
-              published: published? ? true : false, published_at:, scheduled_at:, starts_at:,
-              status_ids: status_ids, text: text.to_s, updated_at: now
-        )
-      end
-    end
-    self.updated_at = row.updated_at
-    @new_record = false
     self
   end
 
-  def update(attributes = nil, **keywords)
-    attrs = attributes.nil? ? keywords : (keywords.empty? ? attributes : attributes.to_h.merge(keywords))
-    assign_attributes(attrs)
-    save
+  def edit(fields)
+    changes = fields.to_h.symbolize_keys
+    unknown = changes.keys - %i(all_day ends_at starts_at scheduled_at text)
+    raise ArgumentError, "Not editable: #{unknown.join(', ')}" if unknown.any?
+
+    assign_attributes(changes)
+    save_edits
   end
 
-  def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
+  def update!(fields)
+    edit(fields) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
-    return if new_record? || @destroyed
+    return if new_record? || destroyed?
 
-    AnnouncementMutes.delete_for_announcement(id)
-    AnnouncementReactions.delete_for_announcement(id)
-    self.class.write(DELETE_LABEL) { |db| Announcements::Queries::Delete.call(db, id:) }
-    @destroyed = true
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, tx|
+      AnnouncementMutes.delete_for_announcement(id)
+      AnnouncementReactions.delete_for_announcement(id)
+      raise Mastodon::Persistence::RecordNotFound if Announcements::Queries::Delete.call(db, id:).zero?
+
+      @destroyed = true
+      tx.after_rollback { @destroyed = false }
+    end
     self
   end
 
@@ -283,6 +275,28 @@ class Announcement
   end
 
   private
+
+  def save_edits
+    return false unless valid?
+
+    row = self.class.write('Announcements::Queries::Edit') do |db|
+      Announcements::Queries::Edit.call(db, id:, all_day: all_day?, ends_at:, scheduled_at:, starts_at:, text:, now: Time.now.utc)
+    end
+    load_row!(row)
+    true
+  end
+
+  def load_row!(row)
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    assign_attributes(row.to_h)
+    @mentions = nil
+    @statuses = nil
+    @tags = nil
+    @emojis = nil
+    mark_persisted!
+    self
+  end
 
   def mark_persisted!
     @new_record = false

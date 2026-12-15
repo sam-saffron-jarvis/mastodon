@@ -106,7 +106,7 @@ class UserMailerPreview < ActionMailer::Preview
 
   # Preview this email at http://localhost:3000/rails/mailers/user_mailer/announcement_published
   def announcement_published
-    UserMailer.announcement_published(User.first, Announcement.last)
+    UserMailer.announcement_published(User.first, Announcement.published.last)
   end
 
   # Preview this email at http://localhost:3000/rails/mailers/user_mailer/sign_in_token
