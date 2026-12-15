@@ -10,15 +10,17 @@ module Admin::AccountAccessDetails
 
     account_ids = accounts.map(&:id)
     rows = User.read { |db| UserQueries::AdminAccountAccessDetails.call(db, account_ids:) }.index_by(&:account_id)
+    owners = rows.transform_values { |row| User.instantiate(row.user_attributes) }
+    history = UserIp.for_users(owners.values.filter_map(&:id)).group_by(&:user_id)
     accounts.each do |account|
       row = rows.fetch(account.id)
-      owner = User.instantiate(row.user_attributes)
+      owner = owners.fetch(account.id)
       account.preload_user(owner)
       next unless owner
 
       owner.preload_account(account)
       owner.preload_association(:invite_request, UserInviteRequest.instantiate(row.request_attributes))
-      owner.preload_association(:ips, Array(row.ip_attributes).map { |attributes| UserIp.instantiate(attributes) })
+      owner.preload_association(:ips, history.fetch(owner.id, []))
     end
   end
 end

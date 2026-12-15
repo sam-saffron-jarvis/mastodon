@@ -33,6 +33,12 @@ class UserIp
       load_addresses(UserIpQueries::ForUser, user_id:)
     end
 
+    def for_users(user_ids)
+      return [] if user_ids.empty?
+
+      load_addresses(UserIpQueries::ForUsers, user_ids:)
+    end
+
     def recent_for_user(user_id)
       return [] unless user_id
 

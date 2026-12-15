@@ -468,6 +468,7 @@ RSpec.describe 'Accounts' do
       ])
       labels = events.filter_map { |event| event.payload[:label] }
       expect(labels.count('UserQueries::AdminAccountAccessDetails')).to eq(1)
+      expect(labels.count('UserIpQueries::ForUsers')).to eq(1)
       expect(labels).not_to include('UserIpQueries::ForUser', 'UserInviteRequestQueries::FindByUserId')
     end
   end
