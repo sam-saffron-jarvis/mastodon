@@ -41,6 +41,16 @@ class CollectionItem
   alias_method :state_value, :state
   alias_method :state_value=, :state=
 
+  validates :position, numericality: { only_integer: true, greater_than: 0 }
+  validates :state, inclusion: { in: STATES }
+  validates :collection, presence: true
+  validates :account, presence: true, if: :accepted?
+  validates :object_uri, presence: true, unless: :account
+  validates :uri, presence: true, if: :remote_item_with_remote_account?
+  validates :approval_uri, presence: true, if: -> { remote? && accepted? && !with_local_account? }
+  validates :activity_uri, presence: true, if: :local_item_with_remote_account?
+  validate :unique_member
+
   def initialize(attributes = nil, collection: nil, account: nil, **kwargs)
     attrs = {}
     (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
@@ -53,7 +63,7 @@ class CollectionItem
   end
 
   def state
-    STATES[state_value || 0]
+    STATES[state_value] if state_value && state_value.between?(0, STATES.size - 1)
   end
 
   def state=(value)
@@ -123,10 +133,13 @@ class CollectionItem
       @records = records
       @collection = collection
       @loader = loader
+      @built = []
     end
 
     def to_a
-      @loader ? @loader.call : @records
+      rows = @loader ? @loader.call : @records
+      @built.reject!(&:persisted?) if @loader
+      rows + @built
     end
     alias to_ary to_a
     def each(&block)
@@ -195,7 +208,9 @@ class CollectionItem
       0
     end
     def new(attributes = {})
-      CollectionItem.new(normalize(attributes), collection: @collection)
+      record = CollectionItem.new(attributes, collection: @collection)
+      @built << record
+      record
     end
     alias build new
     def create(attributes = {})
@@ -301,8 +316,7 @@ class CollectionItem
     validate = options.fetch(:validate, true)
     now = Time.now.utc
     self.created_at ||= now
-    self.updated_at = now
-    self.state_value = 0 if self[:state].nil?
+    self.updated_at = now unless new_record? && updated_at
     persist_belongs_to_records!([@collection, @account])
     self.collection_id = @collection.id if @collection&.id
     self.account_id = @account.id if @account&.id
@@ -321,14 +335,19 @@ class CollectionItem
       created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
     was_new = new_record?
-    row = if was_new
-            self.class.write { |db| StatusGraphQueries::InsertCollectionItem.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateCollectionItem.call(db, id: id, **binds.except(:created_at)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    row = self.class.write do |db|
+      if was_new
+        result = StatusGraphQueries::InsertCollectionItem.call(db, id:, **binds)
+        StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id:, delta: 1)
+        result
+      else
+        StatusGraphQueries::UpdateCollectionItem.call(db, id:, **binds.except(:created_at))
+      end
+    end
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    row.to_h.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
     mark_persisted
-    self.class.write { |db| StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: 1) } if was_new
     true
   rescue PG::Error => e
     translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
@@ -366,5 +385,14 @@ class CollectionItem
     end
     mark_destroyed
     self
+  end
+
+  private
+
+  def unique_member
+    return unless collection_id && account_id
+
+    existing = self.class.find_by(collection_id:, account_id:)
+    errors.add(:account_id, :taken) if existing && existing.id != id
   end
 end

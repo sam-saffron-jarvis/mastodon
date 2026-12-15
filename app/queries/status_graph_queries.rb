@@ -1257,16 +1257,16 @@ module StatusGraphQueries
   FindCollection = one 'SELECT * FROM collections WHERE id = :id'
   CollectionByUri = one 'SELECT * FROM collections WHERE uri = :uri LIMIT 1'
   InsertCollection = one <<~SQL
-    INSERT INTO collections (description, description_html, discoverable, item_count, language, local,
+    INSERT INTO collections (id, description, description_html, discoverable, item_count, language, local,
                              name, original_number_of_items, sensitive, uri, url, account_id, tag_id,
                              created_at, updated_at)
-    VALUES (:description, :description_html, :discoverable, :item_count, :language, :local,
+    VALUES (COALESCE(:id::bigint, timestamp_id('collections')), :description, :description_html, :discoverable, :item_count, :language, :local,
             :name, :original_number_of_items, :sensitive, :uri, :url, :account_id, :tag_id,
             :created_at, :updated_at) RETURNING *
   SQL
   UpdateCollection = one <<~SQL
     UPDATE collections SET description = :description, description_html = :description_html,
-      discoverable = :discoverable, item_count = :item_count, language = :language, local = :local,
+      discoverable = :discoverable, language = :language, local = :local,
       name = :name, original_number_of_items = :original_number_of_items, sensitive = :sensitive,
       uri = :uri, url = :url, account_id = :account_id, tag_id = :tag_id, updated_at = :updated_at
     WHERE id = :id RETURNING *
@@ -1296,9 +1296,9 @@ module StatusGraphQueries
   CollectionItemByUri = one 'SELECT * FROM collection_items WHERE uri = :uri LIMIT 1'
   CollectionItemsByAccount = many 'SELECT * FROM collection_items WHERE account_id = :account_id ORDER BY id DESC'
   InsertCollectionItem = one <<~SQL
-    INSERT INTO collection_items (activity_uri, approval_last_verified_at, approval_uri, object_uri,
+    INSERT INTO collection_items (id, activity_uri, approval_last_verified_at, approval_uri, object_uri,
                                   position, state, uri, account_id, collection_id, created_at, updated_at)
-    VALUES (:activity_uri, :approval_last_verified_at, :approval_uri, :object_uri,
+    VALUES (COALESCE(:id::bigint, timestamp_id('collection_items')), :activity_uri, :approval_last_verified_at, :approval_uri, :object_uri,
             :position, :state, :uri, :account_id, :collection_id, :created_at, :updated_at)
     RETURNING *
   SQL
@@ -1307,6 +1307,11 @@ module StatusGraphQueries
       approval_uri = :approval_uri, object_uri = :object_uri, position = :position, state = :state,
       uri = :uri, account_id = :account_id, collection_id = :collection_id, updated_at = :updated_at
     WHERE id = :id RETURNING *
+  SQL
+  ExpiredCollectionItems = many <<~SQL
+    SELECT id, collection_id FROM collection_items
+    WHERE state = ANY(:states::integer[]) AND updated_at < :cutoff
+    ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED
   SQL
   DeleteCollectionItem = exec 'DELETE FROM collection_items WHERE id = :id'
   IncrementCollectionItemCount = exec <<~SQL

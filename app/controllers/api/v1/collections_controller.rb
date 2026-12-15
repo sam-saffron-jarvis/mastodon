@@ -70,12 +70,13 @@ class Api::V1::CollectionsController < Api::BaseController
   end
 
   def set_collections
-    @collections = @account.collections
-      .with_tag
+    collections = @account.collections
+    collections = collections.discoverable unless @account == current_account
+    @collections = collections
       .order(created_at: :desc)
       .offset(offset_param)
       .limit(limit_param(DEFAULT_COLLECTIONS_LIMIT, MAX_COLLECTIONS_LIMIT))
-    @collections = @collections.discoverable unless @account == current_account
+      .with_tag
   end
 
   def set_collection

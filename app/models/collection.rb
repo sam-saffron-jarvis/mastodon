@@ -125,6 +125,10 @@ class Collection
     pending_or_accepted_items.filter_map(&:account_id)
   end
 
+  def accounts
+    Account.where(id: account_ids)
+  end
+
   def accepted_collection_items
     CollectionItem::Relation.new(collection_items.select(&:accepted?), collection: self)
   end
@@ -146,7 +150,7 @@ class Collection
       end
       if include_accounts
         ids = items.map(&:account_id).compact.uniq
-        accounts = ids.to_h { |id| [id, Account.find_by(id: id)] }.compact
+        accounts = Account.where(id: ids).index_by(&:id)
         items.each { |item| item.preload_account(accounts[item.account_id]) if item.account_id }
       end
       items
@@ -229,12 +233,19 @@ class Collection
       attrs = normalize(attributes)
       Relation.new(to_a.reject { |record| attrs.all? { |key, value| value.is_a?(Array) ? value.include?(record.public_send(key)) : record.public_send(key) == value } })
     end
-    def with_tag = Relation.new(to_a.select { |record| record.tag_id.present? })
+    def with_tag
+      records = to_a
+      tags = Tag.where(id: records.filter_map(&:tag_id).uniq).index_by(&:id)
+      records.each { |record| record.preload_tag(tags[record.tag_id]) }
+      Relation.new(records)
+    end
+
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
     def discoverable = Relation.new(to_a.select(&:discoverable?))
     def order(*args)
       key = args.first.is_a?(Hash) ? args.first.keys.first : args.first
       dir = args.first.is_a?(Hash) ? args.first.values.first : :asc
-      Relation.new(to_a.sort_by { |record| record.public_send(key).to_s }.then { |rows| dir.to_s == 'desc' ? rows.reverse : rows })
+      Relation.new(to_a.sort_by { |record| [record.public_send(key), record.id] }.then { |rows| dir.to_s == 'desc' ? rows.reverse : rows })
     end
     def offset(value) = Relation.new(to_a.drop(value.to_i))
     def limit(value) = Relation.new(to_a.first(value.to_i))
@@ -312,13 +323,6 @@ class Collection
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:id]
-        rows = Array(attrs[:id]).map(&:to_i).filter_map do |id|
-          row = read { |db| StatusGraphQueries::FindCollection.call(db, id:) }
-          row && instantiate(row.to_h.stringify_keys)
-        end
-        return Relation.new(rows)
-      end
       if attrs.keys == [:account_id]
         account_id = attrs[:account_id].respond_to?(:id) ? attrs[:account_id].id : attrs[:account_id]
         return Relation.new(nil, loader: -> {
@@ -368,7 +372,7 @@ class Collection
     validate = options.fetch(:validate, true)
     now = Time.now.utc
     self.created_at ||= now
-    self.updated_at = now
+    self.updated_at = now unless new_record? && updated_at
     self.item_count ||= 0
     return false if validate && !valid?
 
@@ -382,12 +386,30 @@ class Collection
       uri: uri, url: url, account_id: account_id, tag_id: tag&.id || tag_id,
       created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertCollection.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateCollection.call(db, id: id, **binds.except(:created_at)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    built = defined?(@collection_items) ? @collection_items.select(&:new_record?) : []
+    row = self.class.write do |db|
+      result = if new_record?
+                 StatusGraphQueries::InsertCollection.call(db, id:, **binds)
+               else
+                 StatusGraphQueries::UpdateCollection.call(db, id:, **binds.except(:created_at, :item_count))
+               end
+      raise Mastodon::Persistence::RecordNotFound unless result
+
+      # Give the children a saved parent inside the transaction. The public
+      # instance isn't marked persisted until every item has been written.
+      if built.any?
+        parent = self.class.instantiate(result.to_h).preload_account(account)
+        built.each do |item|
+          item.collection = parent
+          item.save!
+        end
+      end
+      result
+    end
+    row.to_h.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
+    self.item_count += built.size
+    built.each { |item| item.collection = self }
+    @items_for = nil
     mark_persisted
     true
   rescue PG::Error => e

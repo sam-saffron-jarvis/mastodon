@@ -8,9 +8,18 @@ class Scheduler::CollectionItemCleanupScheduler
   sidekiq_options retry: 0, lock: :until_executed, lock_ttl: 1.day.to_i
 
   def perform
-    CollectionItem
-      .where(state: [:rejected, :revoked])
-      .where(updated_at: ...(RETENTION_PERIOD.ago))
-      .destroy_all
+    cutoff = RETENTION_PERIOD.ago
+    states = %w(rejected revoked).map { |state| CollectionItem::STATES.index(state) }
+    loop do
+      size = CollectionItem.write do |db|
+        rows = StatusGraphQueries::ExpiredCollectionItems.call(db, states:, cutoff:)
+        rows.each { |row| StatusGraphQueries::DeleteCollectionItem.call(db, id: row.id) }
+        rows.map(&:collection_id).tally.each do |collection_id, count|
+          StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id:, delta: -count)
+        end
+        rows.size
+      end
+      break if size < 500
+    end
   end
 end
