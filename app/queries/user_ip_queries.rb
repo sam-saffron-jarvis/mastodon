@@ -3,18 +3,15 @@
 module UserIpQueries
   extend Qsql::Queries
 
-  Collection = many <<~SQL.squish
-    SELECT to_jsonb(u) AS attributes FROM user_ips u
-    WHERE TRUE /*user_id*/ /*user_ids*/ /*contained_by*/ /*containing*/ /*overlapping_with*/ /*order*/ /*limit*/ /*offset*/
+  ForUser = many <<~SQL
+    SELECT to_jsonb(u) AS attributes FROM user_ips u WHERE u.user_id = :user_id
   SQL
-  Collection.optional(:user_id, 'AND u.user_id = :user_id')
-    .optional(:user_ids, 'AND u.user_id = ANY(:user_ids::bigint[])')
-    .optional(:contained_by, 'AND u.ip <<= :value::inet')
-    .optional(:containing, 'AND u.ip >>= :value::inet')
-    .optional(:overlapping_with, 'AND (u.ip <<= :value::inet OR u.ip >>= :value::inet)')
-    .optional(:by_used_at_desc, order: 'ORDER BY u.used_at DESC')
-    .optional(:by_used_at_asc, order: 'ORDER BY u.used_at ASC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
-  Count = value 'SELECT count(*) FROM user_ips u'
+  RecentForUser = many <<~SQL
+    SELECT to_jsonb(u) AS attributes FROM user_ips u WHERE u.user_id = :user_id ORDER BY u.used_at DESC
+  SQL
+  KnownNetwork = value <<~SQL
+    SELECT 1 FROM user_ips WHERE user_id = :user_id AND ip <<= :network::inet LIMIT 1
+  SQL
+  AllByMostRecentUse = many 'SELECT to_jsonb(u) AS attributes FROM user_ips u ORDER BY u.used_at DESC'
+  InNetwork = many 'SELECT to_jsonb(u) AS attributes FROM user_ips u WHERE u.ip <<= :network::inet'
 end

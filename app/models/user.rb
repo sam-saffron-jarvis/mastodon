@@ -1838,7 +1838,11 @@ class User
   end
 
   def ips
-    UserIp.where(user_id: id)
+    UserIp.for_user(id)
+  end
+
+  def recent_ips
+    UserIp.recent_for_user(id)
   end
 
   def invite_request

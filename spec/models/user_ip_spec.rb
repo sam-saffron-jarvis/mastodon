@@ -25,4 +25,16 @@ RSpec.describe UserIp do
       end
     end
   end
+
+  describe '.recent_for_user' do
+    it 'orders distinct IPs by their latest use without including other users' do
+      user = Fabricate(:user, sign_up_ip: '192.168.1.2', created_at: 10.days.ago)
+      Fabricate(:login_activity, user:, ip: '192.168.1.2', created_at: 1.day.ago)
+      Fabricate(:login_activity, user:, ip: '192.168.2.2', created_at: 2.days.ago)
+      Fabricate(:login_activity, ip: '192.168.3.2', created_at: 1.hour.ago)
+
+      expect(described_class.recent_for_user(user.id).map { |record| IPAddr.new(record.ip).to_s })
+        .to eq(%w(192.168.1.2 192.168.2.2))
+    end
+  end
 end

@@ -68,7 +68,7 @@
   %td
     %time.formatted{ datetime: account.created_at.iso8601, title: l(account.created_at) }= l account.created_at
   %td
-  = render partial: 'admin/accounts/user_ip', collection: account.user.ips.by_latest_used
+  = render partial: 'admin/accounts/user_ip', collection: account.user.recent_ips
 %tr
   %th= t('admin.accounts.most_recent_activity')
   %td
