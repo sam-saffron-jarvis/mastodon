@@ -520,7 +520,6 @@ class PostStatusService < BaseService
       options_hash.delete(:native_plain_commit)
       options_hash.delete(:native_poll_commit)
       options_hash.delete(:native_plain_schedule)
-      options_hash.delete(:native_quote_status_insert)
       options_hash.delete(:native_keyed_create)
       options_hash.delete(:native_photo_commit)
       options_hash[:in_reply_to_id]  = options_hash.delete(:thread)&.id

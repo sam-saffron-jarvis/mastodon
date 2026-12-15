@@ -89,6 +89,29 @@ RSpec.describe Quotes::PendingCreation, :clean_committed_records, use_transactio
     expect(limiter.to_headers['X-RateLimit-Remaining'].to_i).to eq(initial_remaining)
   end
 
+  it 'does not replay the pending write or reverse its rate when COMMIT is acknowledged only by PostgreSQL', :aggregate_failures do
+    initial_remaining = remaining
+    pending_status_id = nil
+    expect(TriggerWebhookWorker).not_to receive(:perform_async)
+    expect(AccountStatQueries::UpsertStatusesCount).not_to receive(:call)
+    expect(StatusGraphQueries::UpdateStatusUri).not_to receive(:call)
+    expect(StatusGraphQueries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+      insert.call(db, **binds).tap { pending_status_id = binds.fetch(:status_id) }
+    end
+    allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+      commit.call
+      raise ActiveRecord::ConnectionFailed, 'lost pending quote COMMIT acknowledgement' if pending_status_id
+    end
+
+    expect { described_class.call(draft, target) }.to raise_error(ActiveRecord::ConnectionFailed, 'lost pending quote COMMIT acknowledgement')
+
+    expect(Quote.find_by!(status_id: pending_status_id)).to be_pending
+    committed = Status.find(pending_status_id)
+    expect(committed.conversation.parent_status_id).to eq(committed.id)
+    expect(committed.uri).to be_nil
+    expect(limiter.to_headers['X-RateLimit-Remaining'].to_i).to eq(initial_remaining - 1)
+  end
+
   it 'keeps the pending rows and recorded rate if enqueueing the committed create webhook fails', :aggregate_failures do
     initial_remaining = remaining
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', anything).once.and_raise(IOError, 'webhook enqueue failed')

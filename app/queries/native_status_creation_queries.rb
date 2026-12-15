@@ -3,16 +3,8 @@
 module NativeStatusCreationQueries
   extend Qsql::Queries
 
-  # Only the requested kept row, before Status#proper or either quote policy check.
+  # Kept status lookup shared by status mute and unbookmark.
   RequestedQuoteStatus = one 'SELECT * FROM statuses WHERE id = :id AND deleted_at IS NULL'
-
-  # StatusPolicy first reads the author through Status#account. Do not join it
-  # to the requested status: the two stock reads can observe different commits.
-  QuoteTargetAccount = value <<~SQL
-    SELECT to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
-                                                            'attribution_domains', a.attribution_domains::text) AS attributes
-    FROM accounts a WHERE a.id = :id
-  SQL
 
   # One directed check at its stock policy call site, not a batch of facts
   # for future predicates. The reader matches Rails' parameterized existence SQL.
@@ -97,10 +89,6 @@ module NativeStatusCreationQueries
     VALUES (:account_id, NULL, NULL, :created_at, FALSE, :quoted_account_id, :quoted_status_id, 0, :status_id, :updated_at)
     RETURNING id
   SQL
-
-  # Keep the stock uniqueness probe independent of the INSERT. A competing
-  # active mention must deny the silent one without being replaced.
-  QuoteSilentMentionExists = tuples 'SELECT 1 AS one FROM "mentions" WHERE "mentions"."account_id" = :account_id AND "mentions"."status_id" = :status_id LIMIT :limit'
 
   InsertQuoteSilentMention = value <<~SQL
     INSERT INTO mentions (account_id, status_id, silent, created_at, updated_at)
@@ -201,11 +189,6 @@ module NativeStatusCreationQueries
 
   PollPresent = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM polls WHERE status_id = :status_id)
-  SQL
-
-  QuoteReconciliationTags = many <<~SQL
-    SELECT tags.* FROM tags INNER JOIN statuses_tags ON tags.id = statuses_tags.tag_id
-    WHERE statuses_tags.status_id = :status_id
   SQL
 
   HasAttachedTags = value <<~SQL
