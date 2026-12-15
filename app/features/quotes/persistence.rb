@@ -9,10 +9,8 @@ module Quotes::Persistence
     StatusGraphQueries::UpdateQuote.call(db, id: quote.id, columns:, **binds(quote)).positive?
   end
 
-  def self.touch(quote)
-    Quote.write do |db|
-      StatusGraphQueries::TouchQuote.call(db, id: quote.id, updated_at: Time.current.getutc.floor(6))
-    end
+  def self.touch(db, quote)
+    StatusGraphQueries::TouchQuote.call(db, id: quote.id, updated_at: Time.current.getutc.floor(6))
   end
 
   def self.delete(db, quote)

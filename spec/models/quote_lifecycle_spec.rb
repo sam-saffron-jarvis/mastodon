@@ -55,4 +55,36 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
     expect { target.destroy! }.to change { quote.reload.quoted_status_id }.from(target.id).to(nil)
       .and not_change { quote.reload.status_id }.from(status.id)
   end
+
+  it 'restores the quote as an unsaved draft after a rolled back insert', :aggregate_failures do
+    quote = described_class.new(status:, quoted_status: target, state: :accepted)
+    generated_id = nil
+    ApplicationRecord.transaction do
+      quote.save!
+      generated_id = quote.id
+      expect(quote).to be_persisted
+      raise ActiveRecord::Rollback
+    end
+
+    expect(quote).to be_new_record
+    expect(quote.id).to be_nil
+    expect(described_class.find_by(id: generated_id)).to be_nil
+    expect(target.reload.quotes_count).to eq(0)
+  end
+
+  it 'keeps a rolled back destruction persisted and leaves its notification and counter intact', :aggregate_failures do
+    quote = described_class.create!(status: status, quoted_status: target, state: :accepted)
+    notification = Notification.create!(account: target.account, activity: quote, type: :quote)
+    ApplicationRecord.transaction do
+      quote.destroy
+      expect(quote).to be_destroyed
+      expect(Notification.find_by(id: notification.id)).to be_nil
+      raise ActiveRecord::Rollback
+    end
+
+    expect(quote).to be_persisted
+    expect(described_class.find(quote.id)).to be_accepted
+    expect(Notification.find_by(id: notification.id)).to eq(notification)
+    expect(target.reload.quotes_count).to eq(1)
+  end
 end

@@ -138,7 +138,30 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
     end
 
     expect(committed_quote.state).to eq(0)
+    expect(quote).not_to be_state_previously_changed
+    expect(quote.changes.fetch('state')).to eq([0, 1])
     expect(target.reload.quotes_count).to eq(0)
+  end
+
+  it 'can retry explicitly on the same quote after a confirmed rollback' do
+    ApplicationRecord.transaction do
+      quote.accept!
+      raise ActiveRecord::Rollback
+    end
+
+    expect { quote.accept! }.to change { committed_quote.state }.from(0).to(1)
+      .and change { target.reload.quotes_count }.from(0).to(1)
+  end
+
+  it 'restores the original write baseline when multiple writes roll back' do
+    ApplicationRecord.transaction do
+      quote.update!(activity_uri: 'https://example.invalid/request')
+      quote.accept!
+      raise ActiveRecord::Rollback
+    end
+
+    expect(quote.changes).to include('state' => [0, 1], 'activity_uri' => [nil, 'https://example.invalid/request'])
+    expect(committed_quote).to have_attributes(state: 0, activity_uri: nil)
   end
 
   it 'does not write, recalculate, or invalidate caches when already accepted', :aggregate_failures do

@@ -222,16 +222,6 @@ class Quote
       end
     end
 
-    def find_accepted_authorization!(id, quoted_account_id:)
-      cast = cast_id(id)
-      row = cast && read do |db|
-        StatusGraphQueries::FindAcceptedQuoteAuthorization.call(db, id: cast, quoted_account_id: quoted_account_id)
-      end
-      return instantiate(row.to_h) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find accepted Quote with 'id'=#{id.inspect}"
-    end
-
     def find_request(activity_uri, quoted_account_id:)
       row = read do |db|
         StatusGraphQueries::QuoteRequestByActivityUri.call(db, activity_uri: activity_uri, quoted_account_id: quoted_account_id)
@@ -293,6 +283,7 @@ class Quote
       columns = changes.keys - ['id']
       previous_state = @saved_snapshot&.fetch('state')
 
+      track_confirmed_rollback(db, transaction)
       written = if created
                   assign_attributes(Quotes::Persistence.insert(db, self).to_h)
                   true
@@ -340,26 +331,48 @@ class Quote
   def touch
     return false unless persisted?
 
-    row = Quotes::Persistence.touch(self)
-    return false unless row
+    self.class.write do |db, transaction|
+      row = Quotes::Persistence.touch(db, self)
+      next false unless row
 
-    self.updated_at = row.updated_at
-    @saved_snapshot['updated_at'] = updated_at
-    @state_before_last_save = state_value
-    true
+      track_confirmed_rollback(db, transaction)
+      self.updated_at = row.updated_at
+      @saved_snapshot = @saved_snapshot.merge('updated_at' => updated_at)
+      @state_before_last_save = state_value
+      true
+    end
   end
 
   def destroy
     if persisted?
       self.class.write do |db, transaction|
-        Quotes::Lifecycle.destroyed(transaction, self) if Quotes::Persistence.delete(db, self)
+        deleted = Quotes::Persistence.delete(db, self)
+        track_confirmed_rollback(db, transaction)
+        mark_destroyed
+        Quotes::Lifecycle.destroyed(transaction, self) if deleted
       end
+    else
+      mark_destroyed
     end
-    mark_destroyed
     self
   end
 
   private
+
+  def track_confirmed_rollback(db, transaction)
+    before = [id, new_record?, destroyed?, @saved_snapshot, @state_before_last_save]
+    sequence = @write_sequence || 0
+    @write_sequence = sequence + 1
+    transaction.after_rollback do
+      # The oldest write rolled back by this transaction restores the baseline.
+      # Do not treat a dead connection and an unknown COMMIT as a rollback.
+      next if sequence >= @write_sequence || db.pg.finished? || db.pg.status == PG::CONNECTION_BAD
+
+      prior_id, @new_record, @destroyed, @saved_snapshot, @state_before_last_save = before
+      self.id = prior_id
+      @write_sequence = sequence
+    end
+  end
 
   def set_write_timestamps
     now = Time.current.getutc.floor(6)

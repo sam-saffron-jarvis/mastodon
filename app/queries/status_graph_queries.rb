@@ -813,9 +813,6 @@ module StatusGraphQueries
     .optional(:quoted_account_id, 'AND quoted_account_id = :quoted_account_id')
     .optional(:quoted_status_id, 'AND quoted_status_id = :quoted_status_id')
     .optional(:status_id, 'AND status_id = :status_id')
-  FindAcceptedQuoteAuthorization = one <<~SQL
-    SELECT * FROM quotes WHERE id = :id AND quoted_account_id = :quoted_account_id AND state = 1
-  SQL
   TouchQuote = one 'UPDATE quotes SET updated_at = :updated_at WHERE id = :id RETURNING updated_at'
   QuoteForStatus = one 'SELECT * FROM quotes WHERE status_id = :status_id LIMIT 1'
   QuoteRequestByActivityUri = one <<~SQL
