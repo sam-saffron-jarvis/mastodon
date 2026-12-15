@@ -35,7 +35,7 @@ RSpec.describe 'Admin Email Subscriptions Accounts' do
 
         # Delete the subscription
         expect { find('.table-icon-link').click }
-          .to change(account.email_subscriptions, :count).by(-1)
+          .to change { EmailSubscription.count_for_account(account.id) }.by(-1)
       end
     end
   end

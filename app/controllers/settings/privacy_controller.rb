@@ -27,6 +27,6 @@ class Settings::PrivacyController < Settings::BaseController
   end
 
   def set_email_subscriptions_count
-    @email_subscriptions_count = with_read_replica { @account.email_subscriptions.confirmed.count }
+    @email_subscriptions_count = with_read_replica { EmailSubscription.confirmed_count_for(@account.id) }
   end
 end

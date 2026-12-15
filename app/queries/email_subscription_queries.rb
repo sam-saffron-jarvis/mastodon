@@ -7,6 +7,8 @@ module EmailSubscriptionQueries
 
   Find = one "SELECT #{COLUMNS} FROM email_subscriptions WHERE id = :id LIMIT 1"
   FindByToken = one "SELECT #{COLUMNS} FROM email_subscriptions WHERE confirmation_token = :confirmation_token ORDER BY id ASC LIMIT 1"
+  Latest = one "SELECT #{COLUMNS} FROM email_subscriptions ORDER BY id DESC LIMIT 1"
+  LargestId = value 'SELECT id FROM email_subscriptions ORDER BY id DESC LIMIT 1'
   Count = value 'SELECT COUNT(*) FROM email_subscriptions'
 
   AdminAccountsWithSubscribers = many <<~SQL
@@ -24,25 +26,26 @@ module EmailSubscriptionQueries
     ORDER BY id ASC LIMIT :limit OFFSET :offset
   SQL
 
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM email_subscriptions
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*confirmed*/ /*unconfirmed*/ /*token*/
-      /*created_at_gte*/ /*created_at_lte*/ /*created_at_lt*/ /*order_id_asc*/ /*order_id_desc*/ /*limit*/ /*offset*/
+  fragment :confirmed_owner, 'FROM email_subscriptions WHERE account_id = :account_id AND confirmed_at IS NOT NULL'
+  HasConfirmed = value 'SELECT 1 AS present {confirmed_owner} LIMIT 1'
+  ConfirmedCount = value 'SELECT count(*) {confirmed_owner}'
+
+  ConfirmedIds = column <<~SQL
+    SELECT id {confirmed_owner}
+    /*after*/
+    ORDER BY id LIMIT :limit
   SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND account_id = :account_id')
-    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
-    .optional(:confirmed, 'AND confirmed_at IS NOT NULL')
-    .optional(:unconfirmed, 'AND confirmed_at IS NULL')
-    .optional(:token, 'AND confirmation_token = :confirmation_token')
-    .optional(:created_at_gte, 'AND created_at >= :created_after')
-    .optional(:created_at_lte, 'AND created_at <= :created_before')
-    .optional(:created_at_lt, 'AND created_at < :created_before')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+
+  ConfirmedIds.optional(:after, 'AND id > :after_id')
+
+  fragment :expired, 'confirmed_at IS NULL AND created_at <= :cutoff'
+  ExpiredIds = column <<~SQL
+    SELECT id FROM email_subscriptions WHERE {expired}
+    /*after*/
+    ORDER BY id LIMIT :limit
+  SQL
+
+  ExpiredIds.optional(:after, 'AND id > :after_id')
 
   ExistsByAccountAndEmail = value 'SELECT 1 AS one FROM email_subscriptions WHERE account_id = :account_id AND email = :email LIMIT 1'
   ExistsByAccountAndEmailExcept = value 'SELECT 1 AS one FROM email_subscriptions WHERE account_id = :account_id AND email = :email AND id <> :except_id LIMIT 1'
@@ -60,6 +63,11 @@ module EmailSubscriptionQueries
   SQL
 
   Delete = exec 'DELETE FROM email_subscriptions WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM email_subscriptions WHERE id = ANY(:ids::bigint[])'
-  DeleteAll = exec 'DELETE FROM email_subscriptions'
+  # Confirmation can commit after the scheduler reads the candidate IDs.
+  DeleteByIds = exec 'DELETE FROM email_subscriptions WHERE id = ANY(:ids::bigint[]) AND {expired}'
+  DeleteAll = exec <<~SQL
+    DELETE FROM email_subscriptions WHERE id IN (
+      SELECT id FROM email_subscriptions WHERE id <= :last_id ORDER BY id LIMIT :limit
+    )
+  SQL
 end

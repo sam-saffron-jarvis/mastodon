@@ -65,8 +65,6 @@ class Scheduler::UserCleanupScheduler
   end
 
   def clean_unconfirmed_email_subscriptions!
-    EmailSubscription.unconfirmed.where(created_at: ..UNCONFIRMED_ACCOUNTS_MAX_AGE_DAYS.days.ago).find_in_batches do |batch|
-      EmailSubscription.where(id: batch.map(&:id)).delete_all
-    end
+    EmailSubscription.delete_expired_unconfirmed(UNCONFIRMED_ACCOUNTS_MAX_AGE_DAYS.days.ago)
   end
 end

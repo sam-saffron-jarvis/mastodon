@@ -33,6 +33,36 @@ RSpec.describe Scheduler::UserCleanupScheduler do
       expect_preservation_of(confirmed_user)
     end
 
+    it 'expires only old unconfirmed email subscriptions, including at the cutoff', :aggregate_failures do
+      now = Time.current.floor
+      cutoff = now - described_class::UNCONFIRMED_ACCOUNTS_MAX_AGE_DAYS.days
+      publisher = Fabricate(:account)
+      expired = travel_to(cutoff - 1.second) { Fabricate(:email_subscription, account: publisher) }
+      at_cutoff = travel_to(cutoff) { Fabricate(:email_subscription, account: publisher) }
+      confirmed = travel_to(cutoff) { Fabricate(:email_subscription, account: publisher, confirmed_at: Time.current) }
+      unconfirmed = Fabricate(:email_subscription, account: publisher)
+      stub_const('EmailSubscription::BATCH_SIZE', 1)
+
+      travel_to(now) { subject.perform }
+
+      expect { expired.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { at_cutoff.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(confirmed.reload).to be_confirmed
+      expect(unconfirmed.reload).not_to be_confirmed
+    end
+
+    it 'retains a subscription that confirms after selection but before deletion' do
+      record = travel_to(10.days.ago) { Fabricate(:email_subscription) }
+      allow(EmailSubscriptionQueries::DeleteByIds).to receive(:call).and_wrap_original do |query, db, **binds|
+        record.confirm!
+        query.call(db, **binds)
+      end
+
+      subject.perform
+
+      expect(record.reload).to be_confirmed
+    end
+
     private
 
     def expect_preservation_of(user)

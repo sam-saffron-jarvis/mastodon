@@ -18,16 +18,15 @@ class EmailDistributionWorker
     end
     return if queued_ids.empty?
 
-    confirmed = account.email_subscriptions.confirmed
-    return if confirmed.empty?
+    return unless EmailSubscription.confirmed_for_account?(account.id)
 
     status_ids = Status.read do |db|
       NotificationDelivery::Queries::EmailStatusIds.call(db, account_id: account.id, ids: queued_ids)
     end
     return if status_ids.empty?
 
-    confirmed.find_each do |subscription|
-      EmailSubscriptionMailer.with(subscription_id: subscription.id).notification(status_ids).deliver_later
+    EmailSubscription.each_confirmed_id(account.id) do |subscription_id|
+      EmailSubscriptionMailer.with(subscription_id: subscription_id).notification(status_ids).deliver_later
     end
   rescue Mastodon::Persistence::RecordNotFound
     nil

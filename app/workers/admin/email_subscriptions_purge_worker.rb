@@ -6,6 +6,6 @@ class Admin::EmailSubscriptionsPurgeWorker
   sidekiq_options lock: :until_executed, lock_ttl: 1.week.to_i
 
   def perform
-    EmailSubscription.in_batches.delete_all
+    EmailSubscription.purge_all
   end
 end

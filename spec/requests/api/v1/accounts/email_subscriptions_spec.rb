@@ -30,6 +30,17 @@ RSpec.describe 'Accounts Email Subscriptions API' do
           expect(response.content_type)
             .to start_with('application/json')
         end
+
+        it 'uses the publisher in the route, not a supplied owner or confirmation', :aggregate_failures do
+          other = Fabricate(:account)
+          email = 'route-owner@example.com'
+
+          post "/api/v1/accounts/#{account.id}/email_subscriptions", params: { email:, account_id: other.id, confirmed_at: Time.current }
+
+          expect(response).to have_http_status(:ok)
+          expect(EmailSubscription.count_for_account(other.id)).to be_zero
+          expect(EmailSubscription.admin_page_for(account.id, page: 1)).to contain_exactly(have_attributes(email:, confirmed?: false))
+        end
       end
 
       context 'when user has not enabled the setting' do

@@ -1179,7 +1179,7 @@ class Account
   end
 
   def destroy_dependent_rows
-    # Statuses, polls, and mentions already cascade from the account delete.
+    # Statuses, polls, mentions, and email subscriptions cascade from the account delete.
     [
       [AccountModerationNote, :account_id], [AccountModerationNote, :target_account_id],
       [AccountWarning, :account_id], [AccountWarning, :target_account_id],
@@ -1190,7 +1190,7 @@ class Account
       [Notification, :from_account_id],
       [ReportNote, :account_id], [Report, :account_id], [Report, :target_account_id],
       [Keypair, :account_id],
-      [EmailSubscription, :account_id], [GeneratedAnnualReport, :account_id],
+      [GeneratedAnnualReport, :account_id],
       [AccountDeletionRequest, :account_id], [FollowRecommendationSuppression, :account_id],
       [Follow, :account_id], [Follow, :target_account_id],
       [Block, :account_id], [Block, :target_account_id],
@@ -1407,7 +1407,6 @@ class Account
   end
   def migrations = AccountMigration::Collection.new(self)
   def report_notes = ReportNote.authored_by(id)
-  def email_subscriptions = EmailSubscription.where(account_id: id)
   def bulk_imports = BulkImport.where(account_id: id)
   def domain_blocks = AccountDomainBlock.where(account_id: id)
   def active_relationships = Follow.where(account_id: id)

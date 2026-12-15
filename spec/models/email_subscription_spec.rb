@@ -56,7 +56,51 @@ RSpec.describe EmailSubscription do
       end
 
       expect(emails).to be_empty
-      expect(account.email_subscriptions.count).to eq(0)
+      expect(described_class.count_for_account(account.id)).to eq(0)
+    end
+  end
+
+  describe 'owner-scoped subscription reads' do
+    it 'counts and visits only the account’s confirmed subscribers across ID batches', :aggregate_failures do
+      account = Fabricate(:account)
+      first = Fabricate(:email_subscription, account:, confirmed_at: Time.current)
+      Fabricate(:email_subscription, confirmed_at: Time.current)
+      Fabricate(:email_subscription, account:)
+      last = Fabricate(:email_subscription, account:, confirmed_at: Time.current)
+      stub_const('EmailSubscription::BATCH_SIZE', 1)
+
+      ids = []
+      described_class.each_confirmed_id(account.id) { |id| ids << id }
+
+      expect(ids).to eq([first.id, last.id])
+      expect(described_class.confirmed_count_for(account.id)).to eq(2)
+      expect(described_class.count_for_account(account.id)).to eq(3)
+    end
+
+    it 'removes only the deleted publisher’s subscriptions through the account cascade' do
+      removed = Fabricate(:email_subscription)
+      retained = Fabricate(:email_subscription)
+
+      removed.account.destroy!
+
+      expect { removed.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(retained.reload).to be_persisted
+    end
+  end
+
+  describe '.purge_all', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'deletes every captured batch using the existing write grant' do
+      first = Fabricate(:email_subscription)
+      last = Fabricate(:email_subscription, confirmed_at: Time.current)
+      stub_const('EmailSubscription::BATCH_SIZE', 1)
+
+      with_standalone_writer { Admin::EmailSubscriptionsPurgeWorker.new.perform }
+
+      expect { first.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { last.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(described_class.count).to be_zero
     end
   end
 
