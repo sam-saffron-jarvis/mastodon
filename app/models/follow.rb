@@ -229,6 +229,8 @@ class Follow
       find_by!(conditions)
     end
     def build(attrs = {})
+      raise ArgumentError, 'cannot build from a non-scalar follow scope' if parts.intersect?(%i(id_null account_ids target_account_ids except_account_ids except_target_account_ids))
+
       attributes = @create_with.symbolize_keys.merge(attrs.symbolize_keys)
       %i(account target_account).each do |name|
         foreign_key = :"#{name}_id"
@@ -636,7 +638,11 @@ class Follow
         insert_record(db, transaction, recover_pair_conflict:)
       elsif changed?
         self.updated_at = Time.current.floor(6) unless changes.key?('updated_at')
-        row = FollowQueries::UpdateAll.call(db, **attributes_for_db.except(:created_at))
+        raise ArgumentError, 'cannot change the ID of a persisted follow' if changes.key?('id')
+
+        row = FollowQueries::UpdateAll.call(db, **attributes_for_db.except(:created_at), changed: changes.keys,
+                                           original_account_id: @original_attributes.fetch('account_id'),
+                                           original_target_account_id: @original_attributes.fetch('target_account_id'))
         self.updated_at = row.updated_at if row
         transaction.after_commit { invalidate_caches } if row
         @previously_new_record = false
@@ -782,6 +788,8 @@ class Follow
   def uncertain_commit?(error)
     # A lost acknowledgement is not proof of rollback. Leave the charge in
     # place on a connection loss rather than permitting a duplicate charge/use.
+    return true if error.is_a?(Mastodon::Persistence::ConnectionFailed)
+
     pg_error = error.is_a?(PG::Error) ? error : error&.cause
     return false unless pg_error.is_a?(PG::Error)
 

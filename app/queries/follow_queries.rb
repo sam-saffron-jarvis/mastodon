@@ -48,9 +48,16 @@ module FollowQueries
     RETURNING id, created_at, updated_at
   SQL
   UpdateAll = one <<~SQL.squish
-    UPDATE follows SET languages = :languages::varchar[], notify = :notify, show_reblogs = :show_reblogs,
-      uri = :uri, updated_at = :updated_at, account_id = :account_id, target_account_id = :target_account_id
-    WHERE id = :id RETURNING id, updated_at
+    UPDATE follows SET
+      languages = CASE WHEN 'languages' = ANY(:changed::text[]) THEN :languages::varchar[] ELSE languages END,
+      notify = CASE WHEN 'notify' = ANY(:changed::text[]) THEN :notify ELSE notify END,
+      show_reblogs = CASE WHEN 'show_reblogs' = ANY(:changed::text[]) THEN :show_reblogs ELSE show_reblogs END,
+      uri = CASE WHEN 'uri' = ANY(:changed::text[]) THEN :uri ELSE uri END,
+      account_id = CASE WHEN 'account_id' = ANY(:changed::text[]) THEN :account_id ELSE account_id END,
+      target_account_id = CASE WHEN 'target_account_id' = ANY(:changed::text[]) THEN :target_account_id ELSE target_account_id END,
+      updated_at = :updated_at
+    WHERE id = :id AND account_id = :original_account_id AND target_account_id = :original_target_account_id
+    RETURNING id, updated_at
   SQL
   Delete = exec 'DELETE FROM follows WHERE id = :id'
   DeleteSelected = exec 'DELETE FROM follows WHERE id = ANY(:ids::bigint[])'

@@ -166,6 +166,8 @@ class Block
       record
     end
     def build(attrs = {})
+      raise ArgumentError, 'cannot build from a non-scalar block scope' if parts.intersect?(%i(id_null account_ids target_account_ids except_account_ids except_target_account_ids))
+
       Block.new(normalize_attributes(@create_with.merge(attrs)).merge(normalize_attributes(@conditions)))
     end
     def create(attrs = {}, &block)

@@ -1581,6 +1581,8 @@ class User
   end
 
   def persist_update(columns)
+    raise ArgumentError, 'cannot change the ID of a persisted user' if will_save_change_to_id?
+
     binds = attributes_for_database.except(:created_at)
     binds[:updated_at] = updated_at&.floor(6)
     self.class.write do |db|

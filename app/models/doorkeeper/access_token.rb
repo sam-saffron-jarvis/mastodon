@@ -1130,7 +1130,9 @@ module Doorkeeper
     end
 
     def update_record
-      changed = changes.keys - ['id']
+      raise ArgumentError, 'cannot change the ID of a persisted access token' if changes.key?('id')
+
+      changed = changes.keys
       write_changed_columns(changed) if changed.any?
       @original_attributes = current_attributes
       @new_record = false

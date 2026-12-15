@@ -27,7 +27,7 @@ module NativeGraphWriteQueries
 
   UpdateFollowOptions = value <<~SQL.squish
     UPDATE follows SET updated_at = :now /*show_reblogs*/ /*notify*/ /*languages*/
-    WHERE id = :id RETURNING id
+    WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id RETURNING id
   SQL
   UpdateFollowOptions.optional(:show_reblogs, ', show_reblogs = :show_reblogs')
     .optional(:notify, ', notify = :notify')
