@@ -16,6 +16,7 @@ class Account
   REFRESH_DEADLINE = 6.hours
   STALE_THRESHOLD = 1.day
   DEFAULT_FIELDS_SIZE = 4
+  ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
   INSTANCE_ACTOR_ID = -99
   INSTANCE_ACTOR_USERNAME = 'mastodon.internal'
 
@@ -351,8 +352,7 @@ class Account
     end
 
     def find(id)
-      cast = ActiveModel::Type::Integer.new(limit: 8).cast(id)
-      cast = nil if cast && cast.bit_length >= 64
+      cast = Account.cast_id(id)
       # Preserve membership of materialized collections and SQL pages.
       record = if cast && (@loaded || kind == :static || parts.intersect?(%i(limit offset)))
                  to_a.find { |account| account.id == cast }
@@ -554,7 +554,7 @@ class Account
         when :id
           if value.is_a?(Array)
             raise ArgumentError if value.any? { |v| v.respond_to?(:to_sql) }
-            ids = value.map { |v| ActiveModel::Type::Integer.new(limit: 8).cast(v) }.compact
+            ids = value.filter_map { |v| Account.cast_id(v) }
             if ids.empty?
               parts << :id_null
             else
@@ -566,7 +566,7 @@ class Account
           elsif value.nil?
             parts << :id_null
           else
-            cast = ActiveModel::Type::Integer.new(limit: 8).cast(value)
+            cast = Account.cast_id(value)
             if cast.nil?
               parts << :id_null
             else
@@ -742,6 +742,12 @@ class Account
       record = allocate
       record.send(:init_from_row, attrs)
       record
+    end
+
+    def cast_id(value)
+      ID_TYPE.serialize(ID_TYPE.cast(value))
+    rescue ActiveModel::RangeError
+      nil
     end
 
     def find(*ids)
@@ -1170,7 +1176,7 @@ class Account
     private
 
     def find_one(id)
-      cast_id = ActiveModel::Type::Integer.new(limit: 8).cast(id)
+      cast_id = cast_id(id)
       row = if cast_id
               read { |db| AccountQueries::Find.call(db, id: cast_id) }
             end
@@ -1186,7 +1192,7 @@ class Account
     end
 
     def find_some(ids)
-      cast_ids = ids.map { |id| ActiveModel::Type::Integer.new(limit: 8).cast(id) }.compact
+      cast_ids = ids.filter_map { |id| cast_id(id) }
       rows = cast_ids.empty? ? [] : read { |db| AccountQueries::FindMany.call(db, ids: cast_ids) }
       return rows.map { |row| instantiate(row.account_attributes) } if rows.size == ids.size
 
