@@ -2,175 +2,172 @@
 
 require 'rails_helper'
 
-RSpec.describe PostStatusService::StandalonePlainCreation, :clean_committed_records, use_transactional_tests: false do
-  subject(:creation) { described_class.new(account, attributes) }
-
+RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transactional_tests: false do
   let(:account) { Fabricate(:account) }
-  let(:attributes) do
-    { text: '  Plain standalone post  ', visibility: 'public', sensitive: false, spoiler_text: '', language: 'en',
-      ordered_media_attachment_ids: [], media_attachments: [], quote_approval_policy: 0, rate_limit: true }
-  end
+  let(:service) { PostStatusService.new }
 
-  before do
-    allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-  end
-
-  it 'selects the standalone writer only when there is no Rails lease' do
+  it 'commits the post, conversation, URI and counters before webhook and distribution', :aggregate_failures do
     account
-    ApplicationRecord.connection_pool.release_connection
-
-    expect(described_class.supported?(account, attributes)).to be(true)
-    expect(described_class.supported?(account, attributes.merge(text: 'Includes @author'))).to be(false)
-    expect(described_class.supported?(account, attributes.merge(in_reply_to_id: 42))).to be(false)
-    ApplicationRecord.with_connection do
-      expect(described_class.supported?(account, attributes)).to be(false)
+    expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).ordered.and_wrap_original do |enqueue, event, model, id|
+      expect(ApplicationRecord.current_transaction).not_to be_open
+      on_separate_database_connection(ApplicationRecord) do
+        status = Status.find(id)
+        expect(status.conversation.parent_status_id).to eq(id)
+        expect(status.uri).to be_present
+        expect(Account.find(account.id).statuses_count).to eq(1)
+      end
+      enqueue.call(event, model, id)
     end
+    expect(LinkCrawlWorker).to receive(:perform_async).with(kind_of(Integer)).once.ordered.and_call_original
+    expect(DistributionWorker).to receive(:perform_async).with(kind_of(Integer)).once.ordered.and_call_original
+    expect(ActivityPub::DistributionWorker).to receive(:perform_async).with(kind_of(Integer)).once.ordered.and_call_original
+
+    status = publish(text: '  Plain public post  ')
+
+    expect(status.reload).to have_attributes(text: 'Plain public post', account_id: account.id, uri: be_present, replies_count: 0)
+    expect(account.reload.statuses_count).to eq(1)
+    expect(remaining).to eq('299')
+    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
   end
 
-  it 'dispatches an ordinary plain call through the standalone writer without a Rails SQL event' do
-    account
-    ApplicationRecord.connection_pool.release_connection
-    allow(described_class).to receive(:new).and_call_original
-    allow(Setting).to receive(:[]).and_call_original
-    allow(Setting).to receive(:[]).with('email_subscriptions', source: HomeTimelineDatabase).and_return(false)
-    allow(NativeStatusCreationQueries::DispatchChildren).to receive(:call).and_call_original
-
-    status = nil
-    events = capture_notifications('sql.active_record') do
-      status = PostStatusService.new.call(account, text: 'Standalone public post', visibility: 'public', with_rate_limit: true, native_plain_commit: true)
-    end
-
-    expect(described_class).to have_received(:new).once
-    expect(NativeStatusCreationQueries::DispatchChildren).to have_received(:call).once
-    expect(events.reject { |event| event.payload[:name] == 'SCHEMA' }).to be_empty
-    renderer_events = capture_notifications('sql.active_record') do
-      NativeWriteStatusRelationships.for(status, account)
-      expect(status.status_stat).to be_new_record
-      expect(status.status_stat.status).to equal(status)
-    end
-    expect(renderer_events.reject { |event| event.payload[:name] == 'SCHEMA' }).to be_empty
-    expect(ApplicationRecord.connection_pool.active_connection?).to be_falsey
-    expect(status.reload).to have_attributes(account_id: account.id, text: 'Standalone public post')
-  end
-
-  context 'when replying to a local public root' do
+  context 'with a reply to a local public root' do
     let(:parent) { Fabricate(:status, visibility: :public) }
-    let(:reply_attributes) { attributes.merge(thread: parent) }
 
-    it 'commits the reply before webhook, author and parent stats, URI, activity, and dispatch', :aggregate_failures do
-      account
+    it 'updates the author and first parent stat without changing the original conversation', :aggregate_failures do
+      expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).and_wrap_original do |enqueue, event, model, id|
+        expect(Status.find(id)).to have_attributes(reply: true, in_reply_to_id: parent.id, uri: be_present)
+        expect(parent.reload.replies_count).to eq(1)
+        expect(account.reload.statuses_count).to eq(1)
+        enqueue.call(event, model, id)
+      end
       parent
-      ApplicationRecord.connection_pool.release_connection
-      expect(described_class.supported?(account, reply_attributes)).to be(true)
-      expect(described_class.supported?(account, reply_attributes.merge(text: 'Hello @author'))).to be(false)
-      allow(Setting).to receive(:[]).and_call_original
-      allow(Setting).to receive(:[]).with('email_subscriptions', source: HomeTimelineDatabase).and_return(false)
-      allow(ActivityTracker).to receive(:increment).and_call_original
-      expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).ordered.and_call_original
-      expect(NativeStatusCreationQueries::IncrementAccountStatusCount).to receive(:call).ordered.and_call_original
-      expect(NativeStatusCreationQueries::ParentStatusStat).to receive(:call).ordered.and_wrap_original do |query, db, **binds|
-        expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
-        query.call(db, **binds)
-      end
-      expect(NativeStatusCreationQueries::InsertParentStatusStat).to receive(:call).ordered.and_call_original
-      expect(NativeStatusCreationQueries::StoreLocalUri).to receive(:call).ordered.and_call_original
-      expect(ActivityTracker).to receive(:increment).with('activity:statuses:local').ordered.and_call_original
-      expect(LinkCrawlWorker).to receive(:perform_async).ordered.and_call_original
-      service = PostStatusService.new
-      status = nil
+      previous_conversations = Conversation.count
+      status = publish(text: 'First reply', thread: parent)
 
-      events = capture_notifications(/\Asql\.(active_record|qsql)\z/) do
-        status = service.call(account, text: 'Plain reply', visibility: 'public', thread: parent, with_rate_limit: true, native_plain_commit: true)
-      end
-
-      expect(service).to be_standalone_status
-      expect(events.select { |event| event.name == 'sql.active_record' && event.payload[:name] != 'SCHEMA' }).to be_empty
-      labels = events.map { |event| event.payload[:label] }
-      expect(labels).to include('NativeStatusCreationQueries::InsertStandalonePlainReply')
-      expect(labels).not_to include('NativeStatusCreationQueries::InsertRootConversation', 'NativeStatusCreationQueries::LinkRootConversation[timestamp]')
       expect(status.reload).to have_attributes(reply: true, thread: parent, conversation_id: parent.conversation_id,
                                                in_reply_to_account_id: parent.account_id, uri: be_present)
-      stat = parent.reload.status_stat
-      expect(stat).to have_attributes(replies_count: 1, favourites_count: 0, reblogs_count: 0, quotes_count: 0)
-      expect(stat.created_at).to eq(stat.updated_at)
-      expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(status.id)
+      expect(Conversation.count).to eq(previous_conversations)
+      expect(parent.reload.status_stat).to have_attributes(replies_count: 1, favourites_count: 0, reblogs_count: 0, quotes_count: 0)
+      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
     end
 
-    it 'updates the sampled row, preserving its creation time and stock clamps', :aggregate_failures do
+    it 'increments the live parent tuple and leaves unrelated counters unchanged', :aggregate_failures do
       stat = parent.create_status_stat!(favourites_count: 7, reblogs_count: 4, quotes_count: 3, created_at: 1.day.ago, updated_at: 1.day.ago)
       stat.update_columns(replies_count: -5, untrusted_favourites_count: -3, untrusted_reblogs_count: StatusStat::MAX_UNTRUSTED_COUNT + 1)
-      parent.reload
       original_time = stat.reload.created_at
-      allow(NativeStatusCreationQueries::ParentStatusStat).to receive(:call).and_wrap_original do |query, db, **binds|
-        query.call(db, **binds).tap { stat.update_columns(replies_count: 10, favourites_count: 8) }
+      allow(StatusGraphQueries::IncrementStatusStatCount).to receive(:call).and_wrap_original do |update, db, **binds|
+        stat.update_columns(replies_count: 10, favourites_count: 8) if binds[:status_id] == parent.id
+        update.call(db, **binds)
       end
 
-      described_class.new(account, reply_attributes).call
+      publish(text: 'Reply uses live counters', thread: parent)
 
-      expect(stat.reload).to have_attributes(created_at: original_time, updated_at: be > original_time, replies_count: 1,
+      expect(stat.reload).to have_attributes(created_at: original_time, updated_at: be > original_time, replies_count: 11,
                                              favourites_count: 8, reblogs_count: 4, quotes_count: 3,
                                              untrusted_favourites_count: 0, untrusted_reblogs_count: StatusStat::MAX_UNTRUSTED_COUNT)
     end
 
-    it 'does not replay a committed reply after a competing first stat insert', :aggregate_failures do
+    it 'does not replay when another writer creates the first parent stat', :aggregate_failures do
       parent
-      allow(NativeStatusCreationQueries::ParentStatusStat).to receive(:call).and_wrap_original do |query, db, **binds|
-        query.call(db, **binds).tap { StatusStat.create!(status: parent, replies_count: 9) }
+      account
+      expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
+      expect(StatusGraphQueries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: parent.id, replies_delta: 1, reblogs_delta: 0).once.and_wrap_original do |update, db, **binds|
+        on_separate_database_connection(ApplicationRecord) { StatusStat.create!(status: Status.find(parent.id), replies_count: 9) }
+        update.call(db, **binds)
       end
 
-      count_before = account.reload.statuses_count
-      expect { described_class.new(account, reply_attributes).call }.to raise_error(ActiveRecord::RecordNotUnique)
+      status = publish(text: 'Reply after first-stat contender', thread: parent)
 
-      status = Status.where(account_id: account.id, in_reply_to_id: parent.id).sole
-      expect(status).to have_attributes(in_reply_to_id: parent.id, uri: nil)
-      expect(account.reload.statuses_count).to eq(count_before + 1)
-      expect(parent.reload.replies_count).to eq(9)
-      expect(NativeStatusCreationQueries::ParentStatusStat).to have_received(:call).once
+      expect(status.reload).to have_attributes(in_reply_to_id: parent.id, uri: be_present)
+      expect(account.reload.statuses_count).to eq(1)
+      expect(parent.reload.replies_count).to eq(10)
+      expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
     end
   end
 
-  it 'rejects other writes and restores the default read-only policy' do
-    operation = ->(db) { Bookmarks::Queries::Insert.call(db, account_id: 42, status_id: 42, now: Time.current) }
-    expect { HomeTimelineDatabase.with_status_creation_writer(&operation) }.to raise_error(ActiveRecord::ReadOnlyError, /not permitted by this sidecar lease/)
+  it 'rolls back post and conversation without charging or publishing if linking the root fails', :aggregate_failures do
+    account
+    expect(StatusGraphQueries::SetConversationRoot).to receive(:call).once.and_wrap_original do |link, db, **binds|
+      link.call(db, **binds)
+      db.pg.exec('SELECT 1 / 0').clear
+    end
 
     expect do
-      HomeTimelineDatabase.with do |db|
-        NativeStatusCreationQueries::StoreLocalUri.call(db, id: 42, uri: 'fixture')
-      end
-    end.to raise_error(ActiveRecord::ReadOnlyError)
-  end
-
-  it 'commits both root rows before invoking the webhook and completes the post-commit writes', :aggregate_failures do
-    account
-    allow(TriggerWebhookWorker).to receive(:perform_async).and_wrap_original do |enqueue, event, model, id|
-      status = Status.find(id)
-      expect(status.conversation.parent_status_id).to eq(id)
-      expect(status.uri).to be_nil
-      enqueue.call(event, model, id)
-    end
-
-    status = creation.call
-
-    expect(status).to be_persisted
-    expect(status).to have_attributes(text: 'Plain standalone post', account: account, replies_count: 0)
-    expect(status.reload.uri).to be_present
-    expect(account.reload.statuses_count).to eq(1)
-    expect(TriggerWebhookWorker).to have_enqueued_sidekiq_job('status.created', 'Status', status.id)
-  end
-
-  it 'rolls back both rows and restores the Redis rate count if the parent link fails' do
-    linker = NativeStatusCreationQueries::LinkRootConversation.variant(:timestamp)
-    allow(linker).to receive(:call).and_wrap_original do |query, db, **binds|
-      db.pg.exec('SELECT 1 / 0')
-      query.call(db, **binds)
-    end
-    account
-    limiter = RateLimiter.new(account, family: :statuses)
-
-    expect do
-      expect { creation.call }.to raise_error(ActiveRecord::StatementInvalid) { |error| expect(error.cause).to be_a(PG::DivisionByZero) }
+      expect { publish }.to raise_error(PG::DivisionByZero, /division by zero/)
     end.to not_change(Status, :count).and not_change(Conversation, :count)
-      .and not_change { limiter.to_headers['X-RateLimit-Remaining'] }
-    expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.created', 'Status', anything)
+
+    expect(account.reload.statuses_count).to eq(0)
+    expect(remaining).to eq('300')
+    expect_no_publication
+  end
+
+  it 'does not dispatch on outer rollback and refunds rate and counters', :aggregate_failures do
+    account
+    expect do
+      ApplicationRecord.transaction do
+        status = publish(text: 'A rolled-back post #also_rolled_back')
+        expect(Status.find(status.id)).to eq(status)
+        expect(account.reload.statuses_count).to eq(1)
+        expect(remaining).to eq('299')
+        expect_no_publication
+        raise Mastodon::Persistence::Rollback
+      end
+    end.to not_change(Status, :count).and not_change(Conversation, :count)
+
+    expect(account.reload.statuses_count).to eq(0)
+    expect(remaining).to eq('300')
+    expect_no_publication
+  end
+
+  it 'publishes the correct status for two calls on one service after outer commit', :aggregate_failures do
+    account
+    ids = ApplicationRecord.transaction do
+      first = publish(text: 'First post after outer commit #one')
+      second = publish(text: 'Second post after outer commit #two')
+      expect_no_publication
+      [first.id, second.id]
+    end
+
+    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq(ids.map { |id| [id] })
+    expect(DistributionWorker.jobs.pluck('args')).to eq(ids.map { |id| [id] })
+    expect(Status.find(ids.first).tags.map(&:name)).to eq(['one'])
+    expect(Status.find(ids.last).tags.map(&:name)).to eq(['two'])
+    expect(account.reload.statuses_count).to eq(2)
+  end
+
+  it 'never replays or publishes when the status commit reply is lost', :aggregate_failures do
+    account
+    expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+      insert.call(db, **binds).tap do
+        connection = ApplicationRecord.connection_pool.active_connection
+        allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+          commit.call
+          raise Mastodon::Persistence::ConnectionFailed, 'lost status COMMIT acknowledgement'
+        end
+      end
+    end
+
+    expect { publish(idempotency: 'ambiguous') }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost status COMMIT acknowledgement')
+
+    status = account.statuses.sole
+    expect(status.uri).to be_present
+    expect(account.reload.statuses_count).to eq(1)
+    expect(redis.get("idempotency:status:#{account.id}:ambiguous")).to be_nil
+    expect_no_publication
+  end
+
+  def publish(**options)
+    service.call(account, { text: 'New public post', visibility: 'public', with_rate_limit: true }.merge(options))
+  end
+
+  def remaining
+    RateLimiter.new(account, family: :statuses).to_headers.fetch('X-RateLimit-Remaining')
+  end
+
+  def expect_no_publication
+    expect(TriggerWebhookWorker.jobs).to be_empty
+    expect(LinkCrawlWorker.jobs).to be_empty
+    expect(DistributionWorker.jobs).to be_empty
+    expect(ActivityPub::DistributionWorker.jobs).to be_empty
   end
 end

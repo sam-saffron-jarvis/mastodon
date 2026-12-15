@@ -5,12 +5,6 @@ class PostStatusService < BaseService
   include Lockable
   include LanguagesHelper
 
-  # How much to delay sending an e-mail about a new post, to allow grouping multiple posts
-  EMAIL_DISTRIBUTION_DELAY = 5.minutes.freeze
-
-  # If the job is not executed within this timeframe, it will lose its arguments
-  EMAIL_DISTRIBUTION_TTL = 1.hour.to_i
-
   class UnexpectedMentionsError < StandardError
     attr_reader :accounts
 
@@ -67,10 +61,7 @@ class PostStatusService < BaseService
                 end
     end
 
-    unless scheduled?
-      postprocess_status!
-      bump_potential_friendship!
-    end
+    Posting::Publish.call(@status) unless scheduled?
 
     @status
   rescue Antispam::SilentlyDrop, IdempotencyError => e
@@ -119,33 +110,6 @@ class PostStatusService < BaseService
     end
   end
 
-  def postprocess_status!
-    process_hashtags_service.call(@status)
-    Trends.tags.register(@status)
-    LinkCrawlWorker.perform_async(@status.id)
-    DistributionWorker.perform_async(@status.id)
-    process_email_subscriptions!
-    ActivityPub::DistributionWorker.perform_async(@status.id)
-    poll = @status.poll
-    PollExpirationNotifyWorker.perform_at(poll.expires_at, poll.id) if poll&.expires_at
-    quote = @status.quote
-    ActivityPub::QuoteRequestWorker.perform_async(quote.id) if quote&.quoted_status.present? && !quote.quoted_status.local?
-  end
-
-  def process_email_subscriptions!
-    return unless Rails.application.config.x.email_subscriptions && Setting.email_subscriptions &&
-      @status.public_visibility? && (!@status.reply? || @status.in_reply_to_account_id == @status.account_id) &&
-      @status.account.user_can?(:manage_email_subscriptions) &&
-      @status.account.user_email_subscriptions_enabled?
-
-    # To allow e-mail grouping, pass the arguments via a redis set and schedule
-    # a unique worker a few minutes in the future, in case the user makes subsequent
-    # posts within that time window
-    redis.sadd("email_subscriptions:#{@status.account_id}:next_batch", @status.id)
-    redis.expire("email_subscriptions:#{@status.account_id}:next_batch", EMAIL_DISTRIBUTION_TTL)
-    EmailDistributionWorker.perform_in(EMAIL_DISTRIBUTION_DELAY, @status.account_id)
-  end
-
   def validate_media!
     ids = @options[:media_ids]
     @media = []
@@ -179,10 +143,6 @@ class PostStatusService < BaseService
     rows.map do |row|
       MediaAttachment.instantiate(row.to_h.stringify_keys).tap { |media| media.preload_account(@account) }
     end
-  end
-
-  def process_hashtags_service
-    ProcessHashtagsService.new
   end
 
   def scheduled?
@@ -223,12 +183,6 @@ class PostStatusService < BaseService
 
   def scheduled_in_the_past?
     @scheduled_at.present? && @scheduled_at <= Time.now.utc
-  end
-
-  def bump_potential_friendship!
-    return if !@status.reply? || @account.id == @status.in_reply_to_account_id
-
-    ActivityTracker.increment('activity:interactions')
   end
 
   def status_attributes(media: @media)
