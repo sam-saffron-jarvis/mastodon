@@ -42,8 +42,9 @@ RSpec.describe 'Native API authentication' do
     selects = capture_notifications(/\Asql\.(active_record|qsql)\z/, &block).select do |event|
       !event.payload[:cached] && event.payload.fetch(:sql).match?(/\bSELECT\b.*\bFROM "?oauth_access_tokens"?\s/m)
     end
-    expect(selects.size).to be >= 2
-    expect(selects.map { |event| event.payload[:label] }.uniq).to eq(['DoorkeeperQueries::AccessTokenQueries::FindByToken'])
+    labels = selects.map { |event| event.payload[:label] }
+    expect(labels.count('DoorkeeperQueries::AccessTokenQueries::FindByToken')).to eq(2)
+    expect(labels).to all(start_with('DoorkeeperQueries::AccessTokenQueries::'))
   end
 
   it 'preloads the bearer owner and its explicit 2FA role without changing authorization' do
@@ -249,7 +250,8 @@ RSpec.describe 'Native API authentication' do
     path = "/api/v1/statuses/#{status.id}/context"
     allow(DatabaseHelper).to receive(:replica_enabled?).and_return(true)
 
-    expect_doorkeeper_reads { expect(request_with_auth(path, token).first).to eq(200) }
+    bearer = token
+    expect_doorkeeper_reads { expect(request_with_auth(path, bearer).first).to eq(200) }
   end
 
   it 'authorizes context client credentials without granting a viewer' do

@@ -66,7 +66,7 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
       end
       expect(ApplicationRecord.connection_pool).not_to have_received(:checkout)
     ensure
-      ApplicationRecord.connection_pool.with_connection { |connection| connection.delete("DELETE FROM user_roles WHERE id = #{Integer(attributes[:id])}") }
+      UserRole.where(id: attributes[:id]).delete_all
     end
 
     context 'with a replica role' do
