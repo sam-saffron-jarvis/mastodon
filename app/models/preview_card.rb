@@ -291,24 +291,6 @@ class PreviewCard
     end
   end
 
-  class ByIds
-    include Enumerable
-
-    def initialize(ids)
-      @ids = ids
-    end
-
-    def each(&block)
-      return enum_for(:each) unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @records ||= PreviewCard.find_many(@ids).sort_by(&:id)
-    end
-  end
-
   class << self
     def cached_image_count(before:, link_only: false)
       query = link_only ? PreviewCardQueries::CachedCount.variant(:link_only) : PreviewCardQueries::CachedCount
@@ -341,8 +323,8 @@ class PreviewCard
 
     def storage_bytes = read { |db| PreviewCardQueries::StorageBytes.call(db) }
 
-    def where(id:)
-      ByIds.new(Array(id).filter_map { |value| cast_id(value) }.uniq)
+    def linked_urls_for_status(status_id)
+      read { |db| PreviewCardQueries::LinkedUrlsForStatus.call(db, status_id:) }
     end
 
     def find_many(ids)

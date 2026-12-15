@@ -77,14 +77,6 @@ class PreviewCardsStatus
       record
     end
 
-    def where(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:status_id]
-        row = read { |db| StatusGraphQueries::FindPreviewCardsStatus.call(db, status_id: attrs[:status_id]) }
-        return row ? [instantiate(row.to_h.stringify_keys)] : []
-      end
-      raise ArgumentError, "Unsupported PreviewCardsStatus condition: #{attributes.inspect}"
-    end
   end
 
   def save(**options)

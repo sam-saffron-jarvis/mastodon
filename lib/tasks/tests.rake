@@ -86,7 +86,7 @@ namespace :tests do
         exit(1)
       end
 
-      unless PreviewCard.where(id: PreviewCardsStatus.where(status_id: 12).select(:preview_card_id)).pluck(:url) == ['https://joinmastodon.org/']
+      unless PreviewCard.linked_urls_for_status(12) == ['https://joinmastodon.org/']
         puts 'Preview cards not deduplicated as expected'
         exit(1)
       end
