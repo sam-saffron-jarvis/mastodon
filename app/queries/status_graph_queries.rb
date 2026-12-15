@@ -1027,14 +1027,12 @@ module StatusGraphQueries
     SELECT * FROM custom_emojis WHERE domain IS NULL AND shortcode = ANY(:shortcodes::text[])
   SQL
   CustomEmojis = many <<~SQL
-    /*count_prefix*/
     SELECT * FROM custom_emojis
     WHERE TRUE
       /*local*/ /*remote*/ /*enabled*/ /*disabled*/
       /*domain*/ /*domains*/ /*domain_subdomains*/ /*category_id*/ /*ids*/
       /*shortcode*/ /*shortcode_lower*/ /*pattern*/ /*none*/
     /*order*/ /*page*/
-    /*count_suffix*/
   SQL
   CustomEmojis.optional(:local, 'AND domain IS NULL')
     .optional(:remote, 'AND domain IS NOT NULL')
@@ -1055,7 +1053,26 @@ module StatusGraphQueries
         shortcode ASC, id ASC
     SQL
     .optional(:page, 'LIMIT :limit OFFSET :offset')
-    .optional(:count_only, count_prefix: 'SELECT COUNT(*) AS total_count FROM (', count_suffix: ') AS matches')
+  CountFilteredCustomEmojis = value <<~SQL
+    SELECT COUNT(*) FROM custom_emojis
+    WHERE TRUE
+      /*local*/ /*remote*/ /*enabled*/ /*disabled*/
+      /*domain*/ /*domains*/ /*domain_subdomains*/ /*category_id*/ /*ids*/
+      /*shortcode*/ /*shortcode_lower*/ /*pattern*/ /*none*/
+  SQL
+  CountFilteredCustomEmojis.optional(:local, 'AND domain IS NULL')
+    .optional(:remote, 'AND domain IS NOT NULL')
+    .optional(:enabled, 'AND disabled = FALSE')
+    .optional(:disabled, 'AND disabled = TRUE')
+    .optional(:domain, 'AND domain = :domain')
+    .optional(:domains, 'AND domain = ANY(:domains::text[])')
+    .optional(:domain_subdomains, "AND (domain = :domain OR right(domain, length(:domain) + 1) = ('.' || :domain))")
+    .optional(:category_id, 'AND category_id = :category_id')
+    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
+    .optional(:shortcode, 'AND shortcode = :shortcode')
+    .optional(:shortcode_lower, 'AND lower(shortcode) = lower(:shortcode_lower)')
+    .optional(:pattern, 'AND shortcode ILIKE :pattern')
+    .optional(:none, 'AND FALSE')
   InsertCustomEmoji = one <<~SQL
     INSERT INTO custom_emojis (disabled, domain, image_content_type, image_file_name, image_file_size,
                                image_remote_url, image_storage_schema_version, image_updated_at,

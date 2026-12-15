@@ -314,7 +314,7 @@ class CustomEmoji
     def page(number)
       per = CustomEmoji.default_per_page
       offset = ([number.to_i, 1].max - 1) * per
-      total = self.class.rows(@conditions, count_only: true).first.total_count
+      total = self.class.rows(@conditions, count_only: true)
       records = offset < total ? self.class.load(@conditions, limit: per, offset: offset) : []
       Kaminari.paginate_array(records, total_count: total, limit: per, offset: offset)
     end
@@ -384,15 +384,16 @@ class CustomEmoji
       raise ArgumentError, "Unsupported CustomEmoji condition: #{attrs.inspect}" unless attrs.empty?
 
       if count_only
-        parts << :count_only
+        query = StatusGraphQueries::CountFilteredCustomEmojis
       else
+        query = StatusGraphQueries::CustomEmojis
         parts << (order == :category ? :category_order : :alphabetic)
         if limit
           parts << :page
           binds.merge!(limit: limit, offset: offset)
         end
       end
-      query = StatusGraphQueries::CustomEmojis.variant(*parts)
+      query = query.variant(*parts) unless parts.empty?
       CustomEmoji.read { |db| query.call(db, **binds) }
     end
 
