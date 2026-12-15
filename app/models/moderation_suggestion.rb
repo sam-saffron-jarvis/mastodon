@@ -28,6 +28,9 @@ class ModerationSuggestion
 
   STATES = { 'new' => 0, 'mailed' => 1, 'applied' => 2, 'dismissed' => 3 }.freeze
   STATE_NAMES = STATES.invert.freeze
+  PENDING_STATES = STATES.values_at('new', 'mailed').freeze
+  private_constant :PENDING_STATES
+
   ACTIONS = { 'retract' => -1, 'accept' => 0, 'reject' => 1, 'limit' => 2 }.freeze
   ACTION_NAMES = ACTIONS.invert.freeze
   TARGET_TYPES = { 'domain' => 0 }.freeze
@@ -476,6 +479,26 @@ class ModerationSuggestion
       Collection.new.domain_target_type
     end
 
+    def review_groups
+      read { |db| ModerationSuggestionQueries::ReviewTargets.call(db, pending_states: PENDING_STATES) }
+        .map { |row| review_entry(row) }
+        .group_by { |suggestion| [suggestion.target_type, suggestion.target_key] }
+    end
+
+    def pending_for_domain(domain)
+      read do |db|
+        ModerationSuggestionQueries::PendingForTarget.call(db, target_type: TARGET_TYPES.fetch('domain'), target_key: domain, pending_states: PENDING_STATES)
+      end.map { |row| review_entry(row) }
+    end
+
+    def review_entry(row)
+      from_row(row).tap do |suggestion|
+        subscription = row.subscription && ModerationSubscription.instantiate(row.subscription)
+        suggestion.preload_subscription(subscription)
+      end
+    end
+    private :review_entry
+
     def find(id)
       row = read { |db| ModerationSuggestionQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}")
@@ -626,6 +649,11 @@ class ModerationSuggestion
     return @moderation_subscription if defined?(@moderation_subscription)
 
     @moderation_subscription = moderation_subscription_id && ModerationSubscription.find_by(id: moderation_subscription_id)
+  end
+
+  def preload_subscription(record)
+    @moderation_subscription = record
+    self
   end
 
   def moderation_subscription=(value)

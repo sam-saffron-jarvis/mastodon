@@ -79,6 +79,16 @@ class ModerationSubscriptionAdvisory
       Collection.new.tap(&:none!)
     end
 
+    def for_review_targets(targets)
+      return [] if targets.empty?
+
+      target_types, target_keys = targets.uniq.transpose
+      rows = read { |db| ModerationSubscriptionAdvisoryQueries::ForReviewTargets.call(db, target_types: target_types.map { |type| target_type_code(type) }, target_keys:) }
+      rows.map do |row|
+        from_row(row).tap { |advisory| advisory.moderation_subscription = ModerationSubscription.instantiate(row.subscription) }
+      end
+    end
+
     def domain_target_type
       where(target_type: 'domain')
     end

@@ -27,6 +27,15 @@ module ModerationSubscriptionAdvisoryQueries
     ORDER BY ms.priority ASC NULLS LAST, a.id ASC
   SQL
 
+  ForReviewTargets = many <<~SQL
+    SELECT {columns}, to_jsonb(ms) AS subscription
+    FROM moderation_subscription_advisories a
+    JOIN moderation_subscriptions ms ON ms.id = a.moderation_subscription_id
+    JOIN unnest(:target_types::integer[], :target_keys::varchar[]) AS targets(target_type, target_key)
+      ON targets.target_type = a.target_type AND targets.target_key = a.target_key
+    ORDER BY ms.priority ASC, a.id ASC
+  SQL
+
   Exists = value <<~SQL
     SELECT 1 AS present
     FROM moderation_subscription_advisories a

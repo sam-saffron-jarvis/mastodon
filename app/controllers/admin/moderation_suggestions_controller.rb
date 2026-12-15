@@ -2,7 +2,6 @@
 
 class Admin::ModerationSuggestionsController < Admin::BaseController
   before_action :check_feature_enabled
-  before_action :set_moderation_suggestion_targets, only: :index
   before_action :set_moderation_suggestions_by_target, only: :index
   before_action :set_moderation_advisories_by_target, only: :index
   before_action :set_current_state_by_target, only: :index
@@ -42,30 +41,14 @@ class Admin::ModerationSuggestionsController < Admin::BaseController
 
   private
 
-  def set_moderation_suggestion_targets
-    @moderation_suggestion_targets = ModerationSuggestion.pending_review.reorder([target_type: :asc, target_key: :asc]).distinct.pluck(:target_type, :target_key)
-  end
-
   def set_moderation_suggestions_by_target
-    @moderation_suggestions_by_target = begin
-      @moderation_suggestion_targets.group_by(&:first).reduce(ModerationSuggestion.none) do |scope, (target_type, target_pairs)|
-        scope.or(ModerationSuggestion.where(target_type: target_type, target_key: target_pairs.map(&:second)))
-      end
-    end.group_by { |suggestion| [suggestion.target_type, suggestion.target_key] }
+    @moderation_suggestions_by_target = ModerationSuggestion.review_groups
+    @moderation_suggestion_targets = @moderation_suggestions_by_target.keys
   end
 
   def set_moderation_advisories_by_target
-    @moderation_advisories_by_target = begin
-      @moderation_suggestion_targets.group_by(&:first).reduce(ModerationSubscriptionAdvisory.none) do |scope, (target_type, target_pairs)|
-        scope.or(ModerationSubscriptionAdvisory.joins(:moderation_subscription).where(target_type: target_type, target_key: target_pairs.map(&:second)))
-      end
-    end.group_by { |advisory| [advisory.target_type, advisory.target_key] }
-
-    @moderation_advisories_by_target.each_value do |advisories|
-      advisories.sort_by! { |advisory| advisory.moderation_subscription.priority }
-    end
-
-    @moderation_advisories_by_target
+    @moderation_advisories_by_target = ModerationSubscriptionAdvisory.for_review_targets(@moderation_suggestion_targets)
+      .group_by { |advisory| [advisory.target_type, advisory.target_key] }
   end
 
   def set_current_state_by_target

@@ -9,6 +9,26 @@ module ModerationSuggestionQueries
   FindByTarget = one "SELECT #{COLUMNS} FROM moderation_suggestions WHERE target_type = :target_type AND target_key = :target_key AND action = :action LIMIT 1"
   Count = value 'SELECT COUNT(*) FROM moderation_suggestions'
 
+  fragment :review_rows, <<~SQL.squish
+    SELECT #{COLUMNS.split(', ').map { |column| "s.#{column}" }.join(', ')}, to_jsonb(ms) AS subscription
+    FROM moderation_suggestions s LEFT JOIN moderation_subscriptions ms ON ms.id = s.moderation_subscription_id
+  SQL
+
+  ReviewTargets = many <<~SQL
+    {review_rows}
+    WHERE EXISTS (
+      SELECT 1 FROM moderation_suggestions pending
+      WHERE pending.target_type = s.target_type AND pending.target_key = s.target_key
+        AND pending.state = ANY(:pending_states::integer[])
+    ) ORDER BY s.target_type ASC, s.target_key ASC, s.id ASC
+  SQL
+
+  PendingForTarget = many <<~SQL
+    {review_rows}
+    WHERE s.target_type = :target_type AND s.target_key = :target_key AND s.state = ANY(:pending_states::integer[])
+    ORDER BY s.id ASC
+  SQL
+
   Collection = many <<~SQL
     SELECT #{COLUMNS} FROM moderation_suggestions
     WHERE TRUE /*id*/ /*ids*/ /*state*/ /*states*/ /*action*/ /*actions*/ /*target_type*/ /*target_types*/

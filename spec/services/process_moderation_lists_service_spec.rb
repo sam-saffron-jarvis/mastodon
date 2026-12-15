@@ -92,4 +92,17 @@ RSpec.describe ProcessModerationListsService do
         )
     end
   end
+
+  it 'groups all decisions with pending targets and omits targets with only dismissed suggestions' do
+    subscription = Fabricate(:moderation_subscription)
+    pending = Fabricate(:moderation_suggestion, moderation_subscription: subscription, target_type: :domain,
+                                                 target_key: 'pending.example', action: :reject, state: :mailed)
+    dismissed = Fabricate(:moderation_suggestion, moderation_subscription: subscription, target_type: :domain,
+                                                   target_key: pending.target_key, action: :limit, state: :dismissed)
+    Fabricate(:moderation_suggestion, moderation_subscription: subscription, target_type: :domain,
+                                     target_key: 'dismissed.example', action: :reject, state: :dismissed)
+
+    expect(ModerationSuggestion.review_groups).to eq({ ['domain', pending.target_key] => [pending, dismissed] })
+    expect(ModerationSuggestion.pending_for_domain(pending.target_key)).to eq [pending]
+  end
 end
