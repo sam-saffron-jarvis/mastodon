@@ -26,15 +26,15 @@ RSpec.describe ProcessMentionsService do
     end
 
     def create_mention_for_non_blocked
-      change { non_blocked_account.mentions.where(status: status).count }.to(1)
+      change { Mention.for_status(status.id).count { |mention| mention.account_id == non_blocked_account.id } }.to(1)
     end
 
     def skip_mention_for_individual
-      not_change { individually_blocked_account.mentions.where(status: status).count }.from(0)
+      not_change { Mention.for_status(status.id).count { |mention| mention.account_id == individually_blocked_account.id } }.from(0)
     end
 
     def skip_mention_for_domain_blocked
-      not_change { domain_blocked_account.mentions.where(status: status).count }.from(0)
+      not_change { Mention.for_status(status.id).count { |mention| mention.account_id == domain_blocked_account.id } }.from(0)
     end
   end
 
@@ -48,7 +48,7 @@ RSpec.describe ProcessMentionsService do
         it 'creates a mention' do
           subject.call(status)
 
-          expect(remote_user.mentions.where(status: status).count).to eq 1
+          expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
         end
       end
 
@@ -70,7 +70,7 @@ RSpec.describe ProcessMentionsService do
         it 'creates a mention' do
           subject.call(status)
 
-          expect(remote_user.mentions.where(status: status).count).to eq 1
+          expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
         end
       end
 
@@ -81,7 +81,7 @@ RSpec.describe ProcessMentionsService do
         it 'creates a mention' do
           subject.call(status)
 
-          expect(remote_user.mentions.where(status: status).count).to eq 1
+          expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
         end
       end
     end
@@ -97,7 +97,7 @@ RSpec.describe ProcessMentionsService do
       it 'creates a mention' do
         subject.call(status)
 
-        expect(remote_user.mentions.where(status: status).count).to eq 1
+        expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
       end
     end
   end
