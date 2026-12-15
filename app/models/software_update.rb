@@ -141,6 +141,8 @@ class SoftwareUpdate
       end
     end
 
+    def pluck(*columns) = all.pluck(*columns)
+
     def all
       Collection.new
     end

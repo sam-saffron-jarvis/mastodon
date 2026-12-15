@@ -33,6 +33,8 @@ module RuleTranslationQueries
 
   Find = one "SELECT #{COLUMNS} FROM rule_translations WHERE id = :id LIMIT 1"
   ByRuleId = many "SELECT #{COLUMNS} FROM rule_translations WHERE rule_id = :rule_id ORDER BY language ASC, id ASC"
+  ByLanguageLength = many "SELECT #{COLUMNS} FROM rule_translations ORDER BY LENGTH(language) DESC, id ASC"
+  ForLocale = many "SELECT #{COLUMNS} FROM rule_translations WHERE language = :language ORDER BY id ASC"
   ByRuleIdForLocale = many <<~SQL
     SELECT #{COLUMNS} FROM rule_translations
     WHERE rule_id = :rule_id AND language = :language

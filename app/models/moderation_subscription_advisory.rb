@@ -193,6 +193,13 @@ class ModerationSubscriptionAdvisory
       @none = false
     end
 
+    def create!(attributes = {})
+      owner = @filters.fetch(:moderation_subscription_id)
+      record = ModerationSubscriptionAdvisory.create!(attributes.merge(moderation_subscription_id: owner))
+      @loaded = nil
+      record
+    end
+
     def none!
       @none = true
       @loaded = []

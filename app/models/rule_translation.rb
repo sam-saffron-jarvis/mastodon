@@ -81,9 +81,8 @@ class RuleTranslation
       Collection.new(rule_id: nil, language: I18n::Locale::Tag.tag(locale).to_a.first)
     end
 
-    def by_language_length
-      Collection.new
-    end
+    def all = Collection.new
+    def by_language_length = all.by_language_length
   end
 
   class Collection
@@ -102,16 +101,20 @@ class RuleTranslation
 
     def to_a
       rows = RuleTranslation.read do |db|
-        if @language
+        if @language && @rule_id
           RuleTranslationQueries::ByRuleIdForLocale.call(db, rule_id: @rule_id, language: @language)
+        elsif @language
+          RuleTranslationQueries::ForLocale.call(db, language: @language)
         elsif @rule_id
           RuleTranslationQueries::ByRuleId.call(db, rule_id: @rule_id)
         else
-          []
+          RuleTranslationQueries::ByLanguageLength.call(db)
         end
       end
       rows.map { |row| RuleTranslation.from_row(row) }
     end
+
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
 
     def each(&block)
       return to_a.each unless block
@@ -119,6 +122,7 @@ class RuleTranslation
       to_a.each(&block)
     end
 
+    alias to_ary to_a
     def first = to_a.first
     def empty? = to_a.empty?
     def size = to_a.size
