@@ -53,7 +53,7 @@ class StatusCacheHydrator
   end
 
   def fill_status_payload(payload, status, account, nested: false, fresh: true)
-    reblogged = Status.where(account_id: account.id, reblog_of_id: status.id).exists?
+    reblogged = Reblogs::Persistence.find_owned(account.id, status.id).present?
     favourited = FavouriteRepository.status_ids(account.id, [status.id]).any?
     bookmarked = BookmarkRepository.status_ids(account.id, [status.id]).any?
     muted = status.conversation_id.present? && ConversationMutes.muting?(account.id, status.conversation_id)

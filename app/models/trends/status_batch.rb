@@ -22,7 +22,7 @@ class Trends::StatusBatch
   private
 
   def statuses
-    @statuses ||= Status.where(id: status_ids)
+    @statuses ||= Status.by_ids(status_ids)
   end
 
   def status_accounts
@@ -60,7 +60,7 @@ class Trends::StatusBatch
   end
 
   def set_trendable!(value)
-    ids = statuses.ids
+    ids = statuses.map(&:id)
     return if ids.empty?
 
     Status.write { |db| RankedTrendQueries::SetStatusTrendable.call(db, ids: ids, trendable: value) }

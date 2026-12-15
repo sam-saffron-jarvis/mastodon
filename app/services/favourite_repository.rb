@@ -26,7 +26,7 @@ class FavouriteRepository
 
     def preload_statuses(ids)
       rows = run(Queries::ByIds, ids: ids)
-      statuses = Status.where(id: rows.map(&:status_id)).index_by(&:id)
+      statuses = Status.by_ids(rows.map(&:status_id)).index_by(&:id)
       rows.to_h do |row|
         entry = FavouriteEntry.new(row)
         entry.status = statuses[row.status_id]

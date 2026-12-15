@@ -229,7 +229,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(id: status_id.to_s, text: 'Original status')
-      expect(Status.with_discarded.find(status_id)).to be_discarded
+      expect(Status.find_including_discarded!(status_id)).to be_discarded
       expect(StatusStat.find_by(status_id: status_id)).to have_attributes(reblogs_count: 0, replies_count: 0)
       expect(RemovalWorker).to have_enqueued_sidekiq_job(status_id, { 'redraft' => true }).once
     end
@@ -256,7 +256,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
-      expect(Status.with_discarded.find(boost.id)).to be_discarded
+      expect(Status.find_including_discarded!(boost.id)).to be_discarded
 
       # With no kept boost the second request returns the currently persisted
       # count; only the removal worker owns the eventual decrement.

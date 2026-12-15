@@ -516,11 +516,11 @@ RSpec.describe Mastodon::CLI::Maintenance do
               'Restoring statuses indexes',
               'Finished!'
             )
-            .and change(duplicate_statuses, :count).from(2).to(1)
+            .and change { duplicate_statuses.count }.from(2).to(1)
         end
 
         def duplicate_statuses
-          Status.where(uri: uri)
+          Status.by_uris([uri])
         end
 
         def prepare_duplicate_data

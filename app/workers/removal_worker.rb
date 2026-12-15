@@ -4,7 +4,7 @@ class RemovalWorker
   include Sidekiq::Worker
 
   def perform(status_id, options = {})
-    RemoveStatusService.new.call(Status.with_discarded.find(status_id), **options.symbolize_keys)
+    RemoveStatusService.new.call(Status.find_including_discarded!(status_id), **options.symbolize_keys)
   rescue Mastodon::Persistence::RecordNotFound
     true
   end

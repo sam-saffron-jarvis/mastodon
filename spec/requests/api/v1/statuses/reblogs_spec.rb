@@ -40,7 +40,7 @@ RSpec.describe 'API V1 Statuses Reblogs' do
       post "/api/v1/statuses/#{original.id}/unreblog", headers: headers
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(id: original.id.to_s, favourited: true, reblogged: false, bookmarked: true)
-      expect(Status.with_discarded.find(owned.id)).to be_discarded
+      expect(Status.find_including_discarded!(owned.id)).to be_discarded
       expect(RemovalWorker).to have_enqueued_sidekiq_job(owned.id).once
 
       post "/api/v1/statuses/#{original.id}/unreblog", headers: headers

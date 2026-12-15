@@ -144,7 +144,7 @@ class UserMailer < Devise::Mailer
     @tag_authors = welcome_tag_authors(@tags.map(&:id).uniq)
     @has_account_fields = @resource.account.display_name.present? || @resource.account.note.present? || @resource.account.avatar.present?
     @has_active_relationships = @resource.account.active_relationships.exists?
-    @has_statuses = @resource.account.statuses.exists?
+    @has_statuses = Status.account_has_statuses?(@resource.account.id)
 
     I18n.with_locale(locale) do
       mail subject: default_i18n_subject

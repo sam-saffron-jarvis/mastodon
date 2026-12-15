@@ -109,7 +109,7 @@ class BookmarkRepository
       ids = run(Queries::ExportStatusIds, account_id: bigint(account_id))
       return if ids.empty?
 
-      statuses = Status.where(id: ids).index_by(&:id)
+      statuses = Status.by_ids(ids).index_by(&:id)
       ids.each do |id|
         status = statuses[id]
         yield status if status
@@ -224,7 +224,7 @@ class BookmarkRepository
     def attach_statuses(entries)
       return if entries.empty?
 
-      statuses = Status.where(id: entries.map(&:status_id)).index_by(&:id)
+      statuses = Status.by_ids(entries.map(&:status_id)).index_by(&:id)
       entries.each { |bookmark| bookmark.status = statuses[bookmark.status_id] }
     end
 

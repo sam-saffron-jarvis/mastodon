@@ -58,7 +58,7 @@ module Admin
     end
 
     def set_status
-      @status = @account.statuses.find(params[:id])
+      @status = Status.find_for_account!(@account.id, params[:id])
     end
 
     def set_statuses

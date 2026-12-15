@@ -597,7 +597,7 @@ RSpec.describe '/api/v1/statuses' do
         subject
 
         expect(response).to have_http_status(:ok)
-        expect(Status.with_discarded.find(boost.id)).to be_discarded
+        expect(Status.find_including_discarded!(boost.id)).to be_discarded
         expect(StatusPin.for_status(status.id)).to be_nil
         expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true }).once
         expect(RemovalWorker).not_to have_enqueued_sidekiq_job(boost.id)
@@ -617,8 +617,8 @@ RSpec.describe '/api/v1/statuses' do
           subject
 
           expect(response).to have_http_status(:ok)
-          expect(Status.with_discarded.find(status.id)).to be_discarded
-          expect(Status.with_discarded.find(boost.id)).to be_discarded
+          expect(Status.find_including_discarded!(status.id)).to be_discarded
+          expect(Status.find_including_discarded!(boost.id)).to be_discarded
           expect(StatusPin.for_status(status.id)).to be_nil
           expect(RemovalWorker).not_to have_enqueued_sidekiq_job
           raise ActiveRecord::Rollback
@@ -646,8 +646,8 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         expect { subject }.to raise_error(ActiveRecord::ConnectionFailed, 'lost status delete COMMIT reply')
-        expect(Status.with_discarded.find(status.id)).to be_discarded
-        expect(Status.with_discarded.find(boost.id)).to be_discarded
+        expect(Status.find_including_discarded!(status.id)).to be_discarded
+        expect(Status.find_including_discarded!(boost.id)).to be_discarded
         expect(StatusPin.for_status(status.id)).to be_nil
         expect(RemovalWorker).not_to have_enqueued_sidekiq_job
       end

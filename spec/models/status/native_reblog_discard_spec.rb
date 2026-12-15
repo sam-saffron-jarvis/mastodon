@@ -13,7 +13,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
     now = boost.updated_at.floor + 10.seconds
     travel_to(now) do
       expect(undo).to have_attributes(original: have_attributes(id: target.id), count: 0)
-      expect(Status.with_discarded.find(boost.id)).to have_attributes(deleted_at: now, updated_at: now)
+      expect(Status.find_including_discarded!(boost.id)).to have_attributes(deleted_at: now, updated_at: now)
       expect(target.reload.reblogs_count).to eq(1)
       expect(RemovalWorker).to have_enqueued_sidekiq_job(boost.id).once
     end
@@ -21,7 +21,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
     RemovalWorker.new.perform(boost.id)
     RemovalWorker.new.perform(boost.id)
     expect(target.reload.reblogs_count).to eq(0)
-    expect { Status.with_discarded.find(boost.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    expect { Status.find_including_discarded!(boost.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
   end
 
   it 'runs the local update webhook before the confirmed removal intent', :aggregate_failures do
@@ -30,7 +30,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
 
     ApplicationRecord.transaction do
       expect(undo.count).to eq(0)
-      expect(Status.with_discarded.find(boost.id)).to be_discarded
+      expect(Status.find_including_discarded!(boost.id)).to be_discarded
       expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.updated', 'Status', boost.id)
       expect(RemovalWorker).not_to have_enqueued_sidekiq_job
     end
@@ -42,7 +42,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
   it 'leaves the original and worker untouched when the caller rolls back', :aggregate_failures do
     ApplicationRecord.transaction do
       expect(undo.count).to eq(0)
-      expect(Status.with_discarded.find(boost.id)).to be_discarded
+      expect(Status.find_including_discarded!(boost.id)).to be_discarded
       expect(RemovalWorker).not_to have_enqueued_sidekiq_job
       raise ActiveRecord::Rollback
     end
@@ -68,7 +68,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
     end
 
     expect(undo.count).to eq(1)
-    expect(Status.with_discarded.find(boost.id)).to have_attributes(deleted_at: discarded_at, updated_at: discarded_at)
+    expect(Status.find_including_discarded!(boost.id)).to have_attributes(deleted_at: discarded_at, updated_at: discarded_at)
     expect(RemovalWorker).not_to have_enqueued_sidekiq_job
   end
 
@@ -94,7 +94,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
     end
 
     expect { undo }.to raise_error(ActiveRecord::ConnectionFailed, 'lost unreblog COMMIT reply')
-    expect(Status.with_discarded.find(boost.id)).to be_discarded
+    expect(Status.find_including_discarded!(boost.id)).to be_discarded
     expect(RemovalWorker).not_to have_enqueued_sidekiq_job
     expect(described_class.new.call(account, target.id).count).to eq(1)
     expect(RemovalWorker).not_to have_enqueued_sidekiq_job

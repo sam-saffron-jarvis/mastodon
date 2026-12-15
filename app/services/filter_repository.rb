@@ -82,7 +82,7 @@ class FilterRepository
   end
 
   def attach_statuses(rules)
-    statuses = Status.where(id: rules.map(&:status_id)).index_by(&:id)
+    statuses = Status.by_ids(rules.map(&:status_id)).index_by(&:id)
     rules.each { |rule| rule.status = statuses[rule.status_id] }
   end
 
@@ -257,7 +257,7 @@ class FilterRepository
     category = create!(Filters::Category.new(title: data['title'], context: data['context']))
     replace_import_keywords!(category.id, data['keywords_attributes'])
     action = data['action'].to_sym
-    status_ids = Status.where(uri: data['statuses']).ids
+    status_ids = Status.by_uris(data['statuses']).map(&:id)
     add_import_statuses!(category.id, status_ids) if status_ids.any?
     update!(category.id, action:, expires_at: data['expires_at'])
   end

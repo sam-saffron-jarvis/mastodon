@@ -37,6 +37,10 @@ module StatusGraphQueries
     ORDER BY s.id DESC LIMIT :limit
   SQL
 
+  HasKeptAccountStatuses = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM statuses WHERE account_id = :account_id AND deleted_at IS NULL)
+  SQL
+
   CountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE deleted_at IS NULL'
   CountAccountStatuses = value 'SELECT COUNT(*) FROM statuses WHERE account_id = :account_id /*kept*/'
   CountAccountStatuses.optional(:kept, 'AND deleted_at IS NULL')

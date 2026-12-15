@@ -128,37 +128,4 @@ class PublicFeed
     options[:only_media]
   end
 
-  def public_scope
-    Status.public_visibility.joins(:account).merge(Account.without_suspended.without_silenced)
-  end
-
-  def local_only_scope
-    Status.local
-  end
-
-  def remote_only_scope
-    Status.remote
-  end
-
-  def without_replies_scope
-    Status.without_replies
-  end
-
-  def without_reblogs_scope
-    Status.without_reblogs
-  end
-
-  def media_only_scope
-    Status.joins(:media_attachments).group(:id)
-  end
-
-  def language_scope
-    Status.where(language: account.chosen_languages)
-  end
-
-  def account_filters_scope
-    Status.not_excluded_by_account(account).tap do |scope|
-      scope.merge!(Status.not_domain_blocked_by_account(account)) unless local_only?
-    end
-  end
 end

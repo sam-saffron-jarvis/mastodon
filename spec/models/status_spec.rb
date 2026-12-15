@@ -9,6 +9,17 @@ RSpec.describe Status do
   let(:bob)   { Fabricate(:account, username: 'bob') }
   let(:other) { Fabricate(:status, account: bob, text: 'Skulls for the skull god! The enemy\'s gates are sideways!') }
 
+  describe '.find_for_account!' do
+    it 'finds only kept statuses owned by the requested account', :aggregate_failures do
+      expect(described_class.find_for_account!(alice.id, subject.id.to_s)).to eq(subject)
+      expect { described_class.find_for_account!(bob.id, subject.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+
+      subject.update_column(:deleted_at, Time.current)
+      expect { described_class.find_for_account!(alice.id, subject.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(described_class.find_including_discarded!(subject.id)).to eq(subject)
+    end
+  end
+
   describe '#edits' do
     it 'reads new revisions in order without including edits for another status', :aggregate_failures do
       first = StatusEdit.create!(status: subject, account: alice, text: 'First')

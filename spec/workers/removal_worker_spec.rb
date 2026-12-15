@@ -15,8 +15,8 @@ RSpec.describe RemovalWorker do
 
     2.times { worker.perform(status.id, { 'redraft' => true }) }
 
-    expect(Status.with_discarded.find_by(id: status.id)).to be_nil
-    expect(Status.with_discarded.find_by(id: boost.id)).to be_nil
+    expect(Status.find_unscoped(status.id)).to be_nil
+    expect(Status.find_unscoped(boost.id)).to be_nil
     expect(MediaAttachment.find(media.id)).to have_attributes(account_id: account.id, status_id: nil)
     expect(account.reload.statuses_count).to eq(0)
     expect(booster.reload.statuses_count).to eq(0)

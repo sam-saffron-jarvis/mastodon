@@ -50,7 +50,7 @@ RSpec.describe 'Reblog and unreblog bearer authorization', :clean_committed_reco
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: target.id.to_s, reblogged: false, reblogs_count: 0)
     expect(labels.index(token_read)).to be < labels.index(boost_read)
-    expect(Status.with_discarded.find(boost.id)).to be_discarded
+    expect(Status.find_including_discarded!(boost.id)).to be_discarded
 
     request_status_action('unreblog')
     expect(response).to have_http_status(:ok)

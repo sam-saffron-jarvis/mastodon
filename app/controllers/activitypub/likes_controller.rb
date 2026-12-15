@@ -20,7 +20,7 @@ class ActivityPub::LikesController < ActivityPub::BaseController
   end
 
   def set_status
-    @status = @account.statuses.find(params[:status_id])
+    @status = Status.find_for_account!(@account.id, params[:status_id])
     authorize @status, :show?
   rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found

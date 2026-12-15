@@ -159,7 +159,7 @@ RSpec.describe UpdateStatusService do
 
       expect { subject.call(stale_status, stale_status.account_id, text: 'Must not return') }
         .to raise_error(Mastodon::Persistence::RecordNotFound)
-      removed = Status.with_discarded.find(status_id)
+      removed = Status.find_including_discarded!(status_id)
       expect(removed).to have_attributes(text: 'Original #before', discarded?: true)
       expect(removed.edits).to be_empty
       expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job

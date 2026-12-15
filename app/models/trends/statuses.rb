@@ -50,7 +50,7 @@ class Trends::Statuses < Trends::Base
     end
 
     recently_used_ids(at_time).each_slice(BATCH_SIZE) do |ids|
-      calculate_scores(Status.where(id: ids), at_time)
+      calculate_scores(Status.by_ids(ids), at_time)
     end
 
     StatusTrend.recalculate_ordered_rank

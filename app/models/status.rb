@@ -1281,6 +1281,45 @@ class Status
       read { |db| StatusGraphQueries::FindStatuses.call(db, ids: cast) }.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
+    def by_ids(ids)
+      cast_ids = Array(ids).filter_map { |id| cast_id(id.is_a?(Status) ? id.id : id) }
+      read { |db| StatusGraphQueries::StatusesByIds.call(db, ids: cast_ids) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def by_uris(uris)
+      read { |db| StatusGraphQueries::StatusesByUri.call(db, uris: Array(uris).compact) }.map { |row| instantiate(row.to_h) }
+    end
+
+    def find_for_account!(account_id, id)
+      find_by(account_id: account_id, id: id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
+    end
+
+    def find_including_discarded!(id)
+      find_unscoped(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
+    end
+
+    # CLI removal has already selected the IDs in a separate, bounded batch.
+    # Purging bypasses callbacks and includes rows discarded since selection.
+    def purge_ids(ids)
+      cast_ids = ids.filter_map { |id| cast_id(id) }
+      return 0 if cast_ids.empty?
+
+      write { |db| BatchedRemoveStatusQueries::DeleteStatusesByIds.call(db, ids: cast_ids) }
+    end
+
+    def account_has_statuses?(account_id)
+      read { |db| StatusGraphQueries::HasKeptAccountStatuses.call(db, account_id: account_id) }
+    end
+
+    def kept_count_for_account(account_id)
+      read { |db| StatusGraphQueries::CountAccountStatuses.variant(:kept).call(db, account_id: account_id) }
+    end
+
+    def latest_for_account(account_id)
+      read { |db| StatusGraphQueries::StatusesByAccount.call(db, account_id: account_id, limit: 1) }
+        .map { |row| instantiate(row.to_h) }.first
+    end
+
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       if attrs.key?(:account) && !attrs.key?(:account_id)

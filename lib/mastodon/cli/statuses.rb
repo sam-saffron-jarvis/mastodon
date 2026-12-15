@@ -86,7 +86,7 @@ module Mastodon::CLI
       scope.reorder(nil).in_batches(of: options[:batch_size]) do |relation|
         ids        = relation.pluck(:id)
         processed += ids.count
-        removed   += Status.unscoped.where(id: ids).delete_all
+        removed   += Status.purge_ids(ids)
         progress.increment
       end
 
