@@ -20,27 +20,9 @@ module UnavailableDomainQueries
     SELECT domain FROM unavailable_domains WHERE domain = ANY(:domains::varchar[])
   SQL
 
-  Rows = many <<~SQL
-    SELECT {columns} FROM unavailable_domains
-    WHERE TRUE /*id*/ /*domain*/
-    ORDER BY id /*order*/
-  SQL
-
-  Rows.optional(:id, 'AND id = ANY(:ids::bigint[])')
-    .optional(:domain, 'AND domain = ANY(:domains::varchar[])')
-    .optional(:descending, order: 'DESC')
-    .optional(:ascending, order: 'ASC')
-
   Insert = one <<~SQL
     INSERT INTO unavailable_domains (domain, created_at, updated_at)
     VALUES (:domain, :created_at, :updated_at)
-    RETURNING {columns}
-  SQL
-
-  Update = one <<~SQL
-    UPDATE unavailable_domains
-    SET domain = :domain, updated_at = :updated_at
-    WHERE id = :id
     RETURNING {columns}
   SQL
 

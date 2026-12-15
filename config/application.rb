@@ -530,7 +530,6 @@ module Mastodon
         RelayPreferenceQueries::Upsert
         RelayPreferenceQueries::UpsertAll
         UnavailableDomainQueries::Insert
-        UnavailableDomainQueries::Update
         UnavailableDomainQueries::Delete
         DomainBlockQueries::Insert
         DomainBlockQueries::Update

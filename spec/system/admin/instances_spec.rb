@@ -98,7 +98,7 @@ RSpec.describe 'Admin Instances' do
       visit admin_instance_path(domain)
 
       expect { click_on I18n.t('admin.instances.delivery.restart') }
-        .to change { UnavailableDomain.exists?(domain: domain) }.from(true).to(false)
+        .to change { UnavailableDomain.unavailable?(domain) }.from(true).to(false)
         .and change(tracker, :days).from(1).to(0)
 
       expect(page)
@@ -113,7 +113,7 @@ RSpec.describe 'Admin Instances' do
       visit admin_instance_path(domain)
 
       expect { click_on I18n.t('admin.instances.delivery.stop') }
-        .to change { UnavailableDomain.exists?(domain: domain) }.from(false).to(true)
+        .to change { UnavailableDomain.unavailable?(domain) }.from(false).to(true)
 
       expect(page)
         .to have_current_path(admin_instance_path(domain))

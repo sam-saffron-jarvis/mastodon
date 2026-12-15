@@ -420,6 +420,23 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
       end
 
+      context 'with duplicate unavailable domains' do
+        before do
+          ActiveRecord::Base.connection.remove_index :unavailable_domains, :domain
+        end
+
+        it 'keeps the newest historical row and preserves unrelated domains' do
+          model = described_class::UnavailableDomain
+          older = model.create!(domain: 'unavailable.example')
+          newer = model.create!(domain: older.domain)
+          unrelated = model.create!(domain: 'foreign.example')
+
+          expect { subject }.to output_results('Deduplicating unavailable_domains', 'Restoring unavailable_domains indexes', 'Finished!')
+
+          expect(model.order(:id)).to contain_exactly(newer, unrelated)
+        end
+      end
+
       context 'with duplicate email_domain_blocks' do
         before do
           prepare_duplicate_data

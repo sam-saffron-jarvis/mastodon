@@ -114,6 +114,17 @@ RSpec.describe DeliveryFailureTracker do
     end
   end
 
+  describe '.warning_domains_map' do
+    it 'returns warnings only for the requested available domains' do
+      redis.sadd('exhausted_deliveries:warning.example', '20261214')
+      redis.sadd('exhausted_deliveries:unavailable.example', '20261214')
+      redis.sadd('exhausted_deliveries:foreign.example', '20261214')
+      Fabricate(:unavailable_domain, domain: 'unavailable.example')
+
+      expect(described_class.warning_domains_map(%w(warning.example unavailable.example healthy.example))).to eq({ 'warning.example' => 1 })
+    end
+  end
+
   describe '.reset!' do
     before do
       Fabricate(:unavailable_domain, domain: 'foo.bar')

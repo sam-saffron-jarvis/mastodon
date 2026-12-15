@@ -55,50 +55,33 @@ class UnavailableDomain
       @model_name ||= ActiveModel::Name.new(self, nil, name)
     end
 
-    def domain_variants(domain)
-      segments = domain.to_s.split('.')
-      Array.new(segments.size) { |i| segments[i..].join('.') }
-    end
-
-    def find_by(attributes = nil, **keywords)
-      attributes = (attributes || {}).merge(keywords).symbolize_keys
-      row = if attributes.key?(:id)
-              id = cast_id(attributes[:id])
-              return nil unless id && ID_RANGE.cover?(id)
-
-              read { |db| UnavailableDomainQueries::Find.call(db, id: id) }
-            elsif attributes.key?(:domain)
-              read { |db| UnavailableDomainQueries::FindByDomain.call(db, domain: attributes[:domain]) }
-            end
+    def for_domain(domain)
+      row = read { |db| UnavailableDomainQueries::FindByDomain.call(db, domain:) }
       from_row(row) if row
     end
 
-    def exists?(attributes = nil, **keywords)
-      attributes = (attributes || {}).merge(keywords).symbolize_keys
-      if attributes.key?(:domain)
-        read { |db| !UnavailableDomainQueries::ExistsByDomain.call(db, domain: attributes[:domain]).nil? }
-      elsif attributes.key?(:id)
-        !find_by(id: attributes[:id]).nil?
-      else
-        false
-      end
+    def unavailable?(domain)
+      read { |db| !UnavailableDomainQueries::ExistsByDomain.call(db, domain:).nil? }
     end
 
     def find(id)
-      record = find_by(id: id)
-      return record if record
+      cast = cast_id(id)
+      if cast && ID_RANGE.cover?(cast)
+        row = read { |db| UnavailableDomainQueries::Find.call(db, id: cast) }
+        return from_row(row) if row
+      end
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find UnavailableDomain with 'id'=#{id.inspect}"
     end
 
-    def where(attributes = {})
-      Collection.new.tap { |c| c.apply_where(attributes) }
+    def domains
+      read { |db| UnavailableDomainQueries::Domains.call(db) }
     end
 
-    def pluck(column)
-      raise ArgumentError, "Unsupported pluck column: #{column}" unless column.to_sym == :domain
+    def matching_domains(domains)
+      return [] if domains.empty?
 
-      read { |db| UnavailableDomainQueries::Domains.call(db) }
+      read { |db| UnavailableDomainQueries::MatchingDomains.call(db, domains:) }
     end
 
     def create(attributes = nil)
@@ -144,95 +127,6 @@ class UnavailableDomain
       raise unless target
 
       raise target, "#{e.class}: #{e.message}"
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize
-      @filters = {}
-      @order = nil
-    end
-
-    def apply_where(attributes)
-      attributes.to_h.symbolize_keys.each do |key, value|
-        case key
-        when :domain
-          @filters[:domains] = Array(value)
-        when :id
-          @filters[:ids] = Array(value).map(&:to_i)
-        else
-          raise ArgumentError, "Unsupported UnavailableDomain.where key: #{key.inspect}"
-        end
-      end
-      self
-    end
-
-    def order(attributes = {})
-      @order = attributes[:id]&.to_s
-      self
-    end
-
-    def pluck(column)
-      raise ArgumentError, "Unsupported pluck column: #{column}" unless column.to_sym == :domain
-
-      rows = load
-      rows.map(&:domain)
-    end
-
-    def delete_all
-      rows = to_a
-      return 0 if rows.empty?
-
-      UnavailableDomain.transaction do |db|
-        rows.sum { |row| UnavailableDomainQueries::Delete.call(db, id: row.id) }
-      end
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @loaded ||= load
-    end
-    alias to_ary to_a
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    private
-
-    def load
-      parts = []
-      args = {}
-      if @filters.key?(:domains)
-        parts << :domain
-        args[:domains] = @filters[:domains]
-      end
-      if @filters.key?(:ids)
-        parts << :id
-        args[:ids] = @filters[:ids]
-      end
-      parts << :descending if @order == 'desc'
-      parts << :ascending if @order == 'asc'
-      rows = UnavailableDomain.read { |db| UnavailableDomainQueries::Rows.variant(*parts).call(db, **args) }
-      rows.map { |row| UnavailableDomain.from_row(row) }
     end
   end
 

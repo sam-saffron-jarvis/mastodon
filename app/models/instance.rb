@@ -142,7 +142,7 @@ class Instance
   def unavailable_domain
     return @unavailable_domain if defined?(@unavailable_domain)
 
-    @unavailable_domain = UnavailableDomain.find_by(domain: domain)
+    @unavailable_domain = UnavailableDomain.for_domain(domain)
   end
 
   def domain_allow

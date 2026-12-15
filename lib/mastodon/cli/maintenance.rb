@@ -45,6 +45,10 @@ module Mastodon::CLI
     class SeveredRelationship < ApplicationRecord; end
     class TagFollow < ApplicationRecord; end
 
+    class UnavailableDomain < ApplicationRecord
+      after_destroy_commit { Rails.cache.delete('unavailable_domains') }
+    end
+
     class DomainBlock < ApplicationRecord
       enum :severity, { silence: 0, suspend: 1, noop: 2 }
       scope :by_severity, -> { in_order_of(:severity, %w(noop silence suspend)).order(:domain) }
