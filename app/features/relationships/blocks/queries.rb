@@ -7,6 +7,38 @@ module Relationships
 
       fragment :fields, 'id, account_id, target_account_id, uri, created_at, updated_at'
 
+      ExistsPair = value 'SELECT 1 AS one FROM blocks WHERE account_id = :account_id AND target_account_id = :target_account_id LIMIT 1'
+      Insert = one <<~SQL.squish
+        INSERT INTO blocks (uri, created_at, updated_at, account_id, target_account_id)
+        VALUES (:uri, :created_at, :updated_at, :account_id, :target_account_id)
+        RETURNING id, created_at, updated_at
+      SQL
+      InsertWithId = one <<~SQL.squish
+        INSERT INTO blocks (id, uri, created_at, updated_at, account_id, target_account_id)
+        VALUES (:id, :uri, :created_at, :updated_at, :account_id, :target_account_id)
+        RETURNING id, created_at, updated_at
+      SQL
+      UpdateAll = one <<~SQL.squish
+        UPDATE blocks SET uri = :uri, updated_at = :updated_at, account_id = :account_id, target_account_id = :target_account_id
+        WHERE id = :id RETURNING id, updated_at
+      SQL
+      Delete = exec 'DELETE FROM blocks WHERE id = :id'
+
+      Outgoing = many 'SELECT {fields} FROM blocks WHERE account_id = :account_id'
+      Incoming = many 'SELECT {fields} FROM blocks WHERE target_account_id = :target_account_id'
+      LocalBlockers = many <<~SQL
+        SELECT {fields} FROM blocks b WHERE target_account_id = :target_account_id
+          AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = b.account_id AND a.domain IS NULL)
+      SQL
+      AllTargets = column 'SELECT target_account_id FROM blocks WHERE account_id = :account_id'
+      Targets = column 'SELECT target_account_id FROM blocks WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[])'
+      Sources = column 'SELECT account_id FROM blocks WHERE target_account_id = :target_account_id AND account_id = ANY(:ids::bigint[])'
+      Excluded = column <<~SQL
+        SELECT target_account_id FROM blocks WHERE account_id = :account_id
+        UNION ALL
+        SELECT account_id FROM blocks WHERE target_account_id = :account_id
+      SQL
+
       ByPair = one 'SELECT {fields} FROM blocks WHERE account_id = :account_id AND target_account_id = :target_account_id'
       ByFederationUri = one 'SELECT {fields} FROM blocks WHERE account_id = :account_id AND uri = :uri LIMIT 1'
 

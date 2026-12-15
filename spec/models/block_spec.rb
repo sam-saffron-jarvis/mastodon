@@ -57,7 +57,7 @@ RSpec.describe Block do
 
     expect(account.block!(target, uri: 'https://example.org/blocks/repeated'))
       .to have_attributes(id: original.id, uri: original.uri)
-    expect(account.block_relationships.count).to eq(1)
+    expect(Block.blocked_ids(account.id).size).to eq(1)
   end
 
   it 'does not remove a refreshed block when an obsolete federation URI is undone', :aggregate_failures do

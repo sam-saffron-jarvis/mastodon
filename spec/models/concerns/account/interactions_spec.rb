@@ -18,7 +18,7 @@ RSpec.describe Account, 'interactions' do
     it 'creates and returns Block' do
       expect do
         expect(account.block!(target_account)).to be_a Block
-      end.to change { account.block_relationships.count }.by 1
+      end.to change { Block.blocked_ids(account.id).size }.by 1
     end
   end
 
@@ -204,7 +204,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when blocking target_account' do
       it 'returns destroyed Block' do
-        account.block_relationships.create(target_account: target_account)
+        account.block!(target_account)
         expect(subject).to be_a Block
         expect(subject).to be_destroyed
       end
@@ -352,7 +352,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when blocking target_account' do
       before do
-        account.block_relationships.create(target_account: target_account)
+        account.block!(target_account)
       end
 
       it 'returns true' do
@@ -386,7 +386,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when blocked by target_account' do
       before do
-        target_account.block_relationships.create(target_account: account)
+        target_account.block!(account)
       end
 
       it 'returns true' do
@@ -455,7 +455,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when blocking target_account' do
       before do
-        account.block_relationships.create(target_account: target_account)
+        account.block!(target_account)
       end
 
       it 'returns true' do

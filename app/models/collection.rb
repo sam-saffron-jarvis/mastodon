@@ -130,7 +130,7 @@ class Collection
       items = items.select { |i| i.accepted? || i.pending? } if account == self.account
       items = items.select(&:accepted?) unless account == self.account
       if account
-        blocked_ids = Block.where(account_id: account.id).to_a.map(&:target_account_id)
+        blocked_ids = Block.blocked_ids(account.id)
         items = items.reject { |i| blocked_ids.include?(i.account_id) } if blocked_ids.any?
       end
       if include_accounts

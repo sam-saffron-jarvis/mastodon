@@ -1951,6 +1951,9 @@ class Account
       elsif klass == Report
         reports = column == :account_id ? Report.filed_by_account(id) : Report.targeting_account(id)
         reports.each(&:destroy)
+      elsif klass == Block
+        blocks = column == :account_id ? Block.outgoing(id) : Block.incoming(id)
+        blocks.each(&:destroy)
       elsif klass.respond_to?(:where)
         klass.where(column => id).destroy_all
       end
@@ -2151,8 +2154,6 @@ class Account
   def domain_blocks = AccountDomainBlock.where(account_id: id)
   def active_relationships = Follow.where(account_id: id)
   def passive_relationships = Follow.where(target_account_id: id)
-  def block_relationships = Block.where(account_id: id)
-  def blocked_by_relationships = Block.where(target_account_id: id)
   def severed_relationships = SeveredRelationship.for_local_account(id)
   def account_aliases = AccountAlias.where(account_id: id) rescue []
 
@@ -2420,7 +2421,7 @@ class Account
 
   def excluded_from_timeline_account_ids
     Rails.cache.fetch("exclude_account_ids_for:#{id}") do
-      block_relationships.pluck(:target_account_id) + blocked_by_relationships.pluck(:account_id) + NativeMute.excluded_ids(id)
+      Block.excluded_ids(id) + NativeMute.excluded_ids(id)
     end
   end
 

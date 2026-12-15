@@ -100,7 +100,7 @@ class ProcessMentionsService < BaseService
   end
 
   def blocked_account_ids_for(account_ids)
-    @status.account.block_relationships.where(target_account_id: account_ids).pluck(:target_account_id)
+    Block.blocked_ids(@status.account_id, account_ids)
   end
 
   def silence_mentions(mentions)

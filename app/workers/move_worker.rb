@@ -124,7 +124,7 @@ class MoveWorker
   end
 
   def carry_blocks_over!
-    @source_account.blocked_by_relationships.where(account_id: Account.local.pluck(:id)).find_each do |block|
+    Block.local_blockers(@source_account.id).each do |block|
       unless skip_block_move?(block)
         BlockService.new.call(block.account, @target_account)
         add_account_note_if_needed!(block.account) { I18n.t('move_handler.carry_blocks_over_text', acct: @source_account.acct) }

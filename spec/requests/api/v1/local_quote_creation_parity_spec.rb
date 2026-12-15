@@ -217,7 +217,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'does not sample the outgoing block before the incoming predicate finishes', :aggregate_failures do
     pairs = []
-    allow(BlockQueries::ExistsPair).to receive(:call).and_wrap_original do |lookup, db, account_id:, target_account_id:|
+    allow(Relationships::Blocks::Queries::ExistsPair).to receive(:call).and_wrap_original do |lookup, db, account_id:, target_account_id:|
       lookup.call(db, account_id:, target_account_id:).tap do
         next unless [account_id, target_account_id].sort == [actor.id, quoted_status.account_id].sort
 
@@ -894,8 +894,8 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   def insert_block(account_id:, target_account_id:)
     now = Time.current.getutc.floor(6)
-    on_independent_connection('BlockQueries::Insert') do |db|
-      BlockQueries::Insert.call(db, account_id:, target_account_id:, uri: nil, created_at: now, updated_at: now)
+    on_independent_connection('Relationships::Blocks::Queries::Insert') do |db|
+      Relationships::Blocks::Queries::Insert.call(db, account_id:, target_account_id:, uri: nil, created_at: now, updated_at: now)
     end
   end
 

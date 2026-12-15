@@ -15,201 +15,8 @@ class Block
   attribute :account_id, :integer, limit: 8
   attribute :target_account_id, :integer, limit: 8
 
-  class Collection
-    include Enumerable
-    attr_reader :conditions, :parts, :binds
-
-    def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil, create_with = {})
-      @rows = rows
-      @conditions = conditions.dup
-      @parts = parts.dup
-      @binds = binds.dup
-      @loader = loader
-      @create_with = create_with.dup
-    end
-
-    def each(&b) = to_a.each(&b)
-    def to_a
-      @rows ||= @loader ? @loader.call(self) : []
-    end
-    alias to_ary to_a
-    def loaded? = !@rows.nil?
-    def empty? = to_a.empty?
-    def any?(*a, &b) = to_a.any?(*a, &b)
-    def first = to_a.first
-    def last = to_a.last
-    def size = to_a.size
-    alias length size
-    def count(*a, &b)
-      return to_a.count(*a, &b) if a.any? || b
-      @rows = nil if @loader
-
-      to_a.size
-    end
-    def exists?(conditions = nil)
-      conditions.nil? ? any? : where(conditions).any?
-    end
-    def find_by(conditions)
-      where(conditions).first
-    end
-    def find(id)
-      to_a.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Block with 'id'=#{id.inspect}")
-    end
-    def find_each(&b) = to_a.each(&b)
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-    def in_batches(of: 1000, &block)
-      return enum_for(:in_batches, of:) unless block
-
-      to_a.each_slice(of.to_i) { |batch| yield Collection.new(batch) }
-    end
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def ids = pluck(:id)
-    def reload
-      @rows = nil
-      to_a
-      self
-    end
-    def or(other)
-      Collection.new(to_a + (other.respond_to?(:to_a) ? other.to_a : []))
-    end
-    def where(conditions = nil)
-      return self if conditions.nil?
-
-      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-    end
-    def not(conditions)
-      dup_collection.tap do |scope|
-        conditions.each do |key, value|
-          part = case key.to_sym
-                 when :account_id then :except_account_ids
-                 when :target_account_id then :except_target_account_ids
-                 else raise ArgumentError, "Unsupported Block exclusion #{key.inspect}"
-                 end
-          ids = Array(value).filter_map { |item| cast_id(item) }
-          scope.parts << part
-          scope.binds[part] = (Array(scope.binds[part]) + ids).uniq
-        end
-      end
-    end
-
-    def create_with(attrs)
-      dup_collection.tap { |c| c.instance_variable_set(:@create_with, attrs) }
-    end
-    def find_or_create_by(conditions, &block)
-      existing = find_by(conditions)
-      return existing if existing
-
-      record = build(conditions)
-      yield record if block
-      record.save
-      record
-    end
-    def find_or_create_by!(conditions, &block)
-      existing = find_by(conditions)
-      return existing if existing
-
-      record = build(conditions)
-      yield record if block
-      record.save!
-      record
-    end
-    def build(attrs = {})
-      raise ArgumentError, 'cannot build from a non-scalar block scope' if parts.intersect?(%i(id_null account_ids target_account_ids except_account_ids except_target_account_ids))
-
-      Block.new(normalize_attributes(@create_with.merge(attrs)).merge(normalize_attributes(@conditions)))
-    end
-    def create(attrs = {}, &block)
-      record = build(attrs)
-      yield record if block
-      record.save
-      record
-    end
-    def create!(attrs = {}, &block)
-      record = build(attrs)
-      yield record if block
-      record.save!
-      record
-    end
-    def destroy_all
-      to_a.each(&:destroy)
-      0
-    end
-    def delete_all
-      to_a.each(&:delete)
-      0
-    end
-
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    protected
-
-    attr_reader :loader
-
-    private
-
-    def normalize_attributes(attrs)
-      attrs.transform_keys(&:to_sym).each_with_object({}) do |(k, v), out|
-        if %i(account target_account).include?(k)
-          out[:"#{k}_id"] = v.respond_to?(:id) ? v.id : v
-        else
-          out[k] = v
-        end
-      end
-    end
-
-    def dup_collection
-      Collection.new(@loader ? nil : @rows, @conditions, @parts, @binds, @loader, @create_with)
-    end
-
-    def apply_conditions(conditions)
-      conditions.each do |key, value|
-        case key.to_sym
-        when :id
-          apply_id_filter(:id, :ids, value)
-        when :account, :account_id
-          apply_id_filter(:account_id, :account_ids, value)
-        when :target_account, :target_account_id
-          apply_id_filter(:target_account_id, :target_account_ids, value)
-        when :uri
-          apply_filter(:uri, value)
-        else
-          raise NotImplementedError, "unsupported Block filter #{key}"
-        end
-      end
-      @rows = nil
-    end
-
-    def apply_id_filter(singular, plural, value)
-      if value.is_a?(Array)
-        ids = value.filter_map { |item| cast_id(item) }
-        ids &= binds[plural] if binds.key?(plural)
-        parts << plural
-        binds[plural] = ids
-      elsif (id = cast_id(value))
-        apply_filter(singular, id)
-      else
-        parts << :id_null
-      end
-    end
-
-    def cast_id(value)
-      Account.cast_id(value.is_a?(Account) ? value.id : value)
-    end
-
-    def apply_filter(key, value)
-      if binds.key?(key) && binds[key] != value
-        parts << :id_null
-      else
-        parts << key
-        binds[key] = value
-      end
-    end
-  end
+  Queries = Relationships::Blocks::Queries
+  private_constant :Queries
 
   class << self
     def table_name = 'blocks'
@@ -236,85 +43,52 @@ class Block
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
-    def find(id)
-      row = read { |db| BlockQueries::Find.call(db, id: id.to_i) }
-      return instantiate(row.attributes) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Block with 'id'=#{id.inspect}"
+    def outgoing(account_id)
+      read { |db| Queries::Outgoing.call(db, account_id:) }.map { |row| instantiate(row.to_h) }
     end
 
-    def find_by(attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.size == 1 && attrs.key?(:id)
-        return nil if attrs[:id].nil?
-
-        return find(attrs[:id])
-      end
-      where(attrs).first
-    rescue Mastodon::Persistence::RecordNotFound
-      nil
+    def incoming(target_account_id)
+      read { |db| Queries::Incoming.call(db, target_account_id:) }.map { |row| instantiate(row.to_h) }
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Block')
+    def local_blockers(target_account_id)
+      read { |db| Queries::LocalBlockers.call(db, target_account_id:) }.map { |row| instantiate(row.to_h) }
     end
 
-    def where(conditions = nil)
-      normalized = normalize_conditions(conditions || {})
-      base = Collection.new(nil, normalized, [], {}, method(:load_collection))
-      base = base.where(conditions) if conditions && !conditions.empty?
-      base
+    def blocked_ids(account_id, candidates = nil)
+      return read { |db| Queries::AllTargets.call(db, account_id:) } if candidates.nil?
+
+      ids = candidates.compact.uniq
+      return [] if ids.empty?
+
+      read { |db| Queries::Targets.call(db, account_id:, ids:) }
     end
 
-    def exists?(conditions = {})
-      where(conditions).exists?
+    def blocker_ids(target_account_id, candidates)
+      ids = candidates.compact.uniq
+      return [] if ids.empty?
+
+      read { |db| Queries::Sources.call(db, target_account_id:, ids:) }
     end
 
-    def any?
-      where.any?
+    def excluded_ids(account_id)
+      read { |db| Queries::Excluded.call(db, account_id:) }
     end
 
     def create(attributes = nil)
-      record = new(normalize_condition_keys(attributes))
+      record = new(attributes)
       record.save
       record
     end
 
     def create!(attributes = nil)
-      record = new(normalize_condition_keys(attributes))
+      record = new(attributes)
       record.save!
       record
     end
 
     def pair(account_id, target_account_id)
-      read { |db| BlockQueries::ExistsPair.call(db, account_id: account_id, target_account_id: target_account_id) }
-    end
-
-    def normalize_condition_keys(attributes)
-      return attributes unless attributes.is_a?(Hash)
-
-      attributes.transform_keys(&:to_sym).each_with_object({}) do |(k, v), out|
-        if %i(account target_account).include?(k)
-          out[:"#{k}_id"] = v.respond_to?(:id) ? v.id : v
-        else
-          out[k] = v
-        end
-      end
-    end
-
-    def normalize_conditions(conditions)
-      conditions.transform_keys(&:to_sym)
-    end
-
-    def load_collection(collection)
-      parts = collection.send(:parts).uniq
-      binds = collection.send(:binds)
-      rows = if parts.empty?
-               read { |db| BlockQueries::Collection.call(db) }
-             else
-               read { |db| BlockQueries::Collection.variant(*parts).call(db, **binds) }
-             end
-      rows.map { |row| instantiate(row.attributes) }
+      read { |db| Queries::ExistsPair.call(db, account_id: account_id, target_account_id: target_account_id) }
     end
   end
 
@@ -326,7 +100,7 @@ class Block
     @new_record = true
     @destroyed = false
     super()
-    assign_attributes(Block.normalize_condition_keys(attributes)) if attributes
+    assign_attributes(attributes) if attributes
     @original_attributes = current_attributes
   end
 
@@ -382,9 +156,8 @@ class Block
   def validate_uniqueness
     return if account_id.blank? || target_account_id.blank?
 
-    existing = self.class.where(account_id: account_id, target_account_id: target_account_id).to_a
-    existing.reject! { |b| b.id == id } if persisted?
-    errors.add(:account_id, :taken) if existing.any?
+    existing = self.class.read { |db| Queries::ByPair.call(db, account_id:, target_account_id:) }
+    errors.add(:account_id, :taken) if existing && (new_record? || existing.id != id)
   end
 
   def set_uri
@@ -428,7 +201,7 @@ class Block
       self.updated_at ||= Time.current.floor(6)
       binds = attributes.symbolize_keys
       row = self.class.write do |db|
-        id.present? ? BlockQueries::InsertWithId.call(db, **binds) : BlockQueries::Insert.call(db, **binds.except(:id))
+        id.present? ? Queries::InsertWithId.call(db, **binds) : Queries::Insert.call(db, **binds.except(:id))
       end
       self.id = row.id
       self.created_at = row.created_at
@@ -437,7 +210,7 @@ class Block
       @previously_new_record = true
     else
       self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| BlockQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
+      row = self.class.write { |db| Queries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
       self.updated_at = row&.updated_at || updated_at
       @previously_new_record = false
     end
@@ -478,7 +251,7 @@ class Block
   def destroy
     return self if destroyed?
 
-    affected = self.class.write { |db| BlockQueries::Delete.call(db, id:) } if persisted?
+    affected = self.class.write { |db| Queries::Delete.call(db, id:) } if persisted?
     if affected&.positive?
       transaction = self.class.current_transaction
       mark_destroyed!(transaction)
@@ -496,7 +269,7 @@ class Block
   end
 
   def delete
-    self.class.write { |db| BlockQueries::Delete.call(db, id: id) }
+    self.class.write { |db| Queries::Delete.call(db, id: id) }
     @destroyed = true
     true
   end

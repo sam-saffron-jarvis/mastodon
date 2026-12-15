@@ -53,7 +53,12 @@ module Account::Merging
   # after rolling back this row's savepoint.
   def move(model, ownership)
     column, owner = ownership.first
-    model.where(ownership).each do |record|
+    records = if model == Block
+                column == :account_id ? Block.outgoing(owner) : Block.incoming(owner)
+              else
+                model.where(ownership)
+              end
+    records.each do |record|
       raise ArgumentError, "#{model} returned an unrelated #{column}" unless record.public_send(column) == owner
 
       Account.transaction(requires_new: true) { yield record }

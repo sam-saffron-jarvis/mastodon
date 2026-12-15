@@ -36,7 +36,7 @@ RSpec.describe ActivityPub::Activity::Block do
 
         expect(sender)
           .to be_blocking(recipient)
-        expect(sender.block_relationships.find_by(target_account: recipient).uri)
+        expect(Relationships::Blocks::Lifecycle.find_pair(sender, recipient).uri)
           .to eq 'foo'
       end
     end

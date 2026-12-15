@@ -484,7 +484,7 @@ class FeedManager
   # @param [Array<Integer>] account_ids
   # @param [Symbol] context
   def blocks_or_mutes?(receiver_id, account_ids, context)
-    Block.where(account_id: receiver_id, target_account_id: account_ids).any? ||
+    Relationships::Reads.blocking?(receiver_id, account_ids) ||
       (context == :home ? NativeMute.muting_any?(receiver_id, account_ids) : NativeMute.notifying_any?(receiver_id, account_ids))
   end
 
@@ -690,10 +690,10 @@ class FeedManager
     crutches[:following]            = crutches_following(receiver_id, statuses, list)
     crutches[:languages]            = Follow.where(account_id: receiver_id, target_account_id: statuses.map(&:account_id)).pluck(:target_account_id, :languages).to_h
     crutches[:hiding_reblogs]       = Follow.where(account_id: receiver_id, target_account_id: statuses.filter_map { |s| s.account_id if s.reblog? }, show_reblogs: false).pluck(:target_account_id).index_with(true)
-    crutches[:blocking]             = Block.where(account_id: receiver_id, target_account_id: check_for_blocks).pluck(:target_account_id).index_with(true)
+    crutches[:blocking]             = Block.blocked_ids(receiver_id, check_for_blocks).index_with(true)
     crutches[:muting]               = NativeMute.crutch_ids(receiver_id, check_for_blocks).index_with(true)
     crutches[:domain_blocking]      = AccountDomainBlock.blocked_domains(receiver_id, statuses.flat_map { |s| [s.account.domain, s.reblog&.account&.domain] }).index_with(true)
-    crutches[:blocked_by]           = Block.where(target_account_id: receiver_id, account_id: statuses.map { |s| [s.account_id, s.reblog&.account_id] }.flatten.compact).pluck(:account_id).index_with(true)
+    crutches[:blocked_by]           = Block.blocker_ids(receiver_id, statuses.flat_map { |s| [s.account_id, s.reblog&.account_id] }).index_with(true)
     crutches[:exclusive_list_users] = crutches_exclusive_list_users(receiver_id, statuses) if list.blank?
 
     crutches

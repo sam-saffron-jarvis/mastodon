@@ -423,11 +423,10 @@ module Mastodon
         Relationships::Blocks::Queries::InsertPair
         Relationships::Blocks::Queries::UpdateFederationUri
         Relationships::Blocks::Queries::DeletePair
-        BlockQueries::Insert
-        BlockQueries::InsertWithId
-        BlockQueries::UpdateAll
-        BlockQueries::Delete
-        BlockQueries::DeleteWhere
+        Relationships::Blocks::Queries::Insert
+        Relationships::Blocks::Queries::InsertWithId
+        Relationships::Blocks::Queries::UpdateAll
+        Relationships::Blocks::Queries::Delete
         Relationships::Follows::Queries::Insert
         Relationships::Follows::Queries::InsertWithId
         Relationships::Follows::Queries::UpdateAll
