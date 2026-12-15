@@ -2225,7 +2225,7 @@ class Account
   def mentions = Mention.where(account_id: id)
   def notifications = Notification.where(account_id: id)
   def reports = Report.where(account_id: id)
-  def targeted_reports = Report.where(target_account_id: id)
+  def targeted_reports = Report.targeting_account(id)
   def polls = Poll.where(account_id: id)
   def status_pins = StatusPin.where(account_id: id)
   def account_warnings = AccountWarning.where(account_id: id)

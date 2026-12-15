@@ -7,6 +7,7 @@ module ReportQueries
   ACTION_LOG_COLUMNS = 'id, account_id, action, human_identifier, permalink, recorded_changes, recorded_changes_format, route_param, target_type, target_id, moderation_subscription_id, created_at, updated_at'
 
   Find = one "SELECT #{COLUMNS} FROM reports WHERE id = :id LIMIT 1"
+  Last = one "SELECT #{COLUMNS} FROM reports ORDER BY id DESC LIMIT 1"
   Count = value 'SELECT COUNT(*) FROM reports'
 
   FiledBy = many "SELECT #{COLUMNS} FROM reports WHERE account_id = :account_id ORDER BY id ASC"
@@ -70,68 +71,18 @@ module ReportQueries
       AND a.domain = ANY(:domains::varchar[]) AND a.protocol = 1
   SQL
 
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM reports
-    WHERE TRUE /*id*/ /*ids*/ /*not_id*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*unresolved*/ /*resolved*/
-      /*category*/ /*any_status_id*/ /*merge_ids*/
-      /*action_taken_at_gte*/ /*action_taken_at_lte*/ /*action_taken_at_lt*/
-      /*created_at_gte*/ /*created_at_lte*/ /*created_at_lt*/
-      /*id_lt*/ /*id_gt*/
-      /*order_id_asc*/ /*order_id_desc*/ /*limit*/ /*offset*/
-  SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:not_id, 'AND id <> :not_id')
-    .optional(:account_id, 'AND account_id = :account_id')
-    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
-    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
-    .optional(:target_account_ids, 'AND target_account_id = ANY(:target_account_ids::bigint[])')
-    .optional(:unresolved, 'AND action_taken_at IS NULL')
-    .optional(:resolved, 'AND action_taken_at IS NOT NULL')
-    .optional(:category, 'AND category = :category')
-    .optional(:any_status_id, 'AND :status_id::bigint = ANY(status_ids)')
-    .optional(:merge_ids, 'AND id = ANY(:merge_ids::bigint[])')
-    .optional(:action_taken_at_gte, 'AND action_taken_at >= :action_after')
-    .optional(:action_taken_at_lte, 'AND action_taken_at <= :action_before')
-    .optional(:action_taken_at_lt, 'AND action_taken_at < :action_before')
-    .optional(:created_at_gte, 'AND created_at >= :created_after')
-    .optional(:created_at_lte, 'AND created_at <= :created_before')
-    .optional(:created_at_lt, 'AND created_at < :created_before')
-    .optional(:id_lt, 'AND id < :before_id')
-    .optional(:id_gt, 'AND id > :after_id')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
-
-  CountFiltered = value <<~SQL
-    SELECT COUNT(*) FROM reports
-    WHERE TRUE /*id*/ /*ids*/ /*not_id*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/ /*unresolved*/ /*resolved*/
-      /*category*/ /*any_status_id*/ /*merge_ids*/
-      /*action_taken_at_gte*/ /*action_taken_at_lte*/ /*action_taken_at_lt*/
-      /*created_at_gte*/ /*created_at_lte*/ /*created_at_lt*/
-      /*id_lt*/ /*id_gt*/
-  SQL
-  CountFiltered.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:not_id, 'AND id <> :not_id')
-    .optional(:account_id, 'AND account_id = :account_id')
-    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
-    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
-    .optional(:target_account_ids, 'AND target_account_id = ANY(:target_account_ids::bigint[])')
-    .optional(:unresolved, 'AND action_taken_at IS NULL')
-    .optional(:resolved, 'AND action_taken_at IS NOT NULL')
-    .optional(:category, 'AND category = :category')
-    .optional(:any_status_id, 'AND :status_id::bigint = ANY(status_ids)')
-    .optional(:merge_ids, 'AND id = ANY(:merge_ids::bigint[])')
-    .optional(:action_taken_at_gte, 'AND action_taken_at >= :action_after')
-    .optional(:action_taken_at_lte, 'AND action_taken_at <= :action_before')
-    .optional(:action_taken_at_lt, 'AND action_taken_at < :action_before')
-    .optional(:created_at_gte, 'AND created_at >= :created_after')
-    .optional(:created_at_lte, 'AND created_at <= :created_before')
-    .optional(:created_at_lt, 'AND created_at < :created_before')
-    .optional(:id_lt, 'AND id < :before_id')
-    .optional(:id_gt, 'AND id > :after_id')
+  fragment :report_selection, 'FROM reports WHERE TRUE /*ids*/ /*reporters*/ /*targets*/ /*category*/ /*resolution*/'
+  SelectReports = many "SELECT #{COLUMNS} {report_selection} ORDER BY id ASC"
+  FirstReport = one "SELECT #{COLUMNS} {report_selection} ORDER BY id ASC LIMIT 1"
+  CountSelectedReports = value 'SELECT COUNT(*) {report_selection}'
+  [SelectReports, FirstReport, CountSelectedReports].each do |query|
+    query.optional(:ids, 'AND id = ANY(:ids::bigint[])')
+      .optional(:reporters, 'AND account_id = ANY(:reporters::bigint[])')
+      .optional(:targets, 'AND target_account_id = ANY(:targets::bigint[])')
+      .optional(:category, 'AND category = :category')
+      .optional(:resolved, resolution: 'AND action_taken_at IS NOT NULL')
+      .optional(:unresolved, resolution: 'AND action_taken_at IS NULL')
+  end
 
   Insert = one <<~SQL
     INSERT INTO reports (action_taken_at, category, comment, forwarded, rule_ids, status_ids, uri,

@@ -110,388 +110,91 @@ class Report
     end
   end
 
+  # Deferred reads for callers that inspect or count a report selection. The
+  # web queues use the bounded ReviewQueuePage operation instead.
   class Collection
     include Enumerable
 
-    attr_accessor :merge_ids
-
-    def initialize(conditions = {}, order_part: nil, limit_value: nil, offset_value: nil, merge_ids: nil)
-      @conditions = conditions.dup
-      @order_part = order_part
-      @limit_value = limit_value
-      @offset_value = offset_value
-      @merge_ids = merge_ids
-      @any_status_id = nil
+    def initialize(filters = {})
+      @filters = filters.freeze
     end
 
-    def where(conditions = nil, **kwargs)
-      conds = (conditions || {}).to_h.symbolize_keys.merge(kwargs)
-      dup_collection.tap { |c| c.send(:apply_conditions, conds) }
-    end
-
-    def create!(attributes = {})
-      scope = @conditions.slice(:account_id, :target_account_id)
-      raise ArgumentError, 'unsupported report creation scope' unless scope.keys.sort == @conditions.keys.sort
-
-      attrs = attributes.symbolize_keys
-      attrs.delete(:account) if scope.key?(:account_id)
-      attrs.delete(:target_account) if scope.key?(:target_account_id)
-      Report.create!(attrs.merge(scope))
-    end
-
-    def not(conditions = {})
-      dup_collection.tap do |c|
-        conditions.to_h.symbolize_keys.each do |key, value|
-          raise ArgumentError, "unsupported Report not condition #{key.inspect}" unless key == :id
-
-          c.conditions[:not_id] = value.to_i
-        end
+    def where(conditions)
+      conditions.reduce(self) do |selection, (key, value)|
+        predicate = case key.to_sym
+                    when :id, :ids then { ids: Array(value).map(&:to_i) }
+                    when :account, :account_id then { reporters: account_ids(value) }
+                    when :target_account, :target_account_id then { targets: account_ids(value) }
+                    when :category then { category: CATEGORIES.fetch(value.to_s) { raise ArgumentError, "Unknown report category: #{value}" } }
+                    else raise ArgumentError, "Unsupported report condition: #{key}"
+                    end
+        selection.merge(Collection.new(predicate))
       end
-    end
-
-    def spam
-      where(category: :spam)
-    end
-
-    def unresolved
-      dup_collection.tap { |c| c.conditions[:unresolved] = true }
-    end
-
-    def resolved
-      dup_collection.tap { |c| c.conditions[:resolved] = true }
-    end
-
-    def order(ordering = nil)
-      return self if ordering.nil?
-
-      dup_collection.tap do |c|
-        key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-        c.instance_variable_set(:@order_part, key.to_sym == :id && dir.to_s.downcase == 'desc' ? :order_id_desc : :order_id_asc)
-      end
-    end
-
-    def reorder(ordering = nil)
-      order(ordering)
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@limit_value, value.to_i) }
-    end
-
-    def offset(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@offset_value, value.to_i) }
     end
 
     def merge(other)
-      other_ids = if other.is_a?(Collection)
-                    other.pluck(:id)
-                  elsif other.respond_to?(:to_a)
-                    other.to_a.map { |r| r.respond_to?(:id) ? r.id : r.to_i }
-                  else
-                    Array(other).map { |r| r.respond_to?(:id) ? r.id : r.to_i }
-                  end
-      dup_collection.tap do |c|
-        c.merge_ids = c.merge_ids ? (c.merge_ids & other_ids) : other_ids
+      impossible = false
+      filters = @filters.merge(other.filters) do |_key, left, right|
+        if left.is_a?(Array)
+          left & right
+        else
+          impossible ||= left != right
+          left
+        end
       end
+      filters[:ids] = [] if impossible
+      Collection.new(filters)
     end
 
-    def find(id)
-      record = Report.find(id)
-      if @conditions.empty? || matches_conditions?(record)
-        record
-      else
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}"
+    def spam = where(category: :spam)
+
+    def create!(attributes)
+      owners = @filters.slice(:reporters, :targets)
+      unless owners.any? && owners.size == @filters.size && owners.values.all? { |ids| ids.size == 1 }
+        raise ArgumentError, 'Report creation requires a single reporter or target'
       end
-    end
 
-    def find_by(attributes)
-      where(attributes).first
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report")
-    end
-
-    def exists?(condition = nil)
-      if condition.is_a?(Array) && condition.size == 2 && condition[0].to_s.match?(/\A\?\s*=\s*ANY\(status_ids\)\z/)
-        dup_collection.tap { |c| c.instance_variable_set(:@any_status_id, condition[1].to_i) }.to_a.any?
-      elsif condition.is_a?(Hash)
-        where(condition).exists?
-      elsif condition.nil?
-        to_a.any?
-      else
-        raise ArgumentError, "unsupported Report exists? condition #{condition.inspect}"
+      attrs = attributes.symbolize_keys
+      if owners.key?(:reporters)
+        attrs.delete(:account)
+        attrs[:account_id] = owners[:reporters].first
       end
-    end
-
-    def count(*args, &block)
-      return to_a.count(*args, &block) if args.any? || block
-      return to_a.size unless simple_countable?
-
-      parts, binds = filter_parts_and_binds
-      Report.read { |db| ReportQueries::CountFiltered.variant(*parts).call(db, **binds) }
-    end
-    alias async_count count
-
-    def pluck(*columns)
-      to_a.map do |record|
-        columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) }
+      if owners.key?(:targets)
+        attrs.delete(:target_account)
+        attrs[:target_account_id] = owners[:targets].first
       end
+      Report.create!(attrs)
     end
 
-    def select(*columns)
-      columns.size == 1 ? pluck(columns.first) : to_a
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-
-    def in_batches(of: 1000)
-      return enum_for(:in_batches, of:) unless block_given?
-
-      find_in_batches(batch_size: of) { |batch| yield batch }
-    end
-
-    def destroy_all
-      to_a.each(&:destroy)
-    end
-
-    def delete_all
-      to_a.each(&:destroy)
-    end
-
-    def to_a
-      parts, binds = filter_parts_and_binds
-      if @order_part
-        parts << @order_part
-      end
-      if @limit_value
-        parts << :limit
-        binds[:limit] = @limit_value
-      end
-      if @offset_value
-        parts << :offset
-        binds[:offset] = @offset_value
-      end
-      rows = Report.read { |db| ReportQueries::Collection.variant(*parts).call(db, **binds) }
-      rows.map { |row| Report.from_row(row) }
-    end
+    def to_a = read(ReportQueries::SelectReports).map { |row| Report.from_row(row) }
     alias to_ary to_a
 
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
+    def each(&block) = to_a.each(&block)
+    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
+    def count = read(ReportQueries::CountSelectedReports)
+    def first
+      row = read(ReportQueries::FirstReport)
+      row && Report.from_row(row)
     end
-
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def [](index) = to_a[index]
-    def include?(record) = to_a.include?(record)
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-
-    def inspect
-      to_a.inspect
-    end
-
-    attr_reader :conditions
+    def destroy_all = to_a.each(&:destroy)
 
     protected
 
-    def dup_collection
-      copy = Collection.new(@conditions, order_part: @order_part, limit_value: @limit_value, offset_value: @offset_value, merge_ids: merge_ids)
-      copy.instance_variable_set(:@any_status_id, @any_status_id)
-      copy
-    end
+    attr_reader :filters
 
     private
 
-    def simple_countable?
-      @order_part.nil? && @limit_value.nil? && @offset_value.nil? && @any_status_id.nil?
+    def account_ids(value)
+      return value.pluck(:id) if value.respond_to?(:pluck) && !value.is_a?(Array)
+
+      Array(value).map { |account| account.respond_to?(:id) ? account.id : account.to_i }
     end
 
-    def filter_parts_and_binds
-      parts = []
-      binds = {}
-      conds = @conditions
-      if conds.key?(:id)
-        parts << :id
-        binds[:id] = conds[:id].to_i
-      end
-      if conds.key?(:ids)
-        parts << :ids
-        binds[:ids] = Array(conds[:ids]).map(&:to_i)
-      end
-      if conds.key?(:account_id)
-        parts << :account_id
-        binds[:account_id] = conds[:account_id].to_i
-      end
-      if conds.key?(:account_ids)
-        parts << :account_ids
-        binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i)
-      end
-      if conds.key?(:target_account_id)
-        parts << :target_account_id
-        binds[:target_account_id] = conds[:target_account_id].to_i
-      end
-      if conds.key?(:target_account_ids)
-        parts << :target_account_ids
-        binds[:target_account_ids] = Array(conds[:target_account_ids]).map(&:to_i)
-      end
-      parts << :unresolved if conds[:unresolved]
-      parts << :resolved if conds[:resolved]
-      if conds.key?(:category)
-        parts << :category
-        binds[:category] = conds[:category].to_i
-      end
-      if @any_status_id
-        parts << :any_status_id
-        binds[:status_id] = @any_status_id
-      end
-      if merge_ids
-        parts << :merge_ids
-        binds[:merge_ids] = merge_ids
-      end
-      if conds[:action_taken_at_range]
-        range = conds[:action_taken_at_range]
-        if range.begin
-          parts << :action_taken_at_gte
-          binds[:action_after] = range.begin
-        end
-        if range.end
-          parts << (range.exclude_end? ? :action_taken_at_lt : :action_taken_at_lte)
-          binds[:action_before] = range.end
-        end
-      end
-      if conds[:created_at_range]
-        range = conds[:created_at_range]
-        if range.begin
-          parts << :created_at_gte
-          binds[:created_after] = range.begin
-        end
-        if range.end
-          parts << (range.exclude_end? ? :created_at_lt : :created_at_lte)
-          binds[:created_before] = range.end
-        end
-      end
-      if conds.key?(:not_id)
-        parts << :not_id
-        binds[:not_id] = conds[:not_id].to_i
-      end
-      if conds.key?(:id_lt)
-        parts << :id_lt
-        binds[:before_id] = conds[:id_lt].to_i
-      end
-      if conds.key?(:id_gt)
-        parts << :id_gt
-        binds[:after_id] = conds[:id_gt].to_i
-      end
-      [parts, binds]
-    end
-
-    def apply_conditions(conds)
-      conds.each do |key, value|
-        case key
-        when :id
-          @conditions[:id] = value.to_i
-        when :ids
-          @conditions[:ids] = Array(value).map(&:to_i)
-        when :account_id
-          @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :account
-          if value.respond_to?(:pluck)
-            @conditions[:account_ids] = value.pluck(:id)
-          elsif value.respond_to?(:id)
-            @conditions[:account_id] = value.id
-          else
-            @conditions[:account_id] = value.to_i
-          end
-        when :target_account_id
-          @conditions[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :target_account
-          ids = if value.is_a?(Account)
-                  [value.id]
-                elsif value.respond_to?(:pluck)
-                  value.pluck(:id)
-                else
-                  Array(value).map { |v| v.respond_to?(:id) ? v.id : v.to_i }
-                end
-          @conditions[:target_account_ids] = ids
-        when :action_taken_at
-          apply_time_condition(:action_taken_at_range, value)
-        when :created_at
-          apply_time_condition(:created_at_range, value)
-        when :category
-          @conditions[:category] = normalize_category(value)
-        when :unresolved
-          @conditions[:unresolved] = value
-        when :resolved
-          @conditions[:resolved] = value
-        when :id_lt
-          @conditions[:id_lt] = value.to_i
-        when :id_gt
-          @conditions[:id_gt] = value.to_i
-        when :not_id
-          @conditions[:not_id] = value.to_i
-        else
-          raise ArgumentError, "unsupported Report condition #{key.inspect}"
-        end
-      end
-    end
-
-    def apply_time_condition(key, value)
-      case value
-      when Range
-        @conditions[key] = Range.new(cast_time_bound(value.begin), cast_time_bound(value.end), value.exclude_end?)
-      when Time, Date, ActiveSupport::TimeWithZone
-        bound = cast_time_bound(value)
-        @conditions[key] = (bound..bound)
-      when nil
-        @conditions[:unresolved] = true if key == :action_taken_at_range
-      else
-        raise ArgumentError, "unsupported Report time condition #{value.inspect}"
-      end
-    end
-
-    def cast_time_bound(value)
-      return nil if value.nil?
-      return Time.utc(value.year, value.month, value.day) if value.is_a?(Date) && !value.is_a?(DateTime)
-
-      value
-    end
-
-    def normalize_category(value)
-      return value if value.is_a?(Integer)
-      return CATEGORIES[value.to_s] if CATEGORIES.key?(value.to_s)
-
-      raise ArgumentError, "'#{value}' is not a valid category"
-    end
-
-    def matches_conditions?(record)
-      @conditions.all? do |key, value|
-        case key
-        when :id then record.id == value.to_i
-        when :ids then Array(value).map(&:to_i).include?(record.id)
-        when :account_id then record.account_id == value.to_i
-        when :target_account_id then record.target_account_id == value.to_i
-        when :target_account_ids then Array(value).map(&:to_i).include?(record.target_account_id)
-        when :unresolved then value ? !record.action_taken? : true
-        when :resolved then value ? record.action_taken? : true
-        when :not_id then record.id != value.to_i
-        else true
-        end
-      end
+    def read(query)
+      binds = @filters.except(:resolution)
+      parts = binds.keys
+      parts << @filters[:resolution] if @filters.key?(:resolution)
+      Report.read { |db| query.variant(*parts).call(db, **binds) }
     end
   end
 
@@ -534,29 +237,13 @@ class Report
       end
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
+    def all = Collection.new
+    def none = Collection.new(ids: [])
+    def unresolved = Collection.new(resolution: :unresolved)
+    def resolved = Collection.new(resolution: :resolved)
 
-    def none
-      where(ids: [])
-    end
-
-    def unresolved
-      Collection.new.unresolved
-    end
-
-    def resolved
-      Collection.new.resolved
-    end
-
-    def where(conditions = nil, **kwargs)
-      Collection.new.where(conditions || {}, **kwargs)
-    end
-
-    def order(ordering = nil)
-      Collection.new.order(ordering)
+    def where(conditions)
+      Collection.new.where(conditions)
     end
 
     def find(id)
@@ -606,10 +293,6 @@ class Report
       where(attributes).first
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report")
-    end
-
     def create(attributes = {})
       record = new(attributes)
       record.save
@@ -622,7 +305,10 @@ class Report
       record
     end
 
-    def last = order(id: :desc).limit(1).first
+    def last
+      row = read { |db| ReportQueries::Last.call(db) }
+      row && from_row(row)
+    end
 
     def count
       read { |db| ReportQueries::Count.call(db) }
