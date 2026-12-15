@@ -2,160 +2,53 @@
 
 require 'rails_helper'
 
-RSpec.describe Account::Mappings do
-  let(:account)            { Fabricate(:account) }
-  let(:account_id)         { account.id }
-  let(:account_ids)        { [account_id] }
-  let(:target_account)     { Fabricate(:account) }
-  let(:target_account_id)  { target_account.id }
-  let(:target_account_ids) { [target_account_id] }
+RSpec.describe Account, 'preloaded relationship policies' do
+  let(:account) { Fabricate(:account) }
+  let(:target) { Fabricate(:remote_account) }
 
-  describe '.following_map' do
-    subject { Account.following_map(target_account_ids, account_id) }
+  it 'keeps directional follows, blocks, mute preferences and exact domain matches', :aggregate_failures do
+    account.follow!(target, reblogs: false, notify: true, languages: %w(en fr))
+    target.block!(account)
+    account.mute!(target, notifications: false)
+    account.block_domain!(target.domain)
+    another_target = Fabricate(:remote_account)
+    account.block!(another_target)
 
-    context 'when Account has a Follow' do
-      before { Fabricate(:follow, account: account, target_account: target_account) }
-
-      it { is_expected.to eq(target_account_id => { reblogs: true, notify: false, languages: nil }) }
-    end
-
-    context 'when Account is without Follow' do
-      it { is_expected.to eq({}) }
-    end
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
+    expect(account.relations_map([target.id, another_target.id, target.id], [target.domain, another_target.domain])).to eq(
+      following: { target.id => { reblogs: false, notify: true, languages: %w(en fr) } },
+      blocked_by: { target.id => true },
+      blocking: { another_target.id => true },
+      muting: { target.id => { expires_at: nil, notifications: false } },
+      domain_blocking_by_domain: { target.domain => true }
+    )
   end
 
-  describe '.followed_by_map' do
-    subject { Account.followed_by_map(target_account_ids, account_id) }
+  it 'returns only following and incoming blocks for the restricted preload' do
+    account.follow!(target)
+    target.block!(account)
+    account.block_domain!(target.domain)
 
-    context 'when Account has a Follow' do
-      before { Fabricate(:follow, account: target_account, target_account: account) }
+    maps = account.relations_map([target.id], [target.domain], skip_blocking_and_muting: true)
 
-      it { is_expected.to eq(target_account_id => true) }
-    end
-
-    context 'when Account is without Follow' do
-      it { is_expected.to eq({}) }
-    end
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
+    expect(maps).to eq(following: { target.id => { reblogs: true, notify: false, languages: nil } }, blocked_by: { target.id => true })
   end
 
-  describe '.blocking_map' do
-    subject { Account.blocking_map(target_account_ids, account_id) }
+  it 'does not read the database for an empty preload or for policy misses against it' do
+    account.follow!(target)
+    account.block!(target)
 
-    context 'when Account has a Block' do
-      before { Fabricate(:block, account: account, target_account: target_account) }
-
-      it { is_expected.to eq(target_account_id => true) }
-    end
-
-    context 'when Account is without Block' do
-      it { is_expected.to eq({}) }
-    end
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
+    expect(statement_dispatches { account.preload_relations!([], []) }).to eq(0)
+    expect(statement_dispatches do
+      expect(account.following?(target)).to be false
+      expect(account.blocking?(target)).to be false
+    end).to eq(0)
   end
 
-  describe '.blocked_by_map' do
-    subject { Account.blocked_by_map(target_account_ids, account_id) }
+  it 'loads domains independently of account IDs' do
+    account.block_domain!(target.domain)
 
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
+    account.preload_relations!([], [target.domain])
 
-      it { is_expected.to be_a(Hash) }
-    end
-  end
-
-  describe '.muting_map' do
-    subject { Account.muting_map(target_account_ids, account_id) }
-
-    context 'when Account has a Mute' do
-      before { Fabricate(:mute, target_account: target_account, account: account, hide_notifications: hide) }
-
-      context 'when Mute#hide_notifications?' do
-        let(:hide) { true }
-
-        it { is_expected.to eq(target_account_id => { expires_at: nil, notifications: true }) }
-      end
-
-      context 'when not Mute#hide_notifications?' do
-        let(:hide) { false }
-
-        it { is_expected.to eq(target_account_id => { expires_at: nil, notifications: false }) }
-      end
-    end
-
-    context 'when Account without Mute' do
-      it { is_expected.to eq({}) }
-    end
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
-  end
-
-  describe '.requested_map' do
-    subject { Account.requested_map(target_account_ids, account_id) }
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
-  end
-
-  describe '.requested_by_map' do
-    subject { Account.requested_by_map(target_account_ids, account_id) }
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
-  end
-
-  describe '.endorsed_map' do
-    subject { Account.endorsed_map(target_account_ids, account_id) }
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
-  end
-
-  describe '.account_note_map' do
-    subject { Account.account_note_map(target_account_ids, account_id) }
-
-    context 'when given empty values' do
-      let(:target_account_ids) { [] }
-      let(:account_id) { 1 }
-
-      it { is_expected.to be_a(Hash) }
-    end
+    expect(statement_dispatches { expect(account.domain_blocking?(target.domain)).to be true }).to eq(0)
   end
 end

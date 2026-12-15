@@ -1130,50 +1130,6 @@ class Account
       end
     end
 
-    def following_map(target_account_ids, account_id)
-      Follow.where(target_account_id: target_account_ids, account_id: account_id).to_h do |follow|
-        [follow.target_account_id, { reblogs: follow.show_reblogs?, notify: follow.notify?, languages: follow.languages }]
-      end
-    end
-
-    def followed_by_map(target_account_ids, account_id)
-      Follow.where(account_id: target_account_ids, target_account_id: account_id).pluck(:account_id).index_with(true)
-    end
-
-    def blocking_map(target_account_ids, account_id)
-      Block.where(target_account_id: target_account_ids, account_id: account_id).pluck(:target_account_id).index_with(true)
-    end
-
-    def blocked_by_map(target_account_ids, account_id)
-      Block.where(account_id: target_account_ids, target_account_id: account_id).pluck(:account_id).index_with(true)
-    end
-
-    def muting_map(target_account_ids, account_id)
-      NativeMute.muting_map(account_id, target_account_ids)
-    end
-
-    def requested_map(target_account_ids, account_id)
-      FollowRequests.outgoing(account_id, target_account_ids).to_h do |fr|
-        [fr.target_account_id, { reblogs: fr.show_reblogs, notify: fr.notify, languages: fr.languages }]
-      end
-    end
-
-    def requested_by_map(target_account_ids, account_id)
-      FollowRequests.incoming(account_id, account_ids: target_account_ids).map(&:account_id).index_with(true)
-    end
-
-    def endorsed_map(target_account_ids, account_id)
-      AccountPin.endorsed_target_ids(account_id, target_account_ids).index_with(true)
-    end
-
-    def account_note_map(target_account_ids, account_id)
-      AccountNote.comments_for_targets(account_id, target_account_ids)
-    end
-
-    def domain_blocking_map_by_domain(target_domains, account_id)
-      AccountDomainBlock.blocked_domains(account_id, target_domains).index_with(true)
-    end
-
     def domain_char_length
       Arel.sql('CHAR_LENGTH(domain)')
     end
@@ -2688,17 +2644,7 @@ class Account
   end
 
   def relations_map(account_ids, domains = nil, **options)
-    relations = {
-      blocked_by: Account.blocked_by_map(account_ids, id),
-      following: Account.following_map(account_ids, id),
-    }
-    return relations if options[:skip_blocking_and_muting]
-
-    relations.merge(
-      blocking: Account.blocking_map(account_ids, id),
-      muting: Account.muting_map(account_ids, id),
-      domain_blocking_by_domain: Account.domain_blocking_map_by_domain(domains, id)
-    )
+    Relationships::Reads.policies(id, account_ids, domains, **options)
   end
 
   def follow!(other_account, **options)
@@ -2722,33 +2668,28 @@ class Account
 
   def unblock_domain!(other_domain) = AccountDomainBlock.unblock!(id, other_domain)
 
-  def following?(other_account, source: nil, **read_options)
+  def following?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
     preloaded_relation(:following, other_id) do
       if source
-        source.following?(self, other_account, **read_options) { active_relationships.exists?(target_account_id: other_id) }
+        source.following?(self, other_account) { Relationships::Reads.following?(id, other_id) }
       else
-        active_relationships.exists?(target_account_id: other_id)
+        Relationships::Reads.following?(id, other_id)
       end
     end
   end
 
-  def following_anyone?(source: nil)
-    return source.following_anyone?(self) { active_relationships.exists? } if source
-
-    active_relationships.exists?
-  end
-
-  def not_following_anyone?(**options) = !following_anyone?(**options)
+  def following_anyone? = Relationships::Reads.follows_any?(id)
+  def not_following_anyone? = !following_anyone?
   def followed_by?(other_account, source: nil) = other_account.following?(self, source:)
 
   def blocking?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
     preloaded_relation(:blocking, other_id) do
       if source
-        source.blocking?(self, other_account) { block_relationships.exists?(target_account_id: other_id) }
+        source.blocking?(self, other_account) { Relationships::Reads.blocking?(id, other_id) }
       else
-        block_relationships.exists?(target_account_id: other_id)
+        Relationships::Reads.blocking?(id, other_id)
       end
     end
   end
@@ -2757,21 +2698,15 @@ class Account
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
     preloaded_relation(:blocked_by, other_id) do
       if source && other_account.is_a?(Account)
-        source.blocking?(other_account, self) { other_account.block_relationships.exists?(target_account_id: id) }
+        source.blocking?(other_account, self) { Relationships::Reads.blocking?(other_id, id) }
       else
-        blocked_by_relationships.exists?(account_id: other_id)
+        Relationships::Reads.blocked_by?(id, other_id)
       end
     end
   end
 
-  def domain_blocking?(other_domain, source: nil)
-    preloaded_relation(:domain_blocking_by_domain, other_domain) do
-      if source
-        source.domain_blocking?(self, other_domain) { AccountDomainBlock.blocked_exact?(id, other_domain) }
-      else
-        AccountDomainBlock.blocked_exact?(id, other_domain)
-      end
-    end
+  def domain_blocking?(other_domain)
+    preloaded_relation(:domain_blocking_by_domain, other_domain) { AccountDomainBlock.blocked_exact?(id, other_domain) }
   end
 
   def blocking_or_domain_blocking?(other_account)
@@ -2788,11 +2723,9 @@ class Account
 
   def muting_conversation?(conversation) = NativeConversationMute.muting?(id, conversation)
   def muting_notifications?(other_account) = NativeMute.muting_notifications?(id, other_account)
-  def muting_reblogs?(other_account) = active_relationships.exists?(target_account: other_account, show_reblogs: false)
+  def muting_reblogs?(other_account) = Relationships::Reads.following?(id, other_account, without_reblogs: true)
 
-  def requested?(other_account, source: nil)
-    return source.requested?(self, other_account) { requested?(other_account) } if source
-
+  def requested?(other_account)
     FollowRequests.requested?(id, other_account.is_a?(Account) ? other_account.id : other_account)
   end
 

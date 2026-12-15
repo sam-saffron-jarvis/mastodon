@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Account::Interactions do
+RSpec.describe Account, 'interactions' do
   let(:account)            { Fabricate(:account) }
   let(:target_account)     { Fabricate(:account) }
 
@@ -308,7 +308,7 @@ RSpec.describe Account::Interactions do
 
       it 'returns true' do
         result = nil
-        expect { result = subject }.to execute_queries
+        expect(statement_dispatches { result = subject }).to eq(1)
         expect(result).to be true
       end
 
@@ -317,7 +317,7 @@ RSpec.describe Account::Interactions do
           account.preload_relations!([target_account.id])
 
           result = nil
-          expect { result = subject }.to_not execute_queries
+          expect(statement_dispatches { result = subject }).to eq(0)
           expect(result).to be true
         end
       end
@@ -357,7 +357,7 @@ RSpec.describe Account::Interactions do
 
       it 'returns true' do
         result = nil
-        expect { result = subject }.to execute_queries
+        expect(statement_dispatches { result = subject }).to eq(1)
 
         expect(result).to be true
       end
@@ -367,7 +367,7 @@ RSpec.describe Account::Interactions do
           account.preload_relations!([target_account.id])
 
           result = nil
-          expect { result = subject }.to_not execute_queries
+          expect(statement_dispatches { result = subject }).to eq(0)
 
           expect(result).to be true
         end
@@ -391,7 +391,7 @@ RSpec.describe Account::Interactions do
 
       it 'returns true' do
         result = nil
-        expect { result = subject }.to execute_queries
+        expect(statement_dispatches { result = subject }).to eq(1)
 
         expect(result).to be true
       end
@@ -401,7 +401,7 @@ RSpec.describe Account::Interactions do
           account.preload_relations!([target_account.id])
 
           result = nil
-          expect { result = subject }.to_not execute_queries
+          expect(statement_dispatches { result = subject }).to eq(0)
 
           expect(result).to be true
         end
@@ -428,7 +428,7 @@ RSpec.describe Account::Interactions do
 
       it 'returns true' do
         result = nil
-        expect { result = subject }.to execute_queries
+        expect(statement_dispatches { result = subject }).to eq(1)
         expect(result).to be true
       end
 
@@ -437,7 +437,7 @@ RSpec.describe Account::Interactions do
           account.preload_relations!([], [domain])
 
           result = nil
-          expect { result = subject }.to_not execute_queries
+          expect(statement_dispatches { result = subject }).to eq(0)
           expect(result).to be true
         end
       end
@@ -460,7 +460,7 @@ RSpec.describe Account::Interactions do
 
       it 'returns true' do
         result = nil
-        expect { result = subject }.to execute_queries
+        expect(statement_dispatches { result = subject }).to eq(1)
 
         expect(result).to be true
       end
@@ -476,7 +476,7 @@ RSpec.describe Account::Interactions do
 
       it 'returns true' do
         result = nil
-        expect { result = subject }.to execute_queries
+        expect(statement_dispatches { result = subject }).to eq(1)
         expect(result).to be true
       end
     end
@@ -634,10 +634,10 @@ RSpec.describe Account::Interactions do
   describe '#reblogged?' do
     subject { account.reblogged?(status) }
 
-    let(:status) { Fabricate(:status, account: account, reblogs: reblogs) }
+    let(:status) { Fabricate(:status) }
 
     context 'with reblogged' do
-      let(:reblogs) { [Fabricate(:status, account: account)] }
+      before { Fabricate(:status, account: account, reblog: status) }
 
       it 'returns true' do
         expect(subject).to be true
@@ -645,8 +645,6 @@ RSpec.describe Account::Interactions do
     end
 
     context 'when not reblogged' do
-      let(:reblogs) { [] }
-
       it 'returns false' do
         expect(subject).to be false
       end
