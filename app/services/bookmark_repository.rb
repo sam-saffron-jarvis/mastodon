@@ -5,13 +5,14 @@
 # Chewy effects without an AR class or association.
 class BookmarkRepository
   Queries = BookmarkQueries
-  TABLE = Arel::Table.new(:bookmarks) if defined?(Arel::Table)
+  PAIR_INDEX = 'index_bookmarks_on_account_id_and_status_id'
+  PairConflict = Class.new(StandardError)
+  private_constant :PAIR_INDEX, :PairConflict
   DEFAULT_BATCH_SIZE = 1000
 
   class << self
-    def find(account_id:, status_id:, db: nil)
-      binds = { account_id: bigint(account_id), status_id: bigint(status_id) }
-      row = db ? Queries::Find.call(db, **binds) : run(Queries::Find, **binds)
+    def find(account_id:, status_id:)
+      row = run(Queries::Find, account_id: bigint(account_id), status_id: bigint(status_id))
       entry(row) if row
     end
 
@@ -27,31 +28,27 @@ class BookmarkRepository
     # Mirrors `account.bookmarks.find_or_create_by!(account: account, status:
     # status)`: the raw store-first hit wins, a boost is normalised before its
     # insert, and a normalised duplicate raises the same uniqueness error.
-    def create_or_find!(account:, status:, standalone: false)
+    def create_or_find!(account:, status:)
       validate_associations!(account, status)
-      return create_or_find_standalone!(account, status) if standalone
 
       stored = find(account_id: account.id, status_id: status.id)
       return stored if stored
 
       original = original_status!(account, status)
       outer_transaction = ApplicationRecord.current_transaction.open?
-      Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
+      Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
         insert!(db, account, original) { update_index(original) }
       end
-    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
-      raise if standalone # The standalone path certifies its own rollback.
-
-      # Rails retries by the raw relation attributes, not the normalized key.
+    rescue PairConflict
+      # The INSERT lost a race on the pair index. Only re-read the raw key
+      # after its savepoint has rolled back; never repeat the write.
       row = run(outer_transaction ? Queries::LockedFind : Queries::Find, account_id: account.id, status_id: status.id)
       concurrent_entry!(row, account, status)
     end
 
-    def destroy(bookmark, account: nil, status: nil, standalone: false)
-      return bookmark if standalone && destroy_standalone(bookmark, status)
-
-      ApplicationRecord.transaction do
-        run(Queries::Delete, id: bigint(bookmark.id))
+    def destroy(bookmark, account: nil, status: nil)
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
+        Queries::Delete.call(db, id: bigint(bookmark.id))
         status ||= bookmark.status
         update_index(status)
         invalidate_cleanup_info(bookmark, account, status)
@@ -98,7 +95,7 @@ class BookmarkRepository
       rows = page_rows(ascending ? Queries::PageUp : Queries::PageDown, account_id, limit, max, lower)
       rows.reverse! if ascending
       rows.map do |row|
-        BookmarkEntry.new(id: row.bookmark_id, account_id: account_id, status: Qsql::Rails.instantiate(Status, row),
+        BookmarkEntry.new(id: row.bookmark_id, account_id: account_id, status: Status.instantiate(row.to_h.except(:bookmark_id, :bookmark_created_at, :bookmark_updated_at)),
                           created_at: row.bookmark_created_at, updated_at: row.bookmark_updated_at)
       end
     end
@@ -165,74 +162,27 @@ class BookmarkRepository
 
     private
 
-    def destroy_standalone(bookmark, status)
-      # The stock transaction owns Chewy and the self-bookmark cleanup callback.
-      return false unless status.instance_of?(Status) && status.id == bookmark.status_id && status.account_id != bookmark.account_id && !Chewy.enabled?
-      return false unless HomeTimelineDatabase.unbookmark_writer_available?
-
-      id = bigint(bookmark.id)
-      HomeTimelineDatabase.with_unbookmark_writer do |db|
-        next false if db.pg.finished? || db.pg.status != PG::CONNECTION_OK
-        next false unless db.pg.transaction_status == PG::PQTRANS_IDLE && db.pg.pipeline_status == PG::PQ_PIPELINE_OFF
-
-        # Match the Rails-owned write's invalidation, and delete only the row
-        # selected before the status read, even if it has since been replaced.
-        ActiveRecord::Base.clear_query_caches_for_current_thread if ApplicationRecord.connection_pool.dirties_query_cache
-        # Do not rescue and replay once the direct transaction is attempted.
-        db.transaction { Queries::Delete.call(db, id:) }
-        true
-      end
-    end
-
-    def create_or_find_standalone!(account, status)
-      raise ArgumentError, 'unsupported standalone bookmark' if status.reblog? || Chewy.enabled? || Mastodon::Feature.fasp_enabled?
-
-      HomeTimelineDatabase.with_bookmark_creation_writer do |db|
-        account_id = bigint(account.id)
-        status_id = bigint(status.id)
-        stored = Queries::Find.call(db, account_id:, status_id:)
-        next entry(stored) if stored
-
-        original = original_status!(account, status)
-        insert_standalone!(db, account, original, account_id, status_id)
-      end
-    end
-
-    def insert_standalone!(db, account, status, account_id, status_id)
-      unique_error = nil
-      db.transaction do
-        insert!(db, account, status, standalone: true)
-      rescue PG::UniqueViolation, Mastodon::Persistence::StatementInvalid => e
-        if db.pg.transaction_status == PG::PQTRANS_INERROR
-          error = e.is_a?(PG::UniqueViolation) ? e : e.cause
-          unique_error = error if error.is_a?(PG::UniqueViolation)
-        end
-        raise
-      end
-    rescue PG::UniqueViolation, Mastodon::Persistence::StatementInvalid => e
-      # The source can translate a statement or transaction failure. Only
-      # recover the same PG statement error after a confirmed rollback, never
-      # a failure at COMMIT or an unknown outcome on a lost connection.
-      error = e.is_a?(PG::UniqueViolation) ? e : e.cause
-      pg = db.pg
-      raise unless unique_error && error.equal?(unique_error) && !pg.finished? && pg.status == PG::CONNECTION_OK && pg.transaction_status == PG::PQTRANS_IDLE && pg.pipeline_status == PG::PQ_PIPELINE_OFF
-
-      concurrent_entry!(Queries::Find.call(db, account_id:, status_id:), account, status)
-    end
-
     def original_status!(account, status)
       original = status.reblog? ? status.reblog : status
       raise_record_invalid(account, original, :status, :required) unless original&.persisted?
       original
     end
 
-    def insert!(db, account, status, standalone: false)
+    def insert!(db, account, status)
       raise_record_invalid(account, status, :status_id, :taken) if Queries::Exists.call(db, account_id: account.id, status_id: status.id)
 
-      ActiveRecord::Base.clear_query_caches_for_current_thread if standalone && ApplicationRecord.connection_pool.dirties_query_cache
-      row = Queries::Insert.call(db, account_id: account.id, status_id: status.id, now: Time.current.floor(6))
-      yield if block_given?
+      row = insert_pair(db, account.id, status.id)
+      yield
       entry(row, account:, status:)
+    end
+
+    def insert_pair(db, account_id, status_id)
+      Queries::Insert.call(db, account_id:, status_id:, now: Time.current.floor(6))
+    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique => e
+      violation = e.is_a?(PG::UniqueViolation) ? e : e.cause
+      raise unless violation.is_a?(PG::UniqueViolation) && violation.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == PAIR_INDEX
+
+      raise PairConflict, e.message
     end
 
     def concurrent_entry!(row, account, status)
@@ -259,8 +209,8 @@ class BookmarkRepository
     end
 
     def destroy_self_bookmark_for_status(id, status)
-      ApplicationRecord.transaction do
-        policy = run(Queries::DeleteWithLocalCleanupPolicy, id:, account_id: status.account_id)
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
+        policy = Queries::DeleteWithLocalCleanupPolicy.call(db, id:, account_id: status.account_id)
         update_index(status)
         Qsql::Rails.instantiate(AccountStatusesCleanupPolicy, policy).invalidate_last_inspected(status, :unbookmark) if policy
       end
@@ -311,7 +261,6 @@ class BookmarkRepository
     end
 
     def bigint(value)
-      value = value.id if value.is_a?(ApplicationRecord)
       cursor(value)
     rescue ActiveModel::RangeError
       nil
