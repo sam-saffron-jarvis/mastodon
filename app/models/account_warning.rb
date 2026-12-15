@@ -69,9 +69,10 @@ class AccountWarning
     def includes(*) = self
     def select(*) = self
     def order(*) = self
-    def latest = self
-    def recent = self
-    def limit(*) = self
+    def latest = self.class.new(@rows.sort_by(&:id).reverse, conditions, parts, binds)
+    def recent = self.class.new(@rows.select { |row| row.created_at >= RECENT_PERIOD.ago }, conditions, parts, binds)
+    def custom = self.class.new(@rows.reject { |row| row.text.empty? }, conditions, parts, binds)
+    def limit(n) = self.class.new(@rows.take(n), conditions, parts, binds)
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
     def find(id)
       @rows.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountWarning with 'id'=#{id.inspect}")
@@ -220,9 +221,8 @@ class AccountWarning
   end
 
   def init_from_row(attributes)
+    initialize(attributes.slice(*COLUMN_NAMES))
     @new_record = false
-    super()
-    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
     @original_attributes = current_attributes
     self
   end
@@ -303,7 +303,7 @@ class AccountWarning
     if @new_record
       self.created_at ||= Time.current.floor(6)
       self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys.merge(action_value: self[:action])
+      binds = attributes.symbolize_keys.except(:action).merge(action_value: self[:action])
       row = self.class.write do |db|
         id.present? ? AccountWarningQueries::InsertWithId.call(db, **binds) : AccountWarningQueries::Insert.call(db, **binds.except(:id))
       end
@@ -313,7 +313,7 @@ class AccountWarning
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
-      binds = attributes.symbolize_keys.merge(id: id, updated_at: updated_at, action_value: self[:action])
+      binds = attributes.symbolize_keys.except(:action, :created_at).merge(action_value: self[:action])
       row = self.class.write { |db| AccountWarningQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
     end

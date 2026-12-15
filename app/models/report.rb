@@ -114,7 +114,7 @@ class Report
                  else
                    ids = CollectionReport.where(report_id: @report.id).to_a.map(&:collection_id)
                    ids.filter_map do |cid|
-                     Collection.find_one(cid)
+                     ::Collection.find_one(cid)
                    rescue Mastodon::Persistence::RecordNotFound
                      nil
                    end
@@ -182,6 +182,10 @@ class Report
           c.conditions[:not_id] = value.to_i
         end
       end
+    end
+
+    def spam
+      where(category: :spam)
     end
 
     def unresolved
@@ -626,6 +630,10 @@ class Report
     end
     alias unscoped all
 
+    def none
+      where(ids: [])
+    end
+
     def unresolved
       Collection.new.unresolved
     end
@@ -865,7 +873,7 @@ class Report
     ids = Array(value).flatten.compact.map(&:to_i)
     if persisted?
       self.collections = ids.filter_map do |cid|
-        Collection.find_one(cid)
+        ::Collection.find_one(cid)
       rescue Mastodon::Persistence::RecordNotFound
         nil
       end

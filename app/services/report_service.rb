@@ -30,7 +30,8 @@ class ReportService < BaseService
   private
 
   def create_report!
-    @report = @source_account.reports.create!(
+    @report = Report.create!(
+      account: @source_account,
       target_account: @target_account,
       status_ids: reported_status_ids,
       collection_ids: reported_collection_ids,

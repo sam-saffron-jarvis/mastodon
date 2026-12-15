@@ -34,7 +34,7 @@ class AccountModerationNote
     def includes(*) = self
     def reorder(*) = self
     def order(*) = self
-    def chronological = self
+    def chronological = self.class.new(@rows.sort_by(&:id), conditions)
     def select(*) = self
     def limit(*) = self
     def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
@@ -49,6 +49,7 @@ class AccountModerationNote
       @rows.each(&:destroy)
       0
     end
+    def new(attrs = {}) = AccountModerationNote.new(attrs.to_h.symbolize_keys.merge(@conditions))
     def create(attrs = {}) = AccountModerationNote.create(@conditions.merge(attrs))
     def create!(attrs = {}) = AccountModerationNote.create!(@conditions.merge(attrs))
   end
@@ -147,9 +148,8 @@ class AccountModerationNote
   end
 
   def init_from_row(attributes)
+    initialize(attributes.slice(*COLUMN_NAMES))
     @new_record = false
-    super()
-    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
     @original_attributes = current_attributes
     self
   end
@@ -193,14 +193,13 @@ class AccountModerationNote
       row = self.class.write do |db|
         id.present? ? AccountModerationNoteQueries::InsertWithId.call(db, **binds) : AccountModerationNoteQueries::Insert.call(db, **binds.except(:id))
       end
-      attrs = row_attributes(row)
-      self.id = attrs['id'] || row.id
-      self.created_at = attrs['created_at'] || row.created_at
-      self.updated_at = attrs['updated_at'] || row.updated_at
+      self.id = row.id
+      self.created_at = row.created_at
+      self.updated_at = row.updated_at
       @new_record = false
     else
       self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| AccountModerationNoteQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
+      row = self.class.write { |db| AccountModerationNoteQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
       self.updated_at = row&.updated_at || updated_at
     end
     @original_attributes = current_attributes
