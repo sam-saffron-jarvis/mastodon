@@ -732,7 +732,6 @@ class Notification
   def activity=(record)
     @pending_follow_activity = nil
     if record.is_a?(FavouriteEntry)
-      @stored_type = nil
       @type_sym = nil
       self.activity_type = FavouriteEntry::ACTIVITY_TYPE
       self.activity_id = record.id
