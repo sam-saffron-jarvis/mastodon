@@ -3,6 +3,10 @@
 module TagQueries
   extend Qsql::Queries
 
+  ListableByIds = many <<~SQL
+    SELECT * FROM tags WHERE id = ANY(:ids::bigint[]) AND listable IS NOT FALSE
+  SQL
+
   CountByIds = value 'SELECT COUNT(*) FROM tags WHERE id = ANY(:ids::bigint[])'
   CountByNames = value 'SELECT COUNT(*) FROM tags WHERE lower(name) = ANY(:names::text[])'
   PreferredDuplicates = many <<~SQL

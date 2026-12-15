@@ -35,7 +35,10 @@ class Trends::TagBatch
     ids = tags.map(&:id)
     return if ids.empty?
 
-    Tag.write { |db| RankedTrendQueries::ReviewTags.call(db, ids: ids, trendable: trendable, reviewed_at: action_time.floor(6)) }
+    Tag.write do |db, transaction|
+      RankedTrendQueries::ReviewTags.call(db, ids: ids, trendable: trendable, reviewed_at: action_time.floor(6))
+      transaction.after_commit { TagIndexSync.enqueue(ids) } if Chewy.enabled?
+    end
   end
 
   def action_time

@@ -462,11 +462,15 @@ class Tag
       reviewed_at: reviewed_at&.getutc&.floor(6), trendable: trendable_value, usable: usable_value,
       created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
     }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertTag.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateTag.call(db, id: id, **binds.except(:created_at)) }
-          end
+    row = self.class.write do |db, transaction|
+      saved = if new_record?
+                StatusGraphQueries::InsertTag.call(db, **binds)
+              else
+                StatusGraphQueries::UpdateTag.call(db, id: id, **binds.except(:created_at))
+              end
+      transaction.after_commit { TagIndexSync.enqueue([saved.id]) } if saved && Chewy.enabled? && validate
+      saved
+    end
     return false unless row
 
     assign_attributes(row.to_h)
@@ -513,7 +517,12 @@ class Tag
 
   def destroy
     TagFollows.destroy_dependents(tag_id: id) if defined?(TagFollows)
-    self.class.write { |db| StatusGraphQueries::DeleteTag.call(db, id: id) } if persisted?
+    if persisted?
+      self.class.write do |db, transaction|
+        StatusGraphQueries::DeleteTag.call(db, id: id)
+        transaction.after_commit { TagIndexSync.enqueue([id]) } if Chewy.enabled?
+      end
+    end
     mark_destroyed
     self
   end
