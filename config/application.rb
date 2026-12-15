@@ -320,6 +320,7 @@ module Mastodon
         StatusGraphQueries::UpdateStatus StatusGraphQueries::DeleteStatus
         StatusGraphQueries::PatchStatusesByIds
         StatusGraphQueries::DiscardStatus[updated_at] StatusGraphQueries::DiscardReblogs
+        Reblogs::Queries::LockKeptTarget StatusGraphQueries::LockStatus
         StatusGraphQueries::UpdateStatusUri StatusGraphQueries::UpdateStatusPollId
         StatusGraphQueries::UpdateStatusConversation
         StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat

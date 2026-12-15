@@ -1266,8 +1266,7 @@ class Status
         return row && instantiate(row.to_h.stringify_keys)
       end
       if attrs.keys.sort == %i(account_id reblog_of_id)
-        row = read { |db| StatusGraphQueries::StatusByAccountAndReblog.call(db, account_id: attrs[:account_id], reblog_of_id: attrs[:reblog_of_id]) }
-        return row && instantiate(row.to_h.stringify_keys)
+        return Reblogs::Persistence.find_owned(attrs[:account_id], attrs[:reblog_of_id])
       end
       if attrs.keys.sort == %i(account_id uri)
         row = read { |db| StatusGraphQueries::StatusesByUriAndAccount.call(db, uri: attrs[:uri], account_id: attrs[:account_id]) }
@@ -1979,7 +1978,7 @@ class Status
 
   def insert_record(db)
     persist_status_associations!
-    lock_reblog_target!(db) if reblog?
+    Reblogs::Persistence.require_kept_target!(db, reblog_of_id) if reblog?
     binds = status_binds
     row = if backdated_id?
             insert_with_backdated_id(db, binds)
@@ -1995,12 +1994,6 @@ class Status
     @previously_new_record = true
     @saved_snapshot = attributes.deep_dup
     self
-  end
-
-  def lock_reblog_target!(db)
-    return if StatusGraphQueries::LockKeptReblogTarget.call(db, id: reblog_of_id)
-
-    raise Mastodon::Persistence::InvalidForeignKey, "(reblog_of_id)=(#{reblog_of_id}) is not present in table \"statuses\""
   end
 
   def backdated_id?

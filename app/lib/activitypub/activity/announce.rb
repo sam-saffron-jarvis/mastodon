@@ -11,22 +11,14 @@ class ActivityPub::Activity::Announce < ActivityPub::Activity
       return reject_payload! if original_status.nil? || !announceable?(original_status)
       return if requested_through_relay?
 
-      @status = Status.find_by(account: @account, reblog: original_status)
+      announce_uri = @json['id']
+      published_at = @json['published']
+      override_timestamps = @options[:override_timestamps]
+      after_commit = ->(boost) { distribute(boost, override_timestamps:) }
 
-      return @status unless @status.nil?
-
-      @status = Status.create!(
-        account: @account,
-        reblog: original_status,
-        uri: @json['id'],
-        created_at: @json['published'],
-        override_timestamps: @options[:override_timestamps],
-        visibility: visibility_from_audience
-      )
-
-      Trends.register!(@status)
-
-      distribute
+      @status = Reblogs::Persistence.find_or_create(@account, original_status, after_commit:) do
+        { uri: announce_uri, created_at: published_at, override_timestamps:, visibility: visibility_from_audience }
+      end
     end
 
     @status
@@ -34,12 +26,14 @@ class ActivityPub::Activity::Announce < ActivityPub::Activity
 
   private
 
-  def distribute
-    # Notify the author of the original status if that status is local
-    LocalNotificationWorker.perform_async(@status.reblog.account_id, @status.id, 'Status', 'reblog') if reblog_of_local_account?(@status) && !reblog_by_following_group_account?(@status)
+  def distribute(boost, override_timestamps:)
+    Trends.register!(boost)
 
-    # Distribute into home and list feeds
-    ::DistributionWorker.perform_async(@status.id) if @options[:override_timestamps] || @status.within_realtime_window?
+    # Notify the author of the original status if that status is local.
+    LocalNotificationWorker.perform_async(boost.reblog.account_id, boost.id, 'Status', 'reblog') if reblog_of_local_account?(boost) && !reblog_by_following_group_account?(boost)
+
+    # Distribute into home and list feeds.
+    ::DistributionWorker.perform_async(boost.id) if override_timestamps || boost.within_realtime_window?
   end
 
   def reblog_of_local_account?(status)

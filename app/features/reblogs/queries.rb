@@ -1,0 +1,17 @@
+# frozen_string_literal: true
+
+module Reblogs
+  module Queries
+    extend Qsql::Queries
+
+    OwnedKept = one <<~SQL
+      SELECT s.* FROM statuses s
+      WHERE s.account_id = :account_id AND s.reblog_of_id = :reblog_of_id AND s.deleted_at IS NULL
+      ORDER BY s.id DESC LIMIT 1
+    SQL
+
+    # A foreign key only protects against a physically missing original. A
+    # concurrent soft deletion must not leave a new boost of a discarded post.
+    LockKeptTarget = one 'SELECT id FROM statuses WHERE id = :id AND deleted_at IS NULL FOR SHARE'
+  end
+end

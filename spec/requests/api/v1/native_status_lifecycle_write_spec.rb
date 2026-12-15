@@ -234,8 +234,8 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
     expect_stock_write(events, :status_delete)
   end
 
-  it 'creates a boost through the stock callbacks and distribution path' do
-    events = probe_status_write { post "/api/v1/statuses/#{original.id}/reblog", headers: write_headers }
+  it 'creates a boost with the original counters and distribution effects' do
+    post "/api/v1/statuses/#{original.id}/reblog", headers: write_headers
 
     expect(response).to have_http_status(200)
     reblog = user.account.statuses.sole
@@ -244,34 +244,33 @@ RSpec.describe 'Status lifecycle write spike', :clean_committed_records, use_tra
     expect(response.parsed_body).to include(reblog: include(id: original.id.to_s, reblogs_count: 1))
     expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(reblog.id)
     expect(LocalNotificationWorker).to have_enqueued_sidekiq_job(original.account_id, reblog.id, 'Status', 'reblog')
-    expect_stock_write(events, :status_reblog)
   end
 
-  it 'discards the boost and reports the stock predicted count' do
+  it 'discards the boost and returns the count predicted for removal' do
     reblog = ReblogService.new.call(user.account, original)
-    events = probe_status_write { post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers }
+    post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers
 
     expect(response).to have_http_status(200)
     expect(Status.with_discarded.find(reblog.id)).to be_discarded
     expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
-    expect(RemovalWorker).to have_enqueued_sidekiq_job(reblog.id)
-    expect_stock_write(events, :status_unreblog)
+    expect(RemovalWorker).to have_enqueued_sidekiq_job(reblog.id).once
   end
 
-  it 'reports stock when the target was never boosted' do
-    events = probe_status_write { post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers }
+  it 'returns the original when the viewer has not boosted it' do
+    post "/api/v1/statuses/#{original.id}/unreblog", headers: write_headers
 
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to include(id: original.id.to_s, reblogs_count: 0, reblogged: false)
-    expect_stock_write(events, :status_unreblog)
+    expect(RemovalWorker).not_to have_enqueued_sidekiq_job
   end
 
-  it 'does not enter the reblog action for a hidden target' do
+  it 'does not boost a hidden target' do
     private_status = Fabricate(:status, account: original.account, visibility: :private)
-    events = probe_status_write { post "/api/v1/statuses/#{private_status.id}/reblog", headers: write_headers }
+    post "/api/v1/statuses/#{private_status.id}/reblog", headers: write_headers
 
     expect(response).to have_http_status(404)
-    expect(events).to be_empty
+    expect(user.account).not_to be_reblogged(private_status)
+    expect(DistributionWorker).not_to have_enqueued_sidekiq_job
   end
 
   it 'checks for a poll at the original dispatch boundary for a plain post' do

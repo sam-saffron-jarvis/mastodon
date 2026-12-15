@@ -2,67 +2,37 @@
 
 class ReblogService < BaseService
   include Authorization
-  include Payloadable
 
-  def initialize(native_reads: false)
-    super()
-    @native_reads = native_reads
-  end
-
-  # Reblog a status and notify its remote author
+  # Reblog a status and notify its local author and remote followers.
   # @param [Account] account Account to reblog from
-  # @param [Status] reblogged_status Status to be reblogged
+  # @param [Status] requested_status Status to be reblogged
   # @param [Hash] options
-  # @option [String]  :visibility
+  # @option [String] :visibility
   # @option [Boolean] :with_rate_limit
   # @return [Status]
-  def call(account, reblogged_status, options = {})
-    native = @native_reads && !reblogged_status.reblog?
-    reblogged_status = reblogged_status.reblog if reblogged_status.reblog?
+  def call(account, requested_status, options = {})
+    original = requested_status.proper || raise(Mastodon::Persistence::RecordNotFound)
+    authorize_with account, original, :reblog?
 
-    if native
-      authorize_with account, reblogged_status, :reblog?, policy_class: NativeReblogReads::Policy
-    else
-      authorize_with account, reblogged_status, :reblog?
+    Reblogs::Persistence.find_or_create(account, original, after_commit: method(:distribute)) do
+      visibility = if original.hidden?
+                     original.visibility
+                   else
+                     options[:visibility] || account.user&.setting_default_privacy
+                   end
+      { text: '', visibility:, rate_limit: options[:with_rate_limit] }
     end
-
-    reblog = Status.find_by(account_id: account.id, reblog_of_id: reblogged_status.id)
-
-    return reblog unless reblog.nil?
-
-    visibility = if reblogged_status.hidden?
-                   reblogged_status.visibility
-                 else
-                   options[:visibility] || account.user&.setting_default_privacy
-                 end
-
-    if native && options.empty?
-      reblog = Status.create!(reblog: reblogged_status, account: account, text: '', visibility: visibility, rate_limit: options[:with_rate_limit]) do |draft|
-        draft.native_guarded_reblog_insert = true if draft.respond_to?(:native_guarded_reblog_insert=)
-      end
-    else
-      reblog = Status.create!(reblog: reblogged_status, account: account, text: '', visibility: visibility, rate_limit: options[:with_rate_limit])
-    end
-
-    Trends.register!(reblog)
-    DistributionWorker.perform_async(reblog.id)
-    ActivityPub::DistributionWorker.perform_async(reblog.id)
-
-    create_notification(reblog)
-    increment_statistics
-
-    reblog
   end
 
   private
 
-  def create_notification(reblog)
-    reblogged_status = reblog.reblog
+  def distribute(boost)
+    Trends.register!(boost)
+    DistributionWorker.perform_async(boost.id)
+    ActivityPub::DistributionWorker.perform_async(boost.id)
 
-    LocalNotificationWorker.perform_async(reblogged_status.account_id, reblog.id, reblog.class.name, 'reblog') if reblogged_status.account.local?
-  end
-
-  def increment_statistics
+    original = boost.reblog
+    LocalNotificationWorker.perform_async(original.account_id, boost.id, 'Status', 'reblog') if original.account.local?
     ActivityTracker.increment('activity:interactions')
   end
 end

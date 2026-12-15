@@ -467,19 +467,12 @@ module StatusGraphQueries
     LIMIT 1
   SQL
 
-  StatusByAccountAndReblog = one <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE s.account_id = :account_id AND s.reblog_of_id = :reblog_of_id AND s.deleted_at IS NULL
-    ORDER BY s.id DESC LIMIT 1
-  SQL
-
   StatusesByUriAndAccount = one <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.uri = :uri AND s.account_id = :account_id AND s.deleted_at IS NULL
     LIMIT 1
   SQL
 
-  LockKeptReblogTarget = one 'SELECT id FROM statuses WHERE id = :id AND deleted_at IS NULL FOR SHARE'
   LockStatus = one 'SELECT * FROM statuses WHERE id = :id FOR UPDATE'
 
   InsertStatus = one <<~SQL
