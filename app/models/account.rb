@@ -199,19 +199,9 @@ class Account
       @model_name ||= ActiveModel::Name.new(self, nil, 'Account')
     end
 
-    def schema_cache = nil
-
-    def arel_table
-      @arel_table ||= Arel::Table.new(:accounts)
-    end
-
     def current_scope = nil
     def global_current_scope = nil
     def default_scopes? = false
-
-    def readonly_attributes
-      attribute_names - %w(statuses_count following_count followers_count)
-    end
 
     def instantiate(attributes)
       return if attributes.nil?

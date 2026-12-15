@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Status::Visibility do
+RSpec.describe Status, 'visibility' do
   describe 'Validations' do
     context 'when status is a reblog' do
       subject { Fabricate.build :status, reblog: Fabricate(:status) }

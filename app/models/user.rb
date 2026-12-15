@@ -257,10 +257,6 @@ class User
       @model_name ||= ActiveModel::Name.new(self, nil, 'User')
     end
 
-    def arel_table
-      @arel_table ||= Arel::Table.new(:users)
-    end
-
     def current_scope = nil
     def global_current_scope = nil
     def default_scopes? = false

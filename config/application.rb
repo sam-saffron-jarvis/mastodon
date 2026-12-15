@@ -784,11 +784,6 @@ module Mastodon
     end
 
     config.to_prepare do
-      if defined?(ActiveRecord::Base)
-        Doorkeeper::Application.include ApplicationExtension if Doorkeeper::Application < ActiveRecord::Base
-        Doorkeeper::AccessGrant.include AccessGrantExtension if Doorkeeper::AccessGrant < ActiveRecord::Base
-        Doorkeeper::AccessToken.include AccessTokenExtension if Doorkeeper::AccessToken < ActiveRecord::Base
-      end
       Devise::FailureApp.include AbstractController::Callbacks
       Devise::FailureApp.include Localized
     end

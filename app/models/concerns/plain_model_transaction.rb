@@ -14,36 +14,6 @@ module PlainModelTransaction
     def after_rollback(*_args, **_options) = nil
   end
 
-  class ActiveTransaction
-    def initialize(state)
-      @state = state
-    end
-
-    def open? = @state[:depth].to_i.positive?
-    def closed? = !open?
-    def joinable? = open?
-
-    def before_commit(&block) = open? ? transaction.before_commit(&block) : block&.call
-
-    def after_commit(*args, **options, &block)
-      return transaction.after_commit(*args, **options, &block) if transaction.respond_to?(:after_commit)
-
-      block&.call
-    end
-
-    def after_rollback(*args, **options, &block)
-      return unless open?
-
-      transaction.after_rollback(*args, **options, &block) if transaction.respond_to?(:after_rollback)
-    end
-
-    private
-
-    def transaction
-      @state[:transaction]
-    end
-  end
-
   NULL_TRANSACTION = NullTransaction.new
 
   # Kaminari extends ActiveRecord classes with per-model pagination defaults.
