@@ -645,6 +645,10 @@ module Mastodon
       move_worker: %w(
         MoveWorkerQueries::ReassignFollows
       ).freeze,
+      status_removal: %w(
+        BatchedRemoveStatusQueries::DeleteStatusesByIds
+        BatchedRemoveStatusQueries::DeletePreviewCardsStatusesByStatusIds
+      ).freeze,
     }.freeze
     config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 
