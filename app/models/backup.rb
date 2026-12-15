@@ -35,11 +35,7 @@ class Backup
   class Attachment
     class Adapter
       def self.validators
-        @validators ||= [
-          Paperclip::AttachmentFileNameValidator.allocate,
-          Paperclip::AttachmentContentTypeValidator.allocate,
-          Paperclip::AttachmentFileTypeIgnoranceValidator.allocate,
-        ]
+        @validators ||= Paperclip::REQUIRED_VALIDATORS.map(&:allocate)
       end
 
       def initialize(backup)
