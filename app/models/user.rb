@@ -2129,7 +2129,7 @@ class User
 
   def change_password!(new_password)
     transaction do
-      update(password: new_password)
+      update!(password: new_password)
       session_activations.destroy_all
     end
     revoke_access!

@@ -61,6 +61,20 @@ module SessionActivationQueries
       web_push_subscription_id = :web_push_subscription_id
     WHERE id = :id RETURNING id, updated_at
   SQL
+  Count = value 'SELECT count(*) AS count FROM session_activations'
+  DestroySelected = many <<~SQL
+    DELETE FROM session_activations s
+    USING unnest(:ids::bigint[], :user_ids::bigint[]) selected(id, user_id)
+    WHERE s.id = selected.id AND s.user_id = selected.user_id
+    RETURNING s.id, s.user_id, s.access_token_id, s.web_push_subscription_id
+  SQL
+  DestroyOwnedToken = value <<~SQL
+    DELETE FROM oauth_access_tokens WHERE id = :token_id AND resource_owner_id = :user_id
+    RETURNING id
+  SQL
+  DestroyOwnedSubscription = exec <<~SQL
+    DELETE FROM web_push_subscriptions WHERE id = :subscription_id AND user_id = :user_id
+  SQL
   Delete = exec 'DELETE FROM session_activations WHERE id = :id'
   DeleteByUser = exec 'DELETE FROM session_activations WHERE user_id = :user_id'
   DeleteBySessionId = exec 'DELETE FROM session_activations WHERE session_id = :session_id'

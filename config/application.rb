@@ -404,6 +404,9 @@ module Mastodon
         SessionActivationQueries::DeleteByUser
         SessionActivationQueries::DeleteBySessionId
         SessionActivationQueries::DeleteByIds
+        SessionActivationQueries::DestroySelected
+        SessionActivationQueries::DestroyOwnedToken
+        SessionActivationQueries::DestroyOwnedSubscription
         SessionActivationQueries::UpdateIpNullByIds
         InviteQueries::Insert
         InviteQueries::InsertWithId
