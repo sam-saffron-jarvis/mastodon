@@ -76,7 +76,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'does not follow a local target whose user is pending approval', :aggregate_failures do
-    Fabricate(:user, account: target, approved: false, confirmed_at: Time.current)
+    target.user.update_column(:approved, false)
     expect(FollowService).not_to receive(:new)
 
     request_follow
@@ -86,7 +86,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'does not follow an unconfirmed local user', :aggregate_failures do
-    Fabricate(:user, account: target, approved: true, confirmed_at: nil)
+    target.user.update_column(:confirmed_at, nil)
     expect(FollowService).not_to receive(:new)
 
     request_follow
@@ -152,7 +152,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
     end
     expect_cache_unchanged
 
-    expect { request_follow }.to raise_error(Mastodon::Persistence::StatementInvalid, /division by zero/)
+    expect { request_follow }.to raise_error(PG::DivisionByZero, /division by zero/)
 
     expect_no_follow
     expect(remaining).to eq('400')
@@ -167,7 +167,10 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
     end
     expect_cache_unchanged
 
-    expect { request_follow }.to raise_error(Mastodon::Persistence::RecordNotUnique, /follow_commit_check/)
+    request_follow
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body).to include(error: 'Duplicate record')
 
     expect_no_follow
     expect(remaining).to eq('400')
@@ -206,8 +209,9 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'does not publish when an outer transaction rolls back', :aggregate_failures do
-    # Start from a fully established API token; only the follow is under test.
+    # Establish both fixtures outside the transaction under test.
     headers
+    target
     Follow.transaction do
       request_follow
 
