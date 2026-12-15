@@ -6,7 +6,7 @@ module AccountSummaryQueries
   COLUMNS = 'account_id, language, sensitive'
 
   Find = one "SELECT #{COLUMNS} FROM account_summaries WHERE account_id = :account_id LIMIT 1"
-  AnySummaries = value 'SELECT 1 FROM account_summaries LIMIT 1'
+  AnySummaries = value 'SELECT 1 AS one FROM account_summaries LIMIT 1'
 
   Upsert = one <<~SQL
     INSERT INTO account_summaries (account_id, language, sensitive)
