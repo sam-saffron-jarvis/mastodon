@@ -31,4 +31,26 @@ RSpec.describe AfterBlockDomainFromAccountService do
     expect(severed_relationships[0].relationship_severance_event).to eq severed_relationships[1].relationship_severance_event
     expect(severed_relationships.map { |rel| [rel.account, rel.target_account] }).to contain_exactly([wolf, alice], [alice, dog])
   end
+
+  it 'keeps subdomain and other recipient relationships and notifications across cleanup batches' do
+    stub_const('AfterBlockDomainFromAccountService::BATCH_SIZE', 1)
+    subdomain = Fabricate(:account, domain: 'sub.evil.org')
+    another_recipient = Fabricate(:account)
+    removed_follow = wolf.follow!(alice)
+    subdomain_follow = subdomain.follow!(alice)
+    other_follow = wolf.follow!(another_recipient)
+    removed_notification = Fabricate(:notification, account: alice, activity: removed_follow)
+    subdomain_notification = Fabricate(:notification, account: alice, activity: subdomain_follow)
+    other_notification = Fabricate(:notification, account: another_recipient, activity: other_follow)
+    NotificationPermission.create!(account: another_recipient, from_account: wolf)
+
+    subject.call(alice, 'evil.org')
+
+    expect(Notification.find_by(id: removed_notification.id)).to be_nil
+    expect(Notification.find(subdomain_notification.id)).to eq(subdomain_notification)
+    expect(Notification.find(other_notification.id)).to eq(other_notification)
+    expect(subdomain.following?(alice)).to be(true)
+    expect(wolf.following?(another_recipient)).to be(true)
+    expect(NotificationPermission.exists?(account: another_recipient, from_account: wolf)).to be(true)
+  end
 end
