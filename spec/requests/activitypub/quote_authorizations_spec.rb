@@ -52,6 +52,49 @@ RSpec.describe 'ActivityPub QuoteAuthorization endpoint' do
       expect(response).to have_http_status(404)
     end
 
+    context 'with authorized fetch enabled' do
+      let(:signer) { Fabricate(:remote_account) }
+      let(:path) { account_quote_authorization_path(quote.quoted_account, quote) }
+
+      before { Setting.authorized_fetch = true }
+
+      it 'requires a signed account request' do
+        get path
+
+        expect(response).to have_http_status(401)
+      end
+
+      it 'returns the precise authorization to a permitted remote signer without public caching' do
+        get path, sign_with: signer
+
+        expect(response).to have_http_status(200)
+        expect(response.headers['Vary']).to include('Signature')
+        expect(response.headers['Cache-Control']).not_to include('public')
+        expect(response.parsed_body).to include(
+          type: 'QuoteAuthorization',
+          attributedTo: ActivityPub::TagManager.instance.uri_for(account),
+          interactingObject: ActivityPub::TagManager.instance.uri_for(quote.status),
+          interactionTarget: ActivityPub::TagManager.instance.uri_for(status)
+        )
+      end
+
+      it 'does not disclose the authorization when the quoted author blocks the signer' do
+        account.block!(signer)
+
+        get path, sign_with: signer
+
+        expect(response).to have_http_status(404)
+      end
+
+      it 'does not disclose the authorization when the quoted author blocks the signing domain' do
+        account.block_domain!(signer.domain)
+
+        get path, sign_with: signer
+
+        expect(response).to have_http_status(404)
+      end
+    end
+
     context 'with a rejected quote' do
       before do
         quote.reject!

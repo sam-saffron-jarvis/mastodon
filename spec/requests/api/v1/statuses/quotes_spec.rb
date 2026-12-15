@@ -62,24 +62,52 @@ RSpec.describe 'API V1 Statuses Quotes' do
         end
       end
 
-      it 'excludes blocked quoting accounts before taking the page, even for the quoted author' do
-        user.account.block!(accepted_private_quote.account)
-        older_quote = Fabricate(:quote, quoted_status: status, state: :accepted)
-        blocked_quote = Fabricate(:quote, status: Fabricate(:status, account: accepted_private_quote.account), quoted_status: status, state: :accepted)
+      shared_examples 'a pre-limit quote exclusion' do
+        it 'excludes the account before taking the page, even for the quoted author' do
+          newer_eligible_quote = Fabricate(:quote, quoted_status: status, state: :accepted)
+          excluded_quote = Fabricate(:quote, status: Fabricate(:status, account: accepted_private_quote.account), quoted_status: status, state: :accepted)
 
-        subject
+          subject
 
-        expect(response).to have_http_status(200)
-        expect(response.parsed_body.pluck(:id)).to eq [older_quote.status.id.to_s, accepted_quote.status.id.to_s]
-        expect(response.parsed_body.pluck(:id)).not_to include(blocked_quote.status_id.to_s)
-        expect(response).to include_pagination_headers(
-          prev: api_v1_status_quotes_url(limit: 2, since_id: older_quote.id),
-          next: api_v1_status_quotes_url(limit: 2, max_id: accepted_quote.id)
-        )
+          expect(response).to have_http_status(200)
+          expect(response.parsed_body.pluck(:id)).to eq [newer_eligible_quote.status.id.to_s, accepted_quote.status.id.to_s]
+          expect(response.parsed_body.pluck(:id)).not_to include(excluded_quote.status_id.to_s)
+          expect(response).to include_pagination_headers(
+            prev: api_v1_status_quotes_url(limit: 2, since_id: newer_eligible_quote.id),
+            next: api_v1_status_quotes_url(limit: 2, max_id: accepted_quote.id)
+          )
+        end
+      end
+
+      context 'with a block by the viewer' do
+        before { user.account.block!(accepted_private_quote.account) }
+
+        it_behaves_like 'a pre-limit quote exclusion'
+      end
+
+      context 'with a block against the viewer' do
+        before { accepted_private_quote.account.block!(user.account) }
+
+        it_behaves_like 'a pre-limit quote exclusion'
+      end
+
+      context 'with a mute by the viewer' do
+        before { user.account.mute!(accepted_private_quote.account) }
+
+        it_behaves_like 'a pre-limit quote exclusion'
       end
 
       context 'with a different user than the post owner' do
         let(:status) { Fabricate(:status) }
+
+        it 'does not enumerate quotes if the viewer cannot see the quoted status' do
+          status.account.block!(user.account)
+          expect(Quotes::Read).not_to receive(:accepted_statuses)
+
+          subject
+
+          expect(response).to have_http_status(404)
+        end
 
         it 'returns http success and statuses but not private ones' do
           subject

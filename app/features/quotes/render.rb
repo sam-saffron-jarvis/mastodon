@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# Resolve the target at render time, not from a copy of the quote's create
-# authorization. Do not fetch nested payload fields before visibility passes.
+# Evaluate visibility when rendering, even when the quote already holds the
+# original target snapshot. Leave nested payload fields to the serializer.
 class Quotes::Render
   def initialize(quote, viewer, relationships: nil)
     @quote = quote
