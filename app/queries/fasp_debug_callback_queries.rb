@@ -8,6 +8,8 @@ module FaspDebugCallbackQueries
 
   fragment :columns, 'id, fasp_provider_id, ip, request_body, created_at, updated_at'
 
+  Count = value 'SELECT count(*) FROM fasp_debug_callbacks'
+  Last = one 'SELECT {columns} FROM fasp_debug_callbacks ORDER BY id DESC LIMIT 1'
   Find = one 'SELECT {columns} FROM fasp_debug_callbacks WHERE id = :id LIMIT 1'
 
   Rows = many <<~SQL

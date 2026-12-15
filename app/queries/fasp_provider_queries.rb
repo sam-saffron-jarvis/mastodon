@@ -18,6 +18,7 @@ module FaspProviderQueries
   Rows = many <<~SQL
     SELECT {columns} FROM fasp_providers
     WHERE (:confirmed::boolean IS NULL OR confirmed = :confirmed::boolean)
+      AND (:id::bigint IS NULL OR id = :id::bigint)
     ORDER BY id ASC
   SQL
 
@@ -31,6 +32,7 @@ module FaspProviderQueries
       WHERE c.fasp_provider_id = p.id AND c.name = :capability_name AND c.enabled = TRUE
     )
       AND (:confirmed::boolean IS NULL OR p.confirmed = :confirmed::boolean)
+      AND (:id::bigint IS NULL OR p.id = :id::bigint)
     ORDER BY p.id ASC
   SQL
 

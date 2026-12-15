@@ -9,7 +9,8 @@ module FaspCapabilityQueries
 
   Rows = many <<~SQL
     SELECT {columns} FROM fasp_capabilities
-    WHERE (:fasp_provider_id::bigint IS NULL OR fasp_provider_id = :fasp_provider_id::bigint)
+    WHERE (:id::bigint IS NULL OR id = :id::bigint)
+      AND (:fasp_provider_id::bigint IS NULL OR fasp_provider_id = :fasp_provider_id::bigint)
       AND (:name::varchar IS NULL OR name = :name::varchar)
       AND (:enabled::boolean IS NULL OR enabled = :enabled::boolean)
     ORDER BY id ASC

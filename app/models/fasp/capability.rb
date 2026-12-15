@@ -133,21 +133,20 @@ class Fasp::Capability
     end
 
     def to_a
+      return [] if @filters.key?(:id) && @filters[:id].blank?
+      return [] if @filters.key?(:fasp_provider_id) && @filters[:fasp_provider_id].blank?
+
       @loaded ||= begin
-        if @filters.key?(:id)
-          row = Fasp::Capability.read { |db| FaspCapabilityQueries::Find.call(db, id: @filters[:id].to_i) }
-          row ? [Fasp::Capability.from_row(row)] : []
-        else
-          binds = {
-            fasp_provider_id: @filters[:fasp_provider_id]&.to_i,
-            name: @filters[:name],
-            enabled: @filters.key?(:enabled) ? @filters[:enabled] : nil,
-          }
-          rows = Fasp::Capability.read { |db| FaspCapabilityQueries::Rows.call(db, **binds) }
-          list = rows.map { |row| Fasp::Capability.from_row(row) }
-          list = list.reject { |record| @excluded_names.include?(record.name) } if @excluded_names
-          list
-        end
+        binds = {
+          id: @filters[:id]&.to_i,
+          fasp_provider_id: @filters[:fasp_provider_id]&.to_i,
+          name: @filters[:name],
+          enabled: @filters[:enabled],
+        }
+        rows = Fasp::Capability.read { |db| FaspCapabilityQueries::Rows.call(db, **binds) }
+        list = rows.map { |row| Fasp::Capability.from_row(row) }
+        list.reject! { |record| @excluded_names.include?(record.name) } if @excluded_names
+        list
       end
     end
     alias to_ary to_a
@@ -202,7 +201,7 @@ class Fasp::Capability
     end
 
     def delete_all
-      if @filters.key?(:fasp_provider_id)
+      if @filters.keys == [:fasp_provider_id] && @filters[:fasp_provider_id] && !@excluded_names
         Fasp::Capability.write { |db| FaspCapabilityQueries::DeleteForProvider.call(db, fasp_provider_id: @filters[:fasp_provider_id].to_i) }
       else
         to_a.each(&:destroy)
@@ -217,6 +216,7 @@ class Fasp::Capability
 
       provider_id = @filters[:fasp_provider_id]
       raise ArgumentError, 'provider scope required' unless provider_id
+      raise ArgumentError, 'unsupported capability update scope' if @excluded_names || (@filters.keys - %i(fasp_provider_id name)).any?
 
       Fasp::Capability.write do |db|
         FaspCapabilityQueries::UpdateEnabledWhere.call(

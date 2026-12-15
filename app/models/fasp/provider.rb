@@ -208,18 +208,19 @@ class Fasp::Provider
 
     def to_a
       @loaded ||= begin
-        if @filters.key?(:id)
-          cast = Fasp::Provider.cast_id(@filters[:id])
-          row = cast && Fasp::Provider.read { |db| FaspProviderQueries::Find.call(db, id: cast) }
-          list = row ? [Fasp::Provider.from_row(row)] : []
-        elsif @capability_name
-          binds = { capability_name: @capability_name.to_s, confirmed: @filters[:confirmed] }
-          rows = Fasp::Provider.read { |db| FaspProviderQueries::WithCapability.call(db, **binds) }
-          list = rows.map { |row| Fasp::Provider.from_row(row) }
-        else
-          rows = Fasp::Provider.read { |db| FaspProviderQueries::Rows.call(db, confirmed: @filters[:confirmed]) }
-          list = rows.map { |row| Fasp::Provider.from_row(row) }
+        # The signature verifier resolves a key through the confirmed scope.
+        # Looking up an ID must never discard that or a capability restriction.
+        id = Fasp::Provider.cast_id(@filters[:id]) if @filters.key?(:id)
+        return [] if @filters.key?(:id) && !id
+
+        binds = { confirmed: @filters[:confirmed], id: }
+        query = FaspProviderQueries::Rows
+        if @capability_name
+          binds[:capability_name] = @capability_name.to_s
+          query = FaspProviderQueries::WithCapability
         end
+        rows = Fasp::Provider.read { |db| query.call(db, **binds) }
+        list = rows.map { |row| Fasp::Provider.from_row(row) }
         list = list.select { |provider| provider.name == @filters[:name] } if @filters.key?(:name)
         list = list.select { |provider| provider.remote_identifier == @filters[:remote_identifier] } if @filters.key?(:remote_identifier)
         if @order

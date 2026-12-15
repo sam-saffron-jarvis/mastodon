@@ -58,6 +58,13 @@ module Fasp
         @model_name ||= ActiveModel::Name.new(self, nil, 'Fasp::DebugCallback')
       end
 
+      def count = read { |db| FaspDebugCallbackQueries::Count.call(db) }
+
+      def last
+        row = read { |db| FaspDebugCallbackQueries::Last.call(db) }
+        from_row(row) if row
+      end
+
       def find(id)
         cast = cast_id(id)
         row = cast && ID_RANGE.cover?(cast) ? read { |db| FaspDebugCallbackQueries::Find.call(db, id: cast) } : nil
