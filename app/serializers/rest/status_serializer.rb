@@ -122,6 +122,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def favourited
+    return false if object.reblog? && object.proper.nil?
+
     if relationships
       relationships.favourites_map[object.id] || false
     else
@@ -154,6 +156,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def bookmarked
+    return false if object.reblog? && object.proper.nil?
+
     if relationships
       relationships.bookmarks_map[object.id] || false
     elsif (flags = instance_options[:bookmark_flags])
@@ -174,6 +178,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def filtered
+    return [] if object.reblog? && object.proper.nil?
+
     if relationships
       relationships.filters_map[object.id] || []
     elsif quote_render
@@ -226,10 +232,13 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def quote_approval
+    status = object.proper
+    return { automatic: [], manual: [], current_user: :denied } unless status
+
     {
-      automatic: object.proper.quote_policy_as_keys(:automatic),
-      manual: object.proper.quote_policy_as_keys(:manual),
-      current_user: object.proper.quote_policy_for_account(current_user&.account, follow_source: instance_options[:follow_read_source] || instance_options[:home_render_reads]),
+      automatic: status.quote_policy_as_keys(:automatic),
+      manual: status.quote_policy_as_keys(:manual),
+      current_user: status.quote_policy_for_account(current_user&.account, follow_source: instance_options[:follow_read_source] || instance_options[:home_render_reads]),
     }
   end
 

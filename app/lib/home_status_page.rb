@@ -197,7 +197,8 @@ module HomeStatusPage
       preload_assoc(mention, :status, status)
       mention
     end : []
-    status.preload_mentions(mentions)
+    # The page query returns only active mentions. Permission checks can
+    # still need silent access grants, so leave the full association unread.
     status.preload_active_mentions(mentions)
     stat = StatusStat.instantiate(
       'status_id' => status.id,
@@ -212,15 +213,16 @@ module HomeStatusPage
     status.preload_status_stat(stat)
     status.preload_application(row.application && Doorkeeper::Application.instantiate(row.application))
     status.preload_conversation(row.conversation && Conversation.instantiate(row.conversation))
-    status.preload_poll(row.poll && Poll.instantiate(row.poll))
-    media = row.attachments ? row.attachments.map { |data| MediaAttachment.instantiate(data) } : []
-    status.preload_media_attachments(media)
+    status.preload_poll(row.poll && Poll.instantiate(row.poll)) unless status.poll_loaded?
+    unless status.media_attachments_loaded?
+      status.preload_media_attachments(Array(row.attachments).map { |data| MediaAttachment.instantiate(data) })
+    end
     status.preload_tags(row.tags ? row.tags.map { |data| Tag.instantiate(data) } : [])
     status.preload_tagged_objects(row.tagged_objects ? row.tagged_objects.map { |data| build_tagged_object(status, data) } : [])
     card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
     preload_assoc(card_link, :preview_card, row.card && PreviewCard.instantiate(row.card)) if card_link
     status.preload_preview_cards_status(card_link)
-    media
+    status.media_attachments
   end
   private_class_method :attach_payload
 

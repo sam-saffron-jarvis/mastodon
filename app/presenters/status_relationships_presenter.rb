@@ -29,7 +29,7 @@ class StatusRelationshipsPresenter
     else
       @preloaded_account_relations = nil
 
-      statuses            = statuses.compact
+      statuses            = statuses.compact.select(&:proper)
       status_ids          = statuses.flat_map { |s| [s.id, s.reblog_of_id, s.proper.quote&.quoted_status_id] }.uniq.compact
       conversation_ids    = statuses.flat_map { |s| [s.proper.conversation_id, s.proper.quote&.quoted_status&.conversation_id] }.uniq.compact
       pinnable_status_ids = statuses.flat_map { |s| [s.proper, s.proper.quote&.quoted_status] }.compact.filter_map { |s| s.id if s.account_id == current_account_id && PINNABLE_VISIBILITIES.include?(s.visibility) }
@@ -56,7 +56,7 @@ class StatusRelationshipsPresenter
 
   # This one is currently on-demand as it is only used for quote posts
   def authoring_accounts
-    @authoring_accounts ||= @statuses.compact.flat_map { |s| [s.account, s.proper.account, s.proper.quote&.quoted_account] }.uniq.compact
+    @authoring_accounts ||= @statuses.compact.flat_map { |s| [s.account, s.proper&.account, s.proper&.quote&.quoted_account] }.uniq.compact
   end
 
   def preload_quote_author_relations!(viewer)
