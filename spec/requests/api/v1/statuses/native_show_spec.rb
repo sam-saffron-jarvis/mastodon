@@ -164,6 +164,7 @@ RSpec.describe 'Typed status show API' do
       photo = Fabricate(:status, media_attachments: [media], ordered_media_attachment_ids: [media.id])
       owner = Fabricate(:remote_account)
       poll = Fabricate(:poll, account: owner, status:)
+      allow(CustomEmoji).to receive(:from_text).and_call_original
       status.update!(preloadable_poll: poll)
       Fabricate(:poll_vote, poll:, account: user.account, choice: 1)
 
@@ -171,7 +172,8 @@ RSpec.describe 'Typed status show API' do
       expect(response.parsed_body[:poll]).to include(id: poll.id.to_s, voted: true, own_votes: [1])
       events = capture_notifications('sql.qsql') { expect(read_status).to eq(stock) }
       expect(show_paths).to eq([:typed])
-      expect(events.filter_map { |event| event.payload[:label] }).to include('NativeNotificationQueries::PollOwner', 'PollVoteQueries::Choices')
+      expect(events.filter_map { |event| event.payload[:label] }).to include('PollVoteQueries::Voted', 'PollVoteQueries::Choices')
+      expect(CustomEmoji).to have_received(:from_text).with(poll.options.join(' '), owner.domain, source: GroupedNotificationPollReads)
       expect(response.parsed_body[:poll]).to include(voted: true, own_votes: [1])
 
       photo_path = "/api/v1/statuses/#{photo.id}"

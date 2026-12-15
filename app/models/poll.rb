@@ -165,10 +165,7 @@ class Poll
   end
 
   def emojis(source: nil)
-    @emojis ||= begin
-      domain = source.respond_to?(:poll_owner) ? source.poll_owner(self) { account }.domain : emoji_domain
-      CustomEmoji.from_text(options.join(' '), domain, source:)
-    end
+    @emojis ||= CustomEmoji.from_text(options.join(' '), emoji_domain, source:)
   end
 
   class Option < ActiveModelSerializers::Model

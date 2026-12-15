@@ -172,7 +172,7 @@ RSpec.describe 'Account status pages' do
 
       expect(response).to have_http_status(200)
       expect(response.parsed_body).to eq([])
-      expect(events.filter_map { |event| event.payload[:label] }).to_not include('HomeStatusPageQueries::Payloads', 'NativeNotificationQueries::PollOwner', 'PollVoteQueries::Voted', 'PollVoteQueries::Choices')
+      expect(events.filter_map { |event| event.payload[:label] }).to_not include('HomeStatusPageQueries::Payloads', 'PollVoteQueries::Voted', 'PollVoteQueries::Choices')
     end
 
     it 'renders a poll with a replica configured' do
