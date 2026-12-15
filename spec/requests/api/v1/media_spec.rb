@@ -82,12 +82,11 @@ RSpec.describe 'Media' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(MediaAttachment.first).to be_present
-        expect(MediaAttachment.first).to have_attached_file(:file)
-
-        expect(response.parsed_body).to match(
-          a_hash_including(id: MediaAttachment.first.id.to_s, description: params[:description], type: media_type)
-        )
+        body = response.parsed_body
+        attachment = user.account.media_attachments.find(body.fetch(:id))
+        expect(attachment).to have_attributes(file_file_name: be_present, file_content_type: be_present, file_file_size: be_positive, status_id: nil)
+        expect(attachment.file.exists?(:original)).to be true
+        expect(body).to include(id: attachment.id.to_s, description: params[:description], type: media_type, url: be_present)
       end
     end
 
