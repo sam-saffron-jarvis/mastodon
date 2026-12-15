@@ -538,6 +538,11 @@ module StatusGraphQueries
 
   DeleteStatus = exec 'DELETE FROM statuses WHERE id = :id'
 
+  OldDiscardedStatusIds = column <<~SQL
+    SELECT id FROM statuses WHERE deleted_at <= :cutoff /*after*/ ORDER BY id LIMIT :limit
+  SQL
+  OldDiscardedStatusIds.optional(:after, 'AND id > :after_id')
+
   DiscardStatus = exec <<~SQL
     UPDATE statuses SET deleted_at = :deleted_at /*updated_at*/ WHERE id = :id
   SQL
