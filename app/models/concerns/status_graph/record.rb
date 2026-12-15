@@ -33,10 +33,11 @@ module StatusGraph
 
     class TimeType < ActiveModel::Type::Value
       def cast(value)
-        return value if value.nil? || value.is_a?(Time)
-        return value.to_time if value.respond_to?(:to_time)
+        # PG returns Time for columns and ISO strings inside JSON projections.
+        # Treat both as UTC so serialization doesn't depend on the process TZ.
+        return Time.find_zone!('UTC').parse(value)&.utc if value.is_a?(String)
 
-        value.is_a?(String) ? (Time.zone ? Time.zone.parse(value) : Time.parse(value)) : nil
+        value.to_time.getutc if value.respond_to?(:to_time)
       rescue ArgumentError
         nil
       end

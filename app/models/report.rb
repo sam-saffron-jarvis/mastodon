@@ -736,10 +736,6 @@ class Report
     @category_changed == true
   end
 
-  def rule_ids
-    self[:rule_ids] || []
-  end
-
   def rule_ids=(value)
     cast = value.nil? ? [] : Array(value).map(&:to_i)
     old = self[:rule_ids]
