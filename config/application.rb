@@ -594,6 +594,7 @@ module Mastodon
         BulkImportQueries::Schedule
         BulkImportQueries::Cancel
         BulkImportQueries::StartScheduled
+        BulkImportQueries::FinishProcessing
         BulkImportQueries::FailedRow
         BulkImportQueries::ImportedRow
         BulkImportQueries::ExpireBatch BulkImportQueries::ExpireBatch[unconfirmed]

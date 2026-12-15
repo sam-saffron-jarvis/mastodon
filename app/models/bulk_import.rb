@@ -295,15 +295,10 @@ class BulkImport
     end
     def delete_all
       return self if @filters.value?(nil)
+      raise ArgumentError, 'A bulk import deletion requires a scope' if @filters.empty? && @older_than.nil?
 
       BulkImport.write { |db| BulkImportQueries::DeleteWhere.call(db, **filter_binds) }
       @loaded = []
-      self
-    end
-    def in_batches(of: 1000)
-      return self unless block_given?
-
-      to_a.each_slice(of) { |slice| yield self.class.new.tap { |c| c.instance_variable_set(:@loaded, slice) } }
       self
     end
     def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
@@ -394,6 +389,18 @@ class BulkImport
 
   def rows
     BulkImportRow.where(bulk_import_id: id)
+  end
+
+  def finish_processing!(force: false)
+    row = self.class.write do |db|
+      BulkImportQueries::FinishProcessing.call(db, id: id, in_progress: self.class.state_code(:in_progress),
+                                                   finished: self.class.state_code(:finished), force: force, now: Time.now.utc.floor(6))
+    end
+    return false unless row
+
+    assign_row(row)
+    mark_persisted
+    true
   end
 
   def failure_count

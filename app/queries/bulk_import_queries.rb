@@ -62,6 +62,12 @@ module BulkImportQueries
     RETURNING {columns}
   SQL
 
+  FinishProcessing = one <<~SQL
+    UPDATE bulk_imports SET state = :finished, finished_at = :now, updated_at = :now
+    WHERE id = :id AND state = :in_progress AND (:force::boolean OR processed_items = total_items)
+    RETURNING {columns}
+  SQL
+
   fragment :record_progress, <<~SQL
     SET processed_items = processed_items + 1, imported_items = imported_items + :imported,
       state = CASE WHEN processed_items + 1 = total_items THEN :finished ELSE state END,
@@ -101,7 +107,8 @@ module BulkImportQueries
 
   DeleteWhere = exec <<~SQL
     DELETE FROM bulk_imports
-    WHERE (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
+    WHERE (COALESCE(:account_id::bigint, :id::bigint, :state::integer, :type::integer) IS NOT NULL OR :older_than::timestamp IS NOT NULL)
+      AND (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
       AND (:id::bigint IS NULL OR id = :id::bigint)
       AND (:state::integer IS NULL OR state = :state::integer)
       AND (:type::integer IS NULL OR type = :type::integer)
