@@ -20,9 +20,20 @@ RSpec.describe Mastodon::CLI::Feeds do
     context 'with --all option' do
       let(:options) { { all: true } }
 
-      it 'regenerates feeds for all accounts' do
-        expect { subject }
-          .to output_results('Regenerated feeds')
+      it 'regenerates feeds only for active confirmed accounts' do
+        active = Fabricate(:user)
+        dormant = Fabricate(:user, current_sign_in_at: 1.month.ago)
+        unconfirmed = Fabricate(:user, confirmed_at: nil)
+        suspended = Fabricate(:user, account_attributes: { suspended: true })
+        deleting = Fabricate(:user, account_attributes: { requested_deletion: true })
+        stub_const('FeedMaintenance::BATCH_SIZE', 1)
+        allow(FeedManager.instance).to receive(:populate_home)
+
+        expect { subject }.to output_results('Regenerated feeds for 1 accounts')
+        expect(FeedManager.instance).to have_received(:populate_home).with(active.account).once
+        [dormant, unconfirmed, suspended, deleting].each do |user|
+          expect(FeedManager.instance).to_not have_received(:populate_home).with(user.account)
+        end
       end
     end
 
@@ -44,6 +55,27 @@ RSpec.describe Mastodon::CLI::Feeds do
         expect { subject }
           .to raise_error(Thor::Error, 'No such account')
       end
+    end
+  end
+
+  describe '#vacuum' do
+    let(:action) { :vacuum }
+
+    it 'retains confirmed active home and list feeds while deleting stale keys' do
+      active = Fabricate(:user)
+      dormant = Fabricate(:user, current_sign_in_at: 1.month.ago)
+      unconfirmed = Fabricate(:user, confirmed_at: nil)
+      active_list = Fabricate(:list, account: active.account)
+      dormant_list = Fabricate(:list, account: dormant.account)
+      retained = ["feed:home:#{active.account_id}", "feed:list:#{active_list.id}"]
+      stale = ["feed:home:#{dormant.account_id}", "feed:home:#{unconfirmed.account_id}", "feed:list:#{dormant_list.id}", 'feed:home:0', 'feed:list:0']
+      keys = retained + stale
+      keys.each { |key| redis.zadd(key, 1, 'item') }
+
+      expect { subject }.to output_results('Deleting orphaned home feeds', 'Deleting orphaned list feeds')
+      expect(keys.select { |key| redis.exists?(key) }).to match_array(retained)
+    ensure
+      redis.del(*keys) if keys
     end
   end
 

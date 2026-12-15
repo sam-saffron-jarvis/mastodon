@@ -24,18 +24,22 @@ module Mastodon::CLI
       )
     end
 
-    def parallelize_with_progress(scope)
+    def parallelize_with_progress(scope, &block)
+      parallelize_batches_with_progress(count: -> { scope.count }, batches: scope.enum_for(:find_in_batches), &block)
+    end
+
+    def parallelize_batches_with_progress(count:, batches:)
       fail_with_message 'Cannot run with this concurrency setting, must be at least 1' if options[:concurrency] < 1
 
       reset_connection_pools!
 
-      progress  = create_progress_bar(scope.count)
+      progress  = create_progress_bar(count.call)
       pool      = Concurrent::FixedThreadPool.new(options[:concurrency])
       total     = Concurrent::AtomicFixnum.new(0)
       aggregate = Concurrent::AtomicFixnum.new(0)
 
       # Batching owns cursor order. In particular, media scans advance by ID.
-      scope.find_in_batches do |items|
+      batches.each do |items|
         futures = items.map do |item|
           Concurrent::Future.execute(executor: pool) do
             if !progress.total.nil? && progress.progress + 1 > progress.total
