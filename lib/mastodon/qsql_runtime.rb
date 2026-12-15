@@ -377,17 +377,18 @@ module Mastodon
       def initialize(source, granted)
         @source = source
         @granted = granted
-        @scopes = []
+        @scope = nil
       end
 
       def check_transaction! = nil
-      def scoped_writes? = !@scopes.empty?
+      def scoped_writes? = !@scope.nil?
 
       def with_scope(labels)
-        @scopes.push(labels)
+        previous = @scope
+        @scope = previous ? previous & labels : labels
         yield
       ensure
-        @scopes.pop
+        @scope = previous
       end
 
       def check_write_allowed!(statement)
@@ -396,7 +397,7 @@ module Mastodon
           raise read_only_error(label, statement, 'cannot run before config.qsql.allowed_writes passes validation')
         end
 
-        allowed = @scopes.empty? ? @granted : @scopes.last
+        allowed = @scope || @granted
         return if allowed.include?(label)
 
         reason = if !@granted.include?(label)
@@ -432,12 +433,10 @@ module Mastodon
         @validated = false
         @allowed_writes = normalize_grants(allowed_writes)
         @primary_config, @replica_config = QsqlRuntime.database_configuration
-        @primary_policy = Policy.new(self, @allowed_writes)
-        @reader_policy = Policy.new(self, Set.new.freeze)
         size = resolve_pool_size(pool_size)
-        @primary_pool = build_pool(@primary_config, size, @primary_policy)
+        @primary_pool = build_pool(@primary_config, size)
         @reader_pool = if QsqlRuntime.replica_enabled? && @replica_config
-                         build_pool(@replica_config, size, @reader_policy)
+                         build_pool(@replica_config, size)
                        end
       end
 
@@ -472,16 +471,16 @@ module Mastodon
       end
 
       def with(connection_owner: nil, allowed_writes: nil)
-        pool, policy = pool_and_policy
+        pool = current_pool
         unless allowed_writes.nil?
           raise Qsql::Error, 'allowed_writes requires a validated writer pool' if pool.equal?(@reader_pool)
 
           scope = normalize_scope(allowed_writes)
         end
         pool.with do |db|
-          db.policy ||= policy
+          bind_policy(db, pool)
           if scope
-            policy.with_scope(scope) { yield db }
+            db.policy.with_scope(scope) { yield db }
           else
             yield db
           end
@@ -493,9 +492,9 @@ module Mastodon
       # Top-level uses the qsql connection transaction. Nested requires_new uses
       # a PostgreSQL savepoint and joins the outer transaction on success.
       def transaction(connection_owner: nil, requires_new: false, isolation: nil)
-        pool, policy = pool_and_policy
+        pool = current_pool
         pool.with do |db|
-          db.policy ||= policy
+          bind_policy(db, pool)
           run_transaction(db, requires_new:, isolation:) { |tx| yield db, tx }
         end
       rescue Mastodon::Persistence::Rollback
@@ -608,18 +607,19 @@ module Mastodon
         db.pg.exec("SET TRANSACTION ISOLATION LEVEL #{level}").clear
       end
 
-      def pool_and_policy
-        if QsqlRuntime.current_role == :reading
-          if @reader_pool
-            [@reader_pool, @reader_policy]
-          elsif QsqlRuntime.replica_enabled?
-            raise Qsql::Error, 'read replica role requested but no replica pool is configured'
-          else
-            [@primary_pool, @primary_policy]
-          end
-        else
-          [@primary_pool, @primary_policy]
-        end
+      # Pool#with returns the same handle on re-entry, but a different one
+      # for each concurrent checkout. Keep mutable lease state on that handle,
+      # not on the application-wide source or pool.
+      def bind_policy(db, pool)
+        db.policy ||= Policy.new(self, pool.equal?(@reader_pool) ? Set.new.freeze : @allowed_writes)
+      end
+
+      def current_pool
+        return @primary_pool unless QsqlRuntime.current_role == :reading
+        return @reader_pool if @reader_pool
+        raise Qsql::Error, 'read replica role requested but no replica pool is configured' if QsqlRuntime.replica_enabled?
+
+        @primary_pool
       end
 
       def normalize_grants(labels)
@@ -644,7 +644,7 @@ module Mastodon
         size && size.positive? ? size : 5
       end
 
-      def build_pool(config, size, policy)
+      def build_pool(config, size)
         timeout = config['timeout'] ? config['timeout'].to_f / 1000.0 : 5.0
         Qsql::Pool.new(size:, checkout_timeout: timeout, pooler: @pooler, **@options) do
           connect(config)
