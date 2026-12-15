@@ -94,6 +94,11 @@ module UserQueries
     ORDER BY u.id ASC LIMIT :limit FOR UPDATE OF u, a
   SQL
 
+  RegistrationOwnerCounts = many <<~SQL.squish
+    SELECT account_id, count(*) AS owner_count FROM users
+    WHERE account_id = ANY(:account_ids::bigint[]) GROUP BY account_id
+  SQL
+
   Count = value 'SELECT count(*) FROM users'
   DeleteMany = exec 'DELETE FROM users WHERE id = ANY(:ids::bigint[])'
 

@@ -29,11 +29,11 @@ class Scheduler::UserCleanupScheduler
 
         # The account locks exclude new FK references. Read the owners again
         # after any lock wait, in case a concurrent reattachment committed first.
-        owner_ids = User.where(account_id: rows.map(&:account_id)).group_by(&:account_id)
-        account_ids = rows.filter_map { |row| row.account_id if owner_ids.fetch(row.account_id, []).map(&:id) == [row.id] }
+        ownership = UserQueries::RegistrationOwnerCounts.call(db, account_ids: rows.map(&:account_id))
+        account_ids = ownership.filter_map { |row| row.account_id if row.owner_count == 1 }
         if account_ids.any?
           AccountModerationNoteQueries::DeleteForTargetAccounts.call(db, target_account_ids: account_ids)
-          Account.where(id: account_ids).delete_all
+          account_ids.each { |account_id| AccountQueries::Delete.call(db, id: account_id) }
         end
         rows
       end
