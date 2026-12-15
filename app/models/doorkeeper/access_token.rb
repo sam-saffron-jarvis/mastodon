@@ -1128,6 +1128,7 @@ module Doorkeeper
     def update_binds
       {
         application_id: application_id,
+        created_at: created_at,
         expires_in: expires_in,
         last_used_at: last_used_at,
         last_used_ip: last_used_ip&.to_s,

@@ -135,7 +135,7 @@ module DoorkeeperQueries
       RETURNING id, created_at
     SQL
     UpdateAll = one <<~SQL.squish
-      UPDATE oauth_access_tokens SET application_id = :application_id, expires_in = :expires_in,
+      UPDATE oauth_access_tokens SET application_id = :application_id, created_at = :created_at, expires_in = :expires_in,
         last_used_at = :last_used_at, last_used_ip = :last_used_ip::text::inet, refresh_token = :refresh_token,
         resource_owner_id = :resource_owner_id, revoked_at = :revoked_at, scopes = :scopes, token = :token
       WHERE id = :id RETURNING id, created_at

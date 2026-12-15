@@ -335,6 +335,18 @@ class UserRole
       record
     end
 
+    def upsert(attributes, **_options)
+      attrs = attributes.to_h.symbolize_keys
+      existing = attrs[:id] ? find_by(id: attrs[:id]) : nil
+      if existing
+        existing.update!(attrs.except(:id, :created_at))
+      else
+        record = new(attrs)
+        record.save!(validate: false)
+        record
+      end
+    end
+
     def delete_all
       all.delete_all
     end
