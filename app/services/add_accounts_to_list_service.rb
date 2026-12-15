@@ -7,19 +7,11 @@ class AddAccountsToListService < BaseService
 
     return if @accounts.empty?
 
-    update_list!
+    @list.add_members!(@accounts)
     merge_into_list!
   end
 
   private
-
-  def update_list!
-    ApplicationRecord.transaction do
-      @accounts.each do |account|
-        Lists::Membership.create!(list: @list, account:)
-      end
-    end
-  end
 
   def merge_into_list!
     MergeWorker.push_bulk(merge_account_ids) do |account_id|

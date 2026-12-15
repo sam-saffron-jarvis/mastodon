@@ -10,7 +10,7 @@ RSpec.describe 'Accounts Lists API' do
 
   before do
     user.account.follow!(account)
-    list.accounts << account
+    list.add_members!(account)
   end
 
   describe 'GET /api/v1/accounts/lists' do

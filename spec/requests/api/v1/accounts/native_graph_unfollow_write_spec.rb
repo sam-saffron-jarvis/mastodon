@@ -22,7 +22,7 @@ RSpec.describe 'Account unfollow effects', :clean_committed_records, use_transac
     pin = AccountPin.create!(account: actor, target_account: target)
     notification = Notification.create!(account: target, activity: follow, type: :follow)
     list = Fabricate(:list, account: actor)
-    membership = list.list_accounts.create!(account: target)
+    membership = Lists::Membership.create!(list:, account: target)
 
     request_unfollow
     expect(response).to have_http_status(200)

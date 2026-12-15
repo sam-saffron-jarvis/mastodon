@@ -13,7 +13,7 @@ RSpec.describe UnsuspendAccountService do
       allow(FeedManager.instance).to receive_messages(merge_into_home: nil, merge_into_list: nil)
 
       local_follower.follow!(account)
-      list.accounts << account
+      list.add_members!(account)
 
       account.unsuspend!
     end

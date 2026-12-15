@@ -15,7 +15,7 @@ RSpec.describe 'List membership add authorization', :clean_committed_records, us
     add_accounts(path, [member.id.to_s])
 
     expect(response).to have_http_status(:ok)
-    expect(list.accounts).to include(member)
+    expect(Account.by_ids(list.member_account_ids)).to include(member)
     expect(MergeWorker).to have_enqueued_sidekiq_job(member.id, list.id, 'list').once
   end
 
@@ -26,7 +26,7 @@ RSpec.describe 'List membership add authorization', :clean_committed_records, us
     add_accounts("/api/v1/lists/#{other_list.id}/accounts", [member.id.to_s])
 
     expect(response).to have_http_status(:not_found)
-    expect(other_list.accounts).to be_empty
+    expect(Account.by_ids(other_list.member_account_ids)).to be_empty
     expect(MergeWorker.jobs).to be_empty
   end
 
@@ -36,7 +36,7 @@ RSpec.describe 'List membership add authorization', :clean_committed_records, us
     add_accounts("#{path}?unused=1", [member.id.to_s])
 
     expect(response).to have_http_status(:ok)
-    expect(list.accounts).to include(member)
+    expect(Account.by_ids(list.member_account_ids)).to include(member)
   end
 
   it 'ignores a scalar account list', :aggregate_failures do
@@ -45,7 +45,7 @@ RSpec.describe 'List membership add authorization', :clean_committed_records, us
     add_accounts(path, member.id.to_s)
 
     expect(response).to have_http_status(:ok)
-    expect(list.accounts).to be_empty
+    expect(Account.by_ids(list.member_account_ids)).to be_empty
     expect(MergeWorker.jobs).to be_empty
   end
 

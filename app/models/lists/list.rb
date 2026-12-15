@@ -336,17 +336,12 @@ module Lists
       ListQueries.db { |db| ListQueries::ActiveMemberIds.call(db, list_id: id) }
     end
 
-    # Stock has_many :accounts (through list_accounts). A small view, not an AR
-    # association: mutation validates exactly like ListAccount, reads are
-    # Account records.
-    def accounts
-      @accounts ||= Accounts.new(self)
-    end
-
-    # Stock has_many :list_accounts. A small view for the delete check and
-    # fixtures; production call sites use the explicit native queries.
-    def list_accounts
-      @list_accounts ||= Memberships.new(self)
+    # Import and migration also use this transaction, without scheduling
+    # a feed merge. The API service queues merges only after the batch succeeds.
+    def add_members!(accounts)
+      ApplicationRecord.transaction do
+        Array(accounts).each { |account| Membership.create!(list: self, account:) }
+      end
     end
 
     def active_accounts
@@ -376,95 +371,6 @@ module Lists
 
     def attributes_from_database
       attributes.symbolize_keys
-    end
-
-    class Accounts
-      include Enumerable
-
-      def initialize(list)
-        @list = list
-      end
-
-      def each(&block)
-        to_a.each(&block)
-      end
-
-      def to_a
-        Account.by_ids(@list.member_account_ids)
-      end
-
-      alias to_ary to_a
-
-      def size
-        @list.member_account_ids.size
-      end
-
-      def count
-        size
-      end
-
-      def empty?
-        @list.member_account_ids.empty?
-      end
-
-      def include?(account)
-        return false if account.nil?
-
-        ListQueries.db do |db|
-          ListQueries::MembershipExists.call(db, list_id: @list.id, account_id: account.id).present?
-        end
-      end
-
-      def <<(accounts)
-        ApplicationRecord.transaction do
-          Array(accounts).each do |account|
-            Membership.create!(list: @list, account:)
-          end
-        end
-        self
-      end
-    end
-
-    class Memberships
-      include Enumerable
-
-      def initialize(list)
-        @list = list
-      end
-
-      def each(&block)
-        to_a.each(&block)
-      end
-
-      def to_a
-        Membership.for_list(@list.id)
-      end
-
-      alias to_ary to_a
-
-      def size
-        to_a.size
-      end
-
-      def empty?
-        to_a.empty?
-      end
-
-      def first
-        to_a.first
-      end
-
-      def sole
-        to_a.sole
-      end
-
-      def create!(account:)
-        Membership.create!(list: @list, account:)
-      end
-
-      def destroy_all
-        ListQueries.db { |db| ListQueries::DeleteMembershipsForList.call(db, list_id: @list.id) }
-      end
     end
 
     private

@@ -42,7 +42,7 @@ class BulkImportRowService
 
       FollowService.new.call(@account, @target_account) unless @account.id == @target_account.id
 
-      list.accounts << @target_account
+      list.add_members!(@target_account)
     when :custom_filters
       FilterRepository.new(@account).import!(@data)
     end

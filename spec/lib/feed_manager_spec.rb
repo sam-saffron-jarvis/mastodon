@@ -162,7 +162,7 @@ RSpec.describe FeedManager do
       it 'returns true for post from followee on exclusive list' do
         list.update!(exclusive: true)
         alice.follow!(bob)
-        list.accounts << bob
+        list.add_members!(bob)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         expect(subject.filter?(:home, status, alice)).to be true
         expect(subject.filter(:home, status, alice)).to be :skip_home
@@ -171,7 +171,7 @@ RSpec.describe FeedManager do
       it 'returns true for reblog from followee on exclusive list' do
         list.update!(exclusive: true)
         alice.follow!(jeff)
-        list.accounts << jeff
+        list.add_members!(jeff)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         reblog = Fabricate(:status, reblog: status, account: jeff)
         expect(subject.filter?(:home, reblog, alice)).to be true
@@ -181,7 +181,7 @@ RSpec.describe FeedManager do
       it 'returns false for post from followee on non-exclusive list' do
         list.exclusive = false
         alice.follow!(bob)
-        list.accounts << bob
+        list.add_members!(bob)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         expect(subject.filter?(:home, status, alice)).to be false
       end
@@ -189,7 +189,7 @@ RSpec.describe FeedManager do
       it 'returns false for reblog from followee on non-exclusive list' do
         list.exclusive = false
         alice.follow!(jeff)
-        list.accounts << jeff
+        list.add_members!(jeff)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         reblog = Fabricate(:status, reblog: status, account: jeff)
         expect(subject.filter?(:home, reblog, alice)).to be false
@@ -201,7 +201,7 @@ RSpec.describe FeedManager do
 
       before do
         bob.follow!(alice)
-        list.list_accounts.create!(account: alice)
+        Lists::Membership.create!(list:, account: alice)
       end
 
       it "returns false for followee's status" do
@@ -429,8 +429,8 @@ RSpec.describe FeedManager do
       list_owner.follow!(bob)
       list_owner.follow!(eve)
 
-      list.accounts << alice
-      list.accounts << bob
+      list.add_members!(alice)
+      list.add_members!(bob)
     end
 
     it "does not push when the given status's reblog is already inserted" do

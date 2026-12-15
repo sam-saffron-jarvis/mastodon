@@ -823,10 +823,10 @@ RSpec.describe Account, 'interactions' do
       follower_user.account.follow!(account)
       follow_request_user.account.request_follow!(account)
 
-      inactive_follower_list.accounts << account
-      follower_list.accounts << account
-      follow_request_list.accounts << account
-      self_list.accounts << account
+      inactive_follower_list.add_members!(account)
+      follower_list.add_members!(account)
+      follow_request_list.add_members!(account)
+      self_list.add_members!(account)
     end
 
     it 'includes only the list from the active follower and from oneself' do

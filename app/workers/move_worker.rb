@@ -74,7 +74,7 @@ class MoveWorker
 
   def add_to_matching_lists!(follow_ids)
     Lists::Membership.lists_for_follow_ids(Array(follow_ids)).each do |list|
-      list.accounts << @target_account
+      list.add_members!(@target_account)
     rescue Mastodon::Persistence::RecordInvalid
       nil
     end

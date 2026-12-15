@@ -14,7 +14,7 @@ RSpec.describe SuspendAccountService do
       allow(Rails.configuration.x.cache_buster).to receive(:enabled).and_return(true)
 
       local_follower.follow!(account)
-      list.accounts << account
+      list.add_members!(account)
 
       account.suspend!
 

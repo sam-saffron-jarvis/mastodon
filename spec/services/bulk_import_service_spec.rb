@@ -334,7 +334,7 @@ RSpec.describe BulkImportService do
       it 'deletes omitted lists before reporting the invalid title', :aggregate_failures do
         retained = Fabricate(:list, account:, title: 'retained')
         removed = Fabricate(:list, account:, title: 'removed')
-        retained.accounts << account
+        retained.add_members!(account)
         Fabricate(:bulk_import_row, bulk_import: import, data: { 'list_name' => retained.title, 'acct' => account.acct })
         Fabricate(:bulk_import_row, bulk_import: import, data: { 'list_name' => nil, 'acct' => account.acct })
 
@@ -343,7 +343,7 @@ RSpec.describe BulkImportService do
 
         expect(Lists::List.owned(account.id)).to contain_exactly(retained)
         expect(Lists::List.exists?(id: removed.id)).to be(false)
-        expect(retained.accounts.to_a).to be_empty
+        expect(Account.by_ids(retained.member_account_ids)).to be_empty
         expect(import.reload.state).to eq('finished')
         expect(Import::RowWorker.jobs).to be_empty
       end

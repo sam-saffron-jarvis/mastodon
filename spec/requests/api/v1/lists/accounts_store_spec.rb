@@ -11,7 +11,7 @@ RSpec.describe 'Lists native member reads' do
   before do
     members.each do |account|
       user.account.follow!(account)
-      list.accounts << account
+      list.add_members!(account)
     end
   end
 
@@ -31,7 +31,7 @@ RSpec.describe 'Lists native member reads' do
     it 'returns all visible members for limit=0 without an implicit order', :aggregate_failures do
       suspended = Fabricate(:account, suspended_at: Time.current)
       user.account.follow!(suspended)
-      list.accounts << suspended
+      list.add_members!(suspended)
 
       get "/api/v1/lists/#{list.id}/accounts", headers: headers, params: { limit: 0 }
 
@@ -42,7 +42,7 @@ RSpec.describe 'Lists native member reads' do
     it 'serializes member profile fields and preloaded statistics from the joined read', :aggregate_failures do
       member = Fabricate(:remote_account, fields: [{ 'name' => 'Profile', 'value' => 'Member' }])
       user.account.follow!(member)
-      list.accounts << member
+      list.add_members!(member)
       member.account_stat.update!(followers_count: 42)
 
       events = capture_notifications('sql.qsql') do
@@ -79,7 +79,7 @@ RSpec.describe 'Lists native member reads' do
     it 'returns owned lists containing the target account, including pending follows', :aggregate_failures do
       pending_member = Fabricate(:account)
       fabricate_follow_request(account: user.account, target_account: pending_member)
-      list.accounts << pending_member
+      list.add_members!(pending_member)
       Lists::List.create!(user.account, title: 'without target')
 
       get "/api/v1/accounts/#{pending_member.id}/lists", headers: headers

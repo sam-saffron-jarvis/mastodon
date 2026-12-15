@@ -16,7 +16,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
   it 'deletes just the follow row in one transaction and retains callback and unmerge order', :aggregate_failures do
     pin = AccountPin.create!(account: follow.account, target_account: followee)
     notification = Notification.create!(account: followee, activity: follow, type: :follow)
-    membership = list.list_accounts.create!(account: followee)
+    membership = Lists::Membership.create!(list:, account: followee)
 
     expect(RedisLock).to receive(:acquire).with(hash_including(key: "lock:relationship:#{[follower.id, followee.id].sort.join(':')}")).ordered.and_call_original
     expect(Lists::List).to receive(:owned_ids_with_member).with(follower.id, followee.id).ordered.and_call_original
@@ -46,7 +46,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
   it 'does not retry or check the pending request if the typed delete raises after SQL', :aggregate_failures do
     notification = Notification.create!(account: followee, activity: follow, type: :follow)
-    membership = list.list_accounts.create!(account: followee)
+    membership = Lists::Membership.create!(list:, account: followee)
     expect(FollowRequests).to_not receive(:find_pair)
     expect(Relationships::Follows::Queries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
       delete.call(db, **binds)
@@ -99,7 +99,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
   it 'restores the relationship and dependent data on outer rollback without publishing', :aggregate_failures do
     follow_id = follow.id
     notification = Notification.create!(account: followee, activity: follow, type: :follow)
-    membership = list.list_accounts.create!(account: followee)
+    membership = Lists::Membership.create!(list:, account: followee)
 
     Follow.transaction do
       expect(unfollow).to have_attributes(id: follow_id, destroyed?: true)

@@ -158,7 +158,7 @@ RSpec.describe Lists::List do
       list = described_class.create!(account, title: 'destroy')
       member = Fabricate(:account)
       account.follow!(member)
-      list.accounts << member
+      list.add_members!(member)
       redis.zadd("feed:list:#{list.id}", 1, '1')
       redis.zadd("feed:list:#{list.id}:reblogs", 1, '2')
 
@@ -178,33 +178,36 @@ RSpec.describe Lists::List do
     end
   end
 
-  describe 'collection views' do
-    it 'adds, checks and lists memberships through the native views' do
+  describe '#add_members!' do
+    it 'persists the follow link and removes the selected membership' do
       list = described_class.create!(account, title: 'view')
       member = Fabricate(:account)
       account.follow!(member)
 
-      list.accounts << member
+      list.add_members!(member)
 
-      expect(list.accounts.to_a).to contain_exactly(member)
-      expect(list.accounts.include?(member)).to be(true)
-      expect(list.list_accounts.sole).to have_attributes(account_id: member.id, follow_id: be_present)
+      expect(Account.by_ids(list.member_account_ids)).to contain_exactly(member)
+      expect(Lists::Membership.exists?(list_id: list.id, account_id: member.id)).to be(true)
+      expect(Lists::Membership.for_list(list.id).sole).to have_attributes(account_id: member.id, follow_id: be_present)
       expect(list.active_accounts).to contain_exactly(member)
 
-      list.list_accounts.destroy_all
+      other = described_class.create!(account, title: 'other')
+      other.add_members!(member)
+      RemoveAccountsFromListService.new.call(list, [member])
+      expect(other.member_account_ids).to eq([member.id])
 
-      expect(list.accounts.to_a).to be_empty
+      expect(Account.by_ids(list.member_account_ids)).to be_empty
     end
 
-    it 'rolls back a mixed append like the stock concat transaction' do
+    it 'rolls back all memberships if one account is not followed' do
       followed = Fabricate(:account)
       unfollowed = Fabricate(:account)
       account.follow!(followed)
       list = described_class.create!(account, title: 'mixed')
 
-      expect { list.accounts << [followed, unfollowed] }
+      expect { list.add_members!([followed, unfollowed]) }
         .to raise_error(ActiveRecord::RecordInvalid)
-      expect(list.accounts.to_a).to be_empty
+      expect(Account.by_ids(list.member_account_ids)).to be_empty
     end
   end
 end

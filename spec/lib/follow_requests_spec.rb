@@ -11,8 +11,8 @@ RSpec.describe FollowRequests do
     it 'transfers the same list membership, preserves options, updates both counters and queues ordered merges' do
       list = Fabricate(:list, account: source)
       request
-      list.accounts << target
-      membership_id = list.list_accounts.sole.id
+      list.add_members!(target)
+      membership_id = Lists::Membership.for_list(list.id).sole.id
       notification = Notification.create!(account: target, activity: request, type: :follow_request)
       MergeWorker.clear
 
@@ -20,7 +20,7 @@ RSpec.describe FollowRequests do
 
       follow = Follow.each_outgoing(source.id).to_a.sole
       expect(follow).to have_attributes(show_reblogs: false, notify: true, languages: %w(en fr), uri: request.uri)
-      expect(list.list_accounts.sole).to have_attributes(id: membership_id, follow_request_id: nil, follow_id: follow.id)
+      expect(Lists::Membership.for_list(list.id).sole).to have_attributes(id: membership_id, follow_request_id: nil, follow_id: follow.id)
       expect([source.reload.following_count, target.reload.followers_count]).to eq([1, 1])
       expect(MergeWorker.jobs.pluck('args')).to eq([[target.id, source.id, 'home'], [target.id, list.id, 'list']])
       expect(described_class.find(request.id)).to be_nil
@@ -40,13 +40,13 @@ RSpec.describe FollowRequests do
     it 'deletes the pending list membership, destroys its notification and reconsiders the notification request' do
       list = Fabricate(:list, account: source)
       request
-      list.accounts << target
+      list.add_members!(target)
       notification = Notification.create!(account: target, activity: request, type: :follow_request)
       notification_request = NotificationRequest.create!(account: target, from_account: source, last_status: Fabricate(:status, account: source))
 
       described_class.destroy!(request)
 
-      expect(list.list_accounts).to be_empty
+      expect(Lists::Membership.for_list(list.id)).to be_empty
       expect(Notification.exists?(notification.id)).to be false
       expect(NotificationRequest.exists?(notification_request.id)).to be false
       expect([source.reload.following_count, target.reload.followers_count]).to eq([0, 0])

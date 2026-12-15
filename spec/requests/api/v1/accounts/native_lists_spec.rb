@@ -10,10 +10,10 @@ RSpec.describe 'Account list memberships', :clean_committed_records, use_transac
 
   it 'includes pending memberships but only in the viewer’s lists', :aggregate_failures do
     FollowRequests.create!(account: user.account, target_account: target)
-    list.accounts << target
+    list.add_members!(target)
     foreign = Fabricate(:list)
     foreign.account.follow!(target)
-    foreign.accounts << target
+    foreign.add_members!(target)
     expect(ListQueries::MembershipTarget).to receive(:call).with(anything, id: target.id).once.and_call_original
 
     get_memberships

@@ -9,7 +9,7 @@ RSpec.describe 'List timeline read control' do
     list = Fabricate(:list, account: user.account)
     author = Fabricate(:account)
     user.account.follow!(author)
-    list.accounts << author
+    list.add_members!(author)
     statuses = [Fabricate(:status, account: author, created_at: 2.minutes.ago), Fabricate(:status, account: author, created_at: 1.minute.ago)]
     redis.zadd(FeedManager.instance.key(:list, list.id), statuses.map { |status| [status.id, status.id] })
     path = "/api/v1/timelines/list/#{list.id}?limit=1"

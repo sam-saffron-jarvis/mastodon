@@ -79,7 +79,7 @@ RSpec.describe Export do
     before do
       target_accounts.each do |target_account|
         account.follow!(target_account)
-        Fabricate(:list, account: account).accounts << target_account
+        Fabricate(:list, account: account).add_members!(target_account)
       end
     end
 

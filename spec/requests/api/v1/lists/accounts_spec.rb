@@ -25,7 +25,7 @@ RSpec.describe 'Accounts' do
 
     before do
       accounts.each { |account| user.account.follow!(account) }
-      list.accounts << accounts
+      list.add_members!(accounts)
     end
 
     it_behaves_like 'forbidden for wrong scope', 'write write:lists'
@@ -103,7 +103,7 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to include(bob)
       end
     end
 
@@ -118,7 +118,7 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to include(bob)
       end
     end
 
@@ -129,7 +129,7 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(422)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to_not include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to_not include(bob)
       end
     end
 
@@ -152,7 +152,7 @@ RSpec.describe 'Accounts' do
     context 'when account is already in the list' do
       before do
         user.account.follow!(bob)
-        list.accounts << bob
+        list.add_members!(bob)
       end
 
       it 'returns http unprocessable entity' do
@@ -179,7 +179,7 @@ RSpec.describe 'Accounts' do
       before do
         user.account.follow!(bob)
         user.account.follow!(peter)
-        list.accounts << [bob, peter]
+        list.add_members!([bob, peter])
       end
 
       it 'removes the specified account from the list but keeps other accounts in the list', :aggregate_failures do
@@ -188,8 +188,8 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to_not include(bob)
-        expect(list.accounts).to include(peter)
+        expect(Account.by_ids(list.member_account_ids)).to_not include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to include(peter)
       end
 
       context 'when the specified account is not in the list' do
@@ -201,7 +201,7 @@ RSpec.describe 'Accounts' do
           expect(response).to have_http_status(200)
           expect(response.content_type)
             .to start_with('application/json')
-          expect(list.accounts).to contain_exactly(bob, peter)
+          expect(Account.by_ids(list.member_account_ids)).to contain_exactly(bob, peter)
         end
       end
     end

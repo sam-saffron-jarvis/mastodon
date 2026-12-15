@@ -103,8 +103,8 @@ RSpec.describe 'Lists native membership endpoints', clean_committed_records: tru
     it 'removes only the selected membership and enqueues an unmerge', :aggregate_failures do
       other_list = Lists::List.create!(user.account, title: 'other')
       user.account.follow!(member)
-      list.accounts << member
-      other_list.accounts << member
+      list.add_members!(member)
+      other_list.add_members!(member)
 
       events = capture_notifications('sql.qsql') do
         delete path, headers: headers, params: { account_ids: [member.id.to_s] }
@@ -119,7 +119,7 @@ RSpec.describe 'Lists native membership endpoints', clean_committed_records: tru
 
     it 'removes a pending membership without an unmerge', :aggregate_failures do
       fabricate_follow_request(account: user.account, target_account: member)
-      list.accounts << member
+      list.add_members!(member)
 
       delete path, headers: headers, params: { account_ids: [member.id.to_s] }
 
@@ -130,7 +130,7 @@ RSpec.describe 'Lists native membership endpoints', clean_committed_records: tru
 
     it 'is a no-op for unknown account ids' do
       user.account.follow!(member)
-      list.accounts << member
+      list.add_members!(member)
 
       delete path, headers: headers, params: { account_ids: [0] }
 

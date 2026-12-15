@@ -9,7 +9,7 @@ RSpec.describe 'List accounts authorization', :clean_committed_records, use_tran
     list = Fabricate(:list, account: user.account)
     member = Fabricate(:account)
     user.account.follow!(member)
-    list.accounts << member
+    list.add_members!(member)
 
     get_members(list)
 

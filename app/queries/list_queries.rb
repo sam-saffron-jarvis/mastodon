@@ -186,10 +186,6 @@ module ListQueries
     DELETE FROM list_accounts WHERE id = :id
   SQL
 
-  DeleteMembershipsForList = exec(<<~SQL.squish)
-    DELETE FROM list_accounts WHERE list_id = :list_id
-  SQL
-
   DeleteMembershipsForListAccounts = exec(<<~SQL.squish)
     DELETE FROM list_accounts
     WHERE list_id = :list_id AND account_id = ANY(:account_ids::bigint[])

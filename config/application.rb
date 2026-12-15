@@ -111,7 +111,6 @@ module Mastodon
         ListQueries::DeleteList
         ListQueries::InsertMembership
         ListQueries::DeleteMembershipById
-        ListQueries::DeleteMembershipsForList
         ListQueries::DeleteMembershipsForListAccounts
         ListQueries::DeleteMembershipsForOwnedLists
         ListQueries::PurgeMembershipBatch

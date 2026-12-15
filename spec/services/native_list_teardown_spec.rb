@@ -22,9 +22,9 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
       other_owner.follow!(account)
 
       owned = Lists::List.create!(account, title: 'owned')
-      owned.accounts << member
+      owned.add_members!(member)
       other_list = Lists::List.create!(other_owner, title: 'other')
-      other_list.accounts << account
+      other_list.add_members!(account)
 
       owned_feed = FeedManager.instance.key(:list, owned.id)
       redis.zadd(owned_feed, 1, '1')
@@ -48,9 +48,9 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
       other_owner.follow!(account)
 
       owned = Lists::List.create!(account, title: 'owned')
-      owned.accounts << member
+      owned.add_members!(member)
       other_list = Lists::List.create!(other_owner, title: 'other')
-      other_list.accounts << account
+      other_list.add_members!(account)
 
       owned_feed = FeedManager.instance.key(:list, owned.id)
       redis.zadd(owned_feed, 1, '1')
@@ -73,7 +73,7 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
     it 'does not clean list feeds for a remote account purge' do
       account = Fabricate(:remote_account)
       owned = Lists::List.create!(account, title: 'owned')
-      owned.accounts << account
+      owned.add_members!(account)
       feed = FeedManager.instance.key(:list, owned.id)
       redis.zadd(feed, 1, '1')
 
@@ -91,9 +91,9 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
     kept = Fabricate(:list, account: owner, title: 'kept')
     omitted = Fabricate(:list, account: owner, title: 'omitted')
     foreign = Fabricate(:list, account: other, title: 'kept')
-    kept.accounts << owner
-    omitted.accounts << owner
-    foreign.accounts << other
+    kept.add_members!(owner)
+    omitted.add_members!(owner)
+    foreign.add_members!(other)
     kept_feed = FeedManager.instance.key(:list, kept.id)
     omitted_feed = FeedManager.instance.key(:list, omitted.id)
     redis.zadd(kept_feed, 1, '1')
@@ -104,8 +104,8 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
     with_standalone_writer { BulkImportService.new.call(import) }
 
     expect(Lists::List.owned(owner.id)).to contain_exactly(kept)
-    expect(kept.accounts).to be_empty
-    expect(foreign.accounts).to contain_exactly(other)
+    expect(Account.by_ids(kept.member_account_ids)).to be_empty
+    expect(Account.by_ids(foreign.member_account_ids)).to contain_exactly(other)
     expect(redis.zrange(kept_feed, 0, -1)).to eq(['1'])
     expect(redis.exists(omitted_feed)).to eq(0)
     expect(Import::RowWorker).to have_enqueued_sidekiq_job(row.id).once
@@ -115,7 +115,7 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
     owner, source, target = Fabricate.times(3, :user).map(&:account)
     owner.follow!(source)
     list = Fabricate(:list, account: owner)
-    list.accounts << source
+    list.add_members!(source)
     original = Lists::Membership.for_list(list.id).sole
 
     with_standalone_writer { MoveWorker.new.perform(source.id, target.id) }
@@ -136,10 +136,10 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
       owner.follow!(other)
 
       shared = Lists::List.create!(owner, title: 'shared')
-      shared.accounts << other
-      shared.accounts << account
+      shared.add_members!(other)
+      shared.add_members!(account)
       only_source = Lists::List.create!(owner, title: 'source only')
-      only_source.accounts << other
+      only_source.add_members!(other)
 
       # other_account is the duplicate being merged into the receiver.
       account.merge_with!(other)
