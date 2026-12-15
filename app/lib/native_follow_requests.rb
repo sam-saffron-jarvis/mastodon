@@ -26,7 +26,7 @@ module NativeFollowRequests
     return unless render_connection?
 
     source = HomeTimelineDatabase
-    rows = source.read_status_creation(Account) do |db|
+    rows = source.read_status_creation(ApplicationRecord) do |db|
       NativeTimelineAccountQueries::FollowRequests.call(db, viewer_id:, limit:)
     end
     return unless rows
@@ -56,11 +56,15 @@ module NativeFollowRequests
   end
 
   def render_connection?
-    return false unless NativeApiAuth.account_show_connection?
+    return false if DatabaseHelper.replica_enabled?
+    return false if [Account, User, AccountStat, Follow, UserRole].any? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
 
-    pool = Account.connection_pool
-    [AccountStat, Follow, Setting].all? do |model|
-      model.connection_pool.equal?(pool) && !model.current_scope && !model.global_current_scope && !model.default_scopes?
+    if Mastodon::QsqlRuntime.ar_free?
+      Mastodon::QsqlRuntime.current_role == :writing && !Qsql.source.transaction_open?
+    else
+      # Plain profiles never own an Active Record pool. The Rails source's
+      # application lease gates the candidate; settings are named reads too.
+      NativeApiAuth.account_show_connection? && HomeTimelineDatabase.status_creation_reader_available?(ApplicationRecord)
     end
   end
   private_class_method :render_connection?
