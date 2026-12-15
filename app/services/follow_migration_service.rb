@@ -20,17 +20,23 @@ class FollowMigrationService < FollowService
   private
 
   def request_follow!
-    follow_request = @source_account.request_follow!(@target_account, **follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit]))
-    migrate_list_accounts!
+    source = @source_account
+    target = @target_account
+    previous_target = @old_target_account
+    options = follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit])
 
-    if @target_account.local?
-      LocalNotificationWorker.perform_async(@target_account.id, follow_request.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
-      UnfollowService.new.call(@source_account, @old_target_account, skip_unmerge: true)
-    elsif @target_account.activitypub?
-      ActivityPub::MigratedFollowDeliveryWorker.perform_async(build_json(follow_request), @source_account.id, @target_account.inbox_url, @old_target_account.id)
+    ApplicationRecord.transaction do
+      request = source.request_follow!(target, **options) do |created|
+        if target.local?
+          LocalNotificationWorker.perform_async(target.id, created.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
+          UnfollowService.new.call(source, previous_target, skip_unmerge: true)
+        elsif target.activitypub?
+          ActivityPub::MigratedFollowDeliveryWorker.perform_async(build_json(created), source.id, target.inbox_url, previous_target.id)
+        end
+      end
+      migrate_list_accounts!
+      request
     end
-
-    follow_request
   end
 
   def change_follow_options!

@@ -168,6 +168,91 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
     expect(LocalNotificationWorker).not_to have_received(:perform_async)
   end
 
+  it 'rolls back a local pending request, refunds quota, and never runs the creation effect', :aggregate_failures do
+    local = Fabricate(:account)
+    delivered = []
+
+    Account.transaction do
+      Account.transaction(requires_new: true) do
+        local.request_follow!(recipient, rate_limit: true) { |request| delivered << request.id }
+      end
+      expect(local).to be_requested(recipient)
+      expect(remaining_for(local)).to eq('399')
+      expect(delivered).to be_empty
+      raise ActiveRecord::Rollback
+    end
+
+    expect(local).not_to be_requested(recipient)
+    expect(remaining_for(local)).to eq('400')
+    expect(delivered).to be_empty
+  end
+
+  it 'commits the creation effect once, without another charge when the request already exists', :aggregate_failures do
+    local = Fabricate(:account)
+    delivered = []
+    original = nil
+
+    Account.transaction do
+      original = local.request_follow!(recipient, rate_limit: true) { |request| delivered << request.id }
+      duplicate = local.request_follow!(recipient, notify: true, rate_limit: true) { |request| delivered << request.id }
+      expect(duplicate).to have_attributes(id: original.id, notify: true)
+      expect(delivered).to be_empty
+    end
+
+    expect(delivered).to eq([original.id])
+    expect(remaining_for(local)).to eq('399')
+  end
+
+  it 'recovers only the committed pair winner, without retrying, charging or dispatching again', :aggregate_failures do
+    local = Fabricate(:account)
+    target = recipient
+    caller = Thread.current
+    delivered = []
+    winner_id = nil
+    attempts = 0
+    allow(FollowRequestQueries::Insert).to receive(:call).and_wrap_original do |insert, db, **binds|
+      if Thread.current == caller
+        attempts += 1
+        winner_id ||= on_separate_database_connection(ApplicationRecord) do
+          winner = FollowRequests.create!(account: Account.find(local.id), target_account: Account.find(target.id), rate_limit: true) do |request|
+            delivered << request.id
+          end
+          winner.id
+        end
+      end
+      insert.call(db, **binds)
+    end
+
+    request = local.request_follow!(target, notify: true, rate_limit: true) { |created| delivered << created.id }
+
+    expect(request).to have_attributes(id: winner_id, notify: true)
+    expect(FollowRequests.find(winner_id)).to have_attributes(notify: true)
+    expect(attempts).to eq(1)
+    expect(delivered).to eq([winner_id])
+    expect(remaining_for(local)).to eq('399')
+  end
+
+  it 'does not retry, compensate or deliver after losing pending-request COMMIT acknowledgement', :aggregate_failures do
+    local = Fabricate(:account)
+    target = recipient
+    delivered = []
+    expect(FollowRequestQueries::Insert).to receive(:call).once.and_call_original
+    allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+      commit.call
+      raise ActiveRecord::ConnectionFailed, 'lost pending follow COMMIT reply'
+    end
+
+    expect { local.request_follow!(target, rate_limit: true) { |request| delivered << request.id } }
+      .to raise_error(ActiveRecord::ConnectionFailed, 'lost pending follow COMMIT reply')
+    expect(local).to be_requested(target)
+    expect(remaining_for(local)).to eq('399')
+    expect(delivered).to be_empty
+  end
+
+  def remaining_for(account)
+    RateLimiter.new(account, family: :follows).to_headers.fetch('X-RateLimit-Remaining')
+  end
+
   def activity_id
     "#{sender.uri}/follow/pending"
   end

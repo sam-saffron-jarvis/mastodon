@@ -2651,7 +2651,7 @@ class Account
     Relationships::Follow::Write.call(self, other_account, **options)
   end
 
-  def request_follow!(other_account, **) = FollowRequests.request!(self, other_account, **)
+  def request_follow!(other_account, **, &) = FollowRequests.request!(self, other_account, **, &)
   def block!(other_account, uri: nil) = Relationships::Blocks::Lifecycle.block!(self, other_account, uri:)
   def mute!(other_account, notifications: nil, duration: 0) = NativeMute.mute!(self, other_account, notifications: notifications, duration: duration)
   def mute_conversation!(conversation) = NativeConversationMute.mute(id, conversation)

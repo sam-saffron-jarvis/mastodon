@@ -2,9 +2,12 @@
 
 module FollowRequests
   ACTIVITY_TYPE = 'FollowRequest'
+  PAIR_INDEX = 'index_follow_requests_on_account_id_and_target_account_id'
   BOOLEAN_TYPE = ActiveModel::Type::Boolean.new
   STRING_TYPE = ActiveModel::Type::String.new
   Approval = Data.define(:request, :follow_id)
+  class PairConflict < Mastodon::Persistence::RecordNotUnique; end
+  private_constant :PAIR_INDEX, :PairConflict
 
   # The database row, not a relation or a polymorphic AR model. Unsaved values
   # are also used to serialize protocol replies to requests we never persisted.
@@ -175,40 +178,53 @@ module FollowRequests
     run(NativePolledReadQueries::FollowRequests, account_id: target_account_id)
   end
 
-  def create!(account:, target_account:, rate_limit: false, retry_pair: false, **attributes)
+  def create!(account:, target_account:, rate_limit: false, recover_pair_conflict: false, **attributes)
     request = build(account:, target_account:, **attributes)
     request.uri ||= ActivityPub::TagManager.instance.generate_uri_for(request).to_s
 
-    Qsql.source.transaction(requires_new: retry_pair) do |db|
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: recover_pair_conflict) do |db, transaction|
       valid = request.valid_for_insert? do
         account&.id && target_account&.id && FollowRequestQueries::Exists.call(db, account_id: account.id, target_account_id: target_account.id)
       end
       raise Mastodon::Persistence::RecordInvalid, request unless valid
 
-      row = FollowRequestQueries::Insert.call(
-        db,
-        account_id: account.id, target_account_id: target_account.id,
-        show_reblogs: request.show_reblogs, notify: request.notify,
-        languages: request.languages, uri: request.uri, now: Time.current.floor(6)
-      )
+      row = insert_request(db, request, recover_pair_conflict:)
       saved = from_row(row, account:, target_account:)
       limiter = RateLimiter.new(account, family: :follows) if rate_limit && account.local?
       limiter&.record!
       enroll(saved, limiter:)
+      transaction.after_commit { yield saved } if block_given?
       saved
     end
-  rescue PG::UniqueViolation => e
-    raise Mastodon::Persistence::RecordNotUnique, e.message
   end
 
-  def request!(account, target_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false)
+  def insert_request(db, request, recover_pair_conflict:)
+    FollowRequestQueries::Insert.call(
+      db,
+      account_id: request.account_id, target_account_id: request.target_account_id,
+      show_reblogs: request.show_reblogs, notify: request.notify,
+      languages: request.languages, uri: request.uri, now: Time.current.floor(6)
+    )
+  rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique => e
+    violation = e.is_a?(PG::UniqueViolation) ? e : e.cause
+    if recover_pair_conflict && violation.is_a?(PG::UniqueViolation) && violation.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == PAIR_INDEX
+      raise PairConflict, e.message
+    end
+
+    raise if e.is_a?(Mastodon::Persistence::RecordNotUnique)
+
+    raise Mastodon::Persistence::RecordNotUnique, e.message
+  end
+  private_class_method :insert_request
+
+  def request!(account, target_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false, &on_create)
     request = find_pair(account.id, target_account.id)
     unless request
       begin
         return create!(account:, target_account:, uri:, show_reblogs: reblogs.nil? || reblogs, notify: notify || false,
-                       languages:, rate_limit:, bypass_follow_limit: bypass_limit, retry_pair: true)
-      rescue Mastodon::Persistence::RecordNotUnique
-        lock = Account.current_transaction.open?
+                       languages:, rate_limit:, bypass_follow_limit: bypass_limit, recover_pair_conflict: true, &on_create)
+      rescue PairConflict
+        lock = ApplicationRecord.current_transaction.open?
         request = find_pair(account.id, target_account.id, lock:) || raise(Mastodon::Persistence::RecordNotFound)
       end
     end
