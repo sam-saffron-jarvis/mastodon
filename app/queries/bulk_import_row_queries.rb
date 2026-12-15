@@ -9,13 +9,10 @@ module BulkImportRowQueries
 
   Exists = value 'SELECT 1 AS present FROM bulk_import_rows WHERE id = :id LIMIT 1'
 
-  Rows = many <<~SQL
-    SELECT {columns} FROM bulk_import_rows
-    WHERE (:bulk_import_id::bigint IS NULL OR bulk_import_id = :bulk_import_id::bigint)
-      AND (:ids::bigint[] IS NULL OR id = ANY(:ids::bigint[]))
-    ORDER BY id ASC
-    LIMIT :limit OFFSET :offset
-  SQL
+  # Imports are size-limited before storage. Preserve the former hard read ceiling.
+  ForImport = many 'SELECT {columns} FROM bulk_import_rows WHERE bulk_import_id = :bulk_import_id ORDER BY id LIMIT 100000'
+  CountForImport = value 'SELECT COUNT(*) FROM bulk_import_rows WHERE bulk_import_id = :bulk_import_id'
+  ImportIdForRow = value 'SELECT bulk_import_id FROM bulk_import_rows WHERE id = :id LIMIT 1'
 
   Insert = one <<~SQL
     INSERT INTO bulk_import_rows (data, created_at, updated_at, bulk_import_id)
@@ -25,9 +22,6 @@ module BulkImportRowQueries
 
   Delete = exec 'DELETE FROM bulk_import_rows WHERE id = :id'
 
-  DeleteWhere = exec <<~SQL
-    DELETE FROM bulk_import_rows
-    WHERE (:bulk_import_id::bigint IS NULL OR bulk_import_id = :bulk_import_id::bigint)
-      AND (:ids::bigint[] IS NULL OR id = ANY(:ids::bigint[]))
-  SQL
+  # Retain the existing grant label but require an exact import.
+  DeleteWhere = exec 'DELETE FROM bulk_import_rows WHERE bulk_import_id = :bulk_import_id'
 end

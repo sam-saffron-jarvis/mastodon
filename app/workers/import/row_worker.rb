@@ -7,12 +7,12 @@ class Import::RowWorker
 
   sidekiq_retries_exhausted do |msg, _exception|
     # Increment the total number of processed items, and bump the state of the import if needed
-    bulk_import_id = BulkImportRow.where(id: msg['args'][0]).pick(:bulk_import_id)
+    bulk_import_id = BulkImportRow.import_id_for(msg['args'][0])
     BulkImport.progress!(bulk_import_id, row_id: msg['args'][0]) unless bulk_import_id.nil?
   end
 
   def perform(row_id)
-    row = BulkImportRow.eager_load(bulk_import: :account).find_by(id: row_id)
+    row = BulkImportRow.lookup(row_id)
     return true if row.nil?
 
     imported = BulkImportRowService.new.call(row)

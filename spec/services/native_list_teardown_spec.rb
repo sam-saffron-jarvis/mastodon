@@ -99,7 +99,7 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
     redis.zadd(kept_feed, 1, '1')
     redis.zadd(omitted_feed, 2, '2')
     import = Fabricate(:bulk_import, account: owner, type: 'lists', overwrite: true, state: :in_progress, total_items: 1, imported_items: 0, processed_items: 0)
-    row = import.rows.create!(data: { 'list_name' => kept.title, 'acct' => owner.acct })
+    row = Fabricate(:bulk_import_row, bulk_import: import, data: { 'list_name' => kept.title, 'acct' => owner.acct })
 
     with_standalone_writer { BulkImportService.new.call(import) }
 

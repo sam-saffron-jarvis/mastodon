@@ -12,30 +12,55 @@ RSpec.describe BulkImport do
       expect(import).not_to be_persisted
     end
 
-    it 'keeps a scoped builder and reused history on the same owner', :aggregate_failures do
+    it 'keeps creation, review, and failure history on the same owner', :aggregate_failures do
       owner = Fabricate(:account)
       other = Fabricate(:account)
-      history = described_class.where(account_id: owner.id)
-      unconfirmed = history.create!(account: other, account_id: other.id, type: :lists, state: :unconfirmed)
-      finished = history.create!(type: :lists, state: :finished)
-      foreign = Fabricate(:bulk_import, account: other)
+      unconfirmed = described_class.create_for_account(owner.id, account: other, account_id: other.id, type: :lists, state: :unconfirmed)
+      finished = described_class.create_for_account(owner.id, type: :lists, state: :finished)
+      foreign = Fabricate(:bulk_import, account: other, state: :unconfirmed)
 
-      expect(history.state_unconfirmed.to_a).to contain_exactly(unconfirmed)
-      expect(history.state_finished.to_a).to contain_exactly(finished)
-      expect { history.find(foreign.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
-      expect(history.to_a).to contain_exactly(unconfirmed, finished)
+      expect(described_class.find_unconfirmed_for_account!(owner.id, unconfirmed.id)).to eq(unconfirmed)
+      expect(described_class.find_finished_for_account!(owner.id, finished.id)).to eq(finished)
+      expect { described_class.find_finished_for_account!(owner.id, unconfirmed.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { described_class.find_unconfirmed_for_account!(owner.id, foreign.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(described_class.recent_for_account(owner.id, limit: 2)).to eq([finished, unconfirmed])
+      expect(described_class.recent_for_account(owner.id, limit: 1)).to eq([finished])
       expect(unconfirmed.reload.account).to eq(owner)
+    end
+
+    it 'discards only stored rows belonging to the selected import' do
+      import = Fabricate(:bulk_import)
+      own = Fabricate(:bulk_import_row, bulk_import: import)
+      foreign = Fabricate(:bulk_import_row)
+
+      import.discard_stored_rows!
+
+      expect(BulkImportRow.exists?(own.id)).to be false
+      expect(BulkImportRow.exists?(foreign.id)).to be true
+    end
+
+    it 'removes account imports and their rows without touching other accounts' do
+      owner = Fabricate(:account)
+      import = Fabricate(:bulk_import, account: owner)
+      own = Fabricate(:bulk_import_row, bulk_import: import)
+      foreign = Fabricate(:bulk_import_row)
+
+      owner.destroy!
+
+      expect(described_class.exists?(import.id)).to be false
+      expect(BulkImportRow.exists?(own.id)).to be false
+      expect(BulkImportRow.exists?(foreign.id)).to be true
     end
 
     it 'does not mutate a persisted identity or delete another import’s rows' do
       original = Fabricate(:bulk_import)
       other = Fabricate(:bulk_import)
-      row = other.rows.create!(data: { 'acct' => 'member@example.com' })
+      row = Fabricate(:bulk_import_row, bulk_import: other, data: { 'acct' => 'member@example.com' })
       original.id = other.id
 
       expect { original.update!(original_filename: 'forged.csv') }.to raise_error(Mastodon::Persistence::RecordNotFound)
       expect { original.destroy! }.to raise_error(Mastodon::Persistence::RecordNotFound)
-      expect(other.reload.rows.to_a).to contain_exactly(row)
+      expect(other.reload.stored_rows).to contain_exactly(row)
       expect(other.original_filename).not_to eq('forged.csv')
     end
   end
@@ -49,8 +74,8 @@ RSpec.describe BulkImport do
       connection = ApplicationRecord.lease_connection
 
       ids = with_standalone_writer do
-        row = import.rows.create!(data: data)
-        inserted = BulkImportRow.insert_all!([{ bulk_import_id: import.id, data: data }]).sole
+        row = Fabricate(:bulk_import_row, bulk_import: import, data: data)
+        inserted = BulkImportRow.store_for_import(import.id, [data]).sole
         [row.id, inserted.id]
       end
 
@@ -67,10 +92,10 @@ RSpec.describe BulkImport do
 
     it 'claims a scheduled import once and consumes successful rows exactly once', :aggregate_failures do
       import = Fabricate(:bulk_import, state: :unconfirmed, total_items: 2)
-      first = import.rows.create!(data: { 'acct' => 'first@example.com' })
-      second = import.rows.create!(data: { 'acct' => 'second@example.com' })
+      first = Fabricate(:bulk_import_row, bulk_import: import, data: { 'acct' => 'first@example.com' })
+      second = Fabricate(:bulk_import_row, bulk_import: import, data: { 'acct' => 'second@example.com' })
       other = Fabricate(:bulk_import)
-      foreign = other.rows.create!(data: { 'acct' => 'foreign@example.com' })
+      foreign = Fabricate(:bulk_import_row, bulk_import: other, data: { 'acct' => 'foreign@example.com' })
       owner = import.account
 
       with_standalone_writer do
@@ -86,15 +111,15 @@ RSpec.describe BulkImport do
       end
 
       expect(import.reload).to have_attributes(state: 'finished', processed_items: 2, imported_items: 1, finished_at: be_present)
-      expect(import.rows.to_a).to contain_exactly(second)
-      expect(other.rows.to_a).to contain_exactly(foreign)
+      expect(import.stored_rows).to contain_exactly(second)
+      expect(other.stored_rows).to contain_exactly(foreign)
     end
 
     it 'deletes its rows with the parent and keeps all rows on rollback', :aggregate_failures do
       import = Fabricate(:bulk_import)
-      row = import.rows.create!(data: { 'acct' => 'member@example.com' })
+      row = Fabricate(:bulk_import_row, bulk_import: import, data: { 'acct' => 'member@example.com' })
       other = Fabricate(:bulk_import)
-      foreign = other.rows.create!(data: { 'acct' => 'foreign@example.com' })
+      foreign = Fabricate(:bulk_import_row, bulk_import: other, data: { 'acct' => 'foreign@example.com' })
 
       with_standalone_writer do |source|
         source.transaction do
@@ -120,28 +145,30 @@ RSpec.describe BulkImport do
     it { is_expected.to validate_presence_of(:type) }
   end
 
-  describe 'Scopes' do
-    describe '.archival_completed' do
+  describe 'Import retention' do
+    context 'when imports have passed the archive period' do
       let!(:old_import) { Fabricate :bulk_import, created_at: 1.month.ago }
       let!(:new_import) { Fabricate :bulk_import, created_at: 1.day.ago }
 
-      it 'returns imports which have passed the archive window period' do
-        expect(described_class.archival_completed)
-          .to include(old_import)
-          .and not_include(new_import)
+      it 'removes archived imports and leaves newer imports' do
+        Vacuum::ImportsVacuum.new.perform
+
+        expect(described_class.exists?(old_import.id)).to be false
+        expect(described_class.exists?(new_import.id)).to be true
       end
     end
 
-    describe '.confirmation_missed' do
-      let!(:old_unconfirmed_import) { Fabricate :bulk_import, created_at: 1.week.ago, state: :unconfirmed }
-      let!(:old_scheduled_import) { Fabricate :bulk_import, created_at: 1.week.ago, state: :scheduled }
+    context 'when unconfirmed imports have passed the confirmation period' do
+      let!(:old_unconfirmed_import) { Fabricate :bulk_import, created_at: 1.hour.ago, state: :unconfirmed }
+      let!(:old_scheduled_import) { Fabricate :bulk_import, created_at: 1.hour.ago, state: :scheduled }
       let!(:new_unconfirmed_import) { Fabricate :bulk_import, created_at: 1.minute.ago, state: :unconfirmed }
 
-      it 'returns imports which have passed the confirmation window without confirming' do
-        expect(described_class.confirmation_missed)
-          .to include(old_unconfirmed_import)
-          .and not_include(old_scheduled_import)
-          .and not_include(new_unconfirmed_import)
+      it 'removes overdue unconfirmed imports but retains scheduled and still-reviewable imports' do
+        Vacuum::ImportsVacuum.new.perform
+
+        expect(described_class.exists?(old_unconfirmed_import.id)).to be false
+        expect(described_class.exists?(old_scheduled_import.id)).to be true
+        expect(described_class.exists?(new_unconfirmed_import.id)).to be true
       end
     end
   end

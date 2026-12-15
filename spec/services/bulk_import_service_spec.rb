@@ -9,7 +9,7 @@ RSpec.describe BulkImportService do
   let(:import) { Fabricate(:bulk_import, account: account, type: import_type, overwrite: overwrite, state: :in_progress, imported_items: 0, processed_items: 0) }
 
   before do
-    import.update(total_items: import.rows.count)
+    import.update(total_items: import.stored_row_count)
   end
 
   describe '#call' do
@@ -21,7 +21,7 @@ RSpec.describe BulkImportService do
         [
           { 'acct' => 'user@foo.bar' },
           { 'acct' => 'unknown@unknown.bar' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before { account.follow!(Fabricate(:account)) }
@@ -51,7 +51,7 @@ RSpec.describe BulkImportService do
           { 'acct' => 'followed@foo.bar', 'show_reblogs' => false, 'notify' => true, 'languages' => ['en'] },
           { 'acct' => 'user@foo.bar' },
           { 'acct' => 'unknown@unknown.bar' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before do
@@ -83,7 +83,7 @@ RSpec.describe BulkImportService do
         [
           { 'acct' => 'user@foo.bar' },
           { 'acct' => 'unknown@unknown.bar' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before { account.block!(Fabricate(:account, username: 'already_blocked', domain: 'remote.org')) }
@@ -114,7 +114,7 @@ RSpec.describe BulkImportService do
           { 'acct' => 'blocked@foo.bar' },
           { 'acct' => 'user@foo.bar' },
           { 'acct' => 'unknown@unknown.bar' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before do
@@ -145,7 +145,7 @@ RSpec.describe BulkImportService do
         [
           { 'acct' => 'user@foo.bar' },
           { 'acct' => 'unknown@unknown.bar' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before { account.mute!(Fabricate(:account, username: 'already_muted', domain: 'remote.org')) }
@@ -176,7 +176,7 @@ RSpec.describe BulkImportService do
           { 'acct' => 'muted@foo.bar', 'hide_notifications' => true },
           { 'acct' => 'user@foo.bar' },
           { 'acct' => 'unknown@unknown.bar' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before do
@@ -212,7 +212,7 @@ RSpec.describe BulkImportService do
       end
 
       before do
-        rows.each { |data| import.rows.create!(data: data) }
+        rows.each { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
         account.block_domain!('alreadyblocked.com')
         account.block_domain!('blocked.com')
       end
@@ -238,7 +238,7 @@ RSpec.describe BulkImportService do
       end
 
       before do
-        rows.each { |data| import.rows.create!(data: data) }
+        rows.each { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
         account.block_domain!('alreadyblocked.com')
         account.block_domain!('blocked.com')
       end
@@ -269,7 +269,7 @@ RSpec.describe BulkImportService do
           { 'uri' => bookmarked.uri },
           { 'uri' => 'https://domain.unknown/foo' },
           { 'uri' => 'https://domain.unknown/private' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before do
@@ -306,7 +306,7 @@ RSpec.describe BulkImportService do
           { 'uri' => bookmarked.uri },
           { 'uri' => 'https://domain.unknown/foo' },
           { 'uri' => 'https://domain.unknown/private' },
-        ].map { |data| import.rows.create!(data: data) }
+        ].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
 
       before do
@@ -335,8 +335,8 @@ RSpec.describe BulkImportService do
         retained = Fabricate(:list, account:, title: 'retained')
         removed = Fabricate(:list, account:, title: 'removed')
         retained.accounts << account
-        import.rows.create!(data: { 'list_name' => retained.title, 'acct' => account.acct })
-        import.rows.create!(data: { 'list_name' => nil, 'acct' => account.acct })
+        Fabricate(:bulk_import_row, bulk_import: import, data: { 'list_name' => retained.title, 'acct' => account.acct })
+        Fabricate(:bulk_import_row, bulk_import: import, data: { 'list_name' => nil, 'acct' => account.acct })
 
         expect { subject.call(import) }
           .to raise_error(ActiveRecord::RecordInvalid, "Validation failed: Title can't be blank")
@@ -378,7 +378,7 @@ RSpec.describe BulkImportService do
             'whole_word' => false,
           }],
           'statuses' => [ActivityPub::TagManager.instance.uri_for(status)],
-        }].map { |data| import.rows.create!(data: data) }
+        }].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
       let(:overwrite) { false }
       let(:status) { Fabricate(:status, account: account, text: 'something something') }
@@ -428,7 +428,7 @@ RSpec.describe BulkImportService do
             'whole_word' => false,
           }],
           'statuses' => [ActivityPub::TagManager.instance.uri_for(status)],
-        }].map { |data| import.rows.create!(data: data) }
+        }].map { |data| Fabricate(:bulk_import_row, bulk_import: import, data: data) }
       end
       let(:overwrite) { true }
       let(:status) { Fabricate(:status, text: 'something something') }

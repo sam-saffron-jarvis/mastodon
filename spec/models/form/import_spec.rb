@@ -248,7 +248,7 @@ RSpec.describe Form::Import do
       before { subject.save }
 
       context 'with a BulkImport' do
-        let(:bulk_import) { account.bulk_imports.first }
+        let(:bulk_import) { BulkImport.recent_for_account(account.id, limit: 1).first }
 
         it 'creates a bulk import with correct values' do
           expect(bulk_import)
@@ -260,10 +260,10 @@ RSpec.describe Form::Import do
               overwrite?: eq(!!subject.overwrite), # rubocop:disable Style/DoubleNegation
               processed_items: eq(0),
               imported_items: eq(0),
-              total_items: eq(bulk_import.rows.count),
+              total_items: eq(bulk_import.stored_row_count),
               state_unconfirmed?: be(true)
             )
-          expect(bulk_import.rows.pluck(:data))
+          expect(bulk_import.stored_rows.map(&:data))
             .to match_array(expected_rows)
         end
       end
@@ -311,7 +311,7 @@ RSpec.describe Form::Import do
       end
 
       context 'with a BulkImport' do
-        let(:bulk_import) { account.bulk_imports.first }
+        let(:bulk_import) { BulkImport.recent_for_account(account.id, limit: 1).first }
 
         it 'creates a bulk import with correct values' do
           expect(bulk_import)
@@ -323,10 +323,10 @@ RSpec.describe Form::Import do
               overwrite?: eq(!!subject.overwrite), # rubocop:disable Style/DoubleNegation
               processed_items: eq(0),
               imported_items: eq(0),
-              total_items: eq(bulk_import.rows.count),
+              total_items: eq(bulk_import.stored_row_count),
               state_unconfirmed?: be(true)
             )
-          expect(bulk_import.rows.pluck(:data))
+          expect(bulk_import.stored_rows.map(&:data))
             .to match_array(expected_rows)
         end
       end

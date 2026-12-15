@@ -98,43 +98,39 @@ class BulkImport
       )
     end
 
-    def all
-      Collection.new
+    def recent_for_account(account_id, limit:)
+      return [] unless account_id
+
+      read { |db| BulkImports::Queries::RecentForAccount.call(db, account_id:, limit:) }.map { |row| from_row(row) }
     end
 
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
+    def count_for_account(account_id)
+      read { |db| BulkImports::Queries::CountForAccount.call(db, account_id:) }
     end
 
-    def order(id:)
-      all.order(id: id)
+    def find_unconfirmed_for_account!(account_id, id)
+      find_owned_in_state!(account_id, id, :unconfirmed)
     end
 
-    def archival_completed
-      Collection.new.tap { |c| c.older_than!(ARCHIVE_PERIOD.ago) }
+    def find_finished_for_account!(account_id, id)
+      find_owned_in_state!(account_id, id, :finished)
     end
 
-    def confirmation_missed
-      Collection.new.tap do |c|
-        c.apply_where(state: :unconfirmed)
-        c.older_than!(CONFIRM_PERIOD.ago)
-      end
+    def delete_for_account(account_id)
+      return unless account_id
+
+      # The database cascades to the input and failed rows of these imports.
+      write { |db| BulkImports::Queries::DeleteWhere.call(db, account_id:) }
+    end
+
+    def lookup(id)
+      cast = cast_id(id)
+      row = read { |db| BulkImports::Queries::Find.call(db, id: cast) } if cast
+      from_row(row) if row
     end
 
     def find(id)
-      cast = cast_id(id)
-      row = (read { |db| BulkImports::Queries::Find.call(db, id: cast) } if cast)
-      return from_row(row) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}"
-    end
-
-    def find_by(attributes = nil, **keywords)
-      where((attributes || {}).merge(keywords)).first
-    end
-
-    def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport")
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}")
     end
 
     def exists?(id)
@@ -160,8 +156,8 @@ class BulkImport
       record
     end
 
-    STATES.each_value do |name|
-      define_method(:"state_#{name}") { where(state: name) }
+    def create_for_account(account_id, **attributes)
+      create(attributes.except(:account).merge(account_id:))
     end
 
     def start_scheduled(id)
@@ -182,154 +178,17 @@ class BulkImport
                        in_progress: state_code(:in_progress), finished: state_code(:finished), now: Time.now.utc.floor(6))
       end
     end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters
-      @older_than = nil
-      @limit = nil
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :account, :account_id
-          @filters[:account_id] = BulkImport.cast_id(value.respond_to?(:id) ? value.id : value)
-        when :state
-          @filters[:state] = value.is_a?(Integer) ? value : BulkImport.state_code(value)
-        when :type
-          @filters[:type] = value.is_a?(Integer) ? value : BulkImport.type_code(value)
-        when :id
-          @filters[:id] = BulkImport.cast_id(value)
-        else
-          raise ArgumentError, "Unsupported BulkImport condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      dup.apply_where((attributes || {}).merge(keywords))
-    end
-
-    def older_than!(time)
-      @older_than = time
-      @loaded = nil
-      self
-    end
-
-    def state_unconfirmed = where(state: :unconfirmed)
-    def state_scheduled = where(state: :scheduled)
-    def state_in_progress = where(state: :in_progress)
-    def state_finished = where(state: :finished)
-
-    def reorder(ordering = nil)
-      return self if ordering.nil?
-
-      direction = ordering.fetch(:id)
-      raise ArgumentError, "Unsupported bulk import order: #{ordering.inspect}" unless ordering.keys == [:id] && %i(asc desc).include?(direction)
-
-      dup.tap do |copy|
-        copy.instance_variable_set(:@ascending, direction == :asc)
-        copy.instance_variable_set(:@loaded, nil)
-      end
-    end
-    alias order reorder
-
-    def limit(value)
-      dup.tap do |copy|
-        copy.instance_variable_set(:@limit, value)
-        copy.instance_variable_set(:@loaded, nil)
-      end
-    end
-
-    def to_a
-      return [] if @filters.value?(nil)
-
-      @loaded ||= BulkImport.read do |db|
-        BulkImports::Queries::Rows.call(db, **filter_binds, limit: @limit || 100_000, offset: 0, ascending: !!@ascending).map { |row| BulkImport.from_row(row) }
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def none? = empty?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def select(&block) = to_a.select(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def create(attributes = nil, **kwargs)
-      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
-      record = build_import(attrs)
-      record.save
-      record
-    end
-    def create!(attributes = nil, **kwargs)
-      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
-      record = build_import(attrs)
-      record.save!
-      record
-    end
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-    def delete_all
-      return self if @filters.value?(nil)
-      raise ArgumentError, 'A bulk import deletion requires a scope' if @filters.empty? && @older_than.nil?
-
-      BulkImport.write { |db| BulkImports::Queries::DeleteWhere.call(db, **filter_binds) }
-      @loaded = []
-      self
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
 
     private
 
-    def build_import(attributes)
-      return BulkImport.new(attributes) unless @filters.key?(:account_id)
+    def find_owned_in_state!(account_id, id, state)
+      cast = cast_id(id)
+      if account_id && cast
+        row = read { |db| BulkImports::Queries::FindOwnedInState.call(db, account_id:, id: cast, state: state_code(state)) }
+      end
+      return from_row(row) if row
 
-      # A scoped builder cannot attach an import to an account other than the
-      # one whose history was selected.
-      account_id = @filters[:account_id]
-      BulkImport.new(attributes.except(:account).merge(account_id:))
-    end
-
-    def filter_binds
-      {
-        account_id: @filters[:account_id]&.to_i,
-        id: @filters[:id]&.to_i,
-        state: @filters[:state],
-        type: @filters[:type],
-        older_than: @older_than,
-      }
-    end
-
-    def dup
-      copy = self.class.new(@filters.dup)
-      copy.instance_variable_set(:@older_than, @older_than)
-      copy.instance_variable_set(:@limit, @limit)
-      copy.instance_variable_set(:@ascending, @ascending)
-      copy
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}"
     end
   end
 
@@ -393,8 +252,16 @@ class BulkImport
     self.account_id = value&.id
   end
 
-  def rows
-    BulkImportRow.where(bulk_import_id: id)
+  def stored_rows
+    BulkImportRow.for_import(id)
+  end
+
+  def stored_row_count
+    BulkImportRow.count_for_import(id)
+  end
+
+  def discard_stored_rows!
+    BulkImportRow.delete_for_import(id)
   end
 
   def finish_processing!(force: false)

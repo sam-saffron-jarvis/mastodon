@@ -32,12 +32,12 @@ RSpec.describe 'Settings Imports' do
         attach_file 'form_import_data', file_fixture(file)
 
         expect { click_on I18n.t('imports.upload') }
-          .to change { user.account.bulk_imports.pluck(:state, :type, :overwrite) }
+          .to change { BulkImport.recent_for_account(user.account_id, limit: 10).map { |import| [import.state, import.type, import.overwrite?] } }
           .from([])
           .to([['unconfirmed', type, import_mode == 'overwrite']])
 
         expect(page)
-          .to have_current_path(settings_import_path(user.account.bulk_imports.first))
+          .to have_current_path(settings_import_path(BulkImport.recent_for_account(user.account_id, limit: 1).first))
           .and have_link(I18n.t('generic.confirm'))
           .and have_link(I18n.t('generic.cancel'))
       end

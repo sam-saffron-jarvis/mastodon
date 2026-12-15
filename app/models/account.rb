@@ -1225,6 +1225,8 @@ class Account
       elsif klass == Block
         blocks = column == :account_id ? Block.outgoing(id) : Block.incoming(id)
         blocks.each(&:destroy)
+      elsif klass == BulkImport
+        BulkImport.delete_for_account(id)
       elsif klass.respond_to?(:where)
         klass.where(column => id).destroy_all
       end
@@ -1408,7 +1410,6 @@ class Account
   end
   def migrations = AccountMigration::Collection.new(self)
   def report_notes = ReportNote.authored_by(id)
-  def bulk_imports = BulkImport.where(account_id: id)
   def domain_blocks = AccountDomainBlock.where(account_id: id)
   def active_relationships = Follow.where(account_id: id)
   def passive_relationships = Follow.where(target_account_id: id)

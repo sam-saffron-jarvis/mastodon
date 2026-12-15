@@ -20,16 +20,16 @@ RSpec.describe 'Settings Imports' do
       subject { post settings_imports_path, params: { form_import: { type: 'custom_filters', mode: 'merge', data: data } } }
 
       let!(:data) { fixture_file_upload('custom_filters.json', 'application/json') }
-      let(:confirm) { post confirm_settings_import_path(id: user.account.bulk_imports.last.id) }
+      let(:confirm) { post confirm_settings_import_path(id: BulkImport.recent_for_account(user.account_id, limit: 1).first.id) }
 
       it 'redirects to confirm_settings_import_path' do
         subject
         expect(response).to have_http_status(302)
-          .and redirect_to(settings_import_path(id: user.account.bulk_imports.last.id))
-        expect(user.account.bulk_imports.last.state).to eq('unconfirmed')
+          .and redirect_to(settings_import_path(id: BulkImport.recent_for_account(user.account_id, limit: 1).first.id))
+        expect(BulkImport.recent_for_account(user.account_id, limit: 1).first.state).to eq('unconfirmed')
         confirm
         expect(response).to have_http_status(302)
-        expect(user.account.bulk_imports.last.state).to eq('scheduled')
+        expect(BulkImport.recent_for_account(user.account_id, limit: 1).first.state).to eq('scheduled')
       end
     end
 
@@ -45,7 +45,7 @@ RSpec.describe 'Settings Imports' do
       end
 
       it 'does not create an unconfirmed bulk import', :aggregate_failures do
-        expect { subject }.to_not(change { user.account.bulk_imports.count })
+        expect { subject }.to_not(change { BulkImport.count_for_account(user.account_id) })
 
         expect(response.body)
           .to include('field_with_errors')
@@ -148,7 +148,7 @@ RSpec.describe 'Settings Imports' do
 
       before do
         rows.each { |data| Fabricate(:bulk_import_row, bulk_import: bulk_import, data: data) }
-        bulk_import.update(total_items: bulk_import.rows.count, processed_items: bulk_import.rows.count, imported_items: 0)
+        bulk_import.update(total_items: bulk_import.stored_row_count, processed_items: bulk_import.stored_row_count, imported_items: 0)
       end
 
       it 'returns expected contents', :aggregate_failures do
@@ -160,6 +160,28 @@ RSpec.describe 'Settings Imports' do
           .to have_attachment(filename)
         expect(response.body)
           .to eq expected_contents
+      end
+    end
+
+    context 'with a finished import belonging to another user' do
+      let(:bulk_import) { Fabricate(:bulk_import, state: :finished) }
+
+      it 'returns not found without a download' do
+        subject
+
+        expect(response).to have_http_status(:not_found)
+        expect(response.headers['Content-Disposition']).to be_nil
+      end
+    end
+
+    context 'with an unfinished import belonging to the current user' do
+      let(:bulk_import) { Fabricate(:bulk_import, account: user.account, state: :in_progress) }
+
+      it 'returns not found without a download' do
+        subject
+
+        expect(response).to have_http_status(:not_found)
+        expect(response.headers['Content-Disposition']).to be_nil
       end
     end
 
@@ -202,7 +224,7 @@ RSpec.describe 'Settings Imports' do
 
       before do
         rows.each { |data| Fabricate(:bulk_import_row, bulk_import: bulk_import, data: data) }
-        bulk_import.update(total_items: bulk_import.rows.count, processed_items: bulk_import.rows.count, imported_items: 0)
+        bulk_import.update(total_items: bulk_import.stored_row_count, processed_items: bulk_import.stored_row_count, imported_items: 0)
       end
 
       it_behaves_like 'export failed rows', 'custom_filters_failures.json',

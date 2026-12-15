@@ -33,7 +33,7 @@ class BulkImportService < BaseService
 
   def extract_rows_by_acct
     local_domain_suffix = "@#{Rails.configuration.x.local_domain}"
-    @import.rows.to_a.index_by { |row| row.data['acct'].delete_suffix(local_domain_suffix) }
+    @import.stored_rows.index_by { |row| row.data['acct'].delete_suffix(local_domain_suffix) }
   end
 
   def import_follows!
@@ -118,7 +118,7 @@ class BulkImportService < BaseService
   end
 
   def import_domain_blocks!
-    domains = @import.rows.map { |row| row.data['domain'] }
+    domains = @import.stored_rows.map { |row| row.data['domain'] }
 
     if @import.overwrite?
       AccountDomainBlock.each_for_account(@account.id) do |domain_block|
@@ -128,7 +128,7 @@ class BulkImportService < BaseService
       end
     end
 
-    @import.rows.delete_all
+    @import.discard_stored_rows!
     domains.each { |domain| @account.block_domain!(domain) }
     @import.update!(processed_items: @import.total_items, imported_items: @import.total_items)
 
@@ -138,7 +138,7 @@ class BulkImportService < BaseService
   end
 
   def import_bookmarks!
-    rows_by_uri = @import.rows.index_by { |row| row.data['uri'] }
+    rows_by_uri = @import.stored_rows.index_by { |row| row.data['uri'] }
 
     if @import.overwrite?
       BookmarkRepository.each_account_batch(@account.id, with_statuses: true) do |bookmarks|
@@ -165,7 +165,7 @@ class BulkImportService < BaseService
   end
 
   def import_lists!
-    rows = @import.rows.to_a
+    rows = @import.stored_rows
     included_lists = rows.map { |row| row.data['list_name'] }.uniq
 
     if @import.overwrite?
@@ -188,7 +188,7 @@ class BulkImportService < BaseService
   end
 
   def import_custom_filters!
-    rows = @import.rows.to_a
+    rows = @import.stored_rows
 
     FilterRepository.new(@account).destroy_all! if @import.overwrite?
 

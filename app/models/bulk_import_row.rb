@@ -56,30 +56,37 @@ class BulkImportRow
       )
     end
 
-    def all
-      Collection.new
+    def for_import(bulk_import_id)
+      return [] unless bulk_import_id
+
+      read { |db| BulkImportRowQueries::ForImport.call(db, bulk_import_id:) }.map { |row| from_row(row) }
     end
 
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
+    def count_for_import(bulk_import_id)
+      return 0 unless bulk_import_id
+
+      read { |db| BulkImportRowQueries::CountForImport.call(db, bulk_import_id:) }
     end
 
-    def eager_load(*)
-      all
+    def delete_for_import(bulk_import_id)
+      return unless bulk_import_id
+
+      write { |db| BulkImportRowQueries::DeleteWhere.call(db, bulk_import_id:) }
     end
-    alias includes eager_load
-    alias preload eager_load
+
+    def lookup(id)
+      cast = cast_id(id)
+      row = read { |db| BulkImportRowQueries::Find.call(db, id: cast) } if cast
+      from_row(row) if row
+    end
 
     def find(id)
-      cast = cast_id(id)
-      row = (read { |db| BulkImportRowQueries::Find.call(db, id: cast) } if cast)
-      return from_row(row) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}"
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes = nil, **keywords)
-      where((attributes || {}).merge(keywords)).first
+    def import_id_for(id)
+      cast = cast_id(id)
+      read { |db| BulkImportRowQueries::ImportIdForRow.call(db, id: cast) } if cast
     end
 
     def exists?(id)
@@ -87,148 +94,13 @@ class BulkImportRow
       cast ? !read { |db| BulkImportRowQueries::Exists.call(db, id: cast) }.nil? : false
     end
 
-    def count
-      all.count
-    end
-
-    def insert_all(rows)
-      now = Time.current.floor(6)
-      inserted = Array(rows).map do |attrs|
-        attrs = attrs.to_h.symbolize_keys
-        row = read do |db|
-          BulkImportRowQueries::Insert.call(
-            db,
-            data: JSON.generate(attrs[:data]),
-            created_at: attrs[:created_at] || now,
-            updated_at: attrs[:updated_at] || now,
-            bulk_import_id: attrs[:bulk_import_id]
-          )
-        end
-        from_row(row)
-      end
-      inserted
-    end
-
-    def insert_all!(rows)
-      insert_all(rows)
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :bulk_import, :bulk_import_id
-          @filters[:bulk_import_id] = value.respond_to?(:id) ? value.id : value
-        when :id
-          @filters[:ids] = Array(value).filter_map { |id| BulkImportRow.cast_id(id) }
-        else
-          raise ArgumentError, "Unsupported BulkImportRow condition: #{key}"
+    def store_for_import(bulk_import_id, rows, now: Time.current.floor(6))
+      read do |db|
+        rows.map do |data|
+          row = BulkImportRowQueries::Insert.call(db, data: JSON.generate(data), created_at: now, updated_at: now, bulk_import_id:)
+          from_row(row)
         end
       end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def includes(*)
-      self
-    end
-
-    def to_a
-      return [] if @filters.value?(nil) || @filters[:ids] == []
-
-      @loaded ||= BulkImportRow.read do |db|
-        BulkImportRowQueries::Rows.call(db, **filter_binds, limit: 100_000, offset: 0).map { |row| BulkImportRow.from_row(row) }
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def reject(&block) = to_a.reject(&block)
-    def select(&block) = to_a.select(&block)
-    def index_by(&block) = to_a.index_by(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find_in_batches(batch_size: 1000)
-      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
-
-      to_a.each_slice(batch_size) { |batch| yield batch }
-    end
-    def in_batches(of: 1000)
-      return self unless block_given?
-
-      to_a.each_slice(of) { |slice| yield self.class.new(@filters.merge(ids: slice.map(&:id))).loaded(slice) }
-      self
-    end
-    def pick(column) = pluck(column).first
-    def pluck(*columns)
-      values = to_a.map { |record| columns.map { |column| record.public_send(column) } }
-      columns.size == 1 ? values.map(&:first) : values
-    end
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImportRow with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def create(attributes = nil, **kwargs)
-      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
-      attrs[:bulk_import_id] ||= @filters[:bulk_import_id]
-      record = BulkImportRow.new(attrs)
-      record.save
-      record
-    end
-    def create!(attributes = nil, **kwargs)
-      attrs = (attributes || {}).merge(kwargs).to_h.symbolize_keys
-      attrs[:bulk_import_id] ||= @filters[:bulk_import_id]
-      record = BulkImportRow.new(attrs)
-      record.save!
-      record
-    end
-    def delete_all
-      return self if @filters.value?(nil) || @filters[:ids] == []
-
-      BulkImportRow.write { |db| BulkImportRowQueries::DeleteWhere.call(db, **filter_binds) }
-      @loaded = []
-      self
-    end
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-    def loaded(rows)
-      @loaded = rows
-      self
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    private
-
-    def filter_binds
-      {
-        bulk_import_id: @filters[:bulk_import_id]&.to_i,
-        ids: @filters[:ids],
-      }
     end
   end
 
@@ -238,7 +110,7 @@ class BulkImportRow
     return @bulk_import if defined?(@bulk_import) && @bulk_import
     return nil if bulk_import_id.nil?
 
-    @bulk_import = BulkImport.find_by(id: bulk_import_id)
+    @bulk_import = BulkImport.lookup(bulk_import_id)
   end
 
   def bulk_import=(value)

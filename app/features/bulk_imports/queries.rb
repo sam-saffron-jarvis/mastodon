@@ -16,16 +16,9 @@ module BulkImports
 
     Count = value 'SELECT COUNT(*) FROM bulk_imports'
 
-    Rows = many <<~SQL
-      SELECT {columns} FROM bulk_imports
-      WHERE (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
-        AND (:id::bigint IS NULL OR id = :id::bigint)
-        AND (:state::integer IS NULL OR state = :state::integer)
-        AND (:type::integer IS NULL OR type = :type::integer)
-        AND (:older_than::timestamp IS NULL OR created_at <= :older_than::timestamp)
-      ORDER BY CASE WHEN :ascending::boolean THEN id END ASC, id DESC
-      LIMIT :limit OFFSET :offset
-    SQL
+    RecentForAccount = many 'SELECT {columns} FROM bulk_imports WHERE account_id = :account_id ORDER BY id DESC LIMIT :limit'
+    CountForAccount = value 'SELECT COUNT(*) FROM bulk_imports WHERE account_id = :account_id'
+    FindOwnedInState = one 'SELECT {columns} FROM bulk_imports WHERE account_id = :account_id AND id = :id AND state = :state LIMIT 1'
 
     Insert = one <<~SQL
       INSERT INTO bulk_imports
@@ -106,14 +99,7 @@ module BulkImports
 
     Delete = exec 'DELETE FROM bulk_imports WHERE id = :id AND account_id = :account_id'
 
-    DeleteWhere = exec <<~SQL
-      DELETE FROM bulk_imports
-      WHERE (COALESCE(:account_id::bigint, :id::bigint, :state::integer, :type::integer) IS NOT NULL OR :older_than::timestamp IS NOT NULL)
-        AND (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
-        AND (:id::bigint IS NULL OR id = :id::bigint)
-        AND (:state::integer IS NULL OR state = :state::integer)
-        AND (:type::integer IS NULL OR type = :type::integer)
-        AND (:older_than::timestamp IS NULL OR created_at <= :older_than::timestamp)
-    SQL
+    # Retain the existing grant label but require an exact owner.
+    DeleteWhere = exec 'DELETE FROM bulk_imports WHERE account_id = :account_id'
   end
 end
