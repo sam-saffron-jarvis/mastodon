@@ -235,11 +235,13 @@ module StatusGraphQueries
     ORDER BY s.id ASC LIMIT :limit
   SQL
 
-  ReblogOfByAccount = many <<~SQL
-    SELECT s.id, s.reblog_of_id FROM statuses s
-    WHERE s.account_id = :account_id AND s.reblog_of_id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
+  # Status.reblogs_map is unscoped in Mastodon: a discarded boost remains
+  # in the relationship map until RemovalWorker deletes it. Single-status
+  # reblogged? and creation policy still look up only kept statuses.
+  ReblogOfByAccount = column <<~SQL
+    SELECT reblog_of_id FROM statuses
+    WHERE account_id = :account_id AND reblog_of_id = ANY(:ids::bigint[])
   SQL
-
 
   FindStatusByUri = one <<~SQL
     SELECT s.* FROM statuses s

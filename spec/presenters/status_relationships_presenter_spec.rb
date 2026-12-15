@@ -158,6 +158,9 @@ RSpec.describe StatusRelationshipsPresenter do
     it 'keeps the same reblog, favourite, bookmark, mute, and pin maps', :aggregate_failures do
       boost = Fabricate(:status, account: viewer, reblog: other_status)
       boost.discard!
+      expect(viewer.reblogged?(other_status)).to be(false)
+      expect(Status.reblogs_map([other_status.id], viewer.id)).to eq(other_status.id => true)
+      expect(Status.reblogs_map([other_status.id], other_status.account_id)).to be_empty
       Fabricate(:favourite, account: viewer, status: other_status)
       Fabricate(:bookmark, account: viewer, status: other_status)
       viewer.mute_conversation!(other_status.conversation)
