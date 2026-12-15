@@ -27,6 +27,22 @@ RSpec.describe MuteService do
     end
   end
 
+  it 'does not queue mute work when the enclosing transaction rolls back', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+    account
+    target_account
+    expect(BlockWorker).not_to receive(:perform_async)
+    expect(MuteWorker).not_to receive(:perform_async)
+    expect(DeleteMuteWorker).not_to receive(:perform_at)
+
+    ApplicationRecord.transaction do
+      described_class.new.call(account, target_account, duration: 300)
+      expect(account).to be_muting(target_account)
+      raise ActiveRecord::Rollback
+    end
+
+    expect(account).not_to be_muting(target_account)
+  end
+
   it 'mutes account' do
     expect { subject }.to change {
       account.muting?(target_account)

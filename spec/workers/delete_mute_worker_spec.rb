@@ -4,45 +4,52 @@ require 'rails_helper'
 
 RSpec.describe DeleteMuteWorker do
   let(:worker) { described_class.new }
-  let(:service) { instance_double(UnmuteService, call: true) }
+  let(:account) { Fabricate(:account) }
+  let(:target) { Fabricate(:account) }
 
-  describe '#perform' do
-    before do
-      allow(UnmuteService).to receive(:new).and_return(service)
-    end
+  it 'removes an expired mute and restores the followed account to home and list feeds', :aggregate_failures do
+    account.follow!(target)
+    list = Lists::List.create!(account, title: 'Restored')
+    Lists::Membership.create!(list:, account: target)
+    mute = Fabricate(:mute, account:, target_account: target, expires_at: 1.day.ago)
 
-    context 'with an expired mute' do
-      let(:mute) { Fabricate(:mute, expires_at: 1.day.ago) }
+    worker.perform(mute.id)
+    worker.perform(mute.id)
 
-      it 'sends the mute to the service' do
-        worker.perform(mute.id)
+    expect(account).not_to be_muting(target)
+    expect(MergeWorker).to have_enqueued_sidekiq_job(target.id, account.id, 'home').once
+    expect(MergeWorker).to have_enqueued_sidekiq_job(target.id, list.id, 'list').once
+  end
 
-        expect(service).to have_received(:call).with(mute.account, mute.target_account)
-      end
+  it 'accepts a singleton array job argument without merging an unfollowed account', :aggregate_failures do
+    mute = Fabricate(:mute, account:, target_account: target, expires_at: 1.day.ago)
 
-      it 'also accepts a singleton array job argument' do
-        worker.perform([mute.id])
+    worker.perform([mute.id])
 
-        expect(service).to have_received(:call).with(mute.account, mute.target_account)
-      end
-    end
+    expect(account).not_to be_muting(target)
+    expect(MergeWorker).not_to have_enqueued_sidekiq_job
+  end
 
-    context 'with an unexpired mute' do
-      let(:mute) { Fabricate(:mute, expires_at: 1.day.from_now) }
+  it 'does not remove a renewed mute when an earlier expiration job runs', :aggregate_failures do
+    mute = Fabricate(:mute, account:, target_account: target, expires_at: 1.day.ago)
+    renewed = account.mute!(target, duration: 300)
+    expect(renewed.id).to eq(mute.id)
 
-      it 'does not send the mute to the service' do
-        worker.perform(mute.id)
+    worker.perform(mute.id)
 
-        expect(service).to_not have_received(:call)
-      end
-    end
+    expect(account).to be_muting(target)
+    expect(MergeWorker).not_to have_enqueued_sidekiq_job
+  end
 
-    context 'with a non-existent mute' do
-      it 'does not send the mute to the service' do
-        worker.perform(123_123_123)
+  it 'does not remove an expired replacement when a stale job names a nonexistent mute', :aggregate_failures do
+    old_mute = Fabricate(:mute, account:, target_account: target, expires_at: 2.days.ago)
+    account.unmute!(target)
+    replacement = Fabricate(:mute, account:, target_account: target, expires_at: 1.day.ago)
+    expect(replacement.id).not_to eq(old_mute.id)
 
-        expect(service).to_not have_received(:call)
-      end
-    end
+    worker.perform(old_mute.id)
+
+    expect(account).to be_muting(target)
+    expect(MergeWorker).not_to have_enqueued_sidekiq_job
   end
 end

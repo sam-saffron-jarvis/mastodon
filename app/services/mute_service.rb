@@ -7,13 +7,15 @@ class MuteService < BaseService
     mute = account.mute!(target_account, notifications: notifications, duration: duration)
     return unless mute
 
-    if mute.hide_notifications?
-      BlockWorker.perform_async(account.id, target_account.id)
-    else
-      MuteWorker.perform_async(account.id, target_account.id)
-    end
+    ApplicationRecord.current_transaction.after_commit do
+      if mute.hide_notifications?
+        BlockWorker.perform_async(account.id, target_account.id)
+      else
+        MuteWorker.perform_async(account.id, target_account.id)
+      end
 
-    DeleteMuteWorker.perform_at(duration.seconds, mute.id) if duration != 0
+      DeleteMuteWorker.perform_at(mute.expires_at, mute.id) if mute.expires?
+    end
 
     mute
   end

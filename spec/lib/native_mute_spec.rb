@@ -367,7 +367,12 @@ RSpec.describe NativeMute do
   def seed_purge_mutes(count)
     owner = account.id
     unrelated = target_account.id
-    peers = Account.insert_all!(Array.new(count) { |index| { username: "purge#{index}", domain: 'example.com' } }).rows.flatten
+    peers = ApplicationRecord.lease_connection.select_values(<<~SQL.squish)
+      INSERT INTO accounts (username, domain, created_at, updated_at)
+      SELECT 'purge' || peer, 'example.com', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      FROM generate_series(1, #{Integer(count)}) AS peer
+      RETURNING id
+    SQL
     other_id = 1_500_000_003
     owner_rows = peers.each_with_index.map { |peer, index| [1_500_000_000 + (index * 8), owner, index == 999 ? owner : peer] }
     target_rows = peers.each_with_index.map { |peer, index| [1_500_100_000 + (index * 8), peer, owner] }

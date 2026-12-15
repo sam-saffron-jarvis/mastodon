@@ -148,21 +148,16 @@ module NativeMute
       account_id = account.id
       target_account_id = target_account.id
       row = run(Queries::Find, account_id:, target_account_id:)
-      return nil unless row
-
-      affected = with_cache_invalidation(account_id, target_account_id, id: row.id, destroyed: true) do
-        run(Queries::Delete, id: row.id, account_id:, target_account_id:)
-      end
-      Mute.new(row).destroyed! if affected.positive?
+      remove_row(row) if row
     end
 
-    def with_expired_mute(id)
+    def expire!(id)
       id = id.first if id.is_a?(Array) && id.size == 1
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
-        # An old scheduled job must not delete a renewed mute or a new
-        # replacement row. Hold its expiry predicate through service removal.
+        # Hold the exact row through deletion. A previous timer must not delete
+        # a renewed mute or any new row for the same pair.
         row = Queries::ExpiredForUpdate.call(db, id: bigint(id), cutoff: Time.now.utc.floor(6))
-        yield Mute.new(row) if row
+        remove_row(row) if row
       end
     end
 
@@ -272,20 +267,18 @@ module NativeMute
         end
 
       rows.each do |row|
-        ApplicationRecord.transaction(requires_new: true) do
-          statement, binds =
-            if attribute == :account_id
-              [Queries::ReattributeAccount, { id: row.id, account_id:, previous_id: from_account_id, now: Time.current.floor(6) }]
-            else
-              [Queries::ReattributeTarget, { id: row.id, target_account_id: account_id, previous_id: from_account_id, now: Time.current.floor(6) }]
-            end
-          next if run(statement, **binds).zero?
-        end
+        Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
+          now = Time.current.floor(6)
+          if attribute == :account_id
+            affected = Queries::ReattributeAccount.call(db, id: row.id, account_id:, previous_id: from_account_id, now:)
+            owner_id, target_id = account_id, row.target_account_id
+          else
+            affected = Queries::ReattributeTarget.call(db, id: row.id, target_account_id: account_id, previous_id: from_account_id, now:)
+            owner_id, target_id = row.account_id, account_id
+          end
+          next if affected.zero?
 
-        if attribute == :account_id
-          invalidate(account_id, row.target_account_id)
-        else
-          invalidate(row.account_id, account_id)
+          transaction.after_commit { CacheInvalidation.expire(owner_id, target_id) }
         end
       rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
         next
@@ -466,11 +459,8 @@ module NativeMute
       end
     end
 
-    # Keep the existing callback path for reattribution.
-    def invalidate(account_id, target_account_id)
-      ApplicationRecord.current_transaction.after_commit do
-        CacheInvalidation.expire(account_id, target_account_id)
-      end
+    def remove_row(row)
+      Mute.new(row).destroyed! if destroy_dependent(row).positive?
     end
   end
 end
