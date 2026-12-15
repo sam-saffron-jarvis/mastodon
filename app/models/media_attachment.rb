@@ -1124,6 +1124,7 @@ class MediaAttachment
         cache_key = "v3:statuses/#{row.status_id}"
         transaction.after_commit { Rails.cache.delete(cache_key) }
       end
+      true
     end
   end
 

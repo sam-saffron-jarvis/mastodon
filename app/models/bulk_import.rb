@@ -182,7 +182,6 @@ class BulkImport
                        in_progress: state_code(:in_progress), finished: state_code(:finished), now: Time.now.utc.floor(6))
       end
     end
-
   end
 
   class Collection
