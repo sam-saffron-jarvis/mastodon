@@ -4,7 +4,6 @@ class AccountStatusesCleanupPolicy
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
-  include PlainModelAssociations
   include Redisable
 
   ALLOWED_MIN_STATUS_AGE = [
@@ -27,121 +26,6 @@ class AccountStatusesCleanupPolicy
     keep_self_bookmark keep_self_fav min_favs min_reblogs min_status_age updated_at
   ).freeze
 
-  class PreloadedAssociation
-    attr_reader :name
-
-    def initialize(name)
-      @name = name
-      @loaded = false
-      @target = nil
-    end
-
-    def target = @target
-    def target=(value)
-      @loaded = true
-      @target = value
-    end
-    def loaded? = @loaded
-    def loaded! = @loaded = true
-    def set_inverse_instance(record) = record
-    def set_strict_loading(record) = record
-    def klass = nil
-    def reflection = nil
-    def mark_unloaded
-      @loaded = false
-      @target = nil
-    end
-  end
-
-  class StatusesCollection
-    include Enumerable
-
-    def initialize(rows)
-      @rows = rows
-    end
-
-    def each(&block) = @rows.each(&block)
-    def to_a = @rows
-    def empty? = @rows.empty?
-    def count = @rows.size
-    def size = @rows.size
-    def first(*) = @rows.first(*)
-    def last = @rows.last
-    def ids = @rows.map(&:id)
-    def pluck(*columns) = @rows.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-    def reorder(*) = self
-    def where(conditions = nil)
-      return self if conditions.nil? || conditions.empty?
-
-      StatusesCollection.new(@rows.select { |r| conditions.all? { |k, v| r.public_send(k) == v } })
-    end
-    def limit(value) = StatusesCollection.new(@rows.first(value.to_i))
-    def find_each(order: nil, &block)
-      rows = order.to_s == 'asc' ? @rows.sort_by(&:id) : @rows
-      rows.each(&block)
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    attr_reader :rows
-
-    def initialize(rows)
-      @rows = rows
-    end
-
-    def each(&block) = @rows.each(&block)
-    def to_a = @rows
-    alias to_ary to_a
-    def empty? = @rows.empty?
-    def any?(*args, &block) = @rows.any?(*args, &block)
-    def size = @rows.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? @rows.size : @rows.count(*args, &block)
-    def first(*) = @rows.first(*)
-    def last = @rows.last
-    def pluck(*columns) = @rows.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-    def ids = pluck(:id)
-    def find_each(order: nil, &block)
-      rows = order.to_s == 'asc' ? @rows.sort_by(&:id) : @rows
-      rows.each(&block)
-    end
-    def where(conditions = nil)
-      return self if conditions.nil? || conditions.empty?
-
-      Collection.new(@rows.select { |r| matches?(r, conditions) })
-    end
-    def or(other)
-      Collection.new((@rows + other.to_a).uniq(&:id))
-    end
-    def destroy_all
-      to_a.each(&:destroy)
-      0
-    end
-    alias delete_all destroy_all
-
-    private
-
-    def matches?(record, conditions)
-      conditions.all? do |key, value|
-        actual = record.public_send(key)
-        case value
-        when Range
-          value.cover?(actual)
-        when Array
-          if value.any? { |v| v.respond_to?(:id) }
-            value.map { |v| v.respond_to?(:id) ? v.id : v }.include?(actual)
-          else
-            value.include?(actual)
-          end
-        else
-          value.respond_to?(:id) && !value.is_a?(Integer) ? value.id == actual : actual == value
-        end
-      end
-    end
-  end
-
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
   attribute :enabled, :boolean, default: true
@@ -162,14 +46,6 @@ class AccountStatusesCleanupPolicy
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'AccountStatusesCleanupPolicy')
     def column_names = COLUMN_NAMES
-    def ignored_columns = []
-    def primary_key = 'id'
-    def connection_pool = nil
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def scope_attributes? = false
-
     def instantiate(attributes)
       return if attributes.nil?
 
@@ -191,90 +67,24 @@ class AccountStatusesCleanupPolicy
       cast = cast_id(id)
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}" unless cast
 
-      row = read { |db| AccountStatusesCleanupPolicyQueries::Find.call(db, id: cast) }
-      return instantiate(row.attributes) if row
+      row = read { |db| StatusCleanup::Queries::Find.call(db, id: cast) }
+      return instantiate(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      return nil if attributes.nil?
+    def for_account(account_id)
+      return if account_id.nil?
 
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.size == 1
-        key, value = attrs.first
-        case key
-        when :account_id
-          return nil if value.nil?
-
-          row = read { |db| AccountStatusesCleanupPolicyQueries::FindByAccountId.call(db, account_id: value.to_i) }
-          return row && instantiate(row.attributes)
-        when :id
-          return nil if value.nil?
-
-          cast = cast_id(value)
-          return nil unless cast
-
-          row = read { |db| AccountStatusesCleanupPolicyQueries::Find.call(db, id: cast) }
-          return row && instantiate(row.attributes)
-        end
-      end
-      where(attrs).first
+      instantiate(read { |db| StatusCleanup::Queries::FindByAccountId.call(db, account_id:) })
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy")
+    def delete_for_account(account_id)
+      write { |db| StatusCleanup::Queries::DeleteByAccountId.call(db, account_id:) }
     end
 
-    def all
-      where
-    end
-    alias unscoped all
-
-    def where(conditions = nil)
-      normalized = (conditions || {}).transform_keys(&:to_sym)
-      parts = []
-      binds = {}
-      normalized.each do |key, value|
-        case key
-        when :enabled
-          raise NotImplementedError, 'AccountStatusesCleanupPolicy enabled false filter is unsupported' unless value == true
-
-          parts << :enabled
-        when :account_id
-          if value.nil?
-            parts << :account_id_null
-          else
-            parts << :account_id
-            binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
-        when :id
-          if value.nil?
-            parts << :id_null
-          elsif value.is_a?(Range)
-            raise NotImplementedError, 'AccountStatusesCleanupPolicy id range filter is unsupported'
-          elsif value.is_a?(Array)
-            raise NotImplementedError, 'AccountStatusesCleanupPolicy id array filter is unsupported'
-          else
-            parts << :id
-            binds[:id] = value.to_i
-          end
-        else
-          raise NotImplementedError, "unsupported AccountStatusesCleanupPolicy filter #{key}"
-        end
-      end
-      rows = if parts.empty?
-               read { |db| AccountStatusesCleanupPolicyQueries::Collection.call(db) }
-             else
-               read { |db| AccountStatusesCleanupPolicyQueries::Collection.variant(*parts.uniq).call(db, **binds) }
-             end
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
-    end
-
-    def count(conditions = nil)
-      return where(conditions).count unless conditions.nil?
-
-      read { |db| AccountStatusesCleanupPolicyQueries::Count.call(db) }
+    def count
+      read { |db| StatusCleanup::Queries::Count.call(db) }
     end
 
     def create(attributes = nil)
@@ -309,8 +119,7 @@ class AccountStatusesCleanupPolicy
   def initialize(attributes = nil)
     @new_record = true
     @destroyed = false
-    @preloaded = {}
-    @saved_changes = {}
+    @account = nil
     super()
     @original_attributes = current_attributes
     assign_attributes(attributes) if attributes
@@ -320,8 +129,7 @@ class AccountStatusesCleanupPolicy
     initialize
     @new_record = false
     @destroyed = false
-    @preloaded = {}
-    @saved_changes = {}
+    @account = nil
     attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
     @original_attributes = current_attributes
     self
@@ -358,26 +166,15 @@ class AccountStatusesCleanupPolicy
     changes[name.to_s]
   end
 
-  def association(name)
-    raise ArgumentError, "unsupported AccountStatusesCleanupPolicy association #{name}" unless name.to_sym == :account
-
-    @preloaded ||= {}
-    @preloaded[:account] ||= PreloadedAssociation.new(:account)
-  end
-
   def account
-    assoc = association(:account)
-    return assoc.target if assoc.loaded?
+    return @account if @account && @account.id == account_id
 
-    record = account_id ? Account.find_by(id: account_id) : nil
-    assoc.target = record
-    record
+    @account = Account.find_by(id: account_id) if account_id
   end
 
   def account=(record)
-    remember_association(:account, record)
+    @account = record
     self.account_id = record&.id
-    association(:account).target = record
   end
 
   def statuses_to_delete(limit = 50, max_id = nil, min_id = nil)
@@ -404,19 +201,19 @@ class AccountStatusesCleanupPolicy
 
     rows = self.class.read do |db|
       if parts.empty?
-        AccountStatusesCleanupPolicyQueries::StatusesToDelete.call(db, **binds)
+        StatusCleanup::Queries::StatusesToDelete.call(db, **binds)
       else
-        AccountStatusesCleanupPolicyQueries::StatusesToDelete.variant(*parts).call(db, **binds)
+        StatusCleanup::Queries::StatusesToDelete.variant(*parts).call(db, **binds)
       end
     end
-    StatusesCollection.new(rows.map { |row| Status.instantiate(row.attributes) })
+    rows.map { |row| Status.instantiate(row.attributes) }
   end
 
   def compute_cutoff_id
     min_id = last_inspected || 0
     max_id = Mastodon::Snowflake.id_at(min_status_age.seconds.ago, with_random: false)
     value = self.class.read do |db|
-      AccountStatusesCleanupPolicyQueries::ComputeCutoffId.call(
+      StatusCleanup::Queries::ComputeCutoffId.call(
         db,
         account_id: account_id,
         min_id: min_id,
@@ -452,7 +249,10 @@ class AccountStatusesCleanupPolicy
   end
 
   def save(**options)
-    persist_assigned_association(:account, :account_id)
+    if @account&.new_record? && account_id.nil?
+      @account.save!
+      self.account_id = @account.id
+    end
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     @new_record ? insert_record : update_record
@@ -477,17 +277,17 @@ class AccountStatusesCleanupPolicy
   def reload
     return self if new_record?
 
-    row = self.class.read { |db| AccountStatusesCleanupPolicyQueries::Find.call(db, id: id) }
+    row = self.class.read { |db| StatusCleanup::Queries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}" unless row
 
-    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+    init_from_row(row.to_h.stringify_keys)
     self
   end
 
   def destroy
     return false if @destroyed
 
-    self.class.write { |db| AccountStatusesCleanupPolicyQueries::Delete.call(db, id: id) }
+    self.class.write { |db| StatusCleanup::Queries::Delete.call(db, id: id) }
     @destroyed = true
     true
   end
@@ -525,9 +325,9 @@ class AccountStatusesCleanupPolicy
     binds = insert_binds
     row = self.class.write do |db|
       if id.present?
-        AccountStatusesCleanupPolicyQueries::InsertWithId.call(db, **binds.merge(id: id))
+        StatusCleanup::Queries::InsertWithId.call(db, **binds.merge(id: id))
       else
-        AccountStatusesCleanupPolicyQueries::Insert.call(db, **binds)
+        StatusCleanup::Queries::Insert.call(db, **binds)
       end
     end
     self.id = row.id
@@ -543,7 +343,7 @@ class AccountStatusesCleanupPolicy
     update_last_inspected
     self.updated_at = Time.current.floor(6)
     row = self.class.write do |db|
-      AccountStatusesCleanupPolicyQueries::UpdateAll.call(db, **update_binds.merge(id: id, updated_at: updated_at))
+      StatusCleanup::Queries::UpdateAll.call(db, **update_binds.merge(id: id, updated_at: updated_at))
     end
     self.updated_at = row&.updated_at || updated_at
     @original_attributes = current_attributes

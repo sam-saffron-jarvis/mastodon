@@ -5,7 +5,7 @@ class AccountStatusesCleanupService < BaseService
   # @param [Integer] budget
   # @return [Integer]
   def call(account_policy, budget = 50)
-    return 0 unless account_policy.enabled?
+    return 0 unless account_policy.enabled? && budget.positive?
 
     cutoff_id = account_policy.compute_cutoff_id
     return 0 if cutoff_id.blank?
@@ -13,7 +13,7 @@ class AccountStatusesCleanupService < BaseService
     num_deleted = 0
     last_deleted = nil
 
-    account_policy.statuses_to_delete(budget, cutoff_id, account_policy.last_inspected).reorder(nil).find_each(order: :asc) do |status|
+    account_policy.statuses_to_delete(budget, cutoff_id, account_policy.last_inspected).each do |status|
       status.discard_with_reblogs
       RemovalWorker.perform_async(status.id, { 'redraft' => false })
       num_deleted += 1

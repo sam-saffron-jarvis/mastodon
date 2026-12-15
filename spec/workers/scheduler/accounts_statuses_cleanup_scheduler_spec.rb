@@ -168,4 +168,25 @@ RSpec.describe Scheduler::AccountsStatusesCleanupScheduler do
       end
     end
   end
+
+  describe 'bounded policy rotation' do
+    it 'wraps at the saved position, skips disabled policies and never repeats the starting account' do
+      stub_const 'StatusCleanup::Policies::PAGE_SIZE', 1
+      first = Fabricate(:account_statuses_cleanup_policy, account: account_alice)
+      Fabricate(:account_statuses_cleanup_policy, account: account_bob, enabled: false)
+      start = Fabricate(:account_statuses_cleanup_policy, account: account_chris)
+      last = Fabricate(:account_statuses_cleanup_policy, account: account_dave)
+      visited = []
+      StatusCleanup::Policies.each_enabled(start_at: start.id) { |policy| visited << policy.id }
+      expect(visited).to eq([start.id, last.id, first.id])
+      last.update!(enabled: false)
+      expect(StatusCleanup::Policies.still_enabled([start.id, last.id])).to eq([start])
+    end
+
+    it 'does not inspect policies when there are no push workers' do
+      allow(subject).to receive(:compute_budget).and_return(0)
+      expect(StatusCleanup::Policies).not_to receive(:each_enabled)
+      subject.perform
+    end
+  end
 end

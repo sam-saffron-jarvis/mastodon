@@ -655,12 +655,11 @@ module Mastodon
         KeypairQueries::DeleteByAccountId
       ).freeze,
       account_statuses_cleanup_policy_write: %w(
-        AccountStatusesCleanupPolicyQueries::Insert
-        AccountStatusesCleanupPolicyQueries::InsertWithId
-        AccountStatusesCleanupPolicyQueries::UpdateAll
-        AccountStatusesCleanupPolicyQueries::Delete
-        AccountStatusesCleanupPolicyQueries::DeleteByIds
-        AccountStatusesCleanupPolicyQueries::DeleteByAccountId
+        StatusCleanup::Queries::Insert
+        StatusCleanup::Queries::InsertWithId
+        StatusCleanup::Queries::UpdateAll
+        StatusCleanup::Queries::Delete
+        StatusCleanup::Queries::DeleteByAccountId
       ).freeze,
       account_stat_write: %w(
         AccountStatQueries::Insert

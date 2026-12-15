@@ -1953,6 +1953,7 @@ class Account
     AccountReachFilter.remove_for_account(id)
     AccountMigration.delete_history_for_account(id)
     AccountDomainBlock.delete_for_account(id)
+    AccountStatusesCleanupPolicy.delete_for_account(id)
     destroy_dependent_rows
     true
   end
@@ -1970,7 +1971,7 @@ class Account
       [StatusPin, :account_id], [Status, :account_id], [Keypair, :account_id],
       [EmailSubscription, :account_id], [GeneratedAnnualReport, :account_id],
       [AccountDeletionRequest, :account_id], [FollowRecommendationSuppression, :account_id],
-      [NotificationPolicy, :account_id], [AccountStatusesCleanupPolicy, :account_id],
+      [NotificationPolicy, :account_id],
       [User, :account_id], [Follow, :account_id], [Follow, :target_account_id],
       [Block, :account_id], [Block, :target_account_id],
       [BulkImport, :account_id],
@@ -2157,7 +2158,7 @@ class Account
     loaded, value = preloaded_value(:statuses_cleanup_policy)
     return value if loaded
 
-    AccountStatusesCleanupPolicy.find_by(account_id: id)
+    AccountStatusesCleanupPolicy.for_account(id)
   end
 
   def build_statuses_cleanup_policy(attributes = {})
@@ -2283,7 +2284,6 @@ class Account
   def email_subscriptions = EmailSubscription.where(account_id: id)
   def generated_annual_reports = GeneratedAnnualReport.where(account_id: id)
   def bulk_imports = BulkImport.where(account_id: id)
-  def statuses_cleanup_policy_rows = AccountStatusesCleanupPolicy.where(account_id: id)
   def domain_blocks = AccountDomainBlock.where(account_id: id)
   def active_relationships = Follow.where(account_id: id)
   def passive_relationships = Follow.where(target_account_id: id)

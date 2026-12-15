@@ -1,24 +1,20 @@
 # frozen_string_literal: true
 
-module AccountStatusesCleanupPolicyQueries
+module StatusCleanup::Queries
   extend Qsql::Queries
 
-  Find = one 'SELECT to_jsonb(p) AS attributes FROM account_statuses_cleanup_policies p WHERE p.id = :id LIMIT 1'
-  FindByAccountId = one 'SELECT to_jsonb(p) AS attributes FROM account_statuses_cleanup_policies p WHERE p.account_id = :account_id LIMIT 1'
-  Collection = many <<~SQL.squish
-    SELECT to_jsonb(p) AS attributes FROM account_statuses_cleanup_policies p
-    WHERE TRUE /*id*/ /*id_null*/ /*account_id*/ /*account_id_null*/ /*enabled*/
-      /*order*/ /*limit*/ /*offset*/
+  Find = one 'SELECT p.* FROM account_statuses_cleanup_policies p WHERE p.id = :id LIMIT 1'
+  FindByAccountId = one 'SELECT p.* FROM account_statuses_cleanup_policies p WHERE p.account_id = :account_id LIMIT 1'
+  LastEnabledId = value 'SELECT MAX(id) FROM account_statuses_cleanup_policies WHERE enabled'
+  EnabledPage = many <<~SQL
+    SELECT * FROM account_statuses_cleanup_policies
+    WHERE enabled AND id BETWEEN :first_id AND :last_id
+    ORDER BY id LIMIT :limit
   SQL
-  Collection.optional(:id, 'AND p.id = :id')
-    .optional(:id_null, 'AND FALSE')
-    .optional(:account_id, 'AND p.account_id = :account_id')
-    .optional(:account_id_null, 'AND p.account_id IS NULL')
-    .optional(:enabled, 'AND p.enabled = TRUE')
-    .optional(:by_id_asc, order: 'ORDER BY p.id ASC')
-    .optional(:by_id_desc, order: 'ORDER BY p.id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+  StillEnabled = many(<<~SQL).skip_if_empty(:ids)
+    SELECT * FROM account_statuses_cleanup_policies
+    WHERE enabled AND id = ANY(:ids::bigint[]) ORDER BY id
+  SQL
   Count = value 'SELECT count(*) FROM account_statuses_cleanup_policies p'
   StatusesToDelete = many <<~SQL.squish
     SELECT to_jsonb(s) AS attributes FROM statuses s
@@ -67,6 +63,5 @@ module AccountStatusesCleanupPolicyQueries
     WHERE id = :id RETURNING id, updated_at
   SQL
   Delete = exec 'DELETE FROM account_statuses_cleanup_policies WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM account_statuses_cleanup_policies WHERE id = ANY(:ids::bigint[])'
   DeleteByAccountId = exec 'DELETE FROM account_statuses_cleanup_policies WHERE account_id = :account_id'
 end

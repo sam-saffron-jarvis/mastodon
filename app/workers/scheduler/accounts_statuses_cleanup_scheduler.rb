@@ -39,48 +39,27 @@ class Scheduler::AccountsStatusesCleanupScheduler
 
     budget = compute_budget
 
-    # If the budget allows it, we want to consider all accounts with enabled
-    # auto cleanup at least once.
-    #
-    # We start from `first_policy_id` (the last processed id in the previous
-    # run) and process each policy until we loop to `first_policy_id`,
-    # recording into `affected_policies` any policy that caused posts to be
-    # deleted.
-    #
-    # After that, we set `full_iteration` to `false` and continue looping on
-    # policies from `affected_policies`.
-    first_policy_id   = last_processed_id || 0
-    first_iteration   = true
-    full_iteration    = true
-    affected_policies = []
+    return unless budget.positive?
 
-    loop do
-      num_processed_accounts = 0
+    # Visit everyone once before spending the remaining budget on accounts
+    # with a backlog. Do not hold a database connection across deletions.
+    affected = []
+    StatusCleanup::Policies.each_enabled(start_at: last_processed_id || 0) do |policy|
+      removed = clean(policy, budget)
+      affected << policy.id if removed.positive?
+      budget -= removed
+      return save_last_processed_id(policy.id) if budget.zero?
+    end
 
-      scope = cleanup_policies(first_policy_id, affected_policies, first_iteration, full_iteration)
-      scope.find_each(order: :asc) do |policy|
-        num_deleted = AccountStatusesCleanupService.new.call(policy, [budget, PER_ACCOUNT_BUDGET].min)
-        budget -= num_deleted
-
-        unless num_deleted.zero?
-          num_processed_accounts += 1
-          affected_policies << policy.id if full_iteration
-        end
-
-        full_iteration = false if !first_iteration && policy.id >= first_policy_id
-
-        if budget.zero?
-          save_last_processed_id(policy.id)
-          break
-        end
+    while affected.any?
+      retry_ids = []
+      StatusCleanup::Policies.still_enabled(affected).each do |policy|
+        removed = clean(policy, budget)
+        retry_ids << policy.id if removed.positive?
+        budget -= removed
+        return save_last_processed_id(policy.id) if budget.zero?
       end
-
-      # The idea here is to loop through all policies at least once until the budget is exhausted
-      # and start back after the last processed account otherwise
-      break if budget.zero? || (num_processed_accounts.zero? && !full_iteration)
-
-      full_iteration  = false unless first_iteration
-      first_iteration = false
+      affected = retry_ids
     end
   end
 
@@ -97,20 +76,8 @@ class Scheduler::AccountsStatusesCleanupScheduler
 
   private
 
-  def cleanup_policies(first_policy_id, affected_policies, first_iteration, full_iteration)
-    scope = AccountStatusesCleanupPolicy.where(enabled: true)
-
-    if full_iteration
-      # If we are doing a full iteration, examine all policies we have not examined yet
-      if first_iteration
-        scope.where(id: first_policy_id...)
-      else
-        scope.where(id: ..first_policy_id).or(scope.where(id: affected_policies))
-      end
-    else
-      # Otherwise, examine only policies that previously yielded posts to delete
-      scope.where(id: affected_policies)
-    end
+  def clean(policy, budget)
+    AccountStatusesCleanupService.new.call(policy, [budget, PER_ACCOUNT_BUDGET].min)
   end
 
   def queue_under_load?(name, max_latency)
