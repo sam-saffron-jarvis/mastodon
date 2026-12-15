@@ -233,6 +233,7 @@ class Account
       without_unapproved: :unapproved,
       moved_null: :moved_null,
       feature_policy_nonzero: :feature_policy_nonzero,
+      with_account_stat: :with_account_stat,
     }.freeze
 
     ORDERINGS = {
@@ -240,6 +241,8 @@ class Account
       partitioned: :partitioned,
       id_asc: :by_id_asc,
       id_desc: :recent,
+      recent_status: :by_recent_status,
+      partitioned: :partitioned,
     }.freeze
 
     def initialize(kind: :base, parts: [], binds: {})
@@ -276,6 +279,7 @@ class Account
     end
 
     def recent = order(:id_desc)
+    def partitioned = order(:partitioned)
     def partitioned = order(:partitioned)
 
     def limit(value)
@@ -867,6 +871,14 @@ class Account
       Collection.new
     end
 
+    def order(ordering)
+      all.order(ordering)
+    end
+
+    def last
+      order(id: :desc).limit(1).first
+    end
+
     def delete_all
       all.delete_all
     end
@@ -952,7 +964,7 @@ class Account
     end
 
     def discoverable
-      searchable.without_silenced.where(discoverable: true)
+      searchable.without_silenced.with_account_stat.where(discoverable: true)
     end
 
     def without_memorial
@@ -980,9 +992,7 @@ class Account
     end
 
     def by_recent_status
-      where.order(Arel.sql('account_stats.last_status_at DESC NULLS LAST'))
-    rescue NotImplementedError
-      where
+      order(:recent_status)
     end
 
     def by_recent_activity
@@ -1951,6 +1961,10 @@ class Account
     stat = AccountStat.new({ account_id: id }.merge(attributes))
     association(:account_stat).target = stat
     stat
+  end
+
+  def create_account_stat!(attributes = {})
+    build_account_stat(attributes).tap(&:save!)
   end
 
   def with_account_stat_reader(reader)
