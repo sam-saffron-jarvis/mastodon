@@ -353,10 +353,16 @@ class CollectionItem
     save!
   end
 
+  def destroy!
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, "Could not destroy #{self.class.name}")
+  end
+
   def destroy
     if persisted?
-      self.class.write { |db| StatusGraphQueries::DeleteCollectionItem.call(db, id: id) }
-      self.class.write { |db| StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: -1) }
+      self.class.write do |db|
+        deleted = StatusGraphQueries::DeleteCollectionItem.call(db, id: id)
+        StatusGraphQueries::IncrementCollectionItemCount.call(db, collection_id: collection_id, delta: -1) if deleted.positive?
+      end
     end
     mark_destroyed
     self

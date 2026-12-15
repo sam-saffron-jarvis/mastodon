@@ -121,6 +121,10 @@ class Collection
     items
   end
 
+  def account_ids
+    pending_or_accepted_items.filter_map(&:account_id)
+  end
+
   def accepted_collection_items
     CollectionItem::Relation.new(collection_items.select(&:accepted?), collection: self)
   end
@@ -407,6 +411,10 @@ class Collection
   def update!(attributes)
     assign_attributes(attributes)
     save!
+  end
+
+  def destroy!
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, "Could not destroy #{self.class.name}")
   end
 
   def destroy

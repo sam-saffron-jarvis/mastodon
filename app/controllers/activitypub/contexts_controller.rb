@@ -27,11 +27,19 @@ class ActivityPub::ContextsController < ActivityPub::BaseController
 
   def set_conversation
     account_id, status_id = params[:id].split('-')
-    @conversation = Conversation.local.find_by(parent_account_id: account_id, parent_status_id: status_id)
+    row = Conversation.read do |db|
+      ActivityPubContextQueries::Local.call(db, account_id: Conversation.cast_id(account_id), status_id: Conversation.cast_id(status_id))
+    end
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    @conversation = Conversation.instantiate(row.to_h.stringify_keys)
   end
 
   def set_items
-    @items = @conversation.statuses.distributable_visibility.paginate_by_min_id(DESCENDANTS_LIMIT, params[:min_id])
+    rows = Status.read do |db|
+      ActivityPubContextQueries::Page.call(db, conversation_id: @conversation.id, min_id: Status.cast_id(params[:min_id]) || 0, limit: DESCENDANTS_LIMIT)
+    end
+    @items = rows.map { |row| Status.instantiate(row.to_h.stringify_keys) }
   end
 
   def context_presenter
