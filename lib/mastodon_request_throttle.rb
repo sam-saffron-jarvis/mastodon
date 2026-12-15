@@ -164,11 +164,9 @@ class MastodonRequestThrottle
     def snapshot_request?
       native_status_write_request? ||
         NativeAccountActionAuth.request?(self) ||
-        NativeConversationRead.request?(self) ||
         NativePollVote.request?(self) ||
         NativeApiAuth.follow_request_write_request?(self) ||
         NativeStatusShow.request_id(self) ||
-        NativeApiAuth.followed_tags_request?(self) ||
         NativeApiAuth.poll_show_request?(self) ||
         NativeApiAuth.status_detail_request?(self) ||
         NativeApiAuth.account_lookup_request?(self) ||
@@ -178,10 +176,8 @@ class MastodonRequestThrottle
         NativeApiAuth.trending_tags_request?(self) ||
         NativeApiAuth.trending_links_request?(self) ||
         NativeApiAuth.profile_read_request?(self) ||
-        NativeApiAuth.notifications_marker_request?(self) ||
         NativeApiAuth.tag_show_request?(self) ||
         NativeApiAuth.translation_languages_request?(self) ||
-        NativeConversationIndex.request?(self) ||
         NativeProfileConnections.request?(self) ||
         NativeStatusInteractionAccounts.request?(self)
     end

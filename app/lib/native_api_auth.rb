@@ -429,19 +429,6 @@ module NativeApiAuth
   end
   private_class_method :bodyless_request?
 
-  def followed_tags_request?(request)
-    path = '/api/v1/followed_tags'
-    return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
-
-    original = request.get_header('ORIGINAL_FULLPATH')
-    uri = request.get_header('REQUEST_URI')
-    return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_bodyless_bearer?(request)
-    return true unless request.respond_to?(:request_parameters)
-
-    request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - %i(controller action)).empty?
-  end
-
   def account_lookup_request?(request)
     return false unless request.get_header('PATH_INFO') == ACCOUNT_LOOKUP_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
     return false unless request.get_header('SCRIPT_NAME').to_s.empty?
@@ -598,22 +585,6 @@ module NativeApiAuth
     return false unless canonical_empty_get?(request, path)
 
     !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/profiles', action: 'show' }
-  end
-
-  def notifications_marker_request?(request)
-    path = '/api/v1/markers'
-    query = request.query_string
-    return false unless request.path_info == path && request.get? && request.script_name.empty?
-    return false unless query == 'timeline%5B%5D=notifications' || query == 'timeline[]=notifications'
-
-    target = "#{path}?#{query}"
-    original = request.get_header('ORIGINAL_FULLPATH')
-    uri = request.get_header('REQUEST_URI')
-    return false unless (uri || original) == target && (original.nil? || original == target)
-    return false unless canonical_bodyless_bearer?(request)
-    return true unless request.respond_to?(:request_parameters)
-
-    request.request_parameters.empty? && request.query_parameters == { 'timeline' => ['notifications'] }
   end
 
   def tag_show_request?(request)

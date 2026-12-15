@@ -2,13 +2,12 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Direct followed tags API' do
+RSpec.describe 'Followed tags API' do
   include_context 'with API authentication', oauth_scopes: 'read:follows'
 
   let(:path) { '/api/v1/followed_tags' }
 
-  def read_page(request_path = path, request_headers: headers, direct: true)
-    allow(NativeApiAuth).to receive(:followed_tags_request?).and_wrap_original { |predicate, request| direct && predicate.call(request) }
+  def read_page(request_path = path, request_headers: headers)
     get request_path, headers: request_headers
     [response.status, response.body, response.headers.values_at('Content-Type', 'Link', 'Cache-Control', 'Vary', 'WWW-Authenticate')]
   end
@@ -17,27 +16,20 @@ RSpec.describe 'Direct followed tags API' do
     capture_notifications('sql.qsql', &block).map { |event| event.payload[:label] }
   end
 
-  def expect_stock(request_path = path, **)
-    stock = read_page(request_path, direct: false, **)
-    expect(NativeApiAuth).not_to receive(:discriminator)
-    expect(NativeApiAuth).not_to receive(:lookup)
-    expect(HomeTimelineDatabase).not_to receive(:with).with(connection_owner: Tag)
-    expect(read_page(request_path, **)).to eq(stock)
+  def page_queries(&block)
+    query_labels(&block).grep(/TagFollows::|NativeFeaturedTagQueries::/)
   end
 
-  context 'with a configured direct pool', :clean_committed_records, use_transactional_tests: false do
-    before do
-      token.update!(last_used_at: Time.current)
-      allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
-      allow(HomeTimelineDatabase).to receive(:with).and_call_original
-    end
+  context 'with committed records', :clean_committed_records, use_transactional_tests: false do
+    before { token.update!(last_used_at: Time.current) }
 
-    it 'retains the stock page inside a Rails transaction', :aggregate_failures do
+    it 'sees uncommitted follows inside a Rails transaction', :aggregate_failures do
       ApplicationRecord.with_connection(prevent_permanent_checkout: true) do
         ApplicationRecord.transaction(requires_new: true) do
-          create_tag_follow(account: user.account)
+          follow = create_tag_follow(account: user.account)
           expect(ApplicationRecord.connection_pool.active_connection&.transaction_open?).to be(true)
-          expect_stock
+          read_page
+          expect(response.parsed_body.pluck(:id)).to eq([follow.tag.id.to_s])
           expect(response).to have_http_status(:ok)
         end
       end
@@ -55,15 +47,17 @@ RSpec.describe 'Direct followed tags API' do
       mixed.history.add(other.id)
       ApplicationRecord.connection_pool.release_connection
 
-      stock = nil
-      expect(query_labels { stock = read_page(direct: false) }).not_to include('NativeApiAuthQueries::Discriminator', 'NativeApiAuthQueries::Lookup')
-      expect(HomeTimelineDatabase).to receive(:with).with(connection_owner: Tag).once.and_call_original
-      expect(HomeTimelineDatabase).to receive(:with).with(connection_owner: Doorkeeper::AccessToken).once.and_call_original
-      expect(Qsql.source).not_to receive(:with)
-      expect(query_labels { expect(read_page).to eq(stock) }).to eq(%w(
-        NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner TagFollows::Queries::Page
-        TagFollows::Queries::TagIdsForTags NativeFeaturedTagQueries::TagIdsForTags
-      ))
+      leases = []
+      allow(Qsql).to receive(:with).and_wrap_original do |checkout, *args, **kwargs, &block|
+        checkout.call(*args, **kwargs) do |db|
+          result = nil
+          labels = page_queries { result = block.call(db) }
+          leases << labels if labels.any?
+          result
+        end
+      end
+      read_page
+      expect(leases).to eq([%w(TagFollows::Queries::Page TagFollows::Queries::TagIdsForTags NativeFeaturedTagQueries::TagIdsForTags)])
       expect(response.parsed_body).to match([
         a_hash_including('name' => 'MiXeD', 'id' => mixed.id.to_s, 'following' => true, 'featuring' => true),
         a_hash_including('name' => 'plain', 'id' => plain.id.to_s, 'following' => true, 'featuring' => false),
@@ -74,86 +68,67 @@ RSpec.describe 'Direct followed tags API' do
     it 'uses only the page query after auth for an empty account', :aggregate_failures do
       create_tag_follow(account: Fabricate(:account))
       ApplicationRecord.connection_pool.release_connection
-      stock = read_page(direct: false)
-
-      expect(query_labels { expect(read_page).to eq(stock) }).to eq(%w(
-        NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner TagFollows::Queries::Page
-      ))
+      expect(page_queries { read_page }).to eq(%w(TagFollows::Queries::Page))
       expect(response.body).to eq('[]')
       expect(response.headers['Link']).to be_nil
     end
 
-    it 'leaves cursor, limit, query bearer, and cookie requests on the previous path', :aggregate_failures do
+    it 'applies both bounds to forward pages and accepts query bearer and cookie requests', :aggregate_failures do
       low = create_tag_follow(account: user.account)
       middle = create_tag_follow(account: user.account)
       high = create_tag_follow(account: user.account)
       ApplicationRecord.connection_pool.release_connection
 
-      expect_stock "#{path}?limit=1&min_id=#{low.id}&max_id=#{high.id}&since_id=#{high.id}"
+      read_page "#{path}?limit=1&min_id=#{low.id}&max_id=#{high.id}&since_id=#{high.id}"
       expect(response).to include_pagination_headers(
         prev: api_v1_followed_tags_url(limit: 1, since_id: middle.id),
         next: api_v1_followed_tags_url(limit: 1, max_id: middle.id)
       )
-      expect_stock "#{path}?max_id[]=1&since_id=&min_id=abc"
-      expect_stock "#{path}?access_token=#{token.token}", request_headers: {}
-      expect_stock request_headers: headers.merge('Cookie' => 'followed-tags-probe=present')
+      expect(response.parsed_body.pluck(:id)).to eq([middle.tag.id.to_s])
+      read_page "#{path}?max_id[]=1&since_id=&min_id=abc"
+      expect(response.parsed_body).to eq([])
+      result = read_page
+      expect(read_page("#{path}?access_token=#{token.token}", request_headers: {})).to eq(result)
+      expect(read_page(request_headers: headers.merge('Cookie' => 'followed-tags-probe=present'))).to eq(result)
     end
 
-    it 'falls back to a complete stock page after a recoverable direct read error' do
-      create_tag_follow(account: user.account)
-      ApplicationRecord.connection_pool.release_connection
-      stock = read_page(direct: false)
-      failed = false
-      allow(TagFollows::Queries::TagIdsForTags).to receive(:call).and_wrap_original do |query, *args, **binds|
-        unless failed
-          failed = true
-          raise PG::QueryCanceled
-        end
-
-        query.call(*args, **binds)
+    it 'does not infer a relationship from a stale page' do
+      follow = create_tag_follow(account: user.account)
+      allow(TagFollows).to receive(:page_for).and_wrap_original do |query, *args, **options|
+        query.call(*args, **options).tap { TagFollows.delete_for(user.account, follow.tag) }
       end
-
-      expect(read_page).to eq(stock)
-      expect(failed).to be true
+      read_page
+      expect(response.parsed_body).to match([a_hash_including('id' => follow.tag.id.to_s, 'following' => false)])
     end
 
-    it 'leaves replicas and prevented-write contexts on the previous path' do
+    it 'reads through the current source when writes are prevented' do
+      follow = create_tag_follow(account: user.account)
       ClimateControl.modify REPLICA_DB_NAME: 'followed-tags-probe' do
-        expect_stock
-      end
-      ActiveRecord::Base.connected_to(role: :writing, prevent_writes: true) do
-        expect_stock
+        ActiveRecord::Base.connected_to(role: :writing, prevent_writes: true) do
+          read_page
+          expect(response.parsed_body.pluck(:id)).to eq([follow.tag.id.to_s])
+        end
       end
     end
 
-    it 'independently rejects revocation after Rack has read the token', :aggregate_failures do
-      ApplicationRecord.connection_pool.release_connection
-      allow(NativeApiAuth).to receive(:capture_request_token).and_wrap_original do |read, request, credential, **options|
-        read.call(request, credential, **options).tap do
-          ApplicationRecord.with_connection(prevent_permanent_checkout: true) do
-            token.update_column(:revoked_at, Time.current)
-          end
-        end
-      end
-
-      candidate = nil
-      expect(query_labels { candidate = read_page }).to eq(%w(NativeApiAuthQueries::RequestToken))
+    it 'rejects a revoked token before loading any tags', :aggregate_failures do
+      read_page
+      expect(response).to have_http_status(:ok)
+      token.update_column(:revoked_at, Time.current)
+      expect(page_queries { read_page }).to be_empty
       expect(response).to have_http_status(:unauthorized)
       expect(response.headers['Link']).to be_nil
-      expect(candidate).to eq(read_page(direct: false))
     end
 
     it 'preserves the scope and owner gates without reading a page', :aggregate_failures do
       token.update!(scopes: 'write:follows')
       ApplicationRecord.connection_pool.release_connection
-      stock = read_page(direct: false)
-      expect(query_labels { expect(read_page).to eq(stock) }).to eq(%w(NativeApiAuthQueries::RequestToken NativeApiAuthQueries::StatusCreateOwner))
+      expect(page_queries { read_page }).to be_empty
       expect(response).to have_http_status(:forbidden)
 
       token.update!(resource_owner_id: nil, scopes: 'read:follows')
       ApplicationRecord.connection_pool.release_connection
-      stock = read_page(direct: false)
-      expect(query_labels { expect(read_page).to eq(stock) }).to eq(%w(NativeApiAuthQueries::RequestToken))
+      expect(page_queries { read_page }).to be_empty
       expect(response).to have_http_status(:unprocessable_content)
     end
 
@@ -164,12 +139,17 @@ RSpec.describe 'Direct followed tags API' do
         ApplicationRecord.connection_pool.release_connection
         request_headers = headers.merge('REMOTE_ADDR' => '2001:db8::21')
 
-        expect(query_labels { read_page(request_headers:) }).to include('NativeApiAuthQueries::TrackLastUse')
+        read_page(request_headers:)
         expect(response).to have_http_status(:ok)
         expect(token.reload.last_used_at).to eq(Time.current)
         expect(token.last_used_ip.to_s).to eq('2001:db8::21')
         ApplicationRecord.connection_pool.release_connection
-        expect(query_labels { read_page(request_headers:) }).not_to include('NativeApiAuthQueries::TrackLastUse')
+      end
+
+      travel_to(Time.zone.at(1_800_000_060)) do
+        read_page(request_headers: headers.merge('REMOTE_ADDR' => '192.0.2.2'))
+        expect(token.reload.last_used_at).to eq(1.minute.ago)
+        expect(token.last_used_ip.to_s).to eq('2001:db8::21')
       end
     end
   end
