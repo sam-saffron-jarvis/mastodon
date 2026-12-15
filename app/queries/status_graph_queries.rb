@@ -408,15 +408,6 @@ module StatusGraphQueries
     .optional(:exclude_quotes, 'AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.status_id = s.id)')
     .optional(:exclude_replies, 'AND (s.in_reply_to_id IS NULL OR s.in_reply_to_id = :reply_to_id)')
 
-  ActivityPubReplies = many <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE s.in_reply_to_id = :status_id AND s.deleted_at IS NULL AND s.visibility IN (0,1)
-      /*only_other*/ /*min_id*/
-    ORDER BY s.id ASC LIMIT :limit
-  SQL
-  ActivityPubReplies.optional(:only_other, 'AND s.account_id <> :account_id AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.suspended_at IS NULL)')
-    .optional(:min_id, 'AND s.id > :min_id')
-
   FavouritedByAccounts = many <<~SQL
     SELECT a.*, f.id AS favourite_cursor FROM accounts a JOIN favourites f ON f.account_id = a.id
     WHERE f.status_id = :status_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL

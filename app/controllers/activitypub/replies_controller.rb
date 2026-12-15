@@ -24,24 +24,27 @@ class ActivityPub::RepliesController < ActivityPub::BaseController
 
   def set_status
     @status = Status.find_by(id: params[:status_id], account_id: @account.id) || raise(Mastodon::Persistence::RecordNotFound)
+    @status.preload_account(@account)
     authorize @status, :show?
   rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 
   def set_replies
-    parts = []
-    binds = { status_id: @status.id, limit: DESCENDANTS_LIMIT }
-    if only_other_accounts?
-      parts << :only_other
-      binds[:account_id] = @account.id
-    end
+    parts = [only_other_accounts? ? :other_replies : :self_replies]
+    binds = { status_id: @status.id, account_id: @account.id, limit: DESCENDANTS_LIMIT }
     if params[:min_id].present?
       parts << :min_id
       binds[:min_id] = params[:min_id].to_i
     end
-    query = parts.empty? ? StatusGraphQueries::ActivityPubReplies : StatusGraphQueries::ActivityPubReplies.variant(*parts)
-    @replies = Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+
+    @replies = Status.read do |db|
+      FederationReplies::Queries::Page.variant(*parts).call(db, **binds)
+    end.map do |row|
+      Status.instantiate(row.to_h).tap do |reply|
+        reply.preload_account(@account) if reply.account_id == @account.id
+      end
+    end
   end
 
   def replies_collection_presenter
@@ -82,8 +85,8 @@ class ActivityPub::RepliesController < ActivityPub::BaseController
         only_other_accounts: true
       )
     else
-      # For now, we're serving only self-replies, but next page might be other accounts
-      next_only_other_accounts = @replies&.last&.account_id != @account.id || @replies.size < DESCENDANTS_LIMIT
+      # Stay on self-replies until the current page is exhausted.
+      next_only_other_accounts = @replies.size < DESCENDANTS_LIMIT
 
       ActivityPub::TagManager.instance.replies_uri_for(
         @status,
