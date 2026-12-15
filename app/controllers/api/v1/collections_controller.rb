@@ -66,7 +66,7 @@ class Api::V1::CollectionsController < Api::BaseController
   private
 
   def set_account
-    @account = Account.without_suspended.find(params[:account_id])
+    @account = Account.find_available!(params[:account_id])
   end
 
   def set_collections

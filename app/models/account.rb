@@ -837,6 +837,18 @@ class Account
       end
     end
 
+    def find_local_by_id!(id)
+      find_one(id, AccountQueries::Find.variant(:local))
+    end
+
+    def find_not_deleted!(id)
+      find_one(id, AccountQueries::Find.variant(:not_deleted))
+    end
+
+    def find_available!(id)
+      find_one(id, AccountQueries::Find.variant(:not_deleted, :unsuspended))
+    end
+
     # Bulk hydration for references that may have disappeared. Unlike find,
     # missing IDs are skipped and ordering belongs to the calling feature.
     def by_ids(ids)
@@ -1218,10 +1230,10 @@ class Account
 
     private
 
-    def find_one(id)
+    def find_one(id, query = AccountQueries::Find)
       cast_id = cast_id(id)
       row = if cast_id
-              read { |db| AccountQueries::Find.call(db, id: cast_id) }
+              read { |db| query.call(db, id: cast_id) }
             end
       return instantiate(row.account_attributes) if row
 

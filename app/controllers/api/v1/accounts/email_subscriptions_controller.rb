@@ -15,7 +15,7 @@ class Api::V1::Accounts::EmailSubscriptionsController < Api::BaseController
   private
 
   def set_account
-    @account = Account.local.find(params[:account_id])
+    @account = Account.find_local_by_id!(params[:account_id])
   end
 
   def require_feature_enabled!

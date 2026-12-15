@@ -4,6 +4,38 @@ module AccountProfiles
   module Queries
     extend Qsql::Queries
 
+    VisibleByIds = many <<~SQL
+      SELECT to_jsonb(a) - 'private_key' AS account_attributes
+      FROM accounts a
+      WHERE a.id = ANY(:ids::bigint[]) AND a.requested_deletion_at IS NULL
+        AND (a.domain IS NOT NULL OR EXISTS (
+          SELECT 1 FROM users u WHERE u.account_id = a.id AND u.approved AND u.confirmed_at IS NOT NULL
+        ))
+    SQL
+
+    # Page the relationship, not the profile. Filter the viewer's exclusions
+    # before LIMIT so hidden rows do not strand the following page.
+    fragment :edge_columns, <<~SQL.squish
+      f.id AS follow_id, to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(stats) AS stat_attributes
+    SQL
+    Followers = many <<~SQL
+      SELECT {edge_columns} FROM follows f JOIN accounts a ON a.id = f.account_id
+      LEFT JOIN account_stats stats ON stats.account_id = a.id
+      WHERE f.target_account_id = :account_id /*exclude*/ /*before*/ /*after*/
+      ORDER BY f.id DESC LIMIT :limit
+    SQL
+    Following = many <<~SQL
+      SELECT {edge_columns} FROM follows f JOIN accounts a ON a.id = f.target_account_id
+      LEFT JOIN account_stats stats ON stats.account_id = a.id
+      WHERE f.account_id = :account_id /*exclude*/ /*before*/ /*after*/
+      ORDER BY f.id DESC LIMIT :limit
+    SQL
+    [Followers, Following].each do |query|
+      query.optional(:exclude, 'AND a.id <> ALL(:exclude::bigint[])')
+           .optional(:before, 'AND f.id < :max_id')
+           .optional(:after, 'AND f.id > :since_id')
+    end
+
     Profile = one(<<~SQL)
       SELECT to_jsonb(a) - 'private_key' AS account_attributes,
              to_jsonb(stats) AS stat_attributes,

@@ -32,7 +32,7 @@ class CollectionsController < ApplicationController
 
   def set_account
     if account_id_param.present?
-      @account = Account.local.find(account_id_param)
+      @account = Account.find_local_by_id!(account_id_param)
     else
       @collection = Collection.find(params[:id])
       @account = @collection.account

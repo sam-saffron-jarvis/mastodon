@@ -4,6 +4,14 @@ module AccountProfiles
   module Profile
     module_function
 
+    def visible_by_ids(ids)
+      keys = ids.filter_map { |id| Account.cast_id(id) }
+      return [] if keys.empty?
+
+      rows = Account.read { |db| Queries::VisibleByIds.call(db, ids: keys) }
+      rows.map { |row| Account.instantiate(row.account_attributes) }
+    end
+
     def find!(id)
       cast_id = Account.cast_id(id)
       row = Account.read { |db| Queries::Profile.call(db, id: cast_id) } if cast_id

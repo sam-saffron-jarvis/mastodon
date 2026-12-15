@@ -9,8 +9,11 @@ module AccountQueries
   fragment :account_json, "to_jsonb(a) - 'private_key' AS account_attributes"
 
   Find = one <<~SQL.squish
-    SELECT {account_json} FROM accounts a WHERE a.id = :id LIMIT 1
+    SELECT {account_json} FROM accounts a WHERE a.id = :id /*local*/ /*not_deleted*/ /*unsuspended*/ LIMIT 1
   SQL
+  Find.optional(:local, 'AND a.domain IS NULL')
+      .optional(:not_deleted, 'AND a.requested_deletion_at IS NULL')
+      .optional(:unsuspended, 'AND a.suspended_at IS NULL')
 
   FindMany = many <<~SQL.squish
     SELECT {account_json} FROM accounts a WHERE a.id = ANY(:ids::bigint[])

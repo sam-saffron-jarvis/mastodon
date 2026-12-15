@@ -49,7 +49,7 @@ class StatusesSearchService < BaseService
     syntax_options = []
 
     if @options[:account_id]
-      username = Account.select(:username, :domain).find(@options[:account_id]).acct
+      username = Account.find(@options[:account_id]).acct
       syntax_options << "from:@#{username}"
     end
 

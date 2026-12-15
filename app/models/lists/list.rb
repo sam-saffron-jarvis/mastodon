@@ -423,7 +423,6 @@ module Lists
         end
         self
       end
-
     end
 
     class Memberships

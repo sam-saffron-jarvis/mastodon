@@ -127,11 +127,11 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def set_account
-    @account = Account.without_requested_deletion.find(params[:id])
+    @account = Account.find_not_deleted!(params[:id])
   end
 
   def set_accounts
-    @accounts = Account.where(id: account_ids).without_unapproved.without_requested_deletion
+    @accounts = AccountProfiles::Profile.visible_by_ids(account_ids)
   end
 
   def check_account_approval

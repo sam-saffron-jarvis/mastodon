@@ -63,7 +63,7 @@ class WebfingerResource
   end
 
   def find_local(value, username:)
-    username ? Account.find_local!(value) : Account.local.find(value)
+    username ? Account.find_local!(value) : Account.find_local_by_id!(value)
   end
 
   def split_acct
