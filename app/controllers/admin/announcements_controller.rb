@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 class Admin::AnnouncementsController < Admin::BaseController
-  before_action :set_announcements, only: :index
   before_action :set_announcement, except: [:index, :new, :create]
 
   def index
     authorize :announcement, :index?
-    @published_announcements_count = Announcement.published.count
+    page = Announcements::AdminPage.load(filters: filter_params, number: params[:page])
+    @published_announcements_count = page.published_count
+    @announcements = page.records
   end
 
   def new
@@ -71,16 +72,12 @@ class Admin::AnnouncementsController < Admin::BaseController
 
   private
 
-  def set_announcements
-    @announcements = AnnouncementFilter.new(filter_params).results.reverse_chronological.page(params[:page])
-  end
-
   def set_announcement
     @announcement = Announcement.find(params[:id])
   end
 
   def filter_params
-    params.slice(*AnnouncementFilter::KEYS).permit(*AnnouncementFilter::KEYS)
+    params.slice(*Announcements::AdminPage::FILTERS).permit(*Announcements::AdminPage::FILTERS)
   end
 
   def resource_params

@@ -12,7 +12,7 @@ module Admin::FilterHelper
     InstanceFilter::KEYS,
     InviteFilter::KEYS,
     RelationshipFilter::KEYS,
-    AnnouncementFilter::KEYS,
+    Announcements::AdminPage::FILTERS,
     Admin::ActionLogFilter::KEYS,
     Admin::StatusFilter::KEYS,
   ].flatten.freeze

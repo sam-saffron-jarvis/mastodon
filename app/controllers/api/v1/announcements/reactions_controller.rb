@@ -48,6 +48,6 @@ class Api::V1::Announcements::ReactionsController < Api::BaseController
   end
 
   def set_announcement
-    @announcement = Announcement.published.find(params[:announcement_id])
+    @announcement = Announcement.find_published!(params[:announcement_id])
   end
 end

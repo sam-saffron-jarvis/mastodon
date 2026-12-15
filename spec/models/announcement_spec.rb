@@ -179,4 +179,37 @@ RSpec.describe Announcement do
       end
     end
   end
+
+  describe 'publication visibility' do
+    it 'does not resolve a scheduled row through a public lookup, even by exact ID' do
+      scheduled = Fabricate(:announcement, published: false, scheduled_at: 1.day.from_now)
+      expect(Announcement.find(scheduled.id)).to eq(scheduled)
+      expect { Announcement.find_published!(scheduled.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      scheduled.publish!
+      expect(Announcement.find_published!(scheduled.id)).to eq(scheduled)
+    end
+
+    it 'does not offer relation methods that accept and discard filters' do
+      expect(Announcement).not_to respond_to(:find_by, :where, :unscoped)
+      expect(Announcement.published).to be_an(Array)
+    end
+  end
+
+  describe Announcements::AdminPage do
+    it 'filters in SQL before paging, but shows the live count across pages' do
+      allow(Kaminari.config).to receive(:default_per_page).and_return(1)
+      older = Fabricate(:announcement, published_at: 2.days.ago, starts_at: 2.days.ago, ends_at: 1.day.from_now)
+      Fabricate(:announcement, starts_at: 1.day.ago, ends_at: 1.day.from_now)
+      scheduled = Fabricate(:announcement, scheduled_at: 1.day.from_now, published: false)
+
+      page = described_class.load(filters: { published: '1' }, number: 2)
+      expect(page.records.to_a).to eq([older])
+      expect(page.records.total_count).to eq(2)
+      expect(page.published_count).to eq(2)
+      drafts = described_class.load(filters: { unpublished: '1' }, number: 1)
+      expect(drafts.records.to_a).to eq([scheduled])
+      expect(drafts.published_count).to eq(2)
+      expect(described_class.load(filters: { published: '1', unpublished: '1' }, number: 1).records).to be_empty
+    end
+  end
 end

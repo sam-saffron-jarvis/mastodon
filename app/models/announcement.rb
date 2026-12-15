@@ -24,9 +24,9 @@ class Announcement
   include ActiveModel::Serialization
   extend ActiveModel::Naming
 
-  INSERT_LABEL = 'AnnouncementQueries::Insert'.freeze
-  UPDATE_LABEL = 'AnnouncementQueries::Update'.freeze
-  DELETE_LABEL = 'AnnouncementQueries::Delete'.freeze
+  INSERT_LABEL = 'Announcements::Queries::Insert'.freeze
+  UPDATE_LABEL = 'Announcements::Queries::Update'.freeze
+  DELETE_LABEL = 'Announcements::Queries::Delete'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :all_day, :boolean, default: false
@@ -44,115 +44,6 @@ class Announcement
   validates :text, presence: true
   validates :starts_at, presence: true, if: :ends_at?
   validates :ends_at, presence: true, if: :starts_at?
-
-  class Collection
-    include Enumerable
-
-    def initialize(parts: [], binds: {}, order_part: nil)
-      @parts = parts.dup
-      @binds = binds.dup
-      @order_part = order_part
-    end
-
-    def where(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      dup_collection.tap do |c|
-        attrs.each do |key, value|
-          case key
-          when :id then c.parts << :id; c.binds[:id] = value.to_i
-          when :published then c.parts << (value ? :published : :unpublished)
-          when :scheduled_at then c.parts << :scheduled_at_lte; c.binds[:time] = value
-          when :ends_at then c.parts << :ends_at_lte; c.binds[:time] = value
-          else
-            raise ArgumentError, "unsupported Announcement condition #{key.inspect}"
-          end
-        end
-      end
-    end
-
-    def merge!(other)
-      raise ArgumentError, 'Announcement merge requires a collection' unless other.is_a?(Collection)
-
-      @parts.concat(other.parts)
-      @binds.merge!(other.binds)
-      @order_part = other.order_part if other.order_part
-      self
-    end
-
-    def merge(other)
-      dup_collection.tap { |c| c.merge!(other) }
-    end
-
-    def published
-      dup_collection.tap { |c| c.parts << :published }
-    end
-
-    def unpublished
-      dup_collection.tap { |c| c.parts << :unpublished }
-    end
-
-    def chronological
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, :order_chronological_asc) }
-    end
-
-    def reverse_chronological
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, :order_chronological_desc) }
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-
-    def find(id)
-      record = Announcement.find(id)
-      matches = @parts.none? || to_a.any? { |r| r.id == record.id }
-      matches ? record : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}")
-    end
-
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      Kaminari.paginate_array(to_a, total_count: to_a.size).page(number).per(per)
-    end
-
-    def count(*args, &block)
-      args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    end
-
-    def to_a
-      parts = @parts.dup
-      parts << @order_part if @order_part
-      rows = Announcement.read { |db| AnnouncementQueries::Collection.variant(*parts.uniq).call(db, **@binds) }
-      rows.map { |row| Announcement.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def exists?
-      Announcement.read { |db| AnnouncementQueries::Exists.variant(*@parts.uniq).call(db, **@binds) }
-    end
-
-    def empty? = !exists?
-    def size = to_a.size
-    alias length size
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-
-    protected
-
-    attr_reader :parts, :binds, :order_part
-
-    private
-
-    def dup_collection
-      Collection.new(parts: @parts, binds: @binds, order_part: @order_part)
-    end
-  end
 
   class << self
     def i18n_scope = :activerecord
@@ -183,57 +74,46 @@ class Announcement
       end
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
-
     def published
-      Collection.new.published
+      read { |db| Announcements::Queries::Published.call(db) }.map { |row| from_row(row) }
     end
 
     def unpublished
-      Collection.new.unpublished
+      read { |db| Announcements::Queries::Unpublished.call(db) }.map { |row| from_row(row) }
     end
 
     def chronological
-      Collection.new.chronological
+      read { |db| Announcements::Queries::Chronological.call(db) }.map { |row| from_row(row) }
     end
 
     def reverse_chronological
-      Collection.new.reverse_chronological
-    end
-
-    def scheduled_due(time)
-      Collection.new(parts: [:unpublished, :scheduled_at_lte], binds: { time: })
-    end
-
-    def ending_due(time)
-      Collection.new(parts: [:published, :ends_at_lte], binds: { time: })
-    end
-
-    def where(conditions = {})
-      Collection.new.where(conditions)
+      read { |db| Announcements::Queries::ReverseChronological.call(db) }.map { |row| from_row(row) }
     end
 
     def find(id)
-      row = read { |db| AnnouncementQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}")
+      row = read { |db| Announcements::Queries::Find.call(db, id:) }
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}" unless row
+
+      from_row(row)
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.key?(:id)
-        row = read { |db| AnnouncementQueries::Find.call(db, id: attrs[:id]) }
-        return row ? from_row(row) : nil
-      end
-      where(attrs).first
+    def find_published!(id)
+      row = read { |db| Announcements::Queries::FindPublished.call(db, id:) }
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Announcement with 'id'=#{id.inspect}" unless row
+
+      from_row(row)
     end
 
-    def exists?(id) = !id.nil? && where(id: id).exists?
+    def exists?(id)
+      !id.nil? && read { |db| Announcements::Queries::Exists.call(db, id:) }
+    end
+
+    def any_published?
+      read { |db| Announcements::Queries::AnyPublished.call(db) }
+    end
 
     def count
-      read { |db| AnnouncementQueries::Count.call(db) }
+      read { |db| Announcements::Queries::Count.call(db) }
     end
 
     def create(attributes = {})
@@ -332,8 +212,8 @@ class Announcement
   end
 
   def mark_notified!
-    row = self.class.write('AnnouncementQueries::MarkNotified') do |db|
-      AnnouncementQueries::MarkNotified.call(db, id:, now: Time.now.utc)
+    row = self.class.write('Announcements::Queries::MarkNotified') do |db|
+      Announcements::Queries::MarkNotified.call(db, id:, now: Time.now.utc)
     end
     raise Mastodon::Persistence::RecordNotFound unless row
 
@@ -357,7 +237,7 @@ class Announcement
     now = Time.now.utc
     if new_record?
       row = self.class.write(INSERT_LABEL) do |db|
-        AnnouncementQueries::Insert.call(
+        Announcements::Queries::Insert.call(
           db, all_day: all_day? ? true : false, ends_at:, notification_sent_at:,
               published: published? ? true : false, published_at:, scheduled_at:, starts_at:,
               status_ids: status_ids, text: text.to_s, created_at: now, updated_at: now
@@ -367,7 +247,7 @@ class Announcement
       self.created_at = row.created_at
     else
       row = self.class.write(UPDATE_LABEL) do |db|
-        AnnouncementQueries::Update.call(
+        Announcements::Queries::Update.call(
           db, id:, all_day: all_day? ? true : false, ends_at:, notification_sent_at:,
               published: published? ? true : false, published_at:, scheduled_at:, starts_at:,
               status_ids: status_ids, text: text.to_s, updated_at: now
@@ -394,7 +274,7 @@ class Announcement
 
     AnnouncementMutes.delete_for_announcement(id)
     AnnouncementReactions.delete_for_announcement(id)
-    self.class.write(DELETE_LABEL) { |db| AnnouncementQueries::Delete.call(db, id:) }
+    self.class.write(DELETE_LABEL) { |db| Announcements::Queries::Delete.call(db, id:) }
     @destroyed = true
     self
   end

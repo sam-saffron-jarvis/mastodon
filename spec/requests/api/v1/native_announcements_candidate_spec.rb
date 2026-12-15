@@ -85,7 +85,9 @@ RSpec.describe 'Direct browser announcements index', :clean_committed_records, u
         primed = true
         expect(pool.active_connection?).to be_falsey
         expect(pool.query_cache).to be_empty
-        ApplicationRecord.with_connection(prevent_permanent_checkout: true) { Announcement.where(id: announcement.id).pick(:id) }
+        ApplicationRecord.with_connection(prevent_permanent_checkout: true) do |connection|
+          connection.select_value("SELECT id FROM announcements WHERE id = #{Integer(announcement.id)}")
+        end
         expect(pool.active_connection?).to be_falsey
         expect(pool.query_cache).not_to be_empty
       end
@@ -257,7 +259,7 @@ RSpec.describe 'Direct browser announcements index', :clean_committed_records, u
 
     stock = read_announcements(candidate: false)
     ApplicationRecord.transaction do
-      expect(Announcement.published.exists?).to be(true)
+      expect(Announcement.any_published?).to be(true)
       expect(read_announcements(release_connection: false)).to eq(stock)
       expect(candidate_reads).to be_empty
     end

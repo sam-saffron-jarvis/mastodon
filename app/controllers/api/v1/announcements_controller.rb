@@ -12,7 +12,7 @@ class Api::V1::AnnouncementsController < Api::BaseController
 
     announcements = NativeAnnouncements.load_direct if @native_announcements_auth && @doorkeeper_token&.resource_owner_id
     source = NativeAnnouncements::SerializerSource if announcements
-    render json: announcements || Announcement.published.chronological, each_serializer: REST::AnnouncementSerializer, announcement_read_source: source
+    render json: announcements || Announcement.published, each_serializer: REST::AnnouncementSerializer, announcement_read_source: source
   end
 
   def dismiss
@@ -72,6 +72,6 @@ class Api::V1::AnnouncementsController < Api::BaseController
   end
 
   def set_announcement
-    @announcement = Announcement.published.find(params[:id])
+    @announcement = Announcement.find_published!(params[:id])
   end
 end

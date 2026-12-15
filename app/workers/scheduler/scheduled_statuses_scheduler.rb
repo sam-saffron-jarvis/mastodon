@@ -20,14 +20,15 @@ class Scheduler::ScheduledStatusesScheduler
   end
 
   def publish_scheduled_announcements!
-    Announcement.scheduled_due(time_due_at).each do |announcement|
+    due = Announcement.read { |db| Announcements::Queries::Scheduled.call(db, through: time_due_at) }
+    due.each do |announcement|
       PublishScheduledAnnouncementWorker.perform_at(announcement.scheduled_at, announcement.id)
     end
   end
 
   def unpublish_expired_announcements!
-    Announcement.ending_due(Time.now.utc).each do |announcement|
-      announcement.update!(published: false, scheduled_at: nil)
+    Announcement.write('Announcements::Queries::Expire') do |db|
+      Announcements::Queries::Expire.call(db, now: Time.now.utc)
     end
   end
 

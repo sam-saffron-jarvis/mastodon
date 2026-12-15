@@ -158,10 +158,11 @@ module Mastodon
         TermsOfServiceQueries::Delete
       ).freeze,
       announcement_write: %w(
-        AnnouncementQueries::Insert
-        AnnouncementQueries::Update
-        AnnouncementQueries::MarkNotified
-        AnnouncementQueries::Delete
+        Announcements::Queries::Insert
+        Announcements::Queries::Update
+        Announcements::Queries::Expire
+        Announcements::Queries::MarkNotified
+        Announcements::Queries::Delete
       ).freeze,
       site_upload_write: %w(
         SiteUploadQueries::Insert
