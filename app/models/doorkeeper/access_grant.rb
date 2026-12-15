@@ -275,12 +275,14 @@ module Doorkeeper
 
             parts << :token
             binds[:token] = value
-          when :application_id
+          when :application, :application_id
             if value.nil?
               parts << :application_id_null
-            else
+            elsif (application_id = cast_id(value.respond_to?(:id) ? value.id : value))
               parts << :application_id
-              binds[:application_id] = cast_id(value)
+              binds[:application_id] = application_id
+            else
+              parts << :id_null
             end
           when :resource_owner_id
             if value.nil?
@@ -472,6 +474,13 @@ module Doorkeeper
       def revoked = Collection.new.revoked
       def expired = Collection.new.expired
       def find_each(&block) = Collection.new.find_each(&block)
+
+      def exists?(conditions = nil)
+        return false if conditions == false
+
+        conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
+        where(conditions).limit(1).any?
+      end
 
       def count(conditions = nil)
         return where(conditions).count unless conditions.nil?
