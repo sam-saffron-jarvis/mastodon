@@ -74,11 +74,6 @@ module MuteQueries
     WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
   SQL
 
-  MutingMap = many <<~SQL.squish
-    SELECT target_account_id, hide_notifications, expires_at FROM mutes
-    WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
-  SQL
-
   # Stock: mutes joined to their target, `Account.without_suspended` targets
   # excluded, page keyed by mutes.id descending.
   Page = many <<~SQL.squish

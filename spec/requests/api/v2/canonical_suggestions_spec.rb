@@ -74,6 +74,7 @@ RSpec.describe 'Suggestion response and authorization boundaries' do
 
   it 'does not fetch recommendations on scope denial but still tracks token use', :aggregate_failures do
     token.update_columns(last_used_at: nil, last_used_ip: nil, scopes: 'write:accounts')
+    allow(Rails.cache).to receive(:fetch).and_call_original
     expect(Rails.cache).not_to receive(:fetch).with(recommendations_key, any_args)
 
     freeze_time do
@@ -161,13 +162,10 @@ RSpec.describe 'Suggestion response and authorization boundaries' do
 
   def read_suggestions(credential: token.token, extra_headers: {})
     headers = { 'Accept' => 'application/json', 'Authorization' => "Bearer #{credential}" }
-    listeners = @query_hook ? [@query_hook] : []
-    begin
-      listeners.each { |listener| ActiveSupport::Notifications.subscribe('sql.qsql', listener) }
-      capture_notifications('sql.qsql') { get path, headers: headers.merge(extra_headers) }.filter_map { |event| event.payload[:label] }
-    ensure
-      listeners.each { |listener| ActiveSupport::Notifications.unsubscribe(listener) }
-    end
+    listener = ActiveSupport::Notifications.subscribe('sql.qsql', @query_hook) if @query_hook
+    capture_notifications('sql.qsql') { get path, headers: headers.merge(extra_headers) }.filter_map { |event| event.payload[:label] }
+  ensure
+    ActiveSupport::Notifications.unsubscribe(listener) if listener
   end
 
   def suggestion_reads(labels)

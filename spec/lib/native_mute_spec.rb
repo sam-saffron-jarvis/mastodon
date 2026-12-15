@@ -158,13 +158,13 @@ RSpec.describe NativeMute do
     end
   end
 
-  describe '.muting_map' do
+  describe 'muting in preloaded account policies' do
     it 'returns the presenter shape including expired rows' do
       account.mute!(target_account, notifications: false, duration: 300)
       expired = Fabricate(:account)
       account.mute!(expired, duration: -5)
 
-      map = Account.muting_map([target_account.id, expired.id, 0], account.id)
+      map = account.relations_map([target_account.id, expired.id, 0]).fetch(:muting)
 
       expect(map.keys).to contain_exactly(target_account.id, expired.id)
       expect(map[target_account.id][:notifications]).to be false
@@ -174,13 +174,13 @@ RSpec.describe NativeMute do
     end
 
     it 'is empty for an account without mutes' do
-      expect(Account.muting_map([target_account.id], account.id)).to eq({})
+      expect(account.relations_map([target_account.id]).fetch(:muting)).to eq({})
     end
 
     it 'binds live records and ignores entries that cannot match' do
       account.mute!(target_account, notifications: false)
 
-      map = Account.muting_map([target_account, nil, 'not-an-id'], account.id)
+      map = account.relations_map([target_account, nil, 'not-an-id']).fetch(:muting)
 
       expect(map.keys).to contain_exactly(target_account.id)
       expect(map[target_account.id][:notifications]).to be false

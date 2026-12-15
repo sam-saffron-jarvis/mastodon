@@ -20,7 +20,8 @@ RSpec.describe AccountSuggestions::FaspSource, 'recommendation eligibility', fea
     memorial = Fabricate(:remote_account, memorial: true)
     deleted = Fabricate(:remote_account, requested_deletion: true)
     suspended = Fabricate(:remote_account, suspended: true)
-    unapproved = Fabricate(:user, approved: false).account
+    unapproved = Fabricate(:user)
+    unapproved.update_columns(approved: false)
     account.block!(blocked)
     blocking.block!(account)
     account.mute!(muted)
@@ -29,7 +30,7 @@ RSpec.describe AccountSuggestions::FaspSource, 'recommendation eligibility', fea
     account.request_follow!(pending)
     account.follow!(followed)
 
-    non_candidates = [account, blocked, blocking, muted, blocked_domain, dismissed, pending, followed, moved, silenced, undiscoverable, memorial, deleted, suspended, unapproved]
+    non_candidates = [account, blocked, blocking, muted, blocked_domain, dismissed, pending, followed, moved, silenced, undiscoverable, memorial, deleted, suspended, unapproved.account]
     [eligible, *non_candidates].each do |recommended_account|
       Fasp::FollowRecommendation.create!(requesting_account: account, recommended_account:)
     end

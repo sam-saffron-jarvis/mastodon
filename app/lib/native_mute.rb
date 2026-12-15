@@ -183,16 +183,6 @@ module NativeMute
       run(Queries::NotifyingAny, account_id:, target_account_ids: ids)
     end
 
-    # Account.muting_map: raw expiry, expired rows included, same hash shape.
-    def muting_map(account_id, target_account_ids)
-      ids = id_list(target_account_ids)
-      return {} if ids.empty?
-
-      run(Queries::MutingMap, account_id:, target_account_ids: ids).to_h do |row|
-        [row.target_account_id, { notifications: row.hide_notifications, expires_at: zone(row.expires_at) }]
-      end
-    end
-
     def excluded_ids(account_id)
       run(Queries::ExcludedIds, account_id:)
     end

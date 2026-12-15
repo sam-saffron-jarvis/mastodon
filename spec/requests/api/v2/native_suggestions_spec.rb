@@ -10,7 +10,7 @@ RSpec.describe 'Suggestion sources and pagination' do
 
   def read_suggestions(url: path, extra_headers: {}, method: :get)
     public_send(method, url, headers: headers.merge(extra_headers))
-    response.parsed_body
+    response.parsed_body unless response.body.empty?
   end
 
   def add_global(account, reason: %w(most_followed most_interactions), language: 'en', rank: 1)
@@ -64,10 +64,7 @@ RSpec.describe 'Suggestion sources and pagination' do
   end
 
   it 'keeps the per-source limit and page size even for tied global scores' do
-    accounts = Array.new(AccountSuggestions::BATCH_SIZE + 1) do |i|
-      { username: "ranked#{i}", domain: 'rank.example', uri: "https://rank.example/users/ranked#{i}", discoverable: true }
-    end
-    ids = Account.insert_all!(accounts).rows.flatten
+    ids = Fabricate.times(AccountSuggestions::BATCH_SIZE + 1, :remote_account, domain: 'rank.example').map(&:id)
     AccountSummary.insert_all!(ids.map { |account_id| { account_id:, language: 'en' } })
     FollowRecommendation.insert_all!(ids.map { |account_id| { account_id:, rank: 3, reason: ['most_followed'] } })
 
