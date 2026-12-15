@@ -32,16 +32,6 @@ class Fasp::Capability
   validates :version, presence: true
 
   class << self
-    def table_name = 'fasp_capabilities'
-    def primary_key = 'id'
-    def column_names = %w(id enabled name version created_at updated_at fasp_provider_id)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
     def instantiate(attributes = {})
       record = new(attributes || {})
       record.send(:mark_persisted)
@@ -57,179 +47,39 @@ class Fasp::Capability
       )
     end
 
-    def all
-      Collection.new
+    def for_provider(provider_id)
+      return [] unless provider_id
+
+      read { |db| FaspCapabilityQueries::ForProvider.call(db, fasp_provider_id: provider_id) }.map { |row| from_row(row) }
     end
 
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
+    def enabled_for?(provider_id, name)
+      read { |db| FaspCapabilityQueries::Enabled.call(db, fasp_provider_id: provider_id, name:) }
     end
 
-    def includes(*)
-      all
+    def sync!(provider_id, advertised)
+      names = advertised.map { |entry| entry['id'].to_s }
+      write { |db| FaspCapabilityQueries::DeleteForProviderExceptNames.call(db, fasp_provider_id: provider_id, names:) }
+      return if advertised.empty?
+
+      existing = for_provider(provider_id).to_set { |capability| [capability.name, capability.version] }
+      advertised.each do |entry|
+        name = entry['id']
+        version = entry['version']
+        next unless existing.add?([name.to_s, version.to_s])
+
+        new(fasp_provider_id: provider_id, name:, version:).save!
+      end
     end
 
-    def find(id)
+    def find_one(id)
       cast = cast_id(id)
       row = (read { |db| FaspCapabilityQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Capability with 'id'=#{id.inspect}"
     end
-
-    def find_by(attributes = nil, **keywords)
-      where((attributes || {}).merge(keywords)).first
-    end
-
-    def count
-      all.count
-    end
   end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters
-      @excluded_names = nil
-      @update_attrs = nil
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :fasp_provider, :fasp_provider_id
-          @filters[:fasp_provider_id] = value.respond_to?(:id) ? value.id : value
-        when :name, :enabled, :version
-          @filters[key] = value
-        when :id
-          @filters[:id] = value
-        else
-          raise ArgumentError, "Unsupported Fasp::Capability condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def where_not(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).symbolize_keys
-      raise ArgumentError, "Unsupported Fasp::Capability negation: #{attrs.inspect}" unless attrs.keys == [:name]
-
-      @excluded_names = Array(attrs[:name]).map(&:to_s)
-      @loaded = nil
-      self
-    end
-    alias not where_not
-
-    def includes(*)
-      self
-    end
-
-    def to_a
-      return [] if @filters.key?(:id) && @filters[:id].blank?
-      return [] if @filters.key?(:fasp_provider_id) && @filters[:fasp_provider_id].blank?
-
-      @loaded ||= begin
-        binds = {
-          id: @filters[:id]&.to_i,
-          fasp_provider_id: @filters[:fasp_provider_id]&.to_i,
-          name: @filters[:name],
-          enabled: @filters[:enabled],
-        }
-        rows = Fasp::Capability.read { |db| FaspCapabilityQueries::Rows.call(db, **binds) }
-        list = rows.map { |row| Fasp::Capability.from_row(row) }
-        list.reject! { |record| @excluded_names.include?(record.name) } if @excluded_names
-        list
-      end
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def none? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first = to_a.first
-    def last = to_a.last
-    def map(&block) = to_a.map(&block)
-    def select(&block) = to_a.select(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def exists?(attributes = nil, **keywords)
-      if attributes || keywords.present?
-        first = where((attributes || {}).merge(keywords)).first
-        !first.nil?
-      else
-        to_a.any?
-      end
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    def find_or_create_by!(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      attrs[:fasp_provider_id] ||= @filters[:fasp_provider_id]
-      find_by(attrs) || begin
-        record = Fasp::Capability.new(attrs)
-        record.save!
-        record
-      end
-    end
-
-    def create!(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      attrs[:fasp_provider_id] ||= @filters[:fasp_provider_id]
-      record = Fasp::Capability.new(attrs)
-      record.save!
-      record
-    end
-
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-
-    def delete_all
-      if @filters.keys == [:fasp_provider_id] && @filters[:fasp_provider_id] && !@excluded_names
-        Fasp::Capability.write { |db| FaspCapabilityQueries::DeleteForProvider.call(db, fasp_provider_id: @filters[:fasp_provider_id].to_i) }
-      else
-        to_a.each(&:destroy)
-      end
-      @loaded = []
-      self
-    end
-
-    def update_all(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      raise ArgumentError, 'only enabled updates are supported' unless attrs.keys == [:enabled]
-
-      provider_id = @filters[:fasp_provider_id]
-      raise ArgumentError, 'provider scope required' unless provider_id
-      raise ArgumentError, 'unsupported capability update scope' if @excluded_names || (@filters.keys - %i(fasp_provider_id name)).any?
-
-      Fasp::Capability.write do |db|
-        FaspCapabilityQueries::UpdateEnabledWhere.call(
-          db, enabled: !!attrs[:enabled], updated_at: Time.current.floor(6),
-              fasp_provider_id: provider_id.to_i, name: @filters[:name]
-        )
-      end
-      @loaded = nil
-      to_a.size
-    end
-  end
-
-  attr_writer :fasp_provider
 
   def fasp_provider
     return @fasp_provider if defined?(@fasp_provider) && @fasp_provider

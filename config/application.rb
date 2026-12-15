@@ -590,7 +590,6 @@ module Mastodon
         FaspProviderQueries::Delete
         FaspCapabilityQueries::Insert
         FaspCapabilityQueries::Update
-        FaspCapabilityQueries::UpdateEnabledWhere
         FaspCapabilityQueries::Delete
         FaspCapabilityQueries::DeleteForProvider
         FaspCapabilityQueries::DeleteForProviderExceptNames

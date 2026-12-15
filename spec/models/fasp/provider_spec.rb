@@ -16,6 +16,18 @@ RSpec.describe Fasp::Provider do
     end
   end
 
+  it 'never assigns a capability belonging to a different provider' do
+    owner = Fabricate(:confirmed_fasp)
+    foreign = Fabricate(:fasp_capability, name: 'foreign')
+    owned = owner.fasp_capabilities.first
+    owner.fasp_capabilities_attributes = {
+      '0' => { id: foreign.id.to_s, name: 'wrong' },
+      '1' => { id: owned.id.to_s, fasp_provider_id: foreign.fasp_provider_id, name: 'changed' },
+    }
+    expect(foreign.reload.name).to eq('foreign')
+    expect(owned.reload).to have_attributes(fasp_provider_id: owner.id, name: 'changed')
+  end
+
   describe '#capability_enabled?' do
     subject { Fabricate(:fasp_provider, confirmed:, fasp_capabilities:) }
 
@@ -121,6 +133,21 @@ RSpec.describe Fasp::Provider do
                               privacyPolicy: 'https::///example.com/privacy',
                               signInUrl: 'https://myprov.example.com/sign_in',
                             })
+    end
+
+    it 'matches capabilities by both name and version, without changing other providers' do
+      previous = Fabricate(:fasp_capability, fasp_provider: subject, name: 'debug', version: '0.0', enabled: true)
+      obsolete = Fabricate(:fasp_capability, fasp_provider: subject, name: 'obsolete')
+      other = Fabricate(:fasp_capability, name: 'obsolete')
+
+      2.times { subject.update_info!(confirm: true) }
+
+      expect(subject.fasp_capabilities).to contain_exactly(
+        have_attributes(id: previous.id, enabled: true),
+        have_attributes(name: 'debug', version: '0.1', enabled: false)
+      )
+      expect { obsolete.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(other.reload).to be_persisted
     end
 
     context 'when setting confirm to `true`' do

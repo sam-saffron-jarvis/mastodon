@@ -147,13 +147,7 @@ class Fasp::Provider
   end
 
   def fasp_capabilities
-    if defined?(@fasp_capabilities) && @fasp_capabilities
-      @fasp_capabilities
-    elsif id
-      Fasp::Capability.where(fasp_provider_id: id)
-    else
-      Fasp::Capability::Collection.new
-    end
+    @fasp_capabilities || Fasp::Capability.for_provider(id)
   end
 
   def fasp_capabilities=(values)
@@ -171,14 +165,15 @@ class Fasp::Provider
   end
 
   def fasp_capabilities_attributes=(attributes)
+    owned = fasp_capabilities.index_by(&:id)
     attributes.to_h.each_value do |attrs|
       attrs = attrs.to_h.symbolize_keys
       next unless attrs[:id]
 
-      capability = fasp_capabilities.find_by(id: attrs[:id])
+      capability = owned[self.class.cast_id(attrs[:id])]
       next unless capability
 
-      capability.update!(attrs.except(:id))
+      capability.update!(attrs.except(:id, :fasp_provider_id, :fasp_provider))
     end
   end
 
@@ -187,7 +182,7 @@ class Fasp::Provider
   def capability_enabled?(capability_name)
     return false unless confirmed?
 
-    fasp_capabilities.exists?(name: capability_name, enabled: true)
+    Fasp::Capability.enabled_for?(id, capability_name)
   end
 
   def enabled_capabilities
@@ -240,12 +235,7 @@ class Fasp::Provider
         contact_email: provider_info['contactEmail'],
         fediverse_account: provider_info['fediverseAccount']
       )
-      capabilities_info = provider_info['capabilities'] || []
-      names = capabilities_info.map { |c| c['id'] }
-      fasp_capabilities.where_not(name: names).destroy_all
-      capabilities_info.each do |capability_info|
-        fasp_capabilities.find_or_create_by!(name: capability_info['id'], version: capability_info['version'])
-      end
+      Fasp::Capability.sync!(id, provider_info['capabilities'] || [])
       save!
     end
   end
