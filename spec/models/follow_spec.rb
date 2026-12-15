@@ -99,10 +99,16 @@ RSpec.describe Follow do
       end
 
       describe 'destroying the follow' do
-        it 'decrements counters' do
+        before { subject.save! }
+
+        it 'decrements counters only when it removes a persisted follow' do
           expect { subject.destroy }
             .to change(account, :following_count).by(-1)
             .and(change(target_account, :followers_count).by(-1))
+
+          expect { subject.destroy }
+            .to not_change(account, :following_count)
+            .and(not_change(target_account, :followers_count))
         end
       end
     end
