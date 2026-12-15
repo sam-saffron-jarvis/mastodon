@@ -15,13 +15,12 @@ RSpec.describe Mastodon::CLI::Feeds do
   describe '#build' do
     let(:action) { :build }
 
-    before { Fabricate(:account) }
-
     context 'with --all option' do
       let(:options) { { all: true } }
 
       it 'regenerates feeds only for active confirmed accounts' do
         active = Fabricate(:user)
+        second_active = Fabricate(:user)
         dormant = Fabricate(:user, current_sign_in_at: 1.month.ago)
         unconfirmed = Fabricate(:user, confirmed_at: nil)
         suspended = Fabricate(:user, account_attributes: { suspended_at: Time.current })
@@ -29,8 +28,9 @@ RSpec.describe Mastodon::CLI::Feeds do
         stub_const('FeedMaintenance::BATCH_SIZE', 1)
         allow(FeedManager.instance).to receive(:populate_home)
 
-        expect { subject }.to output_results('Regenerated feeds for 1 accounts')
+        expect { subject }.to output_results('Regenerated feeds for 2 accounts')
         expect(FeedManager.instance).to have_received(:populate_home).with(active.account).once
+        expect(FeedManager.instance).to have_received(:populate_home).with(second_active.account).once
         [dormant, unconfirmed, suspended, deleting].each do |user|
           expect(FeedManager.instance).to_not have_received(:populate_home).with(user.account)
         end
