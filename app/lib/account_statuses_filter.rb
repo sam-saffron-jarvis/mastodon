@@ -24,11 +24,43 @@ class AccountStatusesFilter
     end
   end
 
+  # Use the same visibility and blocking rules as the account timeline, but
+  # read only the submitted evidence IDs and make discarded posts eligible.
+  def reportable_status_ids(ids, require_all: false)
+    return [] if ids.empty?
+
+    cast_ids = ids.map { |id| Status.cast_id(id) }
+    parts, binds = status_filters(include_discarded: true)
+    found = if parts && cast_ids.any?
+              Status.read do |db|
+                StatusGraphQueries::ReportableAccountStatusIds.variant(*parts).call(db, **binds, ids: cast_ids.compact.uniq)
+              end
+            else
+              []
+            end
+    return found unless require_all
+
+    permitted = found.to_set
+    cast_ids.zip(ids).map do |id, submitted|
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{submitted.inspect}" unless permitted.include?(id)
+
+      id
+    end
+  end
+
   private
 
   def load_statuses(include_discarded:)
-    return [] if account.unavailable?
-    return [] if !anonymous? && !author? && blocked?
+    parts, binds = status_filters(include_discarded:)
+    return [] unless parts
+
+    query = StatusGraphQueries::AccountStatuses.variant(*parts)
+    Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h) }
+  end
+
+  def status_filters(include_discarded:)
+    return if account.unavailable?
+    return if !anonymous? && !author? && blocked?
 
     parts = []
     binds = { account_id: account.id }
@@ -71,14 +103,13 @@ class AccountStatusesFilter
 
     if tagged?
       tag = Tag.find_normalized(params[:tagged])
-      return [] unless tag
+      return unless tag
 
       parts << :tagged
       binds[:tag_id] = tag.id
     end
 
-    query = parts.empty? ? StatusGraphQueries::AccountStatuses : StatusGraphQueries::AccountStatuses.variant(*parts)
-    Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }
+    [parts, binds]
   end
 
   def anonymous?

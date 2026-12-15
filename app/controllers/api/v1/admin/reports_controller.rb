@@ -36,21 +36,21 @@ class Api::V1::Admin::ReportsController < Api::BaseController
 
   def update
     authorize @report, :update?
-    @report.update!(report_params)
+    @report.change_reason!(**report_params.to_h.symbolize_keys)
     log_action :update, @report
     render json: @report, serializer: REST::Admin::ReportSerializer
   end
 
   def assign_to_self
     authorize @report, :update?
-    @report.update!(assigned_account_id: current_account.id)
+    @report.assign_to_self!(current_account)
     log_action :assigned_to_self, @report
     render json: @report, serializer: REST::Admin::ReportSerializer
   end
 
   def unassign
     authorize @report, :update?
-    @report.update!(assigned_account_id: nil)
+    @report.unassign!
     log_action :unassigned, @report
     render json: @report, serializer: REST::Admin::ReportSerializer
   end

@@ -85,7 +85,7 @@ class ReportService < BaseService
   end
 
   def reported_status_ids
-    return AccountStatusesFilter.new(@target_account, @source_account).results.with_discarded.find(Array(@status_ids)).pluck(:id) if @source_account.local?
+    return AccountStatusesFilter.new(@target_account, @source_account).reportable_status_ids(Array(@status_ids), require_all: true) if @source_account.local?
 
     # Deleted posts are eligible; a missing post must not invalidate a report.
     Report.read do |db|

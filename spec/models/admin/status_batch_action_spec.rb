@@ -44,4 +44,19 @@ RSpec.describe Admin::StatusBatchAction do
       end
     end
   end
+
+  it 'adds only visible evidence by submitted string ID to the existing report' do
+    target = Fabricate(:account)
+    visible = Fabricate(:status, account: target)
+    visible.discard!
+    private_status = Fabricate(:status, account: target, visibility: :private)
+    outsider = Fabricate(:status)
+    report = Fabricate(:report, target_account: target)
+    action = described_class.new(current_account: current_account, type: 'report', report_id: report.id,
+                                 status_ids: [visible.id, private_status.id, outsider.id].map(&:to_s))
+
+    action.save!
+
+    expect(report.reload.status_ids).to eq [visible.id]
+  end
 end

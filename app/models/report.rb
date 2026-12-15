@@ -34,6 +34,9 @@ class Report
   DELETE_LABEL = 'ReportQueries::Delete'.freeze
   TOUCH_LABEL = 'ReportQueries::Touch'.freeze
 
+  UNCHANGED = Object.new.freeze
+  private_constant :UNCHANGED
+
   CATEGORIES = {
     'other' => 0,
     'spam' => 1_000,
@@ -622,6 +625,12 @@ class Report
       all.each(&:destroy)
     end
 
+    def evidence_statuses(ids)
+      cast_ids = ids.filter_map { |id| Status.cast_id(id) }.uniq
+      read { |db| ReportQueries::EvidenceStatuses.call(db, ids: cast_ids) }
+        .map { |row| Status.instantiate(row.to_h) }
+    end
+
     def touch(id)
       return if id.nil?
 
@@ -847,8 +856,7 @@ class Report
   end
 
   def statuses
-    self.class.read { |db| ReportQueries::EvidenceStatuses.call(db, ids: Array(status_ids)) }
-        .map { |row| Status.instantiate(row.to_h) }
+    self.class.evidence_statuses(Array(status_ids))
   end
 
   def statuses_for_review
@@ -874,19 +882,35 @@ class Report
   end
 
   def assign_to_self!(current_account)
-    update!(assigned_account_id: current_account.id)
+    write_review_change!(ReportQueries::SetAssignment, assigned_account_id: current_account.id)
   end
 
   def unassign!
-    update!(assigned_account_id: nil)
+    write_review_change!(ReportQueries::SetAssignment, assigned_account_id: nil)
   end
 
   def resolve!(acting_account)
-    update!(action_taken_at: Time.now.utc, action_taken_by_account_id: acting_account.id)
+    write_review_change!(ReportQueries::SetResolution, action_taken_at: Time.now.utc, action_taken_by_account_id: acting_account.id)
   end
 
   def unresolve!
-    update!(action_taken_at: nil, action_taken_by_account_id: nil)
+    write_review_change!(ReportQueries::SetResolution, action_taken_at: nil, action_taken_by_account_id: nil)
+  end
+
+  def change_reason!(category: UNCHANGED, rule_ids: UNCHANGED)
+    self.category = category unless category.equal?(UNCHANGED)
+    self.rule_ids = rule_ids unless rule_ids.equal?(UNCHANGED)
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+    write_review_change!(ReportQueries::SetReason, category: self[:category], rule_ids: self[:rule_ids])
+  end
+
+  def add_status_evidence!(ids)
+    write_review_change!(ReportQueries::AppendStatusEvidence, ids:)
+  end
+
+  def remove_status_evidence!(ids)
+    write_review_change!(ReportQueries::RemoveStatusEvidence, ids:)
   end
 
   def action_taken?
@@ -945,7 +969,7 @@ class Report
     }
     row = if was_new
             self.class.write(INSERT_LABEL) do |db|
-              ReportQueries::Insert.call(db, **binds, created_at: now)
+              ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
             end
           else
             self.class.write(UPDATE_LABEL) do |db|
@@ -1030,6 +1054,18 @@ class Report
   end
 
   private
+
+  def write_review_change!(statement, **binds)
+    row = self.class.write(statement.name) do |db|
+      statement.call(db, id:, updated_at: Time.now.utc, **binds)
+    end
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    mark_persisted!
+    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(false) }
+    self
+  end
 
   def normalize_category_value(value)
     return value if value.is_a?(Integer) && CATEGORIES.value?(value)

@@ -23,14 +23,14 @@ module Admin
 
     def assign_to_self
       authorize @report, :update?
-      @report.update!(assigned_account_id: current_account.id)
+      @report.assign_to_self!(current_account)
       log_action :assigned_to_self, @report
       redirect_to admin_report_path(@report)
     end
 
     def unassign
       authorize @report, :update?
-      @report.update!(assigned_account_id: nil)
+      @report.unassign!
       log_action :unassigned, @report
       redirect_to admin_report_path(@report)
     end

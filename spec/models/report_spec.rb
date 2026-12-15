@@ -216,4 +216,23 @@ RSpec.describe Report do
       expect(report.media_attachments_count).to eq 3
     end
   end
+
+  describe 'review updates from separate report snapshots' do
+    it 'does not overwrite assignment or evidence from another moderation action' do
+      report = Fabricate(:report, status_ids: [1])
+      stale_resolution = described_class.find(report.id)
+      stale_evidence = described_class.find(report.id)
+      moderator = Fabricate(:account)
+
+      report.assign_to_self!(moderator)
+      report.add_status_evidence!([2, 1])
+      stale_evidence.add_status_evidence!([3])
+      stale_resolution.resolve!(moderator)
+      stale_evidence.remove_status_evidence!([2])
+
+      expect(report.reload).to have_attributes(assigned_account_id: moderator.id,
+                                               action_taken_by_account_id: moderator.id,
+                                               status_ids: [1, 3])
+    end
+  end
 end

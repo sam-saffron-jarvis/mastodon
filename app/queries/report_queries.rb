@@ -116,6 +116,38 @@ module ReportQueries
     RETURNING #{COLUMNS}
   SQL
 
+  SetAssignment = one <<~SQL
+    UPDATE reports SET assigned_account_id = :assigned_account_id, updated_at = :updated_at
+    WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
+  SetResolution = one <<~SQL
+    UPDATE reports SET action_taken_at = :action_taken_at, action_taken_by_account_id = :action_taken_by_account_id,
+      updated_at = :updated_at
+    WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
+  SetReason = one <<~SQL
+    UPDATE reports SET category = :category, rule_ids = :rule_ids::bigint[], updated_at = :updated_at
+    WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
+  # Work on the stored evidence array under the UPDATE row lock, not a snapshot
+  # from the form. Preserve first occurrence order when adding new evidence.
+  AppendStatusEvidence = one <<~SQL
+    UPDATE reports SET status_ids = ARRAY(
+      SELECT evidence_id FROM unnest(reports.status_ids || :ids::bigint[]) WITH ORDINALITY AS evidence(evidence_id, sequence_no)
+      GROUP BY evidence_id ORDER BY MIN(sequence_no)
+    ), updated_at = :updated_at WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
+  RemoveStatusEvidence = one <<~SQL
+    UPDATE reports SET status_ids = ARRAY(
+      SELECT evidence_id FROM unnest(reports.status_ids) WITH ORDINALITY AS evidence(evidence_id, sequence_no)
+      WHERE NOT (evidence_id = ANY(:ids::bigint[])) ORDER BY sequence_no
+    ), updated_at = :updated_at WHERE id = :id RETURNING #{COLUMNS}
+  SQL
+
   Delete = exec 'DELETE FROM reports WHERE id = :id'
   Touch = exec 'UPDATE reports SET updated_at = :updated_at WHERE id = :id'
 

@@ -10,10 +10,6 @@ class Admin::StatusBatchAction < Admin::BaseAction
 
   private
 
-  def statuses
-    Status.with_discarded.where(id: status_ids).reorder(nil)
-  end
-
   def process_action!
     return if status_ids.empty?
 
@@ -26,9 +22,15 @@ class Admin::StatusBatchAction < Admin::BaseAction
   end
 
   def handle_report!
-    @report = Report.new(report_params) unless with_report?
-    @report.status_ids = (@report.status_ids + allowed_status_ids).uniq
-    @report.save!
+    if with_report?
+      @report.add_status_evidence!(allowed_status_ids(@report.target_account))
+    else
+      status = Report.evidence_statuses(status_ids).first
+      raise Mastodon::Persistence::RecordNotFound, 'No selected status exists' unless status
+
+      account = status.account
+      @report = Report.create!(account: current_account, target_account: account, status_ids: allowed_status_ids(account))
+    end
 
     @report_id = @report.id
   end
@@ -36,19 +38,10 @@ class Admin::StatusBatchAction < Admin::BaseAction
   def handle_remove_from_report!
     return unless with_report?
 
-    report.status_ids -= status_ids.map(&:to_i)
-    report.save!
+    report.remove_status_evidence!(status_ids.filter_map { |id| Status.cast_id(id) })
   end
 
-  def target_account
-    @target_account ||= statuses.first.account
-  end
-
-  def report_params
-    { account: current_account, target_account: target_account }
-  end
-
-  def allowed_status_ids
-    Admin::AccountStatusesFilter.new(@report.target_account, current_account).results.with_discarded.where(id: status_ids).pluck(:id)
+  def allowed_status_ids(account)
+    Admin::AccountStatusesFilter.new(account, current_account).reportable_status_ids(status_ids)
   end
 end
