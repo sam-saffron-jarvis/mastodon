@@ -2,16 +2,12 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: false do
+RSpec.describe 'Account unfollow effects', :clean_committed_records, use_transactional_tests: false do
   include_context 'with API authentication', oauth_scopes: 'write:follows'
 
   let!(:user) { Fabricate(:user) }
   let!(:target) { Fabricate(:account) }
   let(:actor) { user.account }
-
-  around do |example|
-    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') { example.run }
-  end
 
   before do
     allow(UnmergeWorker).to receive(:perform_async)
@@ -21,18 +17,14 @@ RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: f
     allow(ActivityPub::DeliveryWorker).to receive(:perform_async)
   end
 
-  after do
-    Account.where(id: [actor.id, target.id]).delete_all
-  end
-
-  it 'keeps stock cleanup of the follow, associated list membership, notification and endorsement', :aggregate_failures do
+  it 'cleans up of the follow, associated list membership, notification and endorsement', :aggregate_failures do
     follow = actor.follow!(target)
     pin = AccountPin.create!(account: actor, target_account: target)
     notification = Notification.create!(account: target, activity: follow, type: :follow)
     list = Fabricate(:list, account: actor)
     membership = list.list_accounts.create!(account: target)
 
-    expect(request_unfollow).to include(endpoint: :account_unfollow, path: :stock)
+    request_unfollow
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to include(following: false, requested: false, endorsed: false)
     expect(Follow.exists?(follow.id)).to be(false)
@@ -53,7 +45,7 @@ RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: f
       pending_request = actor.request_follow!(target)
       notification = Notification.create!(account: target, activity: pending_request, type: :follow_request)
 
-      expect(request_unfollow).to include(path: :stock)
+      request_unfollow
       expect(response.parsed_body).to include(following: false, requested: false)
       expect(FollowRequests.find(pending_request.id)).to be_nil
       expect(Notification.exists?(notification.id)).to be(false)
@@ -65,11 +57,11 @@ RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: f
   context 'with a remote ActivityPub target' do
     let!(:target) { Fabricate(:remote_account, protocol: :activitypub) }
 
-    it 'keeps the stock Undo when removing a pending request', :aggregate_failures do
+    it 'sends Undo when removing a pending request', :aggregate_failures do
       pending_request = actor.request_follow!(target)
       actor.block_domain!(target.domain)
 
-      expect(request_unfollow).to include(path: :stock)
+      request_unfollow
       expect(response.parsed_body).to include(requested: false, domain_blocking: true)
       expect(FollowRequests.find(pending_request.id)).to be_nil
       expect(ActivityPub::DeliveryWorker).to have_received(:perform_async).with(match_json_values(type: 'Undo'), actor.id, target.inbox_url).once
@@ -85,19 +77,17 @@ RSpec.describe 'Graph unfollow write stock dispatch', use_transactional_tests: f
 
     RedisLock.acquire(redis:, key: lock_key, autorelease: 60) do |lock|
       expect(lock).to be_acquired
-      expect(request_unfollow).to include(path: :stock)
+      request_unfollow
       expect(response).to have_http_status(503)
     end
 
-    expect(request_unfollow).to include(path: :stock)
+    request_unfollow
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to include(following: false, requested: false)
     expect(UnmergeWorker).to_not have_received(:perform_async)
   end
 
   def request_unfollow
-    capture_notifications('native.write_spike') do
-      post "/api/v1/accounts/#{target.id}/unfollow", headers: headers.merge('X-Qsql-Write' => '1')
-    end.sole.payload
+    post "/api/v1/accounts/#{target.id}/unfollow", headers: headers
   end
 end
