@@ -7,7 +7,7 @@ module AccountPinQueries
 
   Find = one "SELECT #{COLUMNS} FROM account_pins WHERE id = :id LIMIT 1"
   FindPair = one "SELECT #{COLUMNS} FROM account_pins WHERE account_id = :account_id AND target_account_id = :target_account_id"
-  EndorsedTargetIds = column(<<~SQL).skip_if_empty(:target_account_ids)
+  EndorsedTargetIds = column <<~SQL
     SELECT target_account_id FROM account_pins
     WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
   SQL
