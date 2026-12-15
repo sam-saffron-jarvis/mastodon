@@ -174,32 +174,11 @@ module DoorkeeperQueries
     Find = one 'SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g WHERE g.id = :id LIMIT 1'
     FindForUpdate = one 'SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g WHERE g.id = :id FOR UPDATE'
     FindByToken = one 'SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g WHERE g.token = :token LIMIT 1'
-    Collection = many <<~SQL.squish
+    LatestForOwner = one <<~SQL.squish
       SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g
-      WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*token*/ /*application_id*/ /*application_id_null*/
-        /*resource_owner_id*/ /*resource_owner_id_null*/ /*resource_owner_ids*/
-        /*revoked_null*/ /*revoked_present*/ /*revoked*/ /*expired*/ /*order*/ /*limit*/ /*offset*/
+      WHERE g.application_id = :application_id AND g.resource_owner_id = :resource_owner_id
+      ORDER BY g.id DESC LIMIT 1
     SQL
-    Collection.optional(:ids, 'AND g.id = ANY(:ids::bigint[])')
-      .optional(:id, 'AND g.id = :id')
-      .optional(:id_null, 'AND FALSE')
-      .optional(:token, 'AND g.token = :token')
-      .optional(:application_id, 'AND g.application_id = :application_id')
-      .optional(:application_id_null, 'AND g.application_id IS NULL')
-      .optional(:resource_owner_id, 'AND g.resource_owner_id = :resource_owner_id')
-      .optional(:resource_owner_id_null, 'AND g.resource_owner_id IS NULL')
-      .optional(:resource_owner_ids, 'AND g.resource_owner_id = ANY(:resource_owner_ids::bigint[])')
-      .optional(:revoked_null, 'AND g.revoked_at IS NULL')
-      .optional(:revoked_present, 'AND g.revoked_at IS NOT NULL')
-      .optional(:revoked, 'AND g.revoked_at IS NOT NULL AND g.revoked_at < :now')
-      .optional(:expired, 'AND g.expires_in IS NOT NULL AND g.created_at + MAKE_INTERVAL(secs => g.expires_in) < :now')
-      .optional(:by_id_asc, order: 'ORDER BY g.id ASC')
-      .optional(:by_id_desc, order: 'ORDER BY g.id DESC')
-      .optional(:by_created_at_asc, order: 'ORDER BY g.created_at ASC, g.id ASC')
-      .optional(:by_created_at_desc, order: 'ORDER BY g.created_at DESC, g.id DESC')
-      .optional(:limit, 'LIMIT :limit')
-      .optional(:offset, 'OFFSET :offset')
-    CountAll = value 'SELECT COUNT(*) AS count FROM oauth_access_grants g'
     ExistsToken = value 'SELECT 1 AS one FROM oauth_access_grants WHERE token = :token /*except_id*/ LIMIT 1'
     ExistsToken.optional(:except_id, 'AND id <> :id')
     Insert = one <<~SQL.squish
@@ -219,18 +198,20 @@ module DoorkeeperQueries
       WHERE id = :id RETURNING id, created_at
     SQL
     Delete = exec 'DELETE FROM oauth_access_grants WHERE id = :id'
-    DeleteByIds = exec 'DELETE FROM oauth_access_grants WHERE id = ANY(:ids::bigint[])'
     DeleteByApplicationId = exec 'DELETE FROM oauth_access_grants WHERE application_id = :application_id'
     DeleteExpired = exec <<~SQL.squish
-      DELETE FROM oauth_access_grants
-      WHERE expires_in IS NOT NULL AND created_at + MAKE_INTERVAL(secs => expires_in) < :now
+      DELETE FROM oauth_access_grants WHERE id IN (
+        SELECT id FROM oauth_access_grants
+        WHERE expires_in IS NOT NULL AND created_at + MAKE_INTERVAL(secs => expires_in) < :now
+        ORDER BY id LIMIT :batch_size
+      )
     SQL
     DeleteRevoked = exec <<~SQL.squish
-      DELETE FROM oauth_access_grants WHERE revoked_at IS NOT NULL AND revoked_at < :now
+      DELETE FROM oauth_access_grants WHERE id IN (
+        SELECT id FROM oauth_access_grants WHERE revoked_at < :now ORDER BY id LIMIT :batch_size
+      )
     SQL
-    TouchRevokedByIds = exec 'UPDATE oauth_access_grants SET revoked_at = :now WHERE id = ANY(:ids::bigint[])'
-    RevokeForOwner = exec 'UPDATE oauth_access_grants SET revoked_at = :now WHERE resource_owner_id = :resource_owner_id AND revoked_at IS NULL'
+    RevokeForOwner = exec 'UPDATE oauth_access_grants SET revoked_at = :now WHERE resource_owner_id = :resource_owner_id'
     RevokeForApplicationOwner = exec 'UPDATE oauth_access_grants SET revoked_at = :now WHERE application_id = :application_id AND resource_owner_id = :resource_owner_id AND revoked_at IS NULL'
-    RevokeForApplication = exec 'UPDATE oauth_access_grants SET revoked_at = :now WHERE application_id = :application_id AND revoked_at IS NULL'
   end
 end

@@ -14,329 +14,7 @@ module Doorkeeper
       redirect_uri resource_owner_id revoked_at scopes token
     ).freeze
 
-    SCOPE_ORDER_PARTS = %i(by_id_asc by_id_desc by_created_at_asc by_created_at_desc).freeze
-
-    class PreloadedAssociation
-      attr_reader :name
-
-      def initialize(name)
-        @name = name
-        @loaded = false
-        @target = nil
-      end
-
-      def target = @target
-      def target=(value)
-        @loaded = true
-        @target = value
-      end
-      def loaded? = @loaded
-      def loaded! = @loaded = true
-      def set_inverse_instance(record) = record
-      def set_strict_loading(record) = record
-      def klass = nil
-      def reflection = nil
-      def mark_unloaded
-        @loaded = false
-        @target = nil
-      end
-    end
-
-    class BatchEnumerator
-      include Enumerable
-
-      def initialize(collection, batch_size)
-        @collection = collection
-        @batch_size = batch_size
-      end
-
-      def each
-        return enum_for(:each) unless block_given?
-
-        @collection.to_a.each_slice(@batch_size) { |slice| yield Collection.new(rows: slice) }
-      end
-
-      def find_each(&block) = each(&block)
-      def delete_all = each.sum(&:delete_all)
-      def touch_all(*names) = each.sum { |batch| batch.touch_all(*names) }
-      def ids = @collection.to_a.map(&:id)
-    end
-
-    class Collection
-      include Enumerable
-
-      attr_reader :conditions
-
-      def initialize(parts: [], binds: {}, conditions: {}, rows: nil)
-        @parts = parts.dup
-        @binds = binds.dup
-        @conditions = conditions.dup
-        @rows = rows
-      end
-
-      def self.from_rows(rows)
-        new(rows: rows)
-      end
-
-      def where(conditions = nil)
-        return self if conditions.nil? || conditions.empty?
-
-        dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-      end
-
-      def not(conditions = nil)
-        dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions || {}) }
-      end
-
-      def order(ordering)
-        dup_collection.tap do |c|
-          h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
-          raise NotImplementedError, 'multi-column AccessGrant order is not supported' unless h.size == 1
-
-          column, direction = h.first
-          part = case [column.to_sym, direction.to_s.downcase]
-                 when [:id, 'asc'] then :by_id_asc
-                 when [:id, 'desc'] then :by_id_desc
-                 when [:created_at, 'asc'] then :by_created_at_asc
-                 when [:created_at, 'desc'] then :by_created_at_desc
-                 else raise NotImplementedError, "unsupported AccessGrant order #{ordering.inspect}"
-                 end
-          c.parts.reject! { |p| SCOPE_ORDER_PARTS.include?(p) }
-          c.parts << part
-        end
-      end
-
-      def ordered_by(attribute, direction = :asc) = order(attribute => direction)
-      def limit(value)
-        dup_collection.tap do |c|
-          c.parts << :limit
-          c.binds[:limit] = value.to_i
-        end
-      end
-
-      def offset(value)
-        dup_collection.tap do |c|
-          c.parts << :offset
-          c.binds[:offset] = value.to_i
-        end
-      end
-
-      def includes(*_args) = self
-      def preload(*_args) = self
-
-      def not_revoked = where(revoked_at: nil)
-      def revoked
-        dup_collection.tap { |c| c.parts << :revoked }
-      end
-      def expired
-        dup_collection.tap { |c| c.parts << :expired }
-      end
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def to_a
-        @rows ||= self.class.load_rows(@parts, @binds)
-      end
-      alias to_ary to_a
-      alias all to_a
-      alias load to_a
-
-      def empty? = to_a.empty?
-      def any?(*args, &block) = to_a.any?(*args, &block)
-      def size = to_a.size
-      alias length size
-      def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-      def first(*) = to_a.first(*)
-      def last(*) = to_a.last(*)
-      def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-      def ids = pluck(:id)
-      def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
-
-      def find(id)
-        cast = cast_id(id)
-        record = cast && to_a.find { |r| r.id == cast }
-        return record if record
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}"
-      end
-
-      def find_by(conditions)
-        where(conditions).first
-      end
-
-      def find_by!(conditions)
-        find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant")
-      end
-
-      def find_each(&block) = to_a.each(&block)
-
-      def find_in_batches(batch_size: 1000)
-        to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-      end
-
-      def in_batches(of: 1000, &block)
-        return BatchEnumerator.new(self, of.to_i) unless block
-
-        to_a.each_slice(of.to_i) { |slice| yield Collection.new(rows: slice) }
-        self
-      end
-
-      def delete_all
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        AccessGrant.write { |db| DoorkeeperQueries::AccessGrantQueries::DeleteByIds.call(db, ids: ids) }
-        ids.size
-      end
-
-      def update_all(attributes)
-        attrs = attributes.transform_keys(&:to_sym)
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        if attrs.keys == [:revoked_at]
-          now = attrs[:revoked_at] || Time.now.utc
-          AccessGrant.write { |db| DoorkeeperQueries::AccessGrantQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
-        else
-          raise NotImplementedError, "unsupported AccessGrant update_all #{attrs.keys.inspect}"
-        end
-        ids.size
-      end
-
-      def touch_all(*names, **attrs)
-        updates = attrs.transform_keys(&:to_sym)
-        names.each { |name| updates[name.to_sym] = Time.now.utc }
-        raise NotImplementedError, 'AccessGrant#touch_all requires revoked_at' unless updates.keys == [:revoked_at]
-
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        now = updates[:revoked_at] || Time.now.utc
-        AccessGrant.write { |db| DoorkeeperQueries::AccessGrantQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
-        ids.size
-      end
-
-      def ==(other)
-        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-      end
-      alias eql? ==
-      def hash = to_a.hash
-      def inspect = to_a.inspect
-
-      def self.load_rows(parts, binds)
-        binds = binds.dup
-        binds[:now] ||= Time.now.utc if parts.any? { |p| %i(revoked expired).include?(p) }
-        rows = AccessGrant.read do |db|
-          DoorkeeperQueries::AccessGrantQueries::Collection.variant(*parts.uniq).call(db, **binds)
-        end
-        rows.map { |row| AccessGrant.instantiate(row.attributes) }
-      end
-
-      protected
-
-      attr_reader :parts, :binds
-
-      private
-
-      def dup_collection
-        self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
-      end
-
-      def apply_conditions(conditions)
-        conditions.each do |key, value|
-          key = key.to_sym
-          case key
-          when :id
-            if value.nil?
-              parts << :id_null
-            elsif value.is_a?(Array)
-              ids = value.map { |v| cast_id(v) }.compact
-              if ids.empty?
-                parts << :id_null
-              else
-                parts << :ids
-                binds[:ids] = ids
-              end
-            else
-              cast = cast_id(value)
-              if cast
-                parts << :id
-                binds[:id] = cast
-              else
-                parts << :id_null
-              end
-            end
-          when :token
-            raise NotImplementedError, 'AccessGrant token nil filter is not supported' if value.nil?
-
-            parts << :token
-            binds[:token] = value
-          when :application, :application_id
-            if value.nil?
-              parts << :application_id_null
-            elsif (application_id = cast_id(value.respond_to?(:id) ? value.id : value))
-              parts << :application_id
-              binds[:application_id] = application_id
-            else
-              parts << :id_null
-            end
-          when :resource_owner_id
-            if value.nil?
-              parts << :resource_owner_id_null
-            elsif value.is_a?(Array)
-              parts << :resource_owner_ids
-              binds[:resource_owner_ids] = value.map { |v| cast_id(v) }.compact
-            else
-              parts << :resource_owner_id
-              binds[:resource_owner_id] = resource_owner_id_for(value)
-            end
-          when :revoked_at
-            raise NotImplementedError, 'AccessGrant revoked_at supports only nil here' unless value.nil?
-
-            parts << :revoked_null
-          else
-            raise NotImplementedError, "unsupported AccessGrant filter #{key}"
-          end
-        end
-        @conditions.merge!(conditions.transform_keys(&:to_sym))
-        @rows = nil
-      end
-
-      def apply_negated_conditions(conditions)
-        conditions.each do |key, value|
-          case key.to_sym
-          when :revoked_at
-            raise NotImplementedError, 'unsupported negated AccessGrant revoked_at filter' unless value.nil?
-
-            parts << :revoked_present
-          else
-            raise NotImplementedError, "unsupported negated AccessGrant filter #{key}"
-          end
-        end
-        @rows = nil
-      end
-
-      def cast_id(value)
-        return value if value.is_a?(Integer)
-        return nil if value.nil?
-
-        Integer(value.to_s, 10)
-      rescue ArgumentError, TypeError
-        nil
-      end
-
-      def resource_owner_id_for(value)
-        if value.respond_to?(:to_key)
-          value.id
-        else
-          cast_id(value)
-        end
-      end
-    end
+    VACUUM_BATCH_SIZE = 1000
 
     attribute :id, :integer, limit: 8
     attribute :application_id, :integer, limit: 8
@@ -355,31 +33,6 @@ module Doorkeeper
       def i18n_scope = :activerecord
       def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Doorkeeper::AccessGrant')
       def column_names = COLUMN_NAMES
-      def ignored_columns = []
-      def primary_key = 'id'
-
-      def current_scope = nil
-      def global_current_scope = nil
-      def default_scopes? = false
-      def scope_attributes? = false
-      def current_role
-        return nil if Mastodon::QsqlRuntime.ar_free?
-
-        ActiveRecord::Base.current_role if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_role)
-      end
-
-      def current_shard
-        return nil if Mastodon::QsqlRuntime.ar_free?
-
-        ActiveRecord::Base.current_shard if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_shard)
-      end
-
-      def current_preventing_writes
-        return true if Mastodon::QsqlRuntime.ar_free?
-
-        ActiveRecord::Base.current_preventing_writes if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_preventing_writes)
-      end
-
       def instantiate(attributes)
         return if attributes.nil?
 
@@ -414,78 +67,32 @@ module Doorkeeper
         raise target, "#{e.class}: #{e.message}"
       end
 
-      def find(*ids)
-        expects_array = ids.first.is_a?(Array)
-        ids = ids.first if expects_array
-        return [] if expects_array && ids.empty?
-
-        results = ids.map { |id| find_one(id) }
-        expects_array ? results : results.first
-      end
-
-      def find_one(id)
+      def find(id)
         cast = cast_id(id)
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}" unless cast
-
-        row = read { |db| DoorkeeperQueries::AccessGrantQueries::Find.call(db, id: cast) }
+        row = read { |db| DoorkeeperQueries::AccessGrantQueries::Find.call(db, id: cast) } if cast
         return instantiate(row.attributes) if row
 
         raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}"
       end
 
-      def find_by(attributes)
-        return nil if attributes.nil?
+      def latest_for(application_id:, resource_owner_id:)
+        row = read do |db|
+          DoorkeeperQueries::AccessGrantQueries::LatestForOwner.call(db, application_id:, resource_owner_id:)
+        end
+        instantiate(row.attributes) if row
+      end
 
-        attrs = attributes.transform_keys(&:to_sym)
-        if attrs.size == 1
-          key, value = attrs.first
-          case key
-          when :id
-            return nil if value.nil?
-
-            cast = cast_id(value)
-            return nil unless cast
-
-            row = read { |db| DoorkeeperQueries::AccessGrantQueries::Find.call(db, id: cast) }
-            return row && instantiate(row.attributes)
-          when :token
-            return nil if value.nil?
-
-            return find_by_stored(:token, secret_strategy.transform_secret(value.to_s))
+      def purge_expired_and_revoked(now: Time.now.utc)
+        [DoorkeeperQueries::AccessGrantQueries::DeleteExpired, DoorkeeperQueries::AccessGrantQueries::DeleteRevoked].each do |query|
+          loop do
+            removed = write { |db| query.call(db, now:, batch_size: VACUUM_BATCH_SIZE) }
+            break if removed < VACUUM_BATCH_SIZE
           end
         end
-        where(attrs).first
-      rescue Mastodon::Persistence::RecordNotFound
-        nil
       end
 
-      def find_by!(attributes)
-        find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant")
-      end
-
-      def where(conditions = nil)
-        Collection.new.where(conditions)
-      end
-
-      def all = Collection.new
-      def order(ordering) = Collection.new.order(ordering)
-      def ordered_by(attribute, direction = :asc) = Collection.new.order(attribute => direction)
-      def not_revoked = Collection.new.not_revoked
-      def revoked = Collection.new.revoked
-      def expired = Collection.new.expired
-      def find_each(&block) = Collection.new.find_each(&block)
-
-      def exists?(conditions = nil)
-        return false if conditions == false
-
-        conditions = { id: conditions } if conditions && !conditions.is_a?(Hash)
-        where(conditions).limit(1).any?
-      end
-
-      def count(conditions = nil)
-        return where(conditions).count unless conditions.nil?
-
-        read { |db| DoorkeeperQueries::AccessGrantQueries::CountAll.call(db) }
+      def revoke_for_owner!(resource_owner_id)
+        write { |db| DoorkeeperQueries::AccessGrantQueries::RevokeForOwner.call(db, resource_owner_id:, now: Time.now.utc) }
       end
 
       def create(attributes = nil)
@@ -504,10 +111,6 @@ module Doorkeeper
         return nil if token.nil?
 
         find_by_plaintext_token(token)
-      end
-
-      def by_resource_owner(resource_owner)
-        where(resource_owner_id: resource_owner_id_for(resource_owner))
       end
 
       def revoke_all_for(application_id, resource_owner, clock = Time)
@@ -546,12 +149,12 @@ module Doorkeeper
 
       def find_by_plaintext_token(token)
         token = token.to_s
-        record = find_by_stored(:token, secret_strategy.transform_secret(token))
+        record = find_by_stored_token(secret_strategy.transform_secret(token))
         return record if record
         return nil unless fallback_secret_strategy
 
         stored = fallback_secret_strategy.transform_secret(token)
-        record = find_by_stored(:token, stored)
+        record = find_by_stored_token(stored)
         return nil unless record
 
         upgraded = secret_strategy.transform_secret(token)
@@ -559,9 +162,7 @@ module Doorkeeper
         record
       end
 
-      def find_by_stored(attr, stored)
-        raise ArgumentError, "unsupported grant attribute #{attr.inspect}" unless attr == :token
-
+      def find_by_stored_token(stored)
         row = read { |db| DoorkeeperQueries::AccessGrantQueries::FindByToken.call(db, token: stored) }
         row && instantiate(row.attributes)
       end
@@ -593,7 +194,7 @@ module Doorkeeper
     def initialize(attributes = nil)
       @new_record = true
       @destroyed = false
-      @preloaded = {}
+      @application = nil
       @saved_changes = {}
       super()
       @original_attributes = current_attributes
@@ -604,7 +205,6 @@ module Doorkeeper
       initialize
       @new_record = false
       @destroyed = false
-      @preloaded = {}
       @saved_changes = {}
       attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
       @original_attributes = current_attributes
@@ -646,25 +246,15 @@ module Doorkeeper
     def saved_changes = @saved_changes || {}
     def saved_change_to_attribute?(name) = saved_changes.key?(name.to_s)
 
-    def association(name)
-      raise ArgumentError, "unsupported AccessGrant association #{name}" unless name.to_sym == :application
-
-      @preloaded ||= {}
-      @preloaded[:application] ||= PreloadedAssociation.new(:application)
-    end
-
     def application
-      assoc = association(:application)
-      return assoc.target if assoc.loaded?
+      return @application if @application && @application.id == application_id
 
-      record = application_id ? Doorkeeper::Application.find_by(id: application_id) : nil
-      assoc.target = record
-      record
+      @application = Doorkeeper::Application.find_by(id: application_id) if application_id
     end
 
     def application=(record)
       self.application_id = record&.id
-      association(:application).target = record
+      @application = record
     end
 
     def application_id? = !application_id.nil?

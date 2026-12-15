@@ -684,14 +684,11 @@ module Mastodon
         DoorkeeperQueries::AccessGrantQueries::UpdateAll
         DoorkeeperQueries::AccessGrantQueries::FindForUpdate
         DoorkeeperQueries::AccessGrantQueries::Delete
-        DoorkeeperQueries::AccessGrantQueries::DeleteByIds
         DoorkeeperQueries::AccessGrantQueries::DeleteByApplicationId
         DoorkeeperQueries::AccessGrantQueries::DeleteExpired
         DoorkeeperQueries::AccessGrantQueries::DeleteRevoked
-        DoorkeeperQueries::AccessGrantQueries::TouchRevokedByIds
         DoorkeeperQueries::AccessGrantQueries::RevokeForOwner
         DoorkeeperQueries::AccessGrantQueries::RevokeForApplicationOwner
-        DoorkeeperQueries::AccessGrantQueries::RevokeForApplication
       ).freeze,
       moderation_write: %w(
         ModerationSubscriptionQueries::Insert

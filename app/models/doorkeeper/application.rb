@@ -634,10 +634,6 @@ module Doorkeeper
       AccessToken.where(application_id: id)
     end
 
-    def access_grants
-      AccessGrant.where(application_id: id)
-    end
-
     def created_users
       return [] if id.nil?
 

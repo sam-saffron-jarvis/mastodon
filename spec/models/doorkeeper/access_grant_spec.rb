@@ -12,31 +12,41 @@ RSpec.describe Doorkeeper::AccessGrant do
     it { is_expected.to validate_presence_of(:token) }
   end
 
-  describe 'Scopes' do
-    describe '.expired' do
-      let!(:unexpired) { Fabricate :access_grant, expires_in: 10.hours }
-      let!(:expired) do
-        travel_to 10.minutes.ago do
-          Fabricate :access_grant, expires_in: 5.minutes
-        end
-      end
+  describe '.purge_expired_and_revoked' do
+    it 'removes expired grants in bounded batches, preserving the deadline itself' do
+      freeze_time do
+        stub_const('Doorkeeper::AccessGrant::VACUUM_BATCH_SIZE', 1)
+        current = Fabricate(:access_grant, expires_in: 10.hours)
+        boundary = Fabricate(:access_grant, created_at: 5.minutes.ago, expires_in: 5.minutes)
+        expired = Array.new(2) { Fabricate(:access_grant, created_at: 10.minutes.ago, expires_in: 5.minutes) }
 
-      it 'returns records past their expired time' do
-        expect(described_class.expired)
-          .to include(expired)
-          .and not_include(unexpired)
-      end
-    end
-
-    describe '.revoked' do
-      let!(:revoked) { Fabricate :access_grant, revoked_at: 10.minutes.ago }
-      let!(:unrevoked) { Fabricate :access_grant, revoked_at: 10.minutes.from_now }
-
-      it 'returns records past their expired time' do
-        expect(described_class.revoked)
-          .to include(revoked)
-          .and not_include(unrevoked)
+        described_class.purge_expired_and_revoked
+        expired.each { |grant| expect { grant.reload }.to raise_error(Mastodon::Persistence::RecordNotFound) }
+        expect(current.reload).to be_persisted
+        expect(boundary.reload).to be_persisted
       end
     end
+
+    it 'removes revocations only after the revocation time' do
+      freeze_time do
+        revoked = Fabricate(:access_grant, revoked_at: 10.minutes.ago)
+        future = Fabricate(:access_grant, revoked_at: 10.minutes.from_now)
+        boundary = Fabricate(:access_grant, revoked_at: Time.current)
+        described_class.purge_expired_and_revoked
+        expect { revoked.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(future.reload).to be_persisted
+        expect(boundary.reload).to be_persisted
+      end
+    end
+  end
+
+  it 'revokes all grants for the selected owner, not another user of that application' do
+    grant = Fabricate(:access_grant)
+    sibling = Fabricate(:access_grant, resource_owner_id: grant.resource_owner_id, revoked_at: 1.day.from_now)
+    foreign = Fabricate(:access_grant, application: grant.application)
+    described_class.revoke_for_owner!(grant.resource_owner_id)
+    expect(grant.reload).to be_revoked
+    expect(sibling.reload.revoked_at).to be <= Time.current
+    expect(foreign.reload).not_to be_revoked
   end
 end

@@ -1793,7 +1793,7 @@ class User
   end
 
   def revoke_access!
-    Doorkeeper::AccessGrant.by_resource_owner(self).touch_all(:revoked_at)
+    Doorkeeper::AccessGrant.revoke_for_owner!(id)
     Doorkeeper::AccessToken.by_resource_owner(self).in_batches do |batch|
       batch.touch_all(:revoked_at)
       Web::PushSubscription.delete_for_tokens(batch.ids)
