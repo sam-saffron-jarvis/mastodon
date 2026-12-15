@@ -16,7 +16,7 @@ module RegistrationHelper
   end
 
   def ip_blocked?(remote_ip)
-    IpBlock.severity_sign_up_block.containing(remote_ip.to_s).exists?
+    IpBlock.blocks_registration?(remote_ip.to_s)
   end
 
   def terms_agreement_label

@@ -50,196 +50,6 @@ class IpBlock
   validate :validate_severity
   validate :validate_ip_uniqueness
 
-  class BatchEnumerator
-    def initialize(collection)
-      @collection = collection
-    end
-
-    def destroy_all
-      records = @collection.to_a
-      return 0 if records.empty?
-
-      IpBlock.write(IpBlock::DELETE_BY_IDS_LABEL) do |db|
-        IpBlockQueries::DeleteByIds.call(db, ids: records.map(&:id))
-      end
-      IpBlock.reset_cache!
-      records.each { |record| record.send(:mark_destroyed!) }
-      records.size
-    end
-
-    def each(&block)
-      @collection.to_a.each(&block)
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(parts: [], binds: {}, order_part: nil)
-      @parts = parts.dup
-      @binds = binds.dup
-      @order_part = order_part
-    end
-
-    def where(conditions = {})
-      attrs = conditions.to_h.symbolize_keys
-      dup_collection.tap do |c|
-        attrs.each do |key, value|
-          case key
-          when :id
-            c.parts << :ids
-            c.binds[:ids] = Array(value).map(&:to_i)
-          when :ip
-            if value.is_a?(Array)
-              c.parts << :ips
-              c.binds[:ips] = value.map { |address| IpBlock.network_string(address) }
-            else
-              c.parts << :ip
-              c.binds[:ip] = IpBlock.network_string(value)
-            end
-          when :severity
-            c.parts << :severity
-            code = value.is_a?(Integer) ? value : IpBlock::SEVERITIES[value.to_s]
-            c.binds[:severity] = code
-          else
-            raise ArgumentError, "unsupported IpBlock condition #{key.inspect}"
-          end
-        end
-      end
-    end
-
-    def merge(other)
-      raise ArgumentError, 'IpBlock merge requires an IpBlock collection' unless other.is_a?(Collection)
-
-      dup_collection.tap do |c|
-        c.parts.concat(other.parts)
-        c.binds.merge!(other.binds)
-        c.instance_variable_set(:@order_part, other.order_part) if other.order_part
-      end
-    end
-
-    def merge!(other)
-      raise ArgumentError, 'IpBlock merge requires an IpBlock collection' unless other.is_a?(Collection)
-
-      @parts.concat(other.parts)
-      @binds.merge!(other.binds)
-      @order_part = other.order_part if other.order_part
-      self
-    end
-
-    def containing(value)
-      add_network(:containing, value)
-    end
-
-    def contained_by(value)
-      add_network(:contained_by, value)
-    end
-
-    def overlapping_with(value)
-      add_network(:overlapping, value)
-    end
-
-    def expired
-      dup_collection.tap do |c|
-        c.parts << :expired
-        c.binds[:now] = Time.now.utc
-      end
-    end
-
-    def order(ordering = {})
-      key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-      part = case [key.to_sym, dir.to_s]
-             when [:ip, 'asc'] then :order_ip_asc
-             when [:ip, 'desc'] then :order_ip_desc
-             when [:id, 'desc'] then :order_id_desc
-             else :order_id_asc
-             end
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-    end
-
-
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      Kaminari.paginate_array(to_a).page(number).per(per)
-    end
-
-    def to_a_paginated_by_id(limit, options = {})
-      records = to_a
-      if options[:min_id].present?
-        records = records.select { |r| r.id > options[:min_id].to_i }
-        records = records.select { |r| r.id < options[:max_id].to_i } if options[:max_id].present?
-        records = records.sort_by(&:id).first(limit).reverse
-      else
-        records = records.sort_by(&:id).reverse
-        records = records.select { |r| r.id < options[:max_id].to_i } if options[:max_id].present?
-        records = records.select { |r| r.id > options[:since_id].to_i } if options[:since_id].present?
-        records = records.first(limit)
-      end
-      records
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def in_batches(of: 1000)
-      BatchEnumerator.new(self)
-    end
-
-    def exists? = !to_a.empty?
-
-    def to_a
-      parts = @parts.dup
-      binds = @binds.dup
-      if @order_part
-        parts << @order_part
-      end
-      rows = if parts.empty?
-               IpBlock.read { |db| IpBlockQueries::Collection.call(db) }
-             else
-               IpBlock.read { |db| IpBlockQueries::Collection.variant(*parts.uniq).call(db, **binds) }
-             end
-      rows.map { |row| IpBlock.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def pluck(*columns)
-      to_a.map { |record| columns.one? ? record.public_send(columns.first) : columns.map { |column| record.public_send(column) } }
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    alias async_count count
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-
-    protected
-
-    attr_reader :parts, :binds, :order_part
-
-    private
-
-    def dup_collection
-      Collection.new(parts: @parts, binds: @binds, order_part: @order_part)
-    end
-
-    def add_network(part, value)
-      dup_collection.tap do |c|
-        c.parts << part
-        c.binds[:network] = IpBlock.network_string(value)
-      end
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -280,54 +90,80 @@ class IpBlock
       end
     end
 
-    def all
-      Collection.new
+    def lookup(id)
+      row = read { |db| IpBlockQueries::Find.call(db, id:) }
+      from_row(row) if row
     end
-    alias unscoped all
-
-    def where(conditions = {})
-      Collection.new.where(conditions)
-    end
-
-    def order(ordering = {})
-      Collection.new.order(ordering)
-    end
-
-    def expired
-      Collection.new.expired
-    end
-
-    def containing(value)
-      Collection.new.containing(value)
-    end
-
-    def contained_by(value)
-      Collection.new.contained_by(value)
-    end
-
-    def overlapping_with(value)
-      Collection.new.overlapping_with(value)
-    end
-
-    SEVERITIES.each_key do |name|
-      define_method("severity_#{name}") do
-        Collection.new(parts: [:severity], binds: { severity: SEVERITIES[name] })
-      end
-    end
-
-    def first = order(id: :asc).first
 
     def find(id)
-      row = read { |db| IpBlockQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find IpBlock with 'id'=#{id.inspect}")
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find IpBlock with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def exact_block(network)
+      row = read { |db| IpBlockQueries::FindByIp.call(db, ip: network_string(network)) }
+      from_row(row) if row
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find IpBlock")
+    def by_ids(ids)
+      read { |db| IpBlockQueries::ByIds.call(db, ids: Array(ids).map(&:to_i)) }.map { |row| from_row(row) }
+    end
+
+    def admin_network_page(page:, overlapping: nil)
+      limit = Kaminari.config.default_per_page
+      offset = ([page.to_i, 1].max - 1) * limit
+      binds = overlapping ? { network: network_string(overlapping) } : {}
+      count_query = overlapping ? IpBlockQueries::Count.variant(:overlapping) : IpBlockQueries::Count
+      page_query = overlapping ? IpBlockQueries::NetworkPage.variant(:overlapping) : IpBlockQueries::NetworkPage
+      count, rows = read do |db|
+        count = count_query.call(db, **binds)
+        rows = offset < count ? page_query.call(db, **binds, limit:, offset:) : []
+        [count, rows]
+      end
+      Kaminari.paginate_array(rows.map { |row| from_row(row) }, total_count: count, limit:, offset:)
+    end
+
+    def admin_cursor_page(limit, cursors)
+      ascending = cursors[:min_id].present?
+      before_id = cursors[:max_id].presence&.to_i
+      after_id = cursors[ascending ? :min_id : :since_id].presence&.to_i
+      range = StatusGraph::Record::ID_RANGE
+      return [] if limit.zero? || (before_id && before_id <= range.begin) || (after_id && after_id >= range.end)
+
+      parts = [ascending ? :ascending : :descending]
+      binds = { limit: }
+      if before_id && range.cover?(before_id)
+        parts << :before
+        binds[:before_id] = before_id
+      end
+      if after_id && range.cover?(after_id)
+        parts << :after
+        binds[:after_id] = after_id
+      end
+      rows = read { |db| IpBlockQueries::CursorPage.variant(*parts).call(db, **binds) }
+      rows.reverse! if ascending
+      rows.map { |row| from_row(row) }
+    end
+
+    def blocks_registration?(ip)
+      registration_rule?(ip, 'sign_up_block')
+    end
+
+    def requires_registration_approval?(ip)
+      registration_rule?(ip, 'sign_up_requires_approval')
+    end
+
+    def remove_matching_network(network, covering:)
+      query = covering ? IpBlockQueries::CoveringIds : IpBlockQueries::ContainedIds
+      remove_batches(query, network: network_string(network), cutoff: nil)
+    end
+
+    def remove_expired(cutoff)
+      remove_batches(IpBlockQueries::ExpiredIds, cutoff:)
+    end
+
+    def each_denied_network
+      networks = read { |db| IpBlockQueries::Networks.call(db, severity: SEVERITIES.fetch('no_access')) }
+      networks.each { |network| yield network }
     end
 
     def count
@@ -355,6 +191,34 @@ class IpBlock
     end
 
     private
+
+    def registration_rule?(ip, severity)
+      read { |db| !IpBlockQueries::RegistrationPolicy.call(db, network: network_string(ip), severity: SEVERITIES.fetch(severity)).nil? }
+    end
+
+    def remove_batches(query, cutoff:, **scope)
+      scope[:cutoff] = cutoff if cutoff
+      after_id = nil
+      total = 0
+      limit = 1_000
+      loop do
+        ids = read do |db|
+          if after_id
+            query.variant(:after).call(db, **scope, limit:, after_id:)
+          else
+            query.call(db, **scope, limit:)
+          end
+        end
+        break if ids.empty?
+
+        total += write(DELETE_BY_IDS_LABEL) { |db| IpBlockQueries::DeleteByIds.call(db, ids:, cutoff:) }
+        reset_cache!
+        break if ids.size < limit
+
+        after_id = ids.last
+      end
+      total
+    end
 
     def blocked_ips_map
       Rails.cache.fetch(CACHE_KEY) do
@@ -540,9 +404,6 @@ class IpBlock
     @new_record = false
   end
 
-  def mark_destroyed!
-    @destroyed = true
-  end
 
   def validate_ip_format
     return if self[:ip].blank?

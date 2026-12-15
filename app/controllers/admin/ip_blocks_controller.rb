@@ -7,7 +7,8 @@ module Admin
     def index
       authorize :ip_block, :index?
 
-      @ip_blocks = filter_by_ip(IpBlock.order(ip: :asc)).page(params[:page])
+      network = IPAddr.new(params[:ip]) if params[:ip].present?
+      @ip_blocks = IpBlock.admin_network_page(page: params[:page], overlapping: network)
       @form      = Form::IpBlockBatch.new
     end
 
@@ -44,10 +45,6 @@ module Admin
     end
 
     private
-
-    def filter_by_ip(scope)
-      scope.tap { IPAddr.new(params[:ip]) && it.merge!(IpBlock.overlapping_with(params[:ip])) if params[:ip].present? }
-    end
 
     def resource_params
       params

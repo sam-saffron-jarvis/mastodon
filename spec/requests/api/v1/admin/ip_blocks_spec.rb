@@ -254,7 +254,7 @@ RSpec.describe 'IP Blocks' do
       expect(response.content_type)
         .to start_with('application/json')
       expect(response.parsed_body).to be_empty
-      expect(IpBlock.find_by(id: ip_block.id)).to be_nil
+      expect(IpBlock.lookup(ip_block.id)).to be_nil
     end
 
     context 'when ip block does not exist' do

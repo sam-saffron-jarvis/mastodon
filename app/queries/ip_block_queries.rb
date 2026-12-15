@@ -7,26 +7,29 @@ module IpBlockQueries
 
   Find = one "SELECT #{COLUMNS} FROM ip_blocks WHERE id = :id LIMIT 1"
   FindByIp = one "SELECT #{COLUMNS} FROM ip_blocks WHERE ip = :ip::inet ORDER BY id ASC LIMIT 1"
-  ByIds = many "SELECT #{COLUMNS} FROM ip_blocks WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC"
-  Count = value 'SELECT COUNT(*) FROM ip_blocks'
+  ByIds = many("SELECT #{COLUMNS} FROM ip_blocks WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC").skip_if_empty(:ids)
+  fragment :admin_network, 'FROM ip_blocks WHERE TRUE /*network*/'
+  Count = value 'SELECT COUNT(*) {admin_network}'
+  NetworkPage = many "SELECT #{COLUMNS} {admin_network} ORDER BY ip_blocks.ip ASC, id ASC LIMIT :limit OFFSET :offset"
+  [Count, NetworkPage].each do |query|
+    query.optional(:overlapping, network: 'AND (ip <<= :network::inet OR ip >>= :network::inet)')
+  end
 
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM ip_blocks
-    WHERE TRUE /*severity*/ /*ids*/ /*ip*/ /*ips*/ /*containing*/ /*contained_by*/ /*overlapping*/
-      /*expired*/ /*order_ip_asc*/ /*order_id_desc*/ /*order_id_asc*/ /*order_ip_desc*/
+  CursorPage = many <<~SQL
+    SELECT #{COLUMNS} FROM ip_blocks WHERE TRUE /*before*/ /*after*/
+    ORDER BY id /*direction*/ LIMIT :limit
   SQL
-  Collection.optional(:severity, 'AND severity = :severity')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:ip, 'AND ip = :ip::inet')
-    .optional(:ips, 'AND ip = ANY(:ips::inet[])')
-    .optional(:containing, 'AND ip >>= :network::inet')
-    .optional(:contained_by, 'AND ip <<= :network::inet')
-    .optional(:overlapping, 'AND (ip <<= :network::inet OR ip >>= :network::inet)')
-    .optional(:expired, 'AND expires_at IS NOT NULL AND expires_at < :now')
-    .optional(:order_ip_asc, 'ORDER BY ip ASC')
-    .optional(:order_ip_desc, 'ORDER BY ip DESC')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
+  CursorPage.optional(:ascending, direction: 'ASC').optional(:descending, direction: 'DESC')
+            .optional(:before, 'AND id < :before_id').optional(:after, 'AND id > :after_id')
+
+  RegistrationPolicy = value <<~SQL
+    SELECT 1 AS present FROM ip_blocks WHERE severity = :severity AND ip >>= :network::inet LIMIT 1
+  SQL
+
+  CoveringIds = column 'SELECT id FROM ip_blocks WHERE ip >>= :network::inet /*after*/ ORDER BY id LIMIT :limit'
+  ContainedIds = column 'SELECT id FROM ip_blocks WHERE ip <<= :network::inet /*after*/ ORDER BY id LIMIT :limit'
+  ExpiredIds = column 'SELECT id FROM ip_blocks WHERE expires_at < :cutoff /*after*/ ORDER BY id LIMIT :limit'
+  [CoveringIds, ContainedIds, ExpiredIds].each { |query| query.optional(:after, 'AND id > :after_id') }
 
   ExistsByIp = value 'SELECT 1 AS one FROM ip_blocks WHERE ip = :ip::inet LIMIT 1'
   ExistsByIpExcept = value 'SELECT 1 AS one FROM ip_blocks WHERE ip = :ip::inet AND id <> :except_id LIMIT 1'
@@ -34,7 +37,7 @@ module IpBlockQueries
   Networks = column <<~SQL
     SELECT host(ip) || '/' || masklen(ip) AS network
     FROM ip_blocks
-    WHERE severity = :severity
+    WHERE severity = :severity ORDER BY id
   SQL
 
   Insert = one <<~SQL
@@ -49,5 +52,8 @@ module IpBlockQueries
   SQL
 
   Delete = exec 'DELETE FROM ip_blocks WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM ip_blocks WHERE id = ANY(:ids::bigint[])'
+  DeleteByIds = exec <<~SQL
+    DELETE FROM ip_blocks WHERE id = ANY(:ids::bigint[])
+      AND (:cutoff::timestamp IS NULL OR expires_at < :cutoff)
+  SQL
 end

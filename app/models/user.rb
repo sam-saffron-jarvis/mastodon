@@ -2073,7 +2073,7 @@ class User
   end
 
   def sign_up_from_ip_requires_approval?
-    sign_up_ip.present? && IpBlock.severity_sign_up_requires_approval.containing(sign_up_ip.to_s).exists?
+    sign_up_ip.present? && IpBlock.requires_registration_approval?(sign_up_ip.to_s)
   end
 
   def sign_up_email_requires_approval?

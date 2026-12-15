@@ -24,6 +24,6 @@ class Scheduler::IpCleanupScheduler
   end
 
   def clean_expired_ip_blocks!
-    IpBlock.expired.in_batches.destroy_all
+    IpBlock.remove_expired(Time.now.utc)
   end
 end
