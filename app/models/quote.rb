@@ -43,7 +43,7 @@ class Quote
   alias_method :state_value=, :state=
 
   before_validation :set_accounts
-  before_validation :set_activity_uri, on: :create, if: -> { account&.local? && quoted_account&.remote? }
+  before_validation :set_activity_uri, if: -> { account&.local? && quoted_account&.remote? }
   validates :activity_uri, presence: true, if: -> { account&.local? && quoted_account&.remote? }
   validates :approval_uri, absence: true, if: -> { quoted_account&.local? }
   validate :validate_visibility

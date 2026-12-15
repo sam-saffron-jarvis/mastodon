@@ -179,8 +179,7 @@ class Status
   end
 
   def local?
-    value = self[:local]
-    value.nil? ? uri.nil? : value
+    self[:local] || uri.nil?
   end
 
   def reblog?
@@ -1605,7 +1604,7 @@ class Status
   def reset_association_caches_for_reload
     %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll
        @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects
-       @preview_cards_status @media_attachment_ids @pending_quote].each do |ivar|
+       @preview_cards_status @media_attachment_ids @pending_quote @edits].each do |ivar|
       remove_instance_variable(ivar) if instance_variable_defined?(ivar)
     end
   end
