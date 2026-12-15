@@ -6,10 +6,10 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
   # Max number of replies to fetch - for a single post
   MAX_REPLIES = 500
 
-  def call(status_uri, collection_or_uri, max_pages: 1, batch_id: nil, request_id: nil)
+  def call(status_uri, collection_or_uri, **options)
     @status_uri = status_uri
 
-    super
+    super(status_uri, collection_or_uri, **options)
   end
 
   private
@@ -37,7 +37,7 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
     #
     # Typically we assume the number of replies we *shouldn't* fetch is smaller than the
     # replies we *should* fetch, so we also minimize the number of uris we should load here.
-    uris = items.filter_map { |item| value_or_id(item) }.uniq
+    uris = candidate_uris(items)
 
     # Expand collection to get replies in the DB that were
     # - not included in the collection,
@@ -46,7 +46,7 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
     parent_id = stored_parent_id
     unless parent_id.nil?
       unsubscribed_replies = Status.read do |db|
-        ActivityPubReplyFilterQueries::UnsubscribedReplyUris.call(db, parent_id: parent_id, uris: uris)
+        ActivityPubReplyFilterQueries::UnsubscribedReplyUris.call(db, parent_id: parent_id, uris: uris | Array(@excluded_uris), limit: reply_limit)
       end
       uris.concat(unsubscribed_replies)
     end
@@ -57,7 +57,7 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
       dont_update = Status.read do |db|
         ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: uris, **cutoffs)
       end
-      uris = (uris - dont_update).take(MAX_REPLIES)
+      uris = (uris - dont_update).take(reply_limit)
 
       # Only advance the cooldown for replies that will actually be queued.
       unless uris.empty?
@@ -67,7 +67,7 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
       end
     end
 
-    Rails.logger.debug { "FetchAllRepliesService - #{@status_uri}: Fetching filtered statuses: #{uris}" }
+    Rails.logger.debug { "FetchAllRepliesService - #{@status_uri}: Queueing #{uris.size} replies" }
     uris
   end
 end

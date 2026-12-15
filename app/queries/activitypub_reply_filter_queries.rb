@@ -36,7 +36,7 @@ module ActivityPubReplyFilterQueries
       AND s.deleted_at IS NULL
       AND NOT (s.uri = ANY(:uris::text[]))
       AND (#{UNSUBSCRIBED})
-    ORDER BY s.id DESC
+    ORDER BY s.id DESC LIMIT :limit
   SQL
 
   DoNotUpdateUris = column <<~SQL

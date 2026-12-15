@@ -32,10 +32,9 @@ class ActivityPub::FetchAllRepliesWorker
       next_reply = uris_to_fetch.pop
       next if next_reply.nil?
 
-      new_reply_uris, new_n_pages = get_replies(next_reply, MAX_PAGES - n_pages, options)
+      bounded_options = { max_items: MAX_REPLIES - fetched_uris.size, excluded_uris: fetched_uris | [@root_uri] }
+      new_reply_uris, new_n_pages = get_replies(next_reply, MAX_PAGES - n_pages, options.merge(bounded_options))
       next if new_reply_uris.nil?
-
-      new_reply_uris = new_reply_uris.reject { |uri| fetched_uris.include?(uri) }
 
       uris_to_fetch.concat(new_reply_uris)
       fetched_uris = fetched_uris.merge(new_reply_uris)
@@ -68,8 +67,8 @@ class ActivityPub::FetchAllRepliesWorker
   #   status URI, or the prefetched body of the Note object
   def get_replies_uri(parent_status)
     resource = parent_status.is_a?(Hash) ? parent_status : fetch_resource(parent_status)
-    resource&.fetch('replies', nil)
-  rescue => e
+    resource['replies'] if resource.is_a?(Hash)
+  rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS, Addressable::URI::InvalidURIError => e
     Rails.logger.info { "FetchAllRepliesWorker - #{@root_uri}: Caught exception while resolving replies URI #{parent_status}: #{e} - #{e.message}" }
     # Raise if we can't get the collection for top-level status to trigger retry
     raise e if value_or_id(parent_status) == @root_uri
@@ -87,6 +86,6 @@ class ActivityPub::FetchAllRepliesWorker
 
     FetchReplyWorker.perform_async(root_status_uri, { **options.deep_stringify_keys.except('batch_id'), 'prefetched_body' => root_status_body })
 
-    get_replies(root_status_body, MAX_PAGES, options)
+    get_replies(root_status_body, MAX_PAGES, options.merge(excluded_uris: [root_status_uri]))
   end
 end
