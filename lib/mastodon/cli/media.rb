@@ -317,7 +317,7 @@ module Mastodon::CLI
         [:headers, profiles.headers, profiles.local_headers],
         [:preview_cards, PreviewCard.storage_bytes, nil],
         [:backups, Backup.storage_bytes, nil],
-        [:settings, SiteUpload.sum(:file_file_size), nil],
+        [:settings, SiteUpload.storage_bytes, nil],
       ].map { |label, total, local| [label.to_s.titleize, number_to_human_size(total), local.present? ? number_to_human_size(local) : nil] }
     end
 
@@ -342,6 +342,7 @@ module Mastodon::CLI
         records = case model_name
                   when 'MediaAttachment' then MediaAttachment.by_ids(record_ids)
                   when 'PreviewCard' then PreviewCard.find_many(record_ids)
+                  when 'SiteUpload' then SiteUpload.by_ids(record_ids)
                   else model_name.constantize.where(id: record_ids)
                   end
         model_map[model_name] = records.index_by(&:id)
@@ -360,7 +361,13 @@ module Mastodon::CLI
 
       raise UnrecognizedOrphanType unless PRELOADED_MODELS.include?(model_name)
 
-      record     = record_map.present? ? record_map.dig(model_name, record_id) : model_name.constantize.find_by(id: record_id)
+      record = if record_map.present?
+                 record_map.dig(model_name, record_id)
+               elsif model_name == 'SiteUpload'
+                 SiteUpload.lookup(record_id)
+               else
+                 model_name.constantize.find_by(id: record_id)
+               end
       attachment = record&.public_send(attachment_name)
 
       attachment.blank? || !attachment.variant?(file_name)

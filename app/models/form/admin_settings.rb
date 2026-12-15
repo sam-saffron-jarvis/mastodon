@@ -127,7 +127,7 @@ class Form::AdminSettings
       return instance_variable_get(:"@#{key}") if instance_variable_defined?(:"@#{key}")
 
       stored_value = if UPLOAD_KEYS.include?(key)
-                       SiteUpload.where(var: key).first_or_initialize(var: key)
+                       SiteUpload.for_slot(key) || SiteUpload.new(var: key)
                      else
                        Setting.public_send(key)
                      end

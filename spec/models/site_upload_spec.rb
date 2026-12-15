@@ -32,6 +32,15 @@ RSpec.describe SiteUpload do
     end
   end
 
+  describe '.for_slot' do
+    it 'returns only the saved upload for that slot and does not initialize missing slots' do
+      upload = Fabricate(:site_upload)
+
+      expect(described_class.for_slot(upload.var)).to eq(upload)
+      expect(described_class.for_slot('missing-slot')).to be_nil
+    end
+  end
+
   describe '#cache_key' do
     let(:site_upload) { described_class.new(var: 'var') }
 

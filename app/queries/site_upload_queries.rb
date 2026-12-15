@@ -7,7 +7,6 @@ module SiteUploadQueries
 
   Find = one "SELECT #{COLUMNS} FROM site_uploads WHERE id = :id LIMIT 1"
   FindByVar = one "SELECT #{COLUMNS} FROM site_uploads WHERE var = :var ORDER BY id ASC LIMIT 1"
-  ByVar = many "SELECT #{COLUMNS} FROM site_uploads WHERE var = :var ORDER BY id ASC"
   ByIds = many "SELECT #{COLUMNS} FROM site_uploads WHERE id = ANY(:ids::bigint[]) ORDER BY id ASC"
   Count = value 'SELECT COUNT(*) FROM site_uploads'
   SumFileFileSize = value 'SELECT COALESCE(SUM(file_file_size), 0) FROM site_uploads'

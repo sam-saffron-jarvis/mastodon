@@ -87,55 +87,6 @@ class SiteUpload
   validates :file, presence: true
   validate { file.send(:flush_errors) }
 
-  class Collection
-    include Enumerable
-
-    def initialize(conditions = {})
-      @conditions = conditions
-    end
-
-    def where(conditions = {})
-      Collection.new(@conditions.merge(conditions.to_h.symbolize_keys))
-    end
-
-    def first_or_initialize(attributes = {})
-      attrs = @conditions.merge(attributes.to_h.symbolize_keys)
-      var = attrs[:var]&.to_s
-      var ? (SiteUpload.find_by(var:) || SiteUpload.new(attrs)) : SiteUpload.new(attrs)
-    end
-
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:var]
-        return SiteUpload.find_by(var: attrs[:var].to_s)
-      end
-
-      SiteUpload.where(attrs).first
-    end
-
-    def to_a
-      rows = if @conditions.key?(:var)
-               SiteUpload.read { |db| SiteUploadQueries::ByVar.call(db, var: @conditions[:var].to_s) }
-             elsif @conditions.key?(:id)
-               SiteUpload.read { |db| SiteUploadQueries::ByIds.call(db, ids: Array(@conditions[:id]).map(&:to_i)) }
-             else
-               []
-             end
-      rows.map { |row| SiteUpload.from_row(row) }
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -169,40 +120,31 @@ class SiteUpload
       end
     end
 
-    def all
-      Collection.new
-    end
-
-    def where(conditions = {})
-      Collection.new.where(conditions)
-    end
-
     def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SiteUpload with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
       row = read { |db| SiteUploadQueries::Find.call(db, id:) }
-      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SiteUpload with 'id'=#{id.inspect}")
+      from_row(row) if row
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:var]
-        row = read { |db| SiteUploadQueries::FindByVar.call(db, var: attrs[:var].to_s) }
-        return row ? from_row(row) : nil
-      end
+    def by_ids(ids)
+      return [] if ids.empty?
 
-      where(attrs).first
+      read { |db| SiteUploadQueries::ByIds.call(db, ids:) }.map { |row| from_row(row) }
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SiteUpload")
+    def for_slot(name)
+      row = read { |db| SiteUploadQueries::FindByVar.call(db, var: name.to_s) }
+      from_row(row) if row
     end
 
     def count
       read { |db| SiteUploadQueries::Count.call(db) }
     end
 
-    def sum(column = nil)
-      raise ArgumentError, "unsupported SiteUpload.sum column #{column.inspect}" unless column.to_s == 'file_file_size'
-
+    def storage_bytes
       read { |db| SiteUploadQueries::SumFileFileSize.call(db) }
     end
   end
