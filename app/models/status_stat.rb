@@ -106,33 +106,32 @@ class StatusStat
   def favourites_count = [self[:favourites_count], 0].max
   def quotes_count = [self[:quotes_count], 0].max
 
-  def save(**options)
-    validate = options.fetch(:validate, true)
-    now = Time.now.utc
-    self.created_at ||= now
-    self.updated_at = now
-    return false if validate && !valid?
+  def save(validate: true)
+    return false if destroyed? || (validate && !valid?)
+    return true unless changed?
 
-    row = self.class.write do |db|
-      if new_record?
+    now = Time.current.getutc.floor(6)
+    self.created_at ||= now
+    self.updated_at = now unless updated_at && changes.key?('updated_at')
+
+    if new_record?
+      row = self.class.write do |db|
         persist_belongs_to_records!([@status])
         self.status_id = @status.id if @status
         StatusGraphQueries::InsertStatusStat.call(db, **binds)
-      else
-        write_columns(db, changes.keys)
       end
+      assign_attributes(row.to_h)
+    else
+      columns = changes.keys
+      row = self.class.write { |db| write_columns(db, columns) }
+      # A partial update must not refresh sampled attributes that this save
+      # did not write, even if they changed in the database in the meantime.
+      columns.each { |column| self[column] = row.public_send(column) } if row
     end
-    return false unless row
 
-    assign_attributes(row.to_h)
     mark_persisted
     @status&.preload_status_stat(self)
     true
-  rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
-
-    raise
   end
 
   def save!(**)

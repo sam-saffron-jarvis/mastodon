@@ -84,7 +84,19 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
 
     quote.accept!
 
+    expect(target.status_stat).to have_attributes(quotes_count: 3, replies_count: 7, favourites_count: 0)
     expect(row.reload).to have_attributes(quotes_count: 3, replies_count: 7, favourites_count: 5)
+  end
+
+  it 'does not touch the sampled stat when the decrement is already clamped at zero', :aggregate_failures do
+    stat = StatusStat.create!(status: target, quotes_count: 0)
+    updated_at = stat.updated_at
+    expect(update).not_to receive(:call)
+
+    travel(1.minute) { quote.reject! }
+
+    expect(quote.reload).to be_rejected
+    expect(stat.reload).to have_attributes(quotes_count: 0, updated_at: updated_at)
   end
 
   it 'does not recreate a sampled row deleted before the update', :aggregate_failures do
@@ -102,6 +114,7 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
 
     expect(quote.reload).to be_accepted
     expect(committed_count).to be_nil
+    expect(target.status_stat).not_to be_changed
   end
 
   it 'does not upsert or replay a conflicting first insert', :aggregate_failures do
