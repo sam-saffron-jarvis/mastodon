@@ -99,7 +99,7 @@ class Form::AccountBatch < Form::BaseBatch
   def unsuppress_follow_recommendation!
     authorize(:follow_recommendation, :unsuppress?)
 
-    FollowRecommendationSuppression.where(account_id: account_ids).destroy_all
+    FollowRecommendationSuppression.remove_for_accounts(account_ids)
   end
 
   def reject_account(account)

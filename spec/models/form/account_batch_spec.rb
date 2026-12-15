@@ -23,6 +23,24 @@ RSpec.describe Form::AccountBatch do
       )
     end
 
+    context 'when restoring follow recommendations' do
+      let(:action) { 'unsuppress_follow_recommendation' }
+      let!(:selected) { FollowRecommendationSuppression.create!(account: Fabricate(:account)) }
+      let!(:unrelated) { FollowRecommendationSuppression.create!(account: Fabricate(:account)) }
+
+      it 'leaves all suppressions intact for an empty selection' do
+        subject
+        expect(selected.reload).to be_persisted
+        expect(unrelated.reload).to be_persisted
+      end
+
+      it 'removes only the selected accounts, including string form values' do
+        account_batch.account_ids = [selected.account_id.to_s, '']
+        expect { subject }.to change { FollowRecommendationSuppression.for_account(selected.account_id) }.from(selected).to(nil)
+        expect(unrelated.reload).to be_persisted
+      end
+    end
+
     context 'when action is "suspend"' do
       let(:action) { 'suspend' }
 

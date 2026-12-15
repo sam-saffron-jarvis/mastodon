@@ -11,6 +11,18 @@ RSpec.describe Account::Merging do
     let!(:follow) { Fabricate(:follow, account: other_account) }
     let!(:reverse_follow) { Fabricate(:follow, target_account: other_account) }
 
+    it 'transfers a recommendation suppression to the surviving account' do
+      suppression = FollowRecommendationSuppression.create!(account: other_account)
+      expect { account.merge_with!(other_account) }.to change { suppression.reload.account_id }.from(other_account.id).to(account.id)
+    end
+
+    it 'keeps the surviving suppression and continues merging after a uniqueness conflict' do
+      existing = FollowRecommendationSuppression.create!(account: account)
+      FollowRecommendationSuppression.create!(account: other_account)
+      expect { account.merge_with!(other_account) }.to change { reverse_follow.reload.target_account_id }.to(account.id)
+      expect(account.follow_recommendation_suppression).to eq(existing)
+    end
+
     it 'reattributes records' do
       expect { account.merge_with!(other_account) }
         .to change { status.reload.account_id }.to(account.id)

@@ -721,7 +721,7 @@ module Mastodon
         FollowRecommendationSuppressionQueries::Insert
         FollowRecommendationSuppressionQueries::UpdateAccountId
         FollowRecommendationSuppressionQueries::Delete
-        FollowRecommendationSuppressionQueries::DeleteWhere
+        FollowRecommendationSuppressionQueries::DeleteForAccounts
       ).freeze,
       move_worker: %w(
         MoveWorkerQueries::ReassignFollows

@@ -27,7 +27,8 @@ module Account::Merging
     PollVoteRepository.reassign_account(old_id, id)
     move_rows(Mention.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     AccountNote.reassign_outgoing!(old_id, id)
-    move(FollowRecommendationSuppression, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    suppression = FollowRecommendationSuppression.for_account(old_id)
+    move_rows([suppression], :account_id, old_id) { |row| row.reassign_to!(id) } if suppression
     TagFollows.merge_to!(from:, into:)
     Quotes::Persistence.transfer_author(from_id: old_id, into: id)
 

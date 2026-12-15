@@ -1137,6 +1137,8 @@ class Account
         GeneratedAnnualReport.delete_for_account(id)
       elsif klass == AccountDeletionRequest
         AccountDeletionRequest.delete_for_account(id)
+      elsif klass == FollowRecommendationSuppression
+        FollowRecommendationSuppression.remove_for_accounts([id])
       elsif klass == AccountWarning
         warnings = column == :account_id ? AccountWarning.issued_by(id) : AccountWarning.targeting_account(id)
         warnings.each(&:destroy)
@@ -1243,7 +1245,7 @@ class Account
   end
 
   def follow_recommendation_suppression
-    FollowRecommendationSuppression.find_by(account_id: id)
+    FollowRecommendationSuppression.for_account(id)
   end
 
   def follow_recommendation

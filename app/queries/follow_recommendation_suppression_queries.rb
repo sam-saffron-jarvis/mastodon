@@ -10,18 +10,6 @@ module FollowRecommendationSuppressionQueries
 
   FindByAccountId = one 'SELECT {columns} FROM follow_recommendation_suppressions WHERE account_id = :account_id LIMIT 1'
 
-  ExistsByAccountId = value 'SELECT 1 AS present FROM follow_recommendation_suppressions WHERE account_id = :account_id LIMIT 1'
-
-  Count = value 'SELECT COUNT(*) FROM follow_recommendation_suppressions'
-
-  Rows = many <<~SQL
-    SELECT {columns} FROM follow_recommendation_suppressions
-    WHERE (:id::bigint IS NULL OR id = :id::bigint)
-      AND (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
-      AND (cardinality(:account_ids::bigint[]) = 0 OR account_id = ANY(:account_ids::bigint[]))
-    ORDER BY id ASC
-  SQL
-
   Insert = one <<~SQL
     INSERT INTO follow_recommendation_suppressions (account_id, created_at, updated_at)
     VALUES (:account_id, :created_at, :updated_at)
@@ -37,10 +25,7 @@ module FollowRecommendationSuppressionQueries
 
   Delete = exec 'DELETE FROM follow_recommendation_suppressions WHERE id = :id'
 
-  DeleteWhere = exec <<~SQL
-    DELETE FROM follow_recommendation_suppressions
-    WHERE (:id::bigint IS NULL OR id = :id::bigint)
-      AND (:account_id::bigint IS NULL OR account_id = :account_id::bigint)
-      AND (cardinality(:account_ids::bigint[]) = 0 OR account_id = ANY(:account_ids::bigint[]))
+  DeleteForAccounts = exec <<~SQL
+    DELETE FROM follow_recommendation_suppressions WHERE account_id = ANY(:account_ids::bigint[])
   SQL
 end

@@ -47,16 +47,7 @@ class FollowRecommendationSuppression
       )
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
-
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
-    end
-
-    def find(id)
+    def find_one(id)
       cast = cast_id(id)
       row = (read { |db| FollowRecommendationSuppressionQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
@@ -64,37 +55,19 @@ class FollowRecommendationSuppression
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}"
     end
 
-    def exists? = !to_a.empty?
-    def find_by(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      if attrs.keys == [:account_id]
-        cast = cast_id(attrs[:account_id])
-        return nil unless cast
+    def for_account(account_id)
+      id = cast_id(account_id)
+      return unless id
 
-        row = read { |db| FollowRecommendationSuppressionQueries::FindByAccountId.call(db, account_id: cast) }
-        return row && from_row(row)
-      end
-      where(attrs).first
+      row = read { |db| FollowRecommendationSuppressionQueries::FindByAccountId.call(db, account_id: id) }
+      row && from_row(row)
     end
 
-    def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendationSuppression")
-    end
+    def remove_for_accounts(account_ids)
+      ids = Array(account_ids).filter_map { |id| cast_id(id) }.uniq
+      return if ids.empty?
 
-    def exists?(attributes = nil)
-      case attributes
-      when Hash, Array
-        where(attributes).exists?
-      when NilClass
-        !count.zero?
-      else
-        cast = cast_id(attributes)
-        cast ? !read { |db| FollowRecommendationSuppressionQueries::ExistsByAccountId.call(db, account_id: cast) }.nil? : false
-      end
-    end
-
-    def count
-      read { |db| FollowRecommendationSuppressionQueries::Count.call(db) }
+      write { |db| FollowRecommendationSuppressionQueries::DeleteForAccounts.call(db, account_ids: ids) }
     end
 
     def create(attributes = nil, **kwargs)
@@ -109,119 +82,6 @@ class FollowRecommendationSuppression
       record
     end
   end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :account, :account_id
-          value = value.respond_to?(:id) ? value.id : value
-          if value.is_a?(Array)
-            @filters[:account_ids] = value.map(&:to_i)
-          else
-            @filters[:account_id] = value.to_i
-          end
-        when :account_ids
-          @filters[:account_ids] = Array(value).map(&:to_i)
-        when :id
-          @filters[:id] = value
-        else
-          raise ArgumentError, "Unsupported FollowRecommendationSuppression condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def reorder(*)
-      self
-    end
-    alias order reorder
-
-    def includes(*)
-      self
-    end
-
-    def to_a
-      return @loaded if @loaded
-
-      rows = FollowRecommendationSuppression.read do |db|
-        FollowRecommendationSuppressionQueries::Rows.call(db, **query_binds)
-      end
-      @loaded = rows.map { |row| FollowRecommendationSuppression.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block) = block ? to_a.each(&block) : to_a.each
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = args.empty? ? to_a.first : to_a.first(*args)
-    def last(*args) = args.empty? ? to_a.last : to_a.last(*args)
-    def map(&block) = to_a.map(&block)
-    def find_each(&block) = to_a.each(&block)
-    def find_in_batches(batch_size: 1000)
-      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
-
-      to_a.each_slice(batch_size) { |batch| yield batch }
-    end
-    def in_batches(of: 1000)
-      return self unless block_given?
-
-      to_a.each_slice(of) { |slice| yield self.class.new.tap { |c| c.instance_variable_set(:@loaded, slice) } }
-      self
-    end
-    def pluck(*columns)
-      values = to_a.map { |record| columns.map { |column| record.public_send(column) } }
-      columns.size == 1 ? values.map(&:first) : values
-    end
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find FollowRecommendationSuppression with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-    def destroy_all
-      rows = to_a
-      rows.each(&:destroy)
-      rows
-    end
-    def delete_all
-      FollowRecommendationSuppression.write do |db|
-        FollowRecommendationSuppressionQueries::DeleteWhere.call(db, **query_binds)
-      end
-      @loaded = []
-      self
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    private
-
-    def query_binds
-      {
-        id: @filters[:id]&.to_i,
-        account_id: @filters[:account_id]&.to_i,
-        account_ids: @filters[:account_ids] || [],
-      }
-    end
-  end
-
-  attr_writer :account
 
   def account
     return @account if defined?(@account) && @account
@@ -259,10 +119,8 @@ class FollowRecommendationSuppression
     true
   end
 
-  def update_attribute(name, value)
-    raise ArgumentError unless name.to_s == 'account_id'
-
-    public_send(:"#{name}=", value.respond_to?(:id) ? value.id : value)
+  def reassign_to!(new_account_id)
+    self.account_id = new_account_id
     now = Time.current.floor(6)
     row = self.class.write do |db|
       FollowRecommendationSuppressionQueries::UpdateAccountId.call(
