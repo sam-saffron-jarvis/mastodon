@@ -67,6 +67,17 @@ module Relationships
       ExistsPair = value 'SELECT 1 AS one FROM follows WHERE account_id = :account_id AND target_account_id = :target_account_id /*except_id*/ LIMIT 1'
       ExistsPair.optional(:except_id, 'AND id <> :id')
 
+      fragment :federated_follower_edges, <<~SQL
+        FROM follows f WHERE f.target_account_id = :account_id AND f.account_id <> ALL(:excluded_ids::bigint[])
+      SQL
+      fragment :federated_following_edges, <<~SQL
+        FROM follows f WHERE f.account_id = :account_id AND f.target_account_id <> ALL(:excluded_ids::bigint[])
+      SQL
+      FederatedFollowerCount = value 'SELECT count(*) {federated_follower_edges}'
+      FederatedFollowingCount = value 'SELECT count(*) {federated_following_edges}'
+      FederatedFollowerPage = column 'SELECT f.account_id {federated_follower_edges} ORDER BY f.id DESC LIMIT :limit OFFSET :offset'
+      FederatedFollowingPage = column 'SELECT f.target_account_id {federated_following_edges} ORDER BY f.id DESC LIMIT :limit OFFSET :offset'
+
       fragment :collection_source, <<~SQL
         FROM follows f
         WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
@@ -74,26 +85,23 @@ module Relationships
           /*except_account_ids*/ /*except_target_account_ids*/
       SQL
       Collection = many 'SELECT {follow_columns} {collection_source} /*order*/ /*limit*/ /*offset*/'
-      CountCollection = value 'SELECT count(*) {collection_source}'
 
-      [Collection, CountCollection].each do |query|
-        query.optional(:id, 'AND f.id = :id')
-          .optional(:id_null, 'AND FALSE')
-          .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
-          .optional(:account_id, 'AND f.account_id = :account_id')
-          .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
-          .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
-          .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
-          .optional(:uri, 'AND f.uri = :uri')
-          .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
-          .optional(:notify, 'AND f.notify = :notify')
-          .optional(:except_account_ids, 'AND f.account_id <> ALL(:except_account_ids::bigint[])')
-          .optional(:except_target_account_ids, 'AND f.target_account_id <> ALL(:except_target_account_ids::bigint[])')
-          .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
-          .optional(:id_lt, 'AND f.id < :max_id')
-          .optional(:id_gt, 'AND f.id > :since_id')
-      end
-      Collection.optional(:latest, order: 'ORDER BY f.id DESC')
+      Collection.optional(:id, 'AND f.id = :id')
+        .optional(:id_null, 'AND FALSE')
+        .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
+        .optional(:account_id, 'AND f.account_id = :account_id')
+        .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
+        .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
+        .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
+        .optional(:uri, 'AND f.uri = :uri')
+        .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
+        .optional(:notify, 'AND f.notify = :notify')
+        .optional(:except_account_ids, 'AND f.account_id <> ALL(:except_account_ids::bigint[])')
+        .optional(:except_target_account_ids, 'AND f.target_account_id <> ALL(:except_target_account_ids::bigint[])')
+        .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
+        .optional(:id_lt, 'AND f.id < :max_id')
+        .optional(:id_gt, 'AND f.id > :since_id')
+        .optional(:latest, order: 'ORDER BY f.id DESC')
         .optional(:ascending, order: 'ORDER BY f.id ASC')
         .optional(:limit, 'LIMIT :limit')
         .optional(:offset, 'OFFSET :offset')

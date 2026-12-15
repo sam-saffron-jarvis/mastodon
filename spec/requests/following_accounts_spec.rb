@@ -106,6 +106,27 @@ RSpec.describe 'Following accounts' do
             )
         end
 
+        it 'paginates in follow order with next and previous links', :aggregate_failures do
+          newer = Fabricate.times(11, :account)
+          newer.each { |followee| account.follow!(followee) }
+          uri = ActivityPub::TagManager.instance
+
+          subject
+
+          expect(response.parsed_body).to include(
+            orderedItems: (newer.reverse + [followee_chris]).map { |followee| uri.uri_for(followee) },
+            next: uri.following_uri_for(account, page: 2)
+          )
+
+          get "/@#{account.username}/following", params: { page: 2 }, as: format
+
+          expect(response.parsed_body).to include(
+            orderedItems: [uri.uri_for(followee_bob)],
+            prev: uri.following_uri_for(account, page: 1)
+          )
+          expect(response.parsed_body).not_to have_key(:next)
+        end
+
         context 'when account hides their network' do
           before { account.update(hide_collections: true) }
 

@@ -22,6 +22,24 @@ module Relationships::Follows::Audience
     batches(Queries::FollowingBatch, account_id, [])
   end
 
+  def federation_followers_page(account_id, number:, limit:, excluded_ids: [])
+    federation_page(Queries::FederatedFollowerPage, Queries::FederatedFollowerCount, account_id, number:, limit:, excluded_ids:)
+  end
+
+  def federation_following_page(account_id, number:, limit:, excluded_ids: [])
+    federation_page(Queries::FederatedFollowingPage, Queries::FederatedFollowingCount, account_id, number:, limit:, excluded_ids:)
+  end
+
+  def federation_page(page_query, count_query, account_id, number:, limit:, excluded_ids:)
+    offset = ([number.to_i, 1].max - 1) * limit
+    binds = { account_id: account_id, excluded_ids: excluded_ids.filter_map { |id| Account.cast_id(id) } }
+    ids, total = Account.read do |db|
+      [page_query.call(db, **binds, limit:, offset:), count_query.call(db, **binds)]
+    end
+    Kaminari.paginate_array(ids, total_count: total, limit:, offset:)
+  end
+  private_class_method :federation_page
+
   def local_follower(account_id, available: false)
     query = Queries::LocalFollower
     query = query.variant(:available) if available

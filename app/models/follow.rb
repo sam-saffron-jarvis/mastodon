@@ -105,14 +105,6 @@ class Follow
     def to_h(&block) = to_a.to_h(&block)
     def recent = reorder(id: :desc)
 
-    def page(number)
-      return Kaminari.paginate_array(to_a).page(number) unless @loader
-
-      per_page = Follow.default_per_page
-      PagedCollection.new(nil, @conditions, @parts, @binds, @loader, @create_with)
-        .limit(per_page).offset(([number.to_i, 1].max - 1) * per_page)
-    end
-
     def reorder(ordering = nil)
       return self if ordering.nil?
 
@@ -324,21 +316,6 @@ class Follow
         parts << key
         binds[key] = value
       end
-    end
-  end
-
-  class PagedCollection < Collection
-    include Kaminari::PageScopeMethods
-
-    def default_per_page = Follow.default_per_page
-    def max_per_page = Kaminari.config.max_per_page
-    def max_pages = Kaminari.config.max_pages
-    def limit_value = binds[:limit]
-    def offset_value = binds[:offset]
-
-    def total_count
-      filters = parts.uniq - %i(latest ascending limit offset)
-      Follow.read { |db| Queries::CountCollection.variant(*filters).call(db, **binds.except(:limit, :offset)) }
     end
   end
 
