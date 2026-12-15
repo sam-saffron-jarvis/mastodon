@@ -123,16 +123,6 @@ class Backup
   end
 
   class << self
-    def table_name = 'backups'
-    def primary_key = 'id'
-    def column_names = %w(id dump_content_type dump_file_name dump_file_size dump_updated_at processed created_at updated_at user_id)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
     def instantiate(attributes = {})
       record = new(attributes || {})
       record.send(:mark_persisted)

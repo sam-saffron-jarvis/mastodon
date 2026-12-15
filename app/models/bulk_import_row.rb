@@ -33,16 +33,6 @@ class BulkImportRow
   attribute :bulk_import_id, I
 
   class << self
-    def table_name = 'bulk_import_rows'
-    def primary_key = 'id'
-    def column_names = %w(id data created_at updated_at bulk_import_id)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-    def reflect_on_association(_name) = nil
-
     def instantiate(attributes = {})
       record = new(attributes || {})
       record.send(:mark_persisted)

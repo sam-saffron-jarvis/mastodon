@@ -69,14 +69,6 @@ class BulkImport
   validate :validate_account
 
   class << self
-    def table_name = 'bulk_imports'
-    def primary_key = 'id'
-    def column_names = %w(id finished_at imported_items likely_mismatched missing_status original_filename overwrite processed_items state total_items type created_at updated_at account_id)
-    def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
     def type_code(value) = TYPE_CODES[value.to_s]
     def state_code(value) = STATE_CODES[value.to_s]
     def state_name(code) = STATES[code]
