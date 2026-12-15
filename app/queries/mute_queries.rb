@@ -16,6 +16,7 @@ module MuteQueries
   SQL
 
   ById = one 'SELECT {columns} FROM mutes WHERE id = :id'
+  ExpiredForUpdate = one 'SELECT {columns} FROM mutes WHERE id = :id AND expires_at < :cutoff FOR UPDATE'
 
   ByOwner = many 'SELECT {columns} FROM mutes WHERE account_id = :account_id ORDER BY id ASC'
   ByTarget = many 'SELECT {columns} FROM mutes WHERE target_account_id = :target_account_id ORDER BY id ASC'
@@ -62,9 +63,9 @@ module MuteQueries
     RETURNING {columns}
   SQL
 
-  UpdateExpiry = exec 'UPDATE mutes SET expires_at = :expires_at, updated_at = :now WHERE id = :id'
-  UpdateNotifications = exec 'UPDATE mutes SET hide_notifications = :hide_notifications, updated_at = :now WHERE id = :id'
-  Delete = exec 'DELETE FROM mutes WHERE id = :id'
+  UpdateExpiry = exec 'UPDATE mutes SET expires_at = :expires_at, updated_at = :now WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id'
+  UpdateNotifications = exec 'UPDATE mutes SET hide_notifications = :hide_notifications, updated_at = :now WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id'
+  Delete = exec 'DELETE FROM mutes WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id'
 
   ExcludedIds = column 'SELECT target_account_id FROM mutes WHERE account_id = :account_id'
 
@@ -117,8 +118,8 @@ module MuteQueries
     ORDER BY m.id DESC
   SQL
 
-  ReattributeAccount = exec 'UPDATE mutes SET account_id = :account_id, updated_at = :now WHERE id = :id'
-  ReattributeTarget = exec 'UPDATE mutes SET target_account_id = :target_account_id, updated_at = :now WHERE id = :id'
+  ReattributeAccount = exec 'UPDATE mutes SET account_id = :account_id, updated_at = :now WHERE id = :id AND account_id = :previous_id'
+  ReattributeTarget = exec 'UPDATE mutes SET target_account_id = :target_account_id, updated_at = :now WHERE id = :id AND target_account_id = :previous_id'
 
   PURGE_BATCH_SIZE = 1_000
   fragment :purge_batch_size, PURGE_BATCH_SIZE.to_s

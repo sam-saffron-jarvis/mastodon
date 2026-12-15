@@ -5,6 +5,7 @@ class MuteService < BaseService
     return if account.id == target_account.id
 
     mute = account.mute!(target_account, notifications: notifications, duration: duration)
+    return unless mute
 
     if mute.hide_notifications?
       BlockWorker.perform_async(account.id, target_account.id)

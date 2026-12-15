@@ -4,7 +4,6 @@ class DeleteMuteWorker
   include Sidekiq::Worker
 
   def perform(mute_id)
-    mute = NativeMute.find(mute_id)
-    UnmuteService.new.call(mute.account, mute.target_account) if mute&.expired?
+    NativeMute.with_expired_mute(mute_id) { |mute| UnmuteService.new.call(mute.account, mute.target_account) }
   end
 end

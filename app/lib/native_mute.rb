@@ -114,7 +114,7 @@ module NativeMute
     def hash = [self.class, id].hash
     def destroyed? = @destroyed
     def trigger_transactional_callbacks? = true
-    def before_committed!; end
+    def before_committed!(*, **); end
     def rolledback!(**); end
 
     def committed!(should_run_callbacks: true)
@@ -150,10 +150,20 @@ module NativeMute
       row = run(Queries::Find, account_id:, target_account_id:)
       return nil unless row
 
-      with_cache_invalidation(account_id, target_account_id, id: row.id, destroyed: true) do
-        run(Queries::Delete, id: row.id)
+      affected = with_cache_invalidation(account_id, target_account_id, id: row.id, destroyed: true) do
+        run(Queries::Delete, id: row.id, account_id:, target_account_id:)
       end
-      Mute.new(row).destroyed!
+      Mute.new(row).destroyed! if affected.positive?
+    end
+
+    def with_expired_mute(id)
+      id = id.first if id.is_a?(Array) && id.size == 1
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
+        # An old scheduled job must not delete a renewed mute or a new
+        # replacement row. Hold its expiry predicate through service removal.
+        row = Queries::ExpiredForUpdate.call(db, id: bigint(id), cutoff: Time.now.utc.floor(6))
+        yield Mute.new(row) if row
+      end
     end
 
     def muting?(account_id, other_account)
@@ -265,9 +275,9 @@ module NativeMute
         ApplicationRecord.transaction(requires_new: true) do
           statement, binds =
             if attribute == :account_id
-              [Queries::ReattributeAccount, { id: row.id, account_id:, now: Time.current.floor(6) }]
+              [Queries::ReattributeAccount, { id: row.id, account_id:, previous_id: from_account_id, now: Time.current.floor(6) }]
             else
-              [Queries::ReattributeTarget, { id: row.id, target_account_id: account_id, now: Time.current.floor(6) }]
+              [Queries::ReattributeTarget, { id: row.id, target_account_id: account_id, previous_id: from_account_id, now: Time.current.floor(6) }]
             end
           next if run(statement, **binds).zero?
         end
@@ -419,13 +429,17 @@ module NativeMute
     def refresh(row, notifications, expires_at)
       # Stock saves expiry first (even an unchanged save runs after_commit),
       # then saves a changed notification preference in its own transaction.
-      with_cache_invalidation(row.account_id, row.target_account_id, id: row.id) do
-        run(Queries::UpdateExpiry, id: row.id, expires_at: expires_at&.floor(6), now: Time.current.floor(6)) unless same_instant?(row.expires_at, expires_at)
+      pair = { id: row.id, account_id: row.account_id, target_account_id: row.target_account_id }
+      expiry_updated = with_cache_invalidation(row.account_id, row.target_account_id, id: row.id) do
+        run(Queries::UpdateExpiry, **pair, expires_at: expires_at&.floor(6), now: Time.current.floor(6)) unless same_instant?(row.expires_at, expires_at)
       end
+      return if expiry_updated == 0
+
       if row.hide_notifications != notifications
-        with_cache_invalidation(row.account_id, row.target_account_id, id: row.id) do
-          run(Queries::UpdateNotifications, id: row.id, hide_notifications: notifications, now: Time.current.floor(6))
+        notifications_updated = with_cache_invalidation(row.account_id, row.target_account_id, id: row.id) do
+          run(Queries::UpdateNotifications, **pair, hide_notifications: notifications, now: Time.current.floor(6))
         end
+        return if notifications_updated.zero?
       end
 
       Mute.new(row).tap do |mute|
@@ -448,7 +462,7 @@ module NativeMute
 
     def destroy_dependent(row)
       with_cache_invalidation(row.account_id, row.target_account_id, id: row.id, destroyed: true) do
-        run(Queries::Delete, id: row.id)
+        run(Queries::Delete, id: row.id, account_id: row.account_id, target_account_id: row.target_account_id)
       end
     end
 

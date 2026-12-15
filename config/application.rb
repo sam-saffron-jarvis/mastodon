@@ -465,6 +465,7 @@ module Mastodon
         FollowRequestQueries::ReassignOutgoing
         FollowRequestQueries::ReassignIncoming
         MuteQueries::Insert
+        MuteQueries::ExpiredForUpdate
         MuteQueries::UpdateExpiry
         MuteQueries::UpdateNotifications
         MuteQueries::Delete
