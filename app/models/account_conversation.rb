@@ -41,7 +41,10 @@ class AccountConversation
   end
 
   def participant_accounts
-    @participant_accounts ||= participant_account_ids.filter_map { |id| Account.find_by(id: id) }
+    @participant_accounts ||= begin
+      participants = Account.read { |db| HomeStatusPage.load_authors(db, participant_account_ids) }
+      participant_account_ids.filter_map { |id| participants[id] }
+    end
     @participant_accounts.presence || [account].compact
   end
 
@@ -96,10 +99,8 @@ class AccountConversation
   class Collection
     include Enumerable
 
-    def initialize(account_id, participant_account_id: nil, rows: nil)
+    def initialize(account_id)
       @account_id = account_id
-      @participant_account_id = participant_account_id
-      @rows = rows
     end
 
     def each(&block)
@@ -109,15 +110,10 @@ class AccountConversation
     end
 
     def to_a
-      @to_a ||= if @rows
-                  @rows
-                else
-                  rows = AccountConversation.read do |db|
-                    StatusGraphQueries::AccountConversationsForAccount.call(db, account_id: @account_id)
-                  end
-                  rows.map { |row| AccountConversation.instantiate(row.to_h.stringify_keys) }
-                end
-      @participant_account_id ? @to_a.select { |row| row.participant_account_ids.include?(@participant_account_id) } : @to_a
+      @to_a ||= AccountConversation.read do |db|
+        AccountConversations::Queries::AccountConversationsForAccount.call(db, account_id: @account_id)
+          .map { |row| AccountConversation.instantiate(row.to_h) }
+      end
     end
     alias to_ary to_a
 
@@ -130,46 +126,11 @@ class AccountConversation
     def find(id)
       AccountConversation.find_owned!(@account_id, id)
     end
-
-    def where(condition = nil, *args)
-      if condition.nil?
-        self
-      elsif condition.is_a?(String) && condition.strip == '? = ANY(participant_account_ids)' && args.size == 1
-        Collection.new(@account_id, participant_account_id: args.first.to_i)
-      else
-        raise ArgumentError, "Unsupported AccountConversation condition: #{condition.inspect}"
-      end
-    end
-
-    def in_batches(of: 1000, &block)
-      return BatchEnumerator.new(self, of) unless block
-
-      to_a.each_slice(of) { |batch| yield Collection.new(@account_id, rows: batch) }
-    end
-
-    class BatchEnumerator
-      def initialize(collection, size)
-        @collection = collection
-        @size = size
-      end
-
-      def each
-        return enum_for(:each) unless block_given?
-
-        @collection.to_a.each_slice(@size) { |batch| yield AccountConversation::Collection.new(@collection.instance_variable_get(:@account_id), rows: batch) }
-      end
-
-      def destroy_all
-        @collection.to_a.each(&:destroy)
-        []
-      end
-      alias delete_all destroy_all
-    end
   end
 
   class << self
     def count
-      read { |db| StatusGraphQueries::CountAccountConversations.call(db) }
+      read { |db| AccountConversations::Queries::CountAccountConversations.call(db) }
     end
 
     def where(attributes = {})
@@ -178,7 +139,7 @@ class AccountConversation
         ids = Array(attrs[:id]).map { |id| id.respond_to?(:id) ? id.id : id }
         return ids.filter_map do |id|
           cast = cast_id(id)
-          row = cast && read { |db| StatusGraphQueries::FindAccountConversation.call(db, id: cast) }
+          row = cast && read { |db| AccountConversations::Queries::FindAccountConversation.call(db, id: cast) }
           row && instantiate(row.to_h.stringify_keys)
         end
       end
@@ -190,7 +151,7 @@ class AccountConversation
 
     def find_one(id)
       cast = cast_id(id)
-      row = (read { |db| StatusGraphQueries::FindAccountConversation.call(db, id: cast) } if cast)
+      row = (read { |db| AccountConversations::Queries::FindAccountConversation.call(db, id: cast) } if cast)
       return instantiate(row.to_h.stringify_keys) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountConversation with 'id'=#{id.inspect}"
@@ -201,7 +162,7 @@ class AccountConversation
       if attrs.key?(:account) && attrs.key?(:conversation_id) && attrs.key?(:participant_account_ids)
         account_id = attrs[:account]&.id || attrs[:account_id]
         row = read do |db|
-          StatusGraphQueries::AccountConversationMatching.call(
+          AccountConversations::Queries::AccountConversationMatching.call(
             db, account_id: account_id, conversation_id: attrs[:conversation_id],
             participant_account_ids: Array(attrs[:participant_account_ids]).map(&:to_i).sort
           )
@@ -232,7 +193,7 @@ class AccountConversation
 
     def find_owned!(account_id, id)
       cast = cast_id(id)
-      row = cast && read { |db| StatusGraphQueries::FindAccountConversationForAccount.call(db, id: cast, account_id:) }
+      row = cast && read { |db| AccountConversations::Queries::FindAccountConversationForAccount.call(db, id: cast, account_id:) }
       return instantiate(row.to_h) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountConversation with 'id'=#{id.inspect}"
@@ -250,13 +211,24 @@ class AccountConversation
       lower = lower_id if lower_id && range.cover?(lower_id)
       rows = read do |db|
         if min_id
-          StatusGraphQueries::AccountConversationsByMinId.call(db, account_id: account.id, limit:, min_id: lower, max_id: upper)
+          AccountConversations::Queries::AccountConversationsByMinId.call(db, account_id: account.id, limit:, min_id: lower, max_id: upper)
         else
-          StatusGraphQueries::AccountConversationsByMaxId.call(db, account_id: account.id, limit:, max_id: upper, since_id: lower)
+          AccountConversations::Queries::AccountConversationsByMaxId.call(db, account_id: account.id, limit:, max_id: upper, since_id: lower)
         end
       end
       rows.reverse! if min_id
       rows.map { |row| instantiate(row.to_h).preload_account(account) }
+    end
+
+    def remove_with_participant(account_id, participant_id)
+      after_id = 0
+      loop do
+        rows = read { |db| AccountConversations::Queries::ParticipantBatch.call(db, account_id:, participant_id:, after_id:) }
+        break if rows.empty?
+
+        rows.each { |row| instantiate(row.to_h).destroy! }
+        after_id = rows.last.id
+      end
     end
 
     def add_status(recipient, status)
@@ -268,6 +240,8 @@ class AccountConversation
       conversation.unread = status.account_id != recipient.id
       conversation.save
       conversation
+    rescue Mastodon::Persistence::StaleObjectError
+      retry
     end
 
     def remove_status(recipient, status)
@@ -282,6 +256,8 @@ class AccountConversation
         conversation.save
       end
       conversation
+    rescue Mastodon::Persistence::StaleObjectError
+      retry
     end
 
     def participants_from_status(recipient, status)
@@ -300,26 +276,18 @@ class AccountConversation
     persist_belongs_to_records!([@account, @conversation, @last_status])
     self.account_id = @account.id if @account&.id
     self.conversation_id = @conversation.id if @conversation&.id
-    self.last_status_id = @last_status.id if @last_status&.id
-    binds = {
-      account_id: account_id, conversation_id: conversation_id, last_status_id: last_status_id,
-      lock_version: lock_version || 0, participant_account_ids: participant_account_ids,
-      status_ids: status_ids, unread: unread? || false,
-    }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertAccountConversation.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateAccountConversation.call(db, id: id, **binds.except(:account_id, :conversation_id)) }
-          end
-    row&.to_h&.each { |key, value| public_send(:"#{key}=", value) if self.class.attribute_names.include?(key.to_s) }
-    mark_persisted
-    push_to_streaming_api
-    true
-  rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
+    self.last_status_id = @last_status.id if @last_status&.id && !validate
+    verify_immutable_attributes! if persisted?
 
-    raise
+    self.class.write do |db, transaction|
+      if new_record? || changed?
+        row = persist_conversation(db)
+        row.to_h.each { |key, value| public_send(:"#{key}=", value) }
+        mark_persisted
+      end
+      transaction.after_commit { push_to_streaming_api }
+    end
+    true
   end
 
   def save!(**)
@@ -343,23 +311,48 @@ class AccountConversation
   end
 
   def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteAccountConversation.call(db, id: id) } if persisted?
+    if persisted?
+      verify_immutable_attributes!
+      self.class.write do |db|
+        deleted = AccountConversations::Queries::DeleteAccountConversation.call(db, id:, account_id:, lock_version:)
+        raise Mastodon::Persistence::StaleObjectError.new(self, 'destroy') unless deleted == 1
+      end
+    end
     mark_destroyed
     self
   end
 
+  def unread?
+    !!self[:unread]
+  end
+
   private
+
+  def persist_conversation(db)
+    binds = { account_id:, last_status_id:, lock_version:, participant_account_ids:, status_ids:, unread: unread? }
+    return AccountConversations::Queries::InsertAccountConversation.call(db, conversation_id:, **binds) if new_record?
+
+    row = AccountConversations::Queries::UpdateAccountConversation.call(db, id:, **binds)
+    row || raise(Mastodon::Persistence::StaleObjectError.new(self, 'update'))
+  end
+
+  def verify_immutable_attributes!
+    return unless changes.keys.intersect?(%w(id account_id conversation_id lock_version))
+
+    raise Mastodon::Persistence::StaleObjectError.new(self, 'update')
+  end
 
   def set_last_status
     self.status_ids = Array(status_ids).sort
     self.last_status_id = status_ids.last
+    remove_instance_variable(:@last_status) if defined?(@last_status) && @last_status&.id != last_status_id
   end
 
   def validate_uniqueness
     return unless account_id && conversation_id
 
     row = self.class.read do |db|
-      StatusGraphQueries::AccountConversationMatching.call(
+      AccountConversations::Queries::AccountConversationMatching.call(
         db, account_id: account_id, conversation_id: conversation_id,
         participant_account_ids: participant_account_ids
       )
@@ -380,9 +373,4 @@ class AccountConversation
   def streaming_channel
     "timeline:direct:#{account_id}"
   end
-
-  def unread?
-    !!self[:unread]
-  end
-
 end

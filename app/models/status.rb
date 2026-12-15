@@ -1865,7 +1865,7 @@ class Status
     # from the conversations that actually contain this status, rather than
     # reconstructing the original inboxes from its current mentions.
     self.class.write do |db|
-      rows = StatusGraphQueries::AccountConversationsContainingStatus.call(db, conversation_id: conversation_id, status_id: id)
+      rows = AccountConversations::Queries::AccountConversationsContainingStatus.call(db, conversation_id: conversation_id, status_id: id)
       rows.each do |row|
         entry = AccountConversation.instantiate(row.to_h)
         remaining = entry.status_ids - [id]

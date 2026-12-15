@@ -14,7 +14,7 @@ RSpec.describe 'Owned conversation listing', :clean_committed_records, use_trans
     older = Fabricate(:account_conversation, account: user.account, status_ids: [a.id], participant_account_ids: [other.account_id])
     Fabricate(:account_conversation, account: other.account, status_ids: [b.id], participant_account_ids: [user.account_id])
     labels = conversation_reads { list_conversations }
-    expect(labels.count('StatusGraphQueries::AccountConversationsByMaxId')).to eq(1)
+    expect(labels.count('AccountConversations::Queries::AccountConversationsByMaxId')).to eq(1)
     expect(labels.count('HomeStatusPageQueries::Related')).to eq(1)
     expect(labels.count('HomeStatusPageQueries::Payloads')).to eq(1)
 

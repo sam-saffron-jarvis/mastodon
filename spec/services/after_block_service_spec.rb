@@ -48,4 +48,14 @@ RSpec.describe AfterBlockService do
       }.from([status.id.to_s, other_account_status.id.to_s, other_account_reblog.id.to_s]).to([other_account_status.id.to_s])
     end
   end
+
+  it 'removes only the blocker’s conversations containing the blocked participant' do
+    removed = Fabricate(:account_conversation, account:, participant_account_ids: [target_account.id])
+    unrelated = Fabricate(:account_conversation, account:)
+    foreign = Fabricate(:account_conversation, participant_account_ids: [target_account.id])
+
+    subject
+
+    expect(AccountConversation.where(id: [removed.id, unrelated.id, foreign.id])).to contain_exactly(unrelated, foreign)
+  end
 end

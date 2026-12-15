@@ -23,7 +23,7 @@ class AfterBlockService < BaseService
   end
 
   def clear_conversations!
-    AccountConversation.where(account: @account).where('? = ANY(participant_account_ids)', @target_account.id).in_batches.destroy_all
+    AccountConversation.remove_with_participant(@account.id, @target_account.id)
   end
 
   def clear_notifications!

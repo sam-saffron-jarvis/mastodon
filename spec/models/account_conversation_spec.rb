@@ -92,4 +92,40 @@ RSpec.describe AccountConversation do
       expect(described_class.where(id: conversation.id).count).to eq 0
     end
   end
+
+  describe 'standalone persistence', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'rejects stale updates and deletes without replacing the newer state' do
+      entry = Fabricate(:account_conversation)
+      stale = described_class.find(entry.id)
+      with_standalone_writer do
+        entry.update!(unread: true)
+        expect { stale.update!(status_ids: []) }.to raise_error(Mastodon::Persistence::StaleObjectError)
+        expect { stale.destroy! }.to raise_error(Mastodon::Persistence::StaleObjectError)
+      end
+
+      expect(entry.reload).to have_attributes(unread: true, lock_version: 1, status_ids: entry.status_ids)
+    end
+
+    it 'only publishes a subscribed conversation after the owning transaction commits' do
+      entry = Fabricate(:account_conversation)
+      redis.set("subscribed:timeline:direct:#{entry.account_id}", 1)
+      with_standalone_writer do |source|
+        source.transaction do
+          entry.update!(unread: true)
+          expect(PushConversationWorker.jobs).to be_empty
+          raise Mastodon::Persistence::Rollback
+        end
+        expect(PushConversationWorker.jobs).to be_empty
+        expect(entry.reload).to have_attributes(unread: false, lock_version: 0)
+
+        source.transaction do
+          entry.update!(unread: true)
+          expect(PushConversationWorker.jobs).to be_empty
+        end
+        expect(PushConversationWorker).to have_enqueued_sidekiq_job(entry.id).once
+      end
+    end
+  end
 end

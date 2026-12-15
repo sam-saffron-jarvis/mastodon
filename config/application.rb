@@ -386,8 +386,8 @@ module Mastodon
         StatusGraphQueries::InsertPreviewCardTrend StatusGraphQueries::UpdatePreviewCardTrend StatusGraphQueries::DeletePreviewCardTrend
         StatusGraphQueries::InsertPreviewCardProvider StatusGraphQueries::UpdatePreviewCardProvider StatusGraphQueries::DeletePreviewCardProvider
         StatusGraphQueries::InsertCustomEmoji StatusGraphQueries::UpdateCustomEmoji StatusGraphQueries::DeleteCustomEmoji
-        StatusGraphQueries::AccountConversationsContainingStatus
-        StatusGraphQueries::InsertAccountConversation StatusGraphQueries::UpdateAccountConversation StatusGraphQueries::DeleteAccountConversation
+        AccountConversations::Queries::AccountConversationsContainingStatus
+        AccountConversations::Queries::InsertAccountConversation AccountConversations::Queries::UpdateAccountConversation AccountConversations::Queries::DeleteAccountConversation
         FeaturedCollections::Queries::InsertCollection FeaturedCollections::Queries::UpdateCollection FeaturedCollections::Queries::DeleteCollection
         FeaturedCollections::Queries::InsertCollectionItem FeaturedCollections::Queries::UpdateCollectionItem FeaturedCollections::Queries::DeleteCollectionItem
         FeaturedCollections::Queries::IncrementCollectionItemCount FeaturedCollections::Queries::PruneMissing
