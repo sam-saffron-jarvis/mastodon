@@ -55,7 +55,12 @@ class SessionActivation
     def last(*) = @rows.last(*)
     def size = @rows.size
     alias length size
-    def count(*a, &b) = a.empty? && !b ? @rows.size : @rows.count(*a, &b)
+    def count(*a, &b)
+      return @rows.count(*a, &b) if a.any? || b
+      return @rows.size if @conditions.empty?
+
+      SessionActivation.where(@conditions).to_a.size
+    end
     def find(id)
       cast = Integer(id.to_s, 10)
       @rows.find { |r| r.id == cast } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SessionActivation with 'id'=#{id.inspect}")
