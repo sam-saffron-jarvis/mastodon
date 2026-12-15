@@ -15,6 +15,7 @@ class Account
   include Paperclip::Validators
   include Attachmentable
   include Redisable
+  include Account::Counters
   include Account::StatusesSearch
 
   BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
@@ -2044,102 +2045,6 @@ class Account
     association(:user).target = value
     value.association(:account).target = self if value.respond_to?(:association)
     self.user_id = value&.id if respond_to?(:user_id=)
-  end
-
-  def account_stat
-    if @account_stat_reader
-      return @account_stat_reader.call(self)
-    end
-
-    loaded, value = preloaded_value(:account_stat)
-    return value if loaded && !value.nil?
-    return build_account_stat if loaded && value.nil?
-
-    live = AccountStat.for_account(id)
-    if live
-      association(:account_stat).target = live
-      live
-    else
-      build_account_stat
-    end
-  end
-
-  def build_account_stat(attributes = {})
-    stat = AccountStat.new({ account_id: id }.merge(attributes))
-    association(:account_stat).target = stat
-    stat
-  end
-
-  def create_account_stat!(attributes = {})
-    build_account_stat(attributes).tap(&:save!)
-  end
-
-  def with_account_stat_reader(reader)
-    previous = @account_stat_reader
-    @account_stat_reader = reader
-    yield
-  ensure
-    @account_stat_reader = previous
-  end
-
-  def statuses_count = account_stat&.statuses_count
-  def statuses_count=(value)
-    account_stat.statuses_count = value
-  end
-
-  def following_count = account_stat&.following_count
-  def following_count=(value)
-    account_stat.following_count = value
-  end
-
-  def followers_count = account_stat&.followers_count
-  def followers_count=(value)
-    account_stat.followers_count = value
-  end
-
-  def last_status_at = account_stat&.last_status_at
-
-  def increment_count!(key, status_created_at: nil)
-    update_count!(key, 1, status_created_at:)
-  end
-
-  def increment_status_count_with_qsql!(status_created_at:)
-    return increment_count!(:statuses_count, status_created_at:) if association(:account_stat).loaded? || AccountStat.current_scope
-
-    status_created_at = normalized_status_created_at(status_created_at).getutc.floor(6)
-    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NativeStatusCreationQueries::IncrementAccountStatusCount.call(db, account_id: id, status_created_at:)
-    end
-    nil
-  end
-
-  def decrement_count!(key)
-    update_count!(key, -1)
-  end
-
-  def update_count!(key, value, status_created_at: nil)
-    raise ArgumentError, "Invalid key #{key}" unless ALLOWED_COUNTER_KEYS.include?(key)
-    raise ArgumentError, 'Do not call update_count! on dirty objects' if association(:account_stat).loaded? && account_stat&.changed? && account_stat.changed_attribute_names_to_save == %w(id)
-
-    stat = updated_account_stat(key, value.to_i, status_created_at:)
-    if association(:account_stat).loaded?
-      account_stat.id = stat.id if account_stat.new_record?
-      account_stat.reload
-    end
-    stat
-  end
-
-  ALLOWED_COUNTER_KEYS = %i(statuses_count following_count followers_count).freeze
-
-  def normalized_status_created_at(status_created_at)
-    return Time.now.utc if status_created_at.nil? || status_created_at > Time.now.utc
-
-    status_created_at
-  end
-
-  def updated_account_stat(key, value, status_created_at: nil)
-    status_created_at = normalized_status_created_at(status_created_at)
-    AccountStat.apply_delta(account_id: id, key: key, delta: value, status_created_at: status_created_at)
   end
 
   def deletion_request

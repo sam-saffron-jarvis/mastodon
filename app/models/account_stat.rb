@@ -201,17 +201,20 @@ class AccountStat
       record
     end
 
-    def apply_delta(account_id:, key:, delta:, status_created_at: nil)
-      query = case key.to_sym
+    def apply_delta(account_id:, key:, delta:, status_created_at: nil, snapshot: nil)
+      query = case key
               when :statuses_count then AccountStatQueries::UpsertStatusesCount
               when :following_count then AccountStatQueries::UpsertFollowingCount
               when :followers_count then AccountStatQueries::UpsertFollowersCount
               else raise ArgumentError, "Invalid key #{key}"
               end
       binds = { account_id: account_id, delta: delta.to_i }
-      binds[:status_created_at] = (status_created_at || Time.now.utc) if key.to_sym == :statuses_count
+      if key == :statuses_count
+        now = Time.now.utc
+        binds[:status_created_at] = status_created_at && status_created_at < now ? status_created_at : now
+      end
       row = write { |db| query.call(db, **binds) }
-      instantiate(row.to_h.transform_keys(&:to_s))
+      snapshot ? snapshot.refresh_counters(row) : instantiate(row)
     end
 
     private
@@ -250,13 +253,24 @@ class AccountStat
   end
   private :init_from_row
 
-  def init_with_attributes(attributes)
-    attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key.to_s) }
-    @new_record = false
-    @destroyed = false
-    @original_attributes = current_attributes
-    @saved_changes = {}
-    self
+  # All three upserts RETURN the complete row. Refresh the object the caller
+  # already holds without a second SELECT (or a second view of concurrent data).
+  def refresh_counters(row)
+    transaction = ApplicationRecord.current_transaction
+    if transaction.open?
+      prior = [@attributes, @original_attributes, @new_record, @destroyed, @preloaded]
+      generation = @counter_generation || 0
+      @counter_generation = generation + 1
+      transaction.after_rollback do
+        # A discarded savepoint restores its own baseline; if several writes
+        # roll back together only the earliest snapshot should survive.
+        next if generation >= @counter_generation
+
+        @attributes, @original_attributes, @new_record, @destroyed, @preloaded = prior
+        @counter_generation = generation
+      end
+    end
+    init_from_row(row.to_h.stringify_keys)
   end
 
   def [](attribute)
