@@ -18,25 +18,6 @@ module FollowRecommendationQueries
     LIMIT 1
   SQL
 
-  Rows = many <<~SQL
-    SELECT r.account_id, r.rank, r.reason, r.stale
-    FROM global_follow_recommendations r
-    LEFT JOIN account_summaries s ON s.account_id = r.account_id
-    WHERE (:account_id::bigint IS NULL OR r.account_id = :account_id::bigint)
-      AND (cardinality(:account_ids::bigint[]) = 0 OR r.account_id = ANY(:account_ids::bigint[]))
-      AND (:stale::boolean IS NULL OR r.stale = :stale::boolean)
-      AND (NOT :unsupressed::boolean OR NOT EXISTS (
-        SELECT 1 FROM follow_recommendation_suppressions fs
-        WHERE fs.account_id = r.account_id
-      ))
-      AND (NOT :require_summary::boolean OR s.account_id IS NOT NULL)
-    ORDER BY
-      CASE WHEN :locale::varchar IS NOT NULL AND s.language = :locale::varchar THEN 0 ELSE 1 END ASC,
-      CASE WHEN :order_rank_desc::boolean THEN r.rank END DESC NULLS LAST,
-      r.account_id ASC
-    LIMIT :limit OFFSET :offset
-  SQL
-
   fragment :admin_candidates, <<~SQL.squish
     FROM global_follow_recommendations r
     JOIN accounts a ON a.id = r.account_id
@@ -71,14 +52,6 @@ module FollowRecommendationQueries
   Insert = one <<~SQL
     INSERT INTO global_follow_recommendations (account_id, rank, reason, stale)
     VALUES (:account_id, :rank, :reason::varchar[], :stale)
-    RETURNING account_id, rank, reason, stale
-  SQL
-
-  Upsert = one <<~SQL
-    INSERT INTO global_follow_recommendations (account_id, rank, reason, stale)
-    VALUES (:account_id, :rank, :reason::varchar[], :stale)
-    ON CONFLICT (account_id) DO UPDATE
-    SET rank = EXCLUDED.rank, reason = EXCLUDED.reason, stale = EXCLUDED.stale
     RETURNING account_id, rank, reason, stale
   SQL
 
@@ -124,10 +97,4 @@ module FollowRecommendationQueries
 
   DeleteStale = exec 'DELETE FROM global_follow_recommendations WHERE stale = TRUE'
 
-  DeleteWhere = exec <<~SQL
-    DELETE FROM global_follow_recommendations r
-    WHERE (:account_id::bigint IS NULL OR r.account_id = :account_id::bigint)
-      AND (cardinality(:account_ids::bigint[]) = 0 OR r.account_id = ANY(:account_ids::bigint[]))
-      AND (:stale::boolean IS NULL OR r.stale = :stale::boolean)
-  SQL
 end

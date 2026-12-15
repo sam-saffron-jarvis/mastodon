@@ -708,11 +708,9 @@ module Mastodon
       suggestion_dismissal_write: %w(FollowRecommendationMuteQueries::Insert).freeze,
       follow_recommendation_write: %w(
         FollowRecommendationQueries::Insert
-        FollowRecommendationQueries::Upsert
         FollowRecommendationQueries::MarkStale
         FollowRecommendationQueries::Refresh
         FollowRecommendationQueries::DeleteStale
-        FollowRecommendationQueries::DeleteWhere
         FollowRecommendationSuppressionQueries::Insert
         FollowRecommendationSuppressionQueries::UpdateAccountId
         FollowRecommendationSuppressionQueries::Delete

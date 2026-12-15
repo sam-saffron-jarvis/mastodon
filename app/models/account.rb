@@ -1223,7 +1223,7 @@ class Account
   end
 
   def follow_recommendation
-    FollowRecommendation.find_by(account_id: id)
+    FollowRecommendation.for_account(id)
   end
 
   def reach_filter

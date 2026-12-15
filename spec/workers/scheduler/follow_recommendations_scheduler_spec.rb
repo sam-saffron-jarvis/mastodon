@@ -8,7 +8,7 @@ RSpec.describe Scheduler::FollowRecommendationsScheduler do
   describe '#perform', :clean_committed_records, use_transactional_tests: false do
     include_context 'with the standalone writer'
 
-    it 'publishes eligible recommendations with their reasons and removes suppressed and stale rows' do
+    it 'publishes eligible recommendations with their reasons and removes suppressed and stale rows', :aggregate_failures do
       popular = make_target
       suppressed = make_target
       blocked = make_target(locked: true)
@@ -21,12 +21,13 @@ RSpec.describe Scheduler::FollowRecommendationsScheduler do
 
       expect(AccountSummary.for_account(popular.id).language).to eq('en')
       expect(AccountSummary.for_account(blocked.id)).to be_nil
-      expect(FollowRecommendation.all).to contain_exactly(
-        have_attributes(account_id: popular.id, rank: a_value_within(0.0001).of(5.0 / 6), reason: ['most_followed'], stale: false)
-      )
+      expect(FollowRecommendation.count).to eq(1)
+      expect(FollowRecommendation.for_account(popular.id)).to have_attributes(rank: a_value_within(0.0001).of(5.0 / 6), reason: ['most_followed'], stale: false)
+      expect(FollowRecommendation.for_account(stale.id)).to be_nil
+      expect(FollowRecommendation.for_account(suppressed.id)).to be_nil
     end
 
-    it 'counts live interactions but ignores interactions on discarded statuses' do
+    it 'counts live interactions but ignores interactions on discarded statuses', :aggregate_failures do
       live = make_target
       discarded = make_target
       record_interactions(live)
@@ -34,9 +35,8 @@ RSpec.describe Scheduler::FollowRecommendationsScheduler do
 
       with_standalone_writer { worker.perform }
 
-      expect(FollowRecommendation.all).to contain_exactly(
-        have_attributes(account_id: live.id, reason: ['most_interactions'], stale: false)
-      )
+      expect(FollowRecommendation.count).to eq(1)
+      expect(FollowRecommendation.for_account(live.id)).to have_attributes(reason: ['most_interactions'], stale: false)
     end
 
     it 'does not create a recommendation without enough active followers or interactions' do
@@ -47,10 +47,10 @@ RSpec.describe Scheduler::FollowRecommendationsScheduler do
 
       with_standalone_writer { worker.perform }
 
-      expect(FollowRecommendation.all).to be_empty
+      expect(FollowRecommendation.count).to eq(0)
     end
 
-    it 'leaves the previously published recommendations unchanged if refresh fails' do
+    it 'leaves the previously published recommendations unchanged if refresh fails', :aggregate_failures do
       popular = make_target
       previous = make_target
       active_followers([popular])
@@ -59,9 +59,8 @@ RSpec.describe Scheduler::FollowRecommendationsScheduler do
 
       expect { with_standalone_writer { worker.perform } }.to raise_error(IOError, 'forced refresh failure')
 
-      expect(FollowRecommendation.all).to contain_exactly(
-        have_attributes(account_id: previous.id, reason: ['most_followed'], stale: false)
-      )
+      expect(FollowRecommendation.count).to eq(1)
+      expect(FollowRecommendation.for_account(previous.id)).to have_attributes(reason: ['most_followed'], stale: false)
     end
 
     def make_target(**attributes)
