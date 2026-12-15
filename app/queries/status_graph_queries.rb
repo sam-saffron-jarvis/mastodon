@@ -687,12 +687,13 @@ module StatusGraphQueries
 
   MediaCollection = many <<~SQL
     SELECT * FROM media_attachments WHERE TRUE
-      /*account_id*/ /*scheduled_status_id*/ /*status_id*/ /*status_null*/ /*ids*/ /*id*/
+      /*account_id*/ /*account_null*/ /*scheduled_status_id*/ /*status_id*/ /*status_null*/ /*ids*/ /*id*/
       /*attached*/ /*local*/ /*shortcode*/
     ORDER BY id ASC
   SQL
   MediaCollection
     .optional(:account_id, 'AND account_id = :account_id')
+    .optional(:account_null, 'AND account_id IS NULL')
     .optional(:scheduled_status_id, 'AND scheduled_status_id = :scheduled_status_id')
     .optional(:status_id, 'AND status_id = :status_id')
     .optional(:status_null, 'AND status_id IS NULL')

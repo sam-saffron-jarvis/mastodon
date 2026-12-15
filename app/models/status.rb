@@ -523,7 +523,7 @@ class Status
 
     def build(attributes = {})
       media = MediaAttachment.new(attributes, status: @owner)
-      push(media)
+      push(media) unless include?(media)
       yield media if block_given?
       media
     end
@@ -539,6 +539,11 @@ class Status
     return @media_attachments if defined?(@media_attachments)
 
     @media_attachments = MediaList.new(self, id ? graph_list(StatusGraphQueries::MediaForStatus, id, MediaAttachment) : [])
+  end
+
+  def preload_draft_media_attachment(media)
+    attachments = media_attachments
+    attachments.push(media) unless attachments.include?(media)
   end
 
   def preload_media_attachments(records)

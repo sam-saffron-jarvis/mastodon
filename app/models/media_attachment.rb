@@ -231,7 +231,14 @@ class MediaAttachment
 
     def where(attributes = {})
       attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] = @account_id if attrs.key?(:account) && !attrs.key?(:account_id) && @account_id
+      attrs[:account_id] = attrs.delete(:account) if attrs.key?(:account) && !attrs.key?(:account_id)
+      if @account_id && attrs.key?(:account_id)
+        attrs[:id] = [] unless cast_record_id(attrs.delete(:account_id)) == @account_id
+      end
+      if @conditions.key?(:id) && attrs.key?(:id)
+        old_ids = Array(@conditions[:id]).filter_map { |id| cast_record_id(id) }
+        attrs[:id] = Array(attrs[:id]).filter_map { |id| cast_record_id(id) } & old_ids
+      end
       Collection.new(account_id: @account_id, conditions: @conditions.merge(attrs), scopes: @scopes)
     end
 
@@ -246,9 +253,12 @@ class MediaAttachment
         @conditions.each do |key, value|
           case key
           when :account_id
-            next if @account_id && value.to_i == @account_id.to_i
-            parts << :account_id
-            binds[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
+            if value.nil?
+              parts << :account_null
+            else
+              parts << :account_id
+              binds[:account_id] = cast_record_id(value)
+            end
           when :scheduled_status_id
             parts << :scheduled_status_id
             binds[:scheduled_status_id] = value
@@ -263,7 +273,7 @@ class MediaAttachment
             parts << :shortcode
             binds[:shortcode] = value
           when :id
-            ids = Array(value).filter_map { |id| MediaAttachment.cast_id(id.respond_to?(:id) ? id.id : id) }.uniq
+            ids = Array(value).filter_map { |id| cast_record_id(id) }.uniq
             if ids.empty?
               return []
             elsif ids.size == 1
@@ -274,7 +284,7 @@ class MediaAttachment
               binds[:ids] = ids
             end
           else
-            raise ArgumentError, "Unsupported MediaAttachment condition: #{attributes.inspect}"
+            raise ArgumentError, "Unsupported MediaAttachment condition: #{key.inspect}"
           end
         end
         query = parts.empty? ? StatusGraphQueries::MediaCollection : StatusGraphQueries::MediaCollection.variant(*parts)
@@ -282,6 +292,11 @@ class MediaAttachment
           .map { |row| MediaAttachment.instantiate(row.to_h.stringify_keys) }
       end
     end
+    def cast_record_id(value)
+      MediaAttachment.cast_id(value.respond_to?(:id) ? value.id : value)
+    end
+    private :cast_record_id
+
     alias to_ary to_a
     def each(&block)
       return to_a.each unless block
@@ -406,6 +421,7 @@ class MediaAttachment
     super(attrs)
     self.file = file_io if file_io
     self.thumbnail = thumbnail_io if thumbnail_io
+    status.preload_draft_media_attachment(self) if status&.new_record?
   end
 
   def run_paperclip_callbacks(_callback)
@@ -862,7 +878,11 @@ class MediaAttachment
         return for_status_ids(ids)
       end
       if attrs.keys == [:account_id]
-        return Collection.new(account_id: attrs[:account_id].respond_to?(:id) ? attrs[:account_id].id : attrs[:account_id])
+        value = attrs[:account_id]
+        account_id = cast_id(value.respond_to?(:id) ? value.id : value)
+        return Collection.new(conditions: { account_id: nil }) if value.nil?
+
+        return account_id ? Collection.new(account_id: account_id) : Collection.new(conditions: { id: [] })
       end
       if attrs.keys == [:scheduled_status_id]
         return read { |db| StatusGraphQueries::MediaByScheduledStatus.call(db, scheduled_status_id: attrs[:scheduled_status_id]) }
