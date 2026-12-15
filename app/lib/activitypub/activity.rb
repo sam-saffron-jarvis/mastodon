@@ -154,7 +154,7 @@ class ActivityPub::Activity
   end
 
   def follow_from_object
-    @follow_from_object ||= ::Follow.find_by(target_account: @account, uri: object_uri) unless object_uri.nil?
+    @follow_from_object ||= ::Follow.find_incoming_by_uri(@account.id, object_uri) unless object_uri.nil?
   end
 
   def feature_request_from_object
@@ -178,7 +178,7 @@ class ActivityPub::Activity
   end
 
   def followed_by_local_accounts?
-    @account.passive_relationships.exists? || (@options[:relayed_through_actor].is_a?(Account) && @options[:relayed_through_actor].passive_relationships&.exists?)
+    ::Follow.has_followers?(@account.id) || (@options[:relayed_through_actor].is_a?(Account) && ::Follow.has_followers?(@options[:relayed_through_actor].id))
   end
 
   def requested_through_relay?

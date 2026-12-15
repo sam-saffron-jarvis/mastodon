@@ -95,7 +95,7 @@ class AccountSearchService < BaseService
     end
 
     def following_ids
-      @following_ids ||= @account.active_relationships.pluck(:target_account_id) + [@account.id]
+      @following_ids ||= Follow.followed_account_ids(@account.id) + [@account.id]
     end
   end
 

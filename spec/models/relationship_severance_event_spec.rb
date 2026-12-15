@@ -13,7 +13,7 @@ RSpec.describe RelationshipSeveranceEvent do
     end
 
     it 'imports the follow relationships with the expected direction' do
-      event.import_from_active_follows!(local_account.active_relationships)
+      event.import_from_active_follows!(Follow.each_outgoing(local_account.id))
 
       relationships = event.severed_relationships.to_a
       expect(relationships.size).to eq 1
@@ -28,7 +28,7 @@ RSpec.describe RelationshipSeveranceEvent do
     end
 
     it 'imports the follow relationships with the expected direction' do
-      event.import_from_passive_follows!(local_account.passive_relationships)
+      event.import_from_passive_follows!(Follow.each_incoming(local_account.id))
 
       relationships = event.severed_relationships.to_a
       expect(relationships.size).to eq 1

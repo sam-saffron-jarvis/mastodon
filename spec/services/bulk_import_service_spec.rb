@@ -28,7 +28,7 @@ RSpec.describe BulkImportService do
 
       it 'does not immediately change who the account follows, enqueues workers, sends follow requests after worker run' do
         expect { subject.call(import) }
-          .to_not(change { account.reload.active_relationships.to_a })
+          .to_not(change { Follow.each_outgoing(account.id).to_a })
 
         expect(row_worker_job_args)
           .to match_array(rows.map(&:id))
@@ -61,7 +61,7 @@ RSpec.describe BulkImportService do
 
       it 'updates the existing follow relationship as expected and unfollows user not on list, enqueues workers, sends follow reqs after worker run' do
         expect { subject.call(import) }
-          .to change { Follow.where(account: account, target_account: followed).pick(:show_reblogs, :notify, :languages) }.from([true, false, nil]).to([false, true, ['en']])
+          .to change { Follow.find_pair(account, followed).attributes.values_at('show_reblogs', 'notify', 'languages') }.from([true, false, nil]).to([false, true, ['en']])
 
         expect(account)
           .to_not be_following(to_be_unfollowed)

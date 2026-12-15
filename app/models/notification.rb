@@ -316,6 +316,7 @@ class Notification
     return @activity_record = AccountRelationshipSeveranceEvent.lookup(activity_id) if activity_type == 'AccountRelationshipSeveranceEvent'
     return @activity_record = AccountWarning.lookup(activity_id) if activity_type == 'AccountWarning'
     return @activity_record = GeneratedAnnualReport.lookup(activity_id) if activity_type == 'GeneratedAnnualReport'
+    return @activity_record = follow if activity_type == 'Follow'
 
     klass = activity_class
     @activity_record = klass && klass.respond_to?(:find_by) ? klass.find_by(id: activity_id) : nil
@@ -420,7 +421,7 @@ class Notification
   def follow
     return @follow if defined?(@follow)
 
-    @follow = Follow.find_by(id: activity_id)
+    @follow = Follow.lookup(activity_id)
   end
 
   def poll

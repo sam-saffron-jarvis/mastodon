@@ -29,7 +29,7 @@ RSpec.describe 'API V1 Accounts FollowerAccounts' do
     end
 
     it 'uses the edge for this profile even if a follower followed someone else later', :aggregate_failures do
-      edge = Follow.find_by(account_id: bob.id, target_account_id: account.id)
+      edge = Follow.find_pair_by_ids(bob.id, account.id)
       bob.follow!(Fabricate(:account))
 
       get "/api/v1/accounts/#{account.id}/followers", params: { limit: 1 }, headers: headers

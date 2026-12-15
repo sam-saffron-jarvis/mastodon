@@ -490,7 +490,6 @@ module Mastodon
         Relationships::Follows::Queries::InsertWithId
         Relationships::Follows::Queries::UpdateAll
         Relationships::Follows::Queries::Delete
-        Relationships::Follows::Queries::DeleteSelected
         Relationships::Follows::Queries::LockForRevocation
         FollowRequestQueries::ByPair[locked]
         FollowRequestQueries::LockForAuthorization

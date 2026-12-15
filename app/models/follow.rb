@@ -42,283 +42,6 @@ class Follow
   attribute :rate_limit, :boolean, default: false
   attribute :bypass_follow_limit, :boolean, default: false
 
-  class Collection
-    include Enumerable
-    attr_reader :conditions, :parts, :binds
-
-    def initialize(rows = nil, conditions = {}, parts = [], binds = {}, loader = nil, create_with = {})
-      @rows = rows
-      @conditions = conditions.dup
-      @parts = parts.dup
-      @binds = binds.dup
-      @loader = loader
-      @create_with = create_with
-    end
-
-    def each(&b) = to_a.each(&b)
-    def to_a
-      @rows ||= @loader ? @loader.call(self) : []
-    end
-    alias to_ary to_a
-    def loaded? = !@rows.nil?
-    def load
-      to_a
-      self
-    end
-    def empty? = to_a.empty?
-    def any?(*a, &b) = to_a.any?(*a, &b)
-    def first = to_a.first
-    def last = to_a.last
-    def size = to_a.size
-    alias length size
-    def count(*a, &b)
-      return to_a.count(*a, &b) if a.any? || b
-      @rows = nil if @loader
-
-      to_a.size
-    end
-    def exists?(conditions = nil)
-      return any? if conditions.nil?
-
-      where(conditions).any?
-    end
-    def find_by(conditions)
-      where(conditions).first
-    end
-    def find_by!(conditions)
-      find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Follow')
-    end
-    def find(id)
-      to_a.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}")
-    end
-    def find_each(&b) = to_a.each(&b)
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-    def in_batches(of: 1000, &block)
-      return enum_for(:in_batches, of:) unless block
-
-      to_a.each_slice(of.to_i) { |batch| yield Collection.new(batch) }
-    end
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def ids = pluck(:id)
-    def to_h(&block) = to_a.to_h(&block)
-    def recent = reorder(id: :desc)
-
-    def reorder(ordering = nil)
-      return self if ordering.nil?
-
-      if ordering == :id || ordering == 'id' || (ordering.is_a?(Hash) && ordering.keys.map(&:to_s) == ['id'])
-        dir = ordering.is_a?(Hash) ? ordering.values.first.to_s : 'asc'
-        dup_collection.tap do |scope|
-          scope.parts.reject! { |part| %i(latest ascending).include?(part) }
-          scope.parts << (dir == 'desc' ? :latest : :ascending)
-        end
-      else
-        self
-      end
-    end
-    def order(ordering)
-      reorder(ordering)
-    end
-    def limit(value)
-      dup_collection.tap { |c| c.send(:parts) << :limit; c.send(:binds)[:limit] = value.to_i }
-    end
-    def offset(value)
-      dup_collection.tap { |c| c.send(:parts) << :offset; c.send(:binds)[:offset] = value.to_i }
-    end
-    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      c = recent
-      if max_id.present?
-        c.send(:parts) << :id_lt
-        c.send(:binds)[:max_id] = max_id.to_i
-      end
-      if since_id.present?
-        c.send(:parts) << :id_gt
-        c.send(:binds)[:since_id] = since_id.to_i
-      end
-      c.limit(limit)
-    end
-    def joins(*)
-      raise NotImplementedError, 'Follow joins require an explicit query'
-    end
-    def merge(*)
-      raise NotImplementedError, 'Follow merge requires an explicit query'
-    end
-    def or(other)
-      Collection.new(to_a + (other.respond_to?(:to_a) ? other.to_a : [])).uniq_by_id
-    end
-    def uniq_by_id
-      Collection.new(to_a.uniq(&:id))
-    end
-    def where(conditions = nil, *args)
-      if (conditions.respond_to?(:to_sql) || conditions.is_a?(String))
-        sql = conditions.respond_to?(:to_sql) ? conditions.to_sql : conditions
-        if sql.to_s.include?("DATE_PART('year'") && sql.to_s.include?('created_at')
-          return dup_collection.tap do |c|
-            c.send(:parts) << :created_year
-            c.send(:binds)[:year] = args.first.to_i
-          end
-        end
-        raise NotImplementedError, 'unsupported Follow SQL condition'
-      end
-      return self if conditions.nil?
-
-      dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-    end
-    def not(conditions)
-      dup_collection.tap do |scope|
-        conditions.each do |key, value|
-          unless %i(account_id target_account_id).include?(key.to_sym)
-            raise NotImplementedError, "unsupported negated Follow filter #{key}"
-          end
-
-          ids = Array(value).filter_map { |id| Account.cast_id(id) }
-          next if ids.empty?
-
-          if @loader
-            part = :"except_#{key}s"
-            scope.parts << part
-            scope.binds[part] = (Array(scope.binds[part]) + ids).uniq
-          else
-            filtered = scope.to_a.reject { |follow| ids.include?(follow.public_send(key)) }
-            scope.instance_variable_set(:@rows, filtered)
-          end
-        end
-      end
-    end
-
-    def create_with(attrs)
-      dup_collection.tap { |c| c.instance_variable_set(:@create_with, attrs) }
-    end
-    def find_or_create_by(conditions, &block)
-      existing = find_by(conditions)
-      return existing if existing
-
-      record = build_record(conditions)
-      yield record if block
-      record.save
-      record
-    end
-    def find_or_create_by!(conditions, &block)
-      existing = find_by(conditions)
-      return existing if existing
-
-      record = build_record(conditions)
-      yield record if block
-      record.save!(recover_pair_conflict: true)
-      record
-    rescue PairConflict
-      find_by!(conditions)
-    end
-    def build(attrs = {})
-      raise ArgumentError, 'cannot build from a non-scalar follow scope' if parts.intersect?(%i(id_null account_ids target_account_ids except_account_ids except_target_account_ids))
-
-      attributes = @create_with.symbolize_keys.merge(attrs.symbolize_keys)
-      %i(account target_account).each do |name|
-        foreign_key = :"#{name}_id"
-        if conditions.key?(name) || conditions.key?(foreign_key)
-          attributes.delete(name)
-          attributes.delete(foreign_key)
-        end
-      end
-      Follow.new(attributes.merge(conditions))
-    end
-    def create(attrs = {}, &block)
-      record = build(attrs)
-      yield record if block
-      record.save
-      record
-    end
-    def create!(attrs = {}, &block)
-      record = build(attrs)
-      yield record if block
-      record.save!
-      record
-    end
-    def destroy_all
-      to_a.each(&:destroy)
-    end
-
-    def delete_all
-      selected_ids = ids
-      return 0 if selected_ids.empty?
-
-      affected = Follow.write { |db| Queries::DeleteSelected.call(db, ids: selected_ids) }
-      @rows = nil
-      affected
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    protected
-
-    attr_reader :loader
-
-    def dup_collection
-      self.class.new(@loader ? nil : @rows, @conditions, @parts, @binds, @loader, @create_with)
-    end
-
-    private
-
-    def build_record(conditions)
-      build(conditions)
-    end
-
-    def apply_conditions(conditions)
-      conditions.each do |key, value|
-        case key.to_sym
-        when :id
-          apply_id_filter(:id, :ids, value)
-        when :account, :account_id
-          apply_id_filter(:account_id, :account_ids, value)
-        when :target_account, :target_account_id
-          apply_id_filter(:target_account_id, :target_account_ids, value)
-        when :uri
-          apply_filter(:uri, value)
-        when :notify
-          apply_filter(:notify, ActiveModel::Type::Boolean.new.cast(value))
-        when :show_reblogs
-          raise NotImplementedError unless value == false
-
-          parts << :show_reblogs_false
-        else
-          raise NotImplementedError, "unsupported Follow filter #{key}"
-        end
-      end
-      @rows = nil
-    end
-
-    def apply_id_filter(singular, plural, value)
-      if value.is_a?(Array)
-        ids = value.filter_map { |item| cast_id(item) }
-        ids &= binds[plural] if binds.key?(plural)
-        parts << plural
-        binds[plural] = ids
-      elsif (id = cast_id(value))
-        apply_filter(singular, id)
-      else
-        parts << :id_null
-      end
-    end
-
-    def cast_id(value)
-      Account.cast_id(value.is_a?(Account) ? value.id : value)
-    end
-
-    def apply_filter(key, value)
-      if binds.key?(key) && binds[key] != value
-        # Chained predicates are ANDed, never replace an owner or target.
-        parts << :id_null
-      else
-        parts << key
-        binds[key] = value
-      end
-    end
-  end
-
   class << self
     def table_name = 'follows'
     def i18n_scope = :activerecord
@@ -349,60 +72,99 @@ class Follow
     end
 
     def find(id)
-      cast = Account.cast_id(id)
-      row = cast && read { |db| Queries::Find.call(db, id: cast) }
-      return instantiate(row) if row
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}")
+    end
 
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Follow with 'id'=#{id.inspect}"
+    def lookup(id)
+      cast = Account.cast_id(id)
+      return unless cast
+
+      instantiate(read { |db| Queries::Find.call(db, id: cast) })
     end
 
     def find_pair(account, target_account)
-      account_id = account.id
-      target_account_id = target_account.id
-      return unless account_id && target_account_id
-
-      row = read { |db| Queries::FindPair.call(db, account_id:, target_account_id:) }
-      return unless row
-
-      instantiate(row).tap do |follow|
+      find_pair_by_ids(account.id, target_account.id)&.tap do |follow|
         follow.account = account
         follow.target_account = target_account
       end
     end
 
-    def find_by(attributes)
-      return find(attributes) unless attributes.is_a?(Hash)
+    def find_pair_by_ids(account_id, target_account_id)
+      return unless account_id && target_account_id
 
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.size == 1 && attrs.key?(:id)
-        return nil if attrs[:id].nil?
+      instantiate(read { |db| Queries::FindPair.call(db, account_id:, target_account_id:) })
+    end
 
-        return find(attrs[:id])
+    def find_outgoing_by_uri(account_id, uri)
+      instantiate(read { |db| Queries::FindOutgoingByUri.call(db, account_id:, uri:) })
+    end
+
+    def find_incoming_by_uri(account_id, uri)
+      instantiate(read { |db| Queries::FindIncomingByUri.call(db, account_id:, uri:) })
+    end
+
+    def incoming_count(account_id)
+      read { |db| Queries::IncomingEdgeCount.call(db, account_id:) }
+    end
+
+    def has_followers?(account_id)
+      read { |db| Queries::HasIncomingEdge.call(db, account_id:) }
+    end
+
+    def followed_account_ids(account_id)
+      read { |db| Queries::FollowedAccountIds.call(db, account_id:) }
+    end
+
+    def followed_ids_in(account_id, ids)
+      read { |db| Queries::FollowedIdsIn.call(db, account_id:, ids: cast_account_ids(ids)) }
+    end
+
+    def languages_for_targets(account_id, ids)
+      read { |db| Queries::LanguagesForTargets.call(db, account_id:, ids: cast_account_ids(ids)) }.to_h
+    end
+
+    def targets_with_hidden_reblogs(account_id, ids)
+      read { |db| Queries::TargetsWithHiddenReblogs.call(db, account_id:, ids: cast_account_ids(ids)) }
+    end
+
+    def edges_between_viewer_and_targets(account_id, ids)
+      read { |db| Queries::EdgesBetweenViewerAndTargets.call(db, account_id:, ids: cast_account_ids(ids)) }
+    end
+
+    def followed_by_any?(account_id, sources)
+      ids = cast_account_ids(sources)
+      return false if ids.empty?
+
+      read { |db| Queries::HasIncomingEdgeFrom.call(db, account_id:, ids:) }
+    end
+
+    def outgoing_batches(account_id)
+      edge_batches(AccountPurgeQueries::OutgoingFollows, account_id:)
+    end
+
+    def incoming_batches(account_id)
+      edge_batches(AccountPurgeQueries::IncomingFollows, account_id:)
+    end
+
+    def each_outgoing(account_id, &block)
+      return enum_for(__method__, account_id) unless block
+
+      outgoing_batches(account_id).each { |edges| edges.each(&block) }
+    end
+
+    def each_incoming(account_id, &block)
+      return enum_for(__method__, account_id) unless block
+
+      incoming_batches(account_id).each { |edges| edges.each(&block) }
+    end
+
+    def each_incoming_from(account_id, sources)
+      ids = cast_account_ids(sources)
+      return if ids.empty?
+
+      edge_batches(Queries::SelectedIncomingBatch, account_id:, ids:).each do |edges|
+        edges.each { |edge| yield edge }
       end
-      where(attrs).first
-    rescue Mastodon::Persistence::RecordNotFound
-      nil
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Follow')
-    end
-
-    def recent
-      where.reorder(id: :desc)
-    end
-
-    def where(conditions = nil)
-      normalized = (conditions || {}).transform_keys(&:to_sym)
-      base = Collection.new(nil, normalized, [], {}, method(:load_collection))
-      base = base.where(conditions) if conditions && !conditions.empty?
-      base
-    end
-
-    def exists?(conditions = {})
-      return false if conditions == false
-
-      where(conditions.is_a?(Hash) ? conditions : { id: conditions }).exists?
     end
 
     def create(attributes = nil)
@@ -417,15 +179,26 @@ class Follow
       record
     end
 
-    def load_collection(collection)
-      parts = collection.send(:parts).uniq
-      binds = collection.send(:binds)
-      rows = if parts.empty?
-               read { |db| Queries::Collection.call(db) }
-             else
-               read { |db| Queries::Collection.variant(*parts).call(db, **binds) }
-             end
-      rows.map { |row| instantiate(row) }
+    private
+
+    def cast_account_ids(ids)
+      Array(ids).filter_map { |id| Account.cast_id(id.is_a?(Account) ? id.id : id) }.uniq
+    end
+
+    def edge_batches(query, **binds)
+      Enumerator.new do |batches|
+        args = binds.merge(limit: 1000)
+        loop do
+          statement = args.key?(:after_id) ? query.variant(:after) : query
+          rows = read { |db| statement.call(db, **args) }
+          break if rows.empty?
+
+          batches << rows.map { |row| instantiate(row) }
+          break if rows.size < args[:limit]
+
+          args[:after_id] = rows.last.id
+        end
+      end
     end
   end
 

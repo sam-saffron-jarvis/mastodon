@@ -133,7 +133,7 @@ RSpec.describe FollowService do
       end
 
       it 'changes languages' do
-        expect(Follow.find_by(account: sender, target_account: bob)&.languages).to match_array %w(en es)
+        expect(Follow.find_pair(sender, bob)&.languages).to match_array %w(en es)
       end
     end
   end

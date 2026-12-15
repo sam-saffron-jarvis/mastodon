@@ -17,7 +17,7 @@ RSpec.describe 'Typed unfollow authorization', :clean_committed_records, inline_
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: target.id.to_s, following: false, requested: false)
-    expect(Follow.exists?(follow.id)).to be(false)
+    expect(Follow.lookup(follow.id)).to be_nil
     expect(UnmergeWorker).to have_enqueued_sidekiq_job(target.id, user.account_id, 'home').once
 
     post path, headers: headers
@@ -34,6 +34,6 @@ RSpec.describe 'Typed unfollow authorization', :clean_committed_records, inline_
     post path, headers: headers
 
     expect(response).to have_http_status(:forbidden)
-    expect(Follow.exists?(follow.id)).to be(true)
+    expect(Follow.lookup(follow.id)).to be_present
   end
 end

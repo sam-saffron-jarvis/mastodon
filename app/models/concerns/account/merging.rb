@@ -17,7 +17,7 @@ module Account::Merging
     move(Report, account_id: old_id) { |row| row.update!(account_id: id) }
     move(Tombstone, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     FavouriteRepository.reattribute(old_id, id)
-    move(Follow, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
+    move_rows(Follow.each_outgoing(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     FollowRequests.reassign!(old_id, id, :outgoing)
     move(Block, account_id: old_id) { |row| row.update_attribute(:account_id, id) }
     NativeMute.reattribute(:account_id, old_id, id)
@@ -35,7 +35,7 @@ module Account::Merging
     reattribute_notification_senders(Notification, old_id, id)
     reattribute_notification_senders(NotificationPermission, old_id, id)
     reattribute_notification_senders(NotificationRequest, old_id, id)
-    move(Follow, target_account_id: old_id) { |row| row.update_attribute(:target_account_id, id) }
+    move_rows(Follow.each_incoming(old_id), :target_account_id, old_id) { |row| row.update_attribute(:target_account_id, id) }
     FollowRequests.reassign!(old_id, id, :incoming)
     move(Block, target_account_id: old_id) { |row| row.update_attribute(:target_account_id, id) }
     NativeMute.reattribute(:target_account_id, old_id, id)

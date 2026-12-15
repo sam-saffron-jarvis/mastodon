@@ -18,7 +18,7 @@ RSpec.describe FollowRequests do
 
       described_class.authorize!(request)
 
-      follow = source.active_relationships.sole
+      follow = Follow.each_outgoing(source.id).to_a.sole
       expect(follow).to have_attributes(show_reblogs: false, notify: true, languages: %w(en fr), uri: request.uri)
       expect(list.list_accounts.sole).to have_attributes(id: membership_id, follow_request_id: nil, follow_id: follow.id)
       expect([source.reload.following_count, target.reload.followers_count]).to eq([1, 1])

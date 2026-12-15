@@ -32,7 +32,7 @@ class SuspendAccountService < BaseService
     # counterpart to this operation, i.e. you can't then force a remote
     # account to re-follow you, so this part is not reversible.
 
-    Follow.where(account: @account).find_in_batches do |follows|
+    Follow.outgoing_batches(@account.id).each do |follows|
       ActivityPub::DeliveryWorker.push_bulk(follows) do |follow|
         [serialize_payload(follow, ActivityPub::RejectFollowSerializer).to_json, follow.target_account_id, @account.inbox_url]
       end

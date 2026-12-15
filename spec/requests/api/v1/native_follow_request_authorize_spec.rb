@@ -19,7 +19,7 @@ RSpec.describe 'Typed follow request acceptance', :clean_committed_records, use_
 
     authorize_follow(sender)
 
-    follow = Follow.find_by!(account: sender, target_account: user.account)
+    follow = Follow.find_pair(sender, user.account)
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: sender.id.to_s, followed_by: true)
     expect(follow).to have_attributes(show_reblogs: false, notify: true)

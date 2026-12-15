@@ -688,8 +688,8 @@ class FeedManager
     end
 
     crutches[:following]            = crutches_following(receiver_id, statuses, list)
-    crutches[:languages]            = Follow.where(account_id: receiver_id, target_account_id: statuses.map(&:account_id)).pluck(:target_account_id, :languages).to_h
-    crutches[:hiding_reblogs]       = Follow.where(account_id: receiver_id, target_account_id: statuses.filter_map { |s| s.account_id if s.reblog? }, show_reblogs: false).pluck(:target_account_id).index_with(true)
+    crutches[:languages]            = Follow.languages_for_targets(receiver_id, statuses.map(&:account_id))
+    crutches[:hiding_reblogs]       = Follow.targets_with_hidden_reblogs(receiver_id, statuses.filter_map { |s| s.account_id if s.reblog? }).index_with(true)
     crutches[:blocking]             = Block.blocked_ids(receiver_id, check_for_blocks).index_with(true)
     crutches[:muting]               = NativeMute.crutch_ids(receiver_id, check_for_blocks).index_with(true)
     crutches[:domain_blocking]      = AccountDomainBlock.blocked_domains(receiver_id, statuses.flat_map { |s| [s.account.domain, s.reblog&.account&.domain] }).index_with(true)
@@ -710,7 +710,7 @@ class FeedManager
 
   def crutches_following(recipient_id, statuses, list)
     if list.blank? || list.show_followed?
-      Follow.where(account_id: recipient_id, target_account_id: statuses.filter_map(&:in_reply_to_account_id)).pluck(:target_account_id).index_with(true)
+      Follow.followed_ids_in(recipient_id, statuses.filter_map(&:in_reply_to_account_id)).index_with(true)
     elsif list.show_list?
       account_ids = statuses.filter_map(&:in_reply_to_account_id)
       return {} if account_ids.empty?

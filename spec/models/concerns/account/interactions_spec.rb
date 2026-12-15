@@ -186,7 +186,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when following target_account' do
       it 'returns destroyed Follow' do
-        account.active_relationships.create(target_account: target_account)
+        Follow.create(account: account, target_account: target_account)
         expect(subject).to be_a Follow
         expect(subject).to be_destroyed
       end
@@ -303,7 +303,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when following target_account' do
       before do
-        account.active_relationships.create(target_account: target_account)
+        Follow.create(account: account, target_account: target_account)
       end
 
       it 'returns true' do
@@ -335,7 +335,7 @@ RSpec.describe Account, 'interactions' do
 
     context 'when followed by target_account' do
       it 'returns true' do
-        account.passive_relationships.create(account: target_account)
+        Follow.create(account: target_account, target_account: account)
         expect(subject).to be true
       end
     end

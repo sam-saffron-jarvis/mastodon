@@ -143,7 +143,7 @@ class UserMailer < Devise::Mailer
     @tags = Trends.tags.query.allowed.limit(5).to_a
     @tag_authors = welcome_tag_authors(@tags.map(&:id).uniq)
     @has_account_fields = @resource.account.display_name.present? || @resource.account.note.present? || @resource.account.avatar.present?
-    @has_active_relationships = @resource.account.active_relationships.exists?
+    @has_active_relationships = @resource.account.following_anyone?
     @has_statuses = Status.account_has_statuses?(@resource.account.id)
 
     I18n.with_locale(locale) do

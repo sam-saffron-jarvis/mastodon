@@ -72,9 +72,7 @@ class ArFixedHomeTimeline
     following = account_ids.index_with(false)
     followers = account_ids.index_with(false)
 
-    Follow.where(account_id: viewer_id, target_account_id: account_ids)
-          .or(Follow.where(account_id: account_ids, target_account_id: viewer_id))
-          .pluck(:account_id, :target_account_id).each do |source_id, target_id|
+    Follow.edges_between_viewer_and_targets(viewer_id, account_ids).each do |source_id, target_id|
       following[target_id] = true if source_id == viewer_id
       followers[source_id] = true if target_id == viewer_id
     end

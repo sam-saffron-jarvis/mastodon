@@ -472,7 +472,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   end
 
   def responds_to_followed_account?
-    !replied_to_status.nil? && (replied_to_status.account.local? || replied_to_status.account.passive_relationships.exists?)
+    !replied_to_status.nil? && (replied_to_status.account.local? || ::Follow.has_followers?(replied_to_status.account_id))
   end
 
   def addresses_local_accounts?

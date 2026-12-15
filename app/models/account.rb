@@ -1120,8 +1120,8 @@ class Account
     cleanup_dependency(GeneratedAnnualReport) { GeneratedAnnualReport.delete_for_account(id) }
     cleanup_dependency(AccountDeletionRequest) { AccountDeletionRequest.delete_for_account(id) }
     cleanup_dependency(FollowRecommendationSuppression) { FollowRecommendationSuppression.remove_for_accounts([id]) }
-    cleanup_dependency(Follow) { Follow.where(account_id: id).destroy_all }
-    cleanup_dependency(Follow) { Follow.where(target_account_id: id).destroy_all }
+    cleanup_dependency(Follow) { Follow.each_outgoing(id, &:destroy) }
+    cleanup_dependency(Follow) { Follow.each_incoming(id, &:destroy) }
     cleanup_dependency(Block) { Block.outgoing(id).each(&:destroy) }
     cleanup_dependency(Block) { Block.incoming(id).each(&:destroy) }
     cleanup_dependency(BulkImport) { BulkImport.delete_for_account(id) }
@@ -1307,8 +1307,6 @@ class Account
   end
   def migrations = AccountMigration::Collection.new(self)
   def domain_blocks = AccountDomainBlock.where(account_id: id)
-  def active_relationships = Follow.where(account_id: id)
-  def passive_relationships = Follow.where(target_account_id: id)
   def severed_relationships = SeveredRelationship.for_local_account(id)
   def account_aliases = AccountAlias.where(account_id: id) rescue []
 
@@ -1410,7 +1408,7 @@ class Account
   end
 
   def local_followers_count
-    Follow.where(target_account_id: id).count
+    Follow.incoming_count(id)
   end
 
   def to_webfinger_s

@@ -27,7 +27,7 @@ RSpec.describe 'Account unfollow effects', :clean_committed_records, use_transac
     request_unfollow
     expect(response).to have_http_status(200)
     expect(response.parsed_body).to include(following: false, requested: false, endorsed: false)
-    expect(Follow.exists?(follow.id)).to be(false)
+    expect(Follow.lookup(follow.id)).to be_nil
     expect(AccountPin.exists?(pin.id)).to be(false)
     expect(Notification.exists?(notification.id)).to be(false)
     expect(Lists::Membership.exists?(id: membership.id)).to be(false)

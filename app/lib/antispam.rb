@@ -68,7 +68,7 @@ class Antispam
 
   def suspicious_reply_or_mention?
     account_ids = ([@status.in_reply_to_account_id] + @status.mentions.map(&:account_id)).uniq
-    !Follow.exists?(account_id: account_ids, target_account_id: @status.account.id)
+    !Follow.followed_by_any?(@status.account.id, account_ids)
   end
 
   def report_if_needed!

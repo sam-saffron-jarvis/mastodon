@@ -112,7 +112,7 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
 
     Account.transaction do
       AuthorizeFollowService.new.call(local, recipient, notify_recipient: true)
-      follow = Follow.find_by!(account: local, target_account: recipient)
+      follow = Follow.find_pair(local, recipient)
       expect(follow).to have_attributes(show_reblogs: false, notify: true, languages: ['en'])
       expect(Lists::Membership.find(membership.id)).to have_attributes(follow_id: follow.id, follow_request_id: nil)
       expect(FollowRequests.find(request.id)).to be_nil
@@ -120,7 +120,7 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
       expect(LocalNotificationWorker).not_to have_received(:perform_async)
     end
 
-    follow = Follow.find_by!(account: local, target_account: recipient)
+    follow = Follow.find_pair(local, recipient)
     expect(MergeWorker).to have_enqueued_sidekiq_job(recipient.id, local.id, 'home').once
     expect(MergeWorker).to have_enqueued_sidekiq_job(recipient.id, list.id, 'list').once
     expect(LocalNotificationWorker).to have_received(:perform_async).with(recipient.id, follow.id, 'Follow', 'follow').once

@@ -42,15 +42,27 @@ RSpec.describe Follow do
     end
   end
 
-  describe '.recent' do
-    let!(:follow_earlier) { Fabricate(:follow) }
-    let!(:follow_later) { Fabricate(:follow) }
+  describe 'federated following pages' do
+    it 'uses newest follow edges first and excludes only the supplied targets', :aggregate_failures do
+      owner = Fabricate(:account)
+      older = Fabricate(:follow, account: owner)
+      newer = Fabricate(:follow, account: owner)
+      Fabricate(:follow)
 
-    it 'sorts with most recent follows first' do
-      results = described_class.recent
+      audience = Relationships::Follows::Audience
+      expect(audience.federation_following_page(owner.id, number: 1, limit: 2)).to eq([newer.target_account_id, older.target_account_id])
+      expect(audience.federation_following_page(owner.id, number: 1, limit: 2, excluded_ids: [newer.target_account_id])).to eq([older.target_account_id])
+    end
+  end
 
-      expect(results.size).to eq 2
-      expect(results).to eq [follow_later, follow_earlier]
+  describe 'federation URI ownership' do
+    it 'does not return an edge for a different owner or direction', :aggregate_failures do
+      edge = Fabricate(:follow, uri: 'https://example.test/follows/1')
+
+      expect(described_class.find_outgoing_by_uri(edge.account_id, edge.uri)).to eq(edge)
+      expect(described_class.find_incoming_by_uri(edge.target_account_id, edge.uri)).to eq(edge)
+      expect(described_class.find_incoming_by_uri(edge.account_id, edge.uri)).to be_nil
+      expect(described_class.find_outgoing_by_uri(edge.target_account_id, edge.uri)).to be_nil
     end
   end
 

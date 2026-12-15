@@ -147,7 +147,7 @@ RSpec.describe 'Account follow behavior', :clean_committed_records, use_transact
     post "/api/v1/accounts/#{actor.id}/follow", headers: headers
 
     expect(response).to have_http_status(:forbidden)
-    expect(actor.active_relationships).to be_empty
+    expect(Follow.each_outgoing(actor.id).to_a).to be_empty
   end
 
   context 'with a locked local target' do

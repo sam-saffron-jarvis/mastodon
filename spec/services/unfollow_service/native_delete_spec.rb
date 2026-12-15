@@ -35,7 +35,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     expect(UnmergeWorker).to receive(:push_bulk).with([list.id]).once.ordered.and_call_original
 
     expect(unfollow).to have_attributes(id: follow.id, destroyed?: true)
-    expect(Follow.exists?(follow.id)).to be(false)
+    expect(Follow.lookup(follow.id)).to be_nil
     expect(AccountPin.exists?(pin.id)).to be(false)
     expect(Lists::Membership.exists?(id: membership.id)).to be(false)
     expect(follower.reload.following_count).to eq(0)
@@ -54,7 +54,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     end
 
     expect { unfollow }.to raise_error(RuntimeError, 'delete acknowledgement failure')
-    expect(Follow.exists?(follow.id)).to be(true)
+    expect(Follow.lookup(follow.id)).to be_present
     expect(Notification.exists?(notification.id)).to be(true)
     expect(Lists::Membership.exists?(id: membership.id)).to be(true)
     expect(UnmergeWorker.jobs).to be_empty
@@ -63,7 +63,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
   it 'handles a concurrent delete without checking a pending request', :aggregate_failures do
     follow_id = follow.id
     allow(Lists::List).to receive(:owned_ids_with_member).and_wrap_original do |lookup, *args|
-      Follow.where(id: follow_id).delete_all
+      ApplicationRecord.connection.exec_delete('DELETE FROM follows WHERE id = $1', 'Remove stale follow fixture', [follow_id])
       lookup.call(*args)
     end
     expect(FollowRequests).to_not receive(:find_pair)
@@ -103,12 +103,12 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
     Follow.transaction do
       expect(unfollow).to have_attributes(id: follow_id, destroyed?: true)
-      expect(Follow.exists?(follow_id)).to be(false)
+      expect(Follow.lookup(follow_id)).to be_nil
       expect(UnmergeWorker.jobs).to be_empty
       raise Mastodon::Persistence::Rollback
     end
 
-    expect(Follow.exists?(follow_id)).to be(true)
+    expect(Follow.lookup(follow_id)).to be_present
     expect(Notification.exists?(notification.id)).to be(true)
     expect(Lists::Membership.exists?(id: membership.id)).to be(true)
     expect(follower.reload.following_count).to eq(1)
@@ -134,7 +134,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
       expect { unfollow }.to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost unfollow COMMIT acknowledgement')
 
-      expect(Follow.exists?(follow_id)).to be(false)
+      expect(Follow.lookup(follow_id)).to be_nil
       expect(follower.reload.following_count).to eq(0)
       expect(followee.reload.followers_count).to eq(0)
       expect(unfollow).to be_nil

@@ -9,7 +9,7 @@ class FollowMigrationService < FollowService
   def call(source_account, target_account, old_target_account, bypass_locked: false)
     @old_target_account = old_target_account
 
-    @original_follow = source_account.active_relationships.find_by(target_account: old_target_account)
+    @original_follow = Follow.find_pair(source_account, old_target_account)
     reblogs          = @original_follow&.show_reblogs?
     notify           = @original_follow&.notify?
     languages        = @original_follow&.languages

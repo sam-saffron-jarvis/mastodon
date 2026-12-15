@@ -21,7 +21,7 @@ class ActivityPub::Activity::Follow < ActivityPub::Activity
     end
 
     # Fast-forward repeat follow requests
-    existing_follow = ::Follow.find_by(account: @account, target_account: target_account)
+    existing_follow = ::Follow.find_pair(@account, target_account)
     unless existing_follow.nil?
       existing_follow.update!(uri: @json['id'])
       AuthorizeFollowService.new.reply_to_existing_follow(@account, target_account, uri: @json['id'])

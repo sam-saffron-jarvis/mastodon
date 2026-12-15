@@ -98,8 +98,8 @@ RSpec.describe MoveWorker do
     it 'updates the source and target account followers counts' do
       subject.perform(source_account.id, target_account.id)
 
-      expect(source_account.reload.followers_count).to eq(source_account.passive_relationships.count)
-      expect(target_account.reload.followers_count).to eq(target_account.passive_relationships.count)
+      expect(source_account.reload.followers_count).to eq(Follow.incoming_count(source_account.id))
+      expect(target_account.reload.followers_count).to eq(Follow.incoming_count(target_account.id))
     end
   end
 

@@ -121,8 +121,10 @@ class DeleteAccountService < BaseService
     # to access toots it would receive because it follows local accounts,
     # we have to force it to unfollow them.
 
-    ActivityPub::DeliveryWorker.push_bulk(Follow.where(account: @account)) do |follow|
-      [serialize_payload(follow, ActivityPub::RejectFollowSerializer).to_json, follow.target_account_id, @account.inbox_url]
+    Follow.outgoing_batches(@account.id).each do |edges|
+      ActivityPub::DeliveryWorker.push_bulk(edges) do |follow|
+        [serialize_payload(follow, ActivityPub::RejectFollowSerializer).to_json, follow.target_account_id, @account.inbox_url]
+      end
     end
   end
 
@@ -133,8 +135,10 @@ class DeleteAccountService < BaseService
     # follow relationships are severed to avoid confusion and potential issues
     # if the remote account gets un-suspended.
 
-    ActivityPub::DeliveryWorker.push_bulk(Follow.where(target_account: @account)) do |follow|
-      [serialize_payload(follow, ActivityPub::UndoFollowSerializer).to_json, follow.account_id, @account.inbox_url]
+    Follow.incoming_batches(@account.id).each do |edges|
+      ActivityPub::DeliveryWorker.push_bulk(edges) do |follow|
+        [serialize_payload(follow, ActivityPub::UndoFollowSerializer).to_json, follow.account_id, @account.inbox_url]
+      end
     end
   end
 

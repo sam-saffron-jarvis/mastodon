@@ -27,7 +27,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
         it 'creates a follow from sender to recipient' do
           expect(sender.following?(recipient)).to be true
-          expect(sender.active_relationships.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(Follow.find_pair(sender, recipient).uri).to eq 'foo'
         end
 
         it 'does not create a follow request' do
@@ -59,7 +59,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
         it 'creates a follow from sender to recipient' do
           expect(sender.following?(recipient)).to be true
-          expect(sender.active_relationships.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(Follow.find_pair(sender, recipient).uri).to eq 'foo'
         end
 
         it 'does not create a follow request' do
@@ -103,7 +103,7 @@ RSpec.describe ActivityPub::Activity::Follow do
 
     context 'when a follow relationship already exists' do
       before do
-        sender.active_relationships.create!(target_account: recipient, uri: 'bar')
+        Follow.create!(account: sender, target_account: recipient, uri: 'bar')
       end
 
       context 'with an unlocked account' do
@@ -112,7 +112,7 @@ RSpec.describe ActivityPub::Activity::Follow do
         end
 
         it 'correctly sets the new URI' do
-          expect(sender.active_relationships.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(Follow.find_pair(sender, recipient).uri).to eq 'foo'
         end
 
         it 'does not create a follow request' do
@@ -127,7 +127,7 @@ RSpec.describe ActivityPub::Activity::Follow do
         end
 
         it 'correctly sets the new URI' do
-          expect(sender.active_relationships.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(Follow.find_pair(sender, recipient).uri).to eq 'foo'
         end
 
         it 'does not create a follow request' do
@@ -142,7 +142,7 @@ RSpec.describe ActivityPub::Activity::Follow do
         end
 
         it 'correctly sets the new URI' do
-          expect(sender.active_relationships.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(Follow.find_pair(sender, recipient).uri).to eq 'foo'
         end
 
         it 'does not create a follow request' do
@@ -157,7 +157,7 @@ RSpec.describe ActivityPub::Activity::Follow do
         end
 
         it 'correctly sets the new URI' do
-          expect(sender.active_relationships.find_by(target_account: recipient).uri).to eq 'foo'
+          expect(Follow.find_pair(sender, recipient).uri).to eq 'foo'
         end
 
         it 'does not create a follow request' do

@@ -55,7 +55,7 @@ class FeedInsertWorker
     return false if @type != :home || @status.reblog? || (@status.reply? && @status.in_reply_to_account_id != @status.account_id) ||
       update? || filter_result == :filter
 
-    Follow.find_by(account: @follower, target_account: @status.account)&.notify?
+    Follow.find_pair(@follower, @status.account)&.notify?
   end
 
   def perform_push

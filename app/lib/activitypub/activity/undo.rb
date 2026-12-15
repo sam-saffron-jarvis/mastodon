@@ -52,7 +52,7 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
       return true
     end
 
-    follow = @account.active_relationships.find_by(uri: object_uri)
+    follow = ::Follow.find_outgoing_by_uri(@account.id, object_uri)
 
     if follow.present?
       follow.destroy
@@ -89,7 +89,7 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def undo_accept
-    ::Follow.find_by(target_account: @account, uri: target_uri)&.revoke_request!
+    ::Follow.find_incoming_by_uri(@account.id, target_uri)&.revoke_request!
   end
 
   def undo_follow

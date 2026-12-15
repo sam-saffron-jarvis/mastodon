@@ -78,33 +78,36 @@ module Relationships
       FederatedFollowerPage = column 'SELECT f.account_id {federated_follower_edges} ORDER BY f.id DESC LIMIT :limit OFFSET :offset'
       FederatedFollowingPage = column 'SELECT f.target_account_id {federated_following_edges} ORDER BY f.id DESC LIMIT :limit OFFSET :offset'
 
-      fragment :collection_source, <<~SQL
-        FROM follows f
-        WHERE TRUE /*id*/ /*id_null*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
-          /*uri*/ /*show_reblogs_false*/ /*notify*/ /*created_year*/ /*id_lt*/ /*id_gt*/
-          /*except_account_ids*/ /*except_target_account_ids*/
+      FindOutgoingByUri = one 'SELECT {follow_columns} FROM follows f WHERE f.account_id = :account_id AND f.uri = :uri'
+      FindIncomingByUri = one 'SELECT {follow_columns} FROM follows f WHERE f.target_account_id = :account_id AND f.uri = :uri'
+      IncomingEdgeCount = value 'SELECT count(*) FROM follows WHERE target_account_id = :account_id'
+      HasIncomingEdge = value 'SELECT EXISTS (SELECT 1 FROM follows WHERE target_account_id = :account_id)'
+      FollowedAccountIds = column 'SELECT target_account_id FROM follows WHERE account_id = :account_id'
+      FollowedIdsIn = column <<~SQL
+        SELECT target_account_id FROM follows WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[])
       SQL
-      Collection = many 'SELECT {follow_columns} {collection_source} /*order*/ /*limit*/ /*offset*/'
+      LanguagesForTargets = tuples <<~SQL
+        SELECT target_account_id, languages FROM follows WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[])
+      SQL
+      TargetsWithHiddenReblogs = column <<~SQL
+        SELECT target_account_id FROM follows
+        WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[]) AND show_reblogs = FALSE
+      SQL
+      EdgesBetweenViewerAndTargets = tuples <<~SQL
+        SELECT account_id, target_account_id FROM follows
+        WHERE (account_id = :account_id AND target_account_id = ANY(:ids::bigint[]))
+           OR (target_account_id = :account_id AND account_id = ANY(:ids::bigint[]))
+      SQL
+      HasIncomingEdgeFrom = value <<~SQL
+        SELECT EXISTS (SELECT 1 FROM follows WHERE target_account_id = :account_id AND account_id = ANY(:ids::bigint[]))
+      SQL
+      SelectedIncomingBatch = many <<~SQL
+        SELECT {follow_columns} FROM follows f
+        WHERE f.target_account_id = :account_id AND f.account_id = ANY(:ids::bigint[])
+          /*after*/ ORDER BY f.id LIMIT :limit
+      SQL
+      SelectedIncomingBatch.optional(:after, 'AND f.id > :after_id')
 
-      Collection.optional(:id, 'AND f.id = :id')
-        .optional(:id_null, 'AND FALSE')
-        .optional(:ids, 'AND f.id = ANY(:ids::bigint[])')
-        .optional(:account_id, 'AND f.account_id = :account_id')
-        .optional(:account_ids, 'AND f.account_id = ANY(:account_ids::bigint[])')
-        .optional(:target_account_id, 'AND f.target_account_id = :target_account_id')
-        .optional(:target_account_ids, 'AND f.target_account_id = ANY(:target_account_ids::bigint[])')
-        .optional(:uri, 'AND f.uri = :uri')
-        .optional(:show_reblogs_false, 'AND f.show_reblogs = FALSE')
-        .optional(:notify, 'AND f.notify = :notify')
-        .optional(:except_account_ids, 'AND f.account_id <> ALL(:except_account_ids::bigint[])')
-        .optional(:except_target_account_ids, 'AND f.target_account_id <> ALL(:except_target_account_ids::bigint[])')
-        .optional(:created_year, "AND DATE_PART('year', f.created_at) = :year")
-        .optional(:id_lt, 'AND f.id < :max_id')
-        .optional(:id_gt, 'AND f.id > :since_id')
-        .optional(:latest, order: 'ORDER BY f.id DESC')
-        .optional(:ascending, order: 'ORDER BY f.id ASC')
-        .optional(:limit, 'LIMIT :limit')
-        .optional(:offset, 'OFFSET :offset')
       Insert = one <<~SQL
         INSERT INTO follows (languages, notify, show_reblogs, uri, created_at, updated_at, account_id, target_account_id)
         VALUES (:languages::varchar[], :notify, :show_reblogs, :uri, :created_at, :updated_at, :account_id, :target_account_id)
@@ -132,7 +135,6 @@ module Relationships
           AND uri IS NOT DISTINCT FROM :uri FOR UPDATE
       SQL
       Delete = exec 'DELETE FROM follows WHERE id = :id'
-      DeleteSelected = exec 'DELETE FROM follows WHERE id = ANY(:ids::bigint[])'
     end
   end
 end
