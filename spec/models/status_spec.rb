@@ -9,6 +9,18 @@ RSpec.describe Status do
   let(:bob)   { Fabricate(:account, username: 'bob') }
   let(:other) { Fabricate(:status, account: bob, text: 'Skulls for the skull god! The enemy\'s gates are sideways!') }
 
+  describe '.find_by_author_uri' do
+    it 'matches only the author and ignores discarded statuses', :aggregate_failures do
+      remote = Fabricate(:remote_account)
+      status = Fabricate(:status, account: remote)
+      expect(described_class.find_by_author_uri(remote.id, status.uri)).to eq(status)
+      expect(described_class.find_by_author_uri(alice.id, status.uri)).to be_nil
+
+      status.update_column(:deleted_at, Time.current)
+      expect(described_class.find_by_author_uri(remote.id, status.uri)).to be_nil
+    end
+  end
+
   describe '.find_for_account!' do
     it 'finds only kept statuses owned by the requested account', :aggregate_failures do
       expect(described_class.find_for_account!(alice.id, subject.id.to_s)).to eq(subject)

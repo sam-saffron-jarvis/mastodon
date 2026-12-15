@@ -1904,7 +1904,7 @@ class Account
     proper = status&.proper
     return false unless proper&.id
 
-    Status.find_by(account_id: id, reblog_of_id: proper.id).present?
+    Reblogs::Persistence.find_owned(id, proper.id).present?
   end
   def pinned?(status) = StatusPin.exists?(account: self, status:)
 

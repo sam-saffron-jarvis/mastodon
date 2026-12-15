@@ -88,7 +88,7 @@ RSpec.describe ActivityPub::FetchAllRepliesService do
 
         subject.call(status.uri, payload)
 
-        expect(Status.find_by(uri: 'http://other.com/other-reply-1').fetched_replies_at).to be >= 1.minute.ago
+        expect(Status.find_by_uri('http://other.com/other-reply-1').fetched_replies_at).to be >= 1.minute.ago
       end
     end
 

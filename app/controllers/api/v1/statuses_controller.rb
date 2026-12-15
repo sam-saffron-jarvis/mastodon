@@ -65,7 +65,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def update
-    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(Mastodon::Persistence::RecordNotFound)
+    @status = Status.find_for_account(current_account.id, params[:id]) || raise(Mastodon::Persistence::RecordNotFound)
     authorize @status, :update?
 
     update_options = {
@@ -86,7 +86,7 @@ class Api::V1::StatusesController < Api::BaseController
   end
 
   def destroy
-    @status = Status.find_by(id: params[:id], account_id: current_account.id) || raise(Mastodon::Persistence::RecordNotFound)
+    @status = Status.find_for_account(current_account.id, params[:id]) || raise(Mastodon::Persistence::RecordNotFound)
     authorize @status, :destroy?
 
     # JSON is generated before `discard_with_reblogs` in order to have the proper URL

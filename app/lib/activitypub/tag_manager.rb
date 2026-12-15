@@ -300,6 +300,8 @@ class ActivityPub::TagManager
       klass.find_by(id: OStatus::TagManager.instance.unique_tag_to_local_id(uri, klass.to_s))
     elsif klass == Collection
       Collection.by_uri(uri.split('#').first)
+    elsif klass == Status
+      Status.find_by_uri(uri.split('#').first)
     else
       klass.find_by(uri: uri.split('#').first)
     end

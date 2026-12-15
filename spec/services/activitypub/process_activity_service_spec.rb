@@ -433,7 +433,7 @@ RSpec.describe ActivityPub::ProcessActivityService do
             anything
           )
 
-          expect(Status.find_by(uri: 'https://example.com/users/bob/fake-status')).to be_nil
+          expect(Status.find_by_uri('https://example.com/users/bob/fake-status')).to be_nil
         end
       end
     end

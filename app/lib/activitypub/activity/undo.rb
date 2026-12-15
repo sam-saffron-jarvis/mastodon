@@ -29,7 +29,7 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def try_undo_announce
-    status = Status.find_by(uri: object_uri, account_id: @account.id)
+    status = Status.find_by_author_uri(@account.id, object_uri)
     status = nil unless status&.reblog?
 
     if status.present?
@@ -78,8 +78,8 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   def undo_announce
     return if object_uri.nil?
 
-    status   = Status.find_by(uri: object_uri, account: @account)
-    status ||= Status.find_by(uri: @object['atomUri'], account: @account) if @object.is_a?(Hash) && @object['atomUri'].present?
+    status   = Status.find_by_author_uri(@account.id, object_uri)
+    status ||= Status.find_by_author_uri(@account.id, @object['atomUri']) if @object.is_a?(Hash) && @object['atomUri'].present?
 
     if status.nil?
       delete_later!(object_uri)

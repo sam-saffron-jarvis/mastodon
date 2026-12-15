@@ -107,7 +107,7 @@ class PostStatusService < BaseService
     if scheduled?
       NativeScheduledStatus.find_owned!(@account.id, @idempotency_duplicate)
     else
-      Status.find_by!(id: @idempotency_duplicate, account_id: @account.id)
+      Status.find_for_account!(@account.id, @idempotency_duplicate)
     end
   end
 

@@ -29,7 +29,7 @@ class ActivityPub::Activity::Update < ActivityPub::Activity
   def update_status
     return reject_payload! if non_matching_uri_hosts?(@account.uri, object_uri)
 
-    @status = Status.find_by(uri: object_uri, account_id: @account.id)
+    @status = Status.find_by_author_uri(@account.id, object_uri)
 
     # Ignore updates for old unknown objects, since those are updates we are not interested in
     # Also ignore unknown objects from suspended users for the same reasons

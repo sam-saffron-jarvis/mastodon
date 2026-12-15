@@ -756,41 +756,14 @@ class Status
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] ||= attrs.delete(:account)&.id if attrs.key?(:account)
-      attrs[:reblog_of_id] ||= attrs.delete(:reblog)&.id if attrs.key?(:reblog)
-      if attrs.keys == [:id]
-        cast = cast_id(attrs[:id])
-        return unless cast
-
-        row = read { |db| StatusGraphQueries::FindStatus.call(db, id: cast) }
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-      if attrs.keys.sort == %i(account_id id)
-        cast = cast_id(attrs[:id])
-        return unless cast
-
-        row = read { |db| StatusGraphQueries::StatusByAccountAndId.call(db, account_id: attrs[:account_id], id: cast) }
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-      if attrs.keys.sort == %i(account_id reblog_of_id)
-        return Reblogs::Persistence.find_owned(attrs[:account_id], attrs[:reblog_of_id])
-      end
-      if attrs.keys.sort == %i(account_id uri)
-        row = read { |db| StatusGraphQueries::StatusesByUriAndAccount.call(db, uri: attrs[:uri], account_id: attrs[:account_id]) }
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-      if attrs.keys == [:uri]
-        row = read { |db| StatusGraphQueries::FindStatusByUri.call(db, uri: attrs[:uri]) }
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-
-      raise ArgumentError, "Unsupported Status condition: #{attributes.inspect}"
+    def find_by_uri(uri)
+      row = read { |db| StatusGraphQueries::FindStatusByUri.call(db, uri:) }
+      instantiate(row.to_h) if row
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status")
+    def find_by_author_uri(account_id, uri)
+      row = read { |db| StatusGraphQueries::StatusesByUriAndAccount.call(db, uri:, account_id:) }
+      instantiate(row.to_h) if row
     end
 
     def find_including_discarded(id)
@@ -817,8 +790,16 @@ class Status
       read { |db| StatusGraphQueries::StatusesByUri.call(db, uris: Array(uris).compact) }.map { |row| instantiate(row.to_h) }
     end
 
+    def find_for_account(account_id, id)
+      cast = cast_id(id)
+      return unless cast
+
+      row = read { |db| StatusGraphQueries::StatusByAccountAndId.call(db, account_id:, id: cast) }
+      instantiate(row.to_h) if row
+    end
+
     def find_for_account!(account_id, id)
-      find_by(account_id: account_id, id: id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
+      find_for_account(account_id, id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
     end
 
     def find_including_discarded!(id)
