@@ -116,6 +116,25 @@ RSpec.describe REST::QuoteSerializer do
     end
   end
 
+  context 'when quoting a followers-only post' do
+    let(:author) { Fabricate(:account) }
+    let(:target) { Fabricate(:status, account: author, visibility: :private) }
+    let(:quote) { Fabricate(:quote, status: Fabricate(:status, account: author), quoted_status: target, state: :accepted) }
+
+    it 'does not include the target without a follow or mention' do
+      expect(subject).to include('state' => 'unauthorized', 'quoted_status' => nil)
+    end
+
+    it 'includes the target when a silent mention grants access without exposing that mention' do
+      Mention.create!(account: current_user.account, status: target, silent: true)
+
+      expect(subject).to include(
+        'state' => 'accepted',
+        'quoted_status' => include('id' => target.id.to_s, 'mentions' => [])
+      )
+    end
+  end
+
   context 'when rendering the source of a pending quote' do
     let(:source_requested) { true }
 

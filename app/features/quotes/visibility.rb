@@ -10,7 +10,7 @@ module Quotes::Visibility
 
     if viewer.domain_blocking?(status.account_domain)
       'blocked_domain'
-    elsif viewer.blocking?(status.account_id)
+    elsif viewer.blocking?(status.account, source: Quotes::BlockReads)
       'blocked_account'
     elsif viewer.muting?(status.account_id)
       'muted_account'

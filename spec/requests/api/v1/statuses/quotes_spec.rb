@@ -147,6 +147,15 @@ RSpec.describe 'API V1 Statuses Quotes' do
               include(id: accepted_private_quote.status.id.to_s)
             )
         end
+
+        it 'includes a followers-only quoting post when the viewer follows its author' do
+          user.account.follow!(accepted_private_quote.account)
+
+          subject
+
+          expect(response).to have_http_status(200)
+          expect(response.parsed_body.pluck(:id)).to eq [accepted_private_quote.status_id.to_s, accepted_quote.status_id.to_s]
+        end
       end
     end
 

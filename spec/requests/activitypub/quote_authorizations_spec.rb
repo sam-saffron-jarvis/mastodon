@@ -101,6 +101,23 @@ RSpec.describe 'ActivityPub QuoteAuthorization endpoint' do
 
         expect(response).to have_http_status(404)
       end
+
+      context 'with a followers-only quoted status' do
+        let(:status) { Fabricate(:status, account: account, visibility: :private) }
+        let(:quote) { Fabricate(:quote, status: Fabricate(:status, account: account), quoted_status: status, state: :accepted) }
+
+        it 'requires the signing account to have access to the status' do
+          get path, sign_with: signer
+          expect(response).to have_http_status(404)
+
+          Fabricate(:follow, account: signer, target_account: account)
+
+          get path, sign_with: signer
+          expect(response).to have_http_status(200)
+          expect(response.headers['Cache-Control']).not_to include('public')
+          expect(response.parsed_body).to include(interactionTarget: ActivityPub::TagManager.instance.uri_for(status))
+        end
+      end
     end
 
     context 'with a rejected quote' do
