@@ -42,9 +42,10 @@ class LoginActivity
 
     attr_accessor :conditions
 
-    def initialize(rows = [], conditions = {})
+    def initialize(rows = [], conditions = {}, query_backed: false)
       @rows = rows
       @conditions = conditions
+      @query_backed = query_backed
     end
 
     def each(&b) = to_a.each(&b)
@@ -54,7 +55,11 @@ class LoginActivity
     def last(*) = @rows.last(*)
     def size = @rows.size
     alias length size
-    def count(*a, &b) = a.empty? && !b ? @rows.size : @rows.count(*a, &b)
+    def count(*args, &block)
+      return @rows.count(*args, &block) if args.any? || block
+
+      @query_backed ? LoginActivity.count(@conditions) : @rows.size
+    end
     def any?(*a, &b) = @rows.any?(*a, &b)
     def find_each(&b) = @rows.each(&b)
     def find_in_batches(batch_size: 1000)
@@ -77,8 +82,13 @@ class LoginActivity
     def where(conditions = nil)
       return self if conditions.nil? || conditions.empty?
 
-      filtered = @rows.select { |r| conditions.all? { |k, v| r.public_send(k.to_s) == v } }
-      Collection.new(filtered, @conditions.merge(conditions.transform_keys(&:to_sym)))
+      conditions = conditions.symbolize_keys
+      if @query_backed && !@conditions.keys.intersect?(conditions.keys)
+        return LoginActivity.where(@conditions.merge(conditions))
+      end
+
+      filtered = @rows.select { |r| conditions.all? { |k, v| r.public_send(k) == v } }
+      Collection.new(filtered, @conditions.merge(conditions))
     end
     def order(ordering)
       h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
@@ -151,10 +161,19 @@ class LoginActivity
     end
 
     def where(conditions = nil)
-      normalized = (conditions || {}).transform_keys(&:to_sym)
+      conditions = (conditions || {}).symbolize_keys
+      rows = query_with_filters(LoginActivityQueries::Collection, conditions)
+      Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions, query_backed: true)
+    end
+
+    def count(conditions = {})
+      query_with_filters(LoginActivityQueries::Count, conditions.symbolize_keys)
+    end
+
+    def query_with_filters(query, conditions)
       parts = []
       binds = {}
-      normalized.each do |key, value|
+      conditions.each do |key, value|
         case key
         when :user_id
           if value.nil?
@@ -196,13 +215,9 @@ class LoginActivity
           raise NotImplementedError, "unsupported LoginActivity filter #{key}"
         end
       end
-      rows = if parts.empty?
-               read { |db| LoginActivityQueries::Collection.call(db) }
-             else
-               read { |db| LoginActivityQueries::Collection.variant(*parts.uniq).call(db, **binds) }
-             end
-      Collection.new(rows.map { |row| instantiate(row.attributes) }, normalized)
+      read { |db| query.variant(*parts).call(db, **binds) }
     end
+    private :query_with_filters
 
     def create(attributes = nil)
       record = new(attributes)
@@ -254,6 +269,17 @@ class LoginActivity
     public_send(name)
   end
 
+  def success? = !!success
+
+  def detection
+    @detection = Browser.new(user_agent.to_s) if !defined?(@detection) || @detected_user_agent != user_agent
+    @detected_user_agent = user_agent
+    @detection
+  end
+
+  def browser = detection.id
+  def platform = detection.platform.id
+
   def new_record? = @new_record
 
   def ==(other)
@@ -278,6 +304,7 @@ class LoginActivity
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
     self.created_at ||= Time.current.floor(6)
+    self.user_agent ||= ''
     binds = attributes.symbolize_keys
     row = self.class.write do |db|
       id.present? ? LoginActivityQueries::InsertWithId.call(db, **binds) : LoginActivityQueries::Insert.call(db, **binds.except(:id))
