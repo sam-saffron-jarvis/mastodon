@@ -11,7 +11,7 @@ module Admin::AccountAccessDetails
     account_ids = accounts.map(&:id)
     rows = User.read { |db| UserQueries::AdminAccountAccessDetails.call(db, account_ids:) }.index_by(&:account_id)
     owners = rows.transform_values { |row| User.instantiate(row.user_attributes) }
-    history = UserIp.for_users(owners.values.filter_map(&:id)).group_by(&:user_id)
+    history = UserIp.for_users(owners.values.compact.map(&:id)).group_by(&:user_id)
     accounts.each do |account|
       row = rows.fetch(account.id)
       owner = owners.fetch(account.id)
