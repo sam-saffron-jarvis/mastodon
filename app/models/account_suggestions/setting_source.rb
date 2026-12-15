@@ -8,14 +8,16 @@ class AccountSuggestions::SettingSource < AccountSuggestions::Source
     return [] if handles.empty?
 
     usernames, domains = handles.transpose
+    excluded_ids = excluded_account_ids(account)
+    excluded_domains = excluded_domains(account)
     ids = with_db do |db|
-      NativeSuggestionQueries::Featured.call(
+      AccountSuggestions::Queries::Featured.call(
         db,
         account_id: account.id,
         usernames: usernames,
         domains: domains,
-        excluded_ids: excluded_account_ids(account),
-        excluded_domains: excluded_domains(account),
+        excluded_ids: excluded_ids,
+        excluded_domains: excluded_domains,
         limit: limit
       )
     end

@@ -7,7 +7,7 @@ class AccountSuggestions::FriendsOfFriendsSource < AccountSuggestions::Source
   end
 
   def source_query(account, limit: DEFAULT_LIMIT)
-    rows = with_db { |db| NativeSuggestionQueries::FriendsOfFriends.call(db, account_id: account.id, limit: limit) }
+    rows = with_db { |db| AccountSuggestions::Queries::FriendsOfFriends.call(db, account_id: account.id, limit: limit) }
     rows.map { |row| [row.id, row.frequency, row.followers_count] }
   end
 

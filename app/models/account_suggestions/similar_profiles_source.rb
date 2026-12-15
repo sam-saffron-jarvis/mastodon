@@ -49,12 +49,12 @@ class AccountSuggestions::SimilarProfilesSource < AccountSuggestions::Source
 
   def get(account, limit: DEFAULT_LIMIT)
     recently_followed_account_ids = with_db do |db|
-      NativeSuggestionQueries::RecentFollows.call(db, account_id: account.id)
+      AccountSuggestions::Queries::RecentFollows.call(db, account_id: account.id)
     end
 
     if Chewy.enabled? && !recently_followed_account_ids.empty?
       ids_from_es = QueryBuilder.new(recently_followed_account_ids, account).build.limit(limit).hits.pluck('_id').map(&:to_i)
-      eligible_ids(account, ids: ids_from_es).map { |id| [id, key] }
+      eligible_ids(account, ids: ids_from_es, limit:).map { |id| [id, key] }
     else
       []
     end

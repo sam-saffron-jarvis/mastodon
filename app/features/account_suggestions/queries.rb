@@ -1,12 +1,7 @@
 # frozen_string_literal: true
 
-module NativeSuggestionQueries
+module AccountSuggestions::Queries
   extend Qsql::Queries
-
-  BootstrapSetting = one(<<~SQL)
-    SELECT to_jsonb(s) AS attributes FROM settings s
-    WHERE s.var = 'bootstrap_timeline_accounts'
-  SQL
 
   ExcludedIds = column(<<~SQL)
     SELECT target_account_id FROM blocks WHERE account_id = :account_id
@@ -37,17 +32,7 @@ module NativeSuggestionQueries
     SELECT a.id
     FROM accounts a LEFT JOIN users u ON u.account_id = a.id
     WHERE {eligible}
-      AND (cardinality(:ids::bigint[]) = 0 OR a.id = ANY(:ids::bigint[]))
-    ORDER BY a.id
-    LIMIT :limit
-  SQL
-
-  EligibleAccounts = many(<<~SQL)
-    SELECT to_jsonb(a) || jsonb_build_object('also_known_as', a.also_known_as::text,
-                                             'attribution_domains', a.attribution_domains::text) AS account_attributes
-    FROM accounts a LEFT JOIN users u ON u.account_id = a.id
-    WHERE {eligible}
-      AND (cardinality(:ids::bigint[]) = 0 OR a.id = ANY(:ids::bigint[]))
+      AND a.id = ANY(:ids::bigint[])
     ORDER BY a.id
     LIMIT :limit
   SQL
@@ -92,7 +77,7 @@ module NativeSuggestionQueries
   SQL
 
   Global = many(<<~SQL)
-    SELECT a.id, r.reason, r.rank, CASE WHEN s.language = :locale THEN 1 ELSE 2 END AS locale_order
+    SELECT a.id, r.reason, CASE WHEN s.language = :locale THEN 1 ELSE 2 END AS locale_order
     FROM global_follow_recommendations r
     JOIN account_summaries s ON s.account_id = r.account_id
     JOIN accounts a ON a.id = r.account_id
@@ -103,16 +88,12 @@ module NativeSuggestionQueries
     LIMIT :limit
   SQL
 
-  Accounts = many(<<~SQL)
-    SELECT a.id, to_jsonb(a) || jsonb_build_object('also_known_as', a.also_known_as::text,
-                                                 'attribution_domains', a.attribution_domains::text) AS account_attributes,
-           to_jsonb(s) AS stat_attributes
-    FROM accounts a LEFT JOIN account_stats s ON s.account_id = a.id
+  Profiles = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT a.id, to_jsonb(a) - 'private_key' AS account_attributes,
+           to_jsonb(s) AS stat_attributes, to_jsonb(u) AS user_attributes
+    FROM accounts a
+    LEFT JOIN account_stats s ON s.account_id = a.id
+    LEFT JOIN LATERAL (SELECT * FROM users WHERE account_id = a.id ORDER BY id LIMIT 1) u ON TRUE
     WHERE a.id = ANY(:ids::bigint[])
-  SQL
-
-  Users = many(<<~SQL)
-    SELECT u.account_id, jsonb_build_object('id', u.id, 'account_id', u.account_id, 'role_id', u.role_id, 'settings', u.settings) AS attributes
-    FROM users u WHERE u.account_id = ANY(:ids::bigint[])
   SQL
 end
