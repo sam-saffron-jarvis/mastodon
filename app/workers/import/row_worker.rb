@@ -8,7 +8,7 @@ class Import::RowWorker
   sidekiq_retries_exhausted do |msg, _exception|
     # Increment the total number of processed items, and bump the state of the import if needed
     bulk_import_id = BulkImportRow.where(id: msg['args'][0]).pick(:bulk_import_id)
-    BulkImport.progress!(bulk_import_id) unless bulk_import_id.nil?
+    BulkImport.progress!(bulk_import_id, row_id: msg['args'][0]) unless bulk_import_id.nil?
   end
 
   def perform(row_id)
@@ -23,9 +23,6 @@ class Import::RowWorker
   private
 
   def mark_as_processed!(row, imported)
-    bulk_import_id = row.bulk_import_id
-    row.destroy! if imported
-
-    BulkImport.progress!(bulk_import_id, imported: imported)
+    BulkImport.progress!(row.bulk_import_id, row_id: row.id, imported: imported)
   end
 end

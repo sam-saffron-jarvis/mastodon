@@ -22,7 +22,7 @@ module BulkImportQueries
       AND (:state::integer IS NULL OR state = :state::integer)
       AND (:type::integer IS NULL OR type = :type::integer)
       AND (:older_than::timestamp IS NULL OR created_at <= :older_than::timestamp)
-    ORDER BY id DESC
+    ORDER BY CASE WHEN :ascending::boolean THEN id END ASC, id DESC
     LIMIT :limit OFFSET :offset
   SQL
 
@@ -56,13 +56,46 @@ module BulkImportQueries
     DELETE FROM bulk_imports WHERE id = :id AND account_id = :account_id AND state = :unconfirmed
   SQL
 
-  IncrementProcessed = exec <<~SQL
-    UPDATE bulk_imports SET processed_items = processed_items + 1 WHERE id = :id
+  StartScheduled = one <<~SQL
+    UPDATE bulk_imports SET state = :in_progress, updated_at = :now
+    WHERE id = :id AND state = :scheduled
+    RETURNING {columns}
   SQL
 
-  IncrementImported = exec <<~SQL
-    UPDATE bulk_imports SET imported_items = imported_items + 1 WHERE id = :id
+  fragment :record_progress, <<~SQL
+    SET processed_items = processed_items + 1, imported_items = imported_items + :imported,
+      state = CASE WHEN processed_items + 1 = total_items THEN :finished ELSE state END,
+      finished_at = CASE WHEN processed_items + 1 = total_items THEN :now ELSE finished_at END,
+      updated_at = CASE WHEN processed_items + 1 = total_items THEN :now ELSE updated_at END
   SQL
+
+  FailedRow = exec <<~SQL
+    UPDATE bulk_imports i {record_progress}
+    WHERE i.id = :id AND i.state = :in_progress AND i.processed_items < i.total_items
+      AND EXISTS (SELECT 1 FROM bulk_import_rows r WHERE r.id = :row_id AND r.bulk_import_id = i.id)
+  SQL
+
+  ImportedRow = exec <<~SQL
+    WITH active AS MATERIALIZED (
+      SELECT id FROM bulk_imports WHERE id = :id AND state = :in_progress AND processed_items < total_items FOR UPDATE
+    ), consumed AS (
+      DELETE FROM bulk_import_rows r USING active
+      WHERE r.id = :row_id AND r.bulk_import_id = active.id
+      RETURNING r.bulk_import_id
+    )
+    UPDATE bulk_imports i {record_progress}
+    FROM consumed WHERE i.id = consumed.bulk_import_id
+  SQL
+
+  ExpireBatch = column <<~SQL
+    WITH expired AS MATERIALIZED (
+      SELECT id FROM bulk_imports WHERE created_at <= :before /*state*/ ORDER BY id
+      LIMIT :limit FOR UPDATE SKIP LOCKED
+    )
+    DELETE FROM bulk_imports i USING expired WHERE i.id = expired.id RETURNING i.id
+  SQL
+  ExpireBatch.optional(:unconfirmed, 'AND state = :state')
+  ExpireBatch.variant(:unconfirmed)
 
   Delete = exec 'DELETE FROM bulk_imports WHERE id = :id'
 

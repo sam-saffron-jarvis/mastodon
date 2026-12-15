@@ -106,6 +106,10 @@ class BulkImport
       Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
     end
 
+    def order(id:)
+      all.order(id: id)
+    end
+
     def archival_completed
       Collection.new.tap { |c| c.older_than!(ARCHIVE_PERIOD.ago) }
     end
@@ -160,12 +164,25 @@ class BulkImport
       define_method(:"state_#{name}") { where(state: name) }
     end
 
-    def progress!(bulk_import_id, imported: false)
-      write { |db| BulkImportQueries::IncrementProcessed.call(db, id: bulk_import_id) }
-      write { |db| BulkImportQueries::IncrementImported.call(db, id: bulk_import_id) } if imported
-      bulk_import = find(bulk_import_id)
-      bulk_import.update!(state: :finished, finished_at: Time.now.utc) if bulk_import.processing_complete?
+    def start_scheduled(id)
+      key = cast_id(id)
+      return unless key
+
+      row = write do |db|
+        BulkImportQueries::StartScheduled.call(db, id: key, scheduled: state_code(:scheduled),
+                                                  in_progress: state_code(:in_progress), now: Time.now.utc.floor(6))
+      end
+      from_row(row) if row
     end
+
+    def progress!(bulk_import_id, row_id:, imported: false)
+      query = imported ? BulkImportQueries::ImportedRow : BulkImportQueries::FailedRow
+      write do |db|
+        query.call(db, id: bulk_import_id, row_id: row_id, imported: imported ? 1 : 0,
+                       in_progress: state_code(:in_progress), finished: state_code(:finished), now: Time.now.utc.floor(6))
+      end
+    end
+
   end
 
   class Collection
@@ -214,13 +231,14 @@ class BulkImport
     def state_finished = apply_where(state: :finished)
 
     def reorder(ordering = nil)
-      if ordering.nil?
-        self
-      else
-        dup.tap do |copy|
-          copy.instance_variable_set(:@order, ordering)
-          copy.instance_variable_set(:@loaded, nil)
-        end
+      return self if ordering.nil?
+
+      direction = ordering.fetch(:id)
+      raise ArgumentError, "Unsupported bulk import order: #{ordering.inspect}" unless ordering.keys == [:id] && %i(asc desc).include?(direction)
+
+      dup.tap do |copy|
+        copy.instance_variable_set(:@ascending, direction == :asc)
+        copy.instance_variable_set(:@loaded, nil)
       end
     end
     alias order reorder
@@ -236,7 +254,7 @@ class BulkImport
       return [] if @filters.value?(nil)
 
       @loaded ||= BulkImport.read do |db|
-        BulkImportQueries::Rows.call(db, **filter_binds, limit: @limit || 100_000, offset: 0).map { |row| BulkImport.from_row(row) }
+        BulkImportQueries::Rows.call(db, **filter_binds, limit: @limit || 100_000, offset: 0, ascending: !!@ascending).map { |row| BulkImport.from_row(row) }
       end
     end
     alias to_ary to_a
@@ -309,6 +327,7 @@ class BulkImport
       copy = self.class.new(@filters.dup)
       copy.instance_variable_set(:@older_than, @older_than)
       copy.instance_variable_set(:@limit, @limit)
+      copy.instance_variable_set(:@ascending, @ascending)
       copy
     end
   end

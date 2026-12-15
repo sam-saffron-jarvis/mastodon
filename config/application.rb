@@ -593,8 +593,10 @@ module Mastodon
         BulkImportQueries::Update
         BulkImportQueries::Schedule
         BulkImportQueries::Cancel
-        BulkImportQueries::IncrementProcessed
-        BulkImportQueries::IncrementImported
+        BulkImportQueries::StartScheduled
+        BulkImportQueries::FailedRow
+        BulkImportQueries::ImportedRow
+        BulkImportQueries::ExpireBatch BulkImportQueries::ExpireBatch[unconfirmed]
         BulkImportQueries::Delete
         BulkImportQueries::DeleteWhere
         BulkImportRowQueries::Insert
