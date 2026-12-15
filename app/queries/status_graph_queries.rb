@@ -56,6 +56,21 @@ module StatusGraphQueries
   CountAccountConversations = value 'SELECT COUNT(*) FROM account_conversations'
   CountCustomEmojis = value 'SELECT COUNT(*) FROM custom_emojis'
   CountTags = value 'SELECT COUNT(*) FROM tags'
+  TagReviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NOT NULL ORDER BY id DESC'
+  TagUnreviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NULL ORDER BY id DESC'
+  TagMatchesName = many 'SELECT * FROM tags WHERE lower(name) LIKE lower(:pattern) ORDER BY id DESC'
+  TagNotFeaturedBy = many 'SELECT * FROM tags WHERE id NOT IN (SELECT tag_id FROM featured_tags WHERE account_id = :account_id) ORDER BY id DESC'
+  TagRecentlyUsed = many <<~SQL
+    SELECT tags.* FROM tags
+    JOIN statuses_tags ON statuses_tags.tag_id = tags.id
+    JOIN statuses ON statuses.id = statuses_tags.status_id
+    WHERE statuses.id IN (
+      SELECT id FROM statuses WHERE account_id = :account_id AND deleted_at IS NULL AND id >= :min_id
+      ORDER BY id DESC LIMIT :limit
+    )
+    GROUP BY tags.id
+    ORDER BY COUNT(statuses.id) DESC, tags.id DESC
+  SQL
 
   StatusScoped = many <<~SQL
     SELECT s.* FROM statuses s

@@ -361,6 +361,16 @@ class MediaAttachment
     { file: {}, thumbnail: {} }
   end
 
+  def self.combined_media_file_size
+    table = Arel::Table.new(:media_attachments)
+    Arel::Nodes::Grouping.new(
+      Arel::Nodes::Addition.new(
+        Arel::Nodes::NamedFunction.new('COALESCE', [table[:file_file_size], Arel::Nodes.build_quoted(0)]),
+        Arel::Nodes::NamedFunction.new('COALESCE', [table[:thumbnail_file_size], Arel::Nodes.build_quoted(0)])
+      )
+    )
+  end
+
   def initialize(attributes = nil, account: nil, status: nil, **kwargs)
     attrs = {}
     (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }

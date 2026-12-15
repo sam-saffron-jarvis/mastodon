@@ -396,15 +396,70 @@ class Status
     @application = application_id && Doorkeeper::Application.find_by(id: application_id)
   end
 
+  class MentionList < Array
+    attr_reader :owner
+
+    def initialize(owner, records = [])
+      @owner = owner
+      super(records)
+    end
+
+    def build(attributes = {})
+      attrs = attributes.to_h.symbolize_keys
+      account = attrs.delete(:account)
+      attrs[:account_id] ||= account.id if account&.id
+      attrs[:status_id] ||= owner.id if owner&.id
+      mention = Mention.new(attrs)
+      mention.preload_account(account) if account
+      mention.preload_status(owner)
+      super_push(mention)
+      mention
+    end
+
+    def create(attributes = {})
+      mention = build(attributes)
+      mention.save
+      mention
+    end
+
+    def create!(attributes = {})
+      mention = build(attributes)
+      mention.save!
+      mention
+    end
+
+    def <<(mention)
+      mention.status_id = owner.id if owner&.id
+      mention.preload_status(owner)
+      super
+    end
+
+    def pluck(*columns)
+      map { |record| columns.size == 1 ? record.public_send(columns.first) : columns.map { |c| record.public_send(c) } }
+    end
+    def sole
+      raise Mastodon::Persistence::RecordNotFound, 'Expected one record, found none' if empty?
+      raise Mastodon::Persistence::RecordNotUnique, 'Expected one record, found many' if size > 1
+
+      first
+    end
+
+    private
+
+    def super_push(record)
+      push(record)
+    end
+  end
+
   def mentions
     return @mentions if defined?(@mentions)
-    return @mentions = [] unless id
+    return @mentions = MentionList.new(self, []) unless id
 
-    @mentions = graph_list(StatusGraphQueries::MentionsForStatus, id, Mention)
+    @mentions = MentionList.new(self, graph_list(StatusGraphQueries::MentionsForStatus, id, Mention))
   end
 
   def preload_mentions(records)
-    @mentions = records || []
+    @mentions = MentionList.new(self, records || [])
     self
   end
 
@@ -418,7 +473,8 @@ class Status
     mention = Mention.new(account_id: account.id, status_id: id, silent: silent)
     mention.preload_account(account)
     mention.preload_status(self)
-    (@mentions ||= []) << mention
+    @mentions = MentionList.new(self, []) unless @mentions.is_a?(MentionList)
+    @mentions << mention
     @mentions_loaded = true
     @active_mentions = @mentions.reject(&:silent?)
     mention

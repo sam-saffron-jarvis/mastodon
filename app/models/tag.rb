@@ -82,7 +82,10 @@ class Tag
   end
 
   validates :name, presence: true, format: { with: HASHTAG_NAME_RE }
+  validates :display_name, format: { with: HASHTAG_NAME_RE }
   validate :validate_display_name
+  validate :validate_name_change
+  validate :validate_display_name_change
   def formatted_name
     "##{display_name}"
   end
@@ -153,6 +156,22 @@ class Tag
 
   def history
     @history ||= Trends::History.new('tags', id)
+  end
+
+  def validate_name_change
+    return unless persisted? && @saved_snapshot
+
+    previous = @saved_snapshot['name']
+    errors.add(:name, I18n.t('tags.does_not_match_previous_name')) if previous.present? && !previous.casecmp(name.to_s).zero?
+  end
+
+  def validate_display_name_change
+    return unless persisted? && @saved_snapshot
+
+    previous = @saved_snapshot['display_name']
+    return if previous.nil? || previous == display_name_value
+
+    errors.add(:display_name, I18n.t('tags.does_not_match_previous_name')) unless self.class.normalize_value_for(:name, display_name.to_s).casecmp(name.to_s).zero?
   end
 
   def trend
@@ -282,12 +301,38 @@ class Tag
       end
       rows.map { |row| instantiate(row.to_h.stringify_keys) }.select do |tag|
         (!options[:exclude_unlistable] || tag.listable?) &&
-          (!options[:exclude_unreviewed] || tag.reviewed? || tag.name.downcase.start_with?(normalize_value_for(:name, term.to_s)))
+          (!options[:exclude_unreviewed] || tag.reviewed? || tag.name.downcase == normalize_value_for(:name, term.to_s))
       end
     end
 
     def listable
       read { |db| StatusGraphQueries::TagsListable.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def reviewed
+      read { |db| StatusGraphQueries::TagReviewed.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def unreviewed
+      read { |db| StatusGraphQueries::TagUnreviewed.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def matches_name(term)
+      pattern = "#{normalize_value_for(:name, term.to_s)}%"
+      read { |db| StatusGraphQueries::TagMatchesName.call(db, pattern: pattern) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def not_featured_by(account)
+      account_id = account.respond_to?(:id) ? account.id : account
+      read { |db| StatusGraphQueries::TagNotFeaturedBy.call(db, account_id: account_id) }.map { |row| instantiate(row.to_h.stringify_keys) }
+    end
+
+    def recently_used(account)
+      account_id = account.respond_to?(:id) ? account.id : account
+      rows = read do |db|
+        StatusGraphQueries::TagRecentlyUsed.call(db, account_id: account_id, min_id: Mastodon::Snowflake.id_at(RECENT_STATUS_MAX_AGE.ago).to_i, limit: RECENT_STATUS_LIMIT)
+      end
+      rows.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
     def normalize_value_for(attribute, value)
