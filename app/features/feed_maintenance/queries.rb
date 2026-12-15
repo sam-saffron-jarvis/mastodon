@@ -21,5 +21,4 @@ module FeedMaintenance::Queries
     SELECT account_id FROM users
     WHERE account_id = ANY(:ids::bigint[]) AND confirmed_at IS NOT NULL AND current_sign_in_at >= :cutoff
   SQL
-  KnownHomeFeedIds.skip_if_empty(:ids)
 end

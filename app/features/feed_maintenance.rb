@@ -25,6 +25,8 @@ module FeedMaintenance
   end
 
   def self.known_home_feed_ids(ids, cutoff)
+    return [] if ids.empty?
+
     Account.read { |db| Queries::KnownHomeFeedIds.call(db, ids:, cutoff:) }
   end
 end
