@@ -170,7 +170,7 @@ RSpec.describe 'Caching behavior' do
 
   let(:alice) { Account.find_local('alice') }
   let(:user) { User.find_by(email: 'user@host.example') }
-  let(:token) { Doorkeeper::AccessToken.find_by(resource_owner_id: user.id) }
+  let(:token) { Doorkeeper::AccessToken.find(@token_id) }
 
   before_all do
     alice = Fabricate(:account, username: 'alice')
@@ -180,7 +180,7 @@ RSpec.describe 'Caching behavior' do
     Fabricate(:invite, code: 'abcdef')
     @poll_id = Fabricate(:poll, status: status, account: alice).id
     @private_poll_id = Fabricate(:poll, status: private_status, account: alice).id
-    Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read')
+    @token_id = Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read').id
 
     user.account.follow!(alice)
   end

@@ -146,7 +146,7 @@ RSpec.describe 'Settings applications page' do
     end
 
     def user_application_token
-      Doorkeeper::AccessToken.find_by(application_id: application.id, resource_owner_id: user.id)
+      Doorkeeper::AccessToken.for_owner(application_id: application.id, resource_owner_id: user.id)
     end
 
     def regenerate_token

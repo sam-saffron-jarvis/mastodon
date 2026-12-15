@@ -293,7 +293,9 @@ RSpec.describe 'Typed status show API' do
       token_id = token.id
       now = Time.current
       after_throttle do
-        in_another_connection { Doorkeeper::AccessToken.where(id: token_id).update_all(revoked_at: now) }
+        in_another_connection do |connection|
+          connection.raw_connection.exec_params('UPDATE oauth_access_tokens SET revoked_at = $1 WHERE id = $2', [now, token_id]).cmd_tuples
+        end
       end
 
       standalone = with_standalone_writer do

@@ -78,9 +78,7 @@ RSpec.describe 'Auth Passwords' do
     end
 
     def user_token_count
-      Doorkeeper::AccessToken
-        .active_for(user)
-        .count
+      OAuthTokenCounts.active_for(user.id)
     end
 
     def push_subs_count

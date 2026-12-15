@@ -17,8 +17,8 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
 
   after do
     clean_up_posted_statuses
-    Doorkeeper::AccessToken.where(id: @token&.id).delete_all
     ApplicationRecord.with_connection do |connection|
+      connection.raw_connection.exec_params('DELETE FROM oauth_access_tokens WHERE id = $1', [@token&.id])
       connection.raw_connection.exec_params('DELETE FROM oauth_applications WHERE id = $1', [@application&.id])
     end
     @user&.destroy!
@@ -69,13 +69,13 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
       @account = user.account
       issue_token(owner_id: user.id, scopes: 'read:statuses')
       key = "throttle_per_token_api:#{@token.id}"
-      id = @token.id
+      target = Doorkeeper::AccessToken.find(@token.id)
       at = clock
       allow(throttle.cache).to receive(:count).and_wrap_original do |count, discriminator, period|
         count.call(discriminator, period).tap do
           next if discriminator != key || @revoked_between_phases
 
-          @revoked_between_phases = Doorkeeper::AccessToken.where(id:).update_all(revoked_at: at) == 1
+          @revoked_between_phases = target.update_column(:revoked_at, at)
         end
       end
 
@@ -188,7 +188,9 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
   def observe_revocation
     id = @token.id
     at = clock
-    interpose_after_throttle { Doorkeeper::AccessToken.where(id:).update_all(revoked_at: at) }
+    interpose_after_throttle do |connection|
+      connection.raw_connection.exec_params('UPDATE oauth_access_tokens SET revoked_at = $1 WHERE id = $2', [at, id]).cmd_tuples
+    end
   end
 
   def interpose_after_throttle(&mutation)

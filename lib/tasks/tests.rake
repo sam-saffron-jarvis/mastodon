@@ -154,7 +154,7 @@ namespace :tests do
         exit(1)
       end
 
-      unless Doorkeeper::Application.find(2).access_tokens.first[:scopes] == 'write:accounts profile'
+      unless Doorkeeper::AccessToken.for_owner(application_id: 2, resource_owner_id: 4)[:scopes] == 'write:accounts profile'
         puts 'OAuth access token scopes not rewritten as expected'
         exit(1)
       end

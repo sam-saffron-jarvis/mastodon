@@ -1625,11 +1625,14 @@ class User
   def token_for_app(app)
     return nil if app.nil? || app.owner_type != 'User' || app.owner_id != id
 
-    Doorkeeper::AccessToken.find_or_create_by(application_id: app.id, resource_owner_id: id) do |t|
-      t.scopes = app.scopes
-      t.expires_in = Doorkeeper.configuration.access_token_expires_in
-      t.use_refresh_token = Doorkeeper.configuration.refresh_token_enabled?
-    end
+    Doorkeeper::AccessToken.for_owner(application_id: app.id, resource_owner_id: id) ||
+      Doorkeeper::AccessToken.create!(
+        application_id: app.id,
+        resource_owner_id: id,
+        scopes: app.scopes,
+        expires_in: Doorkeeper.configuration.access_token_expires_in,
+        use_refresh_token: Doorkeeper.configuration.refresh_token_enabled?
+      )
   end
 
   def activate_session(request)
@@ -1790,12 +1793,11 @@ class User
 
   def revoke_access!
     Doorkeeper::AccessGrant.revoke_for_owner!(id)
-    Doorkeeper::AccessToken.by_resource_owner(self).in_batches do |batch|
-      batch.touch_all(:revoked_at)
-      Web::PushSubscription.delete_for_tokens(batch.ids)
+    Doorkeeper::AccessToken.revoke_for_owner!(id) do |token_ids|
+      Web::PushSubscription.delete_for_tokens(token_ids)
       payload = { event: :kill }.to_json
       redis.pipelined do |pipeline|
-        batch.ids.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }
+        token_ids.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }
       end
     end
   end

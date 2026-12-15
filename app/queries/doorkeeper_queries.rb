@@ -58,49 +58,25 @@ module DoorkeeperQueries
     FindForUpdate = one 'SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t WHERE t.id = :id FOR UPDATE'
     FindByToken = one 'SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t WHERE t.token = :token LIMIT 1'
     FindByRefreshToken = one 'SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t WHERE t.refresh_token = :refresh_token LIMIT 1'
-    FindByApplicationForUpdate = one <<~SQL.squish
+    FirstForOwner = one <<~SQL.squish
       SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t
       WHERE t.application_id = :application_id AND t.resource_owner_id = :resource_owner_id
-      ORDER BY t.id ASC LIMIT 1 FOR UPDATE
+      ORDER BY t.id LIMIT 1
     SQL
-    Collection = many <<~SQL.squish
-      SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t
-      WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*except_ids*/ /*token*/ /*refresh_token*/
-        /*application_id*/ /*application_id_null*/ /*application_ids*/ /*resource_owner_id*/ /*resource_owner_id_null*/ /*resource_owner_ids*/
-        /*revoked_null*/ /*revoked_present*/ /*revoked*/ /*expired*/ /*not_expired*/
-        /*last_used_before*/ /*last_used_after*/ /*last_used_null*/ /*last_used_present*/
-        /*order*/ /*limit*/ /*offset*/
+    AuthorizedCandidates = many <<~SQL.squish
+      SELECT t.id, to_jsonb(t) AS attributes FROM oauth_access_tokens t
+      WHERE t.application_id IS NOT DISTINCT FROM :application_id::bigint AND t.revoked_at IS NULL
+        AND (t.resource_owner_id = :resource_owner_id OR (t.resource_owner_id IS NULL AND :resource_owner_id::bigint IS NULL))
+        /*unexpired*/ /*after*/
+      ORDER BY t.id LIMIT :limit
     SQL
-    Collection.optional(:ids, 'AND t.id = ANY(:ids::bigint[])')
-      .optional(:except_ids, 'AND t.id <> ALL(:except_ids::bigint[])')
-      .optional(:id, 'AND t.id = :id')
-      .optional(:id_null, 'AND FALSE')
-      .optional(:token, 'AND t.token = :token')
-      .optional(:refresh_token, 'AND t.refresh_token = :refresh_token')
-      .optional(:application_id, 'AND t.application_id = :application_id')
-      .optional(:application_id_null, 'AND t.application_id IS NULL')
-      .optional(:application_ids, 'AND t.application_id = ANY(:application_ids::bigint[])')
-      .optional(:resource_owner_id, 'AND t.resource_owner_id = :resource_owner_id')
-      .optional(:resource_owner_id_null, 'AND t.resource_owner_id IS NULL')
-      .optional(:resource_owner_ids, 'AND t.resource_owner_id = ANY(:resource_owner_ids::bigint[])')
-      .optional(:revoked_null, 'AND t.revoked_at IS NULL')
-      .optional(:revoked_present, 'AND t.revoked_at IS NOT NULL')
-      .optional(:revoked, 'AND t.revoked_at IS NOT NULL AND t.revoked_at < :now')
-      .optional(:expired, 'AND t.expires_in IS NOT NULL AND t.created_at + MAKE_INTERVAL(secs => t.expires_in) < :now')
-      .optional(:not_expired, <<~SQL.squish)
-        AND t.revoked_at IS NULL AND (t.expires_in IS NULL OR t.created_at + MAKE_INTERVAL(secs => t.expires_in) >= :now)
-      SQL
-      .optional(:last_used_before, 'AND t.last_used_at IS NOT NULL AND t.last_used_at < :cutoff')
-      .optional(:last_used_after, 'AND t.last_used_at IS NOT NULL AND t.last_used_at >= :cutoff')
-      .optional(:last_used_null, 'AND t.last_used_at IS NULL')
-      .optional(:last_used_present, 'AND t.last_used_at IS NOT NULL')
-      .optional(:by_id_asc, order: 'ORDER BY t.id ASC')
-      .optional(:by_id_desc, order: 'ORDER BY t.id DESC')
-      .optional(:by_created_at_asc, order: 'ORDER BY t.created_at ASC, t.id ASC')
-      .optional(:by_created_at_desc, order: 'ORDER BY t.created_at DESC, t.id DESC')
-      .optional(:limit, 'LIMIT :limit')
-      .optional(:offset, 'OFFSET :offset')
-    CountAll = value 'SELECT COUNT(*) AS count FROM oauth_access_tokens t'
+    AuthorizedCandidates.optional(:unexpired, 'AND (t.expires_in IS NULL OR t.created_at + MAKE_INTERVAL(secs => t.expires_in) >= :now)')
+      .optional(:after, 'AND t.id > :after_id')
+    StreamingIds = many <<~SQL.squish
+      SELECT id FROM oauth_access_tokens WHERE application_id = :application_id /*owner*/ /*after*/
+      ORDER BY id LIMIT :limit
+    SQL
+    StreamingIds.optional(:owner, 'AND resource_owner_id = :resource_owner_id').optional(:after, 'AND id > :after_id')
     LastUsedByApplication = many <<~SQL.squish
       SELECT t.application_id AS application_id, MAX(t.last_used_at) AS last_used_at
       FROM oauth_access_tokens t
@@ -138,20 +114,33 @@ module DoorkeeperQueries
       WHERE id = :id RETURNING id, created_at
     SQL
     Delete = exec 'DELETE FROM oauth_access_tokens WHERE id = :id'
-    DeleteByIds = exec 'DELETE FROM oauth_access_tokens WHERE id = ANY(:ids::bigint[])'
     DeleteByApplicationId = exec 'DELETE FROM oauth_access_tokens WHERE application_id = :application_id'
     DeleteExpired = exec <<~SQL.squish
-      DELETE FROM oauth_access_tokens
-      WHERE expires_in IS NOT NULL AND created_at + MAKE_INTERVAL(secs => expires_in) < :now
+      DELETE FROM oauth_access_tokens WHERE id IN (
+        SELECT id FROM oauth_access_tokens
+        WHERE expires_in IS NOT NULL AND created_at + MAKE_INTERVAL(secs => expires_in) < :now
+        ORDER BY id LIMIT :batch_size FOR UPDATE
+      )
     SQL
     DeleteRevoked = exec <<~SQL.squish
-      DELETE FROM oauth_access_tokens WHERE revoked_at IS NOT NULL AND revoked_at < :now
+      DELETE FROM oauth_access_tokens WHERE id IN (
+        SELECT id FROM oauth_access_tokens WHERE revoked_at < :now ORDER BY id LIMIT :batch_size FOR UPDATE
+      )
     SQL
-    TouchRevokedByIds = exec 'UPDATE oauth_access_tokens SET revoked_at = :now WHERE id = ANY(:ids::bigint[])'
-    RevokeForOwner = exec 'UPDATE oauth_access_tokens SET revoked_at = :now WHERE resource_owner_id = :resource_owner_id AND revoked_at IS NULL'
+    RevokeForOwner = many <<~SQL.squish
+      UPDATE oauth_access_tokens SET revoked_at = :now WHERE id IN (
+        SELECT id FROM oauth_access_tokens WHERE resource_owner_id = :resource_owner_id
+          AND (:before_id::bigint IS NULL OR id < :before_id)
+        ORDER BY id DESC LIMIT :batch_size FOR UPDATE
+      ) RETURNING id
+    SQL
     RevokeForApplicationOwner = exec 'UPDATE oauth_access_tokens SET revoked_at = :now WHERE application_id = :application_id AND resource_owner_id = :resource_owner_id AND revoked_at IS NULL'
-    RevokeForApplication = exec 'UPDATE oauth_access_tokens SET revoked_at = :now WHERE application_id = :application_id AND revoked_at IS NULL'
-    ClearLastUsedIp = exec 'UPDATE oauth_access_tokens SET last_used_ip = NULL WHERE id = ANY(:ids::bigint[])'
+    ClearLastUsedIp = exec <<~SQL.squish
+      UPDATE oauth_access_tokens SET last_used_ip = NULL WHERE id IN (
+        SELECT id FROM oauth_access_tokens WHERE last_used_at < :before AND last_used_ip IS NOT NULL
+        ORDER BY id LIMIT :batch_size FOR UPDATE
+      )
+    SQL
   end
 
   module AccessGrantQueries

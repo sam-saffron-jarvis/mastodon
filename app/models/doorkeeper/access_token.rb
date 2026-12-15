@@ -17,7 +17,7 @@ module Doorkeeper
       refresh_token resource_owner_id revoked_at scopes token
     ).freeze
 
-    SCOPE_ORDER_PARTS = %i(by_id_asc by_id_desc by_created_at_asc by_created_at_desc).freeze
+    BATCH_SIZE = 1_000
 
     # Store inet values as IPAddr, matching PostgreSQL's inet type.
     class InetType < ActiveModel::Type::String
@@ -32,360 +32,6 @@ module Doorkeeper
 
       def serialize(value)
         value.nil? ? nil : value.to_s
-      end
-    end
-
-    class BatchEnumerator
-      include Enumerable
-
-      def initialize(collection, batch_size)
-        @collection = collection
-        @batch_size = batch_size
-      end
-
-      def each
-        return enum_for(:each) unless block_given?
-
-        @collection.to_a.each_slice(@batch_size) { |slice| yield Collection.new(rows: slice) }
-      end
-
-      def find_each(&block) = each(&block)
-      def delete_all = each.sum(&:delete_all)
-      def update_all(attributes) = each.sum { |batch| batch.update_all(attributes) }
-      def touch_all(*names) = each.sum { |batch| batch.touch_all(*names) }
-      def ids = @collection.to_a.map(&:id)
-    end
-
-    class Collection
-      include Enumerable
-
-      attr_reader :conditions
-
-      def initialize(parts: [], binds: {}, conditions: {}, rows: nil)
-        @parts = parts.dup
-        @binds = binds.dup
-        @conditions = conditions.dup
-        @rows = rows
-        @static_rows = !rows.nil? && parts.empty? && binds.empty? && conditions.empty?
-      end
-
-      def self.from_rows(rows)
-        new(rows: rows)
-      end
-
-      def where(conditions = nil)
-        return self if conditions.nil? || conditions.empty?
-
-        dup_collection.tap { |c| c.send(:apply_conditions, conditions) }
-      end
-
-      def not(conditions = nil)
-        dup_collection.tap { |c| c.send(:apply_negated_conditions, conditions || {}) }
-      end
-
-      def order(ordering)
-        dup_collection.tap do |c|
-          h = ordering.is_a?(Hash) ? ordering : { ordering => :asc }
-          raise NotImplementedError, 'multi-column AccessToken order is not supported' unless h.size == 1
-
-          column, direction = h.first
-          part = case [column.to_sym, direction.to_s.downcase]
-                 when [:id, 'asc'] then :by_id_asc
-                 when [:id, 'desc'] then :by_id_desc
-                 when [:created_at, 'asc'] then :by_created_at_asc
-                 when [:created_at, 'desc'] then :by_created_at_desc
-                 else raise NotImplementedError, "unsupported AccessToken order #{ordering.inspect}"
-                 end
-          c.parts.reject! { |p| SCOPE_ORDER_PARTS.include?(p) }
-          c.parts << part
-        end
-      end
-
-      def ordered_by(attribute, direction = :asc) = order(attribute => direction)
-      def limit(value)
-        dup_collection.tap do |c|
-          c.parts << :limit
-          c.binds[:limit] = value.to_i
-        end
-      end
-
-      def offset(value)
-        dup_collection.tap do |c|
-          c.parts << :offset
-          c.binds[:offset] = value.to_i
-        end
-      end
-
-      def includes(*_args) = self
-      def preload(*_args) = self
-
-      def not_revoked = where(revoked_at: nil)
-      def revoked
-        dup_collection.tap { |c| c.parts << :revoked }
-      end
-      def expired
-        dup_collection.tap { |c| c.parts << :expired }
-      end
-      def not_expired
-        dup_collection.tap { |c| c.parts << :not_expired }
-      end
-
-      def each(&block)
-        return to_a.each unless block
-
-        to_a.each(&block)
-      end
-
-      def to_a
-        @rows ||= self.class.load_rows(@parts, @binds)
-      end
-      alias to_ary to_a
-      alias all to_a
-      alias load to_a
-
-      def empty? = to_a.empty?
-      def any?(*args, &block) = to_a.any?(*args, &block)
-      def size = to_a.size
-      alias length size
-      def count(*args, &block)
-        return to_a.count(*args, &block) if args.any? || block
-        return to_a.size if @static_rows
-
-        @rows = nil
-        to_a.size
-      end
-      def first(*) = to_a.first(*)
-      def last(*) = to_a.last(*)
-      def pluck(*columns) = to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-      def ids = pluck(:id)
-      def exists?(*args, &block) = args.empty? && !block ? any? : to_a.any?(*args, &block)
-
-      def find(id)
-        cast = cast_id(id)
-        record = cast && to_a.find { |r| r.id == cast }
-        return record if record
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}"
-      end
-
-      def find_by(conditions)
-        where(conditions).first
-      end
-
-      def find_by!(conditions)
-        find_by(conditions) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken")
-      end
-
-      def find_each(&block) = to_a.each(&block)
-
-      def find_in_batches(batch_size: 1000)
-        to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-      end
-
-      def in_batches(of: 1000, &block)
-        return BatchEnumerator.new(self, of.to_i) unless block
-
-        to_a.each_slice(of.to_i) { |slice| yield Collection.new(rows: slice) }
-        self
-      end
-
-      def delete_all
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::DeleteByIds.call(db, ids: ids) }
-        ids.size
-      end
-
-      def update_all(attributes)
-        attrs = attributes.transform_keys(&:to_sym)
-        if attrs.one? && %i(token scopes resource_owner_id).include?(attrs.keys.first)
-          # Credential changes deliberately require an exact token-ID scope.
-          return 0 if @parts == [:id_null]
-          raise ArgumentError, 'credential changes require an exact token ID' unless @parts == [:id]
-
-          record = AccessToken.new(attrs)
-          return record.send(:write_changed_columns, attrs.keys.map(&:to_s), id: @binds.fetch(:id)) ? 1 : 0
-        end
-
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        if attrs.keys == [:last_used_ip] && attrs[:last_used_ip].nil?
-          AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::ClearLastUsedIp.call(db, ids: ids) }
-        elsif attrs.keys == [:revoked_at]
-          now = (attrs[:revoked_at] || Time.now.utc).floor(6)
-          AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
-        else
-          raise NotImplementedError, "unsupported AccessToken update_all #{attrs.keys.inspect}"
-        end
-        ids.size
-      end
-
-      def touch_all(*names, **attrs)
-        updates = attrs.transform_keys(&:to_sym)
-        names.each { |name| updates[name.to_sym] = Time.now.utc }
-        raise NotImplementedError, 'AccessToken#touch_all requires revoked_at' unless updates.keys == [:revoked_at]
-
-        ids = to_a.map(&:id)
-        return 0 if ids.empty?
-
-        now = updates[:revoked_at] || Time.now.utc
-        AccessToken.write { |db| DoorkeeperQueries::AccessTokenQueries::TouchRevokedByIds.call(db, ids: ids, now: now) }
-        ids.size
-      end
-
-      def ==(other)
-        to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-      end
-      alias eql? ==
-      def hash = to_a.hash
-      def inspect = to_a.inspect
-
-      def self.load_rows(parts, binds)
-        binds = binds.dup
-        if parts.any? { |p| %i(revoked expired not_expired).include?(p) }
-          binds[:now] ||= Time.now.utc
-        end
-        rows = AccessToken.read do |db|
-          DoorkeeperQueries::AccessTokenQueries::Collection.variant(*parts.uniq).call(db, **binds)
-        end
-        rows.map { |row| AccessToken.instantiate(row.attributes) }
-      end
-
-      protected
-
-      attr_reader :parts, :binds
-
-      private
-
-      def dup_collection
-        self.class.new(parts: @parts, binds: @binds, conditions: @conditions, rows: @rows)
-      end
-
-      def apply_conditions(conditions)
-        conditions.each do |key, value|
-          key = key.to_sym
-          case key
-          when :id
-            if value.nil?
-              parts << :id_null
-            elsif value.is_a?(Array)
-              ids = value.map { |v| cast_id(v) }.compact
-              if ids.empty?
-                parts << :id_null
-              else
-                parts << :ids
-                binds[:ids] = ids
-              end
-            else
-              cast = cast_id(value)
-              if cast
-                parts << :id
-                binds[:id] = cast
-              else
-                parts << :id_null
-              end
-            end
-          when :token
-            raise NotImplementedError, 'AccessToken token nil filter is not supported' if value.nil?
-
-            parts << :token
-            binds[:token] = value
-          when :refresh_token
-            raise NotImplementedError, 'AccessToken refresh_token nil filter is not supported' if value.nil?
-
-            parts << :refresh_token
-            binds[:refresh_token] = value
-          when :application_id, :application
-            value = value.id if key == :application && value.respond_to?(:id)
-            if value.nil?
-              parts << :application_id_null
-            elsif value.is_a?(Array)
-              parts << :application_ids
-              binds[:application_ids] = value.map { |v| v.respond_to?(:id) ? v.id : cast_id(v) }.compact
-            else
-              parts << :application_id
-              binds[:application_id] = cast_id(value)
-            end
-          when :resource_owner_id, :resource_owner
-            value = value.id if key == :resource_owner && value.respond_to?(:id)
-            if value.nil?
-              parts << :resource_owner_id_null
-            elsif value.is_a?(Array)
-              parts << :resource_owner_ids
-              binds[:resource_owner_ids] = value.map { |v| v.respond_to?(:id) ? v.id : cast_id(v) }.compact
-            else
-              parts << :resource_owner_id
-              binds[:resource_owner_id] = resource_owner_id_for(value)
-            end
-          when :revoked_at
-            raise NotImplementedError, 'AccessToken revoked_at supports only nil here' unless value.nil?
-
-            parts << :revoked_null
-          when :last_used_at
-            if value.nil?
-              parts << :last_used_null
-            elsif value.is_a?(Range)
-              if value.begin.nil? && value.end
-                parts << :last_used_before
-                binds[:cutoff] = value.end
-              elsif value.begin && value.end.nil?
-                parts << :last_used_after
-                binds[:cutoff] = value.begin
-              else
-                raise NotImplementedError, 'AccessToken last_used_at bounded range is not supported'
-              end
-            else
-              raise NotImplementedError, 'AccessToken last_used_at equality is not supported'
-            end
-          else
-            raise NotImplementedError, "unsupported AccessToken filter #{key}"
-          end
-        end
-        @conditions.merge!(conditions.transform_keys(&:to_sym))
-        @rows = nil
-      end
-
-      def apply_negated_conditions(conditions)
-        conditions.each do |key, value|
-          case key.to_sym
-          when :id
-            ids = Array(value).filter_map { |id| cast_id(id) }
-            next if ids.empty?
-
-            parts << :except_ids
-            binds[:except_ids] = (Array(binds[:except_ids]) + ids).uniq
-          when :last_used_at
-            raise NotImplementedError, 'unsupported negated AccessToken last_used_at filter' unless value.nil?
-
-            parts << :last_used_present
-          when :revoked_at
-            raise NotImplementedError, 'unsupported negated AccessToken revoked_at filter' unless value.nil?
-
-            parts << :revoked_present
-          else
-            raise NotImplementedError, "unsupported negated AccessToken filter #{key}"
-          end
-        end
-        @rows = nil
-      end
-
-      def cast_id(value)
-        return value if value.is_a?(Integer)
-        return nil if value.nil?
-
-        Integer(value.to_s, 10)
-      rescue ArgumentError, TypeError
-        nil
-      end
-
-      def resource_owner_id_for(value)
-        if value.respond_to?(:to_key)
-          value.id
-        else
-          cast_id(value)
-        end
       end
     end
 
@@ -474,76 +120,72 @@ module Doorkeeper
         raise target, "#{e.class}: #{e.message}"
       end
 
-      def find(*ids)
-        expects_array = ids.first.is_a?(Array)
-        ids = ids.first if expects_array
-        return [] if expects_array && ids.empty?
-
-        results = ids.map { |id| find_one(id) }
-        expects_array ? results : results.first
+      def find(id)
+        find_by(id:) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}")
       end
 
-      def find_one(id)
-        cast = cast_id(id)
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless cast
+      def find_by(id:)
+        id = cast_id(id)
+        return unless id && StatusGraph::Record::ID_RANGE.cover?(id)
 
-        row = read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: cast) }
-        return instantiate(row.attributes) if row
-
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}"
+        row = read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id:) }
+        instantiate(row.attributes) if row
       end
 
-      def find_by(attributes)
-        return nil if attributes.nil?
+      def for_owner(application_id:, resource_owner_id:)
+        row = read { |db| DoorkeeperQueries::AccessTokenQueries::FirstForOwner.call(db, application_id:, resource_owner_id:) }
+        instantiate(row.attributes) if row
+      end
 
-        attrs = attributes.transform_keys(&:to_sym)
-        if attrs.size == 1
-          key, value = attrs.first
-          case key
-          when :id
-            return nil if value.nil?
-
-            cast = cast_id(value)
-            return nil unless cast
-
-            row = read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: cast) }
-            return row && instantiate(row.attributes)
-          when :token
-            return nil if value.nil?
-
-            return find_by_stored(:token, secret_strategy.transform_secret(value.to_s))
-          when :refresh_token
-            return nil if value.nil?
-
-            return find_by_stored(:refresh_token, secret_strategy.transform_secret(value.to_s))
+      def purge_expired_and_revoked(now: Time.now.utc)
+        [DoorkeeperQueries::AccessTokenQueries::DeleteExpired, DoorkeeperQueries::AccessTokenQueries::DeleteRevoked].each do |query|
+          loop do
+            removed = write { |db| query.call(db, now:, batch_size: BATCH_SIZE) }
+            break if removed < BATCH_SIZE
           end
         end
-        where(attrs).first
-      rescue Mastodon::Persistence::RecordNotFound
-        nil
       end
 
-      def find_by!(attributes)
-        find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken")
+      def erase_old_ips(before:)
+        loop do
+          cleared = write { |db| DoorkeeperQueries::AccessTokenQueries::ClearLastUsedIp.call(db, before:, batch_size: BATCH_SIZE) }
+          break if cleared < BATCH_SIZE
+        end
       end
 
-      def where(conditions = nil)
-        Collection.new.where(conditions)
+      # Move backwards so tokens created after the password change do not
+      # enter a subsequent batch. Return only the IDs changed by this write.
+      def revoke_for_owner!(resource_owner_id)
+        before_id = nil
+        loop do
+          rows = write do |db|
+            DoorkeeperQueries::AccessTokenQueries::RevokeForOwner.call(db, resource_owner_id:, before_id:, now: Time.now.utc, batch_size: BATCH_SIZE)
+          end
+          break if rows.empty?
+
+          ids = rows.map(&:id)
+          before_id = ids.min
+          yield ids
+          break if ids.size < BATCH_SIZE
+        end
       end
 
-      def all = Collection.new
-      def order(ordering) = Collection.new.order(ordering)
-      def ordered_by(attribute, direction = :asc) = Collection.new.order(attribute => direction)
-      def not_revoked = Collection.new.not_revoked
-      def revoked = Collection.new.revoked
-      def expired = Collection.new.expired
+      def each_streaming_batch(application_id, resource_owner)
+        query = DoorkeeperQueries::AccessTokenQueries::StreamingIds
+        binds = { application_id:, limit: BATCH_SIZE }
+        binds[:resource_owner_id] = resource_owner.id if resource_owner
+        loop do
+          parts = []
+          parts << :owner if resource_owner
+          parts << :after if binds.key?(:after_id)
+          rows = read { |db| query.variant(*parts).call(db, **binds) }
+          break if rows.empty?
 
-      def find_each(&block) = Collection.new.find_each(&block)
+          yield rows.map(&:id)
+          break if rows.size < BATCH_SIZE
 
-      def count(conditions = nil)
-        return where(conditions).count unless conditions.nil?
-
-        read { |db| DoorkeeperQueries::AccessTokenQueries::CountAll.call(db) }
+          binds[:after_id] = rows.last.id
+        end
       end
 
       def create(attributes = nil)
@@ -570,34 +212,33 @@ module Doorkeeper
         find_by_plaintext_token(:refresh_token, refresh_token)
       end
 
-      def by_previous_refresh_token(previous_refresh_token)
-        find_by(refresh_token: previous_refresh_token)
-      end
-
-      def by_resource_owner(resource_owner)
-        where(resource_owner_id: resource_owner_id_for(resource_owner))
-      end
-
-      def active_for(resource_owner)
-        by_resource_owner(resource_owner).where(revoked_at: nil)
-      end
-
-      def authorized_tokens_for(application_id, resource_owner)
-        by_resource_owner(resource_owner).where(application_id: application_id, revoked_at: nil)
-      end
-
-      def last_authorized_token_for(application_id, resource_owner)
-        authorized_tokens_for(application_id, resource_owner).order(created_at: :desc).first
-      end
-
       def matching_token_for(application, resource_owner, scopes, custom_attributes: nil, include_expired: true)
-        tokens = authorized_tokens_for(application&.id, resource_owner)
-        tokens = tokens.not_expired unless include_expired
-        matching = tokens.to_a.select do |token|
-          scopes_match?(token.scopes, scopes, application&.scopes) &&
-            custom_attributes_match?(token, custom_attributes)
+        resource_owner_id = resource_owner_id_for(resource_owner)
+        return if resource_owner && !resource_owner_id
+
+        limit = Doorkeeper.configuration.token_lookup_batch_size
+        binds = { application_id: application&.id, resource_owner_id:, limit: }
+        binds[:now] = Time.now.utc unless include_expired
+        best = nil
+        loop do
+          parts = []
+          parts << :unexpired unless include_expired
+          parts << :after if binds.key?(:after_id)
+          rows = read { |db| DoorkeeperQueries::AccessTokenQueries::AuthorizedCandidates.variant(*parts).call(db, **binds) }
+          break if rows.empty?
+
+          rows.each do |row|
+            token = instantiate(row.attributes)
+            next if best && best.created_at >= token.created_at
+            next unless scopes_match?(token.scopes, scopes, application&.scopes) && custom_attributes_match?(token, custom_attributes)
+
+            best = token
+          end
+          break if rows.size < limit
+
+          binds[:after_id] = rows.last.id
         end
-        matching.max_by(&:created_at)
+        best
       end
 
       def scopes_match?(token_scopes, param_scopes, app_scopes)
@@ -650,17 +291,6 @@ module Doorkeeper
         token_attributes[:scopes] = scopes.to_s
         token_attributes[:resource_owner_id] = resource_owner_id_for(resource_owner)
         with_primary_role { create!(token_attributes) }
-      end
-
-      def find_or_create_by(attributes = {})
-        attrs = attributes.transform_keys(&:to_sym)
-        record = where(attrs).first
-        return record if record
-
-        record = new(attrs)
-        yield record if block_given?
-        record.save!
-        record
       end
 
       def revoke_all_for(application_id, resource_owner, clock = Time)
@@ -1113,7 +743,7 @@ module Doorkeeper
       true
     end
 
-    def write_changed_columns(columns, id: self.id)
+    def write_changed_columns(columns)
       self.class.write do |db|
         DoorkeeperQueries::AccessTokenQueries::UpdateAll.call(db, id:, changed: columns, **insert_binds)
       end

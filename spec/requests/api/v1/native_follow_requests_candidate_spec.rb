@@ -118,7 +118,11 @@ RSpec.describe 'Browser follow requests authentication and pagination', :clean_c
     id = ownerless.id
     at = Time.current
     after_throttle(ownerless) do
-      Thread.new { Doorkeeper::AccessToken.with_connection(prevent_permanent_checkout: true) { Doorkeeper::AccessToken.where(id:).update_all(revoked_at: at) } }.value
+      Thread.new do
+        ApplicationRecord.with_connection(prevent_permanent_checkout: true) do |connection|
+          connection.raw_connection.exec_params('UPDATE oauth_access_tokens SET revoked_at = $1 WHERE id = $2', [at, id]).cmd_tuples
+        end
+      end.value
     end
 
     ClimateControl.modify DISALLOW_UNAUTHENTICATED_API_ACCESS: nil do
@@ -131,7 +135,8 @@ RSpec.describe 'Browser follow requests authentication and pagination', :clean_c
   end
 
   it 'abandons the captured token when an interposed write clears the same request cache', :aggregate_failures do
-    after_throttle(ownerless) { Doorkeeper::AccessToken.where(id: ownerless.id).update_all(scopes: 'write:follows') }
+    target = Doorkeeper::AccessToken.find(ownerless.id)
+    after_throttle(ownerless) { target.update_column(:scopes, 'write:follows') ? 1 : 0 }
 
     expect(read_requests(credential: ownerless).first).to eq(403)
     expect(@interposed).to be(true)

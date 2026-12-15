@@ -614,7 +614,7 @@ RSpec.describe User do
 
       it 'creates and returns a persisted token' do
         expect { user.token_for_app(app) }
-          .to change(Doorkeeper::AccessToken.where(resource_owner_id: user.id, application: app), :count).by(1)
+          .to change { OAuthTokenCounts.for_application(user.id, app.id) }.by(1)
       end
     end
 
@@ -754,7 +754,7 @@ RSpec.describe User do
     end
 
     def remove_active_user_tokens
-      change { Doorkeeper::AccessToken.active_for(user).count }.to(0)
+      change { OAuthTokenCounts.active_for(user.id) }.to(0)
     end
 
     def remove_user_web_subscriptions

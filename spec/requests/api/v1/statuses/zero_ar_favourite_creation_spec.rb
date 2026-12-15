@@ -157,7 +157,11 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
 
   it 'does not authorize a favourite when the bearer is revoked after throttle classification', :aggregate_failures do
     token_id = token.id
-    after_token_throttle { Doorkeeper::AccessToken.where(id: token_id).update_all(revoked_at: Time.current) }
+    after_token_throttle do
+      ApplicationRecord.with_connection do |connection|
+        connection.raw_connection.exec_params('UPDATE oauth_access_tokens SET revoked_at = $1 WHERE id = $2', [Time.current, token_id]).cmd_tuples
+      end
+    end
 
     request_favourite
 

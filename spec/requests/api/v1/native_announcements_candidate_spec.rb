@@ -113,7 +113,8 @@ RSpec.describe 'Announcement read behavior', :clean_committed_records, use_trans
     announcement = Fabricate(:announcement)
     replacement = Fabricate(:user)
     Fabricate(:announcement_mute, announcement:, account: replacement.account)
-    after_throttle { Doorkeeper::AccessToken.where(id: token.id).update_all(resource_owner_id: replacement.id) }
+    target = Doorkeeper::AccessToken.find(token.id)
+    after_throttle { target.update_column(:resource_owner_id, replacement.id) ? 1 : 0 }
 
     read_announcements
 

@@ -330,10 +330,6 @@ module Doorkeeper
       end
     end
 
-    def access_tokens
-      AccessToken.where(application_id: id)
-    end
-
     def created_users
       return [] if id.nil?
 
@@ -369,13 +365,8 @@ module Doorkeeper
     end
 
     def close_streaming_sessions(resource_owner = nil)
-      scope = access_tokens
-      scope = scope.where(resource_owner_id: resource_owner.id) unless resource_owner.nil?
-      ids = scope.pluck(:id)
-      return if ids.empty?
-
       payload = { event: :kill }.to_json
-      ids.each_slice(1_000) do |batch|
+      AccessToken.each_streaming_batch(id, resource_owner) do |batch|
         redis.pipelined do |pipeline|
           batch.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }
         end

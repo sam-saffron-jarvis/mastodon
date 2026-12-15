@@ -25,32 +25,87 @@ RSpec.describe Doorkeeper::AccessToken do
     it { is_expected.to validate_presence_of(:token) }
   end
 
-  describe 'Scopes' do
-    describe '.expired' do
-      let!(:unexpired) { Fabricate :access_token, expires_in: 10.hours }
-      let!(:expired) do
-        travel_to 10.minutes.ago do
-          Fabricate :access_token, expires_in: 5.minutes
-        end
-      end
+  describe '.purge_expired_and_revoked' do
+    it 'deletes expired tokens in batches without expiring the boundary itself', :aggregate_failures do
+      freeze_time do
+        stub_const('Doorkeeper::AccessToken::BATCH_SIZE', 1)
+        current = Fabricate(:access_token, expires_in: 10.hours)
+        boundary = Fabricate(:access_token, created_at: 5.minutes.ago, expires_in: 5.minutes)
+        expired = Array.new(2) { Fabricate(:access_token, created_at: 10.minutes.ago, expires_in: 5.minutes) }
 
-      it 'returns records past their expired time' do
-        expect(described_class.expired)
-          .to include(expired)
-          .and not_include(unexpired)
-      end
-    end
-
-    describe '.revoked' do
-      let!(:revoked) { Fabricate :access_token, revoked_at: 10.minutes.ago }
-      let!(:unrevoked) { Fabricate :access_token, revoked_at: 10.minutes.from_now }
-
-      it 'returns records past their expired time' do
-        expect(described_class.revoked)
-          .to include(revoked)
-          .and not_include(unrevoked)
+        described_class.purge_expired_and_revoked
+        expired.each { |token| expect { token.reload }.to raise_error(Mastodon::Persistence::RecordNotFound) }
+        expect(current.reload).to be_persisted
+        expect(boundary.reload).to be_persisted
       end
     end
+
+    it 'removes a revocation only after its time', :aggregate_failures do
+      freeze_time do
+        revoked = Fabricate(:access_token, revoked_at: 10.minutes.ago)
+        future = Fabricate(:access_token, revoked_at: 10.minutes.from_now)
+        boundary = Fabricate(:access_token, revoked_at: Time.current)
+        described_class.purge_expired_and_revoked
+        expect { revoked.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(future.reload).to be_persisted
+        expect(boundary.reload).to be_persisted
+      end
+    end
+  end
+
+  it 'bounds owner revocation and returns only the changed streaming IDs', :aggregate_failures do
+    stub_const('Doorkeeper::AccessToken::BATCH_SIZE', 1)
+    user = Fabricate(:user)
+    app = Fabricate(:application)
+    owned = Fabricate(:access_token, resource_owner_id: user.id, application: app)
+    future = Fabricate(:access_token, resource_owner_id: user.id, application: app, revoked_at: 1.day.from_now)
+    other = Fabricate(:access_token, resource_owner_id: Fabricate(:user).id, application: app)
+    ownerless = Fabricate(:access_token, application: app)
+    later = nil
+    batches = []
+    described_class.revoke_for_owner!(user.id) do |ids|
+      batches << ids
+      later ||= Fabricate(:access_token, resource_owner_id: user.id)
+    end
+    expect(batches).to eq([[future.id], [owned.id]])
+    expect(owned.reload).to be_revoked
+    expect(future.reload.revoked_at).to be <= Time.current
+    [other, ownerless, later].each { |record| expect(record.reload.revoked_at).to be_nil }
+    streams = []
+    described_class.each_streaming_batch(app.id, user) { |ids| streams << ids }
+    expect(streams).to eq([[owned.id], [future.id]])
+  end
+
+  it 'erases IPs in bounded batches only for tokens strictly older than the cutoff', :aggregate_failures do
+    stub_const('Doorkeeper::AccessToken::BATCH_SIZE', 1)
+    before = 1.year.ago.floor(6)
+    old = Array.new(2) { Fabricate(:access_token, last_used_at: before - 1.second, last_used_ip: '192.0.2.2') }
+    boundary = Fabricate(:access_token, last_used_at: before, last_used_ip: '192.0.2.3')
+    unused = Fabricate(:access_token, last_used_at: nil, last_used_ip: '192.0.2.4')
+    described_class.erase_old_ips(before:)
+    old.each { |token| expect(token.reload.last_used_ip).to be_nil }
+    expect(boundary.reload.last_used_ip).to be_present
+    expect(unused.reload.last_used_ip).to be_present
+  end
+
+  it 'matches the newest authorized token across pages without crossing client and owner boundaries', :aggregate_failures do
+    allow(Doorkeeper.configuration).to receive(:token_lookup_batch_size).and_return(1)
+    app = Fabricate(:application, scopes: 'read write')
+    owner = Fabricate(:user)
+    scopes = Doorkeeper::OAuth::Scopes.from_string('read')
+    args = { application: app, resource_owner_id: owner.id, scopes: 'read' }
+    recent = Fabricate(:access_token, **args, created_at: 1.hour.ago)
+    Fabricate(:access_token, **args, created_at: 2.hours.ago)
+    expired = Fabricate(:access_token, **args, created_at: 10.minutes.ago, expires_in: 5.minutes)
+    Fabricate(:access_token, **args, revoked_at: Time.current)
+    Fabricate(:access_token, **args.merge(scopes: 'write'))
+    Fabricate(:access_token, **args.merge(application: Fabricate(:application)))
+    client = Fabricate(:access_token, **args.merge(resource_owner_id: nil))
+
+    expect(described_class.matching_token_for(app, owner, scopes)).to eq(expired)
+    expect(described_class.matching_token_for(app, owner.id, scopes, include_expired: false)).to eq(recent)
+    expect(described_class.matching_token_for(app, nil, scopes)).to eq(client)
+    expect(described_class.matching_token_for(app, 'n/a', scopes)).to be_nil
   end
 
   describe '#revoke' do
