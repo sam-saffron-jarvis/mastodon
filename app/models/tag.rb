@@ -162,6 +162,17 @@ class Tag
     self.max_score_at = at_time
   end
 
+  def request_review!
+    row = self.class.write do |db|
+      RankedTrendQueries::RequestTagReview.call(db, id: id, at_time: Time.now.utc.floor(6), trendable_by_default: Setting.trendable_by_default)
+    end
+    return false unless row
+
+    self.requested_review_at = row.requested_review_at
+    self.updated_at = row.updated_at
+    true
+  end
+
   def history
     @history ||= Trends::History.new('tags', id)
   end

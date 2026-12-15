@@ -314,7 +314,7 @@ module Mastodon
         RankedTrendQueries::UpsertStatuses RankedTrendQueries::UpsertTags RankedTrendQueries::UpsertLinks
         RankedTrendQueries::DeleteStatuses RankedTrendQueries::DeleteTags RankedTrendQueries::DeleteLinks
         RankedTrendQueries::RecalculateStatusRanks RankedTrendQueries::RecalculateTagRanks RankedTrendQueries::RecalculateLinkRanks
-        RankedTrendQueries::RequestProviderReview RankedTrendQueries::SetStatusTrendable RankedTrendQueries::ReviewTags
+        RankedTrendQueries::RequestProviderReview RankedTrendQueries::RequestTagReview RankedTrendQueries::SetStatusTrendable RankedTrendQueries::ReviewTags
         RankedTrendQueries::SetLinkTrendable RankedTrendQueries::UpdateTagPeak RankedTrendQueries::UpdateLinkPeak
       ).freeze,
       status_graph_write: %w(

@@ -54,9 +54,12 @@ class PreviewCardProvider
 
   def request_review!
     at_time = Time.now.utc.floor(6)
-    self.class.write { |db| RankedTrendQueries::RequestProviderReview.call(db, id: id, at_time: at_time) }
-    self.requested_review_at = at_time
-    self.updated_at = at_time
+    row = self.class.write { |db| RankedTrendQueries::RequestProviderReview.call(db, id: id, at_time: at_time) }
+    return false unless row
+
+    self.requested_review_at = row.requested_review_at
+    self.updated_at = row.updated_at
+    true
   end
 
   class << self

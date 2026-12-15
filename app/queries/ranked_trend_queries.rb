@@ -105,8 +105,17 @@ module RankedTrendQueries
     ), 0)
   SQL
 
-  RequestProviderReview = exec <<~SQL
-    UPDATE preview_card_providers SET requested_review_at = :at_time, updated_at = :at_time WHERE id = :id
+  RequestProviderReview = one <<~SQL
+    UPDATE preview_card_providers SET requested_review_at = :at_time, updated_at = :at_time
+    WHERE id = :id AND requested_review_at IS NULL AND reviewed_at IS NULL AND trendable IS NOT TRUE
+    RETURNING requested_review_at, updated_at
+  SQL
+
+  RequestTagReview = one <<~SQL
+    UPDATE tags SET requested_review_at = :at_time, updated_at = :at_time
+    WHERE id = :id AND requested_review_at IS NULL AND reviewed_at IS NULL
+      AND NOT COALESCE(trendable, :trendable_by_default)
+    RETURNING requested_review_at, updated_at
   SQL
 
   fragment :status_review_from, <<~SQL

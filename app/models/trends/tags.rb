@@ -56,8 +56,7 @@ class Trends::Tags < Trends::Base
       tag = Tag.instantiate(row.to_h)
       next if tag.trendable? || !tag.requires_review_notification?
 
-      tag.touch(:requested_review_at)
-      tag
+      tag if tag.request_review!
     end
   end
 

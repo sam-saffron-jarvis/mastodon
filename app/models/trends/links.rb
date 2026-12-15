@@ -59,12 +59,19 @@ class Trends::Links < Trends::Base
       preview_card = PreviewCard.instantiate(row.to_h)
       next if preview_card.trendable? || !preview_card.requires_review_notification?
 
-      if preview_card.provider.nil?
-        preview_card.provider = PreviewCardProvider.create(domain: preview_card.domain, requested_review_at: Time.now.utc)
+      provider = preview_card.provider
+      if provider
+        preview_card if provider.request_review!
       else
-        preview_card.provider.request_review!
+        provider = PreviewCardProvider.create(domain: preview_card.domain, requested_review_at: Time.now.utc)
+        if provider.persisted?
+          preview_card.provider = provider
+          preview_card
+        end
       end
-      preview_card
+    rescue Mastodon::Persistence::RecordNotUnique
+      # Another refresh created the provider first. Do not send a second notice.
+      nil
     end
   end
 
