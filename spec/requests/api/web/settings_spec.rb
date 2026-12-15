@@ -12,7 +12,7 @@ RSpec.describe '/api/web/settings' do
       it 'updates setting and responds with success' do
         patch '/api/web/settings', params: { data: { 'onboarded' => true } }
 
-        expect(user_web_setting.data)
+        expect(WebSettings.fetch(user))
           .to include('onboarded' => 'true')
 
         expect(response)
@@ -26,7 +26,7 @@ RSpec.describe '/api/web/settings' do
       it 'responds with unprocessable and does not modify setting' do
         patch '/api/web/settings', params: { data: { 'onboarded' => true } }
 
-        expect(user_web_setting)
+        expect(WebSettings.fetch(user))
           .to be_nil
 
         expect(response)
@@ -36,10 +36,23 @@ RSpec.describe '/api/web/settings' do
       end
     end
 
-    def user_web_setting
-      Web::Setting
-        .where(user: user)
-        .first
+    context 'on the standalone writer', :clean_committed_records, use_transactional_tests: false do
+      include_context 'with the standalone writer'
+
+      it 'replaces one document without changing another user or encoding its contents twice' do
+        user.id
+        other = Fabricate(:user)
+        original = { 'first' => [false, 0, nil, 'quoted " text'] }
+        replacement = { 'second' => { 'enabled' => true } }
+        with_standalone_writer do
+          WebSettings.replace!(user, original)
+          WebSettings.replace!(other, original)
+          expect(WebSettings.fetch(user)).to eq(original)
+          WebSettings.replace!(user, replacement)
+          expect(WebSettings.fetch(user)).to eq(replacement)
+          expect(WebSettings.fetch(other)).to eq(original)
+        end
+      end
     end
   end
 end

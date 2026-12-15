@@ -334,9 +334,7 @@ module Mastodon
         SettingQueries::Update
         SettingQueries::UpdateByVar
         SettingQueries::DeleteByVar
-        Web::SettingQueries::Insert
-        Web::SettingQueries::Update
-        Web::SettingQueries::DeleteByUser
+        WebSettings::Queries::Replace
       ).freeze,
       trend_write: %w(
         PreviewCardProviderQueries::ReviewMany PreviewCardProviderQueries::ReviewOne
