@@ -18,6 +18,7 @@
 #
 class Quote
   include StatusGraph::Record
+  include Quotes::Lifecycle
 
   STATES = %w(pending accepted rejected revoked deleted).freeze
   BACKGROUND_REFRESH_INTERVAL = 1.week
@@ -280,7 +281,7 @@ class Quote
       @state_before_last_save = previous_state
       mark_persisted
       parent.preload_quote(self) if parent && parent.id == status_id
-      Quotes::Lifecycle.saved(transaction, self, previous_state:, created:) if written
+      track_quote_counter(transaction, created:) if written
       true
     end
   end

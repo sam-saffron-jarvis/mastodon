@@ -14,6 +14,42 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
     expect { quote.destroy }.to change { target.reload.quotes_count }.from(1).to(0)
   end
 
+  it 'uses the final save on the same instance when an edit resets approval and saves again' do
+    quote = described_class.create!(status:, quoted_status: target, state: :accepted)
+    expect(target.reload.quotes_count).to eq(1)
+    ApplicationRecord.transaction do
+      quote.update!(state: :pending)
+      quote.save!
+    end
+
+    expect(quote.reload).to be_pending
+    expect(target.reload.quotes_count).to eq(1)
+  end
+
+  it 'counts a pending quote accepted before its creation commits only once' do
+    ApplicationRecord.transaction do
+      quote = described_class.create!(status:, quoted_status: target)
+      quote.accept!
+      quote.save!
+    end
+
+    expect(target.reload.quotes_count).to eq(1)
+  end
+
+  it 'preserves an earlier counter update if a later savepoint rolls back' do
+    quote = described_class.create!(status:, quoted_status: target, state: :accepted)
+    ApplicationRecord.transaction do
+      quote.update!(state: :pending)
+      ApplicationRecord.transaction(requires_new: true) do
+        quote.save!
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    expect(quote.reload).to be_pending
+    expect(target.reload.quotes_count).to eq(0)
+  end
+
   it 'leaves counters alone when an accepted legacy quote is revoked' do
     quote = described_class.create!(status:, quoted_status: target, state: :accepted, legacy: true)
 
