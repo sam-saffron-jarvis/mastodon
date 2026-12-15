@@ -23,7 +23,8 @@ Warden::Manager.after_fetch do |user, warden|
   end
 
   if session
-    session.update(ip: warden.request.remote_ip) if session.ip != warden.request.remote_ip
+    remote_ip = warden.request.remote_ip
+    session.record_observed_ip!(remote_ip) if session.ip != remote_ip
 
     warden.cookies.signed['_session_id'] = {
       value: session_id,

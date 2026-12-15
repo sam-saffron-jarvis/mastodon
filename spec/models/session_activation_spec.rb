@@ -161,4 +161,17 @@ RSpec.describe SessionActivation do
       expect(described_class.for_cookie(unrelated.session_id)).to eq(unrelated)
     end
   end
+
+  describe '#record_activity!' do
+    it 'refreshes the timestamp without writing a stale IP back to the session', :aggregate_failures do
+      activation = Fabricate(:session_activation, ip: '192.0.2.2', updated_at: 2.days.ago)
+      stale_activation = described_class.for_cookie(activation.session_id)
+
+      activation.record_observed_ip!('192.0.2.3')
+      stale_activation.record_activity!
+
+      expect(activation.reload.updated_at).to be > 1.minute.ago
+      expect(IPAddr.new(activation.ip).to_s).to eq('192.0.2.3')
+    end
+  end
 end

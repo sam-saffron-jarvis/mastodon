@@ -80,10 +80,6 @@ module SessionActivationQueries
   DestroyOwnedSubscription = exec <<~SQL
     DELETE FROM web_push_subscriptions WHERE id = :subscription_id AND user_id = :user_id
   SQL
-  Delete = exec 'DELETE FROM session_activations WHERE id = :id'
-  DeleteByUser = exec 'DELETE FROM session_activations WHERE user_id = :user_id'
-  DeleteBySessionId = exec 'DELETE FROM session_activations WHERE session_id = :session_id'
-  DeleteByIds = exec 'DELETE FROM session_activations WHERE id = ANY(:ids::bigint[])'
   UpdateIpNullByIds = exec <<~SQL
     UPDATE session_activations SET ip = NULL WHERE id = ANY(:ids::bigint[]) AND updated_at < :cutoff
   SQL

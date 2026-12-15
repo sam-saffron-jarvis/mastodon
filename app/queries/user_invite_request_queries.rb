@@ -15,11 +15,6 @@ module UserInviteRequestQueries
     VALUES (:id, :text, :created_at, :updated_at, :user_id)
     RETURNING id, created_at, updated_at
   SQL
-  UpdateAll = one <<~SQL.squish
-    UPDATE user_invite_requests SET text = :text, updated_at = :updated_at, user_id = :user_id
-    WHERE id = :id RETURNING id, updated_at
-  SQL
   Delete = exec 'DELETE FROM user_invite_requests WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM user_invite_requests WHERE id = ANY(:ids::bigint[])'
   DeleteByUser = exec 'DELETE FROM user_invite_requests WHERE user_id = :user_id'
 end

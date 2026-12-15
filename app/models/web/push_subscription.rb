@@ -95,6 +95,14 @@ class Web::PushSubscription
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Web::PushSubscription with 'id'=#{id.inspect}"
     end
 
+    def find_for_user!(user_id, id)
+      cast = cast_id(id)
+      row = read { |db| WebPushSubscriptionQueries::FindOwnedById.call(db, user_id:, id: cast) } if cast
+      return from_row(row) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Web::PushSubscription with 'id'=#{id.inspect}"
+    end
+
     def find_by(attributes = nil, **keywords)
       attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
       if attrs.keys == [:id]

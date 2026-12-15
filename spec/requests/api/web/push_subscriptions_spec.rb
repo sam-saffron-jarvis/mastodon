@@ -220,4 +220,20 @@ RSpec.describe 'API Web Push Subscriptions' do
   def alert_types
     Notification::LEGACY_TYPE_CLASS_MAP.values.map(&:to_s)
   end
+
+  describe 'replacing a push subscription' do
+    it 'retains the prior subscription when replacement parameters are invalid', :aggregate_failures do
+      user = Fabricate(:user)
+      sign_in(user)
+      post api_web_push_subscriptions_path, params: create_payload
+      expect(response).to have_http_status(:ok)
+      prior = created_push_subscription
+
+      post api_web_push_subscriptions_path, params: { subscription: 'invalid' }
+
+      expect(response).to have_http_status(:bad_request)
+      expect(user.session_activations.first.web_push_subscription).to eq(prior)
+      expect(created_push_subscription).to eq(prior)
+    end
+  end
 end

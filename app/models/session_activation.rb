@@ -304,6 +304,37 @@ class SessionActivation
     self.web_push_subscription_id = record&.id
   end
 
+  def record_activity!
+    persist_activity
+  end
+
+  def record_observed_ip!(ip)
+    persist_activity(ip:, replace_ip: true)
+  end
+
+  def replace_push_subscription!(endpoint:, key_auth:, key_p256dh:, standard:, data:)
+    subscription, activity_time = Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
+      session = SessionActivationQueries::LockForPushReplacement.call(db, id:, user_id:)
+      raise Mastodon::Persistence::RecordNotFound unless session&.access_token_id
+
+      # Lock the session before the subscription's foreign key can lock the
+      # access token. Session revocation takes those locks in the same order.
+      created = Web::PushSubscription.create!(user_id:, access_token_id: session.access_token_id, endpoint:, key_auth:, key_p256dh:, standard:, data:)
+      result = SessionActivationQueries::SetPushSubscription.call(db, id:, user_id:, access_token_id: session.access_token_id, subscription_id: created.id, attached_at: Time.current.floor(6))
+      raise Mastodon::Persistence::RecordNotFound unless result
+
+      if session.web_push_subscription_id
+        SessionActivationQueries::DestroyOwnedSubscription.call(db, subscription_id: session.web_push_subscription_id, user_id:)
+      end
+      [created, result.updated_at]
+    end
+
+    self.web_push_subscription_id = subscription.id
+    self.updated_at = activity_time
+    @original_attributes.merge!(current_attributes.slice('web_push_subscription_id', 'updated_at'))
+    subscription
+  end
+
   def assign_access_token
     return if access_token_id.present?
 
@@ -384,4 +415,18 @@ class SessionActivation
     self
   end
   alias destroy! destroy
+
+  private
+
+  def persist_activity(ip: nil, replace_ip: false)
+    row = self.class.write do |db|
+      SessionActivationQueries::RecordActivity.call(db, id:, user_id:, ip:, replace_ip:, observed_at: Time.current.floor(6))
+    end
+    return false unless row
+
+    self.ip = row.ip
+    self.updated_at = row.updated_at
+    @original_attributes.merge!(current_attributes.slice('ip', 'updated_at'))
+    true
+  end
 end

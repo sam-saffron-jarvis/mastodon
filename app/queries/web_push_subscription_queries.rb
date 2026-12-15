@@ -10,6 +10,8 @@ module WebPushSubscriptionQueries
 
   Find = one 'SELECT {columns} FROM web_push_subscriptions WHERE id = :id LIMIT 1'
 
+  FindOwnedById = one 'SELECT {columns} FROM web_push_subscriptions WHERE id = :id AND user_id = :user_id'
+
   FindByEndpoint = one 'SELECT {columns} FROM web_push_subscriptions WHERE endpoint = :endpoint LIMIT 1'
 
   Count = value 'SELECT COUNT(*) FROM web_push_subscriptions'
