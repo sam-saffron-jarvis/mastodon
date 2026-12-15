@@ -16,7 +16,7 @@ RSpec.describe Scheduler::UserCleanupScheduler do
       # Update already-existing users because initialization overrides `confirmation_sent_at`
       new_unconfirmed_user.update!(confirmed_at: nil, confirmation_sent_at: Time.now.utc)
       old_unconfirmed_user.update!(confirmed_at: nil, confirmation_sent_at: 10.days.ago)
-      confirmed_user.update!(confirmed_at: 1.day.ago)
+      confirmed_user.update!(confirmed_at: 1.day.ago, confirmation_sent_at: 10.days.ago)
     end
 
     it 'deletes the old unconfirmed user and metadata while preserving confirmed user and newer unconfirmed user' do
@@ -25,10 +25,10 @@ RSpec.describe Scheduler::UserCleanupScheduler do
         .from(true).to(false)
         .and change { Account.exists?(old_unconfirmed_user.account_id) }
         .from(true).to(false)
-      expect { moderation_note.reload }
-        .to raise_error(ActiveRecord::RecordNotFound)
-      expect { webauthn_credential.reload }
-        .to raise_error(ActiveRecord::RecordNotFound)
+        .and change { AccountModerationNote.about_account(moderation_note.target_account_id) }
+        .from([moderation_note]).to([])
+        .and change { WebauthnCredential.count_for_user(webauthn_credential.user_id) }
+        .from(1).to(0)
       expect_preservation_of(new_unconfirmed_user)
       expect_preservation_of(confirmed_user)
     end
