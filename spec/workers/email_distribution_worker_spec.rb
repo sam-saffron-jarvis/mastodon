@@ -51,21 +51,15 @@ RSpec.describe EmailDistributionWorker do
 
       context 'when user has subscriptions disabled' do
         let(:account_id) { account.id }
-        let(:account) { Fabricate.build :account, user: }
-        let(:user) { Fabricate.build :user }
-
-        before { user.settings['email_subscriptions'] = false }
+        let(:account) { Fabricate(:user, settings_attributes: { 'email_subscriptions' => false }).account }
 
         it { is_expected.to be_nil }
       end
 
       context 'when user has subscriptions enabled' do
         let(:account_id) { account.id }
-        let(:account) { Fabricate :account, user: }
-        let(:user) { Fabricate :user, role: }
+        let(:account) { Fabricate(:user, role:, settings_attributes: { 'email_subscriptions' => true }).account }
         let(:role) { Fabricate(:user_role, permissions: UserRole::FLAGS[:manage_email_subscriptions]) }
-
-        before { user.settings['email_subscriptions'] = true }
 
         context 'when user does not have subscriptions' do
           it { is_expected.to be_nil }
@@ -86,9 +80,26 @@ RSpec.describe EmailDistributionWorker do
               redis.sadd("email_subscriptions:#{account_id}:next_batch", status.id)
             end
 
-            it 'sends email to subscribed address' do
-              expect { subject }
-                .to send_email(to: email_subscription.email)
+            it 'sends the public post to the confirmed recipient and drains the batch', :aggregate_failures do
+              expect { subject }.to send_email(to: email_subscription.email)
+              expect(redis.smembers("email_subscriptions:#{account_id}:next_batch")).to be_empty
+            end
+
+            it 'includes public self replies but excludes replies to others, boosts, private, missing, and foreign posts', :aggregate_failures do
+              self_reply = Fabricate(:status, account:, thread: status, text: 'Public self reply')
+              other_status = Fabricate(:status, text: 'Foreign author')
+              reply = Fabricate(:status, account:, thread: other_status, text: 'Reply to another account')
+              boost = Fabricate(:status, account:, reblog: other_status)
+              private_status = Fabricate(:status, account:, visibility: :private, text: 'Private content')
+              redis.sadd("email_subscriptions:#{account_id}:next_batch", [self_reply, other_status, reply, boost, private_status].map(&:id) + [2**63 - 1])
+              unconfirmed = Fabricate(:email_subscription, account:)
+
+              deliveries = capture_emails { subject }
+
+              expect(deliveries.map(&:to)).to eq([[email_subscription.email]])
+              expect(deliveries.first.text_part.decoded).to include('Public self reply', status.text)
+              expect(deliveries.first.text_part.decoded).not_to include('Foreign author', 'Reply to another account', 'Private content', unconfirmed.email)
+              expect(redis.smembers("email_subscriptions:#{account_id}:next_batch")).to be_empty
             end
           end
         end

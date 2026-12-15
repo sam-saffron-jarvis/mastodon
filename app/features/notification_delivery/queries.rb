@@ -38,6 +38,14 @@ module NotificationDelivery
     SQL
     DirectMentionBatch.optional(:before, 'AND n.id < :before_id')
 
+    EmailStatusIds = column <<~SQL
+      SELECT id
+      FROM statuses
+      WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
+        AND deleted_at IS NULL AND visibility = 0 AND reblog_of_id IS NULL
+        AND (NOT reply OR in_reply_to_account_id = account_id)
+    SQL
+
     SimilarExists = value <<~SQL
       SELECT 1 AS present FROM notifications
       WHERE account_id = :account_id

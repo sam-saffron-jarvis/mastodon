@@ -9,26 +9,25 @@ class EmailDistributionWorker
   def perform(account_id)
     return unless Rails.application.config.x.email_subscriptions && Setting.email_subscriptions
 
-    @account = Account.find(account_id)
+    account = Account.find(account_id)
+    return unless account.user_can?(:manage_email_subscriptions) && account.user_email_subscriptions_enabled?
 
-    return unless @account.user_can?(:manage_email_subscriptions) && @account.user_email_subscriptions_enabled?
-
-    with_redis do |redis|
-      @status_ids = redis.smembers("email_subscriptions:#{account_id}:next_batch")
-      redis.srem("email_subscriptions:#{account_id}:next_batch", @status_ids) unless @status_ids.empty?
+    queued_ids = with_redis do |redis|
+      key = "email_subscriptions:#{account.id}:next_batch"
+      redis.smembers(key).tap { |ids| redis.srem(key, ids) unless ids.empty? }
     end
+    return if queued_ids.empty?
 
-    return if @account.email_subscriptions.confirmed.empty? || @status_ids.empty?
+    confirmed = account.email_subscriptions.confirmed
+    return if confirmed.empty?
 
-    statuses = Status.find_many(@status_ids).select do |status|
-      !status.reply? && !status.reblog? && status.public_visibility?
+    status_ids = Status.read do |db|
+      NotificationDelivery::Queries::EmailStatusIds.call(db, account_id: account.id, ids: queued_ids)
     end
+    return if status_ids.empty?
 
-    return if statuses.empty?
-
-    status_ids = statuses.map(&:id)
-    @account.email_subscriptions.confirmed.find_each do |email_subscription|
-      EmailSubscriptionMailer.with(subscription_id: email_subscription.id).notification(status_ids).deliver_later
+    confirmed.find_each do |subscription|
+      EmailSubscriptionMailer.with(subscription_id: subscription.id).notification(status_ids).deliver_later
     end
   rescue Mastodon::Persistence::RecordNotFound
     nil
