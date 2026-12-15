@@ -48,6 +48,20 @@ RSpec.describe SuspendAccountService do
     end
   end
 
+  describe 'standalone suspension effects', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'removes trends for the owner through the deployed writer grant' do
+      account = Fabricate(:account)
+      Fabricate(:status_trend, status: Fabricate(:status, account: account), account: account)
+      other = Fabricate(:status_trend)
+
+      with_standalone_writer { AccountLifecycle.remove_status_trends(account.id) }
+
+      expect(StatusTrend.by_rank.map(&:id)).to contain_exactly(other.id)
+    end
+  end
+
   describe 'suspending a local account' do
     def match_update_actor_request(json, account)
       json = JSON.parse(json)

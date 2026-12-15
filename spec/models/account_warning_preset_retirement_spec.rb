@@ -80,6 +80,24 @@ RSpec.describe AccountWarningPreset do
     end
   end
 
+  describe 'standalone admin persistence', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'creates, edits and removes a preset with the deployed grants' do
+      with_standalone_writer do
+        preset = described_class.create!(id: 9_001, title: 'Notice', text: 'Original')
+        original = described_class.find(preset.id)
+
+        preset.update!(title: 'Action', text: 'New text', action_category: 'suspend')
+        original.update!(text: 'Follow-up text')
+        expect(preset.reload).to have_attributes(title: 'Action', text: 'Follow-up text', action_category: 'suspend')
+
+        preset.destroy!
+        expect { described_class.find(preset.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      end
+    end
+  end
+
   describe '.find' do
     it 'returns a persisted value object' do
       preset = described_class.new(text: 'Find me').tap(&:save!)

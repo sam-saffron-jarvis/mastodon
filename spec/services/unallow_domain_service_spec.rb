@@ -74,6 +74,16 @@ RSpec.describe UnallowDomainService do
     end
   end
 
+  describe 'standalone allowlist revocation', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'suspends only the matching domain through the deployed writer grant', :aggregate_failures do
+      with_standalone_writer { AccountLifecycle.suspend_unallowed_domain_accounts(bad_domain) }
+      expect(bad_account.reload).to be_suspended
+      expect(other.reload).to_not be_suspended
+    end
+  end
+
   def bad_domain_allowed
     NativeDomainAllow.allowed?(bad_domain)
   end
