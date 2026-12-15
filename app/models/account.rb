@@ -2105,7 +2105,33 @@ class Account
     Account.where(id: ids)
   end
   def collections = ::Collection.where(account_id: id)
-  def collection_items = CollectionItem.where(account_id: id)
+
+  def collection_items
+    CollectionItem::Relation.new(loader: lambda do
+      rows = self.class.read { |db| AccountQueries::CollectionItemsFeaturingAccount.call(db, account_id: id) }
+      rows.map { |row| CollectionItem.instantiate(row.to_h.stringify_keys).preload_account(self) }
+    end)
+  end
+
+  def curated_collection_items(featured_account: nil)
+    CollectionItem::Relation.new(loader: lambda do
+      rows = self.class.read do |db|
+        if featured_account
+          AccountQueries::CuratedCollectionItems.variant(:featured_account).call(db, account_id: id, featured_account_id: featured_account.id)
+        else
+          AccountQueries::CuratedCollectionItems.call(db, account_id: id)
+        end
+      end
+      rows.map { |row| CollectionItem.instantiate(row.to_h.stringify_keys) }
+    end)
+  end
+
+  def featured_in_collections
+    ::Collection::Relation.new(loader: lambda do
+      rows = self.class.read { |db| AccountQueries::FeaturingCollections.call(db, account_id: id) }
+      rows.map { |row| ::Collection.instantiate(row.to_h.stringify_keys) }
+    end)
+  end
   def conversations = AccountConversation.where(account_id: id)
   def keypairs
     loaded, value = preloaded_value(:keypairs)
