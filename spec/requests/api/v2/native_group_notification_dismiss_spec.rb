@@ -39,7 +39,7 @@ RSpec.describe 'V2 notification dismissal' do
     dismiss(key)
 
     expect(response).to have_http_status(:ok)
-    expect(Notification.where(id: owned.map(&:id))).to be_empty
+    expect(owned.map { |notification| Notification.exists?(notification.id) }).to all(be(false))
     expect(Notification.exists?(foreign.id)).to be(true)
     expect(Notification.exists?(different_group.id)).to be(true)
   end

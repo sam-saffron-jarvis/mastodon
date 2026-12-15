@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'Notification policy write', use_transactional_tests: false, clean_committed_records: true do
+  include NotificationFixtureHelpers
+
   include_context 'with API authentication', oauth_scopes: 'write:notifications'
 
   let(:path) { '/api/v2/notifications/policy' }
@@ -14,11 +16,11 @@ RSpec.describe 'Notification policy write', use_transactional_tests: false, clea
   it 'changes permitted fields for the bearer owner and retains the summary', :aggregate_failures do
     policy = NotificationPolicy.create!(account: user.account, for_new_accounts: :filter, for_bots: :filter)
     foreign = NotificationPolicy.create!(account: Fabricate(:account), for_bots: :filter)
-    NotificationRequest.insert_all!([
+    [
       { account_id: user.account_id, from_account_id: Fabricate(:remote_account).id, notifications_count: 7 },
       { account_id: user.account_id, from_account_id: Fabricate(:remote_account, suspended: true).id, notifications_count: 30 },
       { account_id: foreign.account_id, from_account_id: Fabricate(:remote_account).id, notifications_count: 15 },
-    ])
+    ].each { |request| seed_pending_request(**request) }
 
     update_policy(for_bots: 'drop', for_private_mentions: 0, for_new_accounts: ['invalid'], id: foreign.id, account_id: foreign.account_id)
 

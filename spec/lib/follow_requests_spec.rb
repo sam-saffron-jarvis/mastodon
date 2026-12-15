@@ -83,7 +83,8 @@ RSpec.describe FollowRequests do
       args = [target.id, request.id, 'FollowRequest', 'follow_request']
       2.times { worker.perform(*args) }
 
-      notification = Notification.where(account: target, activity_type: 'FollowRequest', activity_id: request.id).sole
+      notification = Notification.for_activity(request)
+      expect(notification).to have_attributes(account_id: target.id, activity_type: 'FollowRequest')
       expect(notification).to have_attributes(from_account_id: source.id, type: :follow_request)
       expect(notification.activity).to have_attributes(id: request.id)
       described_class.destroy!(request)

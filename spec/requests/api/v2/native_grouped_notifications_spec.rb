@@ -216,7 +216,8 @@ RSpec.describe 'Grouped notification pages' do
     NotificationPolicy.create!(account: viewer, for_not_following: :filter)
     mention = Fabricate(:mention, account: viewer)
     NotifyService.new.call(viewer, :mention, mention)
-    notification = viewer.notifications.find_by!(activity: mention)
+    notification = Notification.for_activity(mention)
+    expect(notification.account_id).to eq(viewer.id)
     expect(notification).to be_filtered
 
     expect(page({ types: %w(mention) }).fetch('notification_groups')).to be_empty

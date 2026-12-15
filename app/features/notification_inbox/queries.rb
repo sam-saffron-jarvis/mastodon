@@ -5,16 +5,47 @@ module NotificationInbox
     extend Qsql::Queries
 
     fragment :columns, <<~SQL
-      id, account_id, created_at, updated_at, filtered,
-      from_account_id, activity_id, activity_type, group_key, type
+      n.id, n.account_id, n.created_at, n.updated_at, n.filtered,
+      n.from_account_id, n.activity_id, n.activity_type, n.group_key, n.type
     SQL
 
-    fragment :unread_eligible, <<~SQL
-      SELECT n.id, n.group_key, n.type
+    fragment :visible_inbox, <<~SQL
       FROM notifications n
       JOIN accounts sender ON sender.id = n.from_account_id
       WHERE n.account_id = :account_id
         AND sender.suspended_at IS NULL AND sender.requested_deletion_at IS NULL
+    SQL
+
+    InboxPage = many <<~SQL
+      SELECT {columns}
+      {visible_inbox}
+        /*unfiltered*/ /*types*/ /*sender*/ /*before*/ /*after*/
+      ORDER BY n.id /*order*/ LIMIT :limit
+    SQL
+    InboxPage.optional(:ascending, order: 'ASC')
+             .optional(:descending, order: 'DESC')
+             .optional(:unfiltered, 'AND NOT n.filtered')
+             .optional(:types, 'AND n.type = ANY(:types::varchar[])')
+             .optional(:sender, 'AND n.from_account_id = :sender_id')
+             .optional(:before, 'AND n.id < :before_id')
+             .optional(:after, 'AND n.id > :after_id')
+
+    VisibleNotification = one <<~SQL
+      SELECT {columns}
+      {visible_inbox}
+        AND n.id = :id
+    SQL
+
+    VisibleGroupRepresentative = one <<~SQL
+      SELECT {columns}
+      {visible_inbox}
+        AND n.group_key = :group_key
+      ORDER BY n.id DESC LIMIT 1
+    SQL
+
+    fragment :unread_eligible, <<~SQL
+      SELECT n.id, n.group_key, n.type
+      {visible_inbox}
         AND (:marker::bigint IS NULL OR n.id > :marker)
         AND (:include_filtered::boolean OR NOT n.filtered)
         AND (:sender_id::bigint IS NULL OR n.from_account_id = :sender_id)
@@ -45,13 +76,13 @@ module NotificationInbox
 
     OwnedNotification = one <<~SQL
       SELECT {columns}
-      FROM notifications
+      FROM notifications n
       WHERE account_id = :account_id AND id = :id
     SQL
 
     OwnedGroup = many <<~SQL
       SELECT {columns}
-      FROM notifications
+      FROM notifications n
       WHERE account_id = :account_id AND group_key = :group_key
     SQL
   end

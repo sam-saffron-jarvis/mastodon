@@ -46,7 +46,7 @@ namespace :tests do
         exit(1)
       end
 
-      unless AccountConversation.first&.last_status_id == 11
+      unless AccountConversation.earliest_entry_last_status_id == 11
         puts 'AccountConversation records not created as expected'
         exit(1)
       end

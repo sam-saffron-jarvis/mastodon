@@ -1926,6 +1926,8 @@ class Account
         else
           AccountModerationNote.authored_by(id).each(&:destroy)
         end
+      elsif klass == Notification
+        column == :account_id ? Notification.destroy_received_by(id) : Notification.destroy_sent_by(id)
       elsif klass == NotificationPermission || klass == NotificationRequest
         klass.destroy_for_account(id)
       elsif klass == AccountWarning
@@ -2077,7 +2079,6 @@ class Account
   def statuses = Status.where(account_id: id)
   def media_attachments = MediaAttachment.where(account_id: id)
   def mentions = Mention.where(account_id: id)
-  def notifications = Notification.where(account_id: id)
   def reports = Report.where(account_id: id)
   def targeted_reports = Report.targeting_account(id)
   def polls = Poll.where(account_id: id)

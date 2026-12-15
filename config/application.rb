@@ -584,12 +584,7 @@ module Mastodon
         NotificationQueries::Insert
         NotificationQueries::Update
         NotificationQueries::Delete
-        NotificationQueries::DeleteWhere
         NotificationQueries::DeleteWhere[account_id]
-        NotificationQueries::DeleteWhere[from_account_id]
-        NotificationQueries::DeleteWhere[from_account_ids]
-        NotificationQueries::DeleteWhere[id]
-        NotificationQueries::DeleteWhere[ids]
         NotificationRequestQueries::Insert
         NotificationRequestQueries::Update
         NotificationRequestQueries::Delete

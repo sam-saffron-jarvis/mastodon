@@ -736,7 +736,7 @@ class Follow
     return self if destroyed?
 
     self.class.transaction do |db, transaction|
-      Notification.find_by(activity_type: 'Follow', activity_id: id)&.destroy
+      Notification.for_activity(self)&.destroy
       affected = Queries::Delete.call(db, id:)
       if affected.positive?
         AccountPin.delete_after_unfollow(db, account_id:, target_account_id:)

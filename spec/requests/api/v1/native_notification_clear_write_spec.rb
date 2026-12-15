@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'Clearing v1 notifications' do
+  include NotificationFixtureHelpers
+
   include_context 'with API authentication', oauth_scopes: 'write:notifications'
 
   let(:path) { '/api/v1/notifications/clear' }
@@ -22,7 +24,7 @@ RSpec.describe 'Clearing v1 notifications' do
       expect(response.parsed_body).to eq({})
     end
 
-    expect(user.account.notifications).to be_empty
+    expect(stored_notification_count(user.account)).to be_zero
     expect(Notification.exists?(foreign.id)).to be(true)
     expect(pending.reload.notifications_count).to eq(1)
   end

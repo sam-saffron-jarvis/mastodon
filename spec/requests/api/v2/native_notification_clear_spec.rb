@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'Clearing v2 notifications' do
+  include NotificationFixtureHelpers
+
   include_context 'with API authentication', oauth_scopes: 'write:notifications'
 
   it 'clears only the bearer owner’s rows without reconciling requests, even with a different signed-in session', :aggregate_failures do
@@ -18,7 +20,7 @@ RSpec.describe 'Clearing v2 notifications' do
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to eq({})
-    expect(user.account.notifications).to be_empty
+    expect(stored_notification_count(user.account)).to be_zero
     expect(Notification.exists?(foreign.id)).to be(true)
     expect(pending.reload.notifications_count).to eq(1)
   end

@@ -325,7 +325,7 @@ class Collection
     if persisted?
       self.class.write do |db|
         FeaturedCollections::Queries::LockCollectionMembership.call(db, collection_id: id)
-        Notification.where(activity_type: 'Collection', activity_id: id).destroy_all
+        Notification.destroy_for_activity(self)
         FeaturedCollections::Queries::DeleteCollection.call(db, id: id)
       end
     end

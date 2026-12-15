@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'Notifications' do
+  include NotificationFixtureHelpers
+
   include_context 'with API authentication', oauth_scopes: 'read:notifications write:notifications'
 
   let(:user)    { Fabricate(:user, account_attributes: { username: 'alice' }) }
@@ -51,7 +53,7 @@ RSpec.describe 'Notifications' do
 
     context 'with a read marker' do
       before do
-        id = user.account.notifications.browserable.order(id: :desc).offset(2).first.id
+        id = stored_notifications(user.account).reject(&:filtered)[2].id
         create_marker(user, timeline: 'notifications', last_read_id: id)
       end
 
@@ -129,7 +131,7 @@ RSpec.describe 'Notifications' do
 
     context 'when there are no notifications' do
       before do
-        user.account.notifications.destroy_all
+        Notification.destroy_received_by(user.account_id)
       end
 
       it 'returns 0 notifications' do
@@ -144,7 +146,7 @@ RSpec.describe 'Notifications' do
 
     context 'when there are numerous notifications for the same final group' do
       before do
-        user.account.notifications.destroy_all
+        Notification.destroy_received_by(user.account_id)
         5.times.each { FavouriteService.new.call(Fabricate(:account), user.account.statuses.first) }
       end
 
@@ -152,7 +154,7 @@ RSpec.describe 'Notifications' do
         it 'returns a notification group covering all notifications' do
           subject
 
-          notification_ids = user.account.notifications.order(id: :asc).pluck(:id)
+          notification_ids = stored_notifications(user.account).reverse.map(&:id)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -168,12 +170,12 @@ RSpec.describe 'Notifications' do
       end
 
       context 'with min_id param' do
-        let(:params) { { min_id: user.account.notifications.order(id: :asc).first.id - 1 } }
+        let(:params) { { min_id: stored_notifications(user.account).last.id - 1 } }
 
         it 'returns a notification group covering all notifications' do
           subject
 
-          notification_ids = user.account.notifications.order(id: :asc).pluck(:id)
+          notification_ids = stored_notifications(user.account).reverse.map(&:id)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -264,7 +266,7 @@ RSpec.describe 'Notifications' do
 
     context 'with limit param' do
       let(:params) { { limit: 3 } }
-      let(:notifications) { user.account.notifications.reorder(id: :desc) }
+      let(:notifications) { stored_notifications(user.account) }
 
       it 'returns the requested number of notifications paginated', :aggregate_failures do
         subject
@@ -286,7 +288,7 @@ RSpec.describe 'Notifications' do
 
     context 'with since_id param' do
       let(:params) { { since_id: notifications[2].id } }
-      let(:notifications) { user.account.notifications.reorder(id: :desc) }
+      let(:notifications) { stored_notifications(user.account) }
 
       it 'returns the requested number of notifications paginated', :aggregate_failures do
         subject
@@ -360,6 +362,19 @@ RSpec.describe 'Notifications' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
+    end
+
+    it 'selects the newest available owned occurrence, even if filtered', :aggregate_failures do
+      original = notification
+      eligible = Fabricate(:notification, account: user.account, group_key: original.group_key, type: :status, filtered: true)
+      unavailable = Fabricate(:remote_account, suspended: true)
+      Fabricate(:notification, account: user.account, group_key: original.group_key, activity: Fabricate(:status, account: unavailable))
+      Fabricate(:notification, group_key: original.group_key)
+
+      subject
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.dig(:notification_groups, 0, :group_key)).to eq("ungrouped-#{eligible.id}")
     end
 
     context 'with an ungrouped notification' do
@@ -446,7 +461,7 @@ RSpec.describe 'Notifications' do
     it 'clears notifications for the account' do
       subject
 
-      expect(user.account.reload.notifications).to be_empty
+      expect(stored_notification_count(user.account)).to be_zero
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')

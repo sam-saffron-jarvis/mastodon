@@ -13,12 +13,19 @@ module NotificationRequestQueries
 
   Count = value 'SELECT count(*) FROM notification_requests'
 
-  OwnedIds = column <<~SQL
-    SELECT id FROM notification_requests
+  OwnedBatch = many <<~SQL
+    SELECT {columns} FROM notification_requests
     WHERE account_id = :account_id /*before*/
     ORDER BY id DESC LIMIT :limit
   SQL
-  OwnedIds.optional(:before, 'AND id < :before_id')
+  OwnedBatch.optional(:before, 'AND id < :before_id')
+
+  SenderBatch = many <<~SQL
+    SELECT {columns} FROM notification_requests
+    WHERE from_account_id = :from_account_id /*before*/
+    ORDER BY id DESC LIMIT :limit
+  SQL
+  SenderBatch.optional(:before, 'AND id < :before_id')
 
   Insert = one <<~SQL
     INSERT INTO notification_requests
@@ -30,6 +37,7 @@ module NotificationRequestQueries
   Update = one <<~SQL
     UPDATE notification_requests
     SET notifications_count = :notifications_count,
+        from_account_id = COALESCE(:new_sender_id::bigint, from_account_id),
         last_status_id = :last_status_id,
         updated_at = :updated_at
     WHERE id = :id

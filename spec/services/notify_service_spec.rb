@@ -42,7 +42,7 @@ RSpec.describe NotifyService do
   it 'does not notify when sender is silenced and not followed' do
     sender.silence!
     subject
-    expect(Notification.find_by(activity: activity).filtered?).to be true
+    expect(Notification.for_activity(activity).filtered?).to be true
   end
 
   it 'does not notify when recipient is suspended' do
@@ -146,13 +146,14 @@ RSpec.describe NotifyService do
     travel_to(4.days.ago) { established.follow!(recipient) }
     recent.follow!(recipient)
 
-    [established, recent].each do |follower|
+    mentions = [established, recent].map do |follower|
       status = Fabricate(:status, account: follower)
       mention = Fabricate(:mention, account: recipient, status: status)
       described_class.new.call(recipient, :mention, mention)
+      mention
     end
 
-    expect(recipient.notifications.where(type: :mention).pluck(:from_account_id, :filtered)).to contain_exactly([established.id, false], [recent.id, true])
+    expect(mentions.map { |mention| Notification.for_activity(mention) }.pluck(:from_account_id, :filtered)).to contain_exactly([established.id, false], [recent.id, true])
     expect(NotificationRequests.from_sender(recipient.id, established.id)).to be_nil
     expect(NotificationRequests.from_sender(recipient.id, recent.id)).to have_attributes(notifications_count: 1)
     expect(policy.reload.for_not_followers).to eq('filter')
@@ -204,7 +205,7 @@ RSpec.describe NotifyService do
 
     it 'creates a filtered notification' do
       expect { subject }.to change(Notification, :count)
-      expect(Notification.last).to be_filtered
+      expect(Notification.for_activity(activity)).to be_filtered
     end
 
     context 'when no notification request exists' do

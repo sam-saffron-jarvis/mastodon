@@ -97,6 +97,10 @@ class AccountConversation
   end
 
   class << self
+    def earliest_entry_last_status_id
+      read { |db| AccountConversations::Queries::EarliestEntryLastStatusId.call(db) }
+    end
+
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| AccountConversations::Queries::FindAccountConversation.call(db, id: cast) } if cast)

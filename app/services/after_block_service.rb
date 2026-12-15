@@ -27,7 +27,7 @@ class AfterBlockService < BaseService
   end
 
   def clear_notifications!
-    Notification.where(account: @account).where(from_account: @target_account).in_batches.delete_all
+    NotificationInbox.remove_from_sender(@account.id, @target_account.id)
   end
 
   def clear_notification_requests!

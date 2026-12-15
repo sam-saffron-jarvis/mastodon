@@ -4,6 +4,8 @@ module AccountConversations
   module Queries
     extend Qsql::Queries
 
+    EarliestEntryLastStatusId = value 'SELECT last_status_id FROM account_conversations ORDER BY id LIMIT 1'
+
     FindAccountConversation = one 'SELECT * FROM account_conversations WHERE id = :id'
     InsertAccountConversation = one <<~SQL
       INSERT INTO account_conversations (account_id, conversation_id, last_status_id, lock_version,

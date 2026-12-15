@@ -3,6 +3,16 @@
 require 'rails_helper'
 
 RSpec.describe AccountConversation do
+  describe '.earliest_entry_last_status_id' do
+    it 'reads the last status of the first inbox entry by row ID' do
+      earlier_status = Fabricate(:status)
+      first = Fabricate(:account_conversation)
+      Fabricate(:account_conversation, status_ids: [earlier_status.id])
+
+      expect(described_class.earliest_entry_last_status_id).to eq(first.last_status_id)
+    end
+  end
+
   describe '#participant_accounts' do
     subject { account_conversation.participant_accounts }
 

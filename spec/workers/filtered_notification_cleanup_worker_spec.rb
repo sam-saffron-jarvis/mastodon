@@ -3,6 +3,12 @@
 require 'rails_helper'
 
 RSpec.describe FilteredNotificationCleanupWorker do
+  include NotificationFixtureHelpers
+
+  def notifications_from(sender)
+    stored_notifications(recipient).select { |notification| notification.from_account_id == sender.id }
+  end
+
   describe '#perform' do
     let(:sender) { Fabricate(:account) }
     let(:recipient) { Fabricate(:account) }
@@ -17,8 +23,8 @@ RSpec.describe FilteredNotificationCleanupWorker do
 
     it 'deletes all filtered notifications to the account' do
       expect { described_class.new.perform(recipient.id, sender.id) }
-        .to change { recipient.notifications.where(from_account: sender).count }.from(2).to(0)
-        .and(not_change { recipient.notifications.where(from_account: bystander).count })
+        .to change { notifications_from(sender).count }.from(2).to(0)
+        .and(not_change { notifications_from(bystander).count })
     end
 
     it 'keeps unfiltered rows and rows with the same sender but a different recipient', :aggregate_failures do
@@ -29,7 +35,7 @@ RSpec.describe FilteredNotificationCleanupWorker do
 
       expect(Notification.exists?(visible.id)).to be(true)
       expect(Notification.exists?(foreign.id)).to be(true)
-      expect(recipient.notifications.where(from_account: sender).pluck(:id)).to eq([visible.id])
+      expect(notifications_from(sender).map(&:id)).to eq([visible.id])
     end
 
     context 'when given an array of IDs as parameter' do
@@ -41,9 +47,9 @@ RSpec.describe FilteredNotificationCleanupWorker do
 
       it 'deletes all filtered notifications to the account' do
         expect { described_class.new.perform(recipient.id, [sender.id, other_sender.id]) }
-          .to change { recipient.notifications.where(from_account: sender).count }.from(2).to(0)
-          .and change { recipient.notifications.where(from_account: other_sender).count }.from(1).to(0)
-          .and(not_change { recipient.notifications.where(from_account: bystander).count })
+          .to change { notifications_from(sender).count }.from(2).to(0)
+          .and change { notifications_from(other_sender).count }.from(1).to(0)
+          .and(not_change { notifications_from(bystander).count })
       end
     end
   end

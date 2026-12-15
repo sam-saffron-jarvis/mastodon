@@ -59,11 +59,19 @@ class NotificationPermission
     end
 
     def revoke_from_sender(account_id, from_account_id)
-      revoke_in_batches(NotificationPermissionQueries::IdsFromSender, account_id:, from_account_id:)
+      revoke_in_batches(NotificationPermissionQueries::FromSender, account_id:, from_account_id:)
     end
 
     def destroy_for_account(account_id)
-      revoke_in_batches(NotificationPermissionQueries::OwnedIds, account_id:)
+      revoke_in_batches(NotificationPermissionQueries::OwnedBatch, account_id:)
+    end
+
+    def each_sent_by(from_account_id)
+      return enum_for(__method__, from_account_id) unless block_given?
+
+      each_page(NotificationPermissionQueries::SentBy, from_account_id:) do |rows|
+        rows.each { |row| yield from_row(row) }
+      end
     end
 
     def create(attributes = nil)
@@ -97,16 +105,28 @@ class NotificationPermission
 
     private
 
+    def from_row(row)
+      new(row.to_h).tap { |record| record.send(:mark_persisted) }
+    end
+
     def revoke_in_batches(query, **scope)
+      each_page(query, **scope) do |rows|
+        rows.each { |row| from_row(row).destroy }
+      end
+    end
+
+    def each_page(query, **scope)
       after_id = nil
       loop do
         statement = after_id ? query.variant(:after) : query
         binds = after_id ? scope.merge(after_id:) : scope
-        ids = read { |db| statement.call(db, **binds, limit: CLEANUP_BATCH_SIZE) }
-        ids.each { |id| transaction { |db| NotificationPermissionQueries::DeleteById.call(db, id:) } }
-        break if ids.size < CLEANUP_BATCH_SIZE
+        page = read { |db| statement.call(db, **binds, limit: CLEANUP_BATCH_SIZE) }
+        break if page.empty?
 
-        after_id = ids.last
+        yield page
+        break if page.size < CLEANUP_BATCH_SIZE
+
+        after_id = page.last.id
       end
     end
   end
@@ -178,13 +198,12 @@ class NotificationPermission
     true
   end
 
-  def update_attribute(name, value)
-    public_send("#{name}=", value)
-    self.updated_at = Time.current.floor(6)
+  def reassign_sender!(sender_id)
     row = self.class.transaction do |db|
-      NotificationPermissionQueries::Update.call(db, id: id, account_id: account_id, from_account_id: from_account_id, updated_at: updated_at&.floor(6))
+      NotificationPermissionQueries::Update.call(db, id:, from_account_id: sender_id, updated_at: Time.current.floor(6))
     end
     assign_row(row)
+    remove_instance_variable(:@from_account) if defined?(@from_account)
     true
   end
 
@@ -212,6 +231,11 @@ class NotificationPermission
   end
 
   private
+
+  def mark_persisted
+    @new_record = false
+    @destroyed = false
+  end
 
   def assign_row(row)
     self.id = row.id

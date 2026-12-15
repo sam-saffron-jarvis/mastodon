@@ -18,6 +18,29 @@ RSpec.describe Account::Merging do
         .and change { reverse_follow.reload.target_account_id }.to(account.id)
     end
 
+    it 'moves notification sender links and recomputes the request after skipping a conflict', :aggregate_failures do
+      recipient = Fabricate(:account)
+      mention = Fabricate(:mention, account: recipient, status:)
+      notice = Fabricate(:notification, account: recipient, activity: mention, type: :mention, filtered: true)
+      permission = NotificationPermission.create!(account: recipient, from_account: other_account)
+      request = Fabricate(:notification_request, account: recipient, from_account: other_account, last_status: status)
+      unrelated = Fabricate(:notification)
+      conflict_owner = Fabricate(:account)
+      existing = Fabricate(:notification_request, account: conflict_owner, from_account: account)
+      conflict = Fabricate(:notification_request, account: conflict_owner, from_account: other_account)
+      # The conflicting newer row is visited first. The next batch still moves.
+      stub_const('NotificationRequest::CLEANUP_BATCH_SIZE', 1)
+
+      account.merge_with!(other_account)
+
+      expect(notice.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id)
+      expect(permission.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id)
+      expect(request.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id, notifications_count: 1)
+      expect(unrelated.reload.from_account_id).to eq(unrelated.activity.account_id)
+      expect(existing.reload.from_account_id).to eq(account.id)
+      expect(conflict.reload.from_account_id).to eq(other_account.id)
+    end
+
     it 'moves both sides of a quote without replaying acceptance or changing the activity', :aggregate_failures do
       target = Fabricate(:status)
       outgoing = Quote.create!(status:, quoted_status: target, state: :accepted)

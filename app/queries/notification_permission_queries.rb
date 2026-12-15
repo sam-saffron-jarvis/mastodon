@@ -16,20 +16,28 @@ module NotificationPermissionQueries
     LIMIT 1
   SQL
 
-  IdsFromSender = column <<~SQL
-    SELECT id FROM notification_permissions
+  FromSender = many <<~SQL
+    SELECT {columns} FROM notification_permissions
     WHERE account_id = :account_id AND from_account_id = :from_account_id /*after*/
     ORDER BY id LIMIT :limit
   SQL
-  IdsFromSender.optional(:after, 'AND id > :after_id')
+  FromSender.optional(:after, 'AND id > :after_id')
 
-  OwnedIds = column <<~SQL
-    SELECT id FROM notification_permissions
+  OwnedBatch = many <<~SQL
+    SELECT {columns} FROM notification_permissions
     WHERE account_id = :account_id /*after*/
     ORDER BY id LIMIT :limit
   SQL
-  OwnedIds.optional(:after, 'AND id > :after_id')
+  OwnedBatch.optional(:after, 'AND id > :after_id')
 
+  SentBy = many <<~SQL
+    SELECT {columns} FROM notification_permissions
+    WHERE from_account_id = :from_account_id /*after*/
+    ORDER BY id LIMIT :limit
+  SQL
+  SentBy.optional(:after, 'AND id > :after_id')
+
+  # Keep the existing write label; neither half matches without its scope.
   Delete = exec <<~SQL
     DELETE FROM notification_permissions
     WHERE (FALSE /*account*/) AND (FALSE /*from_account*/)
@@ -45,7 +53,7 @@ module NotificationPermissionQueries
 
   Update = one <<~SQL
     UPDATE notification_permissions
-    SET account_id = :account_id, from_account_id = :from_account_id, updated_at = :updated_at
+    SET from_account_id = :from_account_id, updated_at = :updated_at
     WHERE id = :id
     RETURNING {columns}
   SQL

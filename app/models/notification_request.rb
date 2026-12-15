@@ -80,39 +80,17 @@ class NotificationRequest
     end
 
     def destroy_for_account(account_id)
-      before_id = nil
-      loop do
-        query = NotificationRequestQueries::OwnedIds
-        binds = { account_id:, limit: CLEANUP_BATCH_SIZE }
-        if before_id
-          query = query.variant(:before)
-          binds[:before_id] = before_id
-        end
-        ids = read { |db| query.call(db, **binds) }
-        ids.each { |id| write { |db| NotificationRequestQueries::Delete.call(db, id:) } }
-        break if ids.size < CLEANUP_BATCH_SIZE
-
-        before_id = ids.last
+      each_batch(NotificationRequestQueries::OwnedBatch, account_id:) do |rows|
+        rows.each { |row| from_row(row).destroy }
       end
     end
 
-    def insert_all!(rows)
-      now = Time.now.utc
-      rows.each do |attrs|
-        attrs = attrs.to_h.symbolize_keys
-        read do |db|
-          NotificationRequestQueries::Insert.call(
-            db,
-            notifications_count: attrs.fetch(:notifications_count, 0),
-            created_at: attrs.fetch(:created_at, now),
-            updated_at: attrs.fetch(:updated_at, now),
-            account_id: attrs.fetch(:account_id),
-            from_account_id: attrs.fetch(:from_account_id),
-            last_status_id: attrs[:last_status_id]
-          )
-        end
+    def each_sent_by(from_account_id)
+      return enum_for(__method__, from_account_id) unless block_given?
+
+      each_batch(NotificationRequestQueries::SenderBatch, from_account_id:) do |rows|
+        rows.each { |row| yield from_row(row) }
       end
-      rows
     end
 
     def from_row(row)
@@ -125,6 +103,23 @@ class NotificationRequest
         from_account_id: row.from_account_id,
         last_status_id: row.last_status_id
       )
+    end
+
+    private
+
+    def each_batch(query, **scope)
+      before_id = nil
+      loop do
+        statement = before_id ? query.variant(:before) : query
+        binds = before_id ? scope.merge(before_id:) : scope
+        rows = read { |db| statement.call(db, **binds, limit: CLEANUP_BATCH_SIZE) }
+        break if rows.empty?
+
+        yield rows
+        break if rows.size < CLEANUP_BATCH_SIZE
+
+        before_id = rows.last.id
+      end
     end
   end
 
@@ -193,11 +188,11 @@ class NotificationRequest
     save!
   end
 
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    self.updated_at = Time.current.floor(6)
-    save(validate: false) || raise(Mastodon::Persistence::RecordNotSaved.new('Failed to save the record', self))
-    true
+  def reassign_sender!(sender_id)
+    self.from_account_id = sender_id
+    remove_instance_variable(:@from_account) if defined?(@from_account)
+    prepare_notifications_count
+    update_record(new_sender_id: sender_id)
   end
 
   def reload
@@ -265,7 +260,7 @@ class NotificationRequest
     mark_persisted
   end
 
-  def update_record
+  def update_record(new_sender_id: nil)
     now = Time.now.utc
     self.updated_at = now
     row = write do |db|
@@ -273,6 +268,7 @@ class NotificationRequest
           db,
           notifications_count: notifications_count || 0,
           last_status_id: last_status_id,
+          new_sender_id: new_sender_id,
           updated_at: updated_at,
           id: id
         )

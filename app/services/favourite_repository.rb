@@ -98,7 +98,7 @@ class FavouriteRepository
 
         # Use a new statement snapshot after any lock wait, so a notification
         # committed while waiting is visible to the dependent destroy.
-        notification = Notification.find_by(activity_type: FavouriteEntry::ACTIVITY_TYPE, activity_id: entry.id)
+        notification = Notification.for_activity(entry)
         if notification && !notification.destroy
           raise Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy favourite notification', notification) if bang
 

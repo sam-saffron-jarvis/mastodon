@@ -52,17 +52,7 @@ class Notification
   }.freeze
 
   TYPES = PROPERTIES.keys.freeze
-
-  TARGET_STATUS_INCLUDES_BY_TYPE = {
-    status: :status,
-    reblog: [status: :reblog],
-    mention: [mention: :status],
-    quote: [quote: :status],
-    poll: [poll: :status],
-    update: :status,
-    quoted_update: :status,
-    'admin.report': [report: :target_account],
-  }.freeze
+  CLEANUP_BATCH_SIZE = 1_000
 
   I = ActiveModel::Type::Integer.new(limit: 8)
   S = ActiveModel::Type::String.new
@@ -115,7 +105,6 @@ class Notification
     def global_current_scope = nil
     def default_scopes? = false
     def reflect_on_association(_name) = nil
-    def unscoped = all
 
     def instantiate(attributes = {})
       record = new(attributes || {}, _from_row: true)
@@ -123,7 +112,7 @@ class Notification
       record
     end
 
-    def find(id)
+    def find_one(id)
       cast = cast_id(id)
       row = (read { |db| NotificationQueries::Find.call(db, id: cast) } if cast)
       return from_row(row) if row
@@ -131,20 +120,48 @@ class Notification
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes = nil, **keywords)
-      attrs = (attributes || {}).merge(keywords).to_h.symbolize_keys
-      if attrs.key?(:id) && attrs.size == 1
-        cast = cast_id(attrs[:id])
-        return nil unless cast
+    def for_activity(activity)
+      return unless activity&.id
 
-        row = read { |db| NotificationQueries::Find.call(db, id: cast) }
-        return row && from_row(row)
-      end
-      where(attrs).first
+      row = read { |db| NotificationQueries::LatestForActivity.call(db, activity_id: activity.id, activity_type: activity_type_for(activity)) }
+      from_row(row) if row
     end
 
-    def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")
+    def latest_quote_notification
+      row = read { |db| NotificationQueries::LatestQuote.call(db) }
+      from_row(row) if row
+    end
+
+    def destroy_for_activity(activity)
+      each_cleanup_batch(NotificationQueries::ActivityBatch, activity_id: activity.id, activity_type: activity_type_for(activity)) do |rows|
+        rows.each { |row| from_row(row).destroy }
+      end
+    end
+
+    def destroy_received_by(account_id)
+      each_cleanup_batch(NotificationQueries::RecipientBatch, account_id:) do |rows|
+        rows.each { |row| from_row(row).destroy }
+      end
+    end
+
+    def destroy_sent_by(from_account_id)
+      each_sent_by(from_account_id, &:destroy)
+    end
+
+    def each_sent_by(from_account_id)
+      return enum_for(__method__, from_account_id) unless block_given?
+
+      each_cleanup_batch(NotificationQueries::SenderBatch, from_account_id:) do |rows|
+        rows.each { |row| yield from_row(row) }
+      end
+    end
+
+    def activity_type_for(activity)
+      case activity
+      when FavouriteEntry then FavouriteEntry::ACTIVITY_TYPE
+      when FollowRequests::Request then FollowRequests::ACTIVITY_TYPE
+      else activity.class.name
+      end
     end
 
     def create(attributes = nil, **kwargs, &block)
@@ -161,44 +178,13 @@ class Notification
       record
     end
 
-    def exists?(attributes = nil)
-      case attributes
-      when Hash, Array
-        where(attributes).exists?
-      when NilClass
-        all.exists?
-      else
-        cast = cast_id(attributes)
-        cast ? !read { |db| NotificationQueries::ExistsById.call(db, id: cast) }.nil? : false
-      end
+    def exists?(id)
+      cast = cast_id(id)
+      cast ? !read { |db| NotificationQueries::ExistsById.call(db, id: cast) }.nil? : false
     end
 
     def count
       read { |db| NotificationQueries::Count.call(db) }
-    end
-
-    def all
-      Collection.new
-    end
-
-    def first(*args)
-      args.empty? ? all.first : all.first(*args)
-    end
-
-    def last(*args)
-      args.empty? ? all.last : all.last(*args)
-    end
-
-    def where(attributes = nil, **keywords)
-      Collection.new.tap { |c| c.apply_where((attributes || {}).merge(keywords)) }
-    end
-
-    def without_suspended
-      all.without_suspended
-    end
-
-    def browserable(types: [], exclude_types: [], from_account_id: nil, include_filtered: false)
-      all.browserable(types: types, exclude_types: exclude_types, from_account_id: from_account_id, include_filtered: include_filtered)
     end
 
     def from_row(row)
@@ -269,381 +255,22 @@ class Notification
 
       notifications
     end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(filters = {})
-      @filters = filters
-      @without_suspended = false
-      @order = :desc
-      @limit = nil
-      @offset = 0
-      @grouped_types = nil
-      @grouped = false
-      @loaded = nil
-    end
-
-    def apply_where(attributes)
-      attrs = (attributes.respond_to?(:to_h) ? attributes.to_h : {}).symbolize_keys
-      attrs.each do |key, value|
-        case key
-        when :account, :account_id
-          @filters[:account_id] = resolve_account_id(value)
-        when :from_account, :from_account_id
-          resolved = resolve_account_value(value)
-          if resolved.is_a?(Array)
-            @filters[:from_account_ids] = resolved
-          else
-            @filters[:from_account_id] = resolved
-          end
-        when :id
-          if value.is_a?(Array)
-            @filters[:ids] = value.map(&:to_i)
-          else
-            @filters[:id] = value.to_i
-          end
-        when :type
-          types = Array(value).map(&:to_s)
-          if types.empty?
-            @filters[:no_types] = true
-            @filters.delete(:types)
-          else
-            @filters[:types] = types
-            @filters.delete(:no_types)
-          end
-        when :filtered
-          @filters[:filtered] = !!value
-        when :group_key
-          @filters[:group_key] = value
-        when :activity_type
-          @filters[:activity_type] = value.to_s
-        when :activity_id
-          @filters[:activity_id] = value.to_i
-        when :activity
-          if value.respond_to?(:id) && value.id
-            @filters[:activity_type] = notification_activity_type(value)
-            @filters[:activity_id] = value.id
-          end
-        else
-          raise ArgumentError, "Unsupported Notification condition: #{key}"
-        end
-      end
-      @loaded = nil
-      self
-    end
-
-    def where(attributes = nil, **keywords)
-      apply_where((attributes || {}).merge(keywords))
-    end
-
-    def browserable(types: [], exclude_types: [], from_account_id: nil, include_filtered: false)
-      requested_types = if types.empty?
-                          TYPES
-                        else
-                          types.map(&:to_sym) & TYPES
-                        end
-      requested_types -= exclude_types.map(&:to_sym)
-
-      copy = dup
-      copy.apply_where(filtered: false) unless include_filtered || from_account_id.present?
-      copy.apply_where(from_account_id: from_account_id) if from_account_id.present?
-      copy.apply_where(type: requested_types) unless requested_types.size == TYPES.size
-      copy
-    end
-
-    def without_suspended!
-      @without_suspended = true
-      @loaded = nil
-      self
-    end
-
-    def without_suspended
-      dup.tap(&:without_suspended!)
-    end
-
-    def includes(*)
-      self
-    end
-    alias references includes
-    alias preload includes
-
-    def order(value)
-      copy = dup
-      direction = value.is_a?(Hash) ? value[:id] || value['id'] : value
-      copy.instance_variable_set(:@order, direction.to_s == 'asc' ? :asc : :desc)
-      copy.instance_variable_set(:@loaded, nil)
-      copy
-    end
-    alias reorder order
-
-    def limit(value)
-      dup.tap { |c| c.instance_variable_set(:@limit, value) }
-    end
-
-    def offset(value)
-      dup.tap { |c| c.instance_variable_set(:@offset, value) }
-    end
-
-    def by_group_key(group_key)
-      if group_key&.start_with?('ungrouped-')
-        where(id: group_key.delete_prefix('ungrouped-').to_i)
-      else
-        where(group_key: group_key)
-      end
-    end
-
-    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      scoped = with_bounds(max_id: max_id, since_id: since_id)
-      scoped.instance_variable_set(:@order, :desc)
-      scoped.instance_variable_set(:@limit, limit)
-      scoped
-    end
-
-    def paginate_by_min_id(limit, min_id = nil, max_id = nil)
-      scoped = with_bounds(max_id: max_id, since_id: min_id)
-      scoped.instance_variable_set(:@order, :asc)
-      scoped.instance_variable_set(:@limit, limit)
-      scoped
-    end
-
-    def to_a_paginated_by_id(limit, options = {})
-      if options[:min_id].present?
-        paginate_by_min_id(limit, options[:min_id], options[:max_id]).to_a.reverse
-      else
-        paginate_by_max_id(limit, options[:max_id], options[:since_id]).to_a
-      end
-    end
-
-    def paginate_groups(limit, pagination_order, grouped_types: nil)
-      raise ArgumentError unless %i(asc desc).include?(pagination_order)
-
-      scoped = dup
-      scoped.instance_variable_set(:@order, pagination_order)
-      scoped.instance_variable_set(:@grouped_types, grouped_types)
-      scoped.instance_variable_set(:@grouped, true)
-      scoped.instance_variable_set(:@limit, limit)
-      scoped.instance_variable_set(:@offset, 0)
-      scoped.instance_variable_set(:@loaded, nil)
-      scoped
-    end
-
-    def paginate_groups_by_max_id(limit, max_id: nil, since_id: nil, grouped_types: nil)
-      with_bounds(max_id: max_id, since_id: since_id)
-        .paginate_groups(limit, :desc, grouped_types: grouped_types)
-    end
-
-    def paginate_groups_by_min_id(limit, max_id: nil, min_id: nil, grouped_types: nil)
-      with_bounds(max_id: max_id, since_id: min_id)
-        .paginate_groups(limit, :asc, grouped_types: grouped_types)
-    end
-
-    def to_a_grouped_paginated_by_id(limit, options = {})
-      if options[:min_id].present?
-        paginate_groups_by_min_id(limit, min_id: options[:min_id], max_id: options[:max_id], grouped_types: options[:grouped_types]).to_a.reverse
-      else
-        paginate_groups_by_max_id(limit, max_id: options[:max_id], since_id: options[:since_id], grouped_types: options[:grouped_types]).to_a
-      end
-    end
-
-    def with_bounds(max_id: nil, since_id: nil)
-      copy = dup
-      copy.instance_variable_set(:@max_id, max_id.to_i) if max_id.present?
-      copy.instance_variable_set(:@since_id, since_id.to_i) if since_id.present?
-      copy.instance_variable_set(:@loaded, nil)
-      copy
-    end
-
-    def to_a
-      return @loaded if @loaded
-
-      query, binds = query_parts
-      binds[:limit] = @limit || 100_000
-      binds[:offset] = @offset || 0
-      rows = Notification.read { |db| query.call(db, **binds) }
-      @loaded = rows.map { |row| Notification.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def any?(&block) = block ? to_a.any?(&block) : to_a.any?
-    def exists? = !to_a.empty?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = args.empty? ? to_a.first : to_a.first(*args)
-    def second = to_a.second
-    def last(*args) = args.empty? ? to_a.last : to_a.last(*args)
-    def take(n = 1) = to_a.take(n)
-    def take! = first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")
-    def find(id)
-      where(id: id).first || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}")
-    end
-    def find_by(attributes = nil, **keywords) = where((attributes || {}).merge(keywords)).first
-
-    def find_by!(attributes = nil, **keywords)
-      find_by(attributes, **keywords) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Notification")
-    end
-
-    def find_each(&block) = to_a.each(&block)
-    def find_in_batches(batch_size: 1000)
-      return enum_for(:find_in_batches, batch_size: batch_size) unless block_given?
-
-      to_a.each_slice(batch_size) { |batch| yield batch }
-    end
-    def in_batches(of: 1000)
-      return self unless block_given?
-
-      to_a.each_slice(of) { |slice| yield self.class.new.tap { |c| c.load_rows(slice) } }
-      self
-    end
-    def pluck(*columns)
-      values = to_a.map { |record| columns.map { |column| record.public_send(column) } }
-      columns.size == 1 ? values.map(&:first) : values
-    end
-    def map(&block) = to_a.map(&block)
-    def reject(&block) = to_a.reject(&block)
-    def select(&block) = to_a.select(&block)
-    def filter_map(&block) = to_a.filter_map(&block)
-    def group_by(&block) = to_a.group_by(&block)
-    def index_by(&block) = to_a.index_by(&block)
-    def uniq(&block) = block ? to_a.uniq(&block) : to_a.uniq
-    def reverse = to_a.reverse
-    def [](index) = to_a[index]
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    alias eql? ==
-    def hash = to_a.hash
-    def inspect = to_a.inspect
-
-    def load_rows(rows)
-      @loaded = rows
-      self
-    end
-
-    def destroy_all
-      to_a.each(&:destroy)
-      self
-    end
-
-    def delete_all
-      parts, binds = delete_parts
-      statement = parts.empty? ? NotificationQueries::DeleteWhere : NotificationQueries::DeleteWhere.variant(*parts)
-      count = Notification.write { |db| statement.call(db, **binds) }
-      @loaded = []
-      count
-    end
-
-    def delete_all_in_batches
-      delete_all
-    end
 
     private
 
-    def notification_activity_type(record)
-      case record
-      when FavouriteEntry
-        FavouriteEntry::ACTIVITY_TYPE
-      when FollowRequests::Request
-        FollowRequests::ACTIVITY_TYPE
-      else
-        record.class.name
-      end
-    end
+    def each_cleanup_batch(query, **scope)
+      before_id = nil
+      loop do
+        statement = before_id ? query.variant(:before) : query
+        binds = before_id ? scope.merge(before_id:) : scope
+        rows = read { |db| statement.call(db, **binds, limit: CLEANUP_BATCH_SIZE) }
+        break if rows.empty?
 
-    def resolve_account_id(value)
-      resolved = resolve_account_value(value)
-      resolved.is_a?(Array) ? resolved.first : resolved
-    end
+        yield rows
+        break if rows.size < CLEANUP_BATCH_SIZE
 
-    def resolve_account_value(value)
-      case value
-      when Array
-        value.flat_map { |v| Array(resolve_account_value(v)) }
-      when String, Integer
-        value.to_i
-      when NilClass
-        nil
-      else
-        if value.respond_to?(:pluck)
-          value.pluck(:id).map(&:to_i)
-        elsif value.respond_to?(:id)
-          value.id
-        else
-          value
-        end
+        before_id = rows.last.id
       end
-    end
-
-    def query_parts
-      binds = {
-        account_id: @filters[:account_id]&.to_i,
-        from_account_id: @filters[:from_account_id]&.to_i,
-        from_account_ids: @filters[:from_account_ids] || [],
-        id: @filters[:id]&.to_i,
-        ids: @filters[:ids] || [],
-        filtered: @filters.key?(:filtered) ? @filters[:filtered] : nil,
-        types: @filters[:types] || [],
-        no_types: @filters[:no_types] == true,
-        group_key: @grouped ? nil : @filters[:group_key],
-        activity_type: @filters[:activity_type],
-        activity_id: @filters[:activity_id]&.to_i,
-        max_id: @max_id || @filters[:max_id],
-        since_id: @since_id || @filters[:since_id],
-        without_suspended: @without_suspended,
-      }
-      binds[:grouped_types] = Array(@grouped_types) if @grouped
-      query = if @grouped
-                @order == :asc ? NotificationQueries::GroupsAsc : NotificationQueries::GroupsDesc
-              else
-                @order == :asc ? NotificationQueries::RowsAsc : NotificationQueries::RowsDesc
-              end
-      [query, binds]
-    end
-
-    def delete_parts
-      parts = []
-      binds = {}
-      if @filters.key?(:account_id) && @filters[:account_id]
-        parts << :account_id
-        binds[:account_id] = @filters[:account_id].to_i
-      end
-      if @filters.key?(:from_account_id) && @filters[:from_account_id]
-        parts << :from_account_id
-        binds[:from_account_id] = @filters[:from_account_id].to_i
-      end
-      if @filters.key?(:from_account_ids)
-        parts << :from_account_ids
-        binds[:from_account_ids] = @filters[:from_account_ids].map(&:to_i)
-      end
-      if @filters.key?(:id)
-        parts << :id
-        binds[:id] = @filters[:id].to_i
-      end
-      if @filters.key?(:ids)
-        parts << :ids
-        binds[:ids] = @filters[:ids].map(&:to_i)
-      end
-      [parts, binds]
-    end
-
-    def dup
-      copy = self.class.new(@filters.dup)
-      copy.instance_variable_set(:@without_suspended, @without_suspended)
-      copy.instance_variable_set(:@order, @order)
-      copy.instance_variable_set(:@limit, @limit)
-      copy.instance_variable_set(:@offset, @offset)
-      copy.instance_variable_set(:@grouped_types, @grouped_types)
-      copy.instance_variable_set(:@grouped, @grouped)
-      copy.instance_variable_set(:@max_id, @max_id)
-      copy.instance_variable_set(:@since_id, @since_id)
-      copy
     end
   end
 
@@ -757,7 +384,7 @@ class Notification
       @activity_record = record
       return if record.nil?
 
-      self.activity_type = activity_discriminator(record)
+      self.activity_type = self.class.activity_type_for(record)
       self.activity_id = record.respond_to?(:id) ? record.id : nil
     end
   end
@@ -869,11 +496,9 @@ class Notification
     save! && self
   end
 
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    self.updated_at = Time.current.floor(6)
-    save(validate: false) || raise(Mastodon::Persistence::RecordNotSaved.new('Failed to save the record', self))
-    true
+  def reassign_sender!(sender_id)
+    self.from_account_id = sender_id
+    save(validate: false) || raise(Mastodon::Persistence::RecordNotSaved, 'Failed to reassign the notification sender')
   end
 
   def destroy
@@ -914,20 +539,12 @@ class Notification
     when 'Poll' then Poll
     when 'Report' then Report
     when 'Quote' then Quote
-    when 'Collection' then Collection
+    when 'Collection' then ::Collection
     when 'CollectionItem' then CollectionItem
     when 'Account' then Account
     when 'AccountRelationshipSeveranceEvent' then AccountRelationshipSeveranceEvent
     when 'AccountWarning' then AccountWarning
     when 'GeneratedAnnualReport' then GeneratedAnnualReport
-    end
-  end
-
-  def activity_discriminator(record)
-    case record
-    when FavouriteEntry then FavouriteEntry::ACTIVITY_TYPE
-    when FollowRequests::Request then FollowRequests::ACTIVITY_TYPE
-    else record.class.name
     end
   end
 

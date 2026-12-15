@@ -4,7 +4,7 @@ class GroupedNotificationPage
   module Queries
     extend Qsql::Queries
 
-    # Like Notification::Groups, seek to the next unseen group using the account/id
+    # Seek to the next unseen group using the account/id
     # index. Deduplication is within this request's cursor bounds, not global.
     # Filtering and optional grouping use the stored type, before decoding legacy rows.
     Page = many(<<~SQL)

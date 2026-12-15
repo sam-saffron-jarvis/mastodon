@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'Notification policy summary' do
+  include NotificationFixtureHelpers
+
   include_context 'with API authentication', oauth_scopes: 'read:notifications'
 
   let(:path) { '/api/v2/notifications/policy' }
@@ -14,7 +16,7 @@ RSpec.describe 'Notification policy summary' do
   end
 
   def add_request(recipient, sender, notifications_count)
-    NotificationRequest.insert_all!([{ account_id: recipient.id, from_account_id: sender.id, notifications_count: }])
+    seed_pending_request(account_id: recipient.id, from_account_id: sender.id, notifications_count:)
   end
 
   it 'returns defaults with the actual summary without writing a policy' do
@@ -47,7 +49,7 @@ RSpec.describe 'Notification policy summary' do
     requests = senders.each_with_index.map do |sender, index|
       { account_id: user.account_id, from_account_id: sender.id, notifications_count: index % 9 }
     end
-    NotificationRequest.insert_all!(requests)
+    requests.each { |request| seed_pending_request(**request) }
 
     expect(read_policy.fetch(:summary)).to eq(pending_requests_count: 102, pending_notifications_count: requests.sum { |row| row.fetch(:notifications_count) })
     expect(NotificationPolicy.find_by(account: user.account)).to be_nil

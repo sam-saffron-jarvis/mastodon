@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe FanOutOnWriteService do
+  include NotificationFixtureHelpers
+
   subject { described_class.new }
 
   let(:last_active_at) { Time.now.utc }
@@ -46,8 +48,8 @@ RSpec.describe FanOutOnWriteService do
 
     it 'adds status to home feed of author and followers and broadcasts', :inline_jobs do
       expect { subject.call(status) }
-        .to change { bob.notifications.count }.by(1)
-        .and change { eve.notifications.count }.by(1)
+        .to change { stored_notification_count(bob) }.by(1)
+        .and change { stored_notification_count(eve) }.by(1)
 
       expect(status.id)
         .to be_in(home_feed_of(alice))

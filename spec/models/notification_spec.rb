@@ -162,7 +162,7 @@ RSpec.describe Notification do
     end
   end
 
-  describe '.paginate_groups_by_max_id' do
+  describe 'grouped inbox paging by max ID' do
     let(:account) { Fabricate(:account) }
 
     let!(:notifications) do
@@ -172,27 +172,27 @@ RSpec.describe Notification do
 
     context 'without since_id or max_id' do
       it 'returns the most recent notifications, only keeping one notification per group' do
-        expect(described_class.without_suspended.paginate_groups_by_max_id(4).pluck(:id))
+        expect(grouped_page_ids(account))
           .to eq [notifications[7], notifications[6], notifications[4], notifications[2]].pluck(:id)
       end
     end
 
     context 'with since_id' do
       it 'returns the most recent notifications, only keeping one notification per group' do
-        expect(described_class.without_suspended.paginate_groups_by_max_id(4, since_id: notifications[4].id).pluck(:id))
+        expect(grouped_page_ids(account, since_id: notifications[4].id))
           .to eq [notifications[7], notifications[6]].pluck(:id)
       end
     end
 
     context 'with max_id' do
       it 'returns the most recent notifications after max_id, only keeping one notification per group' do
-        expect(described_class.without_suspended.paginate_groups_by_max_id(4, max_id: notifications[7].id).pluck(:id))
+        expect(grouped_page_ids(account, max_id: notifications[7].id))
           .to eq [notifications[6], notifications[5], notifications[4], notifications[2]].pluck(:id)
       end
     end
   end
 
-  describe '.paginate_groups_by_min_id' do
+  describe 'grouped inbox paging by min ID' do
     let(:account) { Fabricate(:account) }
 
     let!(:notifications) do
@@ -200,26 +200,30 @@ RSpec.describe Notification do
         .map { |group_key| Fabricate(:notification, account: account, group_key: group_key) }
     end
 
-    context 'without min_id or max_id' do
+    context 'with a lower bound before all notifications' do
       it 'returns the oldest notifications, only keeping one notification per group' do
-        expect(described_class.without_suspended.paginate_groups_by_min_id(4).pluck(:id))
-          .to eq [notifications[0], notifications[2], notifications[3], notifications[4]].pluck(:id)
+        expect(grouped_page_ids(account, min_id: notifications.first.id - 1))
+          .to eq [notifications[4], notifications[3], notifications[2], notifications[0]].pluck(:id)
       end
     end
 
-    context 'with max_id' do
+    context 'with both min_id and max_id' do
       it 'returns the oldest notifications, stopping at max_id, only keeping one notification per group' do
-        expect(described_class.without_suspended.paginate_groups_by_min_id(4, max_id: notifications[4].id).pluck(:id))
-          .to eq [notifications[0], notifications[2], notifications[3]].pluck(:id)
+        expect(grouped_page_ids(account, min_id: notifications.first.id - 1, max_id: notifications[4].id))
+          .to eq [notifications[3], notifications[2], notifications[0]].pluck(:id)
       end
     end
 
     context 'with min_id' do
       it 'returns the most oldest notifications after min_id, only keeping one notification per group' do
-        expect(described_class.without_suspended.paginate_groups_by_min_id(4, min_id: notifications[0].id).pluck(:id))
-          .to eq [notifications[1], notifications[2], notifications[3], notifications[4]].pluck(:id)
+        expect(grouped_page_ids(account, min_id: notifications[0].id))
+          .to eq [notifications[4], notifications[3], notifications[2], notifications[1]].pluck(:id)
       end
     end
+  end
+
+  def grouped_page_ids(account, **cursors)
+    GroupedNotificationPage.new(account.id, limit: 4, filters: {}, cursors:, include_filtered: true).load.map(&:id)
   end
 
   describe '.preload_cache_collection_target_statuses' do

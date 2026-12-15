@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe 'Notifications' do
+  include NotificationFixtureHelpers
+
   include_context 'with API authentication', oauth_scopes: 'read:notifications write:notifications'
 
   let(:user) { Fabricate(:user, account_attributes: { username: 'alice' }) }
@@ -38,7 +40,7 @@ RSpec.describe 'Notifications' do
 
     context 'with a read marker' do
       before do
-        id = user.account.notifications.browserable.order(id: :desc).offset(2).first.id
+        id = stored_notifications(user.account).reject(&:filtered)[2].id
         create_marker(user, timeline: 'notifications', last_read_id: id)
       end
 
@@ -225,7 +227,7 @@ RSpec.describe 'Notifications' do
       it 'returns the requested number of notifications paginated', :aggregate_failures do
         subject
 
-        notifications = user.account.notifications.browserable.order(id: :asc)
+        notifications = stored_notifications(user.account).reject(&:filtered).reverse
 
         expect(response.parsed_body.size)
           .to eq(params[:limit])
@@ -236,6 +238,23 @@ RSpec.describe 'Notifications' do
             next: api_v1_notifications_url(limit: params[:limit], max_id: notifications[2].id)
           )
       end
+    end
+
+    it 'seeks upward within both cursor bounds without including other owners or unavailable senders', :aggregate_failures do
+      lower = Fabricate(:notification, account: user.account)
+      first = Fabricate(:notification, account: user.account)
+      Fabricate(:notification, activity: Fabricate(:status), type: :status)
+      Fabricate(:notification, account: user.account, activity: Fabricate(:status, account: Fabricate(:remote_account, suspended: true)))
+      Fabricate(:notification, account: user.account, activity: Fabricate(:status, account: Fabricate(:remote_account, requested_deletion: true)))
+      Fabricate(:notification, account: user.account, filtered: true)
+      second = Fabricate(:notification, account: user.account)
+      Fabricate(:notification, account: user.account)
+      upper = Fabricate(:notification, account: user.account)
+
+      get '/api/v1/notifications', headers: headers, params: { min_id: lower.id, max_id: upper.id, limit: 2 }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.pluck(:id)).to eq([second.id.to_s, first.id.to_s])
     end
 
     def body_json_types
@@ -318,7 +337,7 @@ RSpec.describe 'Notifications' do
     it 'clears notifications for the account' do
       subject
 
-      expect(user.account.reload.notifications).to be_empty
+      expect(stored_notification_count(user.account)).to be_zero
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')

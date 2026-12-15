@@ -31,9 +31,9 @@ module Account::Merging
     TagFollows.merge_to!(from:, into:)
     Quotes::Persistence.transfer_author(from_id: old_id, into: id)
 
-    move(Notification, from_account_id: old_id) { |row| row.update_attribute(:from_account_id, id) }
-    move(NotificationPermission, from_account_id: old_id) { |row| row.update_attribute(:from_account_id, id) }
-    move(NotificationRequest, from_account_id: old_id) { |row| row.update_attribute(:from_account_id, id) }
+    reattribute_notification_senders(Notification, old_id, id)
+    reattribute_notification_senders(NotificationPermission, old_id, id)
+    reattribute_notification_senders(NotificationRequest, old_id, id)
     move(Follow, target_account_id: old_id) { |row| row.update_attribute(:target_account_id, id) }
     FollowRequests.reassign!(old_id, id, :incoming)
     move(Block, target_account_id: old_id) { |row| row.update_attribute(:target_account_id, id) }
@@ -48,6 +48,17 @@ module Account::Merging
     Rails.cache.delete_matched("relationships:#{id}:*")
     Rails.cache.delete_matched("relationships:*:#{id}")
   end
+
+  def reattribute_notification_senders(model, old_id, id)
+    model.each_sent_by(old_id) do |row|
+      raise ArgumentError, "#{model} returned an unrelated from_account_id" unless row.from_account_id == old_id
+
+      Account.transaction(requires_new: true) { row.reassign_sender!(id) }
+    rescue Mastodon::Persistence::RecordNotUnique
+      next
+    end
+  end
+  private_class_method :reattribute_notification_senders
 
   # A duplicate relationship must not abort all subsequent rows. Recover only
   # after rolling back this row's savepoint.

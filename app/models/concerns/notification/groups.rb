@@ -30,32 +30,4 @@ module Notification::Groups
 
     self.group_key = "#{type_prefix}-#{hour_bucket}"
   end
-
-  class_methods do
-    def by_group_key(group_key)
-      if group_key&.start_with?('ungrouped-')
-        where(id: group_key.delete_prefix('ungrouped-').to_i)
-      else
-        where(group_key: group_key)
-      end
-    end
-
-    def paginate_groups(limit, pagination_order, grouped_types: nil)
-      raise ArgumentError unless %i(asc desc).include?(pagination_order)
-
-      all.paginate_groups(limit, pagination_order, grouped_types: grouped_types)
-    end
-
-    def paginate_groups_by_max_id(limit, max_id: nil, since_id: nil, grouped_types: nil)
-      all.paginate_groups_by_max_id(limit, max_id: max_id, since_id: since_id, grouped_types: grouped_types)
-    end
-
-    def paginate_groups_by_min_id(limit, max_id: nil, min_id: nil, grouped_types: nil)
-      all.paginate_groups_by_min_id(limit, max_id: max_id, min_id: min_id, grouped_types: grouped_types)
-    end
-
-    def to_a_grouped_paginated_by_id(limit, options = {})
-      all.to_a_grouped_paginated_by_id(limit, options)
-    end
-  end
 end

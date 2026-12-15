@@ -24,7 +24,7 @@ RSpec.describe RemoveStatusService, :inline_jobs do
     let!(:status) { PostStatusService.new.call(alice, text: "Hello @#{bob.pretty_acct} ThisIsASecret", media_ids: [media_attachment.id]) }
 
     before do
-      FavouriteService.new.call(jeff, status)
+      @favourite = FavouriteService.new.call(jeff, status)
       Fabricate(:status, account: bill, reblog: status, uri: 'hoge')
     end
 
@@ -57,9 +57,7 @@ RSpec.describe RemoveStatusService, :inline_jobs do
     end
 
     def remove_status_from_notifications
-      change { Notification.where(activity_type: 'Favourite', from_account: jeff, account: alice).count }
-        .from(1)
-        .to(0)
+      change { Notification.for_activity(@favourite)&.account_id }.from(alice.id).to(nil)
     end
 
     def delete_delivery(target, status)

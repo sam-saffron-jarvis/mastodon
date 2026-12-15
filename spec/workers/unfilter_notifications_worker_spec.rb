@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe UnfilterNotificationsWorker do
+  include NotificationFixtureHelpers
+
   let(:recipient) { Fabricate(:account) }
   let(:sender) { Fabricate(:account) }
   let(:worker) { described_class.new }
@@ -31,7 +33,7 @@ RSpec.describe UnfilterNotificationsWorker do
 
       it 'unfilters notifications, adds private messages to conversations, and pushes to redis' do
         expect { subject }
-          .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
+          .to change { stored_notifications(recipient).select { |notification| notification.from_account_id == sender.id }.map(&:filtered) }.from([true, true]).to([false, false])
           .and change { conversation_status_ids.include?(private_message.id) }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
@@ -47,7 +49,7 @@ RSpec.describe UnfilterNotificationsWorker do
 
       it 'unfilters notifications, adds private messages to conversations, and does not push to redis' do
         expect { subject }
-          .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
+          .to change { stored_notifications(recipient).select { |notification| notification.from_account_id == sender.id }.map(&:filtered) }.from([true, true]).to([false, false])
           .and change { conversation_status_ids.include?(private_message.id) }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
@@ -62,7 +64,7 @@ RSpec.describe UnfilterNotificationsWorker do
 
       it 'unfilters notifications, adds private messages to conversations, and does not push to redis' do
         expect { subject }
-          .to change { recipient.notifications.where(from_account_id: sender.id).pluck(:filtered) }.from([true, true]).to([false, false])
+          .to change { stored_notifications(recipient).select { |notification| notification.from_account_id == sender.id }.map(&:filtered) }.from([true, true]).to([false, false])
           .and change { conversation_status_ids.include?(private_message.id) }.to(true)
           .and change { redis.get("notification_unfilter_jobs:#{recipient.id}").to_i }.by(-1)
 
