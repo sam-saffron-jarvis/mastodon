@@ -1886,7 +1886,10 @@ class Status
   end
 
   def persist_status_associations!
-    invalidate_stale_associations
+    # A draft may hold an association that was assigned while unsaved and
+    # has just received its ID through another graph write. Copy that ID to
+    # the draft rather than treating the old, nil foreign key as authoritative.
+    invalidate_stale_associations unless new_record?
     persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation, @built_conversation])
     self.account_id = @account.id if @account&.id
     self.application_id = @application.id if @application&.id
