@@ -98,8 +98,10 @@ class Appeal
       end
     end
 
-    def where(account_id:)
-      filed_by_account(account_id)
+    def where(ownership)
+      raise ArgumentError, 'Specify an appeal account' unless ownership.keys == [:account_id]
+
+      filed_by_account(ownership.fetch(:account_id))
     end
 
     def approved = Collection.new(state: :approved)

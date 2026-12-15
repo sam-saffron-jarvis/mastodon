@@ -59,14 +59,13 @@ class AccountModerationNote
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountModerationNote with 'id'=#{id.inspect}"
     end
 
-    def where(account_id: nil, target_account_id: nil)
-      if account_id && !target_account_id
-        Collection.new(authored_by(account_id))
-      elsif target_account_id && !account_id
-        Collection.new(about_account(target_account_id))
-      else
-        raise ArgumentError, 'Specify one account for moderation notes'
-      end
+    def where(ownership)
+      notes = case ownership.keys
+              when [:account_id] then authored_by(ownership.fetch(:account_id))
+              when [:target_account_id] then about_account(ownership.fetch(:target_account_id))
+              else raise ArgumentError, 'Specify one account for moderation notes'
+              end
+      Collection.new(notes)
     end
 
     def authored_by(account_id)
