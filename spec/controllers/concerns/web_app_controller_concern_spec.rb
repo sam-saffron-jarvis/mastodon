@@ -39,7 +39,7 @@ RSpec.describe WebAppControllerConcern do
       before { user.update(require_tos_interstitial: true) }
 
       context 'when there is no TOS record' do
-        before { TermsOfService.destroy_all }
+        before { (TermsOfService.published + TermsOfService.draft).each(&:destroy!) }
 
         it 'renders requested page as expected' do
           get :show

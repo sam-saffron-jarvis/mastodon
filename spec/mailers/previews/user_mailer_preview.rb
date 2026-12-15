@@ -101,7 +101,7 @@ class UserMailerPreview < ActionMailer::Preview
 
   # Preview this email at http://localhost:3000/rails/mailers/user_mailer/terms_of_service_changed
   def terms_of_service_changed
-    UserMailer.terms_of_service_changed(User.first, TermsOfService.live.first)
+    UserMailer.terms_of_service_changed(User.first, TermsOfService.latest_live)
   end
 
   # Preview this email at http://localhost:3000/rails/mailers/user_mailer/announcement_published

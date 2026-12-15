@@ -21,9 +21,9 @@ class TermsOfService
 
   NOTIFICATION_ACTIVITY_CUTOFF = 1.year.freeze
 
-  INSERT_LABEL = 'TermsOfServiceQueries::Insert'.freeze
-  UPDATE_LABEL = 'TermsOfServiceQueries::Update'.freeze
-  DELETE_LABEL = 'TermsOfServiceQueries::Delete'.freeze
+  INSERT_LABEL = 'InstanceTerms::Queries::Insert'.freeze
+  UPDATE_LABEL = 'InstanceTerms::Queries::UpdateDraft'.freeze
+  DELETE_LABEL = 'InstanceTerms::Queries::Delete'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :changelog, :string, default: ''
@@ -38,117 +38,6 @@ class TermsOfService
   validates :changelog, :effective_date, presence: true, if: :published?
   validate :validate_effective_date_uniqueness
   validate :effective_date_cannot_be_in_the_past
-
-  class Collection
-    include Enumerable
-
-    def initialize(parts: [], binds: {}, order_part: nil)
-      @parts = parts.dup
-      @binds = binds.dup
-      @order_part = order_part
-    end
-
-    def published
-      dup_collection.tap { |c| c.parts << :published }
-    end
-
-    def live
-      dup_collection.tap { |c| c.parts << :live }
-    end
-
-    def upcoming
-      dup_collection.tap { |c| c.parts << :upcoming }
-    end
-
-    def draft
-      dup_collection.tap { |c| c.parts << :draft }
-    end
-
-    def order(ordering = {})
-      key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-      part = case [key.to_sym, dir.to_s]
-             when [:effective_date, 'asc'] then :order_effective_asc
-             when [:id, 'desc'] then :order_id_desc
-             else :order_id_asc
-             end
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-    end
-
-    def reorder(ordering = {})
-      order(ordering)
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.parts << :limit; c.binds[:limit] = value.to_i }
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-    def all = self
-
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:effective_date]
-        record = TermsOfService.find_by(effective_date: attrs[:effective_date])
-        record && to_a.any? { |r| r.id == record.id } ? record : nil
-      else
-        to_a.find { |r| attrs.all? { |k, v| r.public_send(k) == v } }
-      end
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find TermsOfService")
-    end
-
-    def pick(column)
-      to_a.first&.public_send(column)
-    end
-
-    def pluck(*columns)
-      to_a.map { |r| columns.size == 1 ? r.public_send(columns.first) : columns.map { |c| r.public_send(c) } }
-    end
-
-    def to_a
-      parts = @parts.dup
-      binds = @binds.dup
-      order = @order_part
-      order ||= :order_chronological_desc if parts.include?(:published) || parts.include?(:live)
-      order ||= :order_effective_asc if parts.include?(:upcoming)
-      order ||= :order_id_desc if parts.include?(:draft)
-      parts << order if order
-      rows = TermsOfService.read { |db| TermsOfServiceQueries::Collection.variant(*parts.uniq).call(db, **binds) }
-      rows.map { |row| TermsOfService.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def ==(other) = other.respond_to?(:to_ary) && to_a == other.to_ary
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    alias async_count count
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def exists? = !to_a.empty?
-
-    protected
-
-    attr_reader :parts, :binds, :order_part
-
-    private
-
-    def dup_collection
-      Collection.new(parts: @parts, binds: @binds, order_part: @order_part)
-    end
-  end
 
   class << self
     def i18n_scope = :activerecord
@@ -179,57 +68,48 @@ class TermsOfService
       end
     end
 
-    def all
-      Collection.new
-    end
-    alias unscoped all
+    def published = read { |db| InstanceTerms::Queries::Published.call(db) }.map { |row| from_row(row) }
+    def live = read { |db| InstanceTerms::Queries::Live.call(db) }.map { |row| from_row(row) }
+    def upcoming = read { |db| InstanceTerms::Queries::Upcoming.call(db) }.map { |row| from_row(row) }
+    def draft = read { |db| InstanceTerms::Queries::Drafts.call(db) }.map { |row| from_row(row) }
 
-    def published
-      Collection.new.published
-    end
-
-    def live
-      Collection.new.live
+    def latest_published
+      row = read { |db| InstanceTerms::Queries::LatestPublished.call(db) }
+      from_row(row) if row
     end
 
-    def upcoming
-      Collection.new.upcoming
+    def latest_draft
+      row = read { |db| InstanceTerms::Queries::LatestDraft.call(db) }
+      from_row(row) if row
     end
 
-    def draft
-      Collection.new.draft
+    def latest_live
+      row = read { |db| InstanceTerms::Queries::LatestLive.call(db) }
+      from_row(row) if row
     end
 
     def current
-      live.first || upcoming.first
+      row = read { |db| InstanceTerms::Queries::LatestLive.call(db) || InstanceTerms::Queries::NextUpcoming.call(db) }
+      from_row(row) if row
     end
 
-    def where(conditions = {})
-      published.where(conditions)
-    end
+    def published_on!(date)
+      effective_date = Date.iso8601(date.to_s)
+      row = read { |db| InstanceTerms::Queries::FindByEffectiveDate.call(db, effective_date:) }
+      raise Mastodon::Persistence::RecordNotFound unless row
 
-    def first = Collection.new.order(id: :asc).limit(1).first
+      from_row(row)
+    rescue Date::Error
+      raise Mastodon::Persistence::RecordNotFound
+    end
 
     def find(id)
-      row = read { |db| TermsOfServiceQueries::Find.call(db, id:) }
+      row = read { |db| InstanceTerms::Queries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find TermsOfService with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:effective_date]
-        row = read { |db| TermsOfServiceQueries::FindByEffectiveDate.call(db, effective_date: attrs[:effective_date]) }
-        return row ? from_row(row) : nil
-      end
-      all.to_a.find { |r| attrs.all? { |k, v| r.public_send(k) == v } }
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find TermsOfService")
-    end
-
     def count
-      read { |db| TermsOfServiceQueries::Count.call(db) }
+      read { |db| InstanceTerms::Queries::Count.call(db) }
     end
 
     def create(attributes = {})
@@ -290,7 +170,7 @@ class TermsOfService
   def succeeded_by
     return nil unless published? && effective_date
 
-    row = self.class.read { |db| TermsOfServiceQueries::SucceededBy.call(db, effective_date:, id: id.to_i) }
+    row = self.class.read { |db| InstanceTerms::Queries::SucceededBy.call(db, effective_date:, id: id.to_i) }
     row ? self.class.from_row(row) : nil
   end
 
@@ -301,42 +181,20 @@ class TermsOfService
   def require_interstitial!
     return unless published_at
 
-    self.class.write('TermsOfServiceQueries::RequireInterstitial') do |db|
-      TermsOfServiceQueries::RequireInterstitial.call(db, published_at:, cutoff: email_notification_cutoff)
+    self.class.write('InstanceTerms::Queries::RequireInterstitial') do |db|
+      InstanceTerms::Queries::RequireInterstitial.call(db, published_at:, cutoff: email_notification_cutoff)
     end
   end
 
-  def notification_user_ids
-    return [] unless published_at
-
-    self.class.read { |db| TermsOfServiceQueries::Recipients.call(db, published_at:, cutoff: email_notification_cutoff) }
-  end
-
-  def scope_for_notification
-    User.where(id: notification_user_ids)
-  end
-
-  def update_attribute(name, value)
-    raise ArgumentError, "Unsupported terms field: #{name}" unless name.to_sym == :effective_date
-
-    row = self.class.write('TermsOfServiceQueries::SetEffectiveDate') do |db|
-      TermsOfServiceQueries::SetEffectiveDate.call(db, id:, effective_date: value&.to_date, now: Time.now.utc)
+  def set_effective_date!(value)
+    row = self.class.write('InstanceTerms::Queries::SetEffectiveDate') do |db|
+      InstanceTerms::Queries::SetEffectiveDate.call(db, id:, effective_date: value&.to_date, now: Time.now.utc)
     end
-    return false unless row
+    raise Mastodon::Persistence::RecordNotFound unless row
 
     self.effective_date = row.effective_date
     self.updated_at = row.updated_at
     true
-  end
-
-  def mark_notified!
-    row = self.class.write('TermsOfServiceQueries::MarkNotified') do |db|
-      TermsOfServiceQueries::MarkNotified.call(db, id:, now: Time.now.utc)
-    end
-    raise Mastodon::Persistence::RecordNotFound unless row
-
-    self.notification_sent_at = row.notification_sent_at
-    self.updated_at = row.updated_at
   end
 
   def save(validate: true)
@@ -352,7 +210,7 @@ class TermsOfService
     now = Time.now.utc
     if new_record?
       row = self.class.write(INSERT_LABEL) do |db|
-        TermsOfServiceQueries::Insert.call(
+        InstanceTerms::Queries::Insert.call(
           db, changelog: changelog.to_s, effective_date:, notification_sent_at:, published_at:,
               text: text.to_s, created_at: now, updated_at: now
         )
@@ -361,11 +219,12 @@ class TermsOfService
       self.created_at = row.created_at
     else
       row = self.class.write(UPDATE_LABEL) do |db|
-        TermsOfServiceQueries::Update.call(
-          db, id:, changelog: changelog.to_s, effective_date:, notification_sent_at:, published_at:,
+        InstanceTerms::Queries::UpdateDraft.call(
+          db, id:, changelog: changelog.to_s, effective_date:, published_at:,
               text: text.to_s, updated_at: now
         )
       end
+      raise Mastodon::Persistence::RecordNotFound unless row
     end
     self.updated_at = row.updated_at
     @new_record = false
@@ -385,7 +244,7 @@ class TermsOfService
   def destroy
     return if new_record? || @destroyed
 
-    self.class.write(DELETE_LABEL) { |db| TermsOfServiceQueries::Delete.call(db, id:) }
+    self.class.write(DELETE_LABEL) { |db| InstanceTerms::Queries::Delete.call(db, id:) }
     @destroyed = true
     self
   end
@@ -417,9 +276,9 @@ class TermsOfService
     return if effective_date.blank?
 
     exists = if new_record?
-               self.class.read { |db| TermsOfServiceQueries::ExistsByEffectiveDate.call(db, effective_date:) }
+               self.class.read { |db| InstanceTerms::Queries::ExistsByEffectiveDate.call(db, effective_date:) }
              else
-               self.class.read { |db| TermsOfServiceQueries::ExistsByEffectiveDateExcept.call(db, effective_date:, except_id: id.to_i) }
+               self.class.read { |db| InstanceTerms::Queries::ExistsByEffectiveDateExcept.call(db, effective_date:, except_id: id.to_i) }
              end
     errors.add(:effective_date, :taken) if exists
   end
@@ -427,7 +286,7 @@ class TermsOfService
   def effective_date_cannot_be_in_the_past
     return if effective_date.blank?
 
-    min_date = TermsOfService.live.pick(:effective_date) || Time.zone.today
+    min_date = TermsOfService.latest_live&.effective_date || Time.zone.today
     errors.add(:effective_date, :too_soon, date: min_date) if effective_date < min_date
   end
 end

@@ -5,8 +5,7 @@ class Admin::TermsOfService::DistributionsController < Admin::BaseController
 
   def create
     authorize @terms_of_service, :distribute?
-    @terms_of_service.mark_notified!
-    Admin::DistributeTermsOfServiceNotificationWorker.perform_async(@terms_of_service.id)
+    InstanceTerms::Distribution.enqueue!(@terms_of_service.id)
     redirect_to admin_terms_of_service_index_path
   end
 

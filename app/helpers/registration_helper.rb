@@ -20,7 +20,7 @@ module RegistrationHelper
   end
 
   def terms_agreement_label
-    if TermsOfService.live.exists?
+    if TermsOfService.latest_live
       t('auth.user_agreement_html', privacy_policy_path: privacy_policy_path, terms_of_service_path: terms_of_service_path)
     else
       t('auth.user_privacy_agreement_html', privacy_policy_path: privacy_policy_path)

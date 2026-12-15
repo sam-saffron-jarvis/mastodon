@@ -55,7 +55,7 @@ module WebAppControllerConcern
   def redirect_to_tos_interstitial!
     return unless current_user&.require_tos_interstitial?
 
-    @terms_of_service = TermsOfService.published.first
+    @terms_of_service = TermsOfService.latest_published
 
     # Handle case where terms of service have been removed from the database
     if @terms_of_service.nil?

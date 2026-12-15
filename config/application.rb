@@ -152,12 +152,12 @@ module Mastodon
         AppealQueries::DeleteByAccountWarningId
       ).freeze,
       terms_of_service_write: %w(
-        TermsOfServiceQueries::Insert
-        TermsOfServiceQueries::Update
-        TermsOfServiceQueries::MarkNotified
-        TermsOfServiceQueries::SetEffectiveDate
-        TermsOfServiceQueries::RequireInterstitial
-        TermsOfServiceQueries::Delete
+        InstanceTerms::Queries::Insert
+        InstanceTerms::Queries::UpdateDraft
+        InstanceTerms::Queries::ClaimDistribution
+        InstanceTerms::Queries::SetEffectiveDate
+        InstanceTerms::Queries::RequireInterstitial
+        InstanceTerms::Queries::Delete
       ).freeze,
       account_merge: %w(
         AccountMerge::Queries::LockAccounts AccountMerge::Queries::Collections

@@ -7,7 +7,7 @@ class Admin::DistributeTermsOfServiceNotificationWorker
   def build_enumerator(terms_of_service_id, cursor:)
     @terms_of_service = TermsOfService.find(terms_of_service_id)
 
-    array_enumerator(@terms_of_service.notification_user_ids.each_slice(1_000).to_a, cursor: cursor || 0)
+    InstanceTerms::Distribution.batches(@terms_of_service, cursor:)
   rescue Mastodon::Persistence::RecordNotFound
     nil
   end
