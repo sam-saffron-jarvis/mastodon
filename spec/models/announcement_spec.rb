@@ -252,4 +252,54 @@ RSpec.describe Announcement do
       expect(announcement.reload.text).to eq('Original')
     end
   end
+
+  describe 'standalone announcement lifecycle', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'commits scoped mutations and their jobs through the deployed grants', :aggregate_failures do
+      admin = Fabricate(:admin_user)
+      viewer = Fabricate(:account)
+      other = Fabricate(:account)
+      announcement = described_class.new(text: 'Server news', scheduled_at: 1.day.from_now)
+      manager = Announcements::Manage.new(announcement, actor_id: admin.account_id)
+
+      with_standalone_writer do |source|
+        expect(manager.create).to be(true)
+        expect(announcement).not_to be_published
+        expect(manager.edit(text: 'Planned server news')).to be(true)
+        expect(manager.publish!).to be(true)
+        expect(announcement).to be_published
+
+        mute = AnnouncementMutes.dismiss!(account_id: viewer.id, announcement_id: announcement.id)
+        expect(AnnouncementMutes.dismiss!(account_id: viewer.id, announcement_id: announcement.id)).to eq(mute)
+        expect(AnnouncementMutes.muted?(account_id: other.id, announcement_id: announcement.id)).to be(false)
+
+        source.transaction(connection_owner: ApplicationRecord) do
+          AnnouncementReactions.create!(account_id: viewer.id, announcement_id: announcement.id, name: '❤️')
+          raise Mastodon::Persistence::Rollback
+        end
+        expect(announcement.reactions).to be_empty
+        expect(PublishAnnouncementReactionWorker.jobs).to be_empty
+
+        reaction_id = AnnouncementReactions.create!(account_id: viewer.id, announcement_id: announcement.id, name: '👍')
+        expect { AnnouncementReactions.find_id!(account_id: other.id, announcement_id: announcement.id, name: '👍') }
+          .to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(Announcements::Page.load(viewer.id).reactions.fetch(announcement.id).sole).to have_attributes(name: '👍', count: 1, me: true)
+        AnnouncementReactions.destroy!(id: reaction_id, announcement_id: announcement.id, name: '👍')
+
+        Announcements::Distribution.enqueue!(announcement.id)
+        expect { Announcements::Distribution.enqueue!(announcement.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(manager.unpublish!).to be(true)
+        expect(manager.destroy!).to be(true)
+      end
+
+      expect(Announcement.exists?(announcement.id)).to be(false)
+      expect(AnnouncementMutes.muted?(account_id: viewer.id, announcement_id: announcement.id)).to be(false)
+      expect(PublishAnnouncementReactionWorker.jobs.pluck('args')).to eq([[announcement.id, '👍'], [announcement.id, '👍']])
+      expect(PublishScheduledAnnouncementWorker).to have_enqueued_sidekiq_job(announcement.id).once
+      expect(UnpublishAnnouncementWorker).to have_enqueued_sidekiq_job(announcement.id).once
+      expect(Admin::DistributeAnnouncementNotificationWorker).to have_enqueued_sidekiq_job(announcement.id).once
+    end
+  end
+
 end
