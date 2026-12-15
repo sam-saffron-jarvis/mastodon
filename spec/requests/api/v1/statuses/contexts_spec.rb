@@ -35,8 +35,11 @@ RSpec.describe 'API V1 Statuses Contexts' do
         allow(HomeStatusPage).to receive(:preload).and_wrap_original do |preload, graph, **options|
           preload.call(graph, **options).tap do |loaded|
             attachment = loaded.find { |status| status.id == reply.id }.media_attachments.sole
-            expect(attachment.association(:status)).to be_loaded
-            expect(attachment.association(:account)).to be_loaded
+            reads = capture_notifications('sql.qsql') do
+              expect(attachment.status).to eq(reply)
+              expect(attachment.account).to eq(owner)
+            end
+            expect(reads).to be_empty
           end
         end
 

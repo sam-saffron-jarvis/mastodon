@@ -84,7 +84,7 @@ module HomeStatusPage
       authors = load_authors(db, author_ids.compact.uniq)
       author_targets.each { |record| record.preload_account(authors[record.account_id]) }
       cards.each { |card| card.preload_author_account(authors[card.author_account_id]) }
-      attach_media_targets(media, authors) if render_media
+      attach_media_targets(db, media, authors) if render_media
       true
     end
     return false unless loaded
@@ -100,9 +100,9 @@ module HomeStatusPage
 
   # Media may come from an earlier snapshot (e.g. quote filters). Resolve
   # every other owner status together, never one query per attachment.
-  def self.attach_media_targets(media, authors)
+  def self.attach_media_targets(db, media, authors)
     ids = media.filter_map { |attachment, status, _| attachment.status_id unless attachment.status_id == status.id }.uniq
-    other = load_related(ids)
+    other = fetch_related(db, ids)
     media.each do |attachment, status, kept|
       attachment.preload_account(authors[attachment.account_id]) unless attachment.account_loaded?
       next if attachment.status_id.nil?
