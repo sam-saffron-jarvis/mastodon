@@ -132,6 +132,10 @@ class MastodonRequestThrottle
       return @authenticated_token if defined?(@authenticated_token)
 
       request = Doorkeeper::Grape::AuthorizationDecorator.new(self)
+      if Mastodon::QsqlRuntime.ar_free?
+        return @authenticated_token = Doorkeeper::OAuth::Token.authenticate(request, *Doorkeeper.configuration.access_token_methods)
+      end
+
       follow_requests = NativeApiAuth.follow_requests_request?(self)
       if (follow_requests || native_discriminator_request?) && NativeApiAuth.supported_configuration? && NativeApiAuth.supported_connection?(load_application: false)
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
@@ -152,7 +156,7 @@ class MastodonRequestThrottle
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
           return @authenticated_token = snapshot
         end
-      elsif !defined?(@path_was_normalized) && (NativeApiAuth.announcements_request?(self) || NativeStatusShow.request_id(self) || NativeApiAuth.followed_tags_request?(self) || NativeApiAuth.lists_index_request?(self) || NativeApiAuth.list_member_request?(self) || NativeApiAuth.filters_index_request?(self) || NativeApiAuth.poll_show_request?(self) || NativeApiAuth.status_detail_request?(self) || NativeApiAuth.account_lookup_request?(self) || NativeApiAuth.search_request?(self) || NativeApiAuth.account_safety_index_request?(self) || NativeApiAuth.favourites_index_request?(self) || NativeApiAuth.trending_tags_request?(self) || NativeApiAuth.trending_links_request?(self) || NativeApiAuth.directory_request?(self) || NativeApiAuth.profile_read_request?(self) || NativeApiAuth.featured_tag_suggestions_request?(self) || NativeApiAuth.notifications_marker_request?(self) || NativeAccountFeaturedTags.direct_request?(self) || NativeApiAuth.tag_show_request?(self) || NativeApiAuth.translation_languages_request?(self) || NativeApiAuth.instance_request?(self) || NativeApiAuth.grouped_unread_request?(self) || NativeConversationIndex.request?(self) || NativeListTimeline.request_id(self) || NativeListAccounts.request_id(self) || NativeAccountLists.request_id(self) || NativeProfileConnections.request?(self) || NativeStatusInteractionAccounts.request?(self))
+      elsif !defined?(@path_was_normalized) && (NativeApiAuth.announcements_request?(self) || NativeStatusShow.request_id(self) || NativeApiAuth.followed_tags_request?(self) || NativeApiAuth.lists_index_request?(self) || NativeApiAuth.list_member_request?(self) || NativeApiAuth.filters_index_request?(self) || NativeApiAuth.poll_show_request?(self) || NativeApiAuth.status_detail_request?(self) || NativeApiAuth.account_lookup_request?(self) || NativeApiAuth.search_request?(self) || NativeApiAuth.account_safety_index_request?(self) || NativeApiAuth.favourites_index_request?(self) || NativeApiAuth.trending_tags_request?(self) || NativeApiAuth.trending_links_request?(self) || NativeApiAuth.profile_read_request?(self) || NativeApiAuth.featured_tag_suggestions_request?(self) || NativeApiAuth.notifications_marker_request?(self) || NativeAccountFeaturedTags.direct_request?(self) || NativeApiAuth.tag_show_request?(self) || NativeApiAuth.translation_languages_request?(self) || NativeApiAuth.instance_request?(self) || NativeApiAuth.grouped_unread_request?(self) || NativeConversationIndex.request?(self) || NativeListTimeline.request_id(self) || NativeListAccounts.request_id(self) || NativeAccountLists.request_id(self) || NativeProfileConnections.request?(self) || NativeStatusInteractionAccounts.request?(self))
         credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
         if NativeApiAuth.supported_token?(credential) && (snapshot = NativeApiAuth.capture_request_token(self, credential, path: path_info))
           return @authenticated_token = snapshot
@@ -303,6 +307,16 @@ class MastodonRequestThrottle
     env['PATH_INFO'] = ActionDispatch::Journey::Router::Utils.normalize_path(original_path_info)
     request = Request.new(env, original_path_info)
 
+    if Mastodon::QsqlRuntime.ar_free? && request.api_request?
+      Mastodon::RequestToken.during_request { dispatch(request, env) }
+    else
+      dispatch(request, env)
+    end
+  end
+
+  private
+
+  def dispatch(request, env)
     if blocklisted?(request)
       self.class.blocklisted_responder.call(request)
     elsif self.class.throttles.any? { |_name, rule| rule.matched_by?(request) }
@@ -311,8 +325,6 @@ class MastodonRequestThrottle
       @app.call(env)
     end
   end
-
-  private
 
   def blocklisted?(request)
     self.class.blocklists.any? do |name, rule|

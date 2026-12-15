@@ -736,15 +736,18 @@ module Doorkeeper
       end
 
       def find_by_stored(attr, stored)
-        row = case attr
-              when :token
-                read { |db| DoorkeeperQueries::AccessTokenQueries::FindByToken.call(db, token: stored) }
-              when :refresh_token
-                read { |db| DoorkeeperQueries::AccessTokenQueries::FindByRefreshToken.call(db, refresh_token: stored) }
-              else
-                raise ArgumentError, "unsupported token attribute #{attr.inspect}"
-              end
-        row && instantiate(row.attributes)
+        case attr
+        when :token
+          attributes = Mastodon::RequestToken.fetch(stored) do
+            read { |db| DoorkeeperQueries::AccessTokenQueries::FindByToken.call(db, token: stored)&.attributes }
+          end
+        when :refresh_token
+          attributes = read { |db| DoorkeeperQueries::AccessTokenQueries::FindByRefreshToken.call(db, refresh_token: stored)&.attributes }
+        else
+          raise ArgumentError, "unsupported token attribute #{attr.inspect}"
+        end
+
+        instantiate(attributes) if attributes
       end
 
       def cast_id(value)

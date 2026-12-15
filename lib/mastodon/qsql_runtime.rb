@@ -3,6 +3,7 @@
 require 'erb'
 require 'yaml'
 require 'set'
+require_relative 'request_token'
 
 module Mastodon
   # AR-free runtime support for Mastodon.
@@ -408,7 +409,10 @@ module Mastodon
         raise read_only_error(label, statement, reason)
       end
 
-      def check_write!(statement) = check_write_allowed!(statement)
+      def check_write!(statement)
+        check_write_allowed!(statement)
+        RequestToken.invalidate
+      end
 
       def translate_pg_error(error, statement = nil, params = nil)
         QsqlRuntime.translate_pg_error(error, statement, params)

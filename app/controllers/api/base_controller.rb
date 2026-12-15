@@ -114,6 +114,8 @@ class Api::BaseController < ApplicationController
   end
 
   def doorkeeper_token
+    return super if Mastodon::QsqlRuntime.ar_free?
+
     traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
     status_create = controller_path == 'api/v1/statuses' && action_name == 'create' && NativeApiAuth.status_creation_request?(request)
     direct = case controller_path
