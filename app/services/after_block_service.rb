@@ -31,6 +31,6 @@ class AfterBlockService < BaseService
   end
 
   def clear_notification_requests!
-    NotificationRequest.where(account: @account, from_account: @target_account).destroy_all
+    NotificationRequests.from_sender(@account.id, @target_account.id)&.destroy
   end
 end

@@ -11,7 +11,7 @@ RSpec.describe 'Notification request acceptance' do
     accept_request(request_record)
 
     expect(response).to have_http_status(:ok)
-    expect(NotificationPermission.exists?(account_id: user.account_id, from_account_id: request_record.from_account_id)).to be true
+    expect(NotificationPermission.allowed?(user.account_id, request_record.from_account_id)).to be true
     expect(NotificationRequest.exists?(request_record.id)).to be false
     expect(UnfilterNotificationsWorker).to have_enqueued_sidekiq_job(user.account_id, request_record.from_account_id).once
     expect(redis.get("notification_unfilter_jobs:#{user.account_id}")).to eq('1')
@@ -37,7 +37,7 @@ RSpec.describe 'Notification request acceptance' do
     expect(UnfilterNotificationsWorker.jobs.pluck('args')).to match_array(owned.map { |record| [user.account_id, record.from_account_id] })
     expect(redis.get("notification_unfilter_jobs:#{user.account_id}")).to eq('2')
     expect(NotificationRequest.exists?(foreign.id)).to be(true)
-    expect(NotificationRequest.where(id: owned.map(&:id))).to be_empty
+    expect(owned.map { |request| NotificationRequest.exists?(request.id) }).to all(be(false))
   end
 
   it 'leaves the request in place if enqueue fails, after the permission and merge counter have been set', :aggregate_failures do
@@ -46,7 +46,7 @@ RSpec.describe 'Notification request acceptance' do
 
     expect { accept_request(record) }.to raise_error('queue unavailable')
 
-    expect(NotificationPermission.exists?(account_id: user.account_id, from_account_id: record.from_account_id)).to be(true)
+    expect(NotificationPermission.allowed?(user.account_id, record.from_account_id)).to be(true)
     expect(redis.get("notification_unfilter_jobs:#{user.account_id}")).to eq('1')
     expect(NotificationRequest.exists?(record.id)).to be(true)
   end

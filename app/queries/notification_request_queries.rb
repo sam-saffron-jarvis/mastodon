@@ -11,57 +11,14 @@ module NotificationRequestQueries
 
   Exists = value 'SELECT 1 AS present FROM notification_requests WHERE id = :id LIMIT 1'
 
-  RowsDesc = many <<~SQL
-    SELECT nr.id, nr.notifications_count, nr.created_at, nr.updated_at,
-           nr.account_id, nr.from_account_id, nr.last_status_id
-    FROM notification_requests nr
-    WHERE TRUE
-      /*account_id*/
-      /*from_account_id*/
-      /*from_account_ids*/
-      /*id*/
-      /*ids*/
-      /*max_id*/
-      /*since_id*/
-      /*without_suspended*/
-    ORDER BY nr.id DESC
-    LIMIT :limit OFFSET :offset
+  Count = value 'SELECT count(*) FROM notification_requests'
+
+  OwnedIds = column <<~SQL
+    SELECT id FROM notification_requests
+    WHERE account_id = :account_id /*before*/
+    ORDER BY id DESC LIMIT :limit
   SQL
-
-  RowsDesc.optional(:account_id, 'AND nr.account_id = :account_id')
-    .optional(:from_account_id, 'AND nr.from_account_id = :from_account_id')
-    .optional(:from_account_ids, 'AND nr.from_account_id = ANY(:from_account_ids::bigint[])')
-    .optional(:id, 'AND nr.id = :id')
-    .optional(:ids, 'AND nr.id = ANY(:ids::bigint[])')
-    .optional(:max_id, 'AND nr.id < :max_id')
-    .optional(:since_id, 'AND nr.id > :since_id')
-    .optional(:without_suspended, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = nr.from_account_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL)')
-
-  RowsAsc = many <<~SQL
-    SELECT nr.id, nr.notifications_count, nr.created_at, nr.updated_at,
-           nr.account_id, nr.from_account_id, nr.last_status_id
-    FROM notification_requests nr
-    WHERE TRUE
-      /*account_id*/
-      /*from_account_id*/
-      /*from_account_ids*/
-      /*id*/
-      /*ids*/
-      /*max_id*/
-      /*since_id*/
-      /*without_suspended*/
-    ORDER BY nr.id ASC
-    LIMIT :limit OFFSET :offset
-  SQL
-
-  RowsAsc.optional(:account_id, 'AND nr.account_id = :account_id')
-    .optional(:from_account_id, 'AND nr.from_account_id = :from_account_id')
-    .optional(:from_account_ids, 'AND nr.from_account_id = ANY(:from_account_ids::bigint[])')
-    .optional(:id, 'AND nr.id = :id')
-    .optional(:ids, 'AND nr.id = ANY(:ids::bigint[])')
-    .optional(:max_id, 'AND nr.id < :max_id')
-    .optional(:since_id, 'AND nr.id > :since_id')
-    .optional(:without_suspended, 'AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = nr.from_account_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL)')
+  OwnedIds.optional(:before, 'AND id < :before_id')
 
   Insert = one <<~SQL
     INSERT INTO notification_requests
@@ -80,20 +37,4 @@ module NotificationRequestQueries
   SQL
 
   Delete = exec 'DELETE FROM notification_requests WHERE id = :id'
-
-  DeleteWhere = exec <<~SQL
-    DELETE FROM notification_requests nr
-    WHERE TRUE
-      /*account_id*/
-      /*from_account_id*/
-      /*from_account_ids*/
-      /*id*/
-      /*ids*/
-  SQL
-
-  DeleteWhere.optional(:account_id, 'AND nr.account_id = :account_id')
-    .optional(:from_account_id, 'AND nr.from_account_id = :from_account_id')
-    .optional(:from_account_ids, 'AND nr.from_account_id = ANY(:from_account_ids::bigint[])')
-    .optional(:id, 'AND nr.id = :id')
-    .optional(:ids, 'AND nr.id = ANY(:ids::bigint[])')
 end

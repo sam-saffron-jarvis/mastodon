@@ -1945,6 +1945,8 @@ class Account
         else
           AccountModerationNote.authored_by(id).each(&:destroy)
         end
+      elsif klass == NotificationPermission || klass == NotificationRequest
+        klass.destroy_for_account(id)
       elsif klass == AccountWarning
         warnings = column == :account_id ? AccountWarning.issued_by(id) : AccountWarning.targeting_account(id)
         warnings.each(&:destroy)
@@ -2147,8 +2149,6 @@ class Account
     end
   end
   def migrations = AccountMigration::Collection.new(self)
-  def notification_permissions = NotificationPermission.where(account_id: id)
-  def notification_requests = NotificationRequest.where(account_id: id)
   def report_notes = ReportNote.authored_by(id)
   def email_subscriptions = EmailSubscription.where(account_id: id)
   def generated_annual_reports = GeneratedAnnualReport.where(account_id: id)

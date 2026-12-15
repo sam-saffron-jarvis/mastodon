@@ -564,11 +564,6 @@ module Mastodon
         NotificationPermissionQueries::Insert
         NotificationPermissionQueries::Update
         NotificationPermissionQueries::DeleteById
-        NotificationPermissionQueries::Delete
-        NotificationPermissionQueries::Delete[account]
-        NotificationPermissionQueries::Delete[from_account]
-        NotificationPermissionQueries::Delete[from_accounts]
-        NotificationPermissionQueries::Delete[account,from_account]
         NotificationPermissionQueries::Delete[account,from_accounts]
         NotificationPolicies::Queries::Insert
         NotificationPolicies::Queries::Update
@@ -599,13 +594,6 @@ module Mastodon
         NotificationRequestQueries::Insert
         NotificationRequestQueries::Update
         NotificationRequestQueries::Delete
-        NotificationRequestQueries::DeleteWhere
-        NotificationRequestQueries::DeleteWhere[account_id]
-        NotificationRequestQueries::DeleteWhere[from_account_id]
-        NotificationRequestQueries::DeleteWhere[from_account_ids]
-        NotificationRequestQueries::DeleteWhere[id]
-        NotificationRequestQueries::DeleteWhere[ids]
-        NotificationRequestQueries::DeleteWhere[account_id,from_account_id]
         NotificationQueries::DeleteWhere[account_id,from_account_id]
         NotificationQueries::DeleteWhere[account_id,from_account_ids]
       ).freeze,

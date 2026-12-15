@@ -63,7 +63,7 @@ class NotifyService < BaseService
     end
 
     def override_for_sender?
-      NotificationPermission.exists?(account: @recipient, from_account: @sender)
+      NotificationPermission.allowed?(@recipient.id, @sender.id)
     end
 
     def message?

@@ -17,7 +17,22 @@ RSpec.describe BlockService do
     it 'creates a blocking relation and removes notification permissions' do
       expect { subject.call(sender, bob) }
         .to change { sender.blocking?(bob) }.from(false).to(true)
-        .and change { NotificationPermission.exists?(account: sender, from_account: bob) }.from(true).to(false)
+        .and change { NotificationPermission.allowed?(sender.id, bob.id) }.from(true).to(false)
+    end
+
+    it 'revokes every permission from the blocked sender, but only for the blocking account' do
+      duplicate = NotificationPermission.create!(account: sender, from_account: bob)
+      other_owner = Fabricate(:account)
+      NotificationPermission.create!(account: other_owner, from_account: bob)
+      NotificationPermission.create!(account: sender, from_account: other_owner)
+      stub_const('NotificationPermission::CLEANUP_BATCH_SIZE', 1)
+
+      subject.call(sender, bob)
+
+      expect { duplicate.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(NotificationPermission.allowed?(sender.id, bob.id)).to be(false)
+      expect(NotificationPermission.allowed?(other_owner.id, bob.id)).to be(true)
+      expect(NotificationPermission.allowed?(sender.id, other_owner.id)).to be(true)
     end
 
     context 'when the block affects a relay actor' do

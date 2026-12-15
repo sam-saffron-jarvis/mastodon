@@ -19,7 +19,7 @@ RSpec.describe AfterBlockDomainFromAccountService do
   it 'purge followers from blocked domain, remove notification permissions, sends `Reject->Follow`, and records severed relationships', :aggregate_failures do
     expect { subject.call(alice, 'evil.org') }
       .to change { wolf.following?(alice) }.from(true).to(false)
-      .and change { NotificationPermission.exists?(account: alice, from_account: wolf) }.from(true).to(false)
+      .and change { NotificationPermission.allowed?(alice.id, wolf.id) }.from(true).to(false)
 
     expect(ActivityPub::DeliveryWorker.jobs.pluck('args')).to contain_exactly(
       [a_string_including('"type":"Reject"'), alice.id, wolf.inbox_url],
@@ -51,6 +51,6 @@ RSpec.describe AfterBlockDomainFromAccountService do
     expect(Notification.find(other_notification.id)).to eq(other_notification)
     expect(subdomain.following?(alice)).to be(true)
     expect(wolf.following?(another_recipient)).to be(true)
-    expect(NotificationPermission.exists?(account: another_recipient, from_account: wolf)).to be(true)
+    expect(NotificationPermission.allowed?(another_recipient.id, wolf.id)).to be(true)
   end
 end

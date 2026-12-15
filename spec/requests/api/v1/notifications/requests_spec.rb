@@ -47,7 +47,7 @@ RSpec.describe 'Requests' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(NotificationPermission.find_by(account: notification_request.account, from_account: notification_request.from_account)).to_not be_nil
+      expect(NotificationPermission.allowed?(notification_request.account_id, notification_request.from_account_id)).to be(true)
     end
 
     context 'when notification request belongs to someone else' do
@@ -105,7 +105,7 @@ RSpec.describe 'Requests' do
     it 'returns http success and creates notification permission', :aggregate_failures do
       subject
 
-      expect(NotificationPermission.find_by(account: notification_request.account, from_account: notification_request.from_account)).to_not be_nil
+      expect(NotificationPermission.allowed?(notification_request.account_id, notification_request.from_account_id)).to be(true)
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')

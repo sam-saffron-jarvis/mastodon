@@ -12,7 +12,7 @@ class BlockService < BaseService
     handle_following_relationships
     handle_collections
 
-    NotificationPermission.where(account: account, from_account: target_account).destroy_all
+    NotificationPermission.revoke_from_sender(account.id, target_account.id)
 
     Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
       block = account.block!(target_account)
