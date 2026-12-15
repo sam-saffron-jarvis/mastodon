@@ -35,7 +35,7 @@ module UserQueries
     SELECT {user_json} FROM users u
     WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*email*/ /*email_prefix*/ /*account_id*/ /*account_ids*/ /*role_ids*/
       /*approved*/ /*pending*/ /*disabled*/ /*enabled*/ /*confirmed*/ /*unconfirmed*/
-      /*confirmation_sent_null*/ /*confirmation_token*/ /*reset_password_token*/ /*unconfirmed_email*/ /*signed_recently*/ /*not_signed_recently*/
+      /*confirmation_sent_null*/ /*confirmation_sent_at_before*/ /*confirmation_sent_at_through*/ /*confirmation_sent_at_from*/ /*confirmation_sent_at_eq*/ /*confirmation_token*/ /*reset_password_token*/ /*unconfirmed_email*/ /*signed_recently*/ /*not_signed_recently*/
       /*current_sign_in_lt*/ /*current_sign_in_lte*/ /*current_sign_in_gte*/ /*created_at_gt*/ /*created_at_gte*/ /*created_at_lt*/ /*created_at_lte*/
       /*account_available*/ /*except_ids*/ /*matches_ip*/ /*order*/ /*limit*/ /*offset*/
   SQL
@@ -54,6 +54,10 @@ module UserQueries
     .optional(:confirmed, 'AND u.confirmed_at IS NOT NULL')
     .optional(:unconfirmed, 'AND u.confirmed_at IS NULL')
     .optional(:confirmation_sent_null, 'AND u.confirmation_sent_at IS NULL')
+    .optional(:confirmation_sent_at_before, 'AND u.confirmation_sent_at < :confirmation_before')
+    .optional(:confirmation_sent_at_through, 'AND u.confirmation_sent_at <= :confirmation_before')
+    .optional(:confirmation_sent_at_from, 'AND u.confirmation_sent_at >= :confirmation_from')
+    .optional(:confirmation_sent_at_eq, 'AND u.confirmation_sent_at = :confirmation_sent_at')
     .optional(:confirmation_token, 'AND u.confirmation_token IS NOT DISTINCT FROM :confirmation_token')
     .optional(:reset_password_token, 'AND u.reset_password_token IS NOT DISTINCT FROM :reset_password_token')
     .optional(:unconfirmed_email, 'AND lower(u.unconfirmed_email) = lower(:unconfirmed_email)')
@@ -81,6 +85,14 @@ module UserQueries
     .optional(:last_updated_first, order: 'ORDER BY u.updated_at DESC, u.id DESC')
     .optional(:limit, 'LIMIT :limit')
     .optional(:offset, 'OFFSET :offset')
+
+  LockExpiredRegistrations = many <<~SQL.squish
+    SELECT u.id, u.account_id FROM users u
+    WHERE u.confirmed_at IS NULL AND u.confirmation_sent_at <= :cutoff
+      AND (:after_id::bigint IS NULL OR u.id > :after_id)
+      AND NOT EXISTS (SELECT 1 FROM users other WHERE other.account_id = u.account_id AND other.id <> u.id)
+    ORDER BY u.id ASC LIMIT :limit FOR UPDATE OF u
+  SQL
 
   Count = value 'SELECT count(*) FROM users'
   DeleteMany = exec 'DELETE FROM users WHERE id = ANY(:ids::bigint[])'

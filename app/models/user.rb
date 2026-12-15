@@ -405,7 +405,7 @@ class User
         when :confirmed_at
           parts << (value.nil? ? :unconfirmed : :confirmed)
         when :confirmation_sent_at
-          parts << :confirmation_sent_null if value.nil?
+          apply_confirmation_sent_at_filter(value)
         when :confirmation_token, :reset_password_token
           parts << key.to_sym
           binds[key.to_sym] = value
@@ -422,6 +422,24 @@ class User
         else
           raise NotImplementedError, "unsupported User filter #{key}"
         end
+      end
+    end
+
+    def apply_confirmation_sent_at_filter(value)
+      if value.nil?
+        parts << :confirmation_sent_null
+      elsif value.is_a?(Range)
+        if value.begin
+          parts << :confirmation_sent_at_from
+          binds[:confirmation_from] = User.type_for_attribute(:confirmation_sent_at).cast(value.begin)
+        end
+        if value.end
+          parts << (value.exclude_end? ? :confirmation_sent_at_before : :confirmation_sent_at_through)
+          binds[:confirmation_before] = User.type_for_attribute(:confirmation_sent_at).cast(value.end)
+        end
+      else
+        parts << :confirmation_sent_at_eq
+        binds[:confirmation_sent_at] = User.type_for_attribute(:confirmation_sent_at).cast(value)
       end
     end
 
@@ -1382,7 +1400,7 @@ class User
   # ---------------------------------------------------------------------------
 
   validates :email, presence: true, email_address: true, length: { maximum: 320 }
-  validates :email, format: { with: ->(user) { user.class.email_regexp } }, allow_blank: true
+  validates :email, format: { with: ->(user) { user.class.email_regexp } }, allow_blank: true, if: :will_save_change_to_email?
   validate :validate_email_uniqueness
   validate :validate_password
   validates :email, email_mx: { attempt_ip: :sign_up_ip }, if: :validate_email_dns?

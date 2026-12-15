@@ -17,12 +17,24 @@ class Scheduler::UserCleanupScheduler
   private
 
   def clean_unconfirmed_accounts!
-    User.unconfirmed.where(confirmation_sent_at: ..UNCONFIRMED_ACCOUNTS_MAX_AGE_DAYS.days.ago).find_in_batches do |batch|
-      # We have to do it separately because of missing database constraints
-      AccountModerationNote.where(target_account_id: batch.map(&:account_id)).delete_all
-      WebauthnCredential.where(user_id: batch.map(&:id)).delete_all
-      Account.where(id: batch.map(&:account_id)).delete_all
-      User.where(id: batch.map(&:id)).delete_all
+    cutoff = UNCONFIRMED_ACCOUNTS_MAX_AGE_DAYS.days.ago.to_time.getutc.floor(6)
+    limit = 1_000
+    after_id = nil
+    loop do
+      accounts = User.transaction do |db|
+        # Recheck the age and confirmation status under lock. Account and
+        # credential cascades are done only for these still-expired owners.
+        rows = UserQueries::LockExpiredRegistrations.call(db, cutoff:, after_id:, limit:)
+        next rows if rows.empty?
+
+        account_ids = rows.map(&:account_id)
+        AccountModerationNoteQueries::DeleteForTargetAccounts.call(db, target_account_ids: account_ids)
+        Account.where(id: account_ids).delete_all
+        rows
+      end
+      break if accounts.size < limit
+
+      after_id = accounts.last.id
     end
   end
 

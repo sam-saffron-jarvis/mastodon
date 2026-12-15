@@ -385,6 +385,7 @@ module Mastodon
         UserQueries::UpdateAll
         UserQueries::Delete
         UserQueries::DeleteMany
+        UserQueries::LockExpiredRegistrations
         IdentityQueries::Insert
         IdentityQueries::InsertWithId
         IdentityQueries::UpdateAll
@@ -424,6 +425,7 @@ module Mastodon
         AccountModerationNoteQueries::UpdateAll
         AccountModerationNoteQueries::Delete
         AccountModerationNoteQueries::DeleteWhere
+        AccountModerationNoteQueries::DeleteForTargetAccounts
         AccountWarningQueries::Insert
         AccountWarningQueries::InsertWithId
         AccountWarningQueries::UpdateAll

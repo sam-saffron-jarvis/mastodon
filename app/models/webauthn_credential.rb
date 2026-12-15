@@ -243,6 +243,13 @@ class WebauthnCredential
     errors.add(attribute, :taken) if self.class.read { |db| query.call(db, **binds) }
   end
 
+  def reload
+    fresh = self.class.find(id)
+    init_from_row(fresh.attributes)
+    errors.clear
+    self
+  end
+
   def save(**options)
     return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
