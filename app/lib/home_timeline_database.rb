@@ -92,28 +92,6 @@ module HomeTimelineDatabase
     standalone_primary_writer_available?
   end
 
-  def favourite_creation_writer_available?
-    return true if ar_free?
-
-    pool = standalone_primary_pool
-    return false unless pool && Status.connection_pool.equal?(pool) && Account.connection_pool.equal?(pool)
-
-    # Stock auth and policy may already have leased the adapter. Only an
-    # enclosing transaction or a read-only lease precludes a separate writer.
-    connection = pool.active_connection
-    !connection&.transaction_open? && !connection&.preventing_writes?
-  end
-
-  def with_favourite_creation_writer
-    raise Mastodon::Persistence::ReadOnlyError, 'favourite creation requires the direct writer' unless favourite_creation_writer_available?
-
-    with_write(:favourite_creation, ApplicationRecord) do |db|
-      raise Qsql::Error, 'favourite creation cannot join a direct transaction' unless db.pg.transaction_status == PG::PQTRANS_IDLE
-
-      yield db
-    end
-  end
-
   def standalone_primary_writer_available?
     return true if ar_free?
 
