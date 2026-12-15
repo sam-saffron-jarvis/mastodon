@@ -2,7 +2,7 @@
 
 class Importer::AccountsIndexImporter < Importer::BaseImporter
   def import!
-    scope.find_in_batches(batch_size: @batch_size) do |tmp|
+    AccountMaintenance.searchable_batches(limit: @batch_size).each do |tmp|
       in_work_unit(tmp) do |accounts|
         AccountStat.preload_for_accounts(accounts)
         bulk = build_bulk_body(accounts)
@@ -23,9 +23,5 @@ class Importer::AccountsIndexImporter < Importer::BaseImporter
 
   def index
     AccountsIndex
-  end
-
-  def scope
-    Account.searchable
   end
 end

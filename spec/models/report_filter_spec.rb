@@ -7,7 +7,9 @@ RSpec.describe ReportFilter do
     it 'defaults to unresolved reports list' do
       filter = described_class.new({})
 
-      expect(filter.results).to eq Report.unresolved
+      open_report = Fabricate(:report)
+      Fabricate(:report, action_taken_at: 1.day.ago)
+      expect(filter.api_page(limit: 20)).to eq([open_report])
     end
   end
 
@@ -15,19 +17,21 @@ RSpec.describe ReportFilter do
     it 'raises with key error' do
       filter = described_class.new(wrong: true)
 
-      expect { filter.results }.to raise_error(/wrong/)
+      expect { filter.api_page(limit: 20) }.to raise_error(/wrong/)
     end
   end
 
   describe 'with valid params' do
     it 'combines filters on Report' do
-      filter = described_class.new(account_id: '123', resolved: true, target_account_id: '456')
+      reporter = Fabricate(:account)
+      target = Fabricate(:account)
+      match = Fabricate(:report, account: reporter, target_account: target, action_taken_at: 1.day.ago)
+      Fabricate(:report, account: reporter, target_account: target)
+      Fabricate(:report, target_account: target, action_taken_at: 1.day.ago)
+      Fabricate(:report, account: reporter, action_taken_at: 1.day.ago)
+      filter = described_class.new(account_id: reporter.id.to_s, resolved: true, target_account_id: target.id.to_s)
 
-      allow(Report).to receive_messages(where: Report.none, resolved: Report.none)
-      filter.results
-      expect(Report).to have_received(:where).with(account_id: '123')
-      expect(Report).to have_received(:where).with(target_account_id: '456')
-      expect(Report).to have_received(:resolved)
+      expect(filter.api_page(limit: 20)).to eq([match])
     end
   end
 
@@ -38,7 +42,7 @@ RSpec.describe ReportFilter do
     it 'preserves the domain value' do
       filter = described_class.new(by_target_domain: 'match.example', target_origin: 'remote')
 
-      expect(filter.results)
+      expect(filter.api_page(limit: 20))
         .to include(matching_report)
         .and not_include(non_matching_report)
     end

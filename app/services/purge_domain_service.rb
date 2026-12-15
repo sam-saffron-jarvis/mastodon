@@ -16,7 +16,7 @@ class PurgeDomainService < BaseService
   end
 
   def purge_accounts!
-    Account.remote.where(domain: @domain).find_each do |account|
+    AccountMaintenance.remote_batches(domain: @domain).lazy.flat_map(&:itself).each do |account|
       DeleteAccountService.new.call(account, reserve_username: false, skip_side_effects: true)
     end
   end

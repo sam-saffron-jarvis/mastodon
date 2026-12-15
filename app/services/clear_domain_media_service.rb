@@ -17,7 +17,7 @@ class ClearDomainMediaService < BaseService
   end
 
   def clear_account_images!
-    blocked_domain_accounts.reorder(nil).find_in_batches do |accounts|
+    AccountMaintenance.domain_batches(blocked_domain).each do |accounts|
       AttachmentBatch.new(Account, accounts).clear
     end
   end
@@ -43,10 +43,6 @@ class ClearDomainMediaService < BaseService
 
   def blocked_domain
     domain_block.domain
-  end
-
-  def blocked_domain_accounts
-    Account.by_domain_and_subdomains(blocked_domain)
   end
 
   def emojis_from_blocked_domains

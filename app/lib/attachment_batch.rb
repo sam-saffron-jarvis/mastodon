@@ -37,7 +37,12 @@ class AttachmentBatch
 
   def clear
     remove_files
-    batch.update_all(nullified_attributes)
+    attributes = nullified_attributes
+    if klass == Account
+      Account.by_ids(records.map(&:id)).each { |account| account.update(attributes) }
+    else
+      batch.update_all(attributes)
+    end
   end
 
   private

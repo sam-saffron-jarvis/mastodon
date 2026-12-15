@@ -18,10 +18,9 @@ module Mastodon::CLI
     def rotate(username = nil)
       if options[:all]
         delay     = 0
-        scope     = Account.local.without_suspended
-        progress  = create_progress_bar(scope.count)
+        progress  = create_progress_bar(AccountMaintenance.active_local_count)
 
-        scope.find_in_batches do |accounts|
+        AccountMaintenance.active_local_batches.each do |accounts|
           accounts.each do |account|
             rotate_keys_for_account(account, delay)
             progress.increment
@@ -304,10 +303,10 @@ module Mastodon::CLI
       skip_threshold = 7.days.ago
       skip_domains   = Concurrent::Set.new
 
-      query = Account.remote.activitypub
-      query = query.where(domain: domains) unless domains.empty?
-
-      processed, culled = parallelize_with_progress(query.partitioned) do |account|
+      ids = AccountMaintenance.cull_ids(domains)
+      processed, culled = parallelize_batches_with_progress(
+        count: -> { ids.size }, batches: AccountMaintenance.cull_batches(ids, domains)
+      ) do |account|
         next if account.updated_at >= skip_threshold || (account.last_webfingered_at.present? && account.last_webfingered_at >= skip_threshold) || skip_domains.include?(account.domain)
 
         code = 0
@@ -353,10 +352,10 @@ module Mastodon::CLI
     LONG_DESC
     def refresh(*usernames)
       if options[:domain] || options[:all]
-        scope  = Account.remote
-        scope  = scope.where(domain: options[:domain]) if options[:domain]
-
-        processed, = parallelize_with_progress(scope) do |account|
+        domain = options[:domain]
+        processed, = parallelize_batches_with_progress(
+          count: -> { AccountMaintenance.remote_count(domain:) }, batches: AccountMaintenance.remote_batches(domain:)
+        ) do |account|
           next if dry_run?
 
           account.reset_avatar!
@@ -397,7 +396,7 @@ module Mastodon::CLI
 
       fail_with_message 'No such account' if target_account.nil?
 
-      processed, = parallelize_with_progress(Account.local.without_suspended) do |account|
+      processed, = parallelize_batches_with_progress(count: AccountMaintenance.method(:active_local_count), batches: AccountMaintenance.active_local_batches) do |account|
         FollowService.new.call(account, target_account, bypass_limit: true)
       end
 
@@ -514,7 +513,7 @@ module Mastodon::CLI
       - not muted/blocked by us
     LONG_DESC
     def prune
-      _, deleted = parallelize_with_progress(Account.prunable) do |account|
+      _, deleted = parallelize_batches_with_progress(count: AccountMaintenance.method(:prunable_count), batches: AccountMaintenance.prunable_batches) do |account|
         account.destroy unless dry_run?
         1
       end

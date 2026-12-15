@@ -12,15 +12,16 @@ RSpec.describe Mastodon::CLI::Accounts do
 
   it_behaves_like 'CLI Command'
 
-  # `parallelize_with_progress` cannot run in transactions, so instead,
+  # `parallelize_batches_with_progress` cannot run in transactions, so instead,
   # stub it with an alternative implementation that runs sequentially
   # and can run in transactions.
-  def stub_parallelize_with_progress!
-    allow(cli).to receive(:parallelize_with_progress) do |scope, &block|
+  def stub_parallelize_batches_with_progress!
+    allow(cli).to receive(:parallelize_batches_with_progress) do |count:, batches:, &block|
+      count.call
       aggregate = 0
       total = 0
 
-      scope.reorder(nil).find_each do |record|
+      batches.lazy.flat_map(&:itself).each do |record|
         value = block.call(record)
         aggregate += value if value.is_a?(Integer)
         total += 1
@@ -636,12 +637,12 @@ RSpec.describe Mastodon::CLI::Accounts do
 
       before do
         allow(FollowService).to receive(:new).and_return(follow_service)
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
       end
 
       it 'displays a successful message and makes all local accounts follow the target account' do
         expect { subject }
-          .to output_results("OK, followed target from #{Account.local.count} accounts")
+          .to output_results("OK, followed target from #{AccountMaintenance.active_local_count} accounts")
         expect(follow_service).to have_received(:call).with(follower_bob, target_account, any_args).once
         expect(follow_service).to have_received(:call).with(follower_rony, target_account, any_args).once
         expect(follow_service).to have_received(:call).with(follower_charles, target_account, any_args).once
@@ -673,7 +674,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         accounts = [follower_chris, follower_rambo, follower_ana]
         accounts.each { |account| account.follow!(target_account) }
         allow(UnfollowService).to receive(:new).and_return(unfollow_service)
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
       end
 
       it 'displays a successful message and makes all local accounts unfollow the target account' do
@@ -730,10 +731,9 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:remote_net_avatar_url) { 'https://example.host/avatar/net' }
       let(:remote_net_header_url) { 'https://example.host/header/net' }
       let(:account_example_net) { Fabricate(:account, domain: 'example.net', avatar_remote_url: remote_net_avatar_url, header_remote_url: remote_net_header_url) }
-      let(:scope) { Account.remote }
 
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
 
         stub_request(:get, remote_com_avatar_url)
           .to_return request_fixture('avatar.txt')
@@ -902,7 +902,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:account_example_net) { Fabricate(:account, domain: 'example.net', avatar_remote_url: net_avatar_url, header_remote_url: net_header_url) }
 
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
 
         stub_request(:get, com_a_avatar_url)
           .to_return request_fixture('avatar.txt')
@@ -1145,7 +1145,7 @@ RSpec.describe Mastodon::CLI::Accounts do
 
     context 'when no domain is specified' do
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
         stub_request(:head, 'https://example.org/users/bob').to_return(status: 404)
         stub_request(:head, 'https://example.net/users/gon').to_return(status: 410)
         stub_request(:head, 'https://example.net/users/tales').to_return(status: 200)
@@ -1175,7 +1175,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:arguments) { ['example.net'] }
 
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
         stub_request(:head, 'https://example.net/users/gon').to_return(status: 410)
         stub_request(:head, 'https://example.net/users/tales').to_return(status: 404)
       end
@@ -1195,7 +1195,7 @@ RSpec.describe Mastodon::CLI::Accounts do
     context 'when a domain is unavailable' do
       shared_examples 'an unavailable domain' do
         before do
-          stub_parallelize_with_progress!
+          stub_parallelize_batches_with_progress!
           stub_request(:head, 'https://example.org/users/bob').to_return(status: 200)
           stub_request(:head, 'https://example.net/users/gon').to_return(status: 200)
         end
@@ -1352,7 +1352,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       Fabricate :report, target_account: account_targeted_report
       fabricate_follow_request account: account_with_follow_request
       fabricate_follow_request target_account: account_targeted_follow_request
-      stub_parallelize_with_progress!
+      stub_parallelize_batches_with_progress!
     end
 
     it 'displays a successful message and handles accounts correctly' do
@@ -1360,7 +1360,11 @@ RSpec.describe Mastodon::CLI::Accounts do
         .to output_results("OK, pruned #{prunable_accounts.size} accounts")
       expect(prunable_account_records)
         .to have_attributes(count: eq(0))
-      expect(Account.all)
+      retained = [local_account, bot_account, group_account, account_mentioned, account_with_favourite,
+                  account_with_status, account_with_follow, account_targeted_follow, account_with_block,
+                  account_targeted_block, account_targeted_mute, account_targeted_report,
+                  account_with_follow_request, account_targeted_follow_request]
+      expect(Account.by_ids((retained + prunable_accounts).map(&:id)))
         .to include(local_account)
         .and include(bot_account)
         .and include(group_account)

@@ -36,12 +36,4 @@ class LinkFeed < PublicFeed
   def remote_feed_setting
     Setting.remote_topic_feed_access
   end
-
-  def attached_to_preview_card
-    Status.joins(:preview_cards_status).where(preview_cards_status: { preview_card_id: @preview_card.id })
-  end
-
-  def discoverable
-    Account.discoverable
-  end
 end

@@ -71,7 +71,7 @@ class AccountsIndex < Chewy::Index
     },
   }
 
-  index_scope ::Account.searchable.includes(:account_stat)
+  index_scope(-> { ::AccountMaintenance.searchable_batches.flat_map { |batch| ::AccountStat.preload_for_accounts(batch) } })
 
   root date_detection: false do
     field(:id, type: 'long')
