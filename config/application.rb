@@ -106,6 +106,10 @@ module Mastodon
         ListQueries::DeleteMembershipById
         ListQueries::DeleteMembershipsForList
         ListQueries::DeleteMembershipsForListAccounts
+        ListQueries::DeleteMembershipsForOwnedLists
+        ListQueries::PurgeMembershipBatch
+        ListQueries::PurgeOwnedBatch
+        ListQueries::ReassignMembershipsForFollows
       ).freeze,
       scheduled_status_lifecycle: %w(
         NativeScheduledStatusQueries::Insert

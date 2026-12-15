@@ -6,6 +6,7 @@ require 'rails_helper'
 # single described_class would be misleading.
 RSpec.describe 'Native list teardown', :clean_committed_records, use_transactional_tests: false do # rubocop:disable RSpec/DescribeClass
   include Redisable
+  include_context 'with the standalone writer'
 
   # The merge unique-conflict path needs the same implicit per-statement
   # transaction boundaries it has in production; the fixture transaction would
@@ -56,7 +57,9 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
 
       allow(FeedManager.instance).to receive(:clean_feeds!).and_call_original
 
-      DeleteAccountService.new.call(account, reserve_username: true, reserve_email: true, skip_side_effects: true)
+      with_standalone_writer do
+        DeleteAccountService.new.call(account, reserve_username: true, reserve_email: true, skip_side_effects: true)
+      end
 
       expect(FeedManager.instance).to have_received(:clean_feeds!).with(:home, [account.id]).once
       expect(FeedManager.instance).to have_received(:clean_feeds!).with(:list, [owned.id]).once
@@ -80,6 +83,48 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
       expect(Lists::Membership.for_list(owned.id)).to be_empty
       expect(redis.zrange(feed, 0, -1)).to eq(['1'])
     end
+  end
+
+  it 'clears retained list members on an overwrite without clearing another owner’s list or the retained feed', :aggregate_failures do
+    owner = Fabricate(:user).account
+    other = Fabricate(:user).account
+    kept = Fabricate(:list, account: owner, title: 'kept')
+    omitted = Fabricate(:list, account: owner, title: 'omitted')
+    foreign = Fabricate(:list, account: other, title: 'kept')
+    kept.accounts << owner
+    omitted.accounts << owner
+    foreign.accounts << other
+    kept_feed = FeedManager.instance.key(:list, kept.id)
+    omitted_feed = FeedManager.instance.key(:list, omitted.id)
+    redis.zadd(kept_feed, 1, '1')
+    redis.zadd(omitted_feed, 2, '2')
+    import = Fabricate(:bulk_import, account: owner, type: 'lists', overwrite: true, state: :in_progress, total_items: 1, imported_items: 0, processed_items: 0)
+    row = import.rows.create!(data: { 'list_name' => kept.title, 'acct' => owner.acct })
+
+    with_standalone_writer { BulkImportService.new.call(import) }
+
+    expect(Lists::List.owned(owner.id)).to contain_exactly(kept)
+    expect(kept.accounts).to be_empty
+    expect(foreign.accounts).to contain_exactly(other)
+    expect(redis.zrange(kept_feed, 0, -1)).to eq(['1'])
+    expect(redis.exists(omitted_feed)).to eq(0)
+    expect(Import::RowWorker).to have_enqueued_sidekiq_job(row.id).once
+  end
+
+  it 'moves the active list membership with a rewritten follow to the new local profile', :aggregate_failures do
+    owner, source, target = Fabricate.times(3, :user).map(&:account)
+    owner.follow!(source)
+    list = Fabricate(:list, account: owner)
+    list.accounts << source
+    original = Lists::Membership.for_list(list.id).sole
+
+    with_standalone_writer { MoveWorker.new.perform(source.id, target.id) }
+
+    moved = Lists::Membership.for_list(list.id).sole
+    expect(moved).to have_attributes(id: original.id, account_id: target.id, follow_id: original.follow_id)
+    expect(moved.follow.target_account_id).to eq(target.id)
+    expect(owner.following?(source)).to be(false)
+    expect(owner.following?(target)).to be(true)
   end
 
   describe 'Account#merge_with!' do

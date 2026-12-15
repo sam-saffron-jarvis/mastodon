@@ -263,15 +263,6 @@ module ListQueries
     ORDER BY la.id
   SQL
 
-  UpdateFollowRequestMemberships = exec(<<~SQL.squish)
-    UPDATE list_accounts SET follow_request_id = NULL, follow_id = :follow_id
-    WHERE follow_request_id = :follow_request_id
-  SQL
-
-  ReassignMembershipAccount = exec(<<~SQL.squish)
-    UPDATE list_accounts SET account_id = :account_id WHERE id = :id
-  SQL
-
   ReassignMembershipsForFollows = exec(<<~SQL.squish)
     UPDATE list_accounts SET account_id = :account_id
     WHERE follow_id = ANY(:follow_ids::bigint[])
