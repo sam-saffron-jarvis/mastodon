@@ -42,6 +42,7 @@ class Status
   include Status::SearchConcern
   include Status::SnapshotConcern
   include Status::ThreadingConcern
+  include Quotes::Posting
 
   VISIBILITIES = %w(public unlisted private direct limited).freeze
   MEDIA_ATTACHMENTS_LIMIT = 4
@@ -358,29 +359,6 @@ class Status
   def poll_attributes=(attributes)
     @poll_attributes = attributes
     build_poll_from_attributes if attributes.present?
-  end
-
-  def quote
-    return @quote if defined?(@quote) && !@quote&.destroyed?
-    return unless persisted?
-
-    @quote = Quote.find_by(status_id: id)
-    @quote&.preload_status(self)
-  end
-
-  def preload_quote(record)
-    @quote = record
-    self
-  end
-
-  def quote=(record)
-    assign_pending_quote(record)
-  end
-
-  def assign_pending_quote(record)
-    @pending_quote = record
-    @quote = record
-    self
   end
 
   def status_stat
@@ -2135,16 +2113,7 @@ class Status
       (@extra_attributes ||= {})['poll_id'] = poll_id
       StatusGraphQueries::UpdateStatusPollId.call(db, id: id, poll_id: poll_id) if persisted?
     end
-    if @pending_quote
-      quote = @pending_quote
-      quote.status = self
-      quote.status_id = id
-      quote.account ||= account
-      quote.quoted_account ||= quote.quoted_status&.account
-      quote.save!
-      @quote = quote
-      @pending_quote = nil
-    end
+    persist_quote!(@pending_quote) if @pending_quote
     if defined?(@tags) && @tags
       @tags.each do |tag|
         next if tag.destroyed?
@@ -2304,7 +2273,11 @@ class Status
     return unless uri.nil?
 
     local_uri = ActivityPub::TagManager.instance.uri_for(self)
-    self.class.write { |db| StatusGraphQueries::UpdateStatusUri.call(db, id: id, uri: local_uri) }
+    # Join an active write when present. After a quote commit this single
+    # statement uses PostgreSQL autocommit, like stock update_column.
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      StatusGraphQueries::UpdateStatusUri.call(db, id: id, uri: local_uri)
+    end
     self.uri = local_uri
     sync_saved_snapshot!(:uri)
   end
