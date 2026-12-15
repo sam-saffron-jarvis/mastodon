@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe ModerationSubscriptionAdvisory do
-  describe 'by_subscription_priority' do
+  describe '.for_review_targets' do
     let!(:high_priority) { Fabricate(:moderation_subscription, priority: 0) }
     let!(:low_priority) { Fabricate(:moderation_subscription, priority: 10) }
     let!(:med_priority) { Fabricate(:moderation_subscription, priority: 5) }
@@ -12,11 +12,12 @@ RSpec.describe ModerationSubscriptionAdvisory do
       Fabricate(:moderation_subscription_advisory, target_type: :domain, target_key: 'example.com', moderation_subscription: med_priority)
       Fabricate(:moderation_subscription_advisory, target_type: :domain, target_key: 'example.com', moderation_subscription: low_priority)
       Fabricate(:moderation_subscription_advisory, target_type: :domain, target_key: 'example.com', moderation_subscription: high_priority)
+      Fabricate(:moderation_subscription_advisory, target_type: :domain, target_key: 'other.example', moderation_subscription: high_priority)
     end
 
-    it 'returns items in the expected order' do
-      expect(described_class.by_subscription_priority.pluck(:moderation_subscription_id))
-        .to eq [high_priority.id, med_priority.id, low_priority.id]
+    it 'returns only the requested domain and loads subscriptions in priority order' do
+      expect(described_class.for_review_targets([['domain', 'example.com']]).map(&:moderation_subscription))
+        .to eq [high_priority, med_priority, low_priority]
     end
   end
 end
