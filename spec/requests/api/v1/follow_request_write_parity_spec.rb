@@ -249,6 +249,54 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
     expect(delivered).to be_empty
   end
 
+  it 'notifies a locked local recipient only when the API follow request commits', :aggregate_failures do
+    source = user.account
+    target = recipient
+    request_headers = headers
+    url = "/api/v1/accounts/#{target.id}/follow"
+
+    Account.transaction do
+      post url, headers: request_headers, params: { notify: true }
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(requested: true, following: false)
+      expect(LocalNotificationWorker).not_to have_received(:perform_async)
+    end
+
+    pending = FollowRequests.find_pair(source.id, target.id)
+    expect(pending).to have_attributes(notify: true)
+    post url, headers: request_headers, params: { notify: false }
+    expect(FollowRequests.find(pending.id)).to have_attributes(notify: false)
+    expect(LocalNotificationWorker).to have_received(:perform_async).with(target.id, pending.id, FollowRequests::ACTIVITY_TYPE, 'follow_request').once
+    expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+  end
+
+  it 'publishes one ActivityPub Follow for a committed request and none from a rollback', :aggregate_failures do
+    source = Fabricate(:account)
+    remote = sender
+    service = FollowService.new
+    request = nil
+
+    Account.transaction do
+      service.call(source, remote, with_rate_limit: true)
+      expect(source).to be_requested(remote)
+      expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+      raise ActiveRecord::Rollback
+    end
+    expect(source).not_to be_requested(remote)
+    expect(remaining_for(source)).to eq('400')
+
+    Account.transaction do
+      request = service.call(source, remote, with_rate_limit: true)
+      service.call(source, recipient, with_rate_limit: true)
+      expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+    end
+
+    expect(ActivityPub::DeliveryWorker).to have_received(:perform_async).with(
+      match_json_values(type: 'Follow', id: request.uri, actor: ActivityPub::TagManager.instance.uri_for(source), object: remote.uri),
+      source.id, remote.inbox_url, { 'bypass_availability' => true }
+    ).once
+  end
+
   def remaining_for(account)
     RateLimiter.new(account, family: :follows).to_headers.fetch('X-RateLimit-Remaining')
   end
