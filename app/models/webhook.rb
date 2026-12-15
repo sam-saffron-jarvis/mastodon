@@ -133,18 +133,6 @@ class Webhook
       read { |db| WebhookQueries::EnabledIdsForEvent.call(db, event: event.to_s) }
     end
 
-    def enabled
-      Collection.new { all.select(&:enabled?) }
-    end
-
-    def all
-      records = read do |db|
-        rows = WebhookQueries::Page.call(db, limit: 2**31 - 1, offset: 0)
-        rows.map { |row| from_row(row) }
-      end
-      Collection.new { records }
-    end
-
     def count
       read { |db| WebhookQueries::Count.call(db) }
     end
@@ -184,40 +172,6 @@ class Webhook
 
       raise target, "#{e.class}: #{e.message}"
     end
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(&loader)
-      @loader = loader
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def to_a
-      @to_a ||= @loader.call
-    end
-    alias to_ary to_a
-
-    def empty? = to_a.empty?
-    def size = to_a.size
-    alias length size
-    def first(*) = to_a.first(*)
-    def last(*) = to_a.last(*)
-    def [](index) = to_a[index]
-
-    def ==(other)
-      to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    end
-    alias eql? ==
-
-    def hash = to_a.hash
-    def inspect = to_a.inspect
   end
 
   def rotate_secret!
