@@ -272,9 +272,10 @@ module StatusGraphQueries
 
   ChewyPublicStatuses = many <<~SQL
     SELECT s.* FROM statuses s JOIN accounts a ON a.id = s.account_id
-    WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NULL AND s.visibility = 0 AND a.indexable
+    WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NULL AND s.visibility = 0 AND a.indexable /*ids*/
     ORDER BY s.id ASC
   SQL
+  ChewyPublicStatuses.optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
 
   ChewyStatuses = many <<~SQL
     SELECT s.*,
@@ -285,11 +286,16 @@ module StatusGraphQueries
            ARRAY(SELECT a.id FROM accounts a INNER JOIN poll_votes v ON a.id = v.account_id
                  WHERE v.poll_id = s.poll_id AND a.domain IS NULL GROUP BY a.id) AS local_poll_voter_ids
     FROM statuses s
-    WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NULL
+    WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NULL /*ids*/
     ORDER BY s.id ASC
   SQL
+  ChewyStatuses.optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
 
   TagsListable = many 'SELECT * FROM tags WHERE listable IS NULL OR listable = TRUE ORDER BY id ASC'
+  ChewyTagsBatch = many <<~SQL
+    SELECT * FROM tags WHERE listable IS NOT FALSE /*after*/ ORDER BY id ASC LIMIT :limit
+  SQL
+  ChewyTagsBatch.optional(:after, 'AND id > :after_id')
 
   CountDirectMentionsInAncestors = value <<~SQL
     WITH RECURSIVE ancestors(id, in_reply_to_id, mention_id, path, depth) AS (

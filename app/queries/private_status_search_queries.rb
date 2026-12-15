@@ -11,4 +11,12 @@ module PrivateStatusSearchQueries
     ORDER BY statuses.id ASC LIMIT :limit
   SQL
   LocalCandidateRows.optional(:after, 'AND statuses.id > :after_id')
+
+  LocalMentionRows = many <<~SQL
+    SELECT m.id, m.status_id FROM mentions m
+    JOIN accounts a ON a.id = m.account_id
+    WHERE a.domain IS NULL AND NOT m.silent /*after*/
+    ORDER BY m.id ASC LIMIT :limit
+  SQL
+  LocalMentionRows.optional(:after, 'AND m.id > :after_id')
 end
