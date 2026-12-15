@@ -21,7 +21,7 @@ module UsernameBlockQueries
   SQL
   MatchesPartial = value <<~SQL
     SELECT 1 AS one FROM username_blocks
-    WHERE exact = FALSE AND normalized_username LIKE '%' || :normalized_username || '%' AND allow_with_approval = :allow_with_approval
+    WHERE exact = FALSE AND :normalized_username::varchar LIKE '%' || normalized_username || '%' AND allow_with_approval = :allow_with_approval
     LIMIT 1
   SQL
 

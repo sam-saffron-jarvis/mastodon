@@ -2875,8 +2875,8 @@ class Account
   def blocked_by?(other_account, source: nil)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
     preloaded_relation(:blocked_by, other_id) do
-      if other_account.is_a?(Account)
-        other_account.blocking?(self, source:)
+      if source && other_account.is_a?(Account)
+        source.blocking?(other_account, self) { other_account.block_relationships.exists?(target_account_id: id) }
       else
         blocked_by_relationships.exists?(account_id: other_id)
       end
