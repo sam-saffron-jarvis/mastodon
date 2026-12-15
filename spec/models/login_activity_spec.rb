@@ -54,8 +54,8 @@ RSpec.describe LoginActivity do
       expect(described_class.recent_page_for(user.id, page: 1).first)
         .to eq(attempt)
         .and have_attributes(authentication_method: 'otp', success: false, failure_reason: 'invalid_otp')
-      expect(described_class.count_for_user(user.id, success: false)).to eq(1)
-      expect(described_class.count_for_user(user.id, success: true)).to eq(0)
+      expect(described_class.count_for_outcome(user.id, success: false)).to eq(1)
+      expect(described_class.count_for_outcome(user.id, success: true)).to eq(0)
     end
   end
 end

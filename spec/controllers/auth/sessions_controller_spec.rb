@@ -127,7 +127,7 @@ RSpec.describe Auth::SessionsController do
 
         it 'redirects to home and logs the user in' do
           expect { subject }
-            .to change(user.login_activities.where(success: true), :count).by(1)
+            .to change { LoginActivity.count_for_outcome(user.id, success: true) }.by(1)
 
           expect(response).to redirect_to(root_path)
 
@@ -290,7 +290,7 @@ RSpec.describe Auth::SessionsController do
           it 'does not log the user in, sets a flash message, and sends a suspicious sign in email', :inline_jobs do
             emails = capture_emails do
               expect { process_maximum_two_factor_attempts }
-                .to change(user.login_activities.where(success: false), :count).by(1)
+                .to change { LoginActivity.count_for_outcome(user.id, success: false) }.by(1)
 
               post :create, params: { user: { otp_attempt: user.current_otp } }, session: { attempt_user_id: user.id, attempt_user_updated_at: user.updated_at.to_s }
             end
@@ -378,13 +378,13 @@ RSpec.describe Auth::SessionsController do
         let!(:webauthn_credential) do
           user.update(webauthn_id: WebAuthn.generate_user_id)
           public_key_credential = WebAuthn::Credential.from_create(fake_client.create)
-          user.webauthn_credentials.create(
+          WebauthnCredential.create!(
+            user_id: user.id,
             nickname: 'SecurityKeyNickname',
             external_id: public_key_credential.id,
             public_key: public_key_credential.public_key,
             sign_count: '1000'
           )
-          user.webauthn_credentials.take
         end
 
         let(:domain) { "#{Rails.configuration.x.use_https ? 'https' : 'http'}://#{Rails.configuration.x.web_domain}" }

@@ -15,19 +15,6 @@ class Identity
   attribute :updated_at, :datetime
   attribute :user_id, :integer, limit: 8
 
-  class Collection
-    include Enumerable
-    def initialize(rows) = @rows = rows
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    def empty? = @rows.empty?
-    def first = @rows.first
-    def last = @rows.last
-    def size = @rows.size
-    alias length size
-    def any?(*a, &b) = @rows.any?(*a, &b)
-  end
-
   class << self
     def table_name = 'identities'
     def i18n_scope = :activerecord
@@ -64,51 +51,30 @@ class Identity
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Identity with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      attrs = attributes.transform_keys(&:to_sym)
-      if attrs.key?(:user)
-        attrs[:user_id] = attrs.delete(:user)&.id
-        return if attrs[:user_id].nil?
-      end
-
-      row = case attrs.keys.sort
-            when [:id]
-              attrs[:id] && read { |db| IdentityQueries::Find.call(db, id: attrs[:id].to_i) }
-            when [:provider, :uid]
-              read { |db| IdentityQueries::FindByUidProvider.call(db, **attrs) }
-            when [:user_id], [:provider, :user_id]
-              by_user(**attrs).first
-            end
-      row && instantiate(row.attributes)
+    def lookup(uid:, provider:)
+      row = read { |db| IdentityQueries::FindByUidProvider.call(db, uid: uid.to_s, provider: provider.to_s) }
+      instantiate(row&.attributes)
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, 'Couldn\'t find Identity')
+    def count_for_login(uid:, provider:)
+      read { |db| IdentityQueries::CountForLogin.call(db, uid:, provider:) }
     end
 
-    def where(conditions = nil)
-      conditions ||= {}
-      ids = Array(conditions[:user_id] || conditions['user_id']).map(&:to_i)
-      rows = ids.empty? ? [] : read { |db| IdentityQueries::ByUser.call(db, user_id: ids.first) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
+    def first_for_user(user_id)
+      return unless user_id
+
+      row = read { |db| IdentityQueries::FirstForUser.call(db, user_id:) }
+      instantiate(row&.attributes)
     end
 
-    def exists?(attributes)
-      find_by(attributes).present?
-    end
+    def provider_linked?(user_id:, provider:)
+      return false unless user_id
 
-    def by_user(user_id:, **filters)
-      query = IdentityQueries::ByUser.variant(*filters.keys)
-      read { |db| query.call(db, user_id:, **filters) }
+      !!read { |db| IdentityQueries::ProviderLinked.call(db, user_id:, provider:) }
     end
-    private :by_user
 
     def find_for_omniauth(auth)
-      find_or_create_by(uid: auth.uid, provider: auth.provider)
-    end
-
-    def find_or_create_by(attributes)
-      find_by(attributes) || create!(attributes)
+      lookup(uid: auth.uid, provider: auth.provider) || create!(uid: auth.uid, provider: auth.provider)
     end
 
     def create!(attributes = nil)
@@ -183,15 +149,12 @@ class Identity
   def validate_uniqueness
     return if uid.blank? || provider.blank?
 
-    query = IdentityQueries::ExistsUidProvider.variant(*(persisted? ? [:except_id] : []))
-    binds = { uid: uid, provider: provider }
-    binds[:id] = id if persisted?
-    exists = self.class.read { |db| query.call(db, **binds) }
-    errors.add(:uid, :taken) if exists && persisted?
-    if !persisted?
-      existing = self.class.find_by(uid: uid, provider: provider)
-      errors.add(:uid, :taken) if existing
-    end
+    exists = if persisted?
+               self.class.read { |db| IdentityQueries::ExistsUidProviderExcept.call(db, uid:, provider:, id:) }
+             else
+               self.class.lookup(uid:, provider:)
+             end
+    errors.add(:uid, :taken) if exists
   end
 
   def save(**options)

@@ -8,8 +8,23 @@ RSpec.describe WebauthnCredential do
 
     it { is_expected.to validate_presence_of(:external_id, :nickname, :public_key, :sign_count) }
 
-    it { is_expected.to validate_uniqueness_of(:external_id) }
-    it { is_expected.to validate_uniqueness_of(:nickname).scoped_to(:user_id) }
+    it 'rejects an external ID already held by another user' do
+      registered = Fabricate(:webauthn_credential)
+      duplicate = Fabricate.build(:webauthn_credential, external_id: registered.external_id)
+
+      expect(duplicate).to be_invalid
+      expect(duplicate.errors.of_kind?(:external_id, :taken)).to be true
+    end
+
+    it 'enforces case-sensitive nickname uniqueness only for the owner' do
+      registered = Fabricate(:webauthn_credential, nickname: 'Security Key')
+      duplicate = Fabricate.build(:webauthn_credential, nickname: registered.nickname, user_id: registered.user_id)
+
+      expect(duplicate).to be_invalid
+      expect(duplicate.errors.of_kind?(:nickname, :taken)).to be true
+      expect(Fabricate.build(:webauthn_credential, nickname: registered.nickname)).to be_valid
+      expect(Fabricate.build(:webauthn_credential, nickname: 'security key', user_id: registered.user_id)).to be_valid
+    end
 
     it { is_expected.to validate_numericality_of(:sign_count).only_integer.is_greater_than_or_equal_to(0).is_less_than(described_class::SIGN_COUNT_LIMIT) }
   end

@@ -50,7 +50,7 @@ module User::Omniauthable
       return unless email_is_verified
 
       user = User.find_by(email: email)
-      return if user.nil? || Identity.exists?(provider: auth.provider, user_id: user.id)
+      return if user.nil? || Identity.provider_linked?(user_id: user.id, provider: auth.provider)
 
       user
     end

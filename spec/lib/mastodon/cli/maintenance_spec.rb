@@ -579,7 +579,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_webauthn_credentials
-          WebauthnCredential.where(external_id: external_id)
+          described_class::WebauthnCredential.where(external_id: external_id)
         end
 
         def prepare_duplicate_data

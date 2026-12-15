@@ -127,12 +127,12 @@ namespace :tests do
         exit(1)
       end
 
-      unless Identity.where(provider: 'foo', uid: 0).one?
+      unless Identity.count_for_login(provider: 'foo', uid: '0') == 1
         puts 'Identities not deduplicated as expected'
         exit(1)
       end
 
-      unless WebauthnCredential.where(user_id: 1, nickname: 'foo').one?
+      unless WebauthnCredential.count_named_for_user(1, 'foo') == 1
         puts 'Webauthn credentials not deduplicated as expected'
         exit(1)
       end

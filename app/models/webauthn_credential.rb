@@ -17,25 +17,6 @@ class WebauthnCredential
   attribute :external_id, :string
   attribute :user_id, :integer, limit: 8
 
-  # The old count and fixture callers still use this owning-user view; the
-  # security-key flows read and write via named operations below.
-  class Collection
-    def initialize(user_id)
-      @user_id = user_id
-    end
-
-    def take = WebauthnCredential.for_user(@user_id).first
-    def pluck(column) = WebauthnCredential.for_user(@user_id).map { |key| key.public_send(column) }
-    def count = WebauthnCredential.count_for_user(@user_id)
-    def create(**attributes) = WebauthnCredential.register_for_user(@user_id, **attributes)
-  end
-
-  ExternalIdCount = Data.define(:external_id) do
-    def count
-      WebauthnCredential.read { |db| WebauthnCredentialQueries::CountWithExternalId.call(db, external_id:) }
-    end
-  end
-
   Enrollment = Data.define(:credential, :recovery_codes, :first_key)
   Removal = Data.define(:credential, :event)
 
@@ -71,15 +52,6 @@ class WebauthnCredential
       return instantiate(row.attributes) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential with 'id'=#{id.inspect}"
-    end
-
-    def all
-      read { |db| WebauthnCredentialQueries::AllRegistered.call(db) }.map { |row| instantiate(row.attributes) }
-    end
-
-    def first
-      row = read { |db| WebauthnCredentialQueries::FirstById.call(db) }
-      instantiate(row&.attributes)
     end
 
     def for_user(user_id)
@@ -132,9 +104,8 @@ class WebauthnCredential
       write { |db| WebauthnCredentialQueries::DeleteByUser.call(db, user_id:) }
     end
 
-    # The maintenance CLI's existing deduplication check needs a live count.
-    def where(external_id:)
-      ExternalIdCount.new(external_id:)
+    def count_named_for_user(user_id, nickname)
+      read { |db| WebauthnCredentialQueries::CountNamedForUser.call(db, user_id:, nickname:) }
     end
 
     def create(attributes = nil)

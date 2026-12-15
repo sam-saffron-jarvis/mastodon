@@ -19,16 +19,6 @@ class LoginActivity
   attribute :created_at, :datetime
   attribute :user_id, :integer, limit: 8
 
-  # A live count, not a loadable relationship. Older callers of
-  # User#login_activities still count an outcome before and after an attempt.
-  OutcomeCounts = Data.define(:user_id, :success) do
-    def where(success:) = with(success:)
-
-    def count
-      LoginActivity.count_for_user(user_id, success:)
-    end
-  end
-
   class << self
     def table_name = 'login_activities'
     def i18n_scope = :activerecord
@@ -73,16 +63,16 @@ class LoginActivity
       read { |db| LoginActivityQueries::Count.call(db) }
     end
 
-    def count_for_user(user_id, success: :any)
+    def count_for_user(user_id)
       return 0 unless user_id
 
-      read do |db|
-        if success == :any
-          LoginActivityQueries::CountForUser.call(db, user_id:)
-        else
-          LoginActivityQueries::CountForUserByOutcome.call(db, user_id:, success:)
-        end
-      end
+      read { |db| LoginActivityQueries::CountForUser.call(db, user_id:) }
+    end
+
+    def count_for_outcome(user_id, success:)
+      return 0 unless user_id
+
+      read { |db| LoginActivityQueries::CountForUserByOutcome.call(db, user_id:, success:) }
     end
 
     def delete_for_user(user_id)

@@ -26,7 +26,14 @@ RSpec.describe User do
     it { is_expected.to belong_to(:account).required }
     it { is_expected.to belong_to(:invite).optional }
     it { is_expected.to have_many(:invites).inverse_of(:user).dependent(false) }
-    it { is_expected.to have_many(:login_activities) }
+
+    it 'removes login history when the owning user is destroyed' do
+      user = Fabricate(:user)
+      Fabricate(:login_activity, user:)
+      Fabricate(:login_activity)
+
+      expect { user.destroy }.to change { LoginActivity.count_for_user(user.id) }.from(1).to(0)
+    end
     it { is_expected.to have_one(:invite_request).inverse_of(:user).dependent(:destroy).class_name(UserInviteRequest) }
 
     describe 'invite' do

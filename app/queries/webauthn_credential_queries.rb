@@ -4,8 +4,6 @@ module WebauthnCredentialQueries
   extend Qsql::Queries
 
   Find = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.id = :id LIMIT 1'
-  AllRegistered = many 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w ORDER BY w.id'
-  FirstById = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w ORDER BY w.id LIMIT 1'
   OwnedForAuthentication = one <<~SQL
     SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.user_id = :user_id AND w.external_id = :external_id
   SQL
@@ -13,7 +11,7 @@ module WebauthnCredentialQueries
   AllowedIdsForUser = many 'SELECT external_id FROM webauthn_credentials WHERE user_id = :user_id ORDER BY id'
   EnabledForUser = value 'SELECT 1 AS one FROM webauthn_credentials WHERE user_id = :user_id LIMIT 1'
   CountForUser = value 'SELECT count(*) AS count FROM webauthn_credentials WHERE user_id = :user_id'
-  CountWithExternalId = value 'SELECT count(*) AS count FROM webauthn_credentials WHERE external_id = :external_id'
+  CountNamedForUser = value 'SELECT count(*) AS count FROM webauthn_credentials WHERE user_id = :user_id AND nickname = :nickname'
   ExistsExternalId = value 'SELECT 1 AS one FROM webauthn_credentials WHERE external_id = :external_id /*except_id*/ LIMIT 1'
   ExistsExternalId.optional(:except_id, 'AND id <> :id')
   ExistsNickname = value 'SELECT 1 AS one FROM webauthn_credentials WHERE nickname = :nickname AND user_id IS NOT DISTINCT FROM :user_id /*except_id*/ LIMIT 1'

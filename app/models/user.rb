@@ -489,7 +489,6 @@ class User
         role: AssociationReflection.new(name: :role, macro: :belongs_to, options: { class_name: 'UserRole', optional: true }),
         invite: AssociationReflection.new(name: :invite, macro: :belongs_to, options: { class_name: 'Invite', inverse_of: :users, optional: true }),
         invites: AssociationReflection.new(name: :invites, macro: :has_many, options: { class_name: 'Invite', inverse_of: :user, dependent: nil }),
-        login_activities: AssociationReflection.new(name: :login_activities, macro: :has_many, options: { class_name: 'LoginActivity' }),
         invite_request: AssociationReflection.new(name: :invite_request, macro: :has_one, options: { class_name: 'UserInviteRequest', inverse_of: :user, dependent: :destroy }),
       }
       @associations[name.to_sym]
@@ -1477,14 +1476,6 @@ class User
 
   def invites
     Invite.where(user_id: id)
-  end
-
-  def login_activities
-    LoginActivity::OutcomeCounts.new(user_id: id, success: :any)
-  end
-
-  def webauthn_credentials
-    WebauthnCredential::Collection.new(persisted? ? id : nil)
   end
 
   def registered_security_keys

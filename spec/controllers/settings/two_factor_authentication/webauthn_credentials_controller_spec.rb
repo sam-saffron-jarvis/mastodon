@@ -115,7 +115,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
           get :options
 
           excluded_credentials_ids = response.parsed_body['excludeCredentials'].pluck('id')
-          expect(excluded_credentials_ids).to match_array(user.webauthn_credentials.pluck(:external_id))
+          expect(excluded_credentials_ids).to match_array(user.registered_security_keys.map(&:external_id))
         end
       end
 
@@ -185,7 +185,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { credential: new_webauthn_credential.to_json, nickname: nickname }
-            end.to change { user.webauthn_credentials.count }.by(1)
+            end.to change { WebauthnCredential.count_for_user(user.id) }.by(1)
           end
 
           it 'does not change webauthn_id' do
@@ -327,7 +327,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { credential: 'not json', nickname: nickname }
-            end.to_not(change { user.webauthn_credentials.count })
+            end.to_not(change { WebauthnCredential.count_for_user(user.id) })
 
             expect(response).to have_http_status(422)
             expect(flash[:error]).to be_present
@@ -340,7 +340,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { nickname: nickname }
-            end.to_not(change { user.webauthn_credentials.count })
+            end.to_not(change { WebauthnCredential.count_for_user(user.id) })
 
             expect(response).to have_http_status(400)
           end
@@ -352,7 +352,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { credential: '', nickname: nickname }
-            end.to_not(change { user.webauthn_credentials.count })
+            end.to_not(change { WebauthnCredential.count_for_user(user.id) })
 
             expect(response).to have_http_status(400)
           end
@@ -365,7 +365,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
               expect do
                 post :create, params: { credential: new_webauthn_credential.to_json, nickname: nickname }
-              end.to change { user.webauthn_credentials.count }.by(1)
+              end.to change { WebauthnCredential.count_for_user(user.id) }.by(1)
             end
           end
         end
@@ -394,7 +394,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
         end
 
         it 'redirects to 2FA methods list and shows flash success' do
-          delete :destroy, params: { id: user.webauthn_credentials.take.id }
+          delete :destroy, params: { id: user.registered_security_keys.first.id }
 
           expect(response).to redirect_to settings_two_factor_authentication_methods_path
           expect(flash[:success]).to be_present
@@ -402,8 +402,8 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
         it 'deletes the credential' do
           expect do
-            delete :destroy, params: { id: user.webauthn_credentials.take.id }
-          end.to change { user.webauthn_credentials.count }.by(-1)
+            delete :destroy, params: { id: user.registered_security_keys.first.id }
+          end.to change { WebauthnCredential.count_for_user(user.id) }.by(-1)
         end
 
         context "when deleted credential was not user's last webauthn credential" do
@@ -421,7 +421,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
             it 'does not disable 2FA' do
               expect_any_instance_of(User).to_not receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
 
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
+              delete :destroy, params: { id: user.registered_security_keys.first.id }
             end
           end
 
@@ -429,7 +429,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
             it 'does not disable 2FA' do
               expect_any_instance_of(User).to_not receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
 
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
+              delete :destroy, params: { id: user.registered_security_keys.first.id }
             end
           end
         end
@@ -445,7 +445,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
             it 'does not disable 2FA' do
               expect_any_instance_of(User).to_not receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
 
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
+              delete :destroy, params: { id: user.registered_security_keys.first.id }
             end
           end
 
@@ -453,7 +453,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
             it 'disables 2FA' do
               expect_any_instance_of(User).to receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
 
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
+              delete :destroy, params: { id: user.registered_security_keys.first.id }
             end
           end
         end
