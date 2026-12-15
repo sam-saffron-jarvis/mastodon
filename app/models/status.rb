@@ -332,6 +332,7 @@ class Status
 
   def preload_poll(value)
     @preloadable_poll = value
+    remove_instance_variable(:@owned_poll) if defined?(@owned_poll)
     self
   end
   alias preload_preloadable_poll preload_poll
@@ -341,11 +342,16 @@ class Status
   end
 
   def poll
-    preloadable_poll
+    return preloadable_poll if new_record? || !id
+    return @owned_poll if defined?(@owned_poll)
+
+    candidate = preloadable_poll if poll_id || poll_loaded?
+    @owned_poll = candidate&.status_id == id ? candidate : Poll.find_by(status_id: id)
+    @owned_poll&.preload_status(self)
   end
 
   def poll=(record)
-    @preloadable_poll = record
+    preload_poll(record)
     self.poll_id = record&.id
   end
   alias preloadable_poll= poll=
@@ -1679,7 +1685,7 @@ class Status
   end
 
   def reset_association_caches_for_reload
-    %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll
+    %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll @owned_poll
        @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects @trend
        @preview_cards_status @media_attachment_ids @pending_quote @edits].each do |ivar|
       remove_instance_variable(ivar) if instance_variable_defined?(ivar)
