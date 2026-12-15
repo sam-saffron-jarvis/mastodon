@@ -94,7 +94,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
     request_favourite
 
     expect(response).to have_http_status(:not_found)
-    expect(Status.exists?(id)).to be(true)
+    expect(Status.find(id)).to have_attributes(id: id)
     expect_no_favourite
   end
 
@@ -189,6 +189,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   end
 
   it 'renders current flags and counters if the favourite is removed after creation effects', :aggregate_failures do
+    allow(ActivityTracker).to receive(:increment).and_call_original
     expect(ActivityTracker).to receive(:increment).with('activity:interactions').and_wrap_original do |increment, key|
       increment.call(key)
       on_separate_database_connection(ApplicationRecord) { FavouriteRepository.destroy(favourite, status: Status.find(status.id)) }
