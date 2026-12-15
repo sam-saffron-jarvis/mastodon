@@ -361,6 +361,7 @@ class Quote
       assign_attributes(row.to_h)
       @state_before_last_save = previous&.state
       mark_persisted
+      parent.preload_quote(self) if parent && parent.id == status_id
       update_quote_counts(db, previous, row) unless previous && legacy?
       if previous.nil? || previous.state != state_value || previous.quoted_status_id != quoted_status_id
         transaction.after_commit { reset_parent_cache! }
