@@ -144,7 +144,8 @@ class Admin::ServerCheck
 
     def checks
       keys = RUNNERS.map(&:key)
-      records = where(key: keys).to_a
+      rows = read { |db| Admin::ServerCheckQueries::ByKeys.call(db, keys:) }
+      records = rows.map { |row| from_row(row) }
 
       missing = keys - records.map(&:key)
       checks = records + missing.map { |key| new(key:) }
@@ -301,12 +302,14 @@ class Admin::ServerCheck
   end
 
   def save!
-    now = Time.now.utc
+    now = Time.current.floor(6)
+    self.created_at ||= now if new_record?
+    self.updated_at ||= now if new_record?
     row = if new_record?
             self.class.write(INSERT_LABEL) do |db|
               Admin::ServerCheckQueries::Insert.call(
                 db, key: key.to_s, status: self[:status].to_i, severity: self[:severity].to_i,
-                    ignored: ignored? , data: self[:data], checked_at:, created_at: now, updated_at: now
+                    ignored: ignored?, data: self[:data], checked_at:, created_at:, updated_at:
               )
             end
           else

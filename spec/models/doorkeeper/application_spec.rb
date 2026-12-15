@@ -3,8 +3,15 @@
 require 'rails_helper'
 
 RSpec.describe Doorkeeper::Application do
-  describe 'Associations' do
-    it { is_expected.to have_many(:created_users).class_name('User').inverse_of(:created_by_application).with_foreign_key(:created_by_application_id) }
+  describe '#created_users' do
+    it 'returns only the users registered through this application' do
+      application = Fabricate(:application)
+      registered_user = Fabricate(:user, created_by_application_id: application.id)
+      Fabricate(:user, created_by_application_id: Fabricate(:application).id)
+      Fabricate(:user)
+
+      expect(application.created_users).to contain_exactly(registered_user)
+    end
   end
 
   describe 'Validations' do

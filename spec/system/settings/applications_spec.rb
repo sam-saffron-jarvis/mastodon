@@ -136,16 +136,17 @@ RSpec.describe 'Settings applications page' do
   describe 'Regenerating an app token' do
     it 'updates the app token' do
       expect { visit settings_application_path(application) }
-        .to change(user_application_token, :first).from(be_nil).to(be_present)
+        .to change { user_application_token&.id }.from(nil)
+      previous_token = user_application_token
 
-      expect { regenerate_token }
-        .to(change { user_application_token.first.token })
+      expect { regenerate_token }.to change { user_application_token.token }
+      expect(Doorkeeper::AccessToken.find_by(id: previous_token.id)).to be_nil
       expect(page)
         .to have_text(I18n.t('applications.token_regenerated'))
     end
 
     def user_application_token
-      Doorkeeper::AccessToken.where(application:).where(resource_owner_id: user)
+      Doorkeeper::AccessToken.find_by(application_id: application.id, resource_owner_id: user.id)
     end
 
     def regenerate_token
