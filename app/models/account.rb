@@ -2830,16 +2830,12 @@ class Account
     )
   end
 
-  def follow!(other_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false, on_native_insert: nil, persist_follow: nil, persist_direct_follow: nil)
+  def follow!(other_account, reblogs: nil, notify: nil, languages: nil, uri: nil, rate_limit: false, bypass_limit: false, on_native_insert: nil, persist_follow: nil)
     mark_insert = ->(follow) { follow.on_native_insert = on_native_insert } if on_native_insert
     create_options = { show_reblogs: reblogs.nil? || reblogs, notify: notify.nil? ? false : notify, languages: languages, uri: uri, rate_limit: rate_limit, bypass_follow_limit: bypass_limit }
-    stock_scope = -> { active_relationships.create_with(create_options) } if persist_direct_follow || persist_follow
-    rel = persist_direct_follow&.call(create_options, stock_scope)
-    unless rel
-      scope = active_relationships.create_with(create_options)
-      pair = { target_account: other_account }
-      rel = persist_follow&.call(scope, pair) || scope.find_or_create_by!(pair, &mark_insert)
-    end
+    scope = active_relationships.create_with(create_options)
+    pair = { target_account: other_account }
+    rel = persist_follow&.call(scope, pair) || scope.find_or_create_by!(pair, &mark_insert)
 
     rel.show_reblogs = reblogs unless reblogs.nil?
     rel.notify = notify unless notify.nil?

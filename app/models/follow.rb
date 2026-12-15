@@ -556,7 +556,7 @@ class Follow
       binds[:id] = id
       query = query.variant(:except_id)
     end
-    duplicate = if standalone_pair_read_db && new_record?
+    duplicate = if standalone_pair_read_db && standalone_pair_validation == :typed && new_record?
                   NativeFollowReadQueries::ValidatePair.call(standalone_pair_read_db, **binds, limit: 1).any?
                 elsif standalone_pair_read_db
                   query.call(standalone_pair_read_db, **binds)
@@ -564,17 +564,6 @@ class Follow
                   self.class.read { |db| query.call(db, **binds) }
                 end
     errors.add(:account_id, :taken) if duplicate
-  end
-
-  def validate_follow_limit
-    return if bypass_follow_limit?
-
-    limit = account&.following&.count
-    return if limit.nil? || limit < FollowLimitValidator::LIMIT
-
-    errors.add(:base, :too_many_follows)
-  rescue StandardError
-    nil
   end
 
   def valid_for_standalone_write?(typed_pair: false, pair_read_db: nil)
@@ -715,8 +704,10 @@ class Follow
   end
 
   def revoke_request!
-    FollowRequests.create!(account: account, target_account: target_account, show_reblogs: show_reblogs, notify: notify, languages: languages, uri: uri)
-    destroy!
+    self.class.transaction do
+      FollowRequests.create!(account:, target_account:, show_reblogs:, notify:, languages:, uri:)
+      destroy!
+    end
   end
 
   private
