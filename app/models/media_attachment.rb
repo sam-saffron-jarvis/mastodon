@@ -272,9 +272,10 @@ class MediaAttachment
     end
 
     def sum(column)
-      raise ArgumentError, "Unsupported media size column: #{column}" unless %i(file_file_size thumbnail_file_size).include?(column)
+      name = column.to_s
+      raise ArgumentError, "Unsupported media size column: #{column}" unless %w(file_file_size thumbnail_file_size).include?(name)
 
-      run_query(MediaAttachmentQueries::Sums).public_send(column)
+      run_query(MediaAttachmentQueries::Sums).public_send(name)
     end
 
     private
