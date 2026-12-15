@@ -5,22 +5,9 @@ module AccountReachFilterQueries
 
   Find = one 'SELECT to_jsonb(r) AS attributes FROM account_reach_filters r WHERE r.id = :id LIMIT 1'
   FindByAccountId = one 'SELECT to_jsonb(r) AS attributes FROM account_reach_filters r WHERE r.account_id = :account_id LIMIT 1'
-  Collection = many <<~SQL.squish
-    SELECT to_jsonb(r) AS attributes FROM account_reach_filters r
-    WHERE TRUE /*ids*/ /*id*/ /*id_null*/ /*account_id*/ /*account_ids*/ /*saturated*/
-      /*not_saturated*/ /*order*/ /*limit*/ /*offset*/
-  SQL
-  Collection.optional(:ids, 'AND r.id = ANY(:ids::bigint[])')
-    .optional(:id, 'AND r.id = :id')
-    .optional(:id_null, 'AND FALSE')
-    .optional(:account_id, 'AND r.account_id = :account_id')
-    .optional(:account_ids, 'AND r.account_id = ANY(:account_ids::bigint[])')
-    .optional(:saturated, 'AND r.saturated = TRUE')
-    .optional(:not_saturated, 'AND r.saturated = FALSE')
-    .optional(:by_id_asc, order: 'ORDER BY r.id ASC')
-    .optional(:by_id_desc, order: 'ORDER BY r.id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+  IdForAccount = value 'SELECT id FROM account_reach_filters WHERE account_id = :account_id'
+  UnsaturatedIdForAccount = value 'SELECT id FROM account_reach_filters WHERE account_id = :account_id AND saturated = FALSE'
+  IdExists = value 'SELECT id FROM account_reach_filters WHERE id = :id'
   Count = value 'SELECT count(*) FROM account_reach_filters r'
   Insert = one <<~SQL.squish
     INSERT INTO account_reach_filters (account_id, bloom_filter, salt, saturated, created_at, updated_at)

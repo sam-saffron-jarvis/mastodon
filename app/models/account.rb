@@ -1856,9 +1856,9 @@ class Account
 
   def create_dependent_after_insert
     generate_keys
-    if local? && respond_to?(:actors_require_signature?) && actors_require_signature? && !instance_actor? && !association_cached?(:reach_filter)
+    if local? && !instance_actor? && !association_cached?(:reach_filter)
       begin
-        AccountReachFilter.create!(account_id: id)
+        AccountReachFilter.provision_for_signed_fetch!(id)
       rescue Mastodon::Persistence::RecordNotUnique, Mastodon::Persistence::RecordInvalid
         nil
       end
@@ -1950,6 +1950,7 @@ class Account
     collection_items.find_each(&:destroy!)
     AccountPin.delete_links_for_account(id)
     AccountNote.delete_links_for_account(id)
+    AccountReachFilter.remove_for_account(id)
     destroy_dependent_rows
     true
   end
@@ -1971,8 +1972,7 @@ class Account
       [User, :account_id], [Follow, :account_id], [Follow, :target_account_id],
       [Block, :account_id], [Block, :target_account_id],
       [SeveredRelationship, :local_account_id], [SeveredRelationship, :remote_account_id],
-      [AccountDomainBlock, :account_id], [AccountReachFilter, :account_id],
-      [BulkImport, :account_id], [AccountReachFilter, :account_id],
+      [AccountDomainBlock, :account_id], [BulkImport, :account_id],
     ].each do |klass, column|
       klass.where(column => id).destroy_all if klass.respond_to?(:where)
     rescue StandardError => e
@@ -2182,13 +2182,11 @@ class Account
     loaded, value = preloaded_value(:reach_filter)
     return value if loaded
 
-    AccountReachFilter.find_by(account_id: id)
+    AccountReachFilter.for_account(id)
   end
 
-  def build_reach_filter(attributes = {})
-    filter = AccountReachFilter.new(attributes)
-    filter.account = self
-    association(:reach_filter).target = filter
+  def build_reach_filter
+    association(:reach_filter).target = reach_filter || AccountReachFilter.new(account: self)
   end
 
   def moved_to_account
