@@ -122,7 +122,8 @@ module MediaAttachmentQueries
     UPDATE media_attachments SET processing = :processing, type = :type, updated_at = :updated_at,
       file_file_name = :file_file_name, file_content_type = :file_content_type, file_file_size = :file_file_size,
       file_updated_at = :file_updated_at, file_storage_schema_version = :file_storage_schema_version,
-      file_meta = (COALESCE(file_meta::jsonb, '{}'::jsonb) || :original_metadata::jsonb)::json
+      file_meta = ((CASE WHEN json_typeof(file_meta) = 'object' THEN file_meta::jsonb ELSE '{}'::jsonb END)
+        || :original_metadata::jsonb)::json
     WHERE id = :id RETURNING file_meta, processing, updated_at, status_id
   SQL
 

@@ -797,8 +797,6 @@ class MediaAttachment
     %w(file_name content_type file_size updated_at storage_schema_version).each do |suffix|
       public_send("#{name}_#{suffix}=", nil)
     end
-  rescue StandardError
-    nil
   end
 
   def classify_file
@@ -1074,11 +1072,12 @@ class MediaAttachment
 
     # While the original is being transcoded, the owner can still update its
     # description, focus, or thumbnail. Merge only the processed original.
+    original_metadata = file_meta.is_a?(Hash) ? file_meta.with_indifferent_access.slice(:original) : {}
     write_processing_result(MediaAttachmentQueries::CompleteProcessing,
                             processing: PROCESSING_STATES.index('complete'), type: type_value, file_file_name: file_file_name,
                             file_content_type: file_content_type, file_file_size: file_file_size,
                             file_updated_at: file_updated_at&.getutc&.floor(6), file_storage_schema_version: file_storage_schema_version,
-                            original_metadata: (file_meta || {}).with_indifferent_access.slice(:original)) do
+                            original_metadata: original_metadata) do
       flush_attachments
     end
   end

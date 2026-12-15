@@ -247,7 +247,8 @@ module Mastodon::CLI
 
       processed, aggregate = parallelize_with_progress(scope) do |media_attachment|
         next if media_attachment.remote_url.blank? || (!options[:force] && media_attachment.file_file_name.present?)
-        next if DomainBlock.reject_media?(media_attachment.account&.domain)
+        owner = media_attachment.account
+        next if owner.nil? || DomainBlock.reject_media?(owner.domain)
 
         unless dry_run?
           media_attachment.reset_file!
