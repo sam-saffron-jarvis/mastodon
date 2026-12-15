@@ -7,8 +7,7 @@ class PostStatusService::ImmediateCreation
       status.rate_limit = attributes[:rate_limit] if attributes.key?(:rate_limit)
 
       ProcessMentionsService.new.call(status)
-      check_mentions!(status, allowed_mentions)
-      check_private_mention_quote!(status, quoted_status, visibility)
+      validate_mentions!(status, allowed_mentions: allowed_mentions, quoted_status: quoted_status, visibility: visibility)
       ProcessLinksService.new.call(status)
       attach_quote!(status, quoted_status)
       Antispam.new(status).local_preflight_check!
@@ -16,6 +15,11 @@ class PostStatusService::ImmediateCreation
       persist_status!(status)
       after_create_effects(status, quoted_status)
       status
+    end
+
+    def validate_mentions!(status, allowed_mentions:, quoted_status:, visibility:)
+      check_mentions!(status, allowed_mentions)
+      check_private_mention_quote!(status, quoted_status, visibility)
     end
 
     def check_private_mention_quote!(status, quoted_status, visibility)

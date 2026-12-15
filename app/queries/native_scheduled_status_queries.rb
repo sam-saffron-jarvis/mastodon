@@ -73,9 +73,10 @@ module NativeScheduledStatusQueries
     WHERE scheduled_status_id = :id
   SQL
 
-  Delete = exec(<<~SQL).custom_plan
+  Delete = one(<<~SQL).custom_plan
     DELETE FROM scheduled_statuses
     WHERE id = :id
+    RETURNING id, account_id, params, scheduled_at
   SQL
 
   # `DeleteAccountService`'s scoped `in_batches.delete_all`: select a concrete

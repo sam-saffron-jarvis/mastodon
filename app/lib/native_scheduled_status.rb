@@ -226,6 +226,18 @@ module NativeScheduledStatus
       status
     end
 
+    # Publishing claims the schedule once. The foreign key nullifies any
+    # attachment links as part of the same delete.
+    def take_for_publication!(raw_id)
+      id = id_bind!(raw_id)
+      row = Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, _transaction|
+        Queries::Delete.call(db, id: id)
+      end
+      raise Mastodon::Persistence::RecordNotFound, not_found_message(raw_id) unless row
+
+      status(row)
+    end
+
     # `DeleteAccountService`'s association purge, batched the same way.
     def delete_all_for_account(account_id)
       Qsql.source.with(connection_owner: ApplicationRecord) do |db|

@@ -137,6 +137,9 @@ module Mastodon
         NativeStatusCreationQueries::UpdateQuoteTargetStat[updated_at]
       ).freeze,
       scheduled_status_creation: %w(NativeScheduledStatusQueries::Insert).freeze,
+      scheduled_status_lifecycle: %w(
+        NativeScheduledStatusQueries::Update NativeScheduledStatusQueries::NullifyMedia NativeScheduledStatusQueries::Delete
+      ).freeze,
       appeal_write: %w(
         AppealQueries::Insert
         AppealQueries::Approve

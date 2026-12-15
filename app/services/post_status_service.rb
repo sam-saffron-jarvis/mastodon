@@ -185,7 +185,11 @@ class PostStatusService < BaseService
     attributes = status_attributes
     if @plain_runtime
       draft = Status.new(attributes, account: @account)
-      ImmediateCreation.check_private_mention_quote!(draft, @quoted_status, @visibility)
+      if @options[:allowed_mentions] || (@quoted_status && @visibility.to_s == 'direct')
+        ProcessMentionsService.new.call(draft)
+        ImmediateCreation.validate_mentions!(draft, allowed_mentions: @options[:allowed_mentions], quoted_status: @quoted_status, visibility: @visibility)
+      end
+      draft.assign_pending_quote(Quote.new(status: draft, quoted_status: @quoted_status)) if @quoted_status
       Antispam.new(draft).local_preflight_check!
       raise Mastodon::Persistence::RecordInvalid, draft unless draft.valid?
 
