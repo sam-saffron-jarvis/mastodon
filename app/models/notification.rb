@@ -360,6 +360,7 @@ class Notification
 
     return @activity_record = load_account_relationship_severance_event if activity_type == 'AccountRelationshipSeveranceEvent'
     return @activity_record = load_account_warning if activity_type == 'AccountWarning'
+    return @activity_record = load_generated_annual_report if activity_type == 'GeneratedAnnualReport'
 
     klass = activity_class
     @activity_record = klass && klass.respond_to?(:find_by) ? klass.find_by(id: activity_id) : nil
@@ -544,7 +545,6 @@ class Notification
     when 'Account' then Account
     when 'AccountRelationshipSeveranceEvent' then AccountRelationshipSeveranceEvent
     when 'AccountWarning' then AccountWarning
-    when 'GeneratedAnnualReport' then GeneratedAnnualReport
     end
   end
 
@@ -555,7 +555,7 @@ class Notification
   def load_report = Report.lookup(activity_id)
   def load_account_relationship_severance_event = AccountRelationshipSeveranceEvent.lookup(activity_id)
   def load_account_warning = AccountWarning.lookup(activity_id)
-  def load_generated_annual_report = GeneratedAnnualReport.find_by(id: activity_id)
+  def load_generated_annual_report = GeneratedAnnualReport.lookup(activity_id)
   def load_quote = Quote.find_by(id: activity_id)
   def load_collection_item = CollectionItem.find_by(id: activity_id)
   def load_collection = ::Collection.find_by(id: activity_id)

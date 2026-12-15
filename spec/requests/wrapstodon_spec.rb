@@ -21,6 +21,21 @@ RSpec.describe 'Wrapstodon' do
       expect(response.body).not_to include('Private annual story')
     end
 
+    it 'requires a matching owner, year, and share key', :aggregate_failures do
+      report = generated_annual_report
+      other = Fabricate(:user)
+      Fabricate(:generated_annual_report, account: other.account, year: report.year, share_key: 'different-key')
+
+      get public_wrapstodon_path(account_username: other.account.username, year: report.year, share_key: report.share_key)
+      expect(response).to have_http_status(:not_found)
+
+      get public_wrapstodon_path(account_username: user.account.username, year: report.year + 1, share_key: report.share_key)
+      expect(response).to have_http_status(:not_found)
+
+      get public_wrapstodon_path(account_username: user.account.username, year: 2**31, share_key: report.share_key)
+      expect(response).to have_http_status(:not_found)
+    end
+
     context 'when share_key is invalid' do
       it 'returns not found' do
         get public_wrapstodon_path(account_username: user.account.username, year: generated_annual_report.year, share_key: 'sharks')

@@ -1930,6 +1930,8 @@ class Account
         column == :account_id ? Notification.destroy_received_by(id) : Notification.destroy_sent_by(id)
       elsif klass == NotificationPermission || klass == NotificationRequest
         klass.destroy_for_account(id)
+      elsif klass == GeneratedAnnualReport
+        GeneratedAnnualReport.delete_for_account(id)
       elsif klass == AccountWarning
         warnings = column == :account_id ? AccountWarning.issued_by(id) : AccountWarning.targeting_account(id)
         warnings.each(&:destroy)
@@ -2131,7 +2133,6 @@ class Account
   def migrations = AccountMigration::Collection.new(self)
   def report_notes = ReportNote.authored_by(id)
   def email_subscriptions = EmailSubscription.where(account_id: id)
-  def generated_annual_reports = GeneratedAnnualReport.where(account_id: id)
   def bulk_imports = BulkImport.where(account_id: id)
   def domain_blocks = AccountDomainBlock.where(account_id: id)
   def active_relationships = Follow.where(account_id: id)

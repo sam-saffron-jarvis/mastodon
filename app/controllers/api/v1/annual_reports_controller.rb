@@ -38,7 +38,7 @@ class Api::V1::AnnualReportsController < Api::BaseController
 
   def generate
     return render_empty unless year == AnnualReport.current_campaign
-    return render_empty if GeneratedAnnualReport.exists?(account_id: current_account.id, year: year)
+    return render_empty if GeneratedAnnualReport.available_for?(current_account.id, year)
 
     async_refresh = AsyncRefresh.new(refresh_key)
 
@@ -78,6 +78,6 @@ class Api::V1::AnnualReportsController < Api::BaseController
   end
 
   def set_annual_report
-    @annual_report = GeneratedAnnualReport.find_by!(account_id: current_account.id, year: year)
+    @annual_report = GeneratedAnnualReport.find_owned!(current_account.id, year)
   end
 end

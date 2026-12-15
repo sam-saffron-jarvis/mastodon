@@ -35,7 +35,7 @@ class AnnualReport
   end
 
   def state
-    return 'available' if GeneratedAnnualReport.exists?(account_id: @account.id, year: @year)
+    return 'available' if GeneratedAnnualReport.available_for?(@account.id, @year)
 
     async_refresh = AsyncRefresh.new(refresh_key)
 
@@ -62,7 +62,7 @@ class AnnualReport
   private
 
   def report_exists?
-    GeneratedAnnualReport.exists?(account_id: @account.id, year: @year)
+    GeneratedAnnualReport.available_for?(@account.id, @year)
   end
 
   def persist(report_data)

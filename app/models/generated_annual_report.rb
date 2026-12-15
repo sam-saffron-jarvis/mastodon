@@ -27,6 +27,9 @@ class GeneratedAnnualReport
   MARK_VIEWED_LABEL = 'GeneratedAnnualReportQueries::MarkViewed'.freeze
   DELETE_FOR_ACCOUNT_LABEL = 'GeneratedAnnualReportQueries::DeleteForAccount'.freeze
 
+  YEAR_TYPE = ActiveModel::Type::Integer.new(limit: 4)
+  private_constant :YEAR_TYPE
+
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
   attribute :data, :string
@@ -40,31 +43,6 @@ class GeneratedAnnualReport
   def account=(value)
     @account = value
     self.account_id = value&.id
-  end
-
-  class Collection
-    include Enumerable
-
-    def initialize(account_id:)
-      @account_id = account_id
-    end
-
-    def pending
-      @pending ||= GeneratedAnnualReport.pending_for_account(@account_id)
-    end
-
-    def destroy_all
-      GeneratedAnnualReport.write(GeneratedAnnualReport::DELETE_FOR_ACCOUNT_LABEL) do |db|
-        GeneratedAnnualReportQueries::DeleteForAccount.call(db, account_id: @account_id)
-      end
-    end
-
-    def to_a = pending
-    def each(&block) = pending.each(&block)
-    def first = pending.first
-    def empty? = pending.empty?
-    def size = pending.size
-    alias length size
   end
 
   class << self
@@ -96,9 +74,8 @@ class GeneratedAnnualReport
       end
     end
 
-    def where(account_id: nil, account: nil, **attributes)
-      id = account_id || account&.id || attributes[:account_id]
-      Collection.new(account_id: id)
+    def delete_for_account(account_id)
+      write(DELETE_FOR_ACCOUNT_LABEL) { |db| GeneratedAnnualReportQueries::DeleteForAccount.call(db, account_id:) }
     end
 
     def pending_for_account(account_id)
@@ -109,37 +86,36 @@ class GeneratedAnnualReport
       read { |db| GeneratedAnnualReportQueries::Count.call(db) }
     end
 
-    def exists?(account: nil, account_id: nil, year: nil, **attributes)
-      id = account_id || account&.id || attributes[:account_id]
-      yr = year || attributes[:year]
-      !read { |db| GeneratedAnnualReportQueries::Exists.call(db, account_id: id, year: yr) }.nil?
+    def available_for?(account_id, year)
+      !read { |db| GeneratedAnnualReportQueries::Exists.call(db, account_id:, year:) }.nil?
     end
 
-    def find_by(account: nil, account_id: nil, year: nil, **attributes)
-      if attributes.keys == [:id] && !account && !account_id && !year
-        row = read { |db| GeneratedAnnualReportQueries::FindById.call(db, id: attributes.fetch(:id)) }
-        return row && from_row(row)
+    def lookup(id)
+      row = read { |db| GeneratedAnnualReportQueries::FindById.call(db, id:) }
+      from_row(row) if row
+    end
+
+    def find_owned!(account_id, year)
+      row = read { |db| GeneratedAnnualReportQueries::FindByAccountAndYear.call(db, account_id:, year:) }
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport" unless row
+
+      from_row(row)
+    end
+
+    def find_shared!(account_id, year, share_key)
+      cast_year = YEAR_TYPE.serialize(year)
+      if cast_year
+        row = read { |db| GeneratedAnnualReportQueries::FindByAccountYearShareKey.call(db, account_id:, year: cast_year, share_key:) }
+        return from_row(row) if row
       end
 
-      raise ArgumentError, 'unsupported annual report lookup' unless (attributes.keys - [:share_key]).empty?
-      id = account_id || account&.id
-      yr = year
-      sk = attributes[:share_key]
-      row = if !attributes.key?(:share_key)
-              read { |db| GeneratedAnnualReportQueries::FindByAccountAndYear.call(db, account_id: id, year: yr) }
-            else
-              read { |db| GeneratedAnnualReportQueries::FindByAccountYearShareKey.call(db, account_id: id, year: yr, share_key: sk) }
-            end
-      row ? from_row(row) : nil
-    end
-
-    def find_by!(**attributes)
-      find_by(**attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport")
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport"
+    rescue ActiveModel::RangeError
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport"
     end
 
     def find(id)
-      row = read { |db| GeneratedAnnualReportQueries::FindById.call(db, id: id) }
-      row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport with 'id'=#{id.inspect}")
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find GeneratedAnnualReport with 'id'=#{id.inspect}")
     end
 
     def create(account: nil, account_id: nil, year:, schema_version:, data:, share_key: nil, viewed_at: nil)
