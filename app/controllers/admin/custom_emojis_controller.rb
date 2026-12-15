@@ -12,7 +12,8 @@ module Admin
     def index
       authorize :custom_emoji, :index?
 
-      @custom_emojis = filtered_custom_emojis.eager_load(:local_counterpart).page(params[:page])
+      @custom_emojis = filtered_custom_emojis.page(params[:page])
+      CustomEmoji.preload_local_counterparts(@custom_emojis)
       if params[:local] == '1'
         @custom_emoji_categories = CustomEmojiCategory.alphabetic
         CustomEmojiCategory.preload(@custom_emojis.to_a, source: @custom_emoji_categories.to_a)

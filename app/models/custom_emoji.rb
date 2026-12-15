@@ -134,12 +134,25 @@ class CustomEmoji
     self
   end
 
+  def local_counterpart
+    return @local_counterpart if defined?(@local_counterpart) && @counterpart_shortcode == shortcode
+
+    preload_local_counterpart(local? ? self : self.class.find_by(domain: nil, shortcode: shortcode))
+    @local_counterpart
+  end
+
+  def preload_local_counterpart(record)
+    @counterpart_shortcode = shortcode
+    @local_counterpart = record
+  end
+
   def featured?
     category&.featured_emoji_id == id
   end
 
   def reload
     remove_instance_variable(:@category) if defined?(@category)
+    remove_instance_variable(:@local_counterpart) if defined?(@local_counterpart)
     super
   end
 
@@ -298,7 +311,21 @@ class CustomEmoji
       with(order: :category)
     end
 
-    def self.load(conditions)
+    def page(number)
+      per = CustomEmoji.default_per_page
+      offset = ([number.to_i, 1].max - 1) * per
+      total = self.class.rows(@conditions, count_only: true).first.total_count
+      records = offset < total ? self.class.load(@conditions, limit: per, offset: offset) : []
+      Kaminari.paginate_array(records, total_count: total, limit: per, offset: offset)
+    end
+
+    def self.load(conditions, **pagination)
+      records = rows(conditions, **pagination).map { |row| CustomEmoji.instantiate(row.to_h) }
+      CustomEmojiCategory.preload(records)
+      records
+    end
+
+    def self.rows(conditions, count_only: false, limit: nil, offset: nil)
       attrs = conditions.dup
       parts = []
       binds = {}
@@ -356,10 +383,17 @@ class CustomEmoji
       order = attrs.delete(:order)
       raise ArgumentError, "Unsupported CustomEmoji condition: #{attrs.inspect}" unless attrs.empty?
 
-      query = parts.empty? ? StatusGraphQueries::CustomEmojis : StatusGraphQueries::CustomEmojis.variant(*parts)
-      records = CustomEmoji.read { |db| query.call(db, **binds) }.map { |row| CustomEmoji.parse_data(row.to_h.stringify_keys) }
-      records.sort_by! { |emoji| [emoji.category&.name.nil? ? 0 : 1, emoji.category&.name.to_s, emoji.shortcode.to_s] } if order == :category
-      records
+      if count_only
+        parts << :count_only
+      else
+        parts << (order == :category ? :category_order : :alphabetic)
+        if limit
+          parts << :page
+          binds.merge!(limit: limit, offset: offset)
+        end
+      end
+      query = StatusGraphQueries::CustomEmojis.variant(*parts)
+      CustomEmoji.read { |db| query.call(db, **binds) }
     end
 
     def with(conditions)
@@ -370,6 +404,14 @@ class CustomEmoji
   class << self
     def count
       read { |db| StatusGraphQueries::CountCustomEmojis.call(db) }
+    end
+
+    def preload_local_counterparts(records)
+      remote_records = records.reject(&:local?)
+      shortcodes = remote_records.map(&:shortcode).uniq
+      local = read { |db| StatusGraphQueries::LocalEmojiCounterparts.call(db, shortcodes: shortcodes) }
+              .to_h { |row| [row.shortcode, instantiate(row.to_h)] }
+      remote_records.each { |record| record.preload_local_counterpart(local[record.shortcode]) }
     end
 
     def parse_data(data)

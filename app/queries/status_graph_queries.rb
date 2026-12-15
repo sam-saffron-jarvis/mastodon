@@ -1023,13 +1023,18 @@ module StatusGraphQueries
   RemoteEmojis = many 'SELECT * FROM custom_emojis WHERE domain IS NOT NULL ORDER BY domain ASC, shortcode ASC'
   EmojiSearch = many 'SELECT * FROM custom_emojis WHERE shortcode ILIKE :pattern ORDER BY shortcode ASC'
   EmojiByShortcode = one 'SELECT * FROM custom_emojis WHERE shortcode = :shortcode LIMIT 1'
+  LocalEmojiCounterparts = many(<<~SQL).skip_if_empty(:shortcodes)
+    SELECT * FROM custom_emojis WHERE domain IS NULL AND shortcode = ANY(:shortcodes::text[])
+  SQL
   CustomEmojis = many <<~SQL
+    /*count_prefix*/
     SELECT * FROM custom_emojis
     WHERE TRUE
       /*local*/ /*remote*/ /*enabled*/ /*disabled*/
       /*domain*/ /*domains*/ /*domain_subdomains*/ /*category_id*/ /*ids*/
       /*shortcode*/ /*shortcode_lower*/ /*pattern*/ /*none*/
-    ORDER BY domain ASC, shortcode ASC
+    /*order*/ /*page*/
+    /*count_suffix*/
   SQL
   CustomEmojis.optional(:local, 'AND domain IS NULL')
     .optional(:remote, 'AND domain IS NOT NULL')
@@ -1041,9 +1046,16 @@ module StatusGraphQueries
     .optional(:category_id, 'AND category_id = :category_id')
     .optional(:ids, 'AND id = ANY(:ids::bigint[])')
     .optional(:shortcode, 'AND shortcode = :shortcode')
-    .optional(:shortcode_lower, 'AND lower(shortcode) = lower(:shortcode)')
+    .optional(:shortcode_lower, 'AND lower(shortcode) = lower(:shortcode_lower)')
     .optional(:pattern, 'AND shortcode ILIKE :pattern')
     .optional(:none, 'AND FALSE')
+    .optional(:alphabetic, order: 'ORDER BY domain ASC, shortcode ASC, id ASC')
+    .optional(:category_order, order: <<~SQL.squish)
+      ORDER BY (SELECT name FROM custom_emoji_categories WHERE id = custom_emojis.category_id) ASC NULLS FIRST,
+        shortcode ASC, id ASC
+    SQL
+    .optional(:page, 'LIMIT :limit OFFSET :offset')
+    .optional(:count_only, count_prefix: 'SELECT COUNT(*) AS total_count FROM (', count_suffix: ') AS matches')
   InsertCustomEmoji = one <<~SQL
     INSERT INTO custom_emojis (disabled, domain, image_content_type, image_file_name, image_file_size,
                                image_remote_url, image_storage_schema_version, image_updated_at,
