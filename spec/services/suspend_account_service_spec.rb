@@ -30,6 +30,15 @@ RSpec.describe SuspendAccountService do
       expect(FeedManager.instance).to have_received(:unmerge_from_list).with(account, having_attributes(id: list.id))
     end
 
+    it 'removes both allowed and unreviewed trends only for the suspended account' do
+      allowed = Fabricate(:status_trend, status: Fabricate(:status, account: account), account: account, allowed: true)
+      unreviewed = Fabricate(:status_trend, status: Fabricate(:status, account: account), account: account)
+      unaffected = Fabricate(:status_trend)
+
+      expect { subject }.to change { StatusTrend.by_rank.map(&:id).sort }
+        .from([allowed.id, unreviewed.id, unaffected.id].sort).to([unaffected.id])
+    end
+
     def change_file_mode
       change { File.stat(account.media_attachments.first.file.path).mode }
     end
@@ -80,8 +89,8 @@ RSpec.describe SuspendAccountService do
         account.follow!(local_followee)
       end
 
-      it 'sends a Reject Follow activity', :aggregate_failures do
-        subject
+      it 'sends a Reject Follow activity and removes the outgoing follow', :aggregate_failures do
+        expect { subject }.to change { account.following?(local_followee) }.from(true).to(false)
 
         expect(ActivityPub::DeliveryWorker)
           .to have_enqueued_sidekiq_job(satisfying { |json| match_reject_follow_request(json, account, local_followee) }, local_followee.id, account.inbox_url).once

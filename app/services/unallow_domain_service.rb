@@ -12,7 +12,7 @@ class UnallowDomainService < BaseService
   private
 
   def suspend_accounts!(domain)
-    Account.where(domain: domain).in_batches.touch_all(:suspended_at)
+    AccountLifecycle.suspend_unallowed_domain_accounts(domain)
     AfterUnallowDomainWorker.perform_async(domain)
   end
 end

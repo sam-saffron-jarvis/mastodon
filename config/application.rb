@@ -318,6 +318,7 @@ module Mastodon
         ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch
         PreviewCardAttributionQueries::UpdateAttribution
         StatusGraphQueries::InsertStatusTrend StatusGraphQueries::UpdateStatusTrend StatusGraphQueries::DeleteStatusTrend
+        AccountLifecycle::Queries::DeleteStatusTrends
         StatusGraphQueries::InsertTagTrend StatusGraphQueries::UpdateTagTrend StatusGraphQueries::DeleteTagTrend
         StatusGraphQueries::InsertPreviewCardTrend StatusGraphQueries::UpdatePreviewCardTrend StatusGraphQueries::DeletePreviewCardTrend
         StatusGraphQueries::InsertPreviewCardProvider StatusGraphQueries::UpdatePreviewCardProvider StatusGraphQueries::DeletePreviewCardProvider
@@ -486,6 +487,7 @@ module Mastodon
         DomainBlockQueries::UnsuspendAccounts
         NativeDomainAllowQueries::Insert
         NativeDomainAllowQueries::Delete
+        AccountLifecycle::Queries::SuspendUnallowedDomainAccounts
         InstanceModerationNoteQueries::Insert
         InstanceModerationNoteQueries::Delete
         InstanceQueries::Refresh

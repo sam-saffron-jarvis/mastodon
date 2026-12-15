@@ -32,6 +32,30 @@ RSpec.describe UnallowDomainService do
     end
   end
 
+  context 'with limited federation mode and asynchronous removal' do
+    before do
+      allow(Rails.configuration.x.mastodon).to receive(:limited_federation_mode).and_return(true)
+    end
+
+    it 'suspends only exact-domain accounts before queueing the deletion', :aggregate_failures do
+      subdomain_account = Fabricate(:account, domain: "sub.#{bad_domain}")
+      stub_const('AccountLifecycle::BATCH_SIZE', 1)
+      allow(AfterUnallowDomainWorker).to receive(:perform_async).and_wrap_original do |enqueue, domain|
+        expect(bad_account.reload).to be_suspended
+        expect(already_banned_account.reload).to be_suspended
+        expect(NativeDomainAllow).to be_allowed(domain)
+        enqueue.call(domain)
+      end
+
+      expect { subject.call(domain_allow) }
+        .to change { bad_account.reload.suspended? }.from(false).to(true)
+        .and change { already_banned_account.reload.suspended_at }
+        .and not_change { subdomain_account.reload.suspended_at }
+        .and enqueue_sidekiq_job(AfterUnallowDomainWorker).with(bad_domain)
+      expect(NativeDomainAllow).to_not be_allowed(bad_domain)
+    end
+  end
+
   context 'without limited federation mode' do
     before do
       allow(Rails.configuration.x.mastodon).to receive(:limited_federation_mode).and_return(false)

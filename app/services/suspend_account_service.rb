@@ -68,7 +68,7 @@ class SuspendAccountService < BaseService
   end
 
   def remove_from_trends!
-    StatusTrend.where(account: @account).delete_all
+    AccountLifecycle.remove_status_trends(@account.id)
   end
 
   def signed_activity_json
