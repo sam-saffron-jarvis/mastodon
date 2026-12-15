@@ -15,12 +15,20 @@ module AnnouncementQueries
     WHERE TRUE /*id*/ /*published*/ /*unpublished*/ /*scheduled_at_lte*/ /*ends_at_lte*/
     /*order_chronological_asc*/ /*order_chronological_desc*/
   SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:published, 'AND published = TRUE')
-    .optional(:unpublished, 'AND published = FALSE')
-    .optional(:scheduled_at_lte, 'AND scheduled_at IS NOT NULL AND scheduled_at <= :time')
-    .optional(:ends_at_lte, 'AND ends_at IS NOT NULL AND ends_at <= :time')
-    .optional(:order_chronological_asc, "ORDER BY #{CHRONOLOGY} ASC")
+  Exists = value <<~SQL
+    SELECT EXISTS (
+      SELECT 1 FROM announcements
+      WHERE TRUE /*id*/ /*published*/ /*unpublished*/ /*scheduled_at_lte*/ /*ends_at_lte*/
+    ) AS present
+  SQL
+  [Collection, Exists].each do |query|
+    query.optional(:id, 'AND id = :id')
+      .optional(:published, 'AND published = TRUE')
+      .optional(:unpublished, 'AND published = FALSE')
+      .optional(:scheduled_at_lte, 'AND scheduled_at IS NOT NULL AND scheduled_at <= :time')
+      .optional(:ends_at_lte, 'AND ends_at IS NOT NULL AND ends_at <= :time')
+  end
+  Collection.optional(:order_chronological_asc, "ORDER BY #{CHRONOLOGY} ASC")
     .optional(:order_chronological_desc, "ORDER BY #{CHRONOLOGY} DESC")
 
   MarkNotified = one <<~SQL

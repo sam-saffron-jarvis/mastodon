@@ -133,7 +133,11 @@ class Announcement
       to_a.each(&block)
     end
 
-    def empty? = to_a.empty?
+    def exists?
+      Announcement.read { |db| AnnouncementQueries::Exists.variant(*@parts.uniq).call(db, **@binds) }
+    end
+
+    def empty? = !exists?
     def size = to_a.size
     alias length size
     def first(*args) = to_a.first(*args)
@@ -225,6 +229,8 @@ class Announcement
       end
       where(attrs).first
     end
+
+    def exists?(id) = !id.nil? && where(id: id).exists?
 
     def count
       read { |db| AnnouncementQueries::Count.call(db) }
