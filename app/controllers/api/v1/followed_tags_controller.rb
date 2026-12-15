@@ -37,7 +37,7 @@ class Api::V1::FollowedTagsController < Api::BaseController
   end
 
   def set_results
-    if @native_followed_tags_auth && !Tag.current_scope && !Tag.global_current_scope && !Tag.default_scopes?
+    if @native_followed_tags_auth
       typed = HomeTimelineDatabase.read_status_creation(Tag) do |db|
         results = load_results(db:)
         tags = results.map(&:tag)
