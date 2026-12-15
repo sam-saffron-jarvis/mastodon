@@ -95,7 +95,9 @@ class PreviewCardProvider
     def not_trendable = filtered('not_trendable')
 
     def filtered(status)
-      read { |db| PreviewCardProviderQueries::Filtered.call(db, status:) }.map { |row| instantiate(row.to_h) }
+      Admin::ReadSelection.new do
+        read { |db| PreviewCardProviderQueries::Filtered.call(db, status:) }.map { |row| instantiate(row.to_h) }
+      end
     end
 
     def create(attributes = nil, **kwargs, &block)

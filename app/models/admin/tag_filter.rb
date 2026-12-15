@@ -11,7 +11,8 @@ class Admin::TagFilter
 
   def results
     parts, binds = filters
-    load_tags(parts + sort, binds)
+    order = sort
+    Admin::ReadSelection.new { load_tags(parts + order, binds) }
   end
 
   def page(number, per:)
