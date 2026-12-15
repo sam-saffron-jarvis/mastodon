@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
-# Match stock policy checkpoints, including the Rails query-cache snapshot
-# shared by the controller's show check and the service's reblog check.
+# Load the reblog target and its display author at the existing policy checkpoints.
 module NativeReblogReads
   class Policy < StatusPolicy
     private
@@ -15,18 +14,6 @@ module NativeReblogReads
         NativeApiAuth.preload(record, :account, account) if account
       end
       super
-    end
-
-    def author_blocking?
-      return super unless author.local? && current_account&.local?
-
-      current_account.blocked_by?(author, source: NativeQuoteBlockReads)
-    end
-
-    def blocking_author?
-      return super unless current_account&.local? && author.local?
-
-      current_account.blocking?(author, source: NativeQuoteBlockReads)
     end
   end
 
