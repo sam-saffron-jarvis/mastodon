@@ -26,10 +26,6 @@ class Admin::ModerationAction < Admin::BaseAction
     @statuses ||= report.statuses
   end
 
-  def collections
-    report.reported_collections
-  end
-
   def process_action!
     case type
     when 'delete'
@@ -40,17 +36,18 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def handle_delete!
+    collections = report.reported_collections
     statuses.each { |status| authorize([:admin, status], :destroy?) }
     collections.each { |collection| authorize([:admin, collection], :destroy?) }
 
     ApplicationRecord.transaction do
       delete_statuses!
-      delete_collections!
+      delete_collections!(collections)
 
       resolve_report!
       process_strike!(:delete_statuses)
 
-      create_tombstones! unless target_account.local?
+      create_tombstones!(statuses + collections) unless target_account.local?
     end
 
     process_notification!
@@ -59,12 +56,13 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def handle_mark_as_sensitive!
+    collections = report.reported_collections
     collections.each { |collection| authorize([:admin, collection], :update?) }
 
     # Can't use a transaction here because UpdateStatusService queues
     # Sidekiq jobs
     mark_statuses_as_sensitive!
-    mark_collections_as_sensitive!
+    mark_collections_as_sensitive!(collections)
 
     resolve_report!
     process_strike!(:mark_statuses_as_sensitive)
@@ -78,15 +76,15 @@ class Admin::ModerationAction < Admin::BaseAction
     end
   end
 
-  def delete_collections!
+  def delete_collections!(collections)
     collections.each do |collection|
       collection.destroy!
       log_action(:destroy, collection)
     end
   end
 
-  def create_tombstones!
-    (statuses + collections).each { |record| Tombstone.find_or_create_by(uri: record.uri, account: target_account, by_moderator: true) }
+  def create_tombstones!(records)
+    records.each { |record| Tombstone.find_or_create_by(uri: record.uri, account: target_account, by_moderator: true) }
   end
 
   def mark_statuses_as_sensitive!
@@ -107,7 +105,7 @@ class Admin::ModerationAction < Admin::BaseAction
     end
   end
 
-  def mark_collections_as_sensitive!
+  def mark_collections_as_sensitive!(collections)
     collections.each do |collection|
       UpdateCollectionService.new.call(collection, sensitive: true)
 
