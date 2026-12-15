@@ -8,12 +8,8 @@ module NativeApiAuth
   TOKEN_PATTERN = /\A#{TOKEN_BODY}\z/
   HOME_TIMELINE_PATH = '/api/v1/timelines/home'
   GROUPED_NOTIFICATIONS_PATH = '/api/v2/notifications'
-  ANNOUNCEMENTS_PATH = '/api/v1/announcements'
-  ANNOUNCEMENTS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
   # Web client encodeURIComponent output: local shortcode, or UTF-8 bytes
   # with an optional ASCII keycap base. Never admit encoded path delimiters.
-  ANNOUNCEMENT_REACTION_PATH = %r{\A/api/v1/announcements/([1-9][0-9]{0,18})/reactions/([A-Za-z0-9_]{2,128}|(?:[0-9*]|%23)?(?:%[89A-F][0-9A-F]){2,128})\z}
-  private_constant :ANNOUNCEMENT_REACTION_PATH
   CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
   ACCOUNT_LOOKUP_PATH = '/api/v1/accounts/lookup'
   ACCOUNT_LOOKUP_QUERY = /\Aacct=((?:@|%40)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:(?:@|%40)[A-Za-z0-9][A-Za-z0-9.-]*)?)\z/
@@ -312,83 +308,6 @@ module NativeApiAuth
   def grouped_notifications_request?(request)
     request.get? && request.path_info == GROUPED_NOTIFICATIONS_PATH
   end
-
-  def announcements_request?(request)
-    return false unless request.get? && request.path_info == ANNOUNCEMENTS_PATH
-    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('QUERY_STRING').to_s.empty?
-    return false unless request.get_header('HTTP_COOKIE').to_s.empty?
-    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
-    return false if request.get_header('HTTP_X_QSQL_NATIVE') == '1' || request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
-
-    # Require evidence of the original request target, not just the normalized route.
-    original = request.get_header('ORIGINAL_FULLPATH')
-    raw = request.get_header('REQUEST_URI')
-    return false unless (original || raw) == ANNOUNCEMENTS_PATH && (raw.nil? || raw == ANNOUNCEMENTS_PATH)
-    return false unless announcements_bodyless?(request)
-    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
-
-    authorization = request.get_header('HTTP_AUTHORIZATION')
-    return false unless authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && ANNOUNCEMENTS_AUTHORIZATION.match?(authorization)
-    return false if request.respond_to?(:request_parameters) && (request.request_parameters.any? || request.query_parameters.any?)
-
-    NativeAnnouncements.unscoped?
-  end
-
-  def announcement_dismiss_request?(request)
-    path = request.get_header('PATH_INFO')
-    return false unless path&.start_with?('/api/v1/announcements/') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
-    return false unless request.get_header('QUERY_STRING').to_s.empty?
-    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
-
-    id = path[%r{\A/api/v1/announcements/([1-9][0-9]{0,18})/dismiss\z}, 1]
-    return false unless id && (id.size < MAX_RELATIONSHIP_ID.size || id <= MAX_RELATIONSHIP_ID)
-
-    uri = request.get_header('REQUEST_URI')
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_bodyless_bearer?(request)
-    return true unless request.respond_to?(:path_parameters)
-
-    request.path_parameters == { controller: 'api/v1/announcements', action: 'dismiss', id: } &&
-      request.request_parameters.empty? && request.query_parameters.empty?
-  end
-
-  def announcement_reaction_request?(request)
-    path = request.get_header('PATH_INFO')
-    return false unless (request.put? || request.delete?) && path&.start_with?('/api/v1/announcements/') && request.get_header('HTTP_AUTHORIZATION')
-    return false unless path.bytesize <= 440 && path.ascii_only? && request.get_header('QUERY_STRING').to_s.empty?
-    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
-
-    uri = request.get_header('REQUEST_URI')
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (uri || original) == path && (original.nil? || original == path)
-    return false unless canonical_bodyless_bearer?(request)
-
-    match = ANNOUNCEMENT_REACTION_PATH.match(path)
-    return false unless match
-
-    announcement_id = match[1]
-    return false if announcement_id.size == MAX_RELATIONSHIP_ID.size && announcement_id > MAX_RELATIONSHIP_ID
-
-    name = URI::DEFAULT_PARSER.unescape(match[2]).force_encoding(Encoding::UTF_8)
-    return false unless name.valid_encoding?
-    return true unless request.respond_to?(:path_parameters)
-
-    action = request.put? ? 'update' : 'destroy'
-    request.path_parameters == { controller: 'api/v1/announcements/reactions', action:, announcement_id:, id: name } &&
-      request.request_parameters.empty? && request.query_parameters.empty?
-  end
-
-  def announcements_bodyless?(request)
-    return false unless [nil, '', '0'].include?(request.get_header('CONTENT_LENGTH')) && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
-    return false unless request.get_header('RAW_POST_DATA').to_s.empty?
-
-    # Puma can remove Transfer-Encoding after decoding. Do not read/rewind a
-    # nontrivial input to guess whether the original GET was bodyless.
-    input = request.get_header('rack.input')
-    input.nil? || (input.instance_of?(StringIO) && input.size.zero?) || (defined?(Puma::NullIO) && input.instance_of?(Puma::NullIO))
-  end
-  private_class_method :announcements_bodyless?
 
   def context_request?(request)
     request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?

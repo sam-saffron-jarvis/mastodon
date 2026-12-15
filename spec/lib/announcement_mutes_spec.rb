@@ -107,13 +107,10 @@ RSpec.describe AnnouncementMutes do
         when 'AnnouncementMuteQueries::DeleteForAnnouncement' then statements << :mutes
         when 'AnnouncementReactionQueries::IdsForAnnouncement' then statements << :reaction_scan
         when 'AnnouncementReactionQueries::Delete' then statements << :reaction_delete
+        when 'Announcements::Queries::Delete' then statements << :announcements
         end
       end
-      counter = lambda do |_name, _start, _finish, _id, payload|
-        statements << :announcements if payload[:sql].to_s.start_with?('DELETE FROM "announcements"')
-      end
-
-      ActiveSupport::Notifications.subscribed(counter, 'sql.active_record') { announcement.destroy! }
+      announcement.destroy!
 
       expect(statements).to eq(%i(mutes reaction_scan reaction_delete reaction_delete announcements))
     ensure

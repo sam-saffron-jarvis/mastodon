@@ -91,7 +91,7 @@ RSpec.describe 'Announcement read behavior', :clean_committed_records, use_trans
     expect(response).to have_http_status(:unprocessable_content)
   end
 
-  it 'keeps a token owner stable across independent reassignment, then uses the new owner on the next request', :aggregate_failures do
+  it 'uses the latest token owner when an independent write completes before controller authentication', :aggregate_failures do
     announcement = Fabricate(:announcement)
     replacement = Fabricate(:user)
     Fabricate(:announcement_mute, announcement:, account: replacement.account)
@@ -104,7 +104,7 @@ RSpec.describe 'Announcement read behavior', :clean_committed_records, use_trans
 
     read_announcements
     expect(@interposed).to be(true)
-    expect(response.parsed_body.sole).to include(id: announcement.id.to_s, read: false)
+    expect(response.parsed_body.sole).to include(id: announcement.id.to_s, read: true)
     read_announcements
     expect(response.parsed_body.sole).to include(id: announcement.id.to_s, read: true)
   end

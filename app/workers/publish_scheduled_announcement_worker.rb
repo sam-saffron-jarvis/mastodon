@@ -5,7 +5,8 @@ class PublishScheduledAnnouncementWorker
   include Redisable
 
   def perform(announcement_id)
-    announcement = Announcement.find(announcement_id)
+    announcement = find_announcement(announcement_id)
+    return if announcement.nil?
     return unless announcement.published? || announcement.scheduled_at&.past?
 
     # Resolve links before taking a writer lease. The UPDATE rejects stale work.
@@ -21,7 +22,13 @@ class PublishScheduledAnnouncementWorker
     FeedManager.instance.with_active_accounts do |account|
       redis.publish("timeline:#{account.id}", payload) if redis.exists?("subscribed:timeline:#{account.id}")
     end
+  end
+
+  private
+
+  def find_announcement(id)
+    Announcement.find(id)
   rescue Mastodon::Persistence::RecordNotFound
-    true
+    nil
   end
 end

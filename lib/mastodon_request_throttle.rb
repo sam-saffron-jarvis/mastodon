@@ -167,9 +167,6 @@ class MastodonRequestThrottle
         NativeConversationRead.request?(self) ||
         NativePollVote.request?(self) ||
         NativeApiAuth.follow_request_write_request?(self) ||
-        NativeApiAuth.announcement_dismiss_request?(self) ||
-        NativeApiAuth.announcement_reaction_request?(self) ||
-        NativeApiAuth.announcements_request?(self) ||
         NativeStatusShow.request_id(self) ||
         NativeApiAuth.followed_tags_request?(self) ||
         NativeApiAuth.poll_show_request?(self) ||

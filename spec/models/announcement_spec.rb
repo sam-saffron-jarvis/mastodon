@@ -189,6 +189,11 @@ RSpec.describe Announcement do
       expect(Announcement.find_published!(scheduled.id)).to eq(scheduled)
     end
 
+    it 'treats IDs beyond the bigint range as absent' do
+      expect { described_class.find_published!((2**63).to_s) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(described_class.exists?(2**63)).to be(false)
+    end
+
     it 'does not offer relation methods that accept and discard filters' do
       expect(Announcement).not_to respond_to(:find_by, :where, :unscoped)
       expect(Announcement.published).to be_an(Array)
@@ -224,6 +229,17 @@ RSpec.describe Announcement do
       expect(announcement.reload).to have_attributes(text: 'Corrected', published: true, scheduled_at: nil)
       expect(announcement.notification_sent_at).to be_present
       expect { stale.edit(published: false) }.to raise_error(ArgumentError)
+    end
+
+    it 'preserves changes made by another admin and does not touch an unchanged record', :aggregate_failures do
+      announcement = Fabricate(:announcement, text: 'Original', scheduled_at: 1.day.from_now, published: false)
+      stale = Announcement.find(announcement.id)
+      rescheduled = 2.days.from_now.change(usec: 0)
+      announcement.edit(scheduled_at: rescheduled)
+      stale.edit(text: 'New text')
+
+      expect(announcement.reload).to have_attributes(text: 'New text', scheduled_at: rescheduled, published: false)
+      expect { announcement.edit(text: 'New text') }.not_to change { announcement.reload.updated_at }
     end
 
     it 'rolls back the edit and does not enqueue when the audit entry fails' do

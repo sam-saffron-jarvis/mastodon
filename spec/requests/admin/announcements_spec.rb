@@ -14,6 +14,18 @@ RSpec.describe 'Admin Announcements' do
     end
   end
 
+  describe 'sending a test announcement', :inline_jobs do
+    it 'delivers only to the operator and does not mark the announcement distributed', :aggregate_failures do
+      admin = Fabricate(:admin_user)
+      announcement = Fabricate(:announcement)
+      sign_in(admin)
+
+      expect { post admin_announcement_test_path(announcement) }.to send_email(to: admin.email)
+      expect(response).to redirect_to(admin_announcements_path)
+      expect(announcement.reload).not_to be_notification_sent
+    end
+  end
+
   describe 'DELETE /admin/announcements/:id' do
     before { sign_in Fabricate(:admin_user) }
 

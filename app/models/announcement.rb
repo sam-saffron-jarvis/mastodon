@@ -130,6 +130,7 @@ class Announcement
       record.save!
       record
     end
+
     private
 
     def cast_id(id)

@@ -23,6 +23,12 @@ RSpec.describe PublishScheduledAnnouncementWorker do
     end
   end
 
+  it 'does not retry a queued publication whose announcement has been deleted' do
+    scheduled_announcement.destroy!
+    expect(Status).not_to receive(:from_text)
+    expect { subject.perform(scheduled_announcement.id) }.not_to raise_error
+  end
+
   it 'does not republish an announcement withdrawn before the job started' do
     scheduled_announcement.unpublish!
     expect(Status).not_to receive(:from_text)
