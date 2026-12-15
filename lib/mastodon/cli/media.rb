@@ -44,8 +44,8 @@ module Mastodon::CLI
       time_ago = options[:days].days.ago
 
       if options[:prune_profiles] || options[:remove_headers]
-        processed, aggregate = parallelize_with_progress(Account.remote.where({ last_webfingered_at: ..time_ago, updated_at: ..time_ago })) do |account|
-          next if !options[:include_follows] && Follow.where(account: account).or(Follow.where(target_account: account)).exists?
+        processed, aggregate = parallelize_with_progress(MediaProfileCandidates.new(time_ago)) do |account|
+          next if !options[:include_follows] && MediaProfileCandidates.follows?(account)
           next if account.avatar.blank? && account.header.blank?
           next if options[:remove_headers] && account.header.blank?
 
@@ -310,19 +310,17 @@ module Mastodon::CLI
     private
 
     def object_storage_summary
+      media = MediaAttachment.storage_usage
+      profiles = MediaAttachment.read { |db| MediaAttachmentQueries::ProfileUsage.call(db) }
       [
-        [:attachments, MediaAttachment.sum(combined_media_sum), MediaAttachment.where(account: Account.local).sum(combined_media_sum)],
+        [:attachments, media.total, media.local],
         [:custom_emoji, CustomEmoji.sum(:image_file_size), CustomEmoji.local.sum(:image_file_size)],
-        [:avatars, Account.sum(:avatar_file_size), Account.local.sum(:avatar_file_size)],
-        [:headers, Account.sum(:header_file_size), Account.local.sum(:header_file_size)],
-        [:preview_cards, PreviewCard.sum(:image_file_size), nil],
+        [:avatars, profiles.avatars, profiles.local_avatars],
+        [:headers, profiles.headers, profiles.local_headers],
+        [:preview_cards, PreviewCard.storage_bytes, nil],
         [:backups, Backup.sum(:dump_file_size), nil],
         [:settings, SiteUpload.sum(:file_file_size), nil],
       ].map { |label, total, local| [label.to_s.titleize, number_to_human_size(total), local.present? ? number_to_human_size(local) : nil] }
-    end
-
-    def combined_media_sum
-      MediaAttachment.combined_media_file_size
     end
 
     def preload_records_from_mixed_objects(objects)

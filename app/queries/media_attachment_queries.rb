@@ -63,6 +63,31 @@ module MediaAttachmentQueries
     FROM media_attachments m
   SQL
 
+  ProfileUsage = one <<~SQL
+    SELECT COALESCE(SUM(avatar_file_size), 0) AS avatars,
+      COALESCE(SUM(avatar_file_size) FILTER (WHERE domain IS NULL), 0) AS local_avatars,
+      COALESCE(SUM(header_file_size), 0) AS headers,
+      COALESCE(SUM(header_file_size) FILTER (WHERE domain IS NULL), 0) AS local_headers
+    FROM accounts
+  SQL
+
+  fragment :stale_profiles, <<~SQL
+    FROM accounts a WHERE a.domain IS NOT NULL
+      AND a.last_webfingered_at <= :before AND a.updated_at <= :before
+  SQL
+
+  ProfileCount = value 'SELECT COUNT(*) {stale_profiles}'
+  ProfileBatch = many <<~SQL
+    SELECT a.id, to_jsonb(a) - 'private_key' || jsonb_build_object('also_known_as', a.also_known_as::text,
+                                                                 'attribution_domains', a.attribution_domains::text) AS attributes
+    {stale_profiles} /*after*/ ORDER BY a.id ASC LIMIT :limit
+  SQL
+  ProfileBatch.optional(:after, 'AND a.id > :after_id')
+
+  ProfileHasFollows = value <<~SQL
+    SELECT EXISTS (SELECT 1 FROM follows WHERE account_id = :account_id OR target_account_id = :account_id)
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO media_attachments (
       /*id_column*/ account_id, status_id, scheduled_status_id, blurhash, description, file_content_type,
