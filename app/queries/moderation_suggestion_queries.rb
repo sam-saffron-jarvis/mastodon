@@ -29,32 +29,18 @@ module ModerationSuggestionQueries
     ORDER BY s.id ASC
   SQL
 
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM moderation_suggestions
-    WHERE TRUE /*id*/ /*ids*/ /*state*/ /*states*/ /*action*/ /*actions*/ /*target_type*/ /*target_types*/
-      /*target_key*/ /*target_keys*/ /*exclude_target_keys*/ /*exclude_ids*/
-      /*moderation_subscription_id*/ /*moderation_subscription_null*/
-      /*order_target_asc*/ /*order_id_asc*/ /*order_id_desc*/ /*limit*/ /*offset*/
+  Rows = many "SELECT #{COLUMNS} FROM moderation_suggestions ORDER BY id ASC"
+  TargetIds = column <<~SQL
+    SELECT id FROM moderation_suggestions WHERE target_type = :target_type AND target_key = :target_key ORDER BY id ASC
   SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:state, 'AND state = :state')
-    .optional(:states, 'AND state = ANY(:states::integer[])')
-    .optional(:action, 'AND action = :action')
-    .optional(:actions, 'AND action = ANY(:actions::integer[])')
-    .optional(:target_type, 'AND target_type = :target_type')
-    .optional(:target_types, 'AND target_type = ANY(:target_types::integer[])')
-    .optional(:target_key, 'AND target_key = :target_key')
-    .optional(:target_keys, 'AND target_key = ANY(:target_keys::text[])')
-    .optional(:exclude_target_keys, 'AND NOT (target_key = ANY(:exclude_target_keys::text[]))')
-    .optional(:exclude_ids, 'AND id <> ALL(:exclude_ids::bigint[])')
-    .optional(:moderation_subscription_id, 'AND moderation_subscription_id = :moderation_subscription_id')
-    .optional(:moderation_subscription_null, 'AND moderation_subscription_id IS NULL')
-    .optional(:order_target_asc, 'ORDER BY target_type ASC, target_key ASC, id ASC')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+  NewIds = column 'SELECT id FROM moderation_suggestions WHERE state = :state ORDER BY id ASC'
+  OrphanIds = column 'SELECT id FROM moderation_suggestions WHERE moderation_subscription_id IS NULL'
+  SubscriptionIds = column 'SELECT id FROM moderation_suggestions WHERE moderation_subscription_id = :moderation_subscription_id'
+  ObsoleteSubscriptionIds = column <<~SQL
+    SELECT id FROM moderation_suggestions
+    WHERE moderation_subscription_id = :moderation_subscription_id AND target_type = :target_type AND action = :action
+      AND NOT (target_key = ANY(:retained_keys::varchar[]))
+  SQL
 
   Insert = one <<~SQL
     INSERT INTO moderation_suggestions (action, state, target_key, target_type, moderation_subscription_id, created_at, updated_at)
@@ -77,7 +63,16 @@ module ModerationSuggestionQueries
   SQL
 
   Delete = exec 'DELETE FROM moderation_suggestions WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM moderation_suggestions WHERE id = ANY(:ids::bigint[])'
-  UpdateStateByIds = exec 'UPDATE moderation_suggestions SET state = :state WHERE id = ANY(:ids::bigint[])'
-  UpdateSubscriptionByIds = exec 'UPDATE moderation_suggestions SET moderation_subscription_id = :moderation_subscription_id WHERE id = ANY(:ids::bigint[])'
+  DeleteByIds = exec <<~SQL
+    DELETE FROM moderation_suggestions
+    WHERE id = ANY(:ids::bigint[]) AND moderation_subscription_id IS NOT DISTINCT FROM :subscription_id::bigint
+  SQL
+  UpdateStateByIds = exec <<~SQL
+    UPDATE moderation_suggestions SET state = :state
+    WHERE id = ANY(:ids::bigint[]) AND (cardinality(:from_states::integer[]) = 0 OR state = ANY(:from_states::integer[]))
+  SQL
+  UpdateSubscriptionByIds = exec <<~SQL
+    UPDATE moderation_suggestions SET moderation_subscription_id = NULL
+    WHERE id = ANY(:ids::bigint[]) AND moderation_subscription_id = :subscription_id
+  SQL
 end

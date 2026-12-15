@@ -105,4 +105,18 @@ RSpec.describe ProcessModerationListsService do
     expect(ModerationSuggestion.review_groups).to eq({ ['domain', pending.target_key] => [pending, dismissed] })
     expect(ModerationSuggestion.pending_for_domain(pending.target_key)).to eq [pending]
   end
+
+  it 'dismisses only the siblings of the applied suggestion and does not mail a decision from a stale snapshot' do
+    selected = Fabricate(:moderation_suggestion, target_key: 'selected.example', action: :reject)
+    sibling = Fabricate(:moderation_suggestion, target_key: selected.target_key, action: :limit)
+    unrelated = Fabricate(:moderation_suggestion, target_key: 'unrelated.example', action: :reject)
+    queued_ids = ModerationSuggestion.new_suggestion_ids
+
+    selected.mark_as_applied!
+    ModerationSuggestion.mark_mailed!(queued_ids)
+
+    expect(selected.reload).to be_state_applied
+    expect(sibling.reload).to be_state_dismissed
+    expect(unrelated.reload).to be_state_mailed
+  end
 end

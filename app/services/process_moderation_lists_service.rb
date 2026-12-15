@@ -30,28 +30,14 @@ class ProcessModerationListsService < BaseService
       end
 
       # 2. upsert remaining suggestions
-      ModerationSuggestion.upsert_all(
-        advisories.map do |advisory|
-          {
-            target_type: advisory.target_type,
-            target_key: advisory.target_key,
-            action: advisory.action,
-            moderation_subscription_id: subscription.id,
-          }
-        end,
-        unique_by: [:target_type, :target_key, :action]
-      )
+      ModerationSuggestion.refresh_from_advisories!(subscription.id, advisories)
 
       # 3. orphan suggestions
       grouped_target_keys = advisories.group_by { |advisory| [advisory.target_type, advisory.action] }.transform_values { |advisories| advisories.map(&:target_key) }
       ModerationSubscriptionAdvisory::TARGET_TYPES.each do |target_type|
         ModerationSubscriptionAdvisory::ACTIONS.each do |action|
-          subscription
-            .suggestions
-            .where(target_type: target_type)
-            .where(action: action)
-            .where.not(target_key: grouped_target_keys.fetch([target_type, action], []))
-            .update_all(moderation_subscription_id: nil)
+          retained_keys = grouped_target_keys.fetch([target_type, action], [])
+          ModerationSuggestion.orphan_obsolete!(subscription.id, target_type:, action:, retained_keys:)
         end
       end
 
@@ -60,7 +46,7 @@ class ProcessModerationListsService < BaseService
     end
 
     # Cleanup: is it really it?
-    ModerationSuggestion.where(moderation_subscription_id: nil).delete_all
+    ModerationSuggestion.delete_orphans!
 
     # Handle retractions
     handle_retractions!
@@ -96,7 +82,7 @@ class ProcessModerationListsService < BaseService
     representative = Account.representative
 
     @retractions.each do |domain, attributes|
-      suggestion = ModerationSuggestion.find_by(target_type: attributes[:target_type], target_key: domain, action: attributes[:action])
+      suggestion = ModerationSuggestion.for_target_action(target_type: attributes[:target_type], target_key: domain, action: attributes[:action])
       if suggestion
         # TODO: log
         domain_block = DomainBlock.find_by(domain: domain)
@@ -108,15 +94,8 @@ class ProcessModerationListsService < BaseService
         UnblockDomainService.new.call(domain_block)
       else
         # TODO: what about if there is another kind of suggestion for the same target?
-        ModerationSuggestion.upsert(
-          {
-            target_type: attributes[:target_type],
-            target_key: domain,
-            action: 'retract',
-            moderation_subscription_id: attributes[:moderation_subscription_id],
-          },
-          unique_by: [:target_type, :target_key, :action]
-        )
+        ModerationSuggestion.suggest_retraction!(target_type: attributes[:target_type], target_key: domain,
+                                                  moderation_subscription_id: attributes[:moderation_subscription_id])
       end
     end
   end

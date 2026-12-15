@@ -252,10 +252,6 @@ class ModerationSubscription
     ModerationSubscriptionAdvisory.where(moderation_subscription_id: id)
   end
 
-  def suggestions
-    ModerationSuggestion.where(moderation_subscription_id: id)
-  end
-
   def to_log_human_identifier
     name
   end
@@ -324,7 +320,7 @@ class ModerationSubscription
   def destroy
     if persisted?
       ModerationSubscriptionAdvisory.write { |db| ModerationSubscriptionAdvisoryQueries::DeleteForSubscription.call(db, moderation_subscription_id: id) }
-      ModerationSuggestion.where(moderation_subscription_id: id).delete_all
+      ModerationSuggestion.delete_for_subscription!(id)
       self.class.write { |db| ModerationSubscriptionQueries::Delete.call(db, id: id) }
     end
     mark_destroyed

@@ -52,11 +52,12 @@ class ApplyModerationSuggestionService < BaseService
     # Require explicit confirmation on block
     return :reject_confirmation_required if requires_confirmation?(domain_block) && !confirm
 
-    domain_block.save!
-    # TODO: is this the way we want to log it?
-    Admin::ActionLog.create!(account_id: Account.representative.id, action: update ? 'update' : 'create', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
+    ApplicationRecord.transaction do
+      domain_block.save!
+      Admin::ActionLog.create!(account_id: Account.representative.id, action: update ? 'update' : 'create', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
+      moderation_suggestion.mark_as_applied!
+    end
     DomainBlockWorker.perform_async(domain_block.id, update)
-    moderation_suggestion.mark_as_applied!
 
     :applied
   end

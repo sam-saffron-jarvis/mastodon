@@ -23,7 +23,8 @@ class Scheduler::ModerationListSynchronizationScheduler
   end
 
   def mail_suggestions!
-    return unless ModerationSuggestion.exists?(state: :new)
+    ids = ModerationSuggestion.new_suggestion_ids
+    return if ids.empty?
 
     User.those_who_can(:manage_federation).find_each do |user|
       next unless user.settings['notification_emails.moderation_suggestions']
@@ -31,6 +32,6 @@ class Scheduler::ModerationListSynchronizationScheduler
       AdminMailer.with(recipient_id: user.account_id).new_moderation_suggestions.deliver_later
     end
 
-    ModerationSuggestion.where(state: :new).in_batches.update_all(state: :mailed)
+    ModerationSuggestion.mark_mailed!(ids)
   end
 end

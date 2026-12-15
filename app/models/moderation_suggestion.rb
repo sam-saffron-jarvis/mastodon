@@ -48,363 +48,6 @@ class ModerationSuggestion
   validates :target_key, :moderation_subscription_id, presence: true
   validates :action, :target_type, presence: true
 
-  class BatchEnumerator
-    def initialize(collection)
-      @collection = collection
-    end
-
-    def update_all(attributes = {})
-      @collection.update_all(attributes)
-    end
-
-    def delete_all
-      @collection.delete_all
-    end
-  end
-
-  class Collection
-    include Enumerable
-
-    attr_accessor :merge_ids
-
-    def initialize(conditions = {}, order_part: nil, limit_value: nil, offset_value: nil, distinct: false)
-      @conditions = conditions.dup
-      @order_part = order_part
-      @limit_value = limit_value
-      @offset_value = offset_value
-      @distinct = distinct
-    end
-
-    def where(conditions = nil, **kwargs)
-      conds = (conditions || {}).to_h.symbolize_keys.merge(kwargs)
-      dup_collection.tap { |c| c.send(:apply_conditions, conds) }
-    end
-
-    def not(conditions = {})
-      dup_collection.tap do |c|
-        conditions.to_h.symbolize_keys.each do |key, value|
-          case key
-          when :target_key
-            c.conditions[:exclude_target_keys] = Array(value).map(&:to_s)
-          when :id
-            c.conditions[:exclude_ids] = Array(value).map(&:to_i)
-          else
-            raise ArgumentError, "unsupported ModerationSuggestion not condition #{key.inspect}"
-          end
-        end
-      end
-    end
-
-    def pending_review
-      where(state: %w(new mailed))
-    end
-
-    def domain_target_type
-      where(target_type: :domain)
-    end
-
-    def reorder(ordering = nil)
-      dup_collection.tap do |c|
-        if ordering.is_a?(Array)
-          pairs = ordering.map { |h| h.to_h.symbolize_keys }
-          if pairs.first&.keys == [:target_type]
-            c.instance_variable_set(:@order_part, :order_target_asc)
-          elsif pairs.first&.keys == [:id]
-            c.instance_variable_set(:@order_part, pairs.first[:id].to_s.downcase == 'desc' ? :order_id_desc : :order_id_asc)
-          end
-        elsif ordering.is_a?(Hash)
-          key, dir = ordering.first
-          c.instance_variable_set(:@order_part, dir.to_s.downcase == 'desc' ? :order_id_desc : :order_id_asc)
-        end
-      end
-    end
-
-    def order(ordering = nil)
-      reorder(ordering)
-    end
-
-    def distinct
-      dup_collection.tap { |c| c.instance_variable_set(:@distinct, true) }
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@limit_value, value.to_i) }
-    end
-
-    def offset(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@offset_value, value.to_i) }
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-
-    def or(other)
-      records = (to_a + (other.respond_to?(:to_a) ? other.to_a : Array(other))).uniq(&:id)
-      Collection.new.load_static(records)
-    end
-
-    def in_batches(of: 1000)
-      if block_given?
-        to_a.each_slice(of.to_i) { |batch| yield Collection.new.load_static(batch) }
-        return
-      end
-      BatchEnumerator.new(self)
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-
-    def find(id)
-      record = ModerationSuggestion.find(id)
-      if @conditions.empty? || matches?(record)
-        record
-      else
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}"
-      end
-    end
-
-    def find_by(attributes)
-      where(attributes).first
-    end
-
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion")
-    end
-
-    def exists?(conditions = nil)
-      if conditions.is_a?(Hash)
-        where(conditions).exists?
-      elsif conditions.nil?
-        !to_a.empty?
-      else
-        ModerationSuggestion.exists?(id: conditions)
-      end
-    end
-
-    def update_all(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      ids = to_a.map(&:id)
-      return 0 if ids.empty?
-
-      if attrs.key?(:state)
-        state_value = ModerationSuggestion.encode_state(attrs[:state])
-        ModerationSuggestion.write(ModerationSuggestion::UPDATE_STATE_LABEL) do |db|
-          ModerationSuggestionQueries::UpdateStateByIds.call(db, ids:, state: state_value)
-        end
-      end
-      if attrs.key?(:moderation_subscription_id)
-        ModerationSuggestion.write(ModerationSuggestion::UPDATE_SUBSCRIPTION_LABEL) do |db|
-          ModerationSuggestionQueries::UpdateSubscriptionByIds.call(
-            db, ids:, moderation_subscription_id: attrs[:moderation_subscription_id]&.to_i
-          )
-        end
-      end
-      ids.size
-    end
-
-    def delete_all
-      ids = to_a.map(&:id)
-      return 0 if ids.empty?
-
-      ModerationSuggestion.write(ModerationSuggestion::DELETE_BY_IDS_LABEL) do |db|
-        ModerationSuggestionQueries::DeleteByIds.call(db, ids:)
-      end
-      ids.size
-    end
-    alias destroy_all delete_all
-
-    def to_a
-      return @static if defined?(@static) && @static
-
-      parts, binds = filter_parts_and_binds
-      parts << @order_part if @order_part
-      if @limit_value
-        parts << :limit
-        binds[:limit] = @limit_value
-      end
-      if @offset_value
-        parts << :offset
-        binds[:offset] = @offset_value
-      end
-      rows = ModerationSuggestion.read { |db| ModerationSuggestionQueries::Collection.variant(*parts).call(db, **binds) }
-      rows.map { |row| ModerationSuggestion.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def load_static(records)
-      @static = records
-      self
-    end
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def pluck(*cols)
-      rows = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-      @distinct ? rows.uniq : rows
-    end
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
-    def inspect = to_a.inspect
-
-    attr_reader :conditions
-
-    protected
-
-    def dup_collection
-      Collection.new(@conditions, order_part: @order_part, limit_value: @limit_value, offset_value: @offset_value, distinct: @distinct)
-    end
-
-    private
-
-    def apply_conditions(conds)
-      conds.each do |key, value|
-        case key
-        when :id then @conditions[:id] = value.to_i
-        when :ids then @conditions[:ids] = Array(value).map(&:to_i)
-        when :state
-          values = Array(value).map { |v| ModerationSuggestion.encode_state(v) }
-          if values.size == 1
-            @conditions[:state] = values.first
-          else
-            @conditions[:states] = values
-          end
-        when :action
-          values = Array(value).map { |v| ModerationSuggestion.encode_action(v) }
-          if values.size == 1
-            @conditions[:action] = values.first
-          else
-            @conditions[:actions] = values
-          end
-        when :target_type
-          values = Array(value).map { |v| ModerationSuggestion.encode_target_type(v) }
-          if values.size == 1
-            @conditions[:target_type] = values.first
-          else
-            @conditions[:target_types] = values
-          end
-        when :target_key
-          if value.is_a?(Array)
-            @conditions.delete(:target_key)
-            @conditions[:target_keys] = value.map(&:to_s)
-          else
-            @conditions[:target_key] = value.to_s
-          end
-        when :target_keys
-          @conditions[:target_keys] = Array(value).map(&:to_s)
-        when :moderation_subscription_id
-          if value.nil?
-            @conditions[:moderation_subscription_null] = true
-          else
-            @conditions[:moderation_subscription_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
-        when :moderation_subscription
-          if value.nil?
-            @conditions[:moderation_subscription_null] = true
-          else
-            @conditions[:moderation_subscription_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
-        else
-          raise ArgumentError, "unsupported ModerationSuggestion condition #{key.inspect}"
-        end
-      end
-    end
-
-    def filter_parts_and_binds
-      parts = []
-      binds = {}
-      conds = @conditions
-      if conds.key?(:id)
-        parts << :id
-        binds[:id] = conds[:id].to_i
-      end
-      if conds.key?(:ids)
-        parts << :ids
-        binds[:ids] = Array(conds[:ids]).map(&:to_i)
-      end
-      if conds.key?(:state)
-        parts << :state
-        binds[:state] = conds[:state].to_i
-      end
-      if conds.key?(:states)
-        parts << :states
-        binds[:states] = Array(conds[:states]).map(&:to_i)
-      end
-      if conds.key?(:action)
-        parts << :action
-        binds[:action] = conds[:action].to_i
-      end
-      if conds.key?(:actions)
-        parts << :actions
-        binds[:actions] = Array(conds[:actions]).map(&:to_i)
-      end
-      if conds.key?(:target_type)
-        parts << :target_type
-        binds[:target_type] = conds[:target_type].to_i
-      end
-      if conds.key?(:target_types)
-        parts << :target_types
-        binds[:target_types] = Array(conds[:target_types]).map(&:to_i)
-      end
-      if conds.key?(:target_key)
-        parts << :target_key
-        binds[:target_key] = conds[:target_key].to_s
-      end
-      if conds.key?(:target_keys)
-        parts << :target_keys
-        binds[:target_keys] = Array(conds[:target_keys]).map(&:to_s)
-      end
-      if conds.key?(:exclude_target_keys)
-        parts << :exclude_target_keys
-        binds[:exclude_target_keys] = Array(conds[:exclude_target_keys]).map(&:to_s)
-      end
-      if conds.key?(:exclude_ids)
-        parts << :exclude_ids
-        binds[:exclude_ids] = Array(conds[:exclude_ids]).map(&:to_i)
-      end
-      if conds.key?(:moderation_subscription_id)
-        parts << :moderation_subscription_id
-        binds[:moderation_subscription_id] = conds[:moderation_subscription_id].to_i
-      end
-      parts << :moderation_subscription_null if conds[:moderation_subscription_null]
-      [parts, binds]
-    end
-
-    def matches?(record)
-      @conditions.all? do |key, value|
-        case key
-        when :id then record.id == value.to_i
-        when :state then record.state_value == value.to_i
-        when :states then Array(value).map(&:to_i).include?(record.state_value)
-        when :action then record.action_value == value.to_i
-        when :actions then Array(value).map(&:to_i).include?(record.action_value)
-        when :target_type then record.target_type_value == value.to_i
-        when :target_key then record.target_key == value.to_s
-        when :moderation_subscription_id then record.moderation_subscription_id == value.to_i
-        when :moderation_subscription_null then record.moderation_subscription_id.nil?
-        else true
-        end
-      end
-    end
-  end
-
   class << self
     def i18n_scope = :activerecord
 
@@ -456,29 +99,6 @@ class ModerationSuggestion
       raise ArgumentError, "'#{value}' is not a valid target_type"
     end
 
-    def all = Collection.new
-    alias unscoped all
-
-    def none
-      Collection.new.load_static([])
-    end
-
-    def where(conditions = nil, **kwargs)
-      Collection.new.where(conditions || {}, **kwargs)
-    end
-
-    def where_not(conditions = {})
-      all.not(conditions)
-    end
-
-    def pending_review
-      Collection.new.pending_review
-    end
-
-    def domain_target_type
-      Collection.new.domain_target_type
-    end
-
     def review_groups
       read { |db| ModerationSuggestionQueries::ReviewTargets.call(db, pending_states: PENDING_STATES) }
         .map { |row| review_entry(row) }
@@ -504,26 +124,50 @@ class ModerationSuggestion
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys.sort == %i[action target_key target_type]
-        row = read do |db|
-          ModerationSuggestionQueries::FindByTarget.call(
-            db, target_type: encode_target_type(attrs[:target_type]), target_key: attrs[:target_key].to_s,
-                action: encode_action(attrs[:action])
-          )
-        end
-        return row ? from_row(row) : nil
+    def for_target_action(target_type:, target_key:, action:)
+      row = read do |db|
+        ModerationSuggestionQueries::FindByTarget.call(db, target_type: encode_target_type(target_type), target_key:, action: encode_action(action))
       end
-      where(attrs).first
+      row && from_row(row)
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion")
+    def new_suggestion_ids
+      read { |db| ModerationSuggestionQueries::NewIds.call(db, state: STATES.fetch('new')) }
     end
 
-    def exists?(attributes = {})
-      attributes.is_a?(Hash) ? where(attributes).exists? : where(id: attributes).exists?
+    def mark_mailed!(ids)
+      set_states(ids, 'mailed', from_states: [STATES.fetch('new')])
+    end
+
+    def orphan_obsolete!(subscription_id, target_type:, action:, retained_keys:)
+      ids = read do |db|
+        ModerationSuggestionQueries::ObsoleteSubscriptionIds.call(
+          db, moderation_subscription_id: subscription_id, target_type: encode_target_type(target_type),
+              action: encode_action(action), retained_keys:
+        )
+      end
+      return if ids.empty?
+
+      write(UPDATE_SUBSCRIPTION_LABEL) { |db| ModerationSuggestionQueries::UpdateSubscriptionByIds.call(db, ids:, subscription_id:) }
+    end
+
+    def delete_orphans!
+      ids = read { |db| ModerationSuggestionQueries::OrphanIds.call(db) }
+      delete_owned(ids, nil)
+    end
+
+    def delete_for_subscription!(subscription_id)
+      ids = read { |db| ModerationSuggestionQueries::SubscriptionIds.call(db, moderation_subscription_id: subscription_id) }
+      delete_owned(ids, subscription_id)
+    end
+
+    def pluck(*columns)
+      rows = read { |db| ModerationSuggestionQueries::Rows.call(db) }
+      rows.map do |row|
+        suggestion = from_row(row)
+        values = columns.map { |column| suggestion.public_send(column) }
+        values.size == 1 ? values.first : values
+      end
     end
 
     def create(attributes = {})
@@ -542,41 +186,50 @@ class ModerationSuggestion
       read { |db| ModerationSuggestionQueries::Count.call(db) }
     end
 
-    def upsert_all(rows, unique_by: nil)
-      Array(rows).each do |row|
-        attrs = row.to_h.symbolize_keys
-        write(UPSERT_LABEL) do |db|
+    def refresh_from_advisories!(subscription_id, advisories)
+      return if advisories.empty?
+
+      now = Time.now.utc
+      write(UPSERT_LABEL) do |db|
+        advisories.each do |advisory|
           ModerationSuggestionQueries::Upsert.call(
-            db,
-            action: encode_action(attrs[:action]),
-            state: attrs.key?(:state) ? encode_state(attrs[:state]) : 0,
-            target_key: attrs[:target_key].to_s,
-            target_type: encode_target_type(attrs[:target_type]),
-            moderation_subscription_id: attrs[:moderation_subscription_id],
-            created_at: Time.now.utc,
-            updated_at: Time.now.utc
+            db, action: encode_action(advisory.action), state: STATES.fetch('new'),
+                target_key: advisory.target_key, target_type: encode_target_type(advisory.target_type),
+                moderation_subscription_id: subscription_id, created_at: now, updated_at: now
           )
         end
       end
-      []
     end
 
-    def upsert(row, unique_by: nil)
-      attrs = row.to_h.symbolize_keys
-      result = write(UPSERT_LABEL) do |db|
+    def suggest_retraction!(target_type:, target_key:, moderation_subscription_id:)
+      now = Time.now.utc
+      row = write(UPSERT_LABEL) do |db|
         ModerationSuggestionQueries::Upsert.call(
-          db,
-          action: encode_action(attrs[:action]),
-          state: attrs.key?(:state) ? encode_state(attrs[:state]) : 0,
-          target_key: attrs[:target_key].to_s,
-          target_type: encode_target_type(attrs[:target_type]),
-          moderation_subscription_id: attrs[:moderation_subscription_id],
-          created_at: Time.now.utc,
-          updated_at: Time.now.utc
+          db, action: ACTIONS.fetch('retract'), state: STATES.fetch('new'), target_key:,
+              target_type: encode_target_type(target_type), moderation_subscription_id:, created_at: now, updated_at: now
         )
       end
-      from_row(result)
+      from_row(row)
     end
+
+    def target_ids(target_type:, target_key:)
+      read { |db| ModerationSuggestionQueries::TargetIds.call(db, target_type:, target_key:) }
+    end
+
+    def set_states(ids, state, from_states: [])
+      return 0 if ids.empty?
+
+      write(UPDATE_STATE_LABEL) do |db|
+        ModerationSuggestionQueries::UpdateStateByIds.call(db, ids:, state: encode_state(state), from_states:)
+      end
+    end
+
+    def delete_owned(ids, subscription_id)
+      return if ids.empty?
+
+      write(DELETE_BY_IDS_LABEL) { |db| ModerationSuggestionQueries::DeleteByIds.call(db, ids:, subscription_id:) }
+    end
+    private :delete_owned
   end
 
   def initialize(attributes = nil)
@@ -722,9 +375,23 @@ class ModerationSuggestion
     destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'ModerationSuggestion was not destroyed')
   end
 
+  def dismiss_target!
+    ids = self.class.target_ids(target_type: target_type_value, target_key:)
+    self.class.set_states(ids, 'dismissed')
+  end
+
   def mark_as_applied!
-    update!(state: :applied)
-    ModerationSuggestion.where(target_type: target_type, target_key: target_key).where.not(id: id).update_all(state: :dismissed)
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+    ApplicationRecord.transaction do
+      changed = self.class.set_states([id], 'applied')
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSuggestion with 'id'=#{id.inspect}" if changed.zero?
+
+      siblings = self.class.target_ids(target_type: target_type_value, target_key:) - [id]
+      self.class.set_states(siblings, 'dismissed')
+    end
+    self.state = :applied
+    self
   end
 
   def to_domain_allow

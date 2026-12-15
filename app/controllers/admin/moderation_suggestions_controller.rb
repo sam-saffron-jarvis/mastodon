@@ -17,7 +17,7 @@ class Admin::ModerationSuggestionsController < Admin::BaseController
     # TODO: log?
 
     # Actually dismiss all of the suggestions for the same target
-    ModerationSuggestion.where(target_type: @moderation_suggestion.target_type, target_key: @moderation_suggestion.target_key).update_all(state: :dismissed)
+    @moderation_suggestion.dismiss_target!
 
     redirect_to admin_moderation_suggestions_path, notice: I18n.t('admin.moderation_suggestions.destroyed_msg', target_key: @moderation_suggestion.target_key)
   end
@@ -25,9 +25,9 @@ class Admin::ModerationSuggestionsController < Admin::BaseController
   def apply
     authorize @moderation_suggestion, :apply?
 
-    case ApplyModerationSuggestion.new.call(@moderation_suggestion, confirm_downgrade: params[:confirm_downgrade], confirm: params[:confirm])
+    case ApplyModerationSuggestionService.new.call(@moderation_suggestion, confirm_downgrade: params[:confirm_downgrade], confirm: params[:confirm])
     when :applied
-      redirect_to admin_moderation_suggestion_path, notice: I18n.t('admin.moderation_suggestions.applied_msg', target_key: @moderation_suggestion.target_key)
+      redirect_to admin_moderation_suggestions_path, notice: I18n.t('admin.moderation_suggestions.applied_msg', target_key: @moderation_suggestion.target_key)
     when :unable_to_apply
       redirect_to admin_moderation_suggestions_path, alert: I18n.t('admin.moderation_suggestions.unable_to_apply_msg', target_key: @moderation_suggestion.target_key)
     when :retracted
