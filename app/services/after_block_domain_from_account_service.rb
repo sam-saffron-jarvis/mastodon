@@ -64,7 +64,7 @@ class AfterBlockDomainFromAccountService < BaseService
   def notify_of_severed_relationships!
     return if @domain_block_event.nil?
 
-    event = AccountRelationshipSeveranceEvent.record_for_account!(account: @account, relationship_severance_event: @domain_block_event)
+    event = AccountRelationshipSeveranceEvent.record_for_account!(account_id: @account.id, relationship_severance_event_id: @domain_block_event.id)
     LocalNotificationWorker.perform_async(@account.id, event.id, 'AccountRelationshipSeveranceEvent', 'severed_relationships')
   end
 

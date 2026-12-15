@@ -7,6 +7,7 @@ class RelationshipSeveranceEvent
 
   TYPES = { 'domain_block' => 0, 'user_domain_block' => 1, 'account_suspension' => 2 }.freeze
   COLUMN_NAMES = %w(id purged target_name type created_at updated_at).freeze
+  NOTIFICATION_BATCH_SIZE = 1_000
 
   attribute :id, :integer, limit: 8
   attribute :purged, :boolean, default: false
@@ -138,12 +139,31 @@ class RelationshipSeveranceEvent
   def purged? = !!self[:purged]
 
   def severed_relationships
-    SeveredRelationship.where(relationship_severance_event_id: id)
+    SeveredRelationship::Collection.new(id)
   end
 
   def affected_local_accounts
-    ids = severed_relationships.pluck(:local_account_id).uniq
-    ids.empty? ? Account.none : Account.where(id: ids)
+    self.class.read { |db| RelationshipSeveranceEventQueries::AffectedAccounts.call(db, event_id: id) }
+        .map { |row| Account.instantiate(row.account_attributes) }
+  end
+
+  def each_affected_account_id_batch
+    after_id = nil
+    loop do
+      ids = self.class.read do |db|
+        if after_id
+          RelationshipSeveranceEventQueries::AffectedAccountIds.variant(:after).call(db, event_id: id, limit: NOTIFICATION_BATCH_SIZE, after_id:)
+        else
+          RelationshipSeveranceEventQueries::AffectedAccountIds.call(db, event_id: id, limit: NOTIFICATION_BATCH_SIZE)
+        end
+      end
+      break if ids.empty?
+
+      yield ids
+      break if ids.size < NOTIFICATION_BATCH_SIZE
+
+      after_id = ids.last
+    end
   end
 
   def import_from_active_follows!(follows)
@@ -204,17 +224,18 @@ class RelationshipSeveranceEvent
   private
 
   def import_from_follows!(follows, active)
-    rows = follows.pluck(:account_id, :target_account_id, :show_reblogs, :notify, :languages).map do |account_id, target_account_id, show_reblogs, notify, languages|
+    direction = SeveredRelationship::DIRECTIONS.fetch(active ? 'active' : 'passive')
+    rows = follows.map do |follow|
       {
-        local_account_id: active ? account_id : target_account_id,
-        remote_account_id: active ? target_account_id : account_id,
-        show_reblogs: show_reblogs,
-        notify: notify,
-        languages: languages,
+        local_account_id: active ? follow.account_id : follow.target_account_id,
+        remote_account_id: active ? follow.target_account_id : follow.account_id,
+        show_reblogs: follow.show_reblogs,
+        notify: follow.notify,
+        languages: follow.languages,
         relationship_severance_event_id: id,
-        direction: active ? :active : :passive,
+        direction: direction,
       }
     end
-    SeveredRelationship.insert_all(rows)
+    SeveredRelationship.record_snapshots!(rows)
   end
 end

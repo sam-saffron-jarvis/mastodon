@@ -3,28 +3,19 @@
 module SeveredRelationshipQueries
   extend Qsql::Queries
 
-  Find = one 'SELECT to_jsonb(s) AS attributes FROM severed_relationships s WHERE s.id = :id LIMIT 1'
-  Collection = many <<~SQL
-    SELECT to_jsonb(s) AS attributes FROM severed_relationships s
-    WHERE TRUE /*id*/ /*ids*/ /*local_account_id*/ /*remote_account_id*/ /*event_id*/
-      /*active*/ /*passive*/ /*order*/ /*limit*/ /*offset*/
+  ForLocalAccount = many 'SELECT to_jsonb(s) AS attributes FROM severed_relationships s WHERE s.local_account_id = :local_account_id'
+  ForEvent = many 'SELECT to_jsonb(s) AS attributes FROM severed_relationships s WHERE s.relationship_severance_event_id = :relationship_severance_event_id'
+  LocalAccountRows = column 'SELECT id FROM severed_relationships WHERE local_account_id = :account_id ORDER BY id'
+  RemoteAccountRows = column 'SELECT id FROM severed_relationships WHERE remote_account_id = :account_id ORDER BY id'
+
+  ReassignLocalAccount = exec <<~SQL
+    UPDATE severed_relationships SET local_account_id = :new_account_id, updated_at = :now
+    WHERE id = :id AND local_account_id = :old_account_id
   SQL
-  Collection.optional(:id, 'AND s.id = :id')
-    .optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
-    .optional(:local_account_id, 'AND s.local_account_id = :local_account_id')
-    .optional(:remote_account_id, 'AND s.remote_account_id = :remote_account_id')
-    .optional(:event_id, 'AND s.relationship_severance_event_id = :relationship_severance_event_id')
-    .optional(:active, 'AND s.direction = 1')
-    .optional(:passive, 'AND s.direction = 0')
-    .optional(:latest, order: 'ORDER BY s.id DESC')
-    .optional(:chronological, order: 'ORDER BY s.id ASC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
-  CountsForAccount = one <<~SQL
-    SELECT count(*) FILTER (WHERE direction = 0) AS followers_count,
-           count(*) FILTER (WHERE direction = 1) AS following_count
-    FROM severed_relationships
-    WHERE local_account_id = :local_account_id AND relationship_severance_event_id = :relationship_severance_event_id
+
+  ReassignRemoteAccount = exec <<~SQL
+    UPDATE severed_relationships SET remote_account_id = :new_account_id, updated_at = :now
+    WHERE id = :id AND remote_account_id = :old_account_id
   SQL
 
   ExportForAccount = many <<~SQL
@@ -55,15 +46,14 @@ module SeveredRelationshipQueries
   SQL
   InsertAll = column <<~SQL
     INSERT INTO severed_relationships (direction, languages, notify, show_reblogs, created_at, updated_at, local_account_id, relationship_severance_event_id, remote_account_id)
-    SELECT (r->>'direction')::integer, ARRAY(SELECT jsonb_array_elements_text(r->'languages')),
+    SELECT (r->>'direction')::integer,
+           CASE WHEN jsonb_typeof(r->'languages') = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(r->'languages')) END,
            (r->>'notify')::boolean, (r->>'show_reblogs')::boolean, :now, :now,
            (r->>'local_account_id')::bigint, (r->>'relationship_severance_event_id')::bigint,
            (r->>'remote_account_id')::bigint
     FROM jsonb_array_elements(:rows::text::jsonb) AS r
+    ON CONFLICT (relationship_severance_event_id, local_account_id, direction, remote_account_id) DO NOTHING
     RETURNING id
   SQL
   Delete = exec 'DELETE FROM severed_relationships WHERE id = :id'
-  DeleteWhere = exec 'DELETE FROM severed_relationships WHERE TRUE /*local_account_id*/ /*remote_account_id*/'
-  DeleteWhere.optional(:local_account_id, 'AND local_account_id = :local_account_id')
-    .optional(:remote_account_id, 'AND remote_account_id = :remote_account_id')
 end

@@ -4,6 +4,22 @@ module RelationshipSeveranceEventQueries
   extend Qsql::Queries
 
   Find = one 'SELECT to_jsonb(e) AS attributes FROM relationship_severance_events e WHERE e.id = :id LIMIT 1'
+  AffectedAccountIds = column <<~SQL
+    SELECT DISTINCT local_account_id FROM severed_relationships
+    WHERE relationship_severance_event_id = :event_id /*after*/
+    ORDER BY local_account_id LIMIT :limit
+  SQL
+  AffectedAccountIds.optional(:after, 'AND local_account_id > :after_id')
+
+  AffectedAccounts = many <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes
+    FROM accounts a
+    WHERE EXISTS (
+      SELECT 1 FROM severed_relationships s
+      WHERE s.relationship_severance_event_id = :event_id AND s.local_account_id = a.id
+    )
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO relationship_severance_events (purged, target_name, type, created_at, updated_at)
     VALUES (:purged, :target_name, :type_value, :created_at, :updated_at)

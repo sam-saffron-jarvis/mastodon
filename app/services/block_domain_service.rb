@@ -51,11 +51,10 @@ class BlockDomainService < BaseService
   def notify_of_severed_relationships!
     return if @domain_block_event.nil?
 
-    # find_in_batches and perform_bulk both default to batches of 1000
-    @domain_block_event.affected_local_accounts.reorder(nil).find_in_batches do |accounts|
-      notification_jobs_args = accounts.map do |account|
-        event = AccountRelationshipSeveranceEvent.record_for_account!(account:, relationship_severance_event: @domain_block_event)
-        [account.id, event.id, 'AccountRelationshipSeveranceEvent', 'severed_relationships']
+    @domain_block_event.each_affected_account_id_batch do |account_ids|
+      notification_jobs_args = account_ids.map do |account_id|
+        event = AccountRelationshipSeveranceEvent.record_for_account!(account_id:, relationship_severance_event_id: @domain_block_event.id)
+        [account_id, event.id, 'AccountRelationshipSeveranceEvent', 'severed_relationships']
       end
 
       LocalNotificationWorker.perform_bulk(notification_jobs_args)

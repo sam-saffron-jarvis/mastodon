@@ -46,8 +46,8 @@ module Account::Merging
     AccountNote.reassign_incoming!(old_id, id)
     move(AccountWarning, target_account_id: old_id) { |row| row.update!(target_account_id: id) }
     move(CanonicalEmailBlock, reference_account_id: old_id) { |row| row.update_attribute(:reference_account_id, id) }
-    move(SeveredRelationship, local_account_id: old_id) { |row| row.update_attribute(:local_account_id, id) }
-    move(SeveredRelationship, remote_account_id: old_id) { |row| row.update_attribute(:remote_account_id, id) }
+    SeveredRelationship.reassign_local_accounts!(old_id, id)
+    SeveredRelationship.reassign_remote_accounts!(old_id, id)
     move(Quote, quoted_account_id: old_id) { |row| row.update_attribute(:quoted_account_id, id) }
 
     Rails.cache.delete_matched("followers_hash:#{id}:*")

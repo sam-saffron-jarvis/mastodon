@@ -65,8 +65,8 @@ class AccountRelationshipSeveranceEvent
       from_row(row) || event_not_found!(id)
     end
 
-    def record_for_account!(account:, relationship_severance_event:)
-      record = new(account:, relationship_severance_event:)
+    def record_for_account!(account_id:, relationship_severance_event_id:)
+      record = new(account_id:, relationship_severance_event_id:)
       record.save!
       record
     end
@@ -164,14 +164,13 @@ class AccountRelationshipSeveranceEvent
     if @new_record
       self.created_at ||= Time.current.floor(6)
       self.updated_at ||= Time.current.floor(6)
+      binds = { account_id:, relationship_severance_event_id:, created_at:, updated_at: }
       row = self.class.write do |db|
-        counts = SeveredRelationshipQueries::CountsForAccount.call(db, local_account_id: account_id, relationship_severance_event_id:)
-        self.followers_count = counts.followers_count
-        self.following_count = counts.following_count
-        binds = attributes.symbolize_keys
-        id.present? ? AccountRelationshipSeveranceEventQueries::InsertWithId.call(db, **binds) : AccountRelationshipSeveranceEventQueries::Insert.call(db, **binds.except(:id))
+        id.present? ? AccountRelationshipSeveranceEventQueries::InsertWithId.call(db, id:, **binds) : AccountRelationshipSeveranceEventQueries::Insert.call(db, **binds)
       end
       self.id = row.id
+      self.followers_count = row.followers_count
+      self.following_count = row.following_count
       self.created_at = row.created_at
       self.updated_at = row.updated_at
       @new_record = false

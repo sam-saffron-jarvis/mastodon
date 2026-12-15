@@ -20,8 +20,6 @@ class SeveredRelationship
       else
         str.split(',').map(&:strip).reject(&:empty?)
       end
-    rescue StandardError
-      []
     end
   end
 
@@ -37,61 +35,18 @@ class SeveredRelationship
   attribute :remote_account_id, :integer, limit: 8
 
   class Collection
-    include Enumerable
-    attr_reader :conditions, :parts, :binds
-
-    def initialize(rows, conditions = {}, parts = [], binds = {})
-      @rows = rows
-      @conditions = conditions
-      @parts = parts
-      @binds = binds
+    def initialize(event_id)
+      @event_id = event_id
     end
 
-    def each(&b) = @rows.each(&b)
-    def to_a = @rows
-    def empty? = @rows.empty?
-    def any?(*a, &b) = @rows.any?(*a, &b)
-    def first = @rows.first
-    def last = @rows.last
-    def size = @rows.size
-    alias length size
-    def count = @rows.size
-    def find_each(&b) = @rows.each(&b)
-    def includes(*) = self
-    def reorder(*) = self
-    def order(*) = self
-    def select(*) = self
-    def limit(*) = self
-    def pluck(*cols) = @rows.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def find(id)
-      @rows.find { |r| r.id == id.to_i } || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SeveredRelationship with 'id'=#{id.inspect}")
+    def to_a
+      SeveredRelationship.for_event(@event_id)
     end
-    def destroy_all
-      @rows.each(&:destroy)
-      0
-    end
-    def delete_all
-      @rows.each(&:destroy)
-      0
-    end
-    def create(attrs = {}) = SeveredRelationship.create(@conditions.merge(attrs))
-    def create!(attrs = {}) = SeveredRelationship.create!(@conditions.merge(attrs))
-    def with_parts(extra_parts, extra_binds = {})
-      all_parts = (parts + extra_parts).uniq
-      rows = SeveredRelationship.read { |db| SeveredRelationshipQueries::Collection.variant(*all_parts).call(db, **binds.merge(extra_binds)) }
-      Collection.new(rows.map { |row| SeveredRelationship.instantiate(row.attributes) }, conditions, all_parts, binds.merge(extra_binds))
-    end
-    def active = with_parts([:active])
-    def passive = with_parts([:passive])
-    def about_local_account(account)
-      with_parts([], {}).tap do |c|
-        c.instance_variable_set(:@rows, c.to_a.select { |r| r.local_account_id == account.id })
-      end
-    end
-    def about_remote_account(account)
-      with_parts([], {}).tap do |c|
-        c.instance_variable_set(:@rows, c.to_a.select { |r| r.remote_account_id == account.id })
-      end
+
+    def create!(local_account:, remote_account:, direction:)
+      record = SeveredRelationship.new(local_account:, remote_account:, direction:, relationship_severance_event_id: @event_id)
+      record.save!
+      record
     end
   end
 
@@ -120,110 +75,42 @@ class SeveredRelationship
       Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
-    def find(id)
-      row = read { |db| SeveredRelationshipQueries::Find.call(db, id: id.to_i) }
-      return instantiate(row.attributes) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find SeveredRelationship with 'id'=#{id.inspect}"
+    def for_local_account(account_id)
+      read { |db| SeveredRelationshipQueries::ForLocalAccount.call(db, local_account_id: account_id) }.map { |row| instantiate(row.attributes) }
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def for_event(event_id)
+      read { |db| SeveredRelationshipQueries::ForEvent.call(db, relationship_severance_event_id: event_id) }.map { |row| instantiate(row.attributes) }
     end
 
-    def where(conditions = nil)
-      conditions = (conditions || {}).transform_keys(&:to_sym)
-      parts = []
-      binds = {}
-      conditions.each do |key, value|
-        case key
-        when :id
-          if value.is_a?(Array)
-            parts << :ids
-            binds[:ids] = value.map(&:to_i)
-          else
-            parts << :id
-            binds[:id] = value.to_i
+    def record_snapshots!(rows)
+      return if rows.empty?
+
+      write { |db| SeveredRelationshipQueries::InsertAll.call(db, rows: JSON.generate(rows), now: Time.current.floor(6)) }
+    end
+
+    def reassign_local_accounts!(old_account_id, new_account_id)
+      reassign!(SeveredRelationshipQueries::LocalAccountRows, SeveredRelationshipQueries::ReassignLocalAccount, old_account_id, new_account_id)
+    end
+
+    def reassign_remote_accounts!(old_account_id, new_account_id)
+      reassign!(SeveredRelationshipQueries::RemoteAccountRows, SeveredRelationshipQueries::ReassignRemoteAccount, old_account_id, new_account_id)
+    end
+
+    private
+
+    def reassign!(ids_query, update_query, old_account_id, new_account_id)
+      ids = read { |db| ids_query.call(db, account_id: old_account_id) }
+      ids.each do |id|
+        Account.translate_errors do
+          Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
+            update_query.call(db, id:, old_account_id:, new_account_id:, now: Time.current.floor(6))
           end
-        when :local_account_id
-          parts << :local_account_id
-          binds[:local_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :remote_account_id
-          parts << :remote_account_id
-          binds[:remote_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :local_account
-          parts << :local_account_id
-          binds[:local_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :remote_account
-          parts << :remote_account_id
-          binds[:remote_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :relationship_severance_event_id
-          parts << :event_id
-          binds[:relationship_severance_event_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :relationship_severance_event
-          parts << :event_id
-          binds[:relationship_severance_event_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :direction
-          name = value.to_s
-          parts << (name == 'active' ? :active : :passive)
-        else
-          raise NotImplementedError, "unsupported SeveredRelationship filter #{key}"
         end
+      rescue Mastodon::Persistence::RecordNotUnique
+        # Leave the duplicate snapshot for the other account's teardown.
+        next
       end
-      rows = parts.empty? ? read { |db| SeveredRelationshipQueries::Collection.call(db) } : read { |db| SeveredRelationshipQueries::Collection.variant(*parts).call(db, **binds) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) }, conditions, parts, binds)
-    end
-
-    def where_not_local(conditions = {})
-      where(conditions)
-    end
-
-    def about_local_account(account)
-      where(local_account_id: account.id)
-    end
-
-    def about_remote_account(account)
-      where(remote_account_id: account.id)
-    end
-
-    def active
-      rows = read { |db| SeveredRelationshipQueries::Collection.variant(:active).call(db) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
-    end
-
-    def passive
-      rows = read { |db| SeveredRelationshipQueries::Collection.variant(:passive).call(db) }
-      Collection.new(rows.map { |row| instantiate(row.attributes) })
-    end
-
-    def insert_all(rows)
-      now = Time.current.floor(6)
-      payload = rows.map do |row|
-        attrs = row.transform_keys(&:to_sym)
-        direction = attrs[:direction].is_a?(String) || attrs[:direction].is_a?(Symbol) ? DIRECTIONS[attrs[:direction].to_s] : attrs[:direction].to_i
-        {
-          local_account_id: attrs[:local_account_id],
-          remote_account_id: attrs[:remote_account_id],
-          relationship_severance_event_id: attrs[:relationship_severance_event_id],
-          direction: direction,
-          show_reblogs: attrs[:show_reblogs],
-          notify: attrs[:notify],
-          languages: attrs[:languages] || [],
-        }
-      end
-      write { |db| SeveredRelationshipQueries::InsertAll.call(db, rows: JSON.generate(payload), now: now) }
-    end
-
-    def create(attributes = nil)
-      record = new(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil)
-      record = new(attributes)
-      record.save!
-      record
     end
   end
 
@@ -276,11 +163,6 @@ class SeveredRelationship
   end
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
-  def changed? = true
-  def has_changes_to_save? = changed?
 
   def cast_direction(value)
     return value if value.is_a?(Integer)
@@ -355,21 +237,6 @@ class SeveredRelationship
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
-  end
-
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
-  end
-
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    save
   end
 
   def destroy

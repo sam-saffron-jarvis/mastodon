@@ -46,4 +46,32 @@ RSpec.describe RelationshipSeveranceEvent do
       expect(event.affected_local_accounts.to_a).to contain_exactly(local_account)
     end
   end
+
+  it 'snapshots follow preferences and ignores repeated imports of the same directed follow' do
+    active = local_account.follow!(remote_account, reblogs: false, notify: true, languages: %w(en fr))
+    passive = remote_account.follow!(local_account)
+
+    event.import_from_active_follows!([active])
+    event.import_from_active_follows!([active])
+    event.import_from_passive_follows!([passive])
+
+    expect(SeveredRelationship.for_event(event.id)).to contain_exactly(
+      have_attributes(direction: 'active', show_reblogs: false, notify: true, languages: %w(en fr)),
+      have_attributes(direction: 'passive', show_reblogs: true, notify: false, languages: nil)
+    )
+  end
+
+  it 'visits each affected account exactly once when notification pages span multiple directions' do
+    stub_const('RelationshipSeveranceEvent::NOTIFICATION_BATCH_SIZE', 1)
+    second_account = Fabricate(:account)
+    Fabricate(:severed_relationship, relationship_severance_event: event, local_account: local_account, direction: :active)
+    Fabricate(:severed_relationship, relationship_severance_event: event, local_account: local_account, direction: :passive)
+    Fabricate(:severed_relationship, relationship_severance_event: event, local_account: second_account, direction: :active)
+    Fabricate(:severed_relationship)
+
+    batches = []
+    event.each_affected_account_id_batch { |ids| batches << ids }
+
+    expect(batches).to eq([local_account.id, second_account.id].sort.map { |id| [id] })
+  end
 end

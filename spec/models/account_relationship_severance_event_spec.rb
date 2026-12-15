@@ -28,7 +28,7 @@ RSpec.describe AccountRelationshipSeveranceEvent do
       Fabricate(:severed_relationship, relationship_severance_event: event, direction: :passive)
       Fabricate(:severed_relationship, local_account: account, direction: :passive)
 
-      record = described_class.record_for_account!(account: account, relationship_severance_event: event)
+      record = described_class.record_for_account!(account_id: account.id, relationship_severance_event_id: event.id)
 
       expect(described_class.fetch_for_account!(account.id, record.id)).to have_attributes(following_count: 2, followers_count: 1)
     end

@@ -1973,7 +1973,6 @@ class Account
       [NotificationPolicy, :account_id], [AccountStatusesCleanupPolicy, :account_id],
       [User, :account_id], [Follow, :account_id], [Follow, :target_account_id],
       [Block, :account_id], [Block, :target_account_id],
-      [SeveredRelationship, :local_account_id], [SeveredRelationship, :remote_account_id],
       [BulkImport, :account_id],
     ].each do |klass, column|
       if klass == Admin::ActionLog
@@ -2279,8 +2278,7 @@ class Account
   def passive_relationships = Follow.where(target_account_id: id)
   def block_relationships = Block.where(account_id: id)
   def blocked_by_relationships = Block.where(target_account_id: id)
-  def severed_relationships = SeveredRelationship.where(local_account_id: id)
-  def remote_severed_relationships = SeveredRelationship.where(remote_account_id: id)
+  def severed_relationships = SeveredRelationship.for_local_account(id)
   def account_aliases = AccountAlias.where(account_id: id) rescue []
 
   def tags

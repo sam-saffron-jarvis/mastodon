@@ -59,8 +59,6 @@ class DeleteAccountService < BaseService
     reports
     targeted_moderation_notes
     targeted_reports
-    severed_relationships
-    remote_severed_relationships
   ).freeze
 
   # The retired Mute model's two directions keep their entries in the lists
@@ -167,6 +165,8 @@ class DeleteAccountService < BaseService
     # This needs to happen *after* delivery of `Delete` activities is scheduled
     @account.reach_filter&.destroy
 
+    # Severance snapshots survive suspensions; both account FKs cascade on
+    # hard deletion. They have no callbacks that need a row-by-row teardown.
     @account.destroy unless keep_account_record?
   end
 
@@ -406,12 +406,12 @@ class DeleteAccountService < BaseService
   def record_severed_relationships!
     return if relationship_severance_event.nil?
 
-    @account.active_relationships.in_batches do |follows|
+    each_purge_batch(AccountPurgeQueries::OutgoingFollows, Follow) do |follows|
       # NOTE: these follows are passive with regards to the local accounts
       relationship_severance_event.import_from_passive_follows!(follows)
     end
 
-    @account.passive_relationships.in_batches do |follows|
+    each_purge_batch(AccountPurgeQueries::IncomingFollows, Follow) do |follows|
       # NOTE: these follows are active with regards to the local accounts
       relationship_severance_event.import_from_active_follows!(follows)
     end
