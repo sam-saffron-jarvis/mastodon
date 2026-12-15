@@ -54,14 +54,16 @@ RSpec.describe Importer::StatusesIndexImporter do
     before do
       account = Fabricate(:account, indexable: false)
       remote_uri = 'https://remote.example/status'
-      Status.unscoped.insert_all!([
+      rows = [
         { id: -8, local: true, uri: remote_uri, reblog_of_id: nil, deleted_at: nil, visibility: :private },
         { id: -7, local: true, uri: nil, reblog_of_id: nil, deleted_at: Time.current, visibility: :public },
         { id: -6, local: false, uri: "#{remote_uri}/original", reblog_of_id: nil, deleted_at: nil, visibility: :public },
         { id: 0, local: true, uri: nil, reblog_of_id: -6, deleted_at: nil, visibility: :public },
         { id: large_id, local: nil, uri: nil, reblog_of_id: nil, deleted_at: nil, visibility: :unlisted },
         { id: large_id + 1, local: false, uri: nil, reblog_of_id: nil, deleted_at: nil, visibility: :direct },
-      ].map { |row| row.merge(account_id: account.id) })
+      ]
+      # Preserve legacy locality flags instead of letting status validation normalize them.
+      rows.each { |row| Status.new(row.merge(account: account)).save!(validate: false) }
       allow(importer).to receive(:in_work_unit)
     end
 
@@ -71,6 +73,26 @@ RSpec.describe Importer::StatusesIndexImporter do
       expect(importer).to have_received(:in_work_unit).with([-8, -6]).ordered
       expect(importer).to have_received(:in_work_unit).with([large_id, large_id + 1]).ordered
       expect(importer).to have_received(:in_work_unit).exactly(2).times
+    end
+  end
+
+  describe 'local mention candidates' do
+    it 'scans active local mentions across pages without including silent or remote recipients' do
+      author = Fabricate(:account, domain: 'remote.example')
+      local_recipient = Fabricate(:account)
+      remote_recipient = Fabricate(:account, domain: 'elsewhere.example')
+      first, silent, remote, last = Fabricate.times(4, :status, account: author)
+      Fabricate(:mention, account: local_recipient, status: first)
+      Fabricate(:mention, account: local_recipient, status: silent, silent: true)
+      Fabricate(:mention, account: remote_recipient, status: remote)
+      Fabricate(:mention, account: local_recipient, status: last)
+      importer = described_class.new(batch_size: 1, executor: Concurrent::ImmediateExecutor.new)
+      batches = []
+      allow(importer).to receive(:in_work_unit) { |ids| batches << ids }
+
+      importer.import!
+
+      expect(batches).to eq([[first.id], [last.id]])
     end
   end
 end
