@@ -1265,6 +1265,18 @@ class User
     save(validate: false)
   end
 
+  def update_column(name, value)
+    update_columns(name => value)
+  end
+
+  def update_columns(attributes)
+    assign_attributes(attributes)
+    binds = attributes_for_database.except(:created_at).merge(id: id, updated_at: updated_at&.floor(6))
+    self.class.write { |db| UserQueries::UpdateAll.call(db, **binds) }
+    changes_applied
+    true
+  end
+
   def increment(name, by = 1)
     public_send(:"#{name}=", public_send(name).to_i + by)
   end

@@ -6,6 +6,7 @@ module Doorkeeper
   # Plain ActiveModel value object replacing Doorkeeper's ActiveRecord
   # AccessToken model. All SQL lives in DoorkeeperQueries::AccessTokenQueries.
   class AccessToken
+    extend PlainModelTransaction
     include ActiveModel::Model
     include ActiveModel::Attributes
     include ActiveModel::Validations::Callbacks
@@ -419,15 +420,36 @@ module Doorkeeper
       def ignored_columns = []
       def primary_key = 'id'
 
-      def connection_pool = nil
       def current_scope = nil
       def global_current_scope = nil
       def default_scopes? = false
       def scope_attributes? = false
-      def current_role = nil
-      def current_shard = nil
-      def current_preventing_writes = true
+      def current_role
+        return nil if Mastodon::QsqlRuntime.ar_free?
+
+        ActiveRecord::Base.current_role if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_role)
+      end
+
+      def current_shard
+        return nil if Mastodon::QsqlRuntime.ar_free?
+
+        ActiveRecord::Base.current_shard if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_shard)
+      end
+
+      def current_preventing_writes
+        return true if Mastodon::QsqlRuntime.ar_free?
+
+        ActiveRecord::Base.current_preventing_writes if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_preventing_writes)
+      end
       def refresh_token_revoked_on_use? = false
+
+      def cache(&block)
+        if !Mastodon::QsqlRuntime.ar_free? && defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:cache)
+          ActiveRecord::Base.cache(&block)
+        else
+          yield
+        end
+      end
 
       def instantiate(attributes)
         return if attributes.nil?
@@ -975,6 +997,17 @@ module Doorkeeper
     def update_attribute(name, value)
       public_send(:"#{name}=", value)
       save(validate: false)
+    end
+
+    def update_column(name, value)
+      update_columns(name => value)
+    end
+
+    def update_columns(attributes)
+      assign_attributes(attributes)
+      self.class.write { |db| DoorkeeperQueries::AccessTokenQueries::UpdateAll.call(db, **update_binds.merge(id: id)) }
+      @original_attributes = current_attributes
+      true
     end
 
     def transaction(&block)

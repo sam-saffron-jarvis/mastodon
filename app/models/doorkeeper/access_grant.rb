@@ -4,6 +4,7 @@ module Doorkeeper
   # Plain ActiveModel value object replacing Doorkeeper's ActiveRecord
   # AccessGrant model. All SQL lives in DoorkeeperQueries::AccessGrantQueries.
   class AccessGrant
+    extend PlainModelTransaction
     include ActiveModel::Model
     include ActiveModel::Attributes
     include ActiveModel::Validations::Callbacks
@@ -355,14 +356,27 @@ module Doorkeeper
       def ignored_columns = []
       def primary_key = 'id'
 
-      def connection_pool = nil
       def current_scope = nil
       def global_current_scope = nil
       def default_scopes? = false
       def scope_attributes? = false
-      def current_role = nil
-      def current_shard = nil
-      def current_preventing_writes = true
+      def current_role
+        return nil if Mastodon::QsqlRuntime.ar_free?
+
+        ActiveRecord::Base.current_role if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_role)
+      end
+
+      def current_shard
+        return nil if Mastodon::QsqlRuntime.ar_free?
+
+        ActiveRecord::Base.current_shard if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_shard)
+      end
+
+      def current_preventing_writes
+        return true if Mastodon::QsqlRuntime.ar_free?
+
+        ActiveRecord::Base.current_preventing_writes if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_preventing_writes)
+      end
 
       def instantiate(attributes)
         return if attributes.nil?
