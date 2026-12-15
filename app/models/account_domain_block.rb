@@ -87,6 +87,21 @@ class AccountDomainBlock
     def preload(*) = self
     def references(*) = self
 
+    def <<(record)
+      owner_id = @conditions.fetch(:account_id)
+      raise ArgumentError, 'expected an AccountDomainBlock' unless record.is_a?(AccountDomainBlock)
+
+      previous_owner_id = record.account_id
+      record.account = Account.find(owner_id)
+      record.save!
+      if previous_owner_id && previous_owner_id != owner_id
+        Rails.cache.delete("exclude_domains_for:#{previous_owner_id}")
+        Rails.cache.delete(['exclude_domains', previous_owner_id, record.domain])
+        Rails.cache.delete("follow_recommendations/#{previous_owner_id}")
+      end
+      self
+    end
+
     def build(attributes = {})
       attrs = attributes.to_h.symbolize_keys
       attrs[:account_id] ||= @conditions[:account_id] if @conditions[:account_id]

@@ -10,6 +10,9 @@ class Account
   extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveSupport::Callbacks
+  include Paperclip::Callbacks
+  include Paperclip::Validators
   include Redisable
 
   BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
@@ -1209,6 +1212,7 @@ class Account
     @new_record = true
     @destroyed = false
     @preloaded = {}
+    @avatar_attachment = @header_attachment = nil
     super()
     @original_attributes = current_attributes
     assign_attributes(attributes) if attributes
@@ -1233,6 +1237,7 @@ class Account
   def initialize_copy(other)
     super
     @preloaded = other.instance_variable_get(:@preloaded).dup
+    @avatar_attachment = @header_attachment = nil
   end
 
   def [](attribute)
@@ -1495,15 +1500,11 @@ class Account
     save!
   rescue Mastodon::Persistence::RecordInvalid => e
     e.record.errors.each do |err|
-      if err.attribute == :avatar
-        self.avatar_file_name = nil
-        self.avatar_content_type = nil
-        self.avatar_file_size = nil
+      if %i(avatar avatar_content_type avatar_file_size).include?(err.attribute)
+        self.avatar = nil
         self.avatar_remote_url = nil
-      elsif err.attribute == :header
-        self.header_file_name = nil
-        self.header_content_type = nil
-        self.header_file_size = nil
+      elsif %i(header header_content_type header_file_size).include?(err.attribute)
+        self.header = nil
         self.header_remote_url = nil
       end
     end
@@ -1570,7 +1571,6 @@ class Account
   def valid_for_save?
     normalize_before_validation
     run_before_validation
-    prepare_attachment_fields
     valid?(new_record? ? :create : :update)
   end
 
@@ -1597,6 +1597,13 @@ class Account
   validates :domain, exclusion: { in: [''] }
   validate :validate_attribution_domains, if: -> { local? && will_save_change_to_attribution_domains? }
   validate :validate_domain_format
+  define_paperclip_callbacks :post_process, :avatar_post_process, :header_post_process, :avatar_validate, :header_validate
+  validates_attachment_content_type :avatar, content_type: Avatar::AVATAR_IMAGE_MIME_TYPES
+  validates_attachment_content_type :header, content_type: Header::HEADER_IMAGE_MIME_TYPES
+  validates_attachment_size :avatar, less_than: Avatar::AVATAR_LIMIT
+  validates_attachment_size :header, less_than: Header::HEADER_LIMIT
+  validates_media_type_spoof_detection :avatar, if: -> { @avatar_attachment&.dirty? }
+  validates_media_type_spoof_detection :header, if: -> { @header_attachment&.dirty? }
   validate :validate_attachment_limits
 
   def validate_unique_username
@@ -1667,23 +1674,14 @@ class Account
   end
 
   def validate_attachment_limits
-    validate_one_attachment(:avatar, Avatar::AVATAR_IMAGE_MIME_TYPES, Avatar::AVATAR_LIMIT)
-    validate_one_attachment(:header, Header::HEADER_IMAGE_MIME_TYPES, Header::HEADER_LIMIT)
+    @avatar_attachment&.send(:flush_errors)
+    @header_attachment&.send(:flush_errors)
     if local? && will_save_change_to_avatar_description?
       errors.add(:avatar_description, :too_long, count: Avatar::MAX_DESCRIPTION_LENGTH) if avatar_description.to_s.size > Avatar::MAX_DESCRIPTION_LENGTH
     end
     if local? && will_save_change_to_header_description?
       errors.add(:header_description, :too_long, count: Header::MAX_DESCRIPTION_LENGTH) if header_description.to_s.size > Header::MAX_DESCRIPTION_LENGTH
     end
-  end
-
-  def validate_one_attachment(name, mime_types, limit)
-    content_type = public_send(:"#{name}_content_type")
-    size = public_send(:"#{name}_file_size")
-    if content_type.present? && !mime_types.include?(content_type)
-      errors.add(name, :invalid)
-    end
-    errors.add(name, :too_long, count: limit) if size.present? && size > limit
   end
 
   # ---------------------------------------------------------------------------
@@ -1718,49 +1716,9 @@ class Account
 
   def run_before_validation; end
 
-  def prepare_attachment_fields
-    return unless @pending_attachments
-
-    @pending_attachments.each do |name, io|
-      next if io.nil?
-
-      assign_attachment_columns(name, io)
-    end
-    @pending_attachments = nil
-  end
-
-  def assign_attachment_columns(name, io)
-    filename = if io.respond_to?(:original_filename)
-                 io.original_filename
-               elsif io.respond_to?(:path)
-                 File.basename(io.path.to_s)
-               else
-                 "#{name}"
-               end
-    content_type = if io.respond_to?(:content_type)
-                     io.content_type
-                   else
-                     MIME::Types.type_for(filename).first&.content_type
-                   end
-    size = io.respond_to?(:size) ? io.size : nil
-    public_send(:"#{name}_file_name=", filename)
-    public_send(:"#{name}_content_type=", content_type)
-    public_send(:"#{name}_file_size=", size)
-    public_send(:"#{name}_updated_at=", Time.now.utc)
-    # Persist the file to local storage when Paperclip is configured.
-    begin
-      attachment = paperclip_attachment(name)
-      attachment.assign(io)
-      attachment.save unless attachment.queued_for_write.empty?
-    rescue StandardError => e
-      Rails.logger.warn("account attachment save failed for #{name}: #{e.class}: #{e.message}")
-    end
-  end
-
   def insert_record
     self.created_at ||= Time.current.floor(6)
     self.updated_at ||= Time.current.floor(6)
-    run_before_create
     binds = attributes_for_database
     row = self.class.write do |db|
       if id.present?
@@ -1844,10 +1802,6 @@ class Account
     true
   end
 
-  def run_before_create
-    prepare_attachment_fields
-  end
-
   def generate_keys
     return unless local? && public_key.blank? && keypairs.empty?
 
@@ -1862,6 +1816,8 @@ class Account
   end
 
   def run_after_save
+    @avatar_attachment.save if @avatar_attachment&.dirty?
+    @header_attachment.save if @header_attachment&.dirty?
     if association(:account_stat).loaded? && account_stat&.changed?
       account_stat.save
     end
@@ -2970,145 +2926,37 @@ class Account
   end
 
   # ---------------------------------------------------------------------------
-  # Attachments (Paperclip-compatible adapter)
+  # Use the account itself for interpolation. An anonymous adapter has neither
+  # a model name nor an id and cannot generate stock storage paths or URLs.
   # ---------------------------------------------------------------------------
 
-  class Attachment
-    def initialize(account, name)
-      @account = account
-      @name = name
+  extend Avatar::ClassMethods
+  extend Header::ClassMethods
+
+  def self.attachment_definitions
+    @attachment_definitions ||= %i(avatar header).index_with do |name|
+      {
+        styles: ->(file) { send(:"#{name}_styles", file) },
+        convert_options: { all: '+profile "!icc,*" +set date:modify +set date:create +set date:timestamp' },
+        processors: [:lazy_thumbnail],
+      }
     end
-
-    def paperclip
-      @paperclip ||= begin
-        klass = Class.new do
-          def initialize(account, name)
-            @account = account
-            @name = name
-          end
-
-          def instance_read(key)
-            @account.public_send("#{@name}_#{key}")
-          end
-
-          def instance_write(key, value)
-            @account.public_send("#{@name}_#{key}=", value)
-          end
-        end
-        adapter = klass.new(@account, @name)
-        options = Paperclip::Attachment.default_options.merge(styles_for)
-        Paperclip::Attachment.new(@name, adapter, options)
-      rescue StandardError
-        nil
-      end
-    end
-
-    def name = @name
-
-    def styles_for
-      if @name == :avatar
-        { styles: { original: { geometry: '400x400#', file_geometry_parser: FastGeometryParser } } }
-      else
-        { styles: { original: { pixels: 750_000, file_geometry_parser: FastGeometryParser } } }
-      end
-    end
-
-    def url(style = :original)
-      if paperclip
-        paperclip.url(style)
-      else
-        @account.public_send("#{@name}_remote_url").presence || "/system/accounts/#{@name}s/#{@account.id}/original/#{@account.public_send("#{@name}_file_name")}"
-      end
-    end
-
-    def default_url
-      paperclip ? paperclip.default_url : '/avatars/original/missing.png'
-    end
-
-    def path(style = :original)
-      paperclip&.path(style) || ''
-    end
-
-    def content_type
-      @account.public_send("#{@name}_content_type")
-    end
-
-    def styles
-      paperclip ? paperclip.styles : { original: {} }
-    end
-
-    def style_name_as_path(style)
-      paperclip&.style_name_as_path(style) || "#{@name}/#{style}/#{@account.public_send("#{@name}_file_name")}"
-    end
-
-    def blank?
-      @account.public_send("#{@name}_file_name").blank? && @account.public_send("#{@name}_remote_url").blank? && @account.public_send("#{@name}_content_type").blank?
-    end
-
-    def present? = !blank?
-    def exists? = !@account.public_send("#{@name}_file_name").blank?
-    def assigned? = present?
-
-    def assign(io)
-      return if io.nil?
-
-      @account.send(:assign_attachment_columns, @name, io)
-    end
-
-    def save
-      paperclip&.save
-    end
-
-    def destroy
-      begin
-        paperclip&.destroy
-      rescue StandardError
-        nil
-      end
-      %w(file_name content_type file_size updated_at storage_schema_version).each do |suffix|
-        @account.public_send("#{@name}_#{suffix}=", nil)
-      end
-      @account.public_send("#{@name}_remote_url=", nil)
-    end
-
-    def queued_for_write
-      paperclip ? paperclip.queued_for_write : {}
-    end
-  end
-
-  def paperclip_attachment(name)
-    attachment = instance_variable_get(:"@#{name}_attachment") || instance_variable_set(:"@#{name}_attachment", Attachment.new(self, name))
-    attachment.paperclip
-  rescue StandardError
-    nil
   end
 
   def avatar
-    @avatar_attachment ||= Attachment.new(self, :avatar)
+    @avatar_attachment ||= Paperclip::Attachment.new(:avatar, self, self.class.attachment_definitions.fetch(:avatar))
   end
 
   def header
-    @header_attachment ||= Attachment.new(self, :header)
+    @header_attachment ||= Paperclip::Attachment.new(:header, self, self.class.attachment_definitions.fetch(:header))
   end
 
   def avatar=(io)
-    if io.nil?
-      avatar.destroy
-    else
-      @pending_attachments ||= {}
-      @pending_attachments[:avatar] = io
-      avatar.assign(io)
-    end
+    avatar.assign(io)
   end
 
   def header=(io)
-    if io.nil?
-      header.destroy
-    else
-      @pending_attachments ||= {}
-      @pending_attachments[:header] = io
-      header.assign(io)
-    end
+    header.assign(io)
   end
 
   def avatar?
