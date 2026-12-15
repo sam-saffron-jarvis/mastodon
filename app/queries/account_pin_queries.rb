@@ -6,22 +6,41 @@ module AccountPinQueries
   COLUMNS = 'id, account_id, target_account_id, created_at, updated_at'
 
   Find = one "SELECT #{COLUMNS} FROM account_pins WHERE id = :id LIMIT 1"
-  Count = value 'SELECT COUNT(*) FROM account_pins'
-
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM account_pins
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*target_account_id*/ /*target_account_ids*/
-    /*order_id_asc*/ /*order_id_desc*/ /*limit*/
+  FindPair = one "SELECT #{COLUMNS} FROM account_pins WHERE account_id = :account_id AND target_account_id = :target_account_id"
+  EndorsedTargetIds = column(<<~SQL).skip_if_empty(:target_account_ids)
+    SELECT target_account_id FROM account_pins
+    WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
   SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND account_id = :account_id')
-    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
-    .optional(:target_account_id, 'AND target_account_id = :target_account_id')
-    .optional(:target_account_ids, 'AND target_account_id = ANY(:target_account_ids::bigint[])')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:limit, 'LIMIT :limit')
+
+  fragment :visible_endorsements, <<~SQL.squish
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(s) AS stat_attributes, to_jsonb(u) AS user_attributes
+    FROM account_pins p
+    JOIN accounts a ON a.id = p.target_account_id
+    LEFT JOIN account_stats s ON s.account_id = a.id
+    LEFT JOIN users u ON u.account_id = a.id
+    WHERE p.account_id = :account_id AND a.suspended_at IS NULL
+  SQL
+
+  VisibleEndorsements = many '{visible_endorsements} ORDER BY p.id DESC'
+  VisibleEndorsementPage = many(<<~SQL)
+    {visible_endorsements} /*before*/ /*after*/
+    ORDER BY p.target_account_id DESC LIMIT :limit
+  SQL
+  VisibleEndorsementPage.optional(:before, 'AND p.target_account_id < :max_id')
+    .optional(:after, 'AND p.target_account_id > :since_id')
+
+  TouchingAccountIds = column 'SELECT id FROM account_pins WHERE account_id = :account_id OR target_account_id = :account_id'
+  OutgoingIds = column 'SELECT id FROM account_pins WHERE account_id = :account_id ORDER BY id'
+  IncomingIds = column 'SELECT id FROM account_pins WHERE target_account_id = :account_id ORDER BY id'
+
+  ReassignOwner = exec <<~SQL
+    UPDATE account_pins SET account_id = :new_account_id, updated_at = :now
+    WHERE id = :id AND account_id = :old_account_id
+  SQL
+  ReassignTarget = exec <<~SQL
+    UPDATE account_pins SET target_account_id = :new_account_id, updated_at = :now
+    WHERE id = :id AND target_account_id = :old_account_id
+  SQL
 
   Insert = one <<~SQL
     INSERT INTO account_pins (account_id, target_account_id, created_at, updated_at)

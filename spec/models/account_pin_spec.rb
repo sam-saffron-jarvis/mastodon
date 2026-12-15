@@ -30,4 +30,44 @@ RSpec.describe AccountPin do
       end
     end
   end
+
+  describe '.visible_endorsement_page' do
+    it 'filters suspended accounts before applying target account ID cursors and loads the serializer associations' do
+      owner = Fabricate(:account)
+      older = Fabricate(:user).account
+      newer = Fabricate(:account)
+      suspended = Fabricate(:account, suspended: true)
+      # Pin creation order differs from account ID order.
+      Fabricate(:account_pin, account: owner, target_account: newer)
+      Fabricate(:account_pin, account: owner, target_account: older)
+      Fabricate(:account_pin, account: owner, target_account: suspended)
+
+      expect(described_class.visible_endorsement_page(owner.id, limit: 1, max_id: nil, since_id: older.id)).to eq([newer])
+
+      page = described_class.visible_endorsement_page(owner.id, limit: 1, max_id: newer.id, since_id: nil)
+      expect(page.map(&:id)).to eq([older.id])
+      expect(page.first.association_cached?(:user)).to be(true)
+      expect(page.first.association_cached?(:account_stat)).to be(true)
+      expect(page.first.user).to eq(older.user)
+    end
+  end
+
+  describe 'Account merge' do
+    it 'moves non-conflicting pins in both directions without replacing an existing pin' do
+      survivor = Fabricate(:account)
+      duplicate = Fabricate(:account)
+      target = Fabricate(:account)
+      outgoing = Fabricate(:account_pin, account: duplicate)
+      incoming = Fabricate(:account_pin, target_account: duplicate)
+      conflict = Fabricate(:account_pin, account: duplicate, target_account: target)
+      existing = Fabricate(:account_pin, account: survivor, target_account: target)
+
+      survivor.merge_with!(duplicate)
+
+      expect(outgoing.reload.account_id).to eq(survivor.id)
+      expect(incoming.reload.target_account_id).to eq(survivor.id)
+      expect(conflict.reload.account_id).to eq(duplicate.id)
+      expect(described_class.find_pair(survivor.id, target.id)).to eq(existing)
+    end
+  end
 end

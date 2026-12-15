@@ -95,7 +95,7 @@ class NativeGraphWrite
 
   def endorse(target)
     pair = relationship(target)
-    return true if AccountPin.exists?(**pair)
+    return true if AccountPin.find_pair(@account.id, target.id)
 
     # Only creation checks whether the actor follows the target; an existing
     # pin remains a no-op even if the relationship is no longer present.

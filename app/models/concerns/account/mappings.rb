@@ -54,10 +54,7 @@ module Account::Mappings
     end
 
     def endorsed_map(target_account_ids, account_id)
-      build_mapping(
-        AccountPin.where(account_id: account_id, target_account_id: target_account_ids),
-        :target_account_id
-      )
+      AccountPin.endorsed_target_ids(account_id, target_account_ids).index_with(true)
     end
 
     def account_note_map(target_account_ids, account_id)

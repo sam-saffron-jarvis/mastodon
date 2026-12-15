@@ -17,17 +17,14 @@ class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseControl
   end
 
   def create
-    endorsed = native_write(:account_endorse) { NativeGraphWrite.new(current_account).endorse(@account) }
-    AccountPin.find_or_create_by!(account: current_account, target_account: @account) unless endorsed
+    endorsed = !Mastodon::QsqlRuntime.ar_free? && native_write(:account_endorse) { NativeGraphWrite.new(current_account).endorse(@account) }
+    AccountPin.endorse!(current_account, @account) unless endorsed
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 
   def destroy
-    unendorsed = native_write(:account_unendorse) { NativeGraphWrite.new(current_account).unendorse(@account) }
-    unless unendorsed
-      pin = AccountPin.find_by(account: current_account, target_account: @account)
-      pin&.destroy!
-    end
+    unendorsed = !Mastodon::QsqlRuntime.ar_free? && native_write(:account_unendorse) { NativeGraphWrite.new(current_account).unendorse(@account) }
+    AccountPin.unendorse!(current_account, @account) unless unendorsed
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 
@@ -57,10 +54,11 @@ class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseControl
   end
 
   def paginated_endorsed_accounts
-    @account.endorsed_accounts.without_suspended.includes(:account_stat, :user).paginate_by_max_id(
-      limit_param(DEFAULT_ACCOUNTS_LIMIT),
-      params[:max_id],
-      params[:since_id]
+    AccountPin.visible_endorsement_page(
+      @account.id,
+      limit: limit_param(DEFAULT_ACCOUNTS_LIMIT),
+      max_id: params[:max_id],
+      since_id: params[:since_id]
     )
   end
 

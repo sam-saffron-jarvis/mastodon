@@ -373,7 +373,7 @@ class Account
       case kind
       when :followers then account.follow!(owner)
       when :following then owner.follow!(account)
-      when :endorsed then owner.account_pins.find_or_create_by!(target_account: account)
+      when :endorsed then AccountPin.endorse!(owner, account)
       end
       @loaded = nil
       self
@@ -1160,7 +1160,7 @@ class Account
     end
 
     def endorsed_map(target_account_ids, account_id)
-      AccountPin.where(account_id: account_id, target_account_id: target_account_ids).pluck(:target_account_id).index_with(true)
+      AccountPin.endorsed_target_ids(account_id, target_account_ids).index_with(true)
     end
 
     def account_note_map(target_account_ids, account_id)
@@ -1953,6 +1953,7 @@ class Account
     InstanceModerationNote.delete_for_account(id)
     collections.find_each(&:destroy!)
     collection_items.find_each(&:destroy!)
+    AccountPin.delete_links_for_account(id)
     destroy_dependent_rows
     true
   end
@@ -1961,7 +1962,6 @@ class Account
     [
       [AccountModerationNote, :account_id], [AccountModerationNote, :target_account_id],
       [AccountNote, :account_id], [AccountNote, :target_account_id],
-      [AccountPin, :account_id], [AccountPin, :target_account_id],
       [AccountWarning, :account_id], [AccountWarning, :target_account_id],
       [Admin::ActionLog, :account_id], [AccountConversation, :account_id],
       [MediaAttachment, :account_id], [Mention, :account_id],
@@ -2224,7 +2224,6 @@ class Account
   def targeted_moderation_notes = AccountModerationNote.where(target_account_id: id)
   def account_notes = AccountNote.where(account_id: id)
   def targeted_account_notes = AccountNote.where(target_account_id: id)
-  def account_pins = AccountPin.where(account_id: id)
   def endorsed_accounts
     Collection.new(kind: :endorsed, binds: { account_id: id })
   end
@@ -3015,6 +3014,12 @@ class Account
           FavouriteRepository.reattribute(other_account.id, id)
         elsif klass == NativeMute
           NativeMute.reattribute(attribute, other_account.id, id)
+        elsif klass == AccountPin
+          if attribute == :account_id
+            AccountPin.reassign_outgoing!(other_account.id, id)
+          else
+            AccountPin.reassign_incoming!(other_account.id, id)
+          end
         elsif klass == :poll_votes
           PollVoteRepository.reassign_account(other_account.id, id)
         elsif klass == :tag_follows

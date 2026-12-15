@@ -18,7 +18,6 @@ class AccountPin
   INSERT_LABEL = 'AccountPinQueries::Insert'.freeze
   DELETE_LABEL = 'AccountPinQueries::Delete'.freeze
   DELETE_BY_IDS_LABEL = 'AccountPinQueries::DeleteByIds'.freeze
-  DELETE_BY_ACCOUNT_LABEL = 'AccountPinQueries::DeleteByAccountId'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
@@ -30,213 +29,23 @@ class AccountPin
   validate :validate_follow_relationship
 
   class Collection
-    include Enumerable
-
-    def initialize(conditions = {}, order_part: nil, limit_value: nil)
-      @conditions = conditions.dup
-      @order_part = order_part
-      @limit_value = limit_value
+    def initialize(account_id:, target_account_id:)
+      @account_id = account_id
+      @target_account_id = target_account_id
     end
 
-    def where(conditions = nil, **kwargs)
-      conds = (conditions || {}).to_h.symbolize_keys.merge(kwargs)
-      dup_collection.tap { |c| c.send(:apply_conditions, conds) }
+    def count = exists? ? 1 : 0
+    def exists? = !pin.nil?
+    def sole = Array(pin).sole
+
+    def create!
+      AccountPin.create!(account_id: @account_id, target_account_id: @target_account_id)
     end
-
-    def order(ordering = nil)
-      return self if ordering.nil?
-
-      key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-      part = key.to_sym == :id && dir.to_s.downcase == 'desc' ? :order_id_desc : :order_id_asc
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@limit_value, value.to_i) }
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-
-    def build(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] ||= @conditions[:account_id] if @conditions[:account_id]
-      attrs[:target_account_id] ||= @conditions[:target_account_id] if @conditions[:target_account_id]
-      AccountPin.new(attrs)
-    end
-    alias new build
-
-    def create(attributes = {})
-      record = build(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = {})
-      record = build(attributes)
-      record.save!
-      record
-    end
-
-    def find_or_initialize_by(attributes = {})
-      find_by(attributes) || build(attributes)
-    end
-
-    def find_or_create_by!(attributes = {})
-      find_by(attributes) || create!(attributes)
-    end
-
-    def find_by(attributes = {})
-      where(attributes).first
-    end
-
-    def find_by!(attributes = {})
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin")
-    end
-
-    def find(id)
-      record = AccountPin.find(id)
-      if @conditions.empty? || matches?(record)
-        record
-      else
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}"
-      end
-    end
-
-    def exists?(conditions = nil)
-      if conditions.is_a?(Hash)
-        where(conditions).exists?
-      elsif conditions.nil?
-        !to_a.empty?
-      else
-        AccountPin.exists?(id: conditions)
-      end
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-
-    def delete_all
-      ids = to_a.map(&:id)
-      return 0 if ids.empty?
-
-      AccountPin.write(DELETE_BY_IDS_LABEL) { |db| AccountPinQueries::DeleteByIds.call(db, ids:) }
-      ids.size
-    end
-    alias destroy_all delete_all
-
-    def to_a
-      parts, binds = filter_parts_and_binds
-      parts << @order_part if @order_part
-      if @limit_value
-        parts << :limit
-        binds[:limit] = @limit_value
-      end
-      rows = AccountPin.read { |db| AccountPinQueries::Collection.variant(*parts).call(db, **binds) }
-      rows.map { |row| AccountPin.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def select(*cols) = cols.size == 1 ? pluck(cols.first) : to_a
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
 
     private
 
-    def dup_collection
-      Collection.new(@conditions, order_part: @order_part, limit_value: @limit_value)
-    end
-
-    def apply_conditions(conds)
-      conds.each do |key, value|
-        case key
-        when :id then @conditions[:id] = value.to_i
-        when :ids then @conditions[:ids] = Array(value).map(&:to_i)
-        when :account_id
-          if value.is_a?(Array)
-            @conditions.delete(:account_id)
-            @conditions[:account_ids] = value.map { |v| v.respond_to?(:id) ? v.id : v.to_i }
-          else
-            @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
-        when :account then @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :target_account_id
-          if value.is_a?(Array)
-            @conditions.delete(:target_account_id)
-            @conditions[:target_account_ids] = value.map { |v| v.respond_to?(:id) ? v.id : v.to_i }
-          else
-            @conditions[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-          end
-        when :target_account then @conditions[:target_account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        else raise ArgumentError, "unsupported AccountPin condition #{key.inspect}"
-        end
-      end
-    end
-
-    def filter_parts_and_binds
-      parts = []
-      binds = {}
-      conds = @conditions
-      if conds.key?(:id)
-        parts << :id
-        binds[:id] = conds[:id].to_i
-      end
-      if conds.key?(:ids)
-        parts << :ids
-        binds[:ids] = Array(conds[:ids]).map(&:to_i)
-      end
-      if conds.key?(:account_id)
-        parts << :account_id
-        binds[:account_id] = conds[:account_id].to_i
-      end
-      if conds.key?(:account_ids)
-        parts << :account_ids
-        binds[:account_ids] = Array(conds[:account_ids]).map(&:to_i)
-      end
-      if conds.key?(:target_account_id)
-        parts << :target_account_id
-        binds[:target_account_id] = conds[:target_account_id].to_i
-      end
-      if conds.key?(:target_account_ids)
-        parts << :target_account_ids
-        binds[:target_account_ids] = Array(conds[:target_account_ids]).map(&:to_i)
-      end
-      [parts, binds]
-    end
-
-    def matches?(record)
-      @conditions.all? do |key, value|
-        case key
-        when :id then record.id == value.to_i
-        when :ids then Array(value).map(&:to_i).include?(record.id)
-        when :account_id then record.account_id == value.to_i
-        when :account_ids then Array(value).map(&:to_i).include?(record.account_id)
-        when :target_account_id then record.target_account_id == value.to_i
-        when :target_account_ids then Array(value).map(&:to_i).include?(record.target_account_id)
-        else true
-        end
-      end
+    def pin
+      AccountPin.find_pair(@account_id, @target_account_id)
     end
   end
 
@@ -270,62 +79,106 @@ class AccountPin
       end
     end
 
-    def all = Collection.new
-    alias unscoped all
-
-    def where(conditions = nil, **kwargs)
-      Collection.new.where(conditions || {}, **kwargs)
-    end
-
     def find(id)
       row = read { |db| AccountPinQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def find_pair(account_id, target_account_id)
+      row = read { |db| AccountPinQueries::FindPair.call(db, account_id:, target_account_id:) }
+      from_row(row) if row
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountPin")
+    def endorsed_target_ids(account_id, target_account_ids)
+      return [] if target_account_ids.empty?
+
+      read { |db| AccountPinQueries::EndorsedTargetIds.call(db, account_id:, target_account_ids:) }
     end
 
-    def find_or_initialize_by(attributes)
-      find_by(attributes) || new(attributes)
+    def visible_endorsements(account_id)
+      read { |db| AccountPinQueries::VisibleEndorsements.call(db, account_id:) }.map { |row| endorsed_account_from_row(row) }
     end
 
-    def find_or_create_by!(attributes)
-      find_by(attributes) || create!(attributes)
+    def visible_endorsement_page(account_id, limit:, max_id:, since_id:)
+      binds = { account_id:, limit: }
+      parts = []
+      if max_id.present?
+        parts << :before
+        binds[:max_id] = max_id.to_i
+      end
+      if since_id.present?
+        parts << :after
+        binds[:since_id] = since_id.to_i
+      end
+
+      read { |db| AccountPinQueries::VisibleEndorsementPage.variant(*parts).call(db, **binds) }.map { |row| endorsed_account_from_row(row) }
     end
 
-    def exists?(attributes = {})
-      if attributes.is_a?(Hash)
-        where(attributes).exists?
-      else
-        where(id: attributes).exists?
+    def endorse!(account, target)
+      find_pair(account.id, target.id) || create!(account:, target_account: target)
+    end
+
+    def unendorse!(account, target)
+      find_pair(account.id, target.id)&.destroy!
+    end
+
+    # The enclosing Follow delete owns the transaction and invalidates both
+    # directions of the relationship cache after it commits.
+    def delete_after_unfollow(db, account_id:, target_account_id:)
+      row = AccountPinQueries::FindPair.call(db, account_id:, target_account_id:)
+      AccountPinQueries::DeleteByIds.call(db, ids: [row.id]) if row
+    end
+
+    # Account deletion owns its cache lifecycle, just like the bulk purge.
+    def delete_links_for_account(account_id)
+      write(DELETE_BY_IDS_LABEL) do |db|
+        ids = AccountPinQueries::TouchingAccountIds.call(db, account_id:)
+        AccountPinQueries::DeleteByIds.call(db, ids:) unless ids.empty?
       end
     end
 
-    def create(attributes = {})
-      record = new(attributes)
-      record.save
-      record
+    def reassign_outgoing!(old_account_id, new_account_id)
+      reassign!(AccountPinQueries::OutgoingIds, AccountPinQueries::ReassignOwner, old_account_id, new_account_id)
+    end
+
+    def reassign_incoming!(old_account_id, new_account_id)
+      reassign!(AccountPinQueries::IncomingIds, AccountPinQueries::ReassignTarget, old_account_id, new_account_id)
     end
 
     def create!(attributes = {})
-      record = new(attributes)
-      record.save!
-      record
+      new(attributes).save!
     end
 
-    def count
-      read { |db| AccountPinQueries::Count.call(db) }
+    def where(account: nil, target_account: nil, account_id: account&.id, target_account_id: target_account&.id)
+      Collection.new(account_id:, target_account_id:)
     end
 
-    def delete_all
-      all.delete_all
+    def exists?(id)
+      !read { |db| AccountPinQueries::Find.call(db, id:) }.nil?
     end
-    alias destroy_all delete_all
+
+    private
+
+    def endorsed_account_from_row(row)
+      Account.instantiate(row.account_attributes).tap do |account|
+        account.preload_account_stat(AccountStat.instantiate(row.stat_attributes))
+        account.preload_user(User.instantiate(row.user_attributes))
+      end
+    end
+
+    def reassign!(ids_query, update_query, old_account_id, new_account_id)
+      ids = read { |db| ids_query.call(db, account_id: old_account_id) }
+      ids.each do |id|
+        Account.translate_errors do
+          Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
+            update_query.call(db, id:, old_account_id:, new_account_id:, now: Time.current.floor(6))
+          end
+        end
+      rescue Mastodon::Persistence::RecordNotUnique
+        # Leave conflicting pins on the duplicate account for its teardown.
+        next
+      end
+    end
   end
 
   def initialize(attributes = nil)

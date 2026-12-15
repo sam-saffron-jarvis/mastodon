@@ -799,7 +799,7 @@ class Follow
       Notification.find_by(activity_type: 'Follow', activity_id: id)&.destroy
       affected = query.call(db, id:)
       if affected.positive?
-        AccountPin.where(target_account_id:, account_id:).delete_all
+        AccountPin.delete_after_unfollow(db, account_id:, target_account_id:)
         account&.decrement_count!(:following_count)
         target_account&.decrement_count!(:followers_count)
         transaction.after_commit { invalidate_caches }
