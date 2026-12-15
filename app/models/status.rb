@@ -87,7 +87,7 @@ class Status
   attr_accessor :override_timestamps
 
   def visibility
-    VISIBILITIES[visibility_value || 0]
+    VISIBILITIES[visibility_value] if visibility_value && visibility_value >= 0
   end
 
   def visibility=(value)
@@ -118,6 +118,7 @@ class Status
   before_validation :set_reblog
   before_validation :set_conversation
   before_validation :set_local
+  before_validation :set_visibility, if: -> { visibility_value.nil? }
   before_validation :downgrade_quote_policy, if: -> { local? && !distributable? }
 
   def initialize(attributes = nil, account: nil, application: nil, thread: nil, reblog: nil, conversation: nil,
@@ -1264,6 +1265,11 @@ class Status
       scoped(:local)
     end
 
+    def selectable_visibilities = VISIBILITIES.first(3)
+    def distributable_visibility = where(visibility: %i(public unlisted))
+    def list_eligible_visibility = where(visibility: selectable_visibilities)
+    def not_direct_visibility = where(visibility: VISIBILITIES - ['direct'])
+
     def without_replies
       scoped(:without_replies)
     end
@@ -1712,7 +1718,6 @@ class Status
     self.spoiler_text = '' if self[:spoiler_text].nil?
     self.text = '' if self[:text].nil?
     self.quote_approval_policy = 0 if self[:quote_approval_policy].nil?
-    self.visibility_value = 0 if self[:visibility].nil?
   end
 
   def persist_status_associations!
@@ -1864,7 +1869,7 @@ class Status
       account_id: account_id, application_id: application_id, conversation_id: conversation_id,
       created_at: cast_bind_time(created_at), deleted_at: cast_bind_time(deleted_at),
       edited_at: cast_bind_time(edited_at), fetched_replies_at: cast_bind_time(fetched_replies_at),
-      language: language, local: local?, ordered_media_attachment_ids: ordered_media_attachment_ids,
+      language: language, local: self[:local], ordered_media_attachment_ids: ordered_media_attachment_ids,
       poll_id: poll_id, quote_approval_policy: quote_approval_policy || 0,
       reblog_of_id: reblog_of_id, reply: reply? || false, sensitive: sensitive?,
       spoiler_text: spoiler_text.to_s, text: text.to_s, trendable: self[:trendable],
@@ -1952,6 +1957,10 @@ class Status
     return if reply? || conversation.nil? || conversation.parent_status_id.present?
 
     conversation.update!(parent_status: self, parent_account: account)
+  end
+
+  def set_visibility
+    self.visibility = reblog&.visibility || (account&.locked? ? :private : :public)
   end
 
   def set_local
