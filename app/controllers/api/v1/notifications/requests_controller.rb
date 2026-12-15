@@ -52,47 +52,8 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
 
   private
 
-  def doorkeeper_token
-    return @doorkeeper_token if @native_notification_request_auth
-    return super if defined?(@doorkeeper_token) || !NativeApiAuth.request_snapshot_present?(request)
-
-    case action_name
-    when 'index'
-      return super unless NativeNotificationRequest.index_request?(request)
-    when 'show'
-      id = NativeNotificationRequest.show_request_id(request)
-      return super unless id
-    when 'accept', 'dismiss'
-      id = NativeNotificationRequest.write_request_id(request)
-      return super unless id
-    else
-      return super
-    end
-
-    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
-    return super unless snapshot
-
-    @native_notification_request_auth = true
-    @native_notification_request_id = id
-    @native_api_auth_lookup = snapshot.lookup(status_create: true)
-    @doorkeeper_token = @native_api_auth_lookup.token
-  end
-
-  def track_access_token_last_use(token)
-    return super unless @native_notification_request_auth && token.resource_owner_id
-
-    NativeApiAuth.track_guarded_last_use(token, request)
-  end
-
   def load_requests
-    requests = NotificationRequest.where(account: current_account).without_suspended.includes(:last_status, from_account: [:account_stat, :user]).to_a_paginated_by_id(
-      limit_param(DEFAULT_ACCOUNTS_LIMIT),
-      params_slice(:max_id, :since_id, :min_id)
-    )
-
-    NotificationRequest.preload_cache_collection(requests) do |statuses|
-      preload_collection(statuses, Status)
-    end
+    NotificationRequests.page(current_account.id, limit_param(DEFAULT_ACCOUNTS_LIMIT), params_slice(:max_id, :since_id, :min_id))
   end
 
   def relationships
@@ -100,16 +61,11 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
   end
 
   def set_request
-    if @native_notification_request_id && (selected = NativeNotificationRequest.find(current_account, @native_notification_request_id))
-      @request = selected.first || raise(Mastodon::Persistence::RecordNotFound)
-      return
-    end
-
-    @request = NotificationRequest.where(account: current_account).find(params[:id])
+    @request = NotificationRequests.find_owned(current_account.id, params[:id])
   end
 
   def set_requests
-    @requests = NotificationRequest.where(account: current_account, id: Array(params[:id]).uniq.map(&:to_i))
+    @requests = NotificationRequests.selected(current_account.id, Array(params[:id]).uniq.map(&:to_i))
   end
 
   def next_path

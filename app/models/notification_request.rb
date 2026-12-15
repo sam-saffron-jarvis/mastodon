@@ -419,14 +419,6 @@ class NotificationRequest
     end
   end
 
-  def self.preload_cache_collection(requests)
-    cached_statuses_by_id = yield(requests.filter_map(&:last_status)).index_by(&:id)
-
-    requests.each do |request|
-      request.last_status = cached_statuses_by_id[request.last_status_id] unless request.last_status_id.nil?
-    end
-  end
-
   def account=(value)
     @account = value
     self.account_id = value&.id
@@ -440,6 +432,10 @@ class NotificationRequest
   def last_status=(value)
     @last_status = value
     self.last_status_id = value&.id
+  end
+
+  def preload_last_status(status)
+    @last_status = status
   end
 
   def account
