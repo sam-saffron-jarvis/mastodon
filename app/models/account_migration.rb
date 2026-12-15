@@ -15,6 +15,7 @@
 class AccountMigration
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Validations::Callbacks
   include Redisable
   include Lockable
   extend ActiveModel::Naming
@@ -37,194 +38,24 @@ class AccountMigration
 
   attr_accessor :current_password
 
+  before_validation :set_target_account, if: -> { acct.present? }
+  before_validation :set_followers_count
+
   validates :acct, presence: true, domain: { acct: true }
   validate :validate_migration_cooldown
   validate :validate_target_account
 
   class Collection
-    include Enumerable
-
-    def initialize(conditions = {}, order_part: nil, limit_value: nil, offset_value: nil)
-      @conditions = conditions.dup
-      @order_part = order_part
-      @limit_value = limit_value
-      @offset_value = offset_value
+    def initialize(account)
+      @account = account
     end
 
-    def where(conditions = nil, **kwargs)
-      conds = (conditions || {}).to_h.symbolize_keys.merge(kwargs)
-      dup_collection.tap { |c| c.send(:apply_conditions, conds) }
+    def last
+      AccountMigration.latest_for_account(@account.id)
     end
 
-    def within_cooldown
-      where(created_at_gte: AccountMigration.cooldown_duration_ago)
-    end
-
-    def order(ordering = nil)
-      return self if ordering.nil?
-
-      key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-      part = key.to_sym == :id && dir.to_s.downcase == 'desc' ? :order_id_desc : :order_id_asc
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@limit_value, value.to_i) }
-    end
-
-    def offset(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@offset_value, value.to_i) }
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-
-    def build(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] ||= @conditions[:account_id] if @conditions[:account_id]
-      AccountMigration.new(attrs)
-    end
-    alias new build
-
-    def create(attributes = {})
-      record = build(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = {})
-      record = build(attributes)
-      record.save!
-      record
-    end
-
-    def find_or_initialize_by(attributes = {})
-      find_by(attributes) || build(attributes)
-    end
-
-    def find_or_create_by!(attributes = {})
-      find_by(attributes) || create!(attributes)
-    end
-
-    def find_by(attributes = {})
-      where(attributes).first
-    end
-
-    def find_by!(attributes = {})
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountMigration")
-    end
-
-    def find(id)
-      record = AccountMigration.find(id)
-      if @conditions.empty? || matches?(record)
-        record
-      else
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountMigration with 'id'=#{id.inspect}"
-      end
-    end
-
-    def exists?(conditions = nil)
-      if conditions.is_a?(Hash)
-        where(conditions).exists?
-      elsif conditions.nil?
-        !to_a.empty?
-      else
-        AccountMigration.exists?(id: conditions)
-      end
-    end
-
-    def to_a
-      parts, binds = filter_parts_and_binds
-      parts << @order_part if @order_part
-      if @limit_value
-        parts << :limit
-        binds[:limit] = @limit_value
-      end
-      if @offset_value
-        parts << :offset
-        binds[:offset] = @offset_value
-      end
-      rows = AccountMigration.read { |db| AccountMigrationQueries::Collection.variant(*parts).call(db, **binds) }
-      rows.map { |row| AccountMigration.from_row(row) }
-    end
-    alias to_ary to_a
-
-    def each(&block)
-      return to_a.each unless block
-
-      to_a.each(&block)
-    end
-
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block) = args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def delete_all
-      to_a.each(&:destroy)
-    end
-    alias destroy_all delete_all
-
-    private
-
-    def dup_collection
-      Collection.new(@conditions, order_part: @order_part, limit_value: @limit_value, offset_value: @offset_value)
-    end
-
-    def apply_conditions(conds)
-      conds.each do |key, value|
-        case key
-        when :id then @conditions[:id] = value.to_i
-        when :ids then @conditions[:ids] = Array(value).map(&:to_i)
-        when :account_id then @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :account then @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :created_at
-          if value.is_a?(Range) && value.begin
-            @conditions[:created_at_gte] = value.begin
-          else
-            raise ArgumentError, "unsupported AccountMigration created_at #{value.inspect}"
-          end
-        when :created_at_gte then @conditions[:created_at_gte] = value
-        else raise ArgumentError, "unsupported AccountMigration condition #{key.inspect}"
-        end
-      end
-    end
-
-    def filter_parts_and_binds
-      parts = []
-      binds = {}
-      conds = @conditions
-      if conds.key?(:id)
-        parts << :id
-        binds[:id] = conds[:id].to_i
-      end
-      if conds.key?(:ids)
-        parts << :ids
-        binds[:ids] = Array(conds[:ids]).map(&:to_i)
-      end
-      if conds.key?(:account_id)
-        parts << :account_id
-        binds[:account_id] = conds[:account_id].to_i
-      end
-      if conds.key?(:created_at_gte)
-        parts << :created_at_gte
-        binds[:created_after] = conds[:created_at_gte]
-      end
-      [parts, binds]
-    end
-
-    def matches?(record)
-      @conditions.all? do |key, value|
-        case key
-        when :id then record.id == value.to_i
-        when :account_id then record.account_id == value.to_i
-        else true
-        end
-      end
+    def create!(acct:)
+      AccountMigration.record_operator_move!(account: @account, acct:)
     end
   end
 
@@ -262,62 +93,47 @@ class AccountMigration
       Time.current - COOLDOWN_PERIOD
     end
 
-    def within_cooldown
-      Collection.new.within_cooldown
-    end
-
-    def all = Collection.new
-    alias unscoped all
-
-    def where(conditions = nil, **kwargs)
-      Collection.new.where(conditions || {}, **kwargs)
-    end
-
     def find(id)
       row = read { |db| AccountMigrationQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountMigration with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    def history_for_account(account_id)
+      rows = read { |db| AccountMigrationQueries::HistoryForAccount.call(db, account_id:) }
+      rows.map do |row|
+        from_row(row).tap { |migration| migration.target_account = Account.instantiate(row.target_attributes) }
+      end
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountMigration")
+    def latest_for_account(account_id)
+      row = read { |db| AccountMigrationQueries::LatestForAccount.call(db, account_id:) }
+      from_row(row) if row
     end
 
-    def find_or_initialize_by(attributes)
-      find_by(attributes) || new(attributes)
+    def cooldown_for_account(account_id)
+      row = read { |db| AccountMigrationQueries::CooldownForAccount.call(db, account_id:, created_after: cooldown_duration_ago) }
+      from_row(row) if row
     end
 
-    def find_or_create_by!(attributes)
-      find_by(attributes) || create!(attributes)
+    def delivery_record(id)
+      row = read { |db| AccountMigrationQueries::DeliveryRecord.call(db, id:) }
+      return unless row
+
+      from_row(row).tap do |migration|
+        migration.account = Account.instantiate(row.source_attributes)
+        migration.target_account = Account.instantiate(row.target_attributes)
+      end
     end
 
-    def exists?(attributes = {})
-      where(attributes).exists?
+    def record_operator_move!(account:, acct:)
+      migration = new(account:, acct:)
+      migration.record_under_lock!
+      migration
     end
 
-    def create(attributes = {})
-      record = new(attributes)
-      record.save
-      record
+    def delete_history_for_account(account_id)
+      write(DELETE_BY_ACCOUNT_LABEL) { |db| AccountMigrationQueries::DeleteByAccountId.call(db, account_id:) }
     end
-
-    def create!(attributes = {})
-      record = new(attributes)
-      record.save!
-      record
-    end
-
-    def count
-      read { |db| AccountMigrationQueries::Count.call(db) }
-    end
-
-    def delete_all
-      all.each(&:destroy)
-    end
-    alias destroy_all delete_all
   end
 
   def initialize(attributes = nil)
@@ -374,12 +190,6 @@ class AccountMigration
     self.target_account_id = value&.id
   end
 
-  def valid?(context = nil)
-    set_target_account if acct.present?
-    set_followers_count
-    super
-  end
-
   def save_with_challenge(current_user)
     if current_user.encrypted_password.present?
       errors.add(:current_password, :invalid) unless current_user.valid_password?(current_password)
@@ -389,9 +199,16 @@ class AccountMigration
 
     return false unless errors.empty?
 
-    with_redis_lock("account_migration:#{account.id}") do
-      save
-    end
+    record_under_lock!
+    true
+  rescue Mastodon::Persistence::RecordInvalid
+    false
+  end
+
+  def record_under_lock!
+    # Validation reads the current cooldown while the same source-account
+    # lock used by both the settings form and the operator command is held.
+    with_redis_lock("account_migration:#{account_id}") { save! }
   end
 
   def cooldown_at
@@ -431,16 +248,6 @@ class AccountMigration
 
     assign_row(row)
     self
-  end
-
-  def update(attributes = nil, **keywords)
-    attrs = attributes.nil? ? keywords : (keywords.empty? ? attributes : attributes.to_h.merge(keywords))
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -499,7 +306,7 @@ class AccountMigration
   end
 
   def validate_migration_cooldown
-    errors.add(:base, I18n.t('migrations.errors.on_cooldown')) if account && account.migrations.within_cooldown.exists?
+    errors.add(:base, I18n.t('migrations.errors.on_cooldown')) if account_id && self.class.cooldown_for_account(account_id)
   end
 
   def mark_persisted!

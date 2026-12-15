@@ -7,8 +7,10 @@ class ActivityPub::MoveDistributionWorker
   sidekiq_options queue: 'push'
 
   def perform(migration_id)
-    @migration = AccountMigration.find(migration_id)
-    @account   = @migration.account
+    @migration = AccountMigration.delivery_record(migration_id)
+    return true unless @migration
+
+    @account = @migration.account
 
     ActivityPub::DeliveryWorker.push_bulk(inboxes, limit: 1_000) do |inbox_url|
       [signed_payload, @account.id, inbox_url]

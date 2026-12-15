@@ -71,4 +71,27 @@ RSpec.describe AccountMigration do
       it { is_expected.to be_negative }
     end
   end
+
+  describe 'migration history and cooldown reads' do
+    it 'returns only the owner’s history in reverse ID order and keeps the last move on cooldown' do
+      account = Fabricate(:account)
+      previous = Fabricate(:account_migration, account: account, created_at: 60.days.ago)
+      recent = Fabricate(:account_migration, account: account, created_at: 1.day.ago)
+      Fabricate(:account_migration, created_at: 1.day.ago)
+
+      history = described_class.history_for_account(account.id)
+      expect(history.map(&:id)).to eq([recent.id, previous.id])
+      expect(history.first.target_account).to eq(recent.target_account)
+      expect(described_class.cooldown_for_account(account.id)).to eq(recent)
+    end
+
+    it 'keeps history but does not distribute a Move when the destination is deleted' do
+      migration = Fabricate(:account_migration)
+      Account.where(id: migration.target_account_id).delete_all
+
+      history = described_class.history_for_account(migration.account_id)
+      expect(history.sole).to have_attributes(acct: migration.acct, target_account: nil)
+      expect(described_class.delivery_record(migration.id)).to be_nil
+    end
+  end
 end

@@ -31,11 +31,11 @@ class Settings::MigrationsController < Settings::BaseController
   end
 
   def set_migrations
-    @migrations = current_account.migrations.includes(:target_account).order(id: :desc).reject(&:new_record?)
+    @migrations = AccountMigration.history_for_account(current_account.id)
   end
 
   def set_cooldown
-    @cooldown = current_account.migrations.within_cooldown.first
+    @cooldown = AccountMigration.cooldown_for_account(current_account.id)
   end
 
   def on_cooldown?

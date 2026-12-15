@@ -1951,6 +1951,7 @@ class Account
     AccountPin.delete_links_for_account(id)
     AccountNote.delete_links_for_account(id)
     AccountReachFilter.remove_for_account(id)
+    AccountMigration.delete_history_for_account(id)
     destroy_dependent_rows
     true
   end
@@ -1961,7 +1962,7 @@ class Account
       [AccountWarning, :account_id], [AccountWarning, :target_account_id],
       [Admin::ActionLog, :account_id], [AccountConversation, :account_id],
       [MediaAttachment, :account_id], [Mention, :account_id],
-      [AccountMigration, :account_id], [NotificationPermission, :account_id],
+      [NotificationPermission, :account_id],
       [NotificationRequest, :account_id], [Notification, :account_id],
       [Notification, :from_account_id], [Poll, :account_id],
       [ReportNote, :account_id], [Report, :account_id], [Report, :target_account_id],
@@ -2271,8 +2272,7 @@ class Account
       association(:keypairs).target = list
     end
   end
-  def migration = AccountMigration.find_by(account_id: id)
-  def migrations = AccountMigration.where(account_id: id)
+  def migrations = AccountMigration::Collection.new(self)
   def notification_permissions = NotificationPermission.where(account_id: id)
   def notification_requests = NotificationRequest.where(account_id: id)
   def report_notes = ReportNote.where(account_id: id)

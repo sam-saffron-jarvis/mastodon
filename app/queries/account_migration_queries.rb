@@ -6,22 +6,30 @@ module AccountMigrationQueries
   COLUMNS = 'id, acct, followers_count, account_id, target_account_id, created_at, updated_at'
 
   Find = one "SELECT #{COLUMNS} FROM account_migrations WHERE id = :id LIMIT 1"
-  Count = value 'SELECT COUNT(*) FROM account_migrations'
+  LatestForAccount = one "SELECT #{COLUMNS} FROM account_migrations WHERE account_id = :account_id ORDER BY id DESC LIMIT 1"
 
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM account_migrations
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*account_ids*/ /*created_at_gte*/
-    /*order_id_asc*/ /*order_id_desc*/ /*limit*/ /*offset*/
+  HistoryForAccount = many <<~SQL
+    SELECT m.*, to_jsonb(destination) - 'private_key' AS target_attributes
+    FROM account_migrations m
+    LEFT JOIN accounts destination ON destination.id = m.target_account_id
+    WHERE m.account_id = :account_id
+    ORDER BY m.id DESC
   SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND account_id = :account_id')
-    .optional(:account_ids, 'AND account_id = ANY(:account_ids::bigint[])')
-    .optional(:created_at_gte, 'AND created_at >= :created_after')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
+
+  CooldownForAccount = one <<~SQL
+    SELECT #{COLUMNS} FROM account_migrations
+    WHERE account_id = :account_id AND created_at >= :created_after
+    ORDER BY id ASC LIMIT 1
+  SQL
+
+  DeliveryRecord = one <<~SQL
+    SELECT m.*, to_jsonb(origin) - 'private_key' AS source_attributes,
+                to_jsonb(destination) - 'private_key' AS target_attributes
+    FROM account_migrations m
+    JOIN accounts origin ON origin.id = m.account_id
+    JOIN accounts destination ON destination.id = m.target_account_id
+    WHERE m.id = :id
+  SQL
 
   Insert = one <<~SQL
     INSERT INTO account_migrations (acct, followers_count, account_id, target_account_id, created_at, updated_at)

@@ -544,7 +544,7 @@ module Mastodon::CLI
       migration = nil
 
       if options[:replay]
-        migration = account.migrations.last
+        migration = AccountMigration.latest_for_account(account.id)
         fail_with_message 'The specified account has not performed any migration' if migration.nil?
 
         fail_with_message 'The specified account is not redirecting to its last migration target. Use --force if you want to replay the migration anyway' unless options[:force] || migration.target_account_id == account.moved_to_account_id
@@ -558,8 +558,8 @@ module Mastodon::CLI
         fail_with_message 'The specified account is redirecting to a different target account. Use --force if you want to change the migration target' unless options[:force] || account.moved_to_account_id.nil? || account.moved_to_account_id == target_account.id
 
         begin
-          migration = account.migrations.create!(acct: target_account.acct)
-        rescue ActiveRecord::RecordInvalid => e
+          migration = AccountMigration.record_operator_move!(account:, acct: target_account.acct)
+        rescue Mastodon::Persistence::RecordInvalid => e
           fail_with_message "Error: #{e.message}"
         end
       end
