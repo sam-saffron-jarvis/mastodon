@@ -196,6 +196,18 @@ module StatusGraph
       self
     end
 
+    def initialize_dup(other)
+      super
+      @attributes = @attributes.deep_dup if @attributes.respond_to?(:deep_dup)
+      @extra_attributes = @extra_attributes.dup
+      self[:id] = nil if self.class.attribute_names.include?('id')
+      @new_record = true
+      @destroyed = false
+      @errors = nil
+      @saved_snapshot = nil
+      @previous_snapshot = nil
+    end
+
     def persisted? = !@new_record && !@destroyed
     def new_record? = @new_record
     def destroyed? = @destroyed
