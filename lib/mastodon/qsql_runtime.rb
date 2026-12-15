@@ -556,30 +556,48 @@ module Mastodon
             yield state[:transaction]
           end
         else
-          tx = Transaction.new
-          state = { db:, transaction: tx, depth: 1, savepoint: 0 }
-          previous = Thread.current[TX_KEY]
-          Thread.current[TX_KEY] = state
-          committed = false
-          begin
-            value = db.transaction do
-              apply_isolation(db, isolation) if isolation
-              yield tx
-            end
-            committed = true
-          ensure
-            Thread.current[TX_KEY] = previous
+          outer_transaction(db, isolation) { |tx| yield tx }
+        end
+      end
+
+      def outer_transaction(db, isolation)
+        tx = Transaction.new
+        previous = Thread.current[TX_KEY]
+        Thread.current[TX_KEY] = { db:, transaction: tx, depth: 1, savepoint: 0 }
+        phase = :writing
+        begin
+          value = db.transaction do
+            apply_isolation(db, isolation) if isolation
+            result = yield tx
+            phase = :committing
+            result
           end
-          if committed
-            tx.commit!
-          else
+          phase = :committed
+        ensure
+          Thread.current[TX_KEY] = previous
+          if phase == :committing && !commit_rejected?($!)
+            # A lost COMMIT reply proves neither outcome. Do not run either
+            # callback list (in particular, do not refund a posted quote).
+            tx.discard!
+            db.retire!
+          elsif phase != :committed
             tx.rollback!
           end
-          value
         end
-      rescue Exception
-        tx&.rollback! if defined?(tx) && tx && !committed
-        raise
+        tx.commit!
+        value
+      end
+
+      def commit_rejected?(error)
+        return true if error.is_a?(Qsql::TransactionRolledBack)
+
+        # qsql preserves PostgreSQL's original error as the translated cause.
+        pg_error = error.is_a?(PG::Error) ? error : error&.cause
+        return false unless pg_error.is_a?(PG::Error) && pg_error.result
+
+        result = pg_error.result
+        code = result.error_field(PG::PG_DIAG_SQLSTATE)
+        result.error_field(PG::PG_DIAG_SEVERITY_NONLOCALIZED) == 'ERROR' && code && !code.start_with?('08') && code != '40003'
       end
 
       def apply_isolation(db, isolation)
