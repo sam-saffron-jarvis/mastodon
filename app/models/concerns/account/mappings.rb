@@ -62,10 +62,7 @@ module Account::Mappings
     end
 
     def domain_blocking_map_by_domain(target_domains, account_id)
-      build_mapping(
-        AccountDomainBlock.where(account_id: account_id, domain: target_domains),
-        :domain
-      )
+      AccountDomainBlock.blocked_domains(account_id, target_domains).index_with(true)
     end
 
     private

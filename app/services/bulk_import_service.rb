@@ -131,10 +131,10 @@ class BulkImportService < BaseService
     domains = @import.rows.map { |row| row.data['domain'] }
 
     if @import.overwrite?
-      @account.domain_blocks.find_each do |domain_block|
+      AccountDomainBlock.each_for_account(@account.id) do |domain_block|
         domain = domains.delete(domain_block.domain)
 
-        @account.unblock_domain!(domain_block.domain) if domain.nil?
+        domain_block.destroy if domain.nil?
       end
     end
 

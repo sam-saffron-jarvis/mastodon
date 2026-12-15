@@ -87,7 +87,7 @@ module Account::Interactions
   end
 
   def block_domain!(other_domain)
-    domain_blocks.find_or_create_by!(domain: other_domain)
+    AccountDomainBlock.block!(id, other_domain)
   end
 
   def unfollow!(other_account)
@@ -109,8 +109,7 @@ module Account::Interactions
   end
 
   def unblock_domain!(other_domain)
-    block = domain_blocks.find_by(domain: normalized_domain(other_domain))
-    block&.destroy
+    AccountDomainBlock.unblock!(id, other_domain)
   end
 
   def following?(other_account, source: nil, **read_options)
@@ -166,9 +165,9 @@ module Account::Interactions
   def domain_blocking?(other_domain, source: nil)
     preloaded_relation(:domain_blocking_by_domain, other_domain) do
       if source
-        source.domain_blocking?(self, other_domain) { domain_blocks.exists?(domain: other_domain) }
+        source.domain_blocking?(self, other_domain) { AccountDomainBlock.blocked_exact?(id, other_domain) }
       else
-        domain_blocks.exists?(domain: other_domain)
+        AccountDomainBlock.blocked_exact?(id, other_domain)
       end
     end
   end

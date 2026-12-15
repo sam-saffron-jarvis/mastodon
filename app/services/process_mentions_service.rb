@@ -96,7 +96,7 @@ class ProcessMentionsService < BaseService
   end
 
   def blocked_domains_for(domains)
-    AccountDomainBlock.where(account_id: @status.account_id, domain: domains).pluck(:domain)
+    AccountDomainBlock.blocked_domains(@status.account_id, domains)
   end
 
   def blocked_account_ids_for(account_ids)

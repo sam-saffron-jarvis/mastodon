@@ -43,7 +43,7 @@ class AccountRelationshipsPresenter
   end
 
   def cold_domain_blocks(domains)
-    AccountDomainBlock.where(account_id: @current_account_id, domain: domains).pluck(:domain)
+    AccountDomainBlock.blocked_domains(@current_account_id, domains)
   end
 
   def domain_blocking_map

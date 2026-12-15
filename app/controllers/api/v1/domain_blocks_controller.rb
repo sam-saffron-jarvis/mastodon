@@ -17,7 +17,7 @@ class Api::V1::DomainBlocksController < Api::BaseController
 
   def create
     domain = domain_block_params[:domain]
-    blocked = native_write(:domain_block) { NativeGraphWrite.new(current_account).block_domain(domain) }
+    blocked = !Mastodon::QsqlRuntime.ar_free? && native_write(:domain_block) { NativeGraphWrite.new(current_account).block_domain(domain) }
     current_account.block_domain!(domain) unless blocked
     AfterAccountDomainBlockWorker.perform_async(current_account.id, domain)
     render_empty
@@ -25,7 +25,7 @@ class Api::V1::DomainBlocksController < Api::BaseController
 
   def destroy
     domain = domain_block_params[:domain]
-    unblocked = native_write(:domain_unblock) { NativeGraphWrite.new(current_account).unblock_domain(domain) }
+    unblocked = !Mastodon::QsqlRuntime.ar_free? && native_write(:domain_unblock) { NativeGraphWrite.new(current_account).unblock_domain(domain) }
     current_account.unblock_domain!(domain) unless unblocked
     render_empty
   end
@@ -33,15 +33,12 @@ class Api::V1::DomainBlocksController < Api::BaseController
   private
 
   def load_domain_blocks
-    account_domain_blocks.paginate_by_max_id(
-      limit_param(BLOCK_LIMIT),
-      params[:max_id],
-      params[:since_id]
+    AccountDomainBlock.page_for_account(
+      current_account.id,
+      limit: limit_param(BLOCK_LIMIT),
+      max_id: params[:max_id],
+      since_id: params[:since_id]
     )
-  end
-
-  def account_domain_blocks
-    current_account.domain_blocks
   end
 
   def next_path

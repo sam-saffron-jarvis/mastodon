@@ -1164,7 +1164,7 @@ class Account
     end
 
     def domain_blocking_map_by_domain(target_domains, account_id)
-      AccountDomainBlock.where(account_id: account_id, domain: target_domains).pluck(:domain).index_with(true)
+      AccountDomainBlock.blocked_domains(account_id, target_domains).index_with(true)
     end
 
     def domain_char_length
@@ -1948,6 +1948,7 @@ class Account
     AccountNote.delete_links_for_account(id)
     AccountReachFilter.remove_for_account(id)
     AccountMigration.delete_history_for_account(id)
+    AccountDomainBlock.delete_for_account(id)
     destroy_dependent_rows
     true
   end
@@ -1969,7 +1970,7 @@ class Account
       [User, :account_id], [Follow, :account_id], [Follow, :target_account_id],
       [Block, :account_id], [Block, :target_account_id],
       [SeveredRelationship, :local_account_id], [SeveredRelationship, :remote_account_id],
-      [AccountDomainBlock, :account_id], [BulkImport, :account_id],
+      [BulkImport, :account_id],
     ].each do |klass, column|
       if klass == Admin::ActionLog
         Admin::ActionLog.delete_for_account(id)
@@ -2558,7 +2559,7 @@ class Account
   end
 
   def excluded_from_timeline_domains
-    Rails.cache.fetch("exclude_domains_for:#{id}") { domain_blocks.pluck(:domain) }
+    Rails.cache.fetch("exclude_domains_for:#{id}") { AccountDomainBlock.domains_for_account(id) }
   end
 
   def preferred_inbox_url
@@ -2845,7 +2846,7 @@ class Account
   def block!(other_account, uri: nil) = block_relationships.create_with(uri: uri).find_or_create_by!(target_account: other_account)
   def mute!(other_account, notifications: nil, duration: 0) = NativeMute.mute!(self, other_account, notifications: notifications, duration: duration)
   def mute_conversation!(conversation) = NativeConversationMute.mute(id, conversation)
-  def block_domain!(other_domain) = domain_blocks.find_or_create_by!(domain: other_domain)
+  def block_domain!(other_domain) = AccountDomainBlock.block!(id, other_domain)
 
   def unfollow!(other_account)
     follow = active_relationships.find_by(target_account: other_account)
@@ -2860,10 +2861,7 @@ class Account
   def unmute!(other_account) = NativeMute.unmute!(self, other_account)
   def unmute_conversation!(conversation) = NativeConversationMute.unmute(id, conversation)
 
-  def unblock_domain!(other_domain)
-    block = domain_blocks.find_by(domain: normalized_domain(other_domain))
-    block&.destroy
-  end
+  def unblock_domain!(other_domain) = AccountDomainBlock.unblock!(id, other_domain)
 
   def following?(other_account, source: nil, **read_options)
     other_id = other_account.is_a?(Account) ? other_account.id : other_account
@@ -2909,7 +2907,11 @@ class Account
 
   def domain_blocking?(other_domain, source: nil)
     preloaded_relation(:domain_blocking_by_domain, other_domain) do
-      source ? source.domain_blocking?(self, other_domain) { domain_blocks.exists?(domain: other_domain) } : domain_blocks.exists?(domain: other_domain)
+      if source
+        source.domain_blocking?(self, other_domain) { AccountDomainBlock.blocked_exact?(id, other_domain) }
+      else
+        AccountDomainBlock.blocked_exact?(id, other_domain)
+      end
     end
   end
 

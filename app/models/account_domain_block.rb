@@ -20,8 +20,8 @@ class AccountDomainBlock
   INSERT_LABEL = 'AccountDomainBlockQueries::Insert'.freeze
   UPDATE_LABEL = 'AccountDomainBlockQueries::Update'.freeze
   DELETE_LABEL = 'AccountDomainBlockQueries::Delete'.freeze
-  DELETE_BY_IDS_LABEL = 'AccountDomainBlockQueries::DeleteByIds'.freeze
   DELETE_BY_ACCOUNT_LABEL = 'AccountDomainBlockQueries::DeleteByAccountId'.freeze
+  IMPORT_BATCH_SIZE = 1_000
 
   attribute :id, :integer, limit: 8
   attribute :domain, :string
@@ -33,288 +33,60 @@ class AccountDomainBlock
   validates :domain, presence: true, domain: true
   validate :validate_domain_uniqueness
 
-  class << self
-    def domain_variants(domain)
-      segments = domain.to_s.split('.')
-      Array.new(segments.size) { |i| segments[i..].join('.') }
-    end
-
-    def by_domain_length
-      Collection.new.by_domain_length
-    end
-  end
-
   class Collection
-    include Enumerable
-
-    def initialize(conditions = {}, order_part: nil, limit_value: nil, offset_value: nil)
-      @conditions = conditions.dup
-      @order_part = order_part
-      @limit_value = limit_value
-      @offset_value = offset_value
+    def initialize(account_id:, domain: nil)
+      @account_id = account_id
+      @domain = domain
     end
 
-    def where(conditions = nil, **kwargs)
-      conds = (conditions || {}).to_h.symbolize_keys.merge(kwargs)
-      dup_collection.tap { |c| c.send(:apply_conditions, conds) }
-    end
-
-    def by_domain_length
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, :order_domain_length_desc) }
-    end
-
-    def order(ordering = nil)
-      return self if ordering.nil?
-
-      key, dir = ordering.is_a?(Hash) ? ordering.first : [ordering, :asc]
-      part = if key.to_sym == :id && dir.to_s.downcase == 'desc'
-               :order_id_desc
-             else
-               :order_id_asc
-             end
-      dup_collection.tap { |c| c.instance_variable_set(:@order_part, part) }
-    end
-
-    def limit(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@limit_value, value.to_i) }
-    end
-
-    def offset(value)
-      dup_collection.tap { |c| c.instance_variable_set(:@offset_value, value.to_i) }
-    end
-
-    def includes(*) = self
-    def preload(*) = self
-    def references(*) = self
-
-    def <<(record)
-      owner_id = @conditions.fetch(:account_id)
-      raise ArgumentError, 'expected an AccountDomainBlock' unless record.is_a?(AccountDomainBlock)
-
-      previous_owner_id = record.account_id
-      record.account = Account.find(owner_id)
-      record.save!
-      if previous_owner_id && previous_owner_id != owner_id
-        Rails.cache.delete("exclude_domains_for:#{previous_owner_id}")
-        Rails.cache.delete(['exclude_domains', previous_owner_id, record.domain])
-        Rails.cache.delete("follow_recommendations/#{previous_owner_id}")
-      end
-      self
-    end
-
-    def build(attributes = {})
-      attrs = attributes.to_h.symbolize_keys
-      attrs[:account_id] ||= @conditions[:account_id] if @conditions[:account_id]
-      AccountDomainBlock.new(attrs)
-    end
-
-    def new(attributes = {})
-      build(attributes)
-    end
-
-    def create(attributes = {})
-      record = build(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = {})
-      record = build(attributes)
-      record.save!
-      record
-    end
-
-    def find_or_initialize_by(attributes = {})
-      find_by(attributes) || build(attributes)
-    end
-
-    def find_or_create_by!(attributes = {})
-      find_by(attributes) || create!(attributes)
-    end
-
-    def find_by(attributes = {})
-      where(attributes).first
-    end
-
-    def find_by!(attributes = {})
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDomainBlock")
-    end
-
-    def find(id)
-      record = AccountDomainBlock.find(id)
-      if @conditions.empty? || matches?(record)
-        record
-      else
-        raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDomainBlock with 'id'=#{id.inspect}"
+    def count
+      AccountDomainBlock.read do |db|
+        if @domain
+          AccountDomainBlockQueries::CountExact.call(db, account_id: @account_id, domain: @domain)
+        else
+          AccountDomainBlockQueries::CountForAccount.call(db, account_id: @account_id)
+        end
       end
     end
 
-    def exists?(conditions = nil)
-      if conditions.is_a?(Hash)
-        where(conditions).exists?
-      elsif conditions.nil?
-        !to_a.empty?
-      else
-        AccountDomainBlock.exists?(id: conditions)
+    def reload
+      rows = AccountDomainBlock.read do |db|
+        if @domain
+          AccountDomainBlockQueries::ForAccount.variant(:domain).call(db, account_id: @account_id, domain: @domain)
+        else
+          AccountDomainBlockQueries::ForAccount.call(db, account_id: @account_id)
+        end
       end
-    end
-
-    def paginate_by_max_id(limit, max_id = nil, since_id = nil)
-      scope = where(id_lt: max_id.to_i) if max_id.present?
-      scope ||= dup_collection
-      scope = scope.where(id_gt: since_id.to_i) if since_id.present?
-      scope.order(id: :desc).limit(limit).to_a
-    end
-
-    def paginate_by_min_id(limit, min_id = nil, max_id = nil)
-      scope = where(id_gt: min_id.to_i) if min_id.present?
-      scope ||= dup_collection
-      scope = scope.where(id_lt: max_id.to_i) if max_id.present?
-      scope.order(id: :asc).limit(limit).to_a.reverse
-    end
-
-    def page(number = 1, per: Kaminari.config.default_per_page)
-      records = to_a
-      Kaminari.paginate_array(records, total_count: records.size).page(number).per(per)
-    end
-
-    def find_each(&block)
-      return enum_for(:find_each) unless block
-
-      to_a.each(&block)
-    end
-
-    def find_in_batches(batch_size: 1000)
-      to_a.each_slice(batch_size.to_i) { |batch| yield batch }
-    end
-
-    def delete_all
-      ids = to_a.map(&:id)
-      return 0 if ids.empty?
-
-      AccountDomainBlock.write(DELETE_BY_IDS_LABEL) do |db|
-        AccountDomainBlockQueries::DeleteByIds.call(db, ids:)
-      end
-      ids.size
-    end
-    alias destroy_all delete_all
-
-    def to_a
-      parts, binds = filter_parts_and_binds
-      parts << @order_part if @order_part
-      if @limit_value
-        parts << :limit
-        binds[:limit] = @limit_value
-      end
-      if @offset_value
-        parts << :offset
-        binds[:offset] = @offset_value
-      end
-      rows = AccountDomainBlock.read { |db| AccountDomainBlockQueries::Collection.variant(*parts).call(db, **binds) }
       rows.map { |row| AccountDomainBlock.from_row(row) }
     end
-    alias to_ary to_a
-    alias reload to_a
 
-    def each(&block)
-      return to_a.each unless block
+    def sole = reload.sole
 
-      to_a.each(&block)
+    def pluck(attribute)
+      raise ArgumentError, 'only domains can be selected' unless attribute == :domain
+
+      return AccountDomainBlock.blocked_domains(@account_id, [@domain]) if @domain
+
+      AccountDomainBlock.domains_for_account(@account_id)
     end
 
-    def empty? = to_a.empty?
-    def any?(*args, &block) = to_a.any?(*args, &block)
-    def size = to_a.size
-    alias length size
-    def count(*args, &block)
-      if args.empty? && !block && @order_part.nil? && @limit_value.nil? && @offset_value.nil?
-        parts, binds = filter_parts_and_binds
-        AccountDomainBlock.read { |db| AccountDomainBlockQueries::Count.variant(*parts).call(db, **binds) }
-      else
-        args.empty? && !block ? to_a.size : to_a.count(*args, &block)
-      end
-    end
-    alias async_count count
-    def first(*args) = to_a.first(*args)
-    def last(*args) = to_a.last(*args)
-    def pluck(*cols) = to_a.map { |r| cols.size == 1 ? r.public_send(cols.first) : cols.map { |c| r.public_send(c) } }
-    def select(*cols) = cols.size == 1 ? pluck(cols.first) : to_a
-    def ==(other) = to_a == (other.respond_to?(:to_a) ? other.to_a : other)
+    def create!(domain:)
+      raise ArgumentError, 'domain does not match the selection' if @domain && @domain != domain
 
-    private
-
-    def dup_collection
-      Collection.new(@conditions, order_part: @order_part, limit_value: @limit_value, offset_value: @offset_value)
+      AccountDomainBlock.create!(account_id: @account_id, domain:)
     end
 
-    def apply_conditions(conds)
-      conds.each do |key, value|
-        case key
-        when :id then @conditions[:id] = value.to_i
-        when :ids then @conditions[:ids] = Array(value).map(&:to_i)
-        when :account_id then @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :account then @conditions[:account_id] = value.respond_to?(:id) ? value.id : value.to_i
-        when :domain
-          if value.is_a?(Array)
-            @conditions.delete(:domain)
-            @conditions[:domains] = value.map(&:to_s)
-          else
-            @conditions[:domain] = value.to_s
-          end
-        when :domains then @conditions[:domains] = Array(value).map(&:to_s)
-        when :id_lt then @conditions[:id_lt] = value.to_i
-        when :id_gt then @conditions[:id_gt] = value.to_i
-        else raise ArgumentError, "unsupported AccountDomainBlock condition #{key.inspect}"
-        end
-      end
-    end
+    def <<(record)
+      raise ArgumentError, 'expected an AccountDomainBlock' unless record.is_a?(AccountDomainBlock)
+      raise ArgumentError, 'domain does not match the selection' if @domain && @domain != record.domain
 
-    def filter_parts_and_binds
-      parts = []
-      binds = {}
-      conds = @conditions
-      if conds.key?(:id)
-        parts << :id
-        binds[:id] = conds[:id].to_i
+      previous_owner_id = record.account_id
+      record.account = Account.find(@account_id)
+      record.save!
+      if previous_owner_id && previous_owner_id != @account_id
+        AccountDomainBlock.invalidate_block_caches(previous_owner_id, record.domain)
       end
-      if conds.key?(:ids)
-        parts << :ids
-        binds[:ids] = Array(conds[:ids]).map(&:to_i)
-      end
-      if conds.key?(:account_id)
-        parts << :account_id
-        binds[:account_id] = conds[:account_id].to_i
-      end
-      if conds.key?(:domain)
-        parts << :domain
-        binds[:domain] = conds[:domain].to_s
-      end
-      if conds.key?(:domains)
-        parts << :domains
-        binds[:domains] = Array(conds[:domains]).map(&:to_s)
-      end
-      if conds.key?(:id_lt)
-        parts << :id_lt
-        binds[:before_id] = conds[:id_lt].to_i
-      end
-      if conds.key?(:id_gt)
-        parts << :id_gt
-        binds[:after_id] = conds[:id_gt].to_i
-      end
-      [parts, binds]
-    end
-
-    def matches?(record)
-      @conditions.all? do |key, value|
-        case key
-        when :id then record.id == value.to_i
-        when :ids then Array(value).map(&:to_i).include?(record.id)
-        when :account_id then record.account_id == value.to_i
-        when :domain then record.domain == value.to_s
-        when :domains then Array(value).map(&:to_s).include?(record.domain)
-        else true
-        end
-      end
+      self
     end
   end
 
@@ -348,62 +120,100 @@ class AccountDomainBlock
       end
     end
 
-    def all = Collection.new
-    alias unscoped all
-
-    def where(conditions = nil, **kwargs)
-      Collection.new.where(conditions || {}, **kwargs)
-    end
-
-    def order(ordering = nil)
-      Collection.new.order(ordering)
-    end
-
     def find(id)
       row = read { |db| AccountDomainBlockQueries::Find.call(db, id:) }
       row ? from_row(row) : raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDomainBlock with 'id'=#{id.inspect}")
     end
 
-    def find_by(attributes)
-      where(attributes).first
+    # Match the supplied domain exactly. Creation normalizes only after the
+    # lookup, so an exact duplicate is a no-op and a normalized duplicate
+    # still goes through normal validation.
+    def block!(account_id, domain)
+      find_exact(account_id, domain) || create!(account_id:, domain:)
     end
 
-    def find_by!(attributes)
-      find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDomainBlock")
+    def unblock!(account_id, raw_domain)
+      domain = TagManager.instance.normalize_domain(raw_domain)
+      find_exact(account_id, domain)&.destroy
     end
 
-    def find_or_initialize_by(attributes)
-      find_by(attributes) || new(attributes)
+    def blocked_exact?(account_id, domain)
+      return false if domain.nil?
+
+      !read { |db| AccountDomainBlockQueries::ExistsByAccountAndDomain.call(db, account_id:, domain: domain.to_s) }.nil?
     end
 
-    def find_or_create_by!(attributes)
-      find_by(attributes) || create!(attributes)
+    def blocked_domains(account_id, domains)
+      domains = Array(domains).compact.map(&:to_s).uniq
+      return [] if domains.empty?
+
+      read { |db| AccountDomainBlockQueries::BlockedDomains.call(db, account_id:, domains:) }
     end
 
-    def exists?(attributes = {})
-      where(attributes).exists?
+    def domains_for_account(account_id)
+      read { |db| AccountDomainBlockQueries::DomainsForAccount.call(db, account_id:) }
     end
 
-    def create(attributes = {})
-      record = new(attributes)
-      record.save
-      record
+    def page_for_account(account_id, limit:, max_id:, since_id:)
+      binds = { account_id:, limit: }
+      parts = []
+      if max_id.present?
+        parts << :before
+        binds[:max_id] = max_id.to_i
+      end
+      if since_id.present?
+        parts << :after
+        binds[:since_id] = since_id.to_i
+      end
+
+      read { |db| AccountDomainBlockQueries::DomainBlockPage.variant(*parts).call(db, **binds) }
+    end
+
+    def each_for_account(account_id)
+      after_id = nil
+      loop do
+        rows = read do |db|
+          if after_id
+            AccountDomainBlockQueries::AccountBlocksBatch.variant(:after).call(db, account_id:, limit: IMPORT_BATCH_SIZE, after_id:)
+          else
+            AccountDomainBlockQueries::AccountBlocksBatch.call(db, account_id:, limit: IMPORT_BATCH_SIZE)
+          end
+        end
+        rows.each { |row| yield from_row(row) }
+        break if rows.size < IMPORT_BATCH_SIZE
+
+        after_id = rows.last.id
+      end
+    end
+
+    def delete_for_account(account_id)
+      write(DELETE_BY_ACCOUNT_LABEL) { |db| AccountDomainBlockQueries::DeleteByAccountId.call(db, account_id:) }
     end
 
     def create!(attributes = {})
-      record = new(attributes)
-      record.save!
-      record
+      new(attributes).save!
     end
 
-    def count
-      all.count
+    def where(account: nil, account_id: account&.id, domain: nil)
+      Collection.new(account_id:, domain:)
     end
 
-    def delete_all
-      all.delete_all
+    def invalidate_block_caches(account_id, domain)
+      Mastodon::QsqlRuntime.current_transaction.after_commit do
+        Rails.cache.delete("exclude_domains_for:#{account_id}")
+        Rails.cache.delete(['exclude_domains', account_id, domain]) if domain
+        Rails.cache.delete("follow_recommendations/#{account_id}")
+      end
     end
-    alias destroy_all delete_all
+
+    private
+
+    def find_exact(account_id, domain)
+      return if domain.nil?
+
+      row = read { |db| AccountDomainBlockQueries::FindExact.call(db, account_id:, domain: domain.to_s) }
+      from_row(row) if row
+    end
   end
 
   def initialize(attributes = nil)
@@ -465,18 +275,8 @@ class AccountDomainBlock
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDomainBlock with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
-    invalidate_caches!
+    self.class.invalidate_block_caches(account_id, domain)
     self
-  end
-
-  def update(attributes = nil, **keywords)
-    attrs = attributes.nil? ? keywords : (keywords.empty? ? attributes : attributes.to_h.merge(keywords))
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -485,7 +285,7 @@ class AccountDomainBlock
     previous_domain = domain
     self.class.write(DELETE_LABEL) { |db| AccountDomainBlockQueries::Delete.call(db, id:) }
     @destroyed = true
-    invalidate_caches!(previous_domain)
+    self.class.invalidate_block_caches(account_id, previous_domain)
     self
   end
 
@@ -544,11 +344,5 @@ class AccountDomainBlock
     assign_attributes(attrs.slice(*self.class.attribute_names))
     @new_record = false
     @destroyed = false
-  end
-
-  def invalidate_caches!(domain_value = domain)
-    Rails.cache.delete("exclude_domains_for:#{account_id}")
-    Rails.cache.delete(['exclude_domains', account_id, domain_value]) if domain_value
-    Rails.cache.delete("follow_recommendations/#{account_id}")
   end
 end

@@ -47,7 +47,7 @@ class Export
 
   def to_blocked_domains_csv
     CSV.generate do |csv|
-      account.domain_blocks.pluck(:domain).each do |domain|
+      AccountDomainBlock.domains_for_account(account.id).each do |domain|
         csv << [domain]
       end
     end

@@ -72,9 +72,9 @@ class NativeGraphWrite
 
     # Stock first looks up the raw key, then normalizes on validation. Do not
     # conflate a normalized duplicate with an exact match on the raw key.
-    return true if @account.domain_blocks.exists?(domain:)
+    return true if AccountDomainBlock.blocked_exact?(@account.id, domain)
 
-    block = @account.domain_blocks.build(domain:)
+    block = AccountDomainBlock.new(account_id: @account.id, domain:)
     return unless block.valid? && block.domain == domain
     return unless query(Queries::InsertDomainBlock, account_id: @account.id, domain:, now: Time.current)
 

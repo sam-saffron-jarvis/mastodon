@@ -7,33 +7,31 @@ module AccountDomainBlockQueries
 
   Find = one "SELECT #{COLUMNS} FROM account_domain_blocks WHERE id = :id LIMIT 1"
 
-  Collection = many <<~SQL
-    SELECT #{COLUMNS} FROM account_domain_blocks
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*domain*/ /*domains*/ /*id_lt*/ /*id_gt*/
-    /*order_domain_length_desc*/ /*order_id_asc*/ /*order_id_desc*/ /*limit*/ /*offset*/
+  FindExact = one "SELECT #{COLUMNS} FROM account_domain_blocks WHERE account_id = :account_id AND domain = :domain LIMIT 1"
+  DomainsForAccount = column 'SELECT domain FROM account_domain_blocks WHERE account_id = :account_id'
+  BlockedDomains = column <<~SQL
+    SELECT domain FROM account_domain_blocks
+    WHERE account_id = :account_id AND domain = ANY(:domains::text[])
   SQL
-  Collection.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND account_id = :account_id')
-    .optional(:domain, 'AND domain = :domain')
-    .optional(:domains, 'AND domain = ANY(:domains::text[])')
-    .optional(:id_lt, 'AND id < :before_id')
-    .optional(:id_gt, 'AND id > :after_id')
-    .optional(:order_domain_length_desc, 'ORDER BY CHAR_LENGTH(domain) DESC, id ASC')
-    .optional(:order_id_asc, 'ORDER BY id ASC')
-    .optional(:order_id_desc, 'ORDER BY id DESC')
-    .optional(:limit, 'LIMIT :limit')
-    .optional(:offset, 'OFFSET :offset')
 
-  Count = value <<~SQL
-    SELECT COUNT(*) FROM account_domain_blocks
-    WHERE TRUE /*id*/ /*ids*/ /*account_id*/ /*domain*/ /*domains*/
+  DomainBlockPage = many <<~SQL
+    SELECT id, domain FROM account_domain_blocks
+    WHERE account_id = :account_id /*before*/ /*after*/
+    ORDER BY id DESC LIMIT :limit
   SQL
-  Count.optional(:id, 'AND id = :id')
-    .optional(:ids, 'AND id = ANY(:ids::bigint[])')
-    .optional(:account_id, 'AND account_id = :account_id')
+  DomainBlockPage.optional(:before, 'AND id < :max_id')
+    .optional(:after, 'AND id > :since_id')
+
+  AccountBlocksBatch = many(<<~SQL).optional(:after, 'AND id > :after_id')
+    SELECT #{COLUMNS} FROM account_domain_blocks
+    WHERE account_id = :account_id /*after*/
+    ORDER BY id ASC LIMIT :limit
+  SQL
+
+  ForAccount = many("SELECT #{COLUMNS} FROM account_domain_blocks WHERE account_id = :account_id /*domain*/")
     .optional(:domain, 'AND domain = :domain')
-    .optional(:domains, 'AND domain = ANY(:domains::text[])')
+  CountForAccount = value 'SELECT COUNT(*) FROM account_domain_blocks WHERE account_id = :account_id'
+  CountExact = value 'SELECT COUNT(*) FROM account_domain_blocks WHERE account_id = :account_id AND domain = :domain'
 
   Insert = one <<~SQL
     INSERT INTO account_domain_blocks (domain, account_id, created_at, updated_at)
