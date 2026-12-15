@@ -12,12 +12,13 @@ module IpBlockQueries
 
   Collection = many <<~SQL
     SELECT #{COLUMNS} FROM ip_blocks
-    WHERE TRUE /*severity*/ /*ids*/ /*ip*/ /*containing*/ /*contained_by*/ /*overlapping*/
+    WHERE TRUE /*severity*/ /*ids*/ /*ip*/ /*ips*/ /*containing*/ /*contained_by*/ /*overlapping*/
       /*expired*/ /*order_ip_asc*/ /*order_id_desc*/ /*order_id_asc*/ /*order_ip_desc*/
   SQL
   Collection.optional(:severity, 'AND severity = :severity')
     .optional(:ids, 'AND id = ANY(:ids::bigint[])')
     .optional(:ip, 'AND ip = :ip::inet')
+    .optional(:ips, 'AND ip = ANY(:ips::inet[])')
     .optional(:containing, 'AND ip >>= :network::inet')
     .optional(:contained_by, 'AND ip <<= :network::inet')
     .optional(:overlapping, 'AND (ip <<= :network::inet OR ip >>= :network::inet)')

@@ -289,6 +289,10 @@ module Admin
         find_by(attributes) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Admin::ActionLog")
       end
 
+      def last
+        all.order(id: :desc).limit(1).first
+      end
+
       def count
         read { |db| ActionLogQueries::Count.call(db) }
       end

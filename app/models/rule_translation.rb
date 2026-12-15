@@ -176,6 +176,11 @@ class RuleTranslation
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
+    if @rule&.new_record?
+      @rule.save!
+      self.rule_id = @rule.id
+    end
+
     now = Time.now.utc
     if new_record?
       row = self.class.write(INSERT_LABEL) do |db|

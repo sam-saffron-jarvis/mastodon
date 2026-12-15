@@ -356,6 +356,10 @@ class DomainBlock
       self
     end
 
+    def by_severity
+      apply_order(by_severity: true)
+    end
+
     def order(attributes = {})
       apply_order(attributes)
     end

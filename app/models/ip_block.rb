@@ -90,8 +90,13 @@ class IpBlock
             c.parts << :ids
             c.binds[:ids] = Array(value).map(&:to_i)
           when :ip
-            c.parts << :ip
-            c.binds[:ip] = value.to_s
+            if value.is_a?(Array)
+              c.parts << :ips
+              c.binds[:ips] = value.map { |address| IpBlock.network_string(address) }
+            else
+              c.parts << :ip
+              c.binds[:ip] = IpBlock.network_string(value)
+            end
           when :severity
             c.parts << :severity
             code = value.is_a?(Integer) ? value : IpBlock::SEVERITIES[value.to_s]
@@ -397,8 +402,12 @@ class IpBlock
     value
   end
 
+  def self.network_string(value)
+    value.is_a?(IPAddr) ? "#{value}/#{value.prefix}" : value.to_s
+  end
+
   def ip=(value)
-    self[:ip] = value.is_a?(IPAddr) ? value : value.to_s
+    self[:ip] = self.class.network_string(value)
   end
 
   def to_cidr
