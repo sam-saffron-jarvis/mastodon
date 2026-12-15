@@ -7,20 +7,13 @@ class Api::V1::FollowRequestsController < Api::BaseController
   after_action :insert_pagination_headers, only: :index
 
   def index
-    limit = limit_param(DEFAULT_ACCOUNTS_LIMIT)
-    if @native_follow_requests_auth && (page = NativeFollowRequests.render_default(current_account.id, limit:))
-      @request_ids = page.request_ids
-      return render json: page.accounts
-    end
-
-    page = NativeFollowRequests.load(current_account.id, limit:, max_id: params[:max_id], since_id: params[:since_id])
+    page = Relationships::Requests::Page.load(current_account.id, limit: limit_param(DEFAULT_ACCOUNTS_LIMIT), max_id: params[:max_id], since_id: params[:since_id])
     @request_ids = page.request_ids
     render json: page.accounts, each_serializer: REST::AccountSerializer
   end
 
   def authorize
-    AuthorizeFollowService.new.call(account, current_account)
-    LocalNotificationWorker.perform_async(current_account.id, Follow.find_by(account: account, target_account: current_account).id, 'Follow', 'follow')
+    AuthorizeFollowService.new.call(account, current_account, notify_recipient: true)
     render json: account, serializer: REST::RelationshipSerializer, relationships: relationships
   end
 

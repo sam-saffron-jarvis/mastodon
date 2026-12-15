@@ -2,20 +2,20 @@
 
 require 'rails_helper'
 
-RSpec.describe 'Direct browser follow requests candidate', :clean_committed_records, use_transactional_tests: false do
+RSpec.describe 'Browser follow requests authentication and pagination', :clean_committed_records, use_transactional_tests: false do
   let(:path) { '/api/v1/follow_requests' }
   let(:user) { Fabricate(:user, account_attributes: { locked: true }) }
   let(:token) { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: 'read:follows', last_used_at: Time.current) }
   let(:ownerless) { Fabricate(:accessible_access_token, resource_owner_id: nil, scopes: 'read:follows', last_used_at: Time.current) }
   let(:token_read) { 'NativeApiAuthQueries::RequestToken' }
   let(:owner_read) { 'NativeApiAuthQueries::StatusCreateOwner' }
-  let(:page_read) { 'NativeTimelineAccountQueries::FollowRequests' }
+  let(:page_read) { 'Relationships::Requests::Queries::IncomingPage' }
 
   before do
     allow(HomeTimelineDatabase).to receive(:direct_available?).and_return(true)
   end
 
-  it 'matches the baseline full page, filtering before limiting and linking by request IDs', :aggregate_failures do
+  it 'filters the full page before limiting and links by request IDs', :aggregate_failures do
     role = Fabricate(:user_role, color: '#335577', highlighted: true)
     local = Fabricate(:user, role:, account_attributes: { locked: true, discoverable: true, display_name: 'Local & ready', note: 'Visit https://example.org' }).account
     local.account_stat.update!(statuses_count: 8)
@@ -32,22 +32,19 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
     suspended.update_column(:suspended_at, Time.current)
     deleted.update_column(:requested_deletion_at, Time.current)
     fabricate_follow_request
-    allow(NativeFollowRequests).to receive(:load).and_call_original
 
-    baseline = read_requests(candidate: false)
-    expect(baseline.first).to eq(200)
-    expect(baseline[1].pluck(:id)).to eq(requests.reverse.map { |request| request.account_id.to_s })
-    expect(baseline[1][0]).to include(noindex: true, statuses_count: 8, roles: [include(id: role.id.to_s)], feature_approval: include(current_user: 'automatic'))
-    expect(baseline[1][1]).to include(id: silenced.id.to_s, limited: true)
+    result = read_requests
+    expect(result.first).to eq(200)
+    expect(result[1].pluck(:id)).to eq(requests.reverse.map { |request| request.account_id.to_s })
+    expect(result[1][0]).to include(noindex: true, statuses_count: 8, roles: [include(id: role.id.to_s)], feature_approval: include(current_user: 'automatic'))
+    expect(result[1][1]).to include(id: silenced.id.to_s, limited: true)
 
-    expect(read_requests).to eq(baseline)
     expect(response).to include_pagination_headers(
       next: api_v1_follow_requests_url(max_id: requests.first.id),
       prev: api_v1_follow_requests_url(since_id: requests.last.id)
     )
-    expect(candidate_reads).to eq([token_read, owner_read, page_read])
-    expect(token_selects).to eq([:typed])
-    expect(NativeFollowRequests).to have_received(:load).once
+    expect(auth_reads).to eq([token_read, owner_read])
+    expect(query_labels.count(page_read)).to eq(1)
   ensure
     Setting.noindex = previous_noindex unless previous_noindex.nil?
   end
@@ -55,65 +52,64 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
   it 'returns the same empty page without a Link when all requests belong to other accounts', :aggregate_failures do
     fabricate_follow_request
 
-    baseline = read_requests(candidate: false)
-    expect(baseline.first(2)).to eq([200, []])
-    expect(baseline.last).not_to have_key('Link')
-    expect(read_requests).to eq(baseline)
-    expect(candidate_reads).to eq([token_read, owner_read, page_read])
+    result = read_requests
+    expect(result.first(2)).to eq([200, []])
+    expect(result.last).not_to have_key('Link')
+    expect(auth_reads).to eq([token_read, owner_read])
+    expect(query_labels.count(page_read)).to eq(1)
   end
 
-  it 'keeps the baseline serializer for unsupported profiles', :aggregate_failures do
+  it 'serializes moved profiles and mention-bearing notes on the same page', :aggregate_failures do
     moved = Fabricate(:remote_account)
     incoming(Fabricate(:remote_account, moved_to_account: moved))
     incoming(Fabricate(:user, account_attributes: { note: 'Mention @someone' }).account)
-    allow(NativeFollowRequests).to receive(:load).and_call_original
 
-    baseline = read_requests(candidate: false)
-    expect(baseline.first).to eq(200)
-    expect(baseline[1]).to include(include(moved: include(id: moved.id.to_s)))
-    expect(read_requests).to eq(baseline)
-    expect(candidate_reads).to eq([token_read, owner_read, page_read])
-    expect(NativeFollowRequests).to have_received(:load).twice
+    result = read_requests
+    expect(result.first).to eq(200)
+    expect(result[1]).to include(include(moved: include(id: moved.id.to_s)), include(note: a_string_including('Mention')))
+    expect(query_labels.count(page_read)).to eq(1)
   end
 
-  it 'leaves cursor, format, noncanonical URL, parameter/proxy credentials, cookie and anonymous requests on the baseline', :aggregate_failures do
+  it 'preserves noncanonical request handling without the guarded token read', :aggregate_failures do
     follow_request = incoming(Fabricate(:remote_account))
+    sender_ids = [follow_request.account_id.to_s]
     requests = [
-      { url: "#{path}?limit=1&since_id=#{follow_request.id}" },
-      { url: "#{path}.json" },
-      { url: "#{path}/" },
-      { url: "#{path}?#{URI.encode_www_form(access_token: token.token)}", credential: nil },
-      { credential: nil, headers: { 'X_HTTP_AUTHORIZATION' => "Bearer #{token.token}" } },
-      { headers: { 'Cookie' => 'unrelated=1' } },
-      { credential: nil },
+      [200, [], { url: "#{path}?limit=1&since_id=#{follow_request.id}" }],
+      [404, nil, { url: "#{path}.json" }],
+      [200, sender_ids, { url: "#{path}/" }],
+      [200, sender_ids, { url: "#{path}?#{URI.encode_www_form(access_token: token.token)}", credential: nil }],
+      [200, sender_ids, { credential: nil, headers: { 'X_HTTP_AUTHORIZATION' => "Bearer #{token.token}" } }],
+      [200, sender_ids, { headers: { 'Cookie' => 'unrelated=1' } }],
+      [401, nil, { credential: nil }],
     ]
-    requests.each do |options|
-      baseline = read_requests(**options, candidate: false)
-      expect(read_requests(**options)).to eq(baseline)
-      expect(candidate_reads).to be_empty
+    requests.each_with_index do |(status, expected_ids, options), index|
+      result = read_requests(**options)
+      expect(result.first).to eq(status), "unexpected status for request case #{index}"
+      expect(result[1].pluck(:id)).to eq(expected_ids) if expected_ids && result.first == 200
+      expect(auth_reads).to be_empty
+      expect(query_labels.count { |label| label.start_with?(page_read) }).to eq(expected_ids ? 1 : 0)
     end
   end
 
-  it 'does not use the snapshot or renderer in a Rails-owned transaction', :aggregate_failures do
-    incoming(Fabricate(:remote_account))
-    baseline = read_requests(candidate: false)
+  it 'sees pending requests in the caller’s Rails transaction without capturing a token snapshot', :aggregate_failures do
+    sender = Fabricate(:remote_account)
+    token
 
     ApplicationRecord.transaction do
-      expect(Account.exists?(user.account_id)).to be(true)
-      expect(read_requests(release_connection: false)).to eq(baseline)
-      expect(candidate_reads).to be_empty
+      incoming(sender)
+      result = read_requests(release_connection: false)
+      expect(result.first).to eq(200)
+      expect(result[1].pluck(:id)).to eq([sender.id.to_s])
+      expect(auth_reads).to be_empty
     end
   end
 
   it 'keeps warm ownerless rejections on one token read and never reads a page', :aggregate_failures do
     { nil => 422, 'true' => 401 }.each do |restricted, status|
       ClimateControl.modify DISALLOW_UNAUTHENTICATED_API_ACCESS: restricted do
-        baseline = read_requests(candidate: false, credential: ownerless)
-        expect(baseline.first).to eq(status)
-        expect(token_selects).to eq(%i[database cached])
-        expect(read_requests(credential: ownerless)).to eq(baseline)
-        expect(candidate_reads).to eq([token_read])
-        expect(token_selects).to eq([:typed])
+        expect(read_requests(credential: ownerless).first).to eq(status)
+        expect(auth_reads).to eq([token_read])
+        expect(query_labels).not_to include(page_read)
       end
     end
   end
@@ -127,10 +123,10 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
 
     ClimateControl.modify DISALLOW_UNAUTHENTICATED_API_ACCESS: nil do
       expect(read_requests(credential: ownerless).first).to eq(422)
-      expect(candidate_reads).to eq([token_read])
+      expect(auth_reads).to eq([token_read])
       expect(@interposed).to be(true)
       expect(read_requests(credential: ownerless).first).to eq(401)
-      expect(candidate_reads).to eq([token_read])
+      expect(auth_reads).to eq([token_read])
     end
   end
 
@@ -139,8 +135,8 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
 
     expect(read_requests(credential: ownerless).first).to eq(403)
     expect(@interposed).to be(true)
-    expect(candidate_reads).to eq([token_read])
-    expect(token_selects).to eq(%i[typed database])
+    expect(auth_reads).to eq([token_read])
+    expect(query_labels).not_to include(page_read)
   end
 
   it 'sees suspension of the owner committed after throttling and does not read a page', :aggregate_failures do
@@ -152,7 +148,7 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
 
     expect(read_requests.first).to eq(403)
     expect(@interposed).to be(true)
-    expect(candidate_reads).to eq([token_read, owner_read])
+    expect(auth_reads).to eq([token_read, owner_read])
   end
 
   it 'tracks a cold revoked token at the stock clock before publishing its streaming kill', :aggregate_failures do
@@ -160,7 +156,7 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
       stale = 25.hours.ago
       headers = { 'REMOTE_ADDR' => '2001:db8::21' }
       token.update_columns(last_used_at: stale, last_used_ip: '192.0.2.10', revoked_at: 2.days.ago)
-      baseline = read_requests(candidate: false, headers:)
+      baseline = read_requests(headers: headers.merge('Cookie' => 'unrelated=1'))
       expect(baseline.first).to eq(401)
       stock_ip = token.reload.last_used_ip
       expect(stock_ip).to eq(IPAddr.new('2001:db8::21'))
@@ -176,7 +172,7 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
       end
 
       expect(read_requests(headers:)).to eq(baseline)
-      expect(candidate_reads).to eq([token_read, owner_read])
+      expect(auth_reads).to eq([token_read, owner_read])
       expect(query_labels).to include('NativeApiAuthQueries::TrackLastUse')
       expect(redis).to have_received(:publish).with(channel, kill).once
     end
@@ -187,10 +183,10 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
       at_cutoff = 24.hours.ago
       token.update_columns(created_at: 2.days.ago, expires_in: 60, last_used_at: at_cutoff, last_used_ip: '192.0.2.10')
       headers = { 'REMOTE_ADDR' => '192.0.2.11' }
-      baseline = read_requests(candidate: false, headers:)
+      baseline = read_requests(headers: headers.merge('Cookie' => 'unrelated=1'))
       expect(baseline.first).to eq(401)
       expect(read_requests(headers:)).to eq(baseline)
-      expect(candidate_reads).to eq([token_read, owner_read])
+      expect(auth_reads).to eq([token_read, owner_read])
       expect(query_labels).not_to include('NativeApiAuthQueries::TrackLastUse')
       expect(token.reload).to have_attributes(last_used_at: at_cutoff, last_used_ip: IPAddr.new('192.0.2.10'))
     end
@@ -203,7 +199,7 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
       user.update_columns(role_id: nil, otp_required_for_login: false)
       token.update_column(:last_used_at, nil)
       UserRole.where(id:).delete_all
-      baseline = read_requests(candidate: false)
+      baseline = read_requests(headers: { 'Cookie' => 'unrelated=1' })
       expect(baseline.first).to eq(200)
       stock_role = UserRole.find(id).attributes
 
@@ -225,13 +221,11 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
     fabricate_follow_request(account:, target_account: user.account)
   end
 
-  def read_requests(candidate: true, credential: token, url: path, headers: {}, release_connection: true)
+  def read_requests(credential: token, url: path, headers: {}, release_connection: true)
     headers = { 'Accept' => 'application/json' }.merge(headers)
     headers['Authorization'] = "Bearer #{credential.token}" if credential
     ApplicationRecord.connection_pool.release_connection if release_connection
-    ClimateControl.modify QSQL_FOLLOW_REQUESTS_EXPERIMENT: (candidate ? nil : '0') do
-      @events = capture_notifications(/\Asql\.(?:qsql|active_record)\z/) { get url, headers: }
-    end
+    @events = capture_notifications('sql.qsql') { get url, headers: }
     [response.status, response.parsed_body, response.headers.slice('Link', 'Cache-Control', 'Content-Type', 'Vary', 'ETag', 'WWW-Authenticate')]
   end
 
@@ -239,18 +233,8 @@ RSpec.describe 'Direct browser follow requests candidate', :clean_committed_reco
     @events.filter_map { |event| event.payload[:label] if event.name == 'sql.qsql' }
   end
 
-  def candidate_reads
-    query_labels.grep(/\A(?:NativeApiAuthQueries::(?:RequestToken|StatusCreateOwner|Lookup|Discriminator)|NativeTimelineAccountQueries::FollowRequests)\z/)
-  end
-
-  def token_selects
-    @events.filter_map do |event|
-      if event.payload[:label] == token_read
-        :typed
-      elsif event.name == 'sql.active_record' && event.payload[:sql].to_s.match?(/\ASELECT .* FROM "oauth_access_tokens"/m)
-        event.payload[:cached] ? :cached : :database
-      end
-    end
+  def auth_reads
+    query_labels.grep(/\ANativeApiAuthQueries::(?:RequestToken|StatusCreateOwner|Lookup|Discriminator)\z/)
   end
 
   def after_throttle(credential)

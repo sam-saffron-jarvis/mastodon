@@ -30,7 +30,9 @@ class ActivityPub::Activity::Accept < ActivityPub::Activity
     is_first_follow = !request.target_account.followers.local.exists?
     return unless FollowRequests.authorize!(request)
 
-    RemoteAccountRefreshWorker.perform_async(request.target_account_id) if is_first_follow
+    if is_first_follow
+      ApplicationRecord.current_transaction.after_commit { RemoteAccountRefreshWorker.perform_async(request.target_account_id) }
+    end
   end
 
   def accept_feature_request!

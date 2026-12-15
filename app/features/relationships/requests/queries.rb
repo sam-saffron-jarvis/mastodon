@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
-module NativeFollowRequestQueries
+module Relationships::Requests::Queries
   extend Qsql::Queries
 
   # Request IDs, not account IDs, define the order and both cursor bounds.
   # The source account must be available before applying the limit. Carry
   # that account into hydration rather than looking it up a second time.
   # rubocop:disable-next Rails/SquishedSQLHeredocs -- Also loaded by qsql without Active Support.
-  Page = many(<<~SQL)
+  IncomingPage = many(<<~SQL)
     WITH page AS (
       SELECT r.id, r.account_id, to_jsonb(a) - 'private_key' AS account_attributes
       FROM follow_requests r JOIN accounts a ON a.id = r.account_id
@@ -25,5 +25,5 @@ module NativeFollowRequestQueries
     LEFT JOIN LATERAL (SELECT id, account_id, role_id, settings FROM users WHERE account_id = page.account_id LIMIT 1) u ON TRUE
     ORDER BY page.id DESC
   SQL
-  Page.optional(:before, before: 'AND r.id < :max_id').optional(:after, after: 'AND r.id > :since_id')
+  IncomingPage.optional(:before, before: 'AND r.id < :max_id').optional(:after, after: 'AND r.id > :since_id')
 end

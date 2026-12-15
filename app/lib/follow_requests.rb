@@ -4,6 +4,7 @@ module FollowRequests
   ACTIVITY_TYPE = 'FollowRequest'
   BOOLEAN_TYPE = ActiveModel::Type::Boolean.new
   STRING_TYPE = ActiveModel::Type::String.new
+  Approval = Data.define(:request, :follow_id)
 
   # The database row, not a relation or a polymorphic AR model. Unsaved values
   # are also used to serialize protocol replies to requests we never persisted.
@@ -260,7 +261,8 @@ module FollowRequests
         transaction.after_commit { merge_into_feeds(locked) }
       end
 
-      destroy!(locked)
+      removed = destroy!(locked) || raise(Mastodon::Persistence::RecordNotFound)
+      Approval.new(request: removed, follow_id: follow.id)
     end
   end
 

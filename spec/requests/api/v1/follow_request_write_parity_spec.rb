@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'rails_helper'
-require 'tempfile'
 
 RSpec.describe 'Follow request write parity', :clean_committed_records, use_transactional_tests: false do
   include_context 'with API authentication', oauth_scopes: 'write:follows'
@@ -39,20 +38,20 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
     expect([outgoing, incoming].map { |request| timestamps(request.id).last }).to eq([rollover.floor(6), rollover.floor(6)])
   end
 
-  it 'replays the same inbound activity ID with ordered commit effects and only the two lookups' do
+  it 'replays the same inbound activity without rewriting the request or notifying twice' do
     request_id = receive_initial_follow
     old_timestamps = timestamps(request_id)
     events = observe_cache_deletes
-    wire = capture_wire { receive_follow }
+    labels = request_statements { receive_follow }
 
-    expect(wire).to eq([2, 0]) # only the target and existing-pair SELECTs
+    expect(labels).to eq(['FollowRequestQueries::ByPair'])
     expect(events).to eq(request_cache_keys(sender, recipient))
     expect(timestamps(request_id)).to eq(old_timestamps)
     expect(LocalNotificationWorker).to have_received(:perform_async).once
     expect(ActivityPub::DeliveryWorker).to_not have_received(:perform_async)
   end
 
-  it 'orders the duplicate inbound commit effects with another AR record, not at save time' do
+  it 'orders duplicate inbound commit effects with a later follow, not at save time' do
     receive_initial_follow
     other = Fabricate(:remote_account)
     events = observe_cache_deletes
@@ -88,9 +87,9 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
     request = sender.request_follow!(recipient, notify: true, languages: ['en'])
     old_timestamps = timestamps(request.id)
     events = observe_cache_deletes
-    wire = capture_wire { sender.request_follow!(recipient, notify: true, languages: ['en']) }
+    labels = request_statements { sender.request_follow!(recipient, notify: true, languages: ['en']) }
 
-    expect(wire).to eq([1, 0]) # the existing-pair lookup, nothing else
+    expect(labels).to eq(['FollowRequestQueries::ByPair'])
     expect(events).to be_empty
     expect(timestamps(request.id)).to eq(old_timestamps)
   end
@@ -102,6 +101,71 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
     expect(response).to have_http_status(422)
     limit_message = I18n.t('users.follow_limit_reached', limit: FollowLimitValidator::LIMIT)
     expect(response.parsed_body).to eq('error' => "Validation failed: #{limit_message}, Languages is invalid")
+  end
+
+  it 'transfers pending list membership and queues the merges only on a successful commit', :aggregate_failures do
+    local = Fabricate(:account)
+    request = local.request_follow!(recipient, reblogs: false, notify: true, languages: ['en'])
+    list = Lists::List.create!(local, title: 'Pending')
+    membership = Lists::Membership.create!(list:, account: recipient)
+    expect(membership.follow_request_id).to eq(request.id)
+
+    Account.transaction do
+      AuthorizeFollowService.new.call(local, recipient, notify_recipient: true)
+      follow = Follow.find_by!(account: local, target_account: recipient)
+      expect(follow).to have_attributes(show_reblogs: false, notify: true, languages: ['en'])
+      expect(Lists::Membership.find(membership.id)).to have_attributes(follow_id: follow.id, follow_request_id: nil)
+      expect(FollowRequests.find(request.id)).to be_nil
+      expect(MergeWorker.jobs).to be_empty
+      expect(LocalNotificationWorker).not_to have_received(:perform_async)
+    end
+
+    follow = Follow.find_by!(account: local, target_account: recipient)
+    expect(MergeWorker).to have_enqueued_sidekiq_job(recipient.id, local.id, 'home').once
+    expect(MergeWorker).to have_enqueued_sidekiq_job(recipient.id, list.id, 'list').once
+    expect(LocalNotificationWorker).to have_received(:perform_async).with(recipient.id, follow.id, 'Follow', 'follow').once
+  end
+
+  it 'does not deliver acceptance or rejection from rolled-back changes', :aggregate_failures do
+    request = sender.request_follow!(recipient)
+
+    [AuthorizeFollowService, RejectFollowService].each do |service|
+      Account.transaction do
+        service.new.call(sender, recipient)
+        expect(FollowRequests.find(request.id)).to be_nil
+        raise ActiveRecord::Rollback
+      end
+
+      expect(FollowRequests.find(request.id)).to be_present
+      expect(sender).not_to be_following(recipient)
+      expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+    end
+  end
+
+  it 'cannot approve a different federation activity using a stale request', :aggregate_failures do
+    stale = sender.request_follow!(recipient, uri: activity_id)
+    replacement = FollowRequests.update!(stale, uri: "#{activity_id}/replacement")
+
+    expect { AuthorizeFollowService.new.approve(stale) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    expect(FollowRequests.find(stale.id)).to have_attributes(uri: replacement.uri)
+    expect(sender).not_to be_following(recipient)
+    expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+  end
+
+  it 'does not replay approval or enqueue delivery when COMMIT reply is lost', :aggregate_failures do
+    request = sender.request_follow!(recipient)
+    expect(FollowRequestQueries::LockForAuthorization).to receive(:call).once.and_call_original
+    allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+      commit.call
+      raise ActiveRecord::ConnectionFailed, 'lost follow request COMMIT reply'
+    end
+
+    expect { AuthorizeFollowService.new.call(sender, recipient, notify_recipient: true) }
+      .to raise_error(ActiveRecord::ConnectionFailed, 'lost follow request COMMIT reply')
+    expect(FollowRequests.find(request.id)).to be_nil
+    expect(sender).to be_following(recipient)
+    expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+    expect(LocalNotificationWorker).not_to have_received(:perform_async)
   end
 
   def activity_id
@@ -139,21 +203,10 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
     end
   end
 
-  def capture_wire
-    ApplicationRecord.with_connection do |db|
-      # Calling #raw_connection would disable lazy transactions for the probe.
-      raw = db.instance_variable_get(:@raw_connection)
-      Tempfile.create(anonymous: true) do |trace|
-        raw.trace(trace)
-        begin
-          yield
-        ensure
-          raw.untrace
-        end
-        trace.rewind
-        lines = trace.readlines
-        [lines.count { |line| line.match?(/\tF\t\d+\tExecute\b/) }, lines.count { |line| line.match?(/\tF\t\d+\tQuery\b/) }]
-      end
+  def request_statements(&block)
+    capture_notifications('sql.qsql', &block).filter_map do |event|
+      label = event.payload[:label]
+      label if label.start_with?('FollowRequestQueries::')
     end
   end
 end

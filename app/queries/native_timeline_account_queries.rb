@@ -54,26 +54,6 @@ module NativeTimelineAccountQueries
     WHERE a.id = :id
   SQL
 
-  # Select visible requests before limiting, then project their accounts in
-  # one statement snapshot. Only the request ID participates in pagination.
-  FollowRequests = many(<<~SQL)
-    WITH page AS (
-      SELECT r.id, r.account_id
-      FROM follow_requests r JOIN accounts a ON a.id = r.account_id
-      WHERE r.target_account_id = :viewer_id
-        AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
-      ORDER BY r.id DESC LIMIT :limit
-    )
-    SELECT page.id AS request_id,
-           EXISTS (SELECT 1 FROM users other WHERE other.account_id = a.id AND other.id <> u.id) AS multiple_users,
-           {profile_columns}
-
-    FROM page JOIN accounts a ON a.id = page.account_id
-    {profile_joins}
-
-    ORDER BY page.id DESC
-  SQL
-
   # The input is the stock, already-ranked page. Excluding any row here is
   # an admission signal for the whole page, not a recommendation filter.
   SuggestionProfiles = many(<<~SQL).index_by(:id).skip_if_empty(:ids)

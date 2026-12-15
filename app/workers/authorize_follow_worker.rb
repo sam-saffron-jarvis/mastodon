@@ -13,7 +13,7 @@ class AuthorizeFollowWorker
     return if source_account.unavailable? || source_account.silenced?
     return if target_account.blocking_or_domain_blocking?(source_account) || source_account.blocking?(target_account)
 
-    AuthorizeFollowService.new.call(source_account, target_account, bypass_limit: true)
+    AuthorizeFollowService.new.call(source_account, target_account)
   rescue Mastodon::Persistence::RecordNotFound
     true
   end

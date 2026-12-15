@@ -24,17 +24,18 @@ class ActivityPub::Activity::Follow < ActivityPub::Activity
     existing_follow = ::Follow.find_by(account: @account, target_account: target_account)
     unless existing_follow.nil?
       existing_follow.update!(uri: @json['id'])
-      AuthorizeFollowService.new.call(@account, target_account, skip_follow_request: true, follow_request_uri: @json['id'])
+      AuthorizeFollowService.new.reply_to_existing_follow(@account, target_account, uri: @json['id'])
       return
     end
 
     follow_request = FollowRequests.create!(account: @account, target_account: target_account, uri: @json['id'])
 
     if target_account.locked? || @account.silenced?
-      LocalNotificationWorker.perform_async(target_account.id, follow_request.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
+      ApplicationRecord.current_transaction.after_commit do
+        LocalNotificationWorker.perform_async(target_account.id, follow_request.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
+      end
     else
-      AuthorizeFollowService.new.call(@account, target_account)
-      LocalNotificationWorker.perform_async(target_account.id, ::Follow.find_by(account: @account, target_account: target_account).id, 'Follow', 'follow')
+      AuthorizeFollowService.new.approve(follow_request, notify_recipient: true)
     end
   end
 
