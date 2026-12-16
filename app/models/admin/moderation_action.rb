@@ -19,14 +19,14 @@ class Admin::ModerationAction < Admin::BaseAction
   private
 
   def status_ids
-    report.status_ids
-  end
-
-  def statuses
-    @statuses ||= report.statuses
+    @reviewed_status_ids
   end
 
   def process_action!
+    # Resolving the report refreshes it from the database. Evidence added or
+    # removed during this action must not change its warning or removal jobs.
+    @reviewed_status_ids = report.status_ids.dup.freeze
+
     case type
     when 'delete'
       handle_delete!
@@ -37,11 +37,12 @@ class Admin::ModerationAction < Admin::BaseAction
 
   def handle_delete!
     collections = report.reported_collections
+    statuses = Report.evidence_statuses(status_ids)
     statuses.each { |status| authorize([:admin, status], :destroy?) }
     collections.each { |collection| authorize([:admin, collection], :destroy?) }
 
     ApplicationRecord.transaction do
-      delete_statuses!
+      delete_statuses!(statuses)
       delete_collections!(collections)
 
       resolve_report!
@@ -69,7 +70,7 @@ class Admin::ModerationAction < Admin::BaseAction
     process_notification!
   end
 
-  def delete_statuses!
+  def delete_statuses!(statuses)
     statuses.each do |status|
       Posting::Discard.call(status, include_already_discarded: true)
       log_action(:destroy, status)
@@ -90,7 +91,7 @@ class Admin::ModerationAction < Admin::BaseAction
   def mark_statuses_as_sensitive!
     representative_account = Account.representative
 
-    report.statuses_for_review.reverse_each do |status|
+    Report.review_status_evidence(status_ids).reverse_each do |status|
       next if status.discarded? || !(status.with_media? || status.with_preview_card?)
 
       authorize([:admin, status], :update?)

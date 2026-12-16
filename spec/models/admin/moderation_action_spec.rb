@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe Admin::ModerationAction do
-  subject do
+  subject(:moderation_action) do
     described_class.new(
       current_account:,
       type:,
@@ -31,6 +31,23 @@ RSpec.describe Admin::ModerationAction do
           expect(status.reload).to be_discarded
         end
         expect(report.reload).to be_action_taken
+      end
+
+      it 'only schedules removal and warning evidence for the reviewed status IDs' do
+        added = Fabricate(:status, account: target_account)
+        edited_report = Report.find(report.id)
+        allow(moderation_action).to receive(:resolve_report!).and_wrap_original do |resolve|
+          edited_report.remove_status_evidence!([status_ids.first])
+          edited_report.add_status_evidence!([added.id])
+          resolve.call
+        end
+        expect(RemovalWorker).to receive(:push_bulk).with(status_ids).and_call_original
+
+        moderation_action.save!
+
+        expect(report.reload.status_ids).to eq([status_ids.last, added.id])
+        expect(moderation_action.warning.status_ids).to match_array(status_ids)
+        expect(added.reload).not_to be_discarded
       end
 
       context 'with attached collections' do
