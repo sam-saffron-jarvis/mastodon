@@ -398,7 +398,7 @@ module Mastodon
         Favourites::Queries::Insert Favourites::Queries::Lock Favourites::Queries::Delete
         Favourites::Queries::Purge Favourites::Queries::Reattribute Favourites::Queries::ChangeStat
         Bookmarks::Queries::Insert Bookmarks::Queries::LockedFind Bookmarks::Queries::Delete
-        Bookmarks::Queries::DeleteWithLocalCleanupPolicy Bookmarks::Queries::Purge
+        Bookmarks::Queries::DeleteForStatus Bookmarks::Queries::Purge
       ).freeze,
       identity_write: %w(
         AccountPersistence::Queries::LockAccount

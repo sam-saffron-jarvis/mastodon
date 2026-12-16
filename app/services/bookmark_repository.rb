@@ -57,12 +57,10 @@ class BookmarkRepository
     end
 
     def destroy_for_status(status)
-      run(Queries::ForStatus, status_id: status.id).each do |row|
-        if row.account_id == status.account_id
-          destroy_self_bookmark_for_status(row.id, status)
-        else
-          destroy(entry(row), status:)
-        end
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
+        result = Queries::DeleteForStatus.call(db, status_id: status.id, author_id: status.account_id)
+        result.bookmark_count.times { update_index(status) }
+        AccountStatusesCleanupPolicy.instantiate(result.cleanup_policy)&.invalidate_last_inspected(status, :unbookmark)
       end
     end
 
@@ -174,14 +172,6 @@ class BookmarkRepository
       raise Mastodon::Persistence::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
 
       entry(row, account:, status:)
-    end
-
-    def destroy_self_bookmark_for_status(id, status)
-      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
-        policy = Queries::DeleteWithLocalCleanupPolicy.call(db, id:, account_id: status.account_id)
-        update_index(status)
-        AccountStatusesCleanupPolicy.instantiate(policy).invalidate_last_inspected(status, :unbookmark) if policy
-      end
     end
 
     def entry(row, account: nil, status: nil)

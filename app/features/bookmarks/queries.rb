@@ -31,16 +31,21 @@ module Bookmarks
 
     Delete = exec 'DELETE FROM bookmarks WHERE id = :id'
 
-    # Return the policy that the self-bookmark after-destroy callback needs
-    # without reloading the Account and policy after the qsql write clears AR's
-    # query cache. The policy lookup is independent of whether the DELETE found
-    # the row: stock destroy still ran the callbacks for a concurrently removed row.
-    DeleteWithLocalCleanupPolicy = one <<~SQL
-      WITH removed AS (DELETE FROM bookmarks WHERE id = :id)
-      SELECT p.* FROM account_statuses_cleanup_policies p
-      JOIN accounts a ON a.id = p.account_id AND a.domain IS NULL
-      WHERE p.account_id = :account_id
-      LIMIT 1
+    # Status destruction holds the parent lock. Count the original selection,
+    # not DELETE RETURNING: a concurrent unbookmark still had a callback.
+    DeleteForStatus = one <<~SQL
+      WITH selected AS MATERIALIZED (
+        SELECT id, account_id FROM bookmarks WHERE status_id = :status_id
+      ), removed AS (
+        DELETE FROM bookmarks b USING selected s WHERE b.id = s.id
+      )
+      SELECT count(*) AS bookmark_count,
+             CASE WHEN bool_or(account_id = :author_id) THEN (
+               SELECT to_jsonb(p) FROM account_statuses_cleanup_policies p
+               JOIN accounts a ON a.id = p.account_id AND a.domain IS NULL
+               WHERE p.account_id = :author_id
+             ) END AS cleanup_policy
+      FROM selected
     SQL
 
     StatusIds = many <<~SQL
@@ -79,7 +84,6 @@ module Bookmarks
 
     # Stock dependent destroy loads the whole association without an ORDER BY.
     # Do not impose PK order: it can reverse the observed Chewy callback order.
-    ForStatus = many 'SELECT {columns} FROM bookmarks WHERE status_id = :status_id'
     ForAccount = many 'SELECT {columns} FROM bookmarks WHERE account_id = :account_id'
 
     # Keep the Status kept scope applied by the stock association join.
