@@ -27,7 +27,9 @@ RSpec.describe BlockService do
       NotificationPermission.create!(account: sender, from_account: other_owner)
       stub_const('NotificationPermission::CLEANUP_BATCH_SIZE', 1)
 
-      subject.call(sender, bob)
+      events = capture_notifications('sql.qsql') { subject.call(sender, bob) }
+      writes = events.filter_map { |event| event.payload[:label] }.grep(/\ANotificationPermissionQueries::/)
+      expect(writes).to eq(['NotificationPermissionQueries::Delete[account,from_accounts]'])
 
       expect { duplicate.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(NotificationPermission.allowed?(sender.id, bob.id)).to be(false)

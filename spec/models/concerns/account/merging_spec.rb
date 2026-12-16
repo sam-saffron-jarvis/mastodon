@@ -116,6 +116,19 @@ RSpec.describe AccountMerge::Consolidate do
       expect(unrelated.reload.account_id).to eq(unrelated_owner)
     end
 
+    it 'does not transfer a notification permission already moved by another merge' do
+      recipient = Fabricate(:account)
+      current = Fabricate(:account)
+      permission = NotificationPermission.create!(account: recipient, from_account: other_account)
+      stale = NotificationPermission.each_sent_by(other_account.id).find { |item| item.id == permission.id }
+      permission.reassign_sender!(current.id)
+
+      stale.reassign_sender!(account.id)
+
+      expect(permission.reload.from_account_id).to eq(current.id)
+      expect(NotificationPermission.allowed?(recipient.id, account.id)).to be(false)
+    end
+
     it 'moves notification sender links and recomputes the request after skipping a conflict', :aggregate_failures do
       recipient = Fabricate(:account)
       mention = Fabricate(:mention, account: recipient, status:)
