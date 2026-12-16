@@ -1,6 +1,21 @@
 # frozen_string_literal: true
 
 require 'rails_helper'
+require 'open3'
+
+RSpec.describe 'Offline query discovery' do
+  it 'loads every query file without the Rails autoloader or Active Support extensions' do
+    # A fresh process is essential: the parent already loaded the namespaces.
+    files = Dir['app/queries/**/*.rb', 'app/features/**/queries.rb', base: Rails.root]
+    out, err, result = Open3.capture3(RbConfig.ruby, Gem.bin_path('qsql', 'qsql'), 'list', '--json', *files, chdir: Rails.root)
+    expect(out).not_to be_empty, err
+    catalog = JSON.parse(out)
+    expect(catalog.fetch('errors')).to be_empty
+    expect(result).to be_success, err
+    paths = catalog.fetch('queries').map { |query| query.fetch('location').sub(/:\d+\z/, '') }
+    expect(paths.uniq).to match_array(files)
+  end
+end
 
 RSpec.describe Mastodon::QsqlRuntime::StandaloneSource do
   module LeaseQueries
