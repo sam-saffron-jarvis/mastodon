@@ -32,10 +32,11 @@ module StatusGraph
     ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
 
     class TimeType < ActiveModel::Type::Value
+      DATABASE_TIMESTAMP = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\z/
+
       def cast(value)
-        # PG returns Time for columns and ISO strings inside JSON projections.
-        # Treat both as UTC so serialization doesn't depend on the process TZ.
-        return Time.find_zone!('UTC').parse(value)&.utc if value.is_a?(String)
+        return value.getutc if value.instance_of?(Time)
+        return cast_string(value) if value.is_a?(String)
 
         value.to_time.getutc if value.respond_to?(:to_time)
       rescue ArgumentError
@@ -44,6 +45,16 @@ module StatusGraph
 
       def serialize(value)
         value
+      end
+
+      private
+
+      def cast_string(value)
+        # PostgreSQL JSON timestamps omit the zone for timestamp-without-zone
+        # columns. Parse them as UTC without a TimeWithZone round trip.
+        return Time.iso8601("#{value}Z") if DATABASE_TIMESTAMP.match?(value)
+
+        Time.find_zone!('UTC').parse(value)&.utc
       end
     end
 

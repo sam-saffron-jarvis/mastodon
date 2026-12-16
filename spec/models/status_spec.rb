@@ -9,6 +9,30 @@ RSpec.describe Status do
   let(:bob)   { Fabricate(:account, username: 'bob') }
   let(:other) { Fabricate(:status, account: bob, text: 'Skulls for the skull god! The enemy\'s gates are sideways!') }
 
+  describe 'persisted timestamps' do
+    let(:timestamp) { Time.utc(2025, 1, 3, 5, 17, 43, 123_456) }
+
+    it 'reads a PostgreSQL JSON timestamp as UTC without losing microseconds', :aggregate_failures do
+      Time.use_zone('Pacific/Auckland') do
+        status = described_class.instantiate(created_at: '2025-01-03T05:17:43.123456')
+
+        expect(status.created_at).to eq(timestamp)
+        expect(status.created_at).to be_utc
+        expect(status.created_at.usec).to eq(123_456)
+      end
+    end
+
+    it 'normalizes typed times and explicit offsets without mutating the input', :aggregate_failures do
+      offset_time = timestamp.getlocal('+08:00')
+      status = described_class.instantiate(created_at: offset_time, updated_at: '2025-01-03T13:17:43.123456+08:00')
+
+      expect(status).to have_attributes(created_at: timestamp, updated_at: timestamp)
+      expect(status.created_at).to be_utc
+      expect(status.updated_at).to be_utc
+      expect(offset_time.utc_offset).to eq(8.hours)
+    end
+  end
+
   describe '.find_many' do
     it 'loads distinct matching records in a single query' do
       ids = [subject.id, other.id, subject.id, -1]
