@@ -4,4 +4,20 @@ module UserSecurity::Queries
   extend Qsql::Queries
 
   LockUser = one 'SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE'
+
+  ConsumeOtp = one <<~SQL.squish
+    UPDATE users SET consumed_timestep = :consumed_timestep, updated_at = :updated_at
+    WHERE id = :id AND updated_at IS NOT DISTINCT FROM :expected_updated_at
+      AND otp_secret IS NOT DISTINCT FROM :expected_otp_secret
+      AND (consumed_timestep IS NULL OR consumed_timestep < :consumed_timestep)
+    RETURNING consumed_timestep, updated_at
+  SQL
+
+  ConsumeOtpBackupCode = one <<~SQL.squish
+    UPDATE users SET otp_backup_codes = array_remove(otp_backup_codes, :backup_code_hash::varchar),
+      updated_at = :updated_at
+    WHERE id = :id AND updated_at IS NOT DISTINCT FROM :expected_updated_at
+      AND :backup_code_hash::varchar = ANY(otp_backup_codes)
+    RETURNING otp_backup_codes, updated_at
+  SQL
 end

@@ -1704,24 +1704,15 @@ class User
   # Two factor -------------------------------------------------------------
 
   def validate_and_consume_otp!(code, otp_secret: self.otp_secret)
-    return false if !persisted? || code.blank? || otp_secret.blank?
+    return false unless persisted?
 
-    totp = ROTP::TOTP.new(otp_secret)
-    drift = self.class.otp_allowed_drift
-    after = consumed_timestep && consumed_timestep * totp.interval
-    timestamp = totp.verify(code.to_s.gsub(/\s+/, ''), drift_behind: drift, drift_ahead: drift, after: after)
-    return false unless timestamp
-
-    timestep = timestamp / totp.interval
-    row = self.class.write do |db|
-      UserQueries::ConsumeOtp.call(
-        db, id: id, consumed_timestep: timestep, updated_at: Time.current.floor(6),
-        expected_updated_at: @original_attributes['updated_at'], expected_otp_secret: @original_attributes['otp_secret']
-      )
-    end
+    row = UserSecurity::Otp.consume(
+      id, code, secret: otp_secret, after_timestep: consumed_timestep, drift: self.class.otp_allowed_drift,
+      expected_updated_at: @original_attributes['updated_at'], expected_otp_secret: @original_attributes['otp_secret']
+    )
     return false unless row
 
-    self.consumed_timestep = @original_attributes['consumed_timestep'] = timestep
+    self.consumed_timestep = @original_attributes['consumed_timestep'] = row.consumed_timestep
     self.updated_at = @original_attributes['updated_at'] = row.updated_at
     true
   end
@@ -1735,14 +1726,8 @@ class User
   end
 
   def invalidate_otp_backup_code!(code)
-    return false if code.blank?
-
     stored_codes = otp_backup_codes || []
-    matched = stored_codes.find do |stored|
-      Devise::Encryptor.compare(self.class, stored, code)
-    rescue BCrypt::Errors::InvalidHash
-      false
-    end
+    matched = UserSecurity::Otp.match_recovery_code(self.class, stored_codes, code)
     return false unless matched
 
     if new_record?
@@ -1751,12 +1736,7 @@ class User
     else
       return false unless persisted?
 
-      row = self.class.write do |db|
-        UserQueries::ConsumeOtpBackupCode.call(
-          db, id: id, backup_code_hash: matched, updated_at: Time.current.floor(6),
-          expected_updated_at: @original_attributes['updated_at']
-        )
-      end
+      row = UserSecurity::Otp.consume_recovery_code(id, matched, expected_updated_at: @original_attributes['updated_at'])
       return false unless row
 
       self.otp_backup_codes = @original_attributes['otp_backup_codes'] = row.otp_backup_codes

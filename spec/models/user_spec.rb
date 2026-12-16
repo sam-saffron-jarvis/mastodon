@@ -1130,6 +1130,21 @@ RSpec.describe User do
       end
     end
 
+    it 'rejects an old OTP proof after the secret changes without relying on a timestamp change', :aggregate_failures do
+      freeze_time do
+        stale = described_class.find(owner.id)
+        old_code = stale.current_otp
+        updated_at = stale.updated_at
+
+        with_standalone_writer do
+          expect(owner.update_column(:otp_secret, described_class.generate_otp_secret)).to be true
+          expect(owner.reload.updated_at).to eq(updated_at)
+          expect(stale.validate_and_consume_otp!(old_code)).to be false
+          expect(owner.validate_and_consume_otp!(owner.current_otp)).to be true
+        end
+      end
+    end
+
     it 'removes only the redeemed backup code, including when an old copy is presented' do
       codes = owner.generate_otp_backup_codes!
       owner.save!
