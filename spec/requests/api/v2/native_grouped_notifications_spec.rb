@@ -306,6 +306,19 @@ RSpec.describe 'Grouped notification pages' do
     expect(page(params.merge(max_id: -(2**63))).fetch('notification_groups')).to be_empty
   end
 
+  it 'fetches grouped samples and individual senders together, without changing their order' do
+    events = capture_notifications('sql.qsql') do
+      read_notifications({ types: %w(follow admin.sign_up), grouped_types: %w(follow) })
+    end
+
+    expect(response).to have_http_status(:ok)
+    groups = response.parsed_body[:notification_groups]
+    expect(groups.pluck(:type)).to eq(%w(admin.sign_up admin.sign_up follow))
+    expect(groups.last[:sample_account_ids]).to eq(rows.values_at(:second_follow, :first_follow).map { |item| item.from_account_id.to_s })
+    expect(response.parsed_body[:accounts].pluck(:id)).to eq(groups.flat_map { |group| group[:sample_account_ids] }.uniq)
+    expect(events.count { |event| event.payload[:label] == 'NativeTimelineAccountQueries::PageAuthors' }).to eq(1)
+  end
+
   it 'projects ordinary occurrences and only loads the historical sample of grouped senders' do
     expect(Notification).not_to receive(:instantiate)
     events = capture_notifications('sql.qsql') do
