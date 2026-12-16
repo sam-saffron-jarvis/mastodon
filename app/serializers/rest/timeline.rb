@@ -19,13 +19,20 @@ class REST::Timeline
       result[:partial_accounts] = page.partial_accounts.map { |author| REST::PartialAccountSerializer.new(author, @options).attributes }
     end
     result[:statuses] = posts(page.statuses)
-    result[:notification_groups] = page.notification_groups.map { |group| REST::NotificationGroupSerializer.new(group, @options).serializable_hash }
+    result[:notification_groups] = page.notification_groups.map { |group| notification(group) }
     result
   end
 
   private
 
-  def post(status)
+  def notification(group)
+    serializer = REST::NotificationGroupSerializer.new(group, @options)
+    return serializer.attributes if serializer.status_type? || %i(follow follow_request).include?(group.type)
+
+    serializer.serializable_hash
+  end
+
+  def post(status, shallow: false)
     serializer = REST::StatusSerializer.new(status, @options)
     result = serializer.attributes
     result[:filtered] = serializer.filtered.map { |item| REST::FilterResultSerializer.new(item, @options).serializable_hash }
@@ -33,21 +40,33 @@ class REST::Timeline
     result[:reblog] = reblog && post(reblog)
     if serializer.show_application?
       app = status.application
-      result[:application] = app && REST::StatusSerializer::ApplicationSerializer.new(app, @options).attributes
+      result[:application] = app && REST::StatusSerializer::ApplicationSerializer.new(app).attributes
     end
     result[:account] = account(status.account)
-    result[:media_attachments] = status.ordered_media_attachments.map { |media| REST::MediaAttachmentSerializer.new(media, @options).attributes }
-    result[:mentions] = serializer.ordered_mentions.map { |mention| REST::StatusSerializer::MentionSerializer.new(mention, @options).attributes }
-    result[:tags] = status.tags.map { |tag| REST::StatusSerializer::TagSerializer.new(tag, @options).attributes }
+    result[:media_attachments] = status.ordered_media_attachments.map { |media| REST::MediaAttachmentSerializer.new(media).attributes }
+    result[:mentions] = serializer.ordered_mentions.map { |mention| REST::StatusSerializer::MentionSerializer.new(mention).attributes }
+    result[:tags] = status.tags.map { |tag| REST::StatusSerializer::TagSerializer.new(tag).attributes }
     result[:emojis] = emojis(serializer.emojis)
     result[:tagged_collections] = serializer.tagged_collections.map { |collection| REST::CollectionSerializer.new(collection, @options).serializable_hash }
-    quote = serializer.quote
-    result[:quote] = quote && REST::QuoteSerializer.new(quote, @options).serializable_hash
+    result[:quote] = quote(serializer.quote, shallow:)
     card = status.preview_card
     result[:card] = card && REST::PreviewCardSerializer.new(card, @options).serializable_hash
     poll = status.preloadable_poll
     result[:poll] = poll && REST::PollSerializer.new(poll, @options).serializable_hash
     result[:quote_approval] = serializer.quote_approval
+    result
+  end
+
+  # The full quote serializer checks visibility and only then batches body
+  # reads. A second-level quote exposes at most a state and an authorized ID.
+  def quote(item, shallow:)
+    return unless item
+    return REST::ShallowQuoteSerializer.new(item, @options).attributes if shallow
+
+    serializer = REST::QuoteSerializer.new(item, @options)
+    result = serializer.attributes
+    target = serializer.quoted_status
+    result[:quoted_status] = target && post(target, shallow: true)
     result
   end
 
@@ -58,12 +77,12 @@ class REST::Timeline
     result = serializer.attributes
     result[:moved] = account(serializer.moved_to_account) if serializer.moved_and_not_nested?
     result[:emojis] = emojis(serializer.emojis)
-    result[:roles] = serializer.roles.map { |role| REST::AccountSerializer::RoleSerializer.new(role, @options).attributes } if author.local?
-    result[:fields] = serializer.fields.map { |field| REST::AccountSerializer::FieldSerializer.new(field, @options).attributes }
+    result[:roles] = serializer.roles.map { |role| REST::AccountSerializer::RoleSerializer.new(role).attributes } if author.local?
+    result[:fields] = serializer.fields.map { |field| REST::AccountSerializer::FieldSerializer.new(field).attributes }
     result
   end
 
   def emojis(items)
-    items.map { |item| REST::CustomEmojiSerializer.new(item, @options).attributes }
+    items.map { |item| REST::CustomEmojiSerializer.new(item).attributes }
   end
 end
