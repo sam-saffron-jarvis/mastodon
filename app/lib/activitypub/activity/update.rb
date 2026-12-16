@@ -5,7 +5,7 @@ class ActivityPub::Activity::Update < ActivityPub::Activity
   OBJECT_AGE_THRESHOLD = 1.day
 
   def perform
-    @account.schedule_refresh_if_stale!
+    AccountRefresh.schedule(@account)
 
     dereference_object!
 

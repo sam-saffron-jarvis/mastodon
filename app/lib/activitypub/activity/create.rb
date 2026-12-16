@@ -5,7 +5,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   PROCESSING_DELAY = (30.seconds)..(10.minutes)
 
   def perform
-    @account.schedule_refresh_if_stale!
+    AccountRefresh.schedule(@account)
 
     dereference_object!
 

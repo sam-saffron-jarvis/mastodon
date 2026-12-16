@@ -106,10 +106,6 @@ module AccountQueries
     WHERE a.id >= 1 AND a.domain IS NULL AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
     ORDER BY a.id LIMIT 1
   SQL
-  DomainHasFeaturePolicy = value <<~SQL
-    SELECT 1 AS one FROM accounts
-    WHERE lower(domain) = lower(:domain) AND id <> :id AND feature_approval_policy <> 0 LIMIT 1
-  SQL
   Count = value 'SELECT count(*) FROM accounts'
 
   # Account search (Account::Search replacement).

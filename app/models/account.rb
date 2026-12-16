@@ -25,9 +25,6 @@ class Account
   include Account::Suspensions
   include Account::StatusesSearch
 
-  BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
-  REFRESH_DEADLINE = 6.hours
-  STALE_THRESHOLD = 1.day
   DEFAULT_FIELDS_SIZE = 4
   ATTRIBUTION_DOMAINS_LIMIT = 100
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
@@ -1317,30 +1314,6 @@ class Account
 
   def invalidated_username?
     username.start_with?('! ')
-  end
-
-  def possibly_stale?
-    last_webfingered_at.nil? || last_webfingered_at <= STALE_THRESHOLD.ago || invalidated_username?
-  end
-
-  def needs_background_refresh?
-    return false if local?
-    return true if last_webfingered_at.blank? || last_webfingered_at <= BACKGROUND_REFRESH_INTERVAL.ago || invalidated_username?
-    return false unless feature_approval_policy.zero?
-
-    Rails.cache.fetch("feature_approval_policy_availability:#{domain}", expires_in: 30.minutes) do
-      self.class.read { |db| AccountQueries::DomainHasFeaturePolicy.call(db, domain:, id:) }.present?
-    end
-  end
-
-  def schedule_refresh_if_stale!
-    return unless needs_background_refresh?
-
-    AccountRefreshWorker.perform_in(rand(REFRESH_DEADLINE), id)
-  end
-
-  def refresh!
-    ResolveAccountService.new.call(acct) unless local?
   end
 
   def deleted?

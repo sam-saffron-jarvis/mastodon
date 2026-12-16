@@ -298,35 +298,42 @@ RSpec.describe Account do
     end
   end
 
-  describe '#possibly_stale?' do
+  describe 'AccountRefresh.stale?' do
     let(:account) { Fabricate(:account, last_webfingered_at: last_webfingered_at) }
 
     context 'when last_webfingered_at is nil' do
       let(:last_webfingered_at) { nil }
 
       it 'returns true' do
-        expect(account.possibly_stale?).to be true
+        expect(AccountRefresh.stale?(account)).to be true
       end
     end
 
     context 'when last_webfingered_at is before the threshold' do
-      let(:last_webfingered_at) { (described_class::STALE_THRESHOLD + 1.hour).ago }
+      let(:last_webfingered_at) { (AccountRefresh::STALE_THRESHOLD + 1.hour).ago }
 
       it 'returns true' do
-        expect(account.possibly_stale?).to be true
+        expect(AccountRefresh.stale?(account)).to be true
       end
     end
 
     context 'when last_webfingered_at is after the threshold' do
-      let(:last_webfingered_at) { (described_class::STALE_THRESHOLD - 1.hour).ago }
+      let(:last_webfingered_at) { (AccountRefresh::STALE_THRESHOLD - 1.hour).ago }
 
       it 'returns false' do
-        expect(account.possibly_stale?).to be false
+        expect(AccountRefresh.stale?(account)).to be false
       end
+    end
+
+    it 'treats a recently checked invalidated handle as stale' do
+      account = Fabricate(:remote_account, last_webfingered_at: Time.current)
+      account.invalidate_username!
+
+      expect(AccountRefresh.stale?(account)).to be true
     end
   end
 
-  describe '#refresh!' do
+  describe 'AccountRefresh.refresh_profile' do
     let(:account) { Fabricate(:account, domain: domain) }
     let(:acct)    { account.acct }
 
@@ -334,14 +341,14 @@ RSpec.describe Account do
       let(:domain) { nil }
 
       it 'returns nil' do
-        expect(account.refresh!).to be_nil
+        expect(AccountRefresh.refresh_profile(account)).to be_nil
       end
 
       it 'does not call ResolveAccountService#call' do
         service = instance_double(ResolveAccountService, call: nil)
         allow(ResolveAccountService).to receive(:new).and_return(service)
 
-        account.refresh!
+        AccountRefresh.refresh_profile(account)
 
         expect(service).to_not have_received(:call).with(acct)
       end
@@ -354,7 +361,7 @@ RSpec.describe Account do
         service = instance_double(ResolveAccountService, call: nil)
         allow(ResolveAccountService).to receive(:new).and_return(service)
 
-        account.refresh!
+        AccountRefresh.refresh_profile(account)
 
         expect(service).to have_received(:call).with(acct).once
       end
@@ -1009,8 +1016,8 @@ RSpec.describe Account do
     end
   end
 
-  describe '#needs_background_refresh?' do
-    subject { account.needs_background_refresh? }
+  describe 'AccountRefresh.background_refresh_due?' do
+    subject { AccountRefresh.background_refresh_due?(account) }
 
     context 'when account is local' do
       let(:account) { Fabricate(:account) }
@@ -1048,6 +1055,23 @@ RSpec.describe Account do
           it { is_expected.to be true }
         end
       end
+    end
+  end
+
+  describe 'AccountRefresh.schedule' do
+    it 'queues an invalidated remote account even with a recent WebFinger check' do
+      account = Fabricate(:remote_account, last_webfingered_at: Time.current, feature_approval_policy: 1)
+      account.invalidate_username!
+
+      AccountRefresh.schedule(account)
+
+      expect(AccountRefreshWorker).to have_enqueued_sidekiq_job(account.id)
+    end
+
+    it 'does not queue a local account' do
+      AccountRefresh.schedule(Fabricate(:account, last_webfingered_at: nil))
+
+      expect(AccountRefreshWorker.jobs).to be_empty
     end
   end
 end

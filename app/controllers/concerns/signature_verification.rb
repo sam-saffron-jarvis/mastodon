@@ -133,9 +133,9 @@ module SignatureVerification
   def keypair_refresh_key!(keypair)
     return if keypair.actor.local? || !keypair.actor.activitypub?
 
-    actor = if keypair.actor.possibly_stale?
+    actor = if AccountRefresh.stale?(keypair.actor)
               # Doing a full profile refresh
-              keypair.actor.refresh!
+              AccountRefresh.refresh_profile(keypair.actor)
             else
               # Only refreshing keys, skipping potentially more expensive requests
               ActivityPub::FetchRemoteActorService.new.call(keypair.actor.uri, only_key: true, suppress_errors: false)
