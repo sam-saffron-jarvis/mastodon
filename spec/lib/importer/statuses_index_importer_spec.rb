@@ -47,6 +47,29 @@ RSpec.describe Importer::StatusesIndexImporter do
     end
   end
 
+  describe 'private index documents' do
+    it 'reads local active mention and kept boost IDs without hydrating their records', :aggregate_failures do
+      author = Fabricate(:remote_account)
+      status = Fabricate(:status, account: author)
+      mentioned = Fabricate(:account)
+      booster = Fabricate(:account)
+      Fabricate(:mention, status: status, account: mentioned)
+      Fabricate(:mention, status: status, silent: true)
+      Fabricate(:mention, status: status, account: Fabricate(:remote_account))
+      Fabricate(:status, reblog: status, account: booster)
+      Fabricate(:status, reblog: status).discard!
+      Fabricate(:status, reblog: status, account: Fabricate(:remote_account))
+      expect(Mention).not_to receive(:instantiate)
+      expect(Account).not_to receive(:instantiate)
+      expect(Reblogs::Queries::KeptBoosts).not_to receive(:call)
+
+      documents = StatusSearchSource.private_documents(ids: [status.id])
+      events = capture_notifications('sql.qsql') { expect(documents.sole.searchable_by).to eq([mentioned.id, booster.id]) }
+
+      expect(events).to be_empty
+    end
+  end
+
   describe 'local rebuild candidates' do
     let(:large_id) { 9_007_199_254_740_993 }
     let(:batches) { [] }

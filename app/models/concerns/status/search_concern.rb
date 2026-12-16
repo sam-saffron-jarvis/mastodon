@@ -7,9 +7,9 @@ module Status::SearchConcern
 
       ids << account_id if local?
 
-      ids += local_mentioned_ids
+      ids += has_attribute?(:local_mentioned_ids) ? self[:local_mentioned_ids] : local_mentioned_ids
       ids += has_attribute?(:local_favouriter_ids) ? self[:local_favouriter_ids] : FavouriteRepository.local_account_ids(id)
-      ids += local_reblogged_ids
+      ids += has_attribute?(:local_reblogged_ids) ? self[:local_reblogged_ids] : local_reblogged_ids
       ids += has_attribute?(:local_bookmarker_ids) ? self[:local_bookmarker_ids] : BookmarkRepository.local_account_ids(id)
       if has_attribute?(:local_poll_voter_ids)
         ids += self[:local_poll_voter_ids]

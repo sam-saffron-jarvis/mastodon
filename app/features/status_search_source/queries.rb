@@ -31,6 +31,10 @@ module StatusSearchSource::Queries
 
   PrivateDocuments = many <<~SQL
     SELECT s.*,
+           ARRAY(SELECT m.account_id FROM mentions m INNER JOIN accounts a ON a.id = m.account_id
+                 WHERE m.status_id = s.id AND NOT m.silent AND a.domain IS NULL ORDER BY m.id) AS local_mentioned_ids,
+           ARRAY(SELECT b.account_id FROM statuses b INNER JOIN accounts a ON a.id = b.account_id
+                 WHERE b.reblog_of_id = s.id AND b.deleted_at IS NULL AND a.domain IS NULL) AS local_reblogged_ids,
            ARRAY(SELECT f.account_id FROM favourites f INNER JOIN accounts a ON a.id = f.account_id
                  WHERE f.status_id = s.id AND a.domain IS NULL) AS local_favouriter_ids,
            ARRAY(SELECT b.account_id FROM bookmarks b INNER JOIN accounts a ON a.id = b.account_id
