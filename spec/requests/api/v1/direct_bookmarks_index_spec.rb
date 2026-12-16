@@ -48,6 +48,33 @@ RSpec.describe 'Bookmarked status page and bearer boundaries', :clean_committed_
     expect(labels).not_to include('StatusGraphQueries::StatusStatForStatus')
   end
 
+  it 'renders a reply from its page row without loading the parent or building mutable records' do
+    parent = Fabricate(:status)
+    reply = Fabricate(:status, thread: parent, text: 'My own saved reply')
+    Fabricate(:bookmark, account: viewer, status: reply)
+    headers
+    allow(Status).to receive(:instantiate).and_call_original
+    allow(BookmarkEntry).to receive(:new).and_call_original
+
+    labels = read_page
+
+    expect(response.parsed_body.sole).to include('id' => reply.id.to_s, 'in_reply_to_id' => parent.id.to_s, 'bookmarked' => true)
+    expect(labels).not_to include('HomeStatusPageQueries::Related')
+    expect(Status).not_to have_received(:instantiate)
+    expect(BookmarkEntry).not_to have_received(:new)
+  end
+
+  it 'does not expose a quoted status to a blocked viewer through their own bookmark' do
+    quote = Fabricate(:quote, state: :accepted)
+    Fabricate(:bookmark, account: viewer, status: quote.status)
+    quote.quoted_status.account.block!(viewer)
+
+    labels = read_page
+
+    expect(response.parsed_body.sole.fetch('quote')).to eq('state' => 'unauthorized', 'quoted_status' => nil)
+    expect(labels.count('HomeStatusPageQueries::Payloads')).to eq(1)
+  end
+
   it 'returns an empty page without a Link header' do
     read_page
 
@@ -60,7 +87,8 @@ RSpec.describe 'Bookmarked status page and bearer boundaries', :clean_committed_
     older, *bookmarks = Fabricate.times(21, :bookmark, account: viewer)
     labels = read_page
     expect(labels.count('HomeStatusPageQueries::Payloads')).to eq(1)
-    expect(labels.count('HomeStatusPageQueries::Authors')).to eq(1)
+    expect(labels.count('NativeTimelineAccountQueries::PageAuthors')).to eq(1)
+    expect(labels).not_to include('HomeStatusPageQueries::Authors')
     expect(labels).not_to include('StatusGraphQueries::StatusStatForStatus')
     expect(response.parsed_body.pluck('id')).to eq(bookmarks.reverse.map { |bookmark| bookmark.status_id.to_s })
     expect(response).to include_pagination_headers(next: api_v1_bookmarks_url(max_id: bookmarks.first.id), prev: api_v1_bookmarks_url(min_id: bookmarks.last.id))

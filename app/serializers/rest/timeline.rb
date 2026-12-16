@@ -5,6 +5,11 @@
 # and walk the page in wire order. In particular, do not move a quote check
 # ahead of its author: it installs a new viewer relationship snapshot.
 class REST::Timeline
+  def self.render_posts(posts, viewer, relationships)
+    page = new(viewer, relationships, home_render_media: true, home_render_reads: HomeStatusRenderReads::Page.new)
+    ActiveSupport::JSON.encode(page.posts(posts), escape: false)
+  end
+
   def initialize(viewer, relationships, **options)
     @options = options.merge(scope: viewer, scope_name: :current_user, relationships:, home_status_page: true)
   end

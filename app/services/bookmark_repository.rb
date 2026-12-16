@@ -85,22 +85,6 @@ class BookmarkRepository
       run(Queries::CountForAccount, account_id: bigint(account_id))
     end
 
-    # The bookmarks index. Options use `max_id`, `since_id` and
-    # `min_id` like `Paginable#to_a_paginated_by_id`.
-    def page(account_id, limit, options)
-      ascending = options[:min_id].present?
-      lower = ascending ? options[:min_id] : options[:since_id]
-      max = options[:max_id]
-      account_id = bigint(account_id)
-      rows = page_rows(ascending ? Queries::PageUp : Queries::PageDown, account_id, limit, max, lower)
-      rows.reverse! if ascending
-      rows.map do |row|
-        status = Status.instantiate(row.to_h.except(:bookmark_id, :bookmark_created_at, :bookmark_updated_at))
-        BookmarkEntry.new(id: row.bookmark_id, account_id:, status:,
-                          created_at: row.bookmark_created_at, updated_at: row.bookmark_updated_at)
-      end
-    end
-
     # Match the stock export's whole collection and separate Status preload,
     # dropping discarded rows and preserving descending bookmark order.
     def each_export_status(account_id)
@@ -192,23 +176,6 @@ class BookmarkRepository
       entry(row, account:, status:)
     end
 
-    def page_rows(query, account_id, limit, max, lower)
-      # Preserve the existing bigint serialization order and keep a present
-      # cursor serialized to nil as a NULL comparison, not an absent bound.
-      max_id = cursor(max)
-      lower_id = cursor(lower)
-
-      if max.present? && lower.present?
-        run(query.variant(:after, :before), account_id:, limit:, max_id:, lower_id:)
-      elsif max.present?
-        run(query.variant(:before), account_id:, limit:, max_id:)
-      elsif lower.present?
-        run(query.variant(:after), account_id:, limit:, lower_id:)
-      else
-        run(query, account_id:, limit:)
-      end
-    end
-
     def destroy_self_bookmark_for_status(id, status)
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
         policy = Queries::DeleteWithLocalCleanupPolicy.call(db, id:, account_id: status.account_id)
@@ -262,13 +229,9 @@ class BookmarkRepository
     end
 
     def bigint(value)
-      cursor(value)
+      StatusGraph::Record::ID_TYPE.serialize(value)
     rescue ActiveModel::RangeError
       nil
-    end
-
-    def cursor(value)
-      StatusGraph::Record::ID_TYPE.serialize(value)
     end
   end
 end

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Home and the grouped inbox project typed rows directly. Endpoints that
+# Home, bookmarks and the grouped inbox project typed rows directly. Endpoints that
 # already own Status records and policy-bearing quote targets use preload.
 module HomeStatusPage
   SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
@@ -18,7 +18,7 @@ module HomeStatusPage
     end
   end
 
-  # The graph for these two lists is bounded: each row can render one
+  # The graph for a timeline is bounded: each row can render one
   # original post. Replies need only their IDs, not the parent or its author.
   def self.project(rows, render_media: false)
     return [] if rows.empty?

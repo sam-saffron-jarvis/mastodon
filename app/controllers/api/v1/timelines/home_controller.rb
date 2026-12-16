@@ -26,8 +26,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
     HomeStatusPage.preload_render_quote_accounts(@statuses, render_media: true)
     add_async_refresh_header(account_home_feed.async_refresh, retry_seconds: 5)
 
-    page = REST::Timeline.new(current_user, @relationships, home_render_media: true, home_render_reads: HomeStatusRenderReads::Page.new)
-    render json: ActiveSupport::JSON.encode(page.posts(@statuses), escape: false), status: account_home_feed.regenerating? ? 206 : 200
+    render json: REST::Timeline.render_posts(@statuses, current_user, @relationships), status: account_home_feed.regenerating? ? 206 : 200
   end
 
   private
