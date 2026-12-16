@@ -1,14 +1,11 @@
 # frozen_string_literal: true
 
 module NativeTimeline
-  # Same StatusPage renderer as the account and context endpoints, with
-  # ordering determined by the endpoint's own keyset rather than status ids.
+  # Public and tag feeds share their selection with the explicit native reader.
   class FeedPage
-    include Redisable
-
     Queries = NativeStatusReadQueries
 
-    attr_reader :statuses, :interactions
+    attr_reader :statuses
 
     def initialize(viewer, limit:, params:)
       @viewer = viewer
@@ -51,13 +48,6 @@ module NativeTimeline
     end
     private :select_public_page
 
-    def interactions_page(bookmark:)
-      Qsql.with do |db|
-        @interactions = fetch_page(db, Queries::Interactions, viewer_id: @viewer.id, bookmark:)
-        load(db, @interactions.map(&:status_id))
-      end
-    end
-
     def show(status_id)
       Qsql.with do |db|
         root = NativeStatusContextQueries::Root.call(db, id: status_id, viewer_id: @viewer&.id, viewer_domain: @viewer&.domain)
@@ -79,15 +69,14 @@ module NativeTimeline
       true
     end
 
-    def load(db, ids, allow_stale_ids: false, standalone: false)
+    def load(db, ids, standalone: false)
       return empty if ids.empty?
 
-      rows = NativeTimelineQueries::Related.call(db, ids: ids).index_by(&:id)
-      return false unless allow_stale_ids || rows.size == ids.uniq.size
-      return empty if rows.empty?
+      rows = NativeTimelineQueries::Related.call(db, ids:).index_by(&:id)
+      ordered = ids.uniq.map { |id| rows.fetch(id) { return false } }
 
       @page = StatusPage.new(@viewer&.id, standalone:)
-      return false unless @page.load(db, ids.uniq.filter_map { |id| rows[id] })
+      return false unless @page.load(db, ordered)
 
       @statuses = @page.statuses
       true

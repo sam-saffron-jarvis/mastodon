@@ -84,18 +84,4 @@ module NativeStatusReadQueries
          .optional(:before, before: 'AND tagged.status_id < :before_id')
          .optional(:after, after: 'AND tagged.status_id > :after_id')
   end
-
-  Interactions = many(<<~SQL)
-    WITH interactions AS (
-      SELECT id, status_id FROM favourites WHERE account_id = :viewer_id AND NOT :bookmark::boolean
-      UNION ALL
-      SELECT id, status_id FROM bookmarks WHERE account_id = :viewer_id AND :bookmark
-    )
-    SELECT i.id, i.status_id FROM interactions i
-    JOIN statuses s ON s.id = i.status_id AND s.deleted_at IS NULL
-    WHERE TRUE /*before*/ /*after*/
-    ORDER BY i.id /*descending*/ LIMIT :limit
-  SQL
-  Interactions.optional(:descending, 'DESC')
-  Interactions.optional(:before, before: 'AND i.id < :before_id').optional(:after, after: 'AND i.id > :after_id')
 end
