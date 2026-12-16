@@ -8,7 +8,7 @@ class PostProcessMediaWorker
   sidekiq_retries_exhausted do |msg|
     media_attachment_id = msg['args'].first
 
-    MediaAttachment.find(media_attachment_id).set_processing_state!(:failed)
+    MediaProcessing.fail!(media_attachment_id)
 
     Sidekiq.logger.error("Processing media attachment #{media_attachment_id} failed with #{msg['error_message']}")
   rescue Mastodon::Persistence::RecordNotFound
@@ -16,10 +16,7 @@ class PostProcessMediaWorker
   end
 
   def perform(media_attachment_id)
-    media_attachment = MediaAttachment.find(media_attachment_id)
-    media_attachment.set_processing_state!(:in_progress)
-    media_attachment.file.reprocess!(:original)
-    media_attachment.finish_processing!
+    MediaProcessing.transcode!(MediaAttachment.find(media_attachment_id))
   rescue Mastodon::Persistence::RecordNotFound
     true
   end

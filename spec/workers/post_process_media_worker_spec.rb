@@ -11,7 +11,27 @@ RSpec.describe PostProcessMediaWorker, :attachment_processing do
     it 'reprocesses and updates the media attachment' do
       worker.perform(media_attachment.id)
 
-      expect(media_attachment.processing).to eq('complete')
+      expect(media_attachment.reload.processing).to eq('complete')
+    end
+
+    it 'preserves concurrent owner metadata and uses the current post for cache invalidation' do
+      media = media_attachment
+      status = Fabricate(:status, account: media.account)
+      stale = MediaAttachment.find(media.id)
+      allow(stale.file).to receive(:reprocess!).with(:original) do
+        media.update_column(:description, 'Edited while encoding')
+        media.update_column(:status_id, status.id)
+        media.update_column(:file_meta, { 'focus' => { 'x' => 0.1, 'y' => -0.2 }, 'small' => { 'width' => 40 } })
+        stale.file_meta = { 'original' => { 'width' => 120 } }
+      end
+      allow(MediaAttachment).to receive(:find).with(media.id).and_return(stale)
+      allow(Rails.cache).to receive(:delete).and_call_original
+
+      worker.perform(media.id)
+
+      expect(media.reload).to have_attributes(description: 'Edited while encoding', status_id: status.id, processing: 'complete')
+      expect(media.file_meta).to eq('focus' => { 'x' => 0.1, 'y' => -0.2 }, 'small' => { 'width' => 40 }, 'original' => { 'width' => 120 })
+      expect(Rails.cache).to have_received(:delete).with("v3:statuses/#{status.id}").once
     end
 
     it 'returns true for non-existent record' do
@@ -27,6 +47,16 @@ RSpec.describe PostProcessMediaWorker, :attachment_processing do
         end
 
         expect(media_attachment.reload.processing).to eq('failed')
+      end
+
+      it 'marks failure by ID without loading the attachment' do
+        id = media_attachment.id
+        allow(MediaAttachment).to receive(:find).and_call_original
+
+        described_class.within_sidekiq_retries_exhausted_block({ 'args' => [id] }) { nil }
+
+        expect(MediaAttachment).not_to have_received(:find)
+        expect(media_attachment.reload).to be_processing_failed
       end
 
       it 'returns true for non-existent record' do

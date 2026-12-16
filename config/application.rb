@@ -384,7 +384,7 @@ module Mastodon
         StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
         MediaAttachmentQueries::SetAccount MediaAttachmentQueries::SetStatus MediaAttachmentQueries::SetDescription
         MediaAttachmentQueries::SetMetadata MediaAttachmentQueries::SetProcessing MediaAttachmentQueries::SetUpdatedAt
-        MediaAttachmentQueries::SetProcessingState MediaAttachmentQueries::CompleteProcessing
+        MediaProcessing::Queries::SetProcessingState MediaProcessing::Queries::CompleteProcessing
         MediaAttachmentQueries::Insert MediaAttachmentQueries::Insert[explicit_id]
         MediaMaintenance::Queries::DeleteMany MediaMaintenance::Queries::ClearCachedFiles
         StatusGraphQueries::AddStatusTag StatusGraphQueries::RemoveStatusTag StatusGraphQueries::DeleteStatusTags
