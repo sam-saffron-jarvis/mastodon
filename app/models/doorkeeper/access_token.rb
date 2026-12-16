@@ -594,14 +594,7 @@ module Doorkeeper
         @raw_refresh_token = Doorkeeper::OAuth::Helpers::UniqueToken.generate
         self.class.secret_strategy.store_secret(self, :refresh_token, @raw_refresh_token)
       end
-      binds = insert_binds
-      row = self.class.write do |db|
-        if id.present?
-          DoorkeeperQueries::AccessTokenQueries::InsertWithId.call(db, **binds.merge(id: id))
-        else
-          DoorkeeperQueries::AccessTokenQueries::Insert.call(db, **binds)
-        end
-      end
+      row = self.class.write { |db| OAuthTokens::Rows.insert(db, self) }
       self.id = row.id
       self.created_at = row.created_at
       @original_attributes = current_attributes
@@ -623,24 +616,7 @@ module Doorkeeper
     end
 
     def write_changed_columns(columns)
-      self.class.write do |db|
-        DoorkeeperQueries::AccessTokenQueries::UpdateAll.call(db, id:, changed: columns, **insert_binds)
-      end
-    end
-
-    def insert_binds
-      {
-        application_id: application_id,
-        created_at: created_at&.floor(6),
-        expires_in: expires_in,
-        last_used_at: last_used_at&.floor(6),
-        last_used_ip: last_used_ip&.to_s,
-        refresh_token: refresh_token,
-        resource_owner_id: resource_owner_id,
-        revoked_at: revoked_at&.floor(6),
-        scopes: self[:scopes].to_s,
-        token: token,
-      }
+      self.class.write { |db| OAuthTokens::Rows.update(db, self, columns) }
     end
 
     def generate_token

@@ -16,6 +16,23 @@ RSpec.describe Doorkeeper::AccessToken do
     expect(stale.attributes).to include('last_used_ip' => '192.0.2.2', 'scopes' => 'read')
   end
 
+  it 'does not write stale credential binds when touching an unrelated column', :aggregate_failures do
+    token = Fabricate(:access_token, scopes: 'read', use_refresh_token: true)
+    stale = described_class.find(token.id)
+    token.update_columns(scopes: 'write', revoked_at: 1.minute.ago)
+    stale.last_used_ip = '192.0.2.42'
+    query = DoorkeeperQueries::AccessTokenQueries::UpdateAll
+    allow(query).to receive(:call).and_call_original
+
+    expect(stale.update_column(:last_used_at, Time.current)).to be true
+
+    expect(query).to have_received(:call).with(anything, hash_including(changed: ['last_used_at'], token: nil, refresh_token: nil, scopes: nil, revoked_at: nil, last_used_ip: nil))
+    expect(stale.will_save_change_to_last_used_ip?).to be true
+    expect(token.reload).to be_revoked
+    expect(token.scopes_string).to eq('write')
+    expect(token.last_used_ip).to be_nil
+  end
+
   describe '#web_push_subscriptions' do
     it 'reads and removes only the subscriptions for this token', :aggregate_failures do
       user = Fabricate(:user)
