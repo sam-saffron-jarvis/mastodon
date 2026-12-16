@@ -404,9 +404,9 @@ module Mastodon
         Bookmarks::Queries::DeleteWithLocalCleanupPolicy Bookmarks::Queries::Purge
       ).freeze,
       identity_write: %w(
-        AccountQueries::Insert
-        AccountQueries::InsertWithId
-        AccountQueries::UpdateAll
+        AccountPersistence::Queries::Insert
+        AccountPersistence::Queries::InsertWithId
+        AccountPersistence::Queries::Update
         AccountQueries::Delete
         UserRegistration::Queries::EraseInactiveSignupIps
         UserSecurity::Queries::ConsumeOtp UserSecurity::Queries::ConsumeOtpBackupCode

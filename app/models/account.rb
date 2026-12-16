@@ -134,9 +134,6 @@ class Account
   attribute :url, :string
   attribute :username, :string, default: ''
   COLUMN_NAMES = attribute_names.freeze
-  # The prepared update uses a field mask; unused parameters need no value.
-  EMPTY_UPDATE_BINDS = (COLUMN_NAMES - %w(id created_at)).map(&:to_sym).index_with(nil).freeze
-
   class << self
     def i18n_scope = :activerecord
 
@@ -452,12 +449,6 @@ class Account
   end
   private :raw_attribute
 
-  def attributes_for_database(columns = COLUMN_NAMES)
-    # qsql encodes the jsonb bind. Pre-encoding fields stores a string,
-    # invisible to JSON operators and readers outside this model.
-    columns.to_h { |column| [column.to_sym, raw_attribute(column)] }
-  end
-
   def current_attributes(columns = COLUMN_NAMES)
     columns.index_with { |column| snapshot_attribute(column, raw_attribute(column)) }
   end
@@ -642,11 +633,11 @@ class Account
     return false unless persisted?
 
     columns = attributes.keys.map(&:to_s)
-    raise ArgumentError, 'unsupported account column' unless (columns - (COLUMN_NAMES - %w(id created_at))).empty?
+    AccountPersistence::Rows.check_update_columns!(columns)
     return true if columns.empty?
 
     attributes.each { |key, value| self[key] = value }
-    row = write_changed_columns(columns)
+    row = persist_columns(columns)
     return false unless row
 
     self.updated_at = row.updated_at if columns.include?('updated_at')
@@ -817,14 +808,7 @@ class Account
   def insert_record
     self.created_at ||= Time.current.floor(6)
     self.updated_at ||= Time.current.floor(6)
-    binds = attributes_for_database
-    row = self.class.write do |db|
-      if id.present?
-        AccountQueries::InsertWithId.call(db, **binds)
-      else
-        AccountQueries::Insert.call(db, **binds.except(:id))
-      end
-    end
+    row = self.class.write { |db| AccountPersistence::Rows.insert(db, self) }
     self.id = row.id
     self.created_at = row.created_at
     self.updated_at = row.updated_at
@@ -873,7 +857,8 @@ class Account
     end
 
     self.updated_at = Time.current.floor(6) unless will_save_change_to_updated_at?
-    row = write_changed_columns(changed_columns - %w(id created_at))
+    columns = changed_columns - %w(id created_at)
+    row = persist_columns(columns)
     return false unless row
 
     self.updated_at = row.updated_at
@@ -885,13 +870,12 @@ class Account
     true
   end
 
-  def write_changed_columns(columns)
+  def persist_columns(columns)
     raise ArgumentError, 'cannot change the ID of a persisted account' if will_save_change_to_id?
 
-    binds = EMPTY_UPDATE_BINDS.merge(attributes_for_database(columns), id: id)
-    binds[:updated_at] = binds[:updated_at]&.floor(6)
-    self.class.write { |db| AccountQueries::UpdateAll.call(db, **binds, changed: columns) }
+    self.class.write { |db| AccountPersistence::Rows.update(db, self, columns) }
   end
+  private :persist_columns
 
   def run_after_save
     @avatar_attachment.save if @avatar_attachment&.dirty?

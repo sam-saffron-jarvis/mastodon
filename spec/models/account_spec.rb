@@ -23,13 +23,13 @@ RSpec.describe Account do
     account = Fabricate(:account, fields: [{ name: 'Mood', value: 'Happy' }]).reload
     account[:fields].first['value'] = 'Excited'
 
-    allow(AccountQueries::UpdateAll).to receive(:call).and_call_original
+    allow(AccountPersistence::Queries::Update).to receive(:call).and_call_original
     events = capture_notifications('sql.qsql') do
       expect(account.will_save_change_to_fields?).to be true
       expect(account.update_column(:display_name, 'New display name')).to be true
     end
-    expect(events.map { |event| event.payload[:label] }).to eq(['AccountQueries::UpdateAll'])
-    expect(AccountQueries::UpdateAll).to have_received(:call).with(anything, hash_including(changed: ['display_name'], fields: nil, display_name: 'New display name'))
+    expect(events.map { |event| event.payload[:label] }).to eq(['AccountPersistence::Queries::Update'])
+    expect(AccountPersistence::Queries::Update).to have_received(:call).with(anything, hash_including(changed: ['display_name'], fields: nil, display_name: 'New display name'))
     expect(account.saved_change_to_fields?).to be false
     expect(account.will_save_change_to_fields?).to be true
     expect(described_class.find(account.id).fields.first.value).to eq('Happy')
@@ -41,6 +41,24 @@ RSpec.describe Account do
     expect(account.will_save_change_to_fields?).to be false
     expect(account.reload).to have_attributes(note: 'Edited separately', display_name: 'New display name')
     expect(account.fields.first.value).to eq('Excited')
+  end
+
+  it 'cannot change an existing account primary key through a profile save' do
+    account = Fabricate(:account)
+    id = account.id
+    account.id = id + 1
+    account.note = 'Do not apply this edit'
+
+    expect { account.save! }.to raise_error(ArgumentError, 'cannot change the ID of a persisted account')
+    expect(described_class.find(id).note).not_to eq('Do not apply this edit')
+  end
+
+  it 'validates direct update columns before assigning any selected fields' do
+    account = Fabricate(:account)
+
+    expect { account.update_columns(note: 'Do not assign', created_at: Time.current) }
+      .to raise_error(ArgumentError, 'unsupported account column')
+    expect(account.will_save_change_to_note?).to be false
   end
 
   it 'hydrates stored attributes without importing private keys or search metadata', :aggregate_failures do
