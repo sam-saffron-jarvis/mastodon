@@ -18,6 +18,7 @@
 class AccountWarningPreset
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Dirty
 
   ACTIONS = (Admin::AccountAction::TYPES + ['all_actions']).freeze
 
@@ -27,22 +28,11 @@ class AccountWarningPreset
   # serialized out-of-range ids, so it reported RecordNotFound instead.
   ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
 
-  ATTRIBUTE_NAMES = %w(id created_at text title updated_at action_category).freeze
-
-  DEFAULT_ATTRIBUTES = {
-    'id' => nil,
-    'created_at' => nil,
-    'text' => '',
-    'title' => '',
-    'updated_at' => nil,
-    'action_category' => 'all_actions',
-  }.freeze
-
   # Column declaration order follows the retired table so #attributes keeps
   # the same shape for form and presenter callers.
   attribute :id, :integer, limit: 8
   attribute :created_at, :datetime
-  attribute :text, ActiveModel::Type::String.new, default: ''
+  attribute :text, :string, default: ''
   attribute :title, :string, default: ''
   attribute :updated_at, :datetime
   attribute :action_category, :string, default: 'all_actions'
@@ -50,33 +40,23 @@ class AccountWarningPreset
   validates :text, presence: true
   validates :action_category, inclusion: { in: ACTIONS }
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super(attributes || {})
-  end
-
   class << self
     # Keep the ActiveRecord locale so RecordInvalid renders the stock text
     # ("Validation failed: Text can't be blank").
     def i18n_scope = :activerecord
 
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
-
     # Preserve the dropdown's existing database order (no explicit sorting).
     def for_moderation_form
-      read { |db| AccountWarningPresetQueries::All.call(db) }.map { |row| from_row(row) }
+      with_db { |db| AccountWarningPresetQueries::All.call(db) }
     end
 
     # PostgreSQL sorts by title, then text, using the database collation.
     def alphabetic
-      read { |db| AccountWarningPresetQueries::Alphabetic.call(db) }.map { |row| from_row(row) }
+      with_db { |db| AccountWarningPresetQueries::Alphabetic.call(db) }.map { |row| from_row(row) }
     end
 
     def count
-      read { |db| AccountWarningPresetQueries::Count.call(db) }
+      with_db { |db| AccountWarningPresetQueries::Count.call(db) }
     end
 
     # Preserve ActiveRecord's single-id, array and multiple-id contracts,
@@ -99,24 +79,15 @@ class AccountWarningPreset
       end
     end
 
-    def from_row(row)
-      record = new(
-        id: row.id,
-        created_at: row.created_at,
-        text: row.text,
-        title: row.title,
-        updated_at: row.updated_at,
-        action_category: row.action_category
-      )
-      record.send(:mark_persisted)
-      record
-    end
-
     private
+
+    def from_row(row)
+      new(row.to_h).tap { |preset| preset.send(:mark_persisted) }
+    end
 
     def find_one(id)
       cast_id = ID_TYPE.cast(id)
-      row = (read { |db| AccountWarningPresetQueries::Find.call(db, id: cast_id) } if cast_id && ID_RANGE.cover?(cast_id))
+      row = (with_db { |db| AccountWarningPresetQueries::Find.call(db, id: cast_id) } if cast_id && ID_RANGE.cover?(cast_id))
       return from_row(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
@@ -128,7 +99,7 @@ class AccountWarningPreset
       rows = if in_range.empty?
                []
              else
-               read { |db| AccountWarningPresetQueries::FindMany.call(db, ids: in_range) }
+               with_db { |db| AccountWarningPresetQueries::FindMany.call(db, ids: in_range) }
              end
 
       return rows.map { |row| from_row(row) } if rows.size == ids.size
@@ -137,11 +108,7 @@ class AccountWarningPreset
             "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
     end
 
-    def read(&block)
-      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
-    end
-
-    def write(&block)
+    def with_db(&block)
       Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
   end
@@ -176,14 +143,10 @@ class AccountWarningPreset
       return self
     end
 
-    self.class.send(:write) { |db| AccountWarningPresetQueries::Delete.call(db, id: id) }
+    self.class.send(:with_db) { |db| AccountWarningPresetQueries::Delete.call(db, id: id) }
     @destroyed = true
-    reset_changes
+    clear_changes_information
     self
-  end
-
-  def destroy
-    destroy!
   end
 
   def reload
@@ -192,55 +155,24 @@ class AccountWarningPreset
             "Couldn't find #{self.class.name} with [WHERE \"account_warning_presets\".\"id\" IS NULL]"
     end
 
-    row = self.class.send(:read) { |db| AccountWarningPresetQueries::Find.call(db, id: id) }
+    row = self.class.send(:with_db) { |db| AccountWarningPresetQueries::Find.call(db, id: id) }
     unless row
       raise Mastodon::Persistence::RecordNotFound,
             "Couldn't find #{self.class.name} with [WHERE \"account_warning_presets\".\"id\" = $1]"
     end
 
-    assign_row(row)
-    @new_record = false
-    @destroyed = false
+    assign_attributes(row.to_h)
+    mark_persisted
     errors.clear
-    reset_changes
     self
   end
 
-  def persisted?
-    !(@new_record || @destroyed)
-  end
-
-  def new_record?
-    @new_record
-  end
-
-  def destroyed?
-    @destroyed
-  end
-
-  # ActiveRecord's URL contract keys off the id, not persisted?.
-  def to_param
-    id&.to_s
-  end
+  def persisted? = !new_record? && !destroyed?
+  def new_record? = !@stored
+  def destroyed? = @destroyed == true
 
   def action_category?
     action_category.present?
-  end
-
-  # SimpleForm asks whether a form object has an attribute before it consults
-  # the declared type. ActiveModel::Attributes supplies the type lookup but not
-  # this predicate, and without it simple_form renders the text column as an
-  # <input> instead of the stock <textarea>.
-  def has_attribute?(name) # rubocop:disable Naming/PredicatePrefix
-    self.class.attribute_types.key?(name.to_s)
-  end
-
-  def type_for_attribute(name)
-    self.class.type_for_attribute(name.to_s)
-  end
-
-  def read_attribute_for_serialization(name)
-    public_send(name)
   end
 
   def ==(other)
@@ -254,24 +186,6 @@ class AccountWarningPreset
     [self.class, id].hash
   end
 
-  # Form and policy code only needs these; keep the public change readers for
-  # parity with the retired form object.
-  def changed?
-    changes.any?
-  end
-
-  def changes
-    baseline = @original_attributes || DEFAULT_ATTRIBUTES
-
-    current_attributes.each_with_object({}) do |(name, value), changed|
-      before = baseline[name]
-      # Active Record's dirty baseline for an assigned primary key on a new
-      # record is 0, while a new record that never had an id is unchanged.
-      before = 0 if name == 'id' && before.nil? && !value.nil?
-      changed[name] = [before, value] unless before == value
-    end
-  end
-
   private
 
   def insert_record
@@ -279,81 +193,38 @@ class AccountWarningPreset
     self.created_at ||= now
     self.updated_at ||= now
 
-    row = self.class.send(:write) do |db|
-      if id.present?
-        AccountWarningPresetQueries::InsertWithId.call(
-          db,
-          id: id,
-          title: title,
-          text: text,
-          action_category: action_category,
-          created_at: created_at&.floor(6),
-          updated_at: updated_at&.floor(6)
-        )
-      else
-        AccountWarningPresetQueries::Insert.call(
-          db,
-          title: title,
-          text: text,
-          action_category: action_category,
-          created_at: created_at&.floor(6),
-          updated_at: updated_at&.floor(6)
-        )
-      end
+    binds = { title:, text:, action_category:, created_at: created_at.floor(6), updated_at: updated_at.floor(6) }
+    query = AccountWarningPresetQueries::Insert
+    if id.present?
+      query = AccountWarningPresetQueries::InsertWithId
+      binds[:id] = id
     end
-
-    self.id = row.id
-    self.created_at = row.created_at
-    self.updated_at = row.updated_at
-    @id_in_database = id
-    @new_record = false
-    @destroyed = false
-    reset_changes
+    row = self.class.send(:with_db) { |db| query.call(db, **binds) }
+    assign_attributes(row.to_h)
+    mark_persisted
     true
   end
 
   def update_record
-    dirty = changes.keys.map(&:to_sym)
+    dirty = changed.map(&:to_sym)
     return true if dirty.empty?
 
+    primary_key = attribute_was(:id)
     self.updated_at = Time.current.floor(6) unless dirty.include?(:updated_at)
     columns = dirty - [:updated_at]
     binds = columns.index_with { |column| public_send(column) }
     binds[:created_at] = created_at&.floor(6) if binds.key?(:created_at)
-    row = self.class.send(:write) do |db|
-      AccountWarningPresetQueries::Update.variant(*columns).call(
-        db, id_in_database: @id_in_database || id, updated_at: updated_at&.floor(6), **binds
-      )
+    row = self.class.send(:with_db) do |db|
+      AccountWarningPresetQueries::Update.variant(*columns).call(db, id_in_database: primary_key, updated_at: updated_at&.floor(6), **binds)
     end
-    self.id = row&.id || id
-    @id_in_database = id
-    self.updated_at = row&.updated_at || updated_at
-    reset_changes
+    assign_attributes(row.to_h) if row
+    clear_changes_information
     true
   end
 
-  def assign_row(row)
-    self.id = row.id
-    @id_in_database = id
-    self.created_at = row.created_at
-    self.text = row.text
-    self.title = row.title
-    self.updated_at = row.updated_at
-    self.action_category = row.action_category
-  end
-
   def mark_persisted
-    @id_in_database = id
-    @new_record = false
+    @stored = true
     @destroyed = false
-    reset_changes
-  end
-
-  def reset_changes
-    @original_attributes = current_attributes
-  end
-
-  def current_attributes
-    ATTRIBUTE_NAMES.index_with { |name| public_send(name) }
+    clear_changes_information
   end
 end

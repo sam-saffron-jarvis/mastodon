@@ -22,9 +22,10 @@ module AccountWarningPresetQueries
     WHERE id = ANY(:ids::bigint[])
   SQL
 
-  # AccountWarningPreset.all: the retired model had no default order either.
+  # The moderation dropdown only needs its label, ID, and action category.
+  # Keep the existing unordered traversal.
   All = many <<~SQL.squish
-    SELECT id, created_at, text, title, updated_at, action_category
+    SELECT id, text, title, action_category
     FROM account_warning_presets
   SQL
 

@@ -41,12 +41,12 @@ RSpec.describe AccountWarningPreset do
       expect { preset.reload }.to raise_error(ActiveRecord::RecordNotFound)
     end
 
-    it 'does not touch updated_at for a no-op update' do
+    it 'does not issue SQL or touch updated_at for a no-op update' do
       preset = described_class.new(text: 'Body').tap(&:save!)
       original_updated_at = preset.reload.updated_at
 
       travel_to(1.hour.from_now) do
-        preset.update!(text: 'Body')
+        expect(statement_dispatches { preset.update!(text: 'Body') }).to eq(0)
 
         expect(preset.reload.updated_at).to eq(original_updated_at)
       end
@@ -61,6 +61,30 @@ RSpec.describe AccountWarningPreset do
       second.update!(text: 'second admin text')
 
       expect(preset.reload).to have_attributes(title: 'first admin title', text: 'second admin text')
+    end
+
+    it 'persists an in-place text edit without reapplying a stale title' do
+      original = described_class.new(title: 'Original', text: 'Body').tap(&:save!)
+      editor = described_class.find(original.id)
+      original.update!(title: 'New title')
+
+      editor.text << ' edited'
+      events = capture_notifications('sql.qsql') { editor.save! }
+
+      expect(events.map { |event| event.payload[:label] }).to eq(['AccountWarningPresetQueries::Update[text]'])
+      expect(editor.reload).to have_attributes(title: 'New title', text: 'Body edited')
+    end
+
+    it 'rolls an edit and deletion back with the caller transaction' do
+      preset = described_class.new(text: 'Keep me').tap(&:save!)
+
+      ApplicationRecord.transaction(requires_new: true) do
+        preset.update!(text: 'Changed')
+        preset.destroy!
+        raise ActiveRecord::Rollback
+      end
+
+      expect(preset.reload).to have_attributes(text: 'Keep me', persisted?: true)
     end
 
     it 'keeps an assigned primary key and does not consume the sequence' do
