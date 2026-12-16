@@ -527,65 +527,6 @@ RSpec.describe Status do
     end
   end
 
-  describe '.mutes_map' do
-    subject { described_class.mutes_map([status.conversation.id], account) }
-
-    let(:status)  { Fabricate(:status) }
-    let(:account) { Fabricate(:account) }
-
-    it 'returns a hash' do
-      expect(subject).to be_a Hash
-    end
-
-    it 'contains true value' do
-      create_conversation_mute(account, status.conversation)
-      expect(subject[status.conversation.id]).to be true
-    end
-
-    it 'returns an empty hash without a statement for an empty list' do
-      described_class.mutes_map([status.conversation.id], account.id) # warm the connection and statement
-      expect(statement_dispatches { described_class.mutes_map([], account.id) }).to eq(0)
-      expect(described_class.mutes_map([], account.id)).to eq({})
-    end
-
-    it 'does not leak another account’s mute' do
-      create_conversation_mute(Fabricate(:account), status.conversation)
-      expect(subject).to eq({})
-    end
-  end
-
-  describe '.favourites_map' do
-    subject { described_class.favourites_map([status], account) }
-
-    let(:status)  { Fabricate(:status) }
-    let(:account) { Fabricate(:account) }
-
-    it 'returns a hash' do
-      expect(subject).to be_a Hash
-    end
-
-    it 'contains true value' do
-      Fabricate(:favourite, status: status, account: account)
-      expect(subject[status.id]).to be true
-    end
-  end
-
-  describe '.reblogs_map' do
-    subject { described_class.reblogs_map([status], account) }
-
-    let(:status)  { Fabricate(:status) }
-    let(:account) { Fabricate(:account) }
-
-    it 'returns a hash' do
-      expect(subject).to be_a Hash
-    end
-
-    it 'contains true value' do
-      Fabricate(:status, account: account, reblog: status)
-      expect(subject[status.id]).to be true
-    end
-  end
-
   describe '#reblogs' do
     let!(:original) { Fabricate(:status) }
     let!(:reblog) { Fabricate(:status, reblog: original) }

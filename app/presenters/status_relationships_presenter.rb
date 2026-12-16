@@ -2,12 +2,14 @@
 
 class StatusRelationshipsPresenter
   PINNABLE_VISIBILITIES = %w(public unlisted private).freeze
-  FLAG_KINDS = %w(reblog favourite bookmark mute pin).freeze
+  FLAG_MAPS = {
+    'reblog' => :reblogs_map, 'favourite' => :favourites_map, 'bookmark' => :bookmarks_map,
+    'mute' => :mutes_map, 'pin' => :pins_map,
+  }.freeze
   QUOTE_AUTHOR_KINDS = %i(following blocked_by blocking muting domain_blocking_by_domain).freeze
-  private_constant :FLAG_KINDS, :QUOTE_AUTHOR_KINDS
+  private_constant :FLAG_MAPS, :QUOTE_AUTHOR_KINDS
 
-  attr_reader :reblogs_map, :favourites_map, :mutes_map, :pins_map,
-              :bookmarks_map, :filters_map, :attributes_map
+  attr_reader(*FLAG_MAPS.values, :filters_map, :attributes_map)
 
   def initialize(statuses, current_account_id = nil, batch_flags: false, **options)
     @current_account_id = current_account_id
@@ -17,45 +19,23 @@ class StatusRelationshipsPresenter
     # basically never outlives the statuses collection it is passed
     @statuses = statuses
 
-    if current_account_id.nil?
-      @preloaded_account_relations = {}
-      @filters_map     = {}
-      @reblogs_map     = {}
-      @favourites_map  = {}
-      @bookmarks_map   = {}
-      @mutes_map       = {}
-      @pins_map        = {}
-      @attributes_map  = {}
-    else
-      @preloaded_account_relations = nil
+    maps = FLAG_MAPS.values.index_with { {} }
+    @filters_map = {}
+    @attributes_map = {}
+    maps.each { |name, flags| instance_variable_set(:"@#{name}", flags) }
+    return if current_account_id.nil?
 
-      statuses            = statuses.compact.select(&:proper)
-      status_ids          = statuses.flat_map { |s| [s.id, s.reblog_of_id, s.proper.quote&.quoted_status_id] }.uniq.compact
-      conversation_ids    = statuses.flat_map { |s| [s.proper.conversation_id, s.proper.quote&.quoted_status&.conversation_id] }.uniq.compact
-      pinnable_status_ids = statuses.flat_map { |s| [s.proper, s.proper.quote&.quoted_status] }.compact.filter_map { |s| s.id if s.account_id == current_account_id && PINNABLE_VISIBILITIES.include?(s.visibility) }
+    statuses = statuses.compact.select(&:proper)
+    status_ids = statuses.flat_map { |s| [s.id, s.reblog_of_id, s.proper.quote&.quoted_status_id] }.uniq.compact
+    conversation_ids = statuses.flat_map { |s| [s.proper.conversation_id, s.proper.quote&.quoted_status&.conversation_id] }.uniq.compact
+    pinnable_status_ids = statuses.flat_map { |s| [s.proper, s.proper.quote&.quoted_status] }.compact.filter_map { |s| s.id if s.account_id == current_account_id && PINNABLE_VISIBILITIES.include?(s.visibility) }
 
-      # The page and a quote can represent the same post with different
-      # classes. Keep the first snapshot in page order, as for two Statuses.
-      inputs = statuses.flat_map { |s| [s, s.proper.quote&.quoted_status] }.compact
-      inputs = inputs.uniq { |post| post.id || post }
-      @filters_map = build_filters_map(inputs, current_account_id).merge(options[:filters_map] || {})
-      flags = if batch_flags
-                load_flags(status_ids, conversation_ids, pinnable_status_ids, current_account_id)
-              else
-                [Status.reblogs_map(status_ids, current_account_id),
-                 Status.favourites_map(status_ids, current_account_id),
-                 Status.bookmarks_map(status_ids, current_account_id),
-                 Status.mutes_map(conversation_ids, current_account_id),
-                 Status.pins_map(pinnable_status_ids, current_account_id)]
-              end
-      @reblogs_map, @favourites_map, @bookmarks_map, @mutes_map, @pins_map = flags
-      @reblogs_map    = @reblogs_map.merge(options[:reblogs_map] || {})
-      @favourites_map = @favourites_map.merge(options[:favourites_map] || {})
-      @bookmarks_map  = @bookmarks_map.merge(options[:bookmarks_map] || {})
-      @mutes_map      = @mutes_map.merge(options[:mutes_map] || {})
-      @pins_map       = @pins_map.merge(options[:pins_map] || {})
-      @attributes_map = options[:attributes_map] || {}
-    end
+    # Keep the first filter snapshot in page order, even across record types.
+    inputs = statuses.flat_map { |s| [s, s.proper.quote&.quoted_status] }.compact.uniq { |post| post.id || post }
+    @filters_map = build_filters_map(inputs, current_account_id).merge(options[:filters_map] || {})
+    read_flags(status_ids, conversation_ids, pinnable_status_ids).each { |kind, id| maps.fetch(FLAG_MAPS.fetch(kind))[id] = true }
+    maps.each { |name, flags| flags.merge!(options[name] || {}) }
+    @attributes_map = options[:attributes_map] || {}
   end
 
   # The first visible quote has installed the rendering viewer's relations.
@@ -97,17 +77,15 @@ class StatusRelationshipsPresenter
     maps
   end
 
-  def load_flags(status_ids, conversation_ids, pinnable_status_ids, viewer_id)
-    maps = Array.new(5) { {} }
-    return maps if status_ids.empty?
+  def read_flags(status_ids, conversation_ids, pinnable_status_ids)
+    return [] if status_ids.empty? && (@batch_flags || (conversation_ids.empty? && pinnable_status_ids.empty?))
 
-    rows = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
-      NativeTimelineRelationshipQueries::StatusFlags.call(db, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids:, standalone: false)
+    source = @batch_flags ? HomeTimelineDatabase : Qsql.source
+    source.with(connection_owner: ApplicationRecord) do |db|
+      # List flags still count discarded boosts until removal, unlike show.
+      NativeTimelineRelationshipQueries::StatusFlags.call(db, viewer_id: @current_account_id,
+                                                             status_ids:, conversation_ids:, pinnable_status_ids:, standalone: false)
     end
-    rows.each do |kind, id|
-      maps.fetch(FLAG_KINDS.index(kind))[id] = true
-    end
-    maps
   end
 
   def build_filters_map(statuses, current_account_id)

@@ -828,39 +828,10 @@ class Status
       statuses.reject { |status| StatusFilter.new(status, account).filtered? }
     end
 
-    def favourites_map(status_ids, account)
-      account_id = account.respond_to?(:id) ? account.id : account
-      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
-      FavouriteRepository.status_ids(account_id, ids).index_with(true)
-    end
-
     def bookmarks_map(status_ids, account)
       account_id = account.respond_to?(:id) ? account.id : account
       ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
       BookmarkRepository.status_ids(account_id, ids).index_with(true)
-    end
-
-    def reblogs_map(status_ids, account)
-      account_id = account.respond_to?(:id) ? account.id : account
-      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
-      return {} if ids.empty?
-
-      read { |db| StatusGraphQueries::ReblogOfByAccount.call(db, account_id:, ids:) }.index_with(true)
-    end
-
-    def mutes_map(conversation_ids, account)
-      account_id = account.respond_to?(:id) ? account.id : account
-      ids = Array(conversation_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
-      ConversationMutes.mutes_map(ids, account_id)
-    end
-
-    def pins_map(status_ids, account)
-      account_id = account.respond_to?(:id) ? account.id : account
-      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
-      return {} if ids.empty?
-
-      read { |db| StatusPins::Queries::PinnedStatusIds.call(db, account_id: account_id, ids: ids) }
-        .to_h { |row| [row.status_id, true] }
     end
 
     def from_text(text)
