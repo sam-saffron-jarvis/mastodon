@@ -166,6 +166,9 @@ class UserMailer < Devise::Mailer
     @resource = user
     @warning  = warning
     @statuses = @warning.statuses_for_review
+    report = warning.report if warning.include_rule_violations?
+    @report_category = report.category if report && !report.other?
+    @violated_rules = report.rules if report&.violation? && report.rule_ids.present?
 
     I18n.with_locale(locale) do
       mail subject: I18n.t("user_mailer.warning.subject.#{@warning.action}", acct: "@#{user.account.local_username_and_domain}")

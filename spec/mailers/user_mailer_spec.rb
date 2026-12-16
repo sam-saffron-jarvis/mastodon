@@ -141,6 +141,36 @@ RSpec.describe UserMailer do
         .to match(I18n.t('user_mailer.warning.title.suspend', acct: receiver.account.acct))
         .and match(strike.text)
     end
+
+    context 'with a report citing a retired rule' do
+      let(:rule) { Fabricate(:rule, text: 'A specific retired rule', deleted_at: 1.day.ago) }
+      let(:report) { Fabricate(:report, target_account: receiver.account, category: :violation, rule_ids: [rule.id]) }
+      let(:strike) { Fabricate(:account_warning, target_account: receiver.account, report:, include_rule_violations:) }
+      let(:include_rule_violations) { true }
+
+      it 'loads the reason once and shares it between both MIME parts' do
+        strike
+        reads = capture_notifications('sql.qsql') { mail.message }.map { |event| event.payload[:label] }
+
+        expect(reads.count('ReportQueries::Find')).to eq(1)
+        expect(reads.count('RuleQueries::WithDiscardedByIds')).to eq(1)
+        expect(mail.html_part.body.decoded).to include(rule.text)
+        expect(mail.text_part.body.decoded).to include(rule.text)
+      end
+
+      context 'when the moderator did not include rule violations' do
+        let(:include_rule_violations) { false }
+
+        it 'does not load the report or render the cited rule' do
+          strike
+          reads = capture_notifications('sql.qsql') { mail.message }.map { |event| event.payload[:label] }
+
+          expect(reads).not_to include('ReportQueries::Find', 'RuleQueries::WithDiscardedByIds')
+          expect(mail.html_part.body.decoded).not_to include(rule.text)
+          expect(mail.text_part.body.decoded).not_to include(rule.text)
+        end
+      end
+    end
   end
 
   describe '#webauthn_credential_deleted' do
