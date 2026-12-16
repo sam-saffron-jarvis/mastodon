@@ -103,6 +103,49 @@ RSpec.describe User do
       expect(Invite.lookup(other.id)).to eq(other)
     end
 
+    it 'rolls back browser revocation and dependent removal if the user delete fails' do
+      owner = Fabricate(:user, invite_request_attributes: { text: 'Registration reason' })
+      Fabricate(:login_activity, user: owner)
+      session = Fabricate(:session_activation, user: owner)
+      allow(redis).to receive(:publish)
+      allow(UserQueries::Delete).to receive(:call).and_raise('delete failed')
+
+      expect { owner.destroy! }.to raise_error('delete failed')
+
+      expect(owner).to be_persisted
+      expect(LoginActivity.count_for_user(owner.id)).to eq(1)
+      expect(UserInviteRequest.for_user(owner.id)).to be_present
+      expect(SessionActivation.for_cookie(session.session_id)).to eq(session)
+      expect(Doorkeeper::AccessToken.find_by(id: session.access_token_id)).to be_present
+      expect(redis).not_to have_received(:publish)
+    end
+
+    it 'does not swallow revocation errors and delete a still-active user' do
+      owner = Fabricate(:user)
+      session = Fabricate(:session_activation, user: owner)
+      allow(SessionActivationQueries::DestroySelected).to receive(:call).and_raise('revocation failed')
+
+      expect { owner.destroy }.to raise_error('revocation failed')
+      expect(described_class.find(owner.id)).to eq(owner)
+      expect(SessionActivation.for_cookie(session.session_id)).to eq(session)
+    end
+
+    it 'disconnects only the deleted user’s sessions after the user is gone' do
+      session = Fabricate(:session_activation)
+      other = Fabricate(:session_activation)
+      owner = session.user
+      allow(redis).to receive(:publish) do |channel, payload|
+        expect(described_class.find_by(id: owner.id)).to be_nil
+        expect(channel).to eq("timeline:access_token:#{session.access_token_id}")
+        expect(payload).to eq({ event: :kill }.to_json)
+      end
+
+      owner.destroy!
+      expect(redis).to have_received(:publish).once
+      expect(SessionActivation.for_cookie(other.session_id)).to eq(other)
+      expect(owner.destroy).to be(false)
+    end
+
     it 'removes login history when the owning user is destroyed' do
       user = Fabricate(:user)
       Fabricate(:login_activity, user:)
