@@ -7,9 +7,14 @@ module AccountProfiles
     module_function
 
     def permits?(domains, host)
-      segments = host.to_s.split('.')
-      suffixes = Array.new(segments.size) { |index| segments[index..].join('.') }
-      domains.to_set.intersect?(suffixes.to_set)
+      matches_host?(Array(domains).to_set, host)
+    end
+
+    def owner(raw_id)
+      id = Account.cast_id(raw_id)
+      return unless id
+
+      Account.read { |db| PreviewCardAttributionQueries::Owner.call(db, id:) }
     end
 
     def refresh_recent(account_id:, domains:)
@@ -18,7 +23,7 @@ module AccountProfiles
       end
       ids = permitted_ids(candidates, domains)
       unless ids.empty?
-        Account.write { |db| update(db, account_id:, author_account_id: account_id, ids:) }
+        Account.write { |db| PreviewCardAttributionQueries::UpdateAttribution.call(db, account_id:, ids:) }
       end
 
       UpdateLinkCardAttributionWorker.perform_async(account_id) if candidates.size == BATCH_SIZE
@@ -37,26 +42,27 @@ module AccountProfiles
       end
     end
 
-    def promote_batch(candidates, account_id:, author_account_id:, domains:)
+    def promote_batch(candidates, account_id:, domains:)
       ids = permitted_ids(candidates, domains)
       return if ids.empty?
 
-      PreviewCard.write { |db| update(db, account_id:, author_account_id:, ids:) }
+      PreviewCard.write { |db| PreviewCardAttributionQueries::UpdateAttribution.call(db, account_id:, ids:) }
     end
 
     def permitted_ids(candidates, domains)
+      allowed = Array(domains).to_set
       candidates.filter_map do |candidate|
-        candidate.id if permits?(domains, Addressable::URI.parse(candidate.url).normalized_host)
+        candidate.id if matches_host?(allowed, Addressable::URI.parse(candidate.url).normalized_host)
       rescue Addressable::URI::InvalidURIError
         nil
       end
     end
     private_class_method :permitted_ids
 
-    def update(db, account_id:, author_account_id:, ids:)
-      # Another worker can reassign the card after this batch was read.
-      PreviewCardAttributionQueries::UpdateAttribution.call(db, account_id:, author_account_id:, ids:)
+    def matches_host?(allowed, host)
+      labels = host.to_s.split('.')
+      labels.each_index.any? { |index| allowed.include?(labels[index..].join('.')) }
     end
-    private_class_method :update
+    private_class_method :matches_host?
   end
 end
