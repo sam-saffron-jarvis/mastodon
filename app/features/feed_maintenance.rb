@@ -3,6 +3,21 @@
 module FeedMaintenance
   BATCH_SIZE = 1_000
 
+  def self.home_members(account_id)
+    return enum_for(__method__, account_id) unless block_given?
+
+    query = Queries::HomeMembers
+    binds = { account_id:, limit: BATCH_SIZE }
+    loop do
+      page = Account.read { |db| query.call(db, **binds) }
+      page.each { |member| yield member }
+      break if page.size < BATCH_SIZE
+
+      query = Queries::HomeMembers.variant(:before)
+      binds[:before_id] = page.last.follow_id
+    end
+  end
+
   def self.own_posts(account_id, limit:, after_id: nil, changes: nil)
     parts = []
     parts << :posts if changes == [:post]

@@ -247,6 +247,23 @@ RSpec.describe FeedManager do
     end
   end
 
+  describe 'tag delivery' do
+    it 'checks the author domain and active mentions without applying the follow language filter' do
+      viewer = Fabricate(:account)
+      remote = Fabricate(:remote_account)
+      muted = Fabricate(:account)
+      viewer.follow!(remote, languages: %w(en))
+      viewer.mute!(muted)
+      post = Fabricate(:status, account: remote, language: 'de')
+      other = Fabricate(:status, account: remote)
+      Fabricate(:mention, status: other, account: muted)
+      expect(subject.filter(:tags, post, viewer)).to be_nil
+      expect(subject.filter(:tags, other, viewer)).to eq(:filter)
+      viewer.block_domain!(remote.domain)
+      expect(subject.filter(:tags, post, viewer)).to eq(:filter)
+    end
+  end
+
   describe '#push_to_home' do
     let(:alice) { Fabricate(:account, username: 'alice') }
 
@@ -627,13 +644,19 @@ RSpec.describe FeedManager do
       outsider = Fabricate(:status, account: author, thread: Fabricate(:status))
       own = Fabricate(:status, account: viewer, visibility: :direct)
 
+      viewer.user.aggregates_reblogs?
+      expect(Account).not_to receive(:instantiate)
+      expect(Status).not_to receive(:instantiate)
+      stub_const('FeedMaintenance::BATCH_SIZE', 1)
+      expect(FeedMaintenance.home_members(viewer.id).map(&:account_id)).to eq([other.id, author.id])
       subject.populate_home(viewer)
       subject.populate_list(list)
 
       expect(redis.zrange(subject.key(:home, viewer.id), 0, -1)).to eq([own.id.to_s])
       ids = redis.zrange(subject.key(:list, list.id), 0, -1)
       expect(ids).to include(reply.id.to_s)
-      expect(ids).not_to include(outsider.id.to_s, own.id.to_s)
+      expect(ids).not_to include(outsider.id.to_s)
+      expect(ids).not_to include(own.id.to_s)
     end
   end
 

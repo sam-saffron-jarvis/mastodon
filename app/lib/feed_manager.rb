@@ -231,10 +231,8 @@ class FeedManager
   # @param [Account] account
   # @return [void]
   def populate_home(account)
-    limit = FeedManager::MAX_ITEMS / 2
-    insert_own_posts(account, limit:)
-    following = Relationships::Follows::Audience.following_batches(account.id)
-    rebuild_feed(account, following.lazy.flat_map { |accounts| AccountStat.preload_for_accounts(accounts) })
+    insert_own_posts(account, limit: FeedManager::MAX_ITEMS / 2)
+    rebuild_feed(account, FeedMaintenance.home_members(account.id))
   end
 
   # Populate list feed of account from scratch
@@ -288,7 +286,9 @@ class FeedManager
   end
 
   def oldest_score_if_full(timeline_key, limit)
-    redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i if redis.zcard(timeline_key) >= limit
+    return if redis.zcard(timeline_key) < limit
+
+    redis.zrange(timeline_key, 0, 0, with_scores: true).first&.last&.to_i
   end
 
   def merge_feed(author_id, viewer, list: nil)
@@ -306,7 +306,7 @@ class FeedManager
       after_id = oldest_score_if_full(timeline_key, limit)
       next if after_id && Mastodon::Snowflake.id_at(member.last_status_at, with_random: false) < after_id
 
-      posts = FeedMaintenance.candidates(list ? member.account_id : member.id, limit:, after_id:)
+      posts = FeedMaintenance.candidates(member.account_id, limit:, after_id:)
       insert_page(posts, viewer, list:) unless posts.empty?
     end
   end
