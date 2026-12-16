@@ -33,11 +33,12 @@ class Api::V2::NotificationsController < Api::BaseController
         'app.notification_grouping.expand_accounts_param' => expand_accounts_param
       )
 
-      render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships,
-             expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
-             home_status_page: true, everyone_role_loader: notification_everyone_role_loader,
-             report_collection_ids:, poll_read_source: GroupedNotificationPollReads,
-             render_polls: GroupedNotificationPage.render_polls(@presenter.statuses, current_account.id)
+      page = REST::Timeline.new(current_user, @relationships,
+                                expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
+                                everyone_role_loader: notification_everyone_role_loader, report_collection_ids:,
+                                poll_read_source: GroupedNotificationPollReads,
+                                render_polls: GroupedNotificationPage.render_polls(@presenter.statuses, current_account.id))
+      render json: ActiveSupport::JSON.encode(page.notifications(@presenter), escape: false)
     end
   end
 

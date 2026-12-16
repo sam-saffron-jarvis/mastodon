@@ -46,6 +46,21 @@ RSpec.describe 'Home', :inline_jobs do
         expect(response.parsed_body.pluck(:id)).to match_array(home_statuses.map { |status| status.id.to_s })
       end
 
+      it 'matches the complete REST expansion for boosts, quotes and mentions' do
+        PostStatusService.new.call(bob, text: "@#{ana.username} #example <&>")
+        statuses = home_statuses.sort_by(&:id).reverse
+        relationships = StatusRelationshipsPresenter.new(statuses, user.account_id)
+        expected = statuses.map do |status|
+          REST::StatusSerializer.new(status, scope: user, scope_name: :current_user, relationships:).serializable_hash
+        end
+
+        subject
+
+        expect(response.body).to eq(ActiveSupport::JSON.encode(expected, escape: false))
+        get '/api/v1/timelines/home', headers: headers.merge('X-Ar-Fixed' => '1')
+        expect(response.body).to eq(ActiveSupport::JSON.encode(expected, escape: false))
+      end
+
       context 'when fetching the nearest page with an exclusion filter' do
         let(:params) { { min_id: 0, limit: 3, exclude_quotes: 'false' } }
 

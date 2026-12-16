@@ -23,6 +23,24 @@ RSpec.describe 'Grouped notification pages' do
     JSON.parse(response.body)
   end
 
+  it 'keeps the complete REST expansion, including partial senders and report data' do
+    expected = nil
+    allow(REST::Timeline).to receive(:new).and_wrap_original do |build, viewer, relationships, **options|
+      renderer = build.call(viewer, relationships, **options)
+      allow(renderer).to receive(:notifications).and_wrap_original do |render, groups|
+        serializer = REST::DedupNotificationGroupSerializer.new(groups, **options, relationships:, scope: viewer, scope_name: :current_user, home_status_page: true)
+        expected = ActiveSupport::JSON.encode(serializer.serializable_hash, escape: false)
+        render.call(groups)
+      end
+      renderer
+    end
+
+    read_notifications(spa_params.merge(expand_accounts: 'partial_avatars'))
+
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to eq(expected)
+  end
+
   it 'reads grouped metadata directly while retaining the standard serializer' do
     events = capture_notifications('sql.qsql') { read_notifications({ grouped_types: %w(favourite) }) }
 

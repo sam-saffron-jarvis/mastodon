@@ -17,33 +17,17 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
       return if performed?
     end
 
-    ar_fixed = nil
     with_read_replica do
       @statuses = load_statuses
-      if request.headers['X-Ar-Fixed'] == '1'
-        ar_fixed = ArFixedHomeTimeline.new(@statuses, current_account)
-        ar_fixed.preload_quotes
-      else
-        HomeStatusPage.preload_quote_targets(@statuses)
-      end
-      @relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
+      HomeStatusPage.preload_quote_targets(@statuses)
+      @relationships = StatusRelationshipsPresenter.new(@statuses, current_user.account_id, batch_flags: true)
     end
 
-    if ar_fixed
-      ar_fixed.preload_serialization
-    else
-      HomeStatusPage.preload_render_quote_accounts(@statuses, render_media: true)
-    end
-
+    HomeStatusPage.preload_render_quote_accounts(@statuses, render_media: true)
     add_async_refresh_header(account_home_feed.async_refresh, retry_seconds: 5)
 
-    render json: @statuses,
-           each_serializer: REST::StatusSerializer,
-           relationships: @relationships,
-           home_status_page: ar_fixed.nil?,
-           home_render_media: ar_fixed.nil?,
-           home_render_reads: (HomeStatusRenderReads::Page.new unless ar_fixed),
-           status: account_home_feed.regenerating? ? 206 : 200
+    page = REST::Timeline.new(current_user, @relationships, home_render_media: true, home_render_reads: HomeStatusRenderReads::Page.new)
+    render json: ActiveSupport::JSON.encode(page.posts(@statuses), escape: false), status: account_home_feed.regenerating? ? 206 : 200
   end
 
   private
@@ -101,9 +85,7 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
       home_feed_params[:since_id],
       home_feed_params[:min_id]
     )
-    return HomeStatusPage.project(rows, render_media: true) unless request.headers['X-Ar-Fixed'] == '1'
-
-    HomeStatusPage.preload(rows.map { |row| Status.instantiate(row.to_h.stringify_keys) })
+    HomeStatusPage.project(rows, render_media: true)
   end
 
   def account_home_feed
