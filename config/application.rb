@@ -408,14 +408,14 @@ module Mastodon
         AccountQueries::InsertWithId
         AccountQueries::UpdateAll
         AccountQueries::Delete
-        UserQueries::EraseInactiveSignupIps
+        UserRegistration::Queries::EraseInactiveSignupIps
         UserSecurity::Queries::ConsumeOtp UserSecurity::Queries::ConsumeOtpBackupCode
         UserSecurity::Queries::LockUser
         UserQueries::Insert
         UserQueries::InsertWithId
         UserQueries::UpdateAll
         UserQueries::Delete
-        UserQueries::LockExpiredRegistrations
+        UserRegistration::Queries::LockExpiredRegistrations
         IdentityQueries::Insert
         IdentityQueries::InsertWithId
         IdentityQueries::UpdateAll

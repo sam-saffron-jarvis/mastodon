@@ -265,22 +265,6 @@ class User
       Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
     end
 
-    def erase_inactive_signup_ips(before:)
-      max_id = (2**63) - 1
-      loop do
-        ids = write do |db|
-          batch = UserQueries::InactiveSignupIpBatch.call(db, cutoff: before, max_id:).map(&:id)
-          if batch.any?
-            UserQueries::EraseInactiveSignupIps.call(db, ids: batch, cutoff: before, erased_at: Time.current.floor(6))
-          end
-          batch
-        end
-        break if ids.empty?
-
-        max_id = ids.last - 1
-      end
-    end
-
     def find(*ids)
       expects_array = ids.first.is_a?(Array)
       ids = ids.first if expects_array

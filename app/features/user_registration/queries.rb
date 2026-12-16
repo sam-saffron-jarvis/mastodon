@@ -25,4 +25,28 @@ module UserRegistration::Queries
     WHERE u.approved = FALSE AND u.confirmation_sent_at IS NULL AND (:after_id::bigint IS NULL OR u.id > :after_id)
     ORDER BY u.id LIMIT :limit
   SQL
+
+  InactiveSignupIpBatch = column <<~SQL
+    SELECT id FROM users
+    WHERE id <= :max_id AND sign_up_ip IS NOT NULL AND current_sign_in_at < :cutoff
+    ORDER BY id DESC LIMIT 1000
+  SQL
+
+  EraseInactiveSignupIps = exec <<~SQL
+    UPDATE users SET sign_up_ip = NULL, updated_at = GREATEST(updated_at, :erased_at::timestamp)
+    WHERE id = ANY(:ids::bigint[]) AND sign_up_ip IS NOT NULL AND current_sign_in_at < :cutoff
+  SQL
+
+  LockExpiredRegistrations = many <<~SQL.squish
+    SELECT u.id, u.account_id FROM users u JOIN accounts a ON a.id = u.account_id
+    WHERE u.confirmed_at IS NULL AND u.confirmation_sent_at <= :cutoff
+      AND (:after_id::bigint IS NULL OR u.id > :after_id)
+      AND NOT EXISTS (SELECT 1 FROM users other WHERE other.account_id = u.account_id AND other.id <> u.id)
+    ORDER BY u.id ASC LIMIT :limit FOR UPDATE OF u, a
+  SQL
+
+  RegistrationOwnerCounts = many <<~SQL.squish
+    SELECT account_id, count(*) AS owner_count FROM users
+    WHERE account_id = ANY(:account_ids::bigint[]) GROUP BY account_id
+  SQL
 end

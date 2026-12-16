@@ -18,7 +18,7 @@ class Scheduler::IpCleanupScheduler
   def clean_ip_columns!
     SessionActivation.revoke_expired(before: SESSION_RETENTION_PERIOD.ago)
     SessionActivation.erase_expired_ips(before: IP_RETENTION_PERIOD.ago)
-    User.erase_inactive_signup_ips(before: IP_RETENTION_PERIOD.ago)
+    UserRegistration::Retention.erase_inactive_signup_ips(before: IP_RETENTION_PERIOD.ago)
     LoginActivity.delete_expired(before: IP_RETENTION_PERIOD.ago)
     Doorkeeper::AccessToken.erase_old_ips(before: IP_RETENTION_PERIOD.ago)
   end

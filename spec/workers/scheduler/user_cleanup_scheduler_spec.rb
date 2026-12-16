@@ -33,6 +33,23 @@ RSpec.describe Scheduler::UserCleanupScheduler do
       expect_preservation_of(confirmed_user)
     end
 
+    it 'rolls back an expired account and its metadata if the deletion fails', :aggregate_failures do
+      allow(AccountQueries::Delete).to receive(:call).and_wrap_original do |query, db, **binds|
+        query.call(db, **binds)
+        raise IOError, 'expired registration deletion interrupted'
+      end
+
+      # Isolate the flush in a savepoint, as the scheduler normally runs
+      # without the outer transaction used by the spec fixtures.
+      expect do
+        Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) { subject.perform }
+      end.to raise_error(IOError, 'expired registration deletion interrupted')
+
+      expect_preservation_of(old_unconfirmed_user)
+      expect(AccountModerationNote.about_account(moderation_note.target_account_id)).to eq([moderation_note])
+      expect(WebauthnCredential.count_for_user(old_unconfirmed_user.id)).to eq(1)
+    end
+
     it 'expires only old unconfirmed email subscriptions, including at the cutoff', :aggregate_failures do
       now = Time.current.floor
       cutoff = now - described_class::UNCONFIRMED_ACCOUNTS_MAX_AGE_DAYS.days
