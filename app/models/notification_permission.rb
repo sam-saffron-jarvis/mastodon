@@ -49,10 +49,6 @@ class NotificationPermission
       revoke_in_batches(NotificationPermissionQueries::FromSender, account_id:, from_account_id:)
     end
 
-    def destroy_for_account(account_id)
-      revoke_in_batches(NotificationPermissionQueries::OwnedBatch, account_id:)
-    end
-
     def each_sent_by(from_account_id)
       return enum_for(__method__, from_account_id) unless block_given?
 

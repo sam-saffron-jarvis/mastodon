@@ -10,8 +10,9 @@ module AccountLifecycle::Remove
     cleanup_best_effort(account.id)
     return true if account.destroyed?
 
-    # Passive rows (including both directions of private notes) cascade
-    # here. Do not delete them early if this final statement might fail.
+    # Private notes and both sides of inbox rows cascade here. The same
+    # keys remove requests and permissions: no surviving count to refresh,
+    # and no stale sender snapshot that could erase a reassigned notice.
     account.delete
     AccountSearch::PublicStatuses.enqueue_sync(account.id, indexable: false) if account.indexable?
     AccountLifecycle::Discoverability.after_commit(account, :destroy)
@@ -39,10 +40,6 @@ module AccountLifecycle::Remove
     # Statuses, polls, mentions, and email subscriptions cascade from the account delete.
     cleanup_dependency(AccountWarning) { AccountWarning.issued_by(id).each(&:destroy) }
     cleanup_dependency(MediaAttachment) { MediaAttachment.each_for_account(id, &:destroy) }
-    cleanup_dependency(NotificationPermission) { NotificationPermission.destroy_for_account(id) }
-    cleanup_dependency(NotificationRequest) { NotificationRequest.destroy_for_account(id) }
-    cleanup_dependency(Notification) { Notification.destroy_received_by(id) }
-    cleanup_dependency(Notification) { Notification.destroy_sent_by(id) }
     cleanup_dependency(Report) { Report.filed_by_account(id).each(&:destroy) }
     cleanup_dependency(Report) { Report.targeting_account(id).each(&:destroy) }
     cleanup_dependency(AccountDeletionRequest) { AccountDeletionRequest.delete_for_account(id) }

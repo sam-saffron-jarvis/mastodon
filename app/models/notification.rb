@@ -109,10 +109,6 @@ class Notification
       NotificationDelivery::Removal.for_recipient(account_id)
     end
 
-    def destroy_sent_by(from_account_id)
-      each_sent_by(from_account_id, &:destroy)
-    end
-
     def each_sent_by(from_account_id)
       return enum_for(__method__, from_account_id) unless block_given?
 

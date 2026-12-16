@@ -13,13 +13,6 @@ module NotificationRequestQueries
 
   Count = value 'SELECT count(*) FROM notification_requests'
 
-  OwnedBatch = many <<~SQL
-    SELECT {columns} FROM notification_requests
-    WHERE account_id = :account_id /*before*/
-    ORDER BY id DESC LIMIT :limit
-  SQL
-  OwnedBatch.optional(:before, 'AND id < :before_id')
-
   SenderBatch = many <<~SQL
     SELECT {columns} FROM notification_requests
     WHERE from_account_id = :from_account_id /*before*/

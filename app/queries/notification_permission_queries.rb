@@ -22,13 +22,6 @@ module NotificationPermissionQueries
   SQL
   FromSender.optional(:after, 'AND id > :after_id')
 
-  OwnedBatch = many <<~SQL
-    SELECT {columns} FROM notification_permissions
-    WHERE account_id = :account_id /*after*/
-    ORDER BY id LIMIT :limit
-  SQL
-  OwnedBatch.optional(:after, 'AND id > :after_id')
-
   SentBy = many <<~SQL
     SELECT {columns} FROM notification_permissions
     WHERE from_account_id = :from_account_id /*after*/

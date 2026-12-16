@@ -63,12 +63,6 @@ class NotificationRequest
       read { |db| NotificationRequestQueries::Count.call(db) }
     end
 
-    def destroy_for_account(account_id)
-      each_batch(NotificationRequestQueries::OwnedBatch, account_id:) do |rows|
-        rows.each { |row| from_row(row).destroy }
-      end
-    end
-
     def each_sent_by(from_account_id)
       return enum_for(__method__, from_account_id) unless block_given?
 
