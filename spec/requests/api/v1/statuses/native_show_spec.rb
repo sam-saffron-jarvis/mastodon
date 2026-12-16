@@ -302,6 +302,27 @@ RSpec.describe 'Typed status show API' do
 
     include_context 'with the standalone writer'
 
+    it 'projects standalone status bodies after ordinary bearer authorization without a Rails snapshot' do
+      url = path
+      direct = Fabricate(:status, visibility: :direct)
+      hidden = "/api/v1/statuses/#{direct.id}"
+      expected = read_status(url, stock: true)
+      expected_hidden = read_status(hidden, stock: true)
+      expect(expected_hidden.first).to eq(404)
+      allow(NativeApiAuth).to receive(:capture_request_token).and_return(nil)
+      allow(HomeTimelineDatabase).to receive(:ar_free?).and_return(true)
+
+      with_standalone_writer do
+        expect(Mastodon::RequestToken.during_request { read_status(url) }).to eq(expected)
+        expect(show_paths).to eq([:typed])
+        expect(token_and_status_reads).to eq([:token])
+        expect(Mastodon::RequestToken.during_request { read_status(hidden) }).to eq(expected_hidden)
+        expect(show_paths).to eq([:typed])
+        expect(Mastodon::RequestToken.during_request { read_status("#{url}?extra=1") }).to eq(expected)
+        expect(show_paths).to be_empty
+      end
+    end
+
     it 'holds the Rack token across external revocation in standalone and direct requests', :aggregate_failures do
       token.update!(resource_owner_id: nil)
       missing = "/api/v1/statuses/#{(2**63) - 1}"

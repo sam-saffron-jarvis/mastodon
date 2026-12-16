@@ -134,6 +134,11 @@ class Api::V1::StatusesController < Api::BaseController
       return unless @doorkeeper_token&.resource_owner_id && (viewer = current_account)
 
       id = @native_status_show_id
+    elsif HomeTimelineDatabase.ar_free? && !replica_enabled? && doorkeeper_token
+      # Standalone has no Rails query-cache marker. Authorize and track the
+      # bearer normally first; only the status read uses the page projection.
+      id = NativeStatusShow.request_id(request)
+      return unless id && doorkeeper_token.resource_owner_id && (viewer = current_account)
     else
       id = NativeStatusShow.request_id(request, anonymous: true)
       return unless id && doorkeeper_token.nil? && current_user.nil?
