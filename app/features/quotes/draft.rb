@@ -3,7 +3,7 @@
 module Quotes::Draft
   def self.attach(status, target)
     quote = Quote.new(status: status, quoted_status: target, account: status.account, quoted_account: target.account)
-    status.assign_pending_quote(quote)
+    status.quote = quote
     quote
   end
 

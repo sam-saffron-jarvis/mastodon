@@ -448,8 +448,6 @@ module StatusGraphQueries
   SQL
   OldDiscardedStatusIds.optional(:after, 'AND id > :after_id')
 
-  UpdateStatusUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
-
   UpdateStatusPollId = exec 'UPDATE statuses SET poll_id = :poll_id WHERE id = :id'
 
   UpdateStatusConversation = exec 'UPDATE statuses SET conversation_id = :conversation_id WHERE id = :id'

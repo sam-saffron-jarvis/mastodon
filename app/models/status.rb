@@ -37,12 +37,10 @@
 class Status
   include StatusGraph::Record
   include Redisable
-  include Status::FaspConcern
   include Status::FetchRepliesConcern
   include Status::SearchConcern
   include Status::SnapshotConcern
   include Status::ThreadingConcern
-  include Quotes::Posting
 
   VISIBILITIES = %w(public unlisted private direct limited).freeze
   MEDIA_ATTACHMENTS_LIMIT = 4
@@ -549,6 +547,24 @@ class Status
     tagged
   end
 
+  def quote
+    return @quote if defined?(@quote) && !@quote&.destroyed?
+    return unless persisted?
+
+    @quote = Quote.find_by(status_id: id)
+    @quote&.preload_status(self)
+  end
+
+  def preload_quote(record)
+    @quote = record
+    self
+  end
+
+  def quote=(record)
+    @pending_quote = record
+    preload_quote(record)
+  end
+
   def preview_cards_status
     return @preview_cards_status if defined?(@preview_cards_status)
 
@@ -1006,16 +1022,16 @@ class Status
     was_new = new_record?
     if was_new
       self.class.write do |db, transaction|
-        insert_record(db)
+        insert_draft!(db)
         after_create
         if transaction.respond_to?(:after_commit)
           transaction.after_commit do
             @rate_limit_recorded = false
-            after_create_commit
+            Posting::Created.call(self)
           end
           transaction.after_rollback { rollback_rate_limit } if transaction.respond_to?(:after_rollback)
         else
-          after_create_commit
+          Posting::Created.call(self)
         end
       end
     else
@@ -1035,6 +1051,60 @@ class Status
   rescue PG::Error => e
     rollback_rate_limit
     Mastodon::Persistence.raise_pg_error(e)
+  end
+
+  # Low-level draft state transitions shared by ordinary and quote creation.
+  # The caller owns the write transaction and the order of commit effects.
+  def prepare_draft_for_insert!
+    prepare_timestamps
+    raise Mastodon::Persistence::RecordInvalid, self unless valid?
+  end
+
+  def insert_draft!(db, defer_quote: false)
+    @pending_quote = nil if defer_quote
+    persist_status_associations!
+    Reblogs::Persistence.require_kept_target!(db, reblog_of_id) if reblog?
+    binds = status_binds
+    row = if backdated_id?
+            insert_with_backdated_id(db, binds)
+          elsif id
+            StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
+          else
+            StatusGraphQueries::InsertStatus.call(db, **binds)
+          end
+    assign_from_row(row)
+    mark_persisted
+    persist_children(db)
+    @previous_snapshot = nil
+    @previously_new_record = true
+    @saved_snapshot = attributes.deep_dup
+    self
+  end
+
+  def persist_pending_quote!(quote)
+    quote.status = self
+    quote.account ||= account
+    quote.quoted_account ||= quote.quoted_status&.account
+    quote.save!
+    @pending_quote = nil
+    preload_quote(quote)
+  end
+
+  def restore_quote_draft!(quote, id:, conversation_id:)
+    self.id = id
+    self.conversation_id = conversation_id
+    @conversation = @built_conversation = nil unless conversation_id
+    @saved_snapshot = nil
+    mark_new_record
+    quote.id = nil
+    quote.status = self
+    quote.mark_new_record
+    self.quote = quote
+  end
+
+  def record_stored_uri!(uri)
+    self.uri = uri
+    sync_saved_snapshot!(:uri)
   end
 
   def save!(**options)
@@ -1299,26 +1369,6 @@ class Status
     end
   end
 
-  def insert_record(db)
-    persist_status_associations!
-    Reblogs::Persistence.require_kept_target!(db, reblog_of_id) if reblog?
-    binds = status_binds
-    row = if backdated_id?
-            insert_with_backdated_id(db, binds)
-          elsif id
-            StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
-          else
-            StatusGraphQueries::InsertStatus.call(db, **binds)
-          end
-    assign_from_row(row)
-    mark_persisted
-    persist_children(db)
-    @previous_snapshot = nil
-    @previously_new_record = true
-    @saved_snapshot = attributes.deep_dup
-    self
-  end
-
   def backdated_id?
     !override_timestamps && created_at < Time.now.utc && created_at != updated_at
   end
@@ -1396,7 +1446,7 @@ class Status
       (@extra_attributes ||= {})['poll_id'] = poll_id
       StatusGraphQueries::UpdateStatusPollId.call(db, id: id, poll_id: poll_id) if persisted?
     end
-    persist_quote!(@pending_quote) if @pending_quote
+    persist_pending_quote!(@pending_quote) if @pending_quote
     if defined?(@tags) && @tags
       @tags.each do |tag|
         next if tag.destroyed?
@@ -1466,18 +1516,8 @@ class Status
   end
 
   def after_create
-    update_conversation if conversation && in_reply_to_id.nil?
+    Posting::LinkConversationRoot.call(self) if conversation && in_reply_to_id.nil?
     record_rate_limit if rate_limit? && account&.local?
-  end
-
-  def after_create_commit
-    reset_active_mentions
-    trigger_create_webhooks if local?
-    increment_counter_caches
-    store_uri if local?
-    update_statistics if local?
-    announce_new_content_to_subscribed_fasp
-    announce_trends_to_subscribed_fasp
   end
 
   def rollback_rate_limit
@@ -1530,12 +1570,6 @@ class Status
     end
   end
 
-  def update_conversation
-    return if reply? || conversation.nil? || conversation.parent_status_id.present?
-
-    conversation.set_root!(self)
-  end
-
   def set_visibility
     self.visibility = reblog&.visibility || (account&.locked? ? :private : :public)
   end
@@ -1546,39 +1580,6 @@ class Status
 
   def set_poll_id
     update_column(:poll_id, @preloadable_poll.id)
-  end
-
-  def store_uri
-    return unless uri.nil?
-
-    local_uri = ActivityPub::TagManager.instance.uri_for(self)
-    # Join an active write when present. After a quote commit this single
-    # statement uses PostgreSQL autocommit, like stock update_column.
-    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      StatusGraphQueries::UpdateStatusUri.call(db, id: id, uri: local_uri)
-    end
-    self.uri = local_uri
-    sync_saved_snapshot!(:uri)
-  end
-
-  def update_statistics
-    return unless distributable?
-
-    ActivityTracker.increment('activity:statuses:local')
-  end
-
-  def increment_counter_caches
-    return if direct_visibility?
-
-    # The stock callbacks commit the account increment before touching a
-    # related status. A related counter failure must not undo the post.
-    account&.increment_count!(:statuses_count, status_created_at: created_at)
-    reblog&.increment_count!(:reblogs_count) if reblog?
-    thread&.increment_count!(:replies_count) if in_reply_to_id && distributable?
-  end
-
-  def trigger_create_webhooks
-    TriggerWebhookWorker.perform_async('status.created', 'Status', id)
   end
 
   def validate_visibility_value

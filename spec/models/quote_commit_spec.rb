@@ -9,6 +9,7 @@ RSpec.describe 'Quote commits on the standalone writer', :clean_committed_record
   let(:author) { Fabricate(:account) }
   let(:target) { Fabricate(:status) }
   let(:draft) { Status.new(account: author, text: 'My comment', rate_limit: true) }
+  let(:pending) { Quotes::Draft.attach(draft, target) }
   let(:limiter) { RateLimiter.new(author, family: :statuses) }
 
   def remaining
@@ -16,7 +17,7 @@ RSpec.describe 'Quote commits on the standalone writer', :clean_committed_record
   end
 
   before do
-    Quotes::Draft.attach(draft, target)
+    pending
     allow(Qsql).to receive(:source).and_return(source)
   end
 
@@ -34,7 +35,7 @@ RSpec.describe 'Quote commits on the standalone writer', :clean_committed_record
       result
     end
 
-    expect { draft.save_pending_quote! }.to raise_error(IOError, 'receipt lost')
+    expect { Quotes::Creation.persist_pending!(draft, pending) }.to raise_error(IOError, 'receipt lost')
     expect(remaining).to eq(before - 1)
     expect(Quote.find_by!(status_id: draft.id)).to be_pending
     expect(Status.find(draft.id).uri).to be_nil
@@ -49,7 +50,7 @@ RSpec.describe 'Quote commits on the standalone writer', :clean_committed_record
       source.transaction do |db|
         db.pg.exec('CREATE TEMP TABLE deferred_quote_check (n integer UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP').clear
         db.pg.exec('INSERT INTO deferred_quote_check VALUES (1), (1)').clear
-        draft.save_pending_quote!
+        Quotes::Creation.persist_pending!(draft, pending)
         expect(remaining).to eq(before - 1)
       end
     end.to raise_error(Mastodon::Persistence::RecordNotUnique)
@@ -65,7 +66,7 @@ RSpec.describe 'Quote commits on the standalone writer', :clean_committed_record
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     expect do
       source.transaction do
-        draft.save_pending_quote!
+        Quotes::Creation.persist_pending!(draft, pending)
         expect(remaining).to eq(before - 1)
         raise IOError, 'before commit'
       end

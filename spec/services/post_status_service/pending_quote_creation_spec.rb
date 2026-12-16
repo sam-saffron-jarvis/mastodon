@@ -37,7 +37,7 @@ RSpec.describe Quotes::Creation, '.save_pending!', :clean_committed_records, use
       enqueue.call(*args)
     end
     expect(AccountStatQueries::UpsertStatusesCount).to receive(:call).once.ordered.and_call_original
-    expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.ordered.and_call_original
+    expect(Posting::Queries::StoreUri).to receive(:call).once.ordered.and_call_original
     expect(ActivityTracker).to receive(:increment).with('activity:statuses:local').once.ordered.and_call_original
 
     quote = described_class.save_pending!(draft, target)
@@ -94,7 +94,7 @@ RSpec.describe Quotes::Creation, '.save_pending!', :clean_committed_records, use
     pending_status_id = nil
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     expect(AccountStatQueries::UpsertStatusesCount).not_to receive(:call)
-    expect(StatusGraphQueries::UpdateStatusUri).not_to receive(:call)
+    expect(Posting::Queries::StoreUri).not_to receive(:call)
     expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       insert.call(db, **binds).tap { pending_status_id = binds.fetch(:status_id) }
     end
@@ -116,7 +116,7 @@ RSpec.describe Quotes::Creation, '.save_pending!', :clean_committed_records, use
     initial_remaining = remaining
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', anything).once.and_raise(IOError, 'webhook enqueue failed')
     expect(AccountStatQueries::UpsertStatusesCount).not_to receive(:call)
-    expect(StatusGraphQueries::UpdateStatusUri).not_to receive(:call)
+    expect(Posting::Queries::StoreUri).not_to receive(:call)
 
     expect { described_class.save_pending!(draft, target) }.to raise_error(IOError, 'webhook enqueue failed')
 
@@ -129,7 +129,7 @@ RSpec.describe Quotes::Creation, '.save_pending!', :clean_committed_records, use
     initial_remaining = remaining
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     expect(AccountStatQueries::UpsertStatusesCount).not_to receive(:call)
-    expect(StatusGraphQueries::UpdateStatusUri).not_to receive(:call)
+    expect(Posting::Queries::StoreUri).not_to receive(:call)
 
     expect do
       ApplicationRecord.transaction do

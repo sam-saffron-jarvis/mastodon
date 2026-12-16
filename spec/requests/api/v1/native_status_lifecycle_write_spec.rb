@@ -53,7 +53,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
     it 'keeps a committed post but never retries or distributes if its later URI write violates uniqueness', :aggregate_failures do
       conflict = original.uri
       headers
-      expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.and_wrap_original do |update, db, id:, **|
+      expect(Posting::Queries::StoreUri).to receive(:call).once.and_wrap_original do |update, db, id:, **|
         expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
         update.call(db, id:, uri: conflict)
       end

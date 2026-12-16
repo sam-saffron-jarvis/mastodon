@@ -17,4 +17,6 @@ module Posting::Queries
     WHERE account_id = :account_id
     RETURNING *
   SQL
+
+  StoreUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
 end

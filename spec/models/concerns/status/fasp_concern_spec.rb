@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Status::FaspConcern, feature: :fasp do
+RSpec.describe Status, feature: :fasp do
   describe '#create' do
     context 'when account is indexable' do
       let(:account) { Fabricate(:account, domain: 'example.com') }

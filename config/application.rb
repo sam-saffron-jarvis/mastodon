@@ -342,7 +342,7 @@ module Mastodon
         StatusGraphQueries::UpdateStatus Posting::Queries::DeleteStatus
         Posting::Queries::LockForDiscard Posting::Queries::MarkDiscarded Posting::Queries::CascadeToBoosts
         Reblogs::Queries::LockKeptTarget StatusGraphQueries::LockStatus
-        StatusGraphQueries::UpdateStatusUri StatusGraphQueries::UpdateStatusPollId
+        Posting::Queries::StoreUri StatusGraphQueries::UpdateStatusPollId
         StatusGraphQueries::UpdateStatusConversation
         StatusGraphQueries::EnsureDiscardedStatusStat
         StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat

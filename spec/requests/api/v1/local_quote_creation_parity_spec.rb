@@ -33,7 +33,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       enqueue.call(event, model, id)
     end
     expect(AccountStatQueries::UpsertStatusesCount).to receive(:call).once.ordered.and_call_original
-    expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.ordered.and_call_original
+    expect(Posting::Queries::StoreUri).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::InsertMention).to receive(:call).once.ordered.and_call_original
     expect(Quotes::Queries::UpdateQuote).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::UpdateStatusStat).to receive(:call).once.ordered.and_call_original
@@ -775,7 +775,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   it 'does not restart an already committed quote after the URI write response is lost', :aggregate_failures do
     expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
     expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
-    expect(StatusGraphQueries::UpdateStatusUri).to receive(:call).once.and_wrap_original do |write, db, id:, uri:|
+    expect(Posting::Queries::StoreUri).to receive(:call).once.and_wrap_original do |write, db, id:, uri:|
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_IDLE)
       pending = Quote.find_by!(status_id: id)
       expect(pending).to be_pending
