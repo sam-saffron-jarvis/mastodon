@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
 class PostStatusService < BaseService
-  include Redisable
-  include Lockable
   include LanguagesHelper
 
   class UnexpectedMentionsError < StandardError
@@ -11,15 +9,6 @@ class PostStatusService < BaseService
     def initialize(message, accounts)
       super(message)
       @accounts = accounts
-    end
-  end
-
-  class IdempotencyError < StandardError
-    attr_reader :status
-
-    def initialize(status)
-      super()
-      @status = status
     end
   end
 
@@ -51,20 +40,20 @@ class PostStatusService < BaseService
 
     preprocess_attributes!
 
-    with_idempotency do
+    result = Posting::Idempotency.call(account.id, options[:idempotency], scheduled: scheduled?) do
       @media = Posting::Media.load(@account, @options[:media_ids])
-      @status = if scheduled?
-                  schedule_status!
-                else
-                  Posting::Create.call(@account, status_attributes, allowed_mentions: @options[:allowed_mentions],
-                                         quoted_status: @quoted_status, visibility: @visibility)
-                end
+      if scheduled?
+        schedule_status!
+      else
+        Posting::Create.call(@account, status_attributes, allowed_mentions: @options[:allowed_mentions],
+                             quoted_status: @quoted_status, visibility: @visibility)
+      end
     end
 
-    Posting::Publish.call(@status) unless scheduled?
+    Posting::Publish.call(result.status) unless scheduled? || result.replayed
 
-    @status
-  rescue Antispam::SilentlyDrop, IdempotencyError => e
+    result.status
+  rescue Antispam::SilentlyDrop => e
     e.status
   end
 
@@ -95,38 +84,6 @@ class PostStatusService < BaseService
     @scheduled_at.present?
   end
 
-  def idempotency_key
-    "idempotency:status:#{@account.id}:#{@options[:idempotency]}"
-  end
-
-  def idempotency_given?
-    @options[:idempotency].present?
-  end
-
-  def idempotency_duplicate
-    if scheduled?
-      NativeScheduledStatus.find_owned!(@account.id, @idempotency_duplicate)
-    else
-      Status.find_for_account!(@account.id, @idempotency_duplicate)
-    end
-  end
-
-  def idempotency_duplicate?
-    @idempotency_duplicate = redis.get(idempotency_key)
-  end
-
-  def with_idempotency
-    return yield unless idempotency_given?
-
-    with_redis_lock("idempotency:lock:status:#{@account.id}:#{@options[:idempotency]}") do
-      raise IdempotencyError, idempotency_duplicate if idempotency_duplicate?
-
-      yield
-
-      redis.setex(idempotency_key, 3_600, @status.id)
-    end
-  end
-
   def scheduled_in_the_past?
     @scheduled_at.present? && @scheduled_at <= Time.now.utc
   end
@@ -153,5 +110,4 @@ class PostStatusService < BaseService
 
     @options[:poll].merge(account: @account, voters_count: 0)
   end
-
 end

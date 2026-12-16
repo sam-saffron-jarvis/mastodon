@@ -142,6 +142,19 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
     expect(account.reload.statuses_count).to eq(2)
   end
 
+  it 'replays an existing posting result without loading uploads or publishing it twice', :aggregate_failures do
+    status = publish(text: 'First request', idempotency: 'same-post')
+    expect(Posting::Media).not_to receive(:load)
+    expect(Posting::Publish).not_to receive(:call)
+
+    replay = publish(text: 'Different text is not applied', idempotency: 'same-post')
+
+    expect(replay).to have_attributes(id: status.id, text: 'First request')
+    expect(redis.ttl("idempotency:status:#{account.id}:same-post")).to be_between(3590, 3600)
+    expect(remaining).to eq('299')
+    expect(ActivityPub::DistributionWorker.jobs.pluck('args')).to eq([[status.id]])
+  end
+
   it 'never replays or publishes when the status commit reply is lost', :aggregate_failures do
     account
     expect(Posting::Queries::InsertStatus).to receive(:call).once.and_wrap_original do |insert, db, **binds|
