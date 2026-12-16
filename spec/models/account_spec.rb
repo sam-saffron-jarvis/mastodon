@@ -23,11 +23,13 @@ RSpec.describe Account do
     account = Fabricate(:account, fields: [{ name: 'Mood', value: 'Happy' }]).reload
     account[:fields].first['value'] = 'Excited'
 
+    allow(AccountQueries::UpdateAll).to receive(:call).and_call_original
     events = capture_notifications('sql.qsql') do
       expect(account.will_save_change_to_fields?).to be true
       expect(account.update_column(:display_name, 'New display name')).to be true
     end
     expect(events.map { |event| event.payload[:label] }).to eq(['AccountQueries::UpdateAll'])
+    expect(AccountQueries::UpdateAll).to have_received(:call).with(anything, hash_including(changed: ['display_name'], fields: nil, display_name: 'New display name'))
     expect(account.saved_change_to_fields?).to be false
     expect(account.will_save_change_to_fields?).to be true
     expect(described_class.find(account.id).fields.first.value).to eq('Happy')
@@ -58,6 +60,21 @@ RSpec.describe Account do
     expect(described_class.by_ids([account.id.to_s, nil, account.id, missing])).to eq([account])
     expect(described_class.by_ids([])).to eq([])
     expect { described_class.find([account.id, missing]) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+  end
+
+  describe 'standalone profile persistence', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'clears a selected nullable field without replacing other profile data', :aggregate_failures do
+      account = Fabricate(:account, discoverable: true, fields: [{ name: 'Mood', value: 'Happy' }])
+
+      with_standalone_writer do
+        expect(account.update_column(:discoverable, nil)).to be true
+      end
+
+      expect(account.reload.discoverable).to be_nil
+      expect(account.fields.first.value).to eq('Happy')
+    end
   end
 
   describe 'account relationships' do

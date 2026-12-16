@@ -51,10 +51,12 @@ RSpec.describe User do
     user = Fabricate(:user, locale: 'en').reload
     user.locale = 'fr'
 
+    allow(UserQueries::UpdateAll).to receive(:call).and_call_original
     events = capture_notifications('sql.qsql') do
       expect(user.update_column(:disabled, true)).to be true
     end
     expect(events.map { |event| event.payload[:label] }).to eq(['UserQueries::UpdateAll'])
+    expect(UserQueries::UpdateAll).to have_received(:call).with(anything, hash_including(changed: ['disabled'], disabled: true, locale: nil, encrypted_password: nil))
     expect(user.saved_changes).to eq('disabled' => [false, true])
     expect(user.will_save_change_to_locale?).to be true
     expect(described_class.find(user.id).locale).to eq('en')
@@ -996,6 +998,18 @@ RSpec.describe User do
     include_context 'with the standalone writer'
 
     let(:owner) { Fabricate(:user, otp_required_for_login: true, otp_secret: described_class.generate_otp_secret) }
+
+    it 'changes a single user preference without changing stored two-factor material', :aggregate_failures do
+      secret = owner.otp_secret
+      user = described_class.find(owner.id)
+
+      with_standalone_writer do
+        expect(user.update_column(:locale, 'fr')).to be true
+        expect(user.reload).to be_otp_required_for_login
+        expect(user.otp_secret).to eq(secret)
+      end
+      expect(owner.reload.locale).to eq('fr')
+    end
 
     it 'consumes a timestep once, even when two readers loaded it before the first write' do
       freeze_time do

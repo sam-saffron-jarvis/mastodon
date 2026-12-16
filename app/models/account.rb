@@ -142,6 +142,8 @@ class Account
   attribute :url, :string
   attribute :username, :string, default: ''
   COLUMN_NAMES = attribute_names.freeze
+  # The prepared update uses a field mask; unused parameters need no value.
+  EMPTY_UPDATE_BINDS = (COLUMN_NAMES - %w(id created_at)).map(&:to_sym).index_with(nil).freeze
 
   # Search projection, not an accounts column.
   attribute :rank, :decimal
@@ -503,10 +505,10 @@ class Account
   end
   private :raw_attribute
 
-  def attributes_for_database
+  def attributes_for_database(columns = COLUMN_NAMES)
     # qsql encodes the jsonb bind. Pre-encoding fields stores a string,
     # invisible to JSON operators and readers outside this model.
-    COLUMN_NAMES.to_h { |column| [column.to_sym, raw_attribute(column)] }
+    columns.to_h { |column| [column.to_sym, raw_attribute(column)] }
   end
 
   def current_attributes(columns = COLUMN_NAMES)
@@ -973,8 +975,8 @@ class Account
   def write_changed_columns(columns)
     raise ArgumentError, 'cannot change the ID of a persisted account' if will_save_change_to_id?
 
-    binds = attributes_for_database.except(:created_at)
-    binds[:updated_at] = updated_at&.floor(6)
+    binds = EMPTY_UPDATE_BINDS.merge(attributes_for_database(columns), id: id)
+    binds[:updated_at] = binds[:updated_at]&.floor(6)
     self.class.write { |db| AccountQueries::UpdateAll.call(db, **binds, changed: columns) }
   end
 
