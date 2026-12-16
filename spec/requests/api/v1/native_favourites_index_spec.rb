@@ -26,6 +26,29 @@ RSpec.describe 'Typed favourites index authorization', :clean_committed_records,
     )
   end
 
+  it 'uses favourite cursors, skips discarded posts and reads flags without building statuses' do
+    first, second, removed, last = Fabricate.times(4, :favourite, account: user.account)
+    removed.status.discard!
+    Fabricate(:bookmark, account: user.account, status: second.status)
+    headers
+    expect(Status).not_to receive(:instantiate)
+
+    list_favourites("?min_id=#{first.id}&max_id=#{last.id}&limit=1")
+
+    expect(response.parsed_body.sole).to include('id' => second.status.id.to_s, 'favourited' => true, 'bookmarked' => true)
+    expect(response).to include_pagination_headers(prev: api_v1_favourites_url(limit: 1, min_id: second.id), next: api_v1_favourites_url(limit: 1, max_id: second.id))
+  end
+
+  it 'withholds an accepted quote body when its author blocks the viewer' do
+    quote = Fabricate(:quote, state: :accepted)
+    Fabricate(:favourite, account: user.account, status: quote.status)
+    quote.quoted_status.account.block!(user.account)
+
+    list_favourites('')
+
+    expect(response.parsed_body.sole.fetch('quote')).to eq('state' => 'unauthorized', 'quoted_status' => nil)
+  end
+
   it 'keeps extra query fields on the normal path', :aggregate_failures do
     expect(NativeApiAuthQueries::RequestToken).not_to receive(:call)
 

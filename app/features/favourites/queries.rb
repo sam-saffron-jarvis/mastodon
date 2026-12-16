@@ -38,10 +38,10 @@ module Favourites
     SQL
 
     # Keep present cursor bounds usable by the account_id/id index in generic plans.
-    PageDown = many 'SELECT f.id AS favourite_cursor, s.* {personal_page} /*before*/ /*after*/ ORDER BY f.id DESC LIMIT :limit'
+    PageDown = many 'SELECT f.id AS entry_id, s.* {personal_page} /*before*/ /*after*/ ORDER BY f.id DESC LIMIT :limit'
     PageDown.optional(:before, 'AND f.id < :max_id').optional(:after, 'AND f.id > :lower_id')
 
-    PageUp = many 'SELECT f.id AS favourite_cursor, s.* {personal_page} /*before*/ /*after*/ ORDER BY f.id ASC LIMIT :limit'
+    PageUp = many 'SELECT f.id AS entry_id, s.* {personal_page} /*before*/ /*after*/ ORDER BY f.id ASC LIMIT :limit'
     PageUp.optional(:before, 'AND f.id < :max_id').optional(:after, 'AND f.id > :lower_id')
 
     Insert = one <<~SQL

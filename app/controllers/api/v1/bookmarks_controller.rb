@@ -7,12 +7,8 @@ class Api::V1::BookmarksController < Api::BaseController
 
   def index
     @limit = limit_param(DEFAULT_STATUSES_LIMIT)
-    @bookmarks = Bookmarks::Page.load(current_account.id, @limit, params_slice(:max_id, :since_id, :min_id))
-    posts = HomeStatusPage.project(@bookmarks.map(&:status), render_media: true)
-    HomeStatusPage.preload_quote_targets(posts)
-    relationships = StatusRelationshipsPresenter.new(posts, current_account.id, batch_flags: true)
-    HomeStatusPage.preload_render_quote_accounts(posts, render_media: true)
-    render json: REST::Timeline.render_posts(posts, current_user, relationships)
+    @bookmarks = SavedPosts.bookmarks(current_account.id, @limit, params_slice(:max_id, :since_id, :min_id))
+    render json: REST::Timeline.saved_posts(@bookmarks, current_user)
   end
 
   private

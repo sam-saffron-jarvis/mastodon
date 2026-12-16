@@ -96,7 +96,7 @@ module Bookmarks
     SQL
 
     fragment :page_projection, <<~SQL
-      s.*, b.id AS bookmark_id
+      s.*, b.id AS entry_id
     SQL
 
     # Separate the predicate shapes so PostgreSQL can use cursor index bounds

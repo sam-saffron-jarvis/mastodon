@@ -123,7 +123,7 @@ RSpec.describe BookmarkRepository do
     end
   end
 
-  describe Bookmarks::Page do
+  describe SavedPosts do
     it 'returns kept statuses in bookmark-id order with the stock cursors' do
       first = BookmarkRepository.create_or_find!(account: account, status: Fabricate(:status))
       second = BookmarkRepository.create_or_find!(account: account, status: Fabricate(:status))
@@ -131,27 +131,27 @@ RSpec.describe BookmarkRepository do
       removed = BookmarkRepository.create_or_find!(account: account, status: Fabricate(:status))
       removed.status.discard
 
-      expect(described_class.load(account.id, 10, {}).map(&:id)).to eq([third.id, second.id, first.id])
-      expect(described_class.load(account.id, 10, { max_id: second.id }).map(&:id)).to eq([first.id])
-      expect(described_class.load(account.id, 10, { since_id: first.id }).map(&:id)).to eq([third.id, second.id])
-      expect(described_class.load(account.id, 10, { min_id: first.id }).map(&:id)).to eq([third.id, second.id])
-      expect(described_class.load(account.id, 2, {}).map(&:id)).to eq([third.id, second.id])
-      expect(described_class.load(account.id, 10, {}).map { |bookmark| bookmark.status.id }).to eq([third.status_id, second.status_id, first.status_id])
+      expect(described_class.bookmarks(account.id, 10, {}).map(&:id)).to eq([third.id, second.id, first.id])
+      expect(described_class.bookmarks(account.id, 10, { max_id: second.id }).map(&:id)).to eq([first.id])
+      expect(described_class.bookmarks(account.id, 10, { since_id: first.id }).map(&:id)).to eq([third.id, second.id])
+      expect(described_class.bookmarks(account.id, 10, { min_id: first.id }).map(&:id)).to eq([third.id, second.id])
+      expect(described_class.bookmarks(account.id, 2, {}).map(&:id)).to eq([third.id, second.id])
+      expect(described_class.bookmarks(account.id, 10, {}).map { |bookmark| bookmark.status.id }).to eq([third.status_id, second.status_id, first.status_id])
     end
 
     it 'keeps absent and NULL-producing cursor values distinct from zero', :aggregate_failures do
       bookmark = BookmarkRepository.create_or_find!(account: account, status: status)
 
-      expect(described_class.load(account.id, 1, { min_id: nil, max_id: '' }).map(&:id)).to eq([bookmark.id])
-      expect(described_class.load(account.id, 1, { min_id: '0', since_id: bookmark.id }).map(&:id)).to eq([bookmark.id])
-      expect(described_class.load(account.id, 1, { max_id: '0' })).to be_empty
-      expect(described_class.load(account.id, 1, { max_id: 'not-an-id' })).to be_empty
-      expect(described_class.load(account.id, 1, { min_id: 'not-an-id' })).to be_empty
-      expect(described_class.load(account.id, 0, { min_id: '0' })).to be_empty
+      expect(described_class.bookmarks(account.id, 1, { min_id: nil, max_id: '' }).map(&:id)).to eq([bookmark.id])
+      expect(described_class.bookmarks(account.id, 1, { min_id: '0', since_id: bookmark.id }).map(&:id)).to eq([bookmark.id])
+      expect(described_class.bookmarks(account.id, 1, { max_id: '0' })).to be_empty
+      expect(described_class.bookmarks(account.id, 1, { max_id: 'not-an-id' })).to be_empty
+      expect(described_class.bookmarks(account.id, 1, { min_id: 'not-an-id' })).to be_empty
+      expect(described_class.bookmarks(account.id, 0, { min_id: '0' })).to be_empty
     end
 
     it 'preserves the typed cursor range error even if the other bound is NULL' do
-      expect { described_class.load(account.id, 1, { max_id: 'not-an-id', min_id: (2**63).to_s }) }
+      expect { described_class.bookmarks(account.id, 1, { max_id: 'not-an-id', min_id: (2**63).to_s }) }
         .to raise_error(ActiveModel::RangeError)
     end
 
@@ -159,10 +159,10 @@ RSpec.describe BookmarkRepository do
       bookmark = BookmarkRepository.create_or_find!(account: account, status: status)
       expected_status = status.reload.attributes
       events = capture_notifications(/\Asql\.(active_record|qsql)\z/) do
-        entry = described_class.load(account.id, 1, {}).first
+        entry = described_class.bookmarks(account.id, 1, {}).first
         expect(entry.id).to eq(bookmark.id)
         expect(entry.status).to have_attributes(account_id: status.account_id, id: status.id)
-        expect(Status.instantiate(entry.status.to_h.except(:bookmark_id)).attributes).to eq(expected_status)
+        expect(Status.instantiate(entry.status.to_h.except(:entry_id)).attributes).to eq(expected_status)
       end
       expect(events.map { |event| event.payload[:label] }).to eq(['Bookmarks::Queries::PageDown'])
     end
@@ -171,7 +171,7 @@ RSpec.describe BookmarkRepository do
       BookmarkRepository.create_or_find!(account: account, status: status)
       other = BookmarkRepository.create_or_find!(account: Fabricate(:account), status: Fabricate(:status))
 
-      expect(described_class.load(account.id, 10, {}).map(&:id)).to_not include(other.id)
+      expect(described_class.bookmarks(account.id, 10, {}).map(&:id)).to_not include(other.id)
     end
   end
 

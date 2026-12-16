@@ -5,6 +5,14 @@
 # and walk the page in wire order. In particular, do not move a quote check
 # ahead of its author: it installs a new viewer relationship snapshot.
 class REST::Timeline
+  def self.saved_posts(entries, viewer)
+    posts = HomeStatusPage.project(entries.map(&:status), render_media: true)
+    HomeStatusPage.preload_quote_targets(posts)
+    relationships = StatusRelationshipsPresenter.new(posts, viewer.account_id, batch_flags: true)
+    HomeStatusPage.preload_render_quote_accounts(posts, render_media: true)
+    render_posts(posts, viewer, relationships)
+  end
+
   def self.render_posts(posts, viewer, relationships)
     page = new(viewer, relationships, home_render_media: true, home_render_reads: HomeStatusRenderReads::Page.new)
     ActiveSupport::JSON.encode(page.posts(posts), escape: false)

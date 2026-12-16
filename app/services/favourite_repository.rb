@@ -2,7 +2,6 @@
 
 class FavouriteRepository
   Queries = Favourites::Queries
-  PageEntry = Data.define(:id, :status)
 
   class << self
     def find(account_id:, status_id:)
@@ -51,24 +50,6 @@ class FavouriteRepository
 
     def count_for(status_id, since: nil)
       since ? run(Queries::RecentCount, status_id: status_id, since: since) : run(Queries::Count, status_id: status_id)
-    end
-
-    def page(account_id, limit, cursors)
-      ascending = cursors[:min_id].present?
-      lower = ascending ? cursors[:min_id] : cursors[:since_id]
-      max = cursors[:max_id]
-      query = ascending ? Queries::PageUp : Queries::PageDown
-      max_id = cursor(max)
-      lower_id = cursor(lower)
-      binds = { account_id: account_id, limit: limit }
-      binds[:max_id] = max_id if max.present?
-      binds[:lower_id] = lower_id if lower.present?
-      variants = []
-      variants << :after if binds.key?(:lower_id)
-      variants << :before if binds.key?(:max_id)
-      rows = run(variants.empty? ? query : query.variant(*variants), **binds)
-      rows.reverse! if ascending
-      rows.map { |row| PageEntry.new(row.favourite_cursor, Status.instantiate(row.to_h.except(:favourite_cursor))) }
     end
 
     def create!(account:, status:)
