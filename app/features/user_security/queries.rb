@@ -3,7 +3,10 @@
 module UserSecurity::Queries
   extend Qsql::Queries
 
-  LockUser = one 'SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE'
+  LockUser = one <<~SQL.squish
+    SELECT id, current_sign_in_at, sign_in_count
+    FROM users WHERE id = :id FOR NO KEY UPDATE
+  SQL
 
   ConsumeOtp = one <<~SQL.squish
     UPDATE users SET consumed_timestep = :consumed_timestep, updated_at = :updated_at

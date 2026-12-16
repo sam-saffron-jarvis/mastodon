@@ -307,7 +307,7 @@ RSpec.describe User do
   describe 'sign-in activity' do
     context 'with an existing user' do
       let!(:user) { Fabricate :user, last_sign_in_at: 10.days.ago, current_sign_in_at:, sign_in_count: 123 }
-      let(:current_sign_in_at) { 1.hour.ago }
+      let(:current_sign_in_at) { 1.hour.ago.floor(6) }
 
       context 'with new sign in false' do
         it 'updates timestamps but not counts' do
@@ -325,6 +325,28 @@ RSpec.describe User do
             .and change(user, :current_sign_in_at)
             .and change(user, :sign_in_count).by(1)
         end
+      end
+
+      it 'records both sign-ins from snapshots that initially had the same count', :aggregate_failures do
+        stale = described_class.find(user.id)
+        first_time = 1.minute.ago
+        travel_to(first_time) { UserSecurity::SignInActivity.record(user, new_sign_in: true) }
+
+        UserSecurity::SignInActivity.record(stale, new_sign_in: true)
+
+        expect(stale.sign_in_count).to eq(125)
+        expect(user.reload).to have_attributes(sign_in_count: 125, last_sign_in_at: first_time.change(usec: 0))
+      end
+
+      it 'does not flush edited profile fields during an activity write', :aggregate_failures do
+        stale = described_class.find(user.id)
+        stale.locale = 'fr'
+        user.update!(locale: 'de')
+
+        UserSecurity::SignInActivity.record(stale)
+
+        expect(user.reload.locale).to eq('de')
+        expect(stale.locale_changed?).to be true
       end
 
       context 'when the previous sign-in was outside the active window' do
@@ -1161,6 +1183,17 @@ RSpec.describe User do
         expect(user.otp_secret).to eq(secret)
       end
       expect(owner.reload.locale).to eq('fr')
+    end
+
+    it 'records activity using the allowed lock and scoped user write', :aggregate_failures do
+      stale = described_class.find(owner.id)
+      with_standalone_writer do
+        UserSecurity::SignInActivity.record(owner, new_sign_in: true)
+        UserSecurity::SignInActivity.record(stale, new_sign_in: true)
+      end
+
+      expect(owner.reload.sign_in_count).to eq(2)
+      expect(owner.otp_secret).to eq(stale.otp_secret)
     end
 
     it 'consumes a timestep once, even when two readers loaded it before the first write' do

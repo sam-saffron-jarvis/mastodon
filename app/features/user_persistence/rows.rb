@@ -18,6 +18,12 @@ module UserPersistence::Rows
     raise ArgumentError, 'unsupported user column' unless (columns - UPDATABLE).empty?
   end
 
+  def self.update_fields(db, id, **fields)
+    columns = fields.keys.map(&:to_s)
+    check_update_columns!(columns)
+    UserPersistence::Queries::Update.call(db, id:, changed: columns, expected_reset_token: nil, **EMPTY_UPDATE_BINDS.merge(fields))
+  end
+
   # The caller owns dirty tracking, credentials and callbacks. Unchanged
   # columns only need placeholder binds, not values from the loaded user.
   def self.update(db, user, columns, expected_reset_token:)
