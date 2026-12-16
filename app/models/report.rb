@@ -476,7 +476,7 @@ class Report
   def change_reason!(category: UNCHANGED, rule_ids: UNCHANGED)
     # These fields are validated together. Read the current pair under the
     # report's write lock so omitted inputs never restore a stale reason.
-    ApplicationRecord.transaction(requires_new: true) do
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |_db, tx|
       row = self.class.write(ReportQueries::SetReason.name) do |db|
         ReportQueries::SetReason.call(db, id:, updated_at: Time.now.utc,
                                           category: category.equal?(UNCHANGED) ? nil : normalize_category_value(category),
@@ -491,7 +491,7 @@ class Report
       @rule_ids_changed = !rule_ids.equal?(UNCHANGED) && (row.previous_rule_ids.nil? || row.rule_ids != row.previous_rule_ids)
       raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
-      apply_review_change(row)
+      apply_review_change(row, transaction: tx)
     end
   end
 
@@ -554,7 +554,7 @@ class Report
       assigned_account_id:, target_account_id:,
     }
     # The report and its collection evidence must commit together.
-    row = ApplicationRecord.transaction(requires_new: true) do
+    row = Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do
       inserted = self.class.write(INSERT_LABEL) do |db|
         ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
       end
@@ -627,7 +627,7 @@ class Report
 
   def change_collection_evidence!
     now = Time.now.utc
-    ApplicationRecord.transaction(requires_new: true) do
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do
       # Touch first to serialize edits to links of the same report, including
       # when it does not have any links yet. No whole-report update is needed.
       count = self.class.write(TOUCH_LABEL) { |db| ReportQueries::Touch.call(db, id:, updated_at: now) }
@@ -650,10 +650,10 @@ class Report
     apply_review_change(row)
   end
 
-  def apply_review_change(row)
+  def apply_review_change(row, transaction: ApplicationRecord.current_transaction)
     assign_row(row)
     mark_persisted!
-    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(false) }
+    transaction.after_commit { trigger_webhooks(false) }
     self
   end
 

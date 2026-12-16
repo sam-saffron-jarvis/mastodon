@@ -277,6 +277,47 @@ RSpec.describe Report do
     end
   end
 
+  context 'with the standalone writer', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'commits report links and emits a reason webhook only after the owning transaction commits' do
+      reporter = Fabricate(:account)
+      target = Fabricate(:account)
+      first, second = Fabricate.times(2, :collection, account: target)
+      rule = Fabricate(:rule)
+
+      with_standalone_writer do |source|
+        report = described_class.create!(account: reporter, target_account: target, collection_ids: [second.id, first.id])
+        expect(report.collection_ids).to eq([second.id, first.id])
+        expect { report.change_reason!(category: :spam, rule_ids: [rule.id]) }
+          .to raise_error(Mastodon::Persistence::RecordInvalid)
+        expect(report.reload).to be_other
+        TriggerWebhookWorker.jobs.clear
+
+        source.transaction do
+          report.change_reason!(category: :violation, rule_ids: [rule.id])
+          expect(TriggerWebhookWorker.jobs).to be_empty
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(report.reload).to be_other
+        expect(TriggerWebhookWorker.jobs).to be_empty
+
+        source.transaction do
+          report.change_reason!(category: :violation, rule_ids: [rule.id])
+          expect(TriggerWebhookWorker.jobs).to be_empty
+        end
+
+        expect(report.reload.rule_ids).to eq([rule.id])
+        expect(TriggerWebhookWorker.jobs.map { |job| job.fetch('args') }).to eq([['report.updated', 'Report', report.id]])
+        report.remove_collection_evidence!([first.id])
+        expect(report.collection_ids).to eq([second.id])
+        report.reassign_reporter!(target)
+        expect(report.reload).to have_attributes(account_id: target.id, rule_ids: [rule.id])
+      end
+    end
+  end
+
   describe '#change_reason!' do
     it 'validates omitted fields against the stored reason and rolls back a mismatched pair' do
       report = Fabricate(:report)
