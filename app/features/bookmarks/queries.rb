@@ -43,7 +43,7 @@ module Bookmarks
              CASE WHEN bool_or(account_id = :author_id) THEN (
                SELECT to_jsonb(p) FROM account_statuses_cleanup_policies p
                JOIN accounts a ON a.id = p.account_id AND a.domain IS NULL
-               WHERE p.account_id = :author_id
+               WHERE p.account_id = :author_id LIMIT 1
              ) END AS cleanup_policy
       FROM selected
     SQL
