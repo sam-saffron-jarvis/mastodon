@@ -73,13 +73,6 @@ module UserQueries
     {users_with_roles_page}
   SQL
 
-  RecentlySignedInBatch = many <<~SQL
-    SELECT u.id, {user_json}, to_jsonb(a) - 'private_key' AS account_attributes
-    FROM users u LEFT JOIN accounts a ON a.id = u.account_id
-    WHERE u.current_sign_in_at >= :cutoff AND (:after_id::bigint IS NULL OR u.id > :after_id)
-    ORDER BY u.id LIMIT :limit
-  SQL
-
   EarlierSignInsBatch = many <<~SQL
     SELECT u.id, {user_json} FROM users u
     WHERE u.current_sign_in_at < :cutoff AND (:after_id::bigint IS NULL OR u.id > :after_id)

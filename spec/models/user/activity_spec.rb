@@ -9,13 +9,6 @@ RSpec.describe User::Activity do
     let!(:recent_sign_in_user) { Fabricate(:user, current_sign_in_at: 2.days.ago) }
     let!(:no_recent_sign_in_user) { Fabricate(:user, current_sign_in_at: 10.days.ago) }
 
-    describe '.each_recent_sign_in' do
-      it 'returns users who have signed in during the recent period' do
-        expect(User.each_recent_sign_in.to_a)
-          .to contain_exactly(recent_sign_in_user)
-      end
-    end
-
     describe '.each_earlier_sign_in' do
       it 'returns users who have not signed in during the recent period' do
         expect(User.each_earlier_sign_in.to_a)

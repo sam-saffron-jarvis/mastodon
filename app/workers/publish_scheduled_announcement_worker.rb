@@ -2,7 +2,6 @@
 
 class PublishScheduledAnnouncementWorker
   include Sidekiq::Worker
-  include Redisable
 
   def perform(announcement_id)
     announcement = find_announcement(announcement_id)
@@ -19,9 +18,7 @@ class PublishScheduledAnnouncementWorker
     payload = InlineRenderer.render(Announcement.from_row(row), nil, :announcement)
     payload = { event: :announcement, payload: payload }.to_json
 
-    FeedManager.instance.with_active_accounts do |account|
-      redis.publish("timeline:#{account.id}", payload) if redis.exists?("subscribed:timeline:#{account.id}")
-    end
+    Announcements::Broadcast.call(payload)
   end
 
   private

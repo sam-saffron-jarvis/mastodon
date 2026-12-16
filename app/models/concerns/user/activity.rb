@@ -12,16 +12,6 @@ module User::Activity
   ACTIVE_DURATION = ENV.fetch('USER_ACTIVE_DAYS', 7).to_i.days
 
   class_methods do
-    def each_recent_sign_in
-      return enum_for(__method__) unless block_given?
-
-      each_user_batch(UserQueries::RecentlySignedInBatch, cutoff: ACTIVE_DURATION.ago) do |row|
-        user = instantiate(row.user_attributes)
-        user.preload_account(Account.instantiate(row.account_attributes))
-        yield user
-      end
-    end
-
     def each_earlier_sign_in
       return enum_for(__method__) unless block_given?
 

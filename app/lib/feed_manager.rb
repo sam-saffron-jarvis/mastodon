@@ -12,16 +12,6 @@ class FeedManager
   # or the tracking sets will grow forever
   REBLOG_FALLOFF = 80
 
-  # Execute block for every active account
-  # @yield [Account]
-  # @return [void]
-  def with_active_accounts(&block)
-    User.each_recent_sign_in do |user|
-      account = user.account
-      block.call(account) if account
-    end
-  end
-
   # Redis key of a feed
   # @param [Symbol] type
   # @param [Integer] id

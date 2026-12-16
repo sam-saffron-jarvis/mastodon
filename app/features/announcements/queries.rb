@@ -64,6 +64,14 @@ module Announcements::Queries
   RecipientCount = value 'SELECT COUNT(*) {recipients}'
   RecipientBatch = column 'SELECT u.id {recipients} AND u.id > :after_id ORDER BY u.id LIMIT :limit'
 
+  # Live-stream broadcasts use recent sign-in, unlike email distribution.
+  BroadcastAccounts = many <<~SQL
+    SELECT u.id AS user_id, u.account_id
+    FROM users u JOIN accounts a ON a.id = u.account_id
+    WHERE u.current_sign_in_at >= :cutoff AND (:after_id::bigint IS NULL OR u.id > :after_id)
+    ORDER BY u.id LIMIT :limit
+  SQL
+
   Insert = one <<~SQL
     INSERT INTO announcements (all_day, ends_at, notification_sent_at, published, published_at, scheduled_at, starts_at, status_ids, text, created_at, updated_at)
     VALUES (:all_day, :ends_at, :notification_sent_at, :published, :published_at, :scheduled_at, :starts_at, CAST(:status_ids AS bigint[]), :text, :created_at, :updated_at)
