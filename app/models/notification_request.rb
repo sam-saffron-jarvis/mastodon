@@ -145,20 +145,23 @@ class NotificationRequest
   end
 
   def reconsider_existence!
-    write do |db|
-      # Notification removal takes the notification lock first. Serialize only
-      # the reconciliation of this request, not unrelated notification inserts.
-      locked = write_request(db, lock_only: true, replace_last_status: false)
-      next unless locked
+    write { |db| reconcile_after_removal(db) }
+  end
 
-      assign_row(locked)
-      prepare_notifications_count
-      next destroy unless notifications_count.positive?
-      next false unless valid?
+  # The caller holds the notification lock first. Count in a new statement
+  # after waiting for the request, so concurrent dismissals are visible.
+  def reconcile_after_removal(db)
+    locked = write_request(db, lock_only: true, replace_last_status: false)
+    return unless locked
 
-      update_record(replace_last_status: false)
-      true
-    end
+    assign_row(locked)
+    prepare_notifications_count
+    return delete_request(db) if notifications_count.zero?
+
+    # A deleted preview can leave last_status_id NULL. Refresh the count
+    # without validating or replacing that unrelated association.
+    assign_row(write_request(db, replace_last_status: false))
+    true
   end
 
   def save(validate: true)
@@ -202,9 +205,7 @@ class NotificationRequest
   def destroy
     return true if destroyed?
 
-    write { |db| NotificationRequestQueries::Delete.call(db, id:, account_id:, from_account_id:) }
-    mark_destroyed
-    true
+    write { |db| delete_request(db) }
   end
 
   def destroy!
@@ -233,27 +234,25 @@ class NotificationRequest
     self.notifications_count = NotificationRequests.filtered_count(account_id, from_account_id, limit: MAX_MEANINGFUL_COUNT)
   end
 
+  def delete_request(db)
+    NotificationRequestQueries::Delete.call(db, id:, account_id:, from_account_id:)
+    mark_destroyed
+    true
+  end
+
   def insert_record
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now
     row = write do |db|
-        NotificationRequestQueries::Insert.call(
-          db,
-          notifications_count: notifications_count || 0,
-          created_at: created_at,
-          updated_at: updated_at,
-          account_id: account_id,
-          from_account_id: from_account_id,
-          last_status_id: last_status_id
-        )
+      NotificationRequestQueries::Insert.call(db, notifications_count: notifications_count || 0,
+                                              created_at:, updated_at:, account_id:, from_account_id:, last_status_id:)
     end
     assign_row(row)
     mark_persisted
   end
 
   def update_record(new_sender_id: nil, previous_sender_id: from_account_id, replace_last_status: true)
-    self.updated_at = Time.now.utc
     row = write do |db|
       write_request(db, new_sender_id:, previous_sender_id:, replace_last_status:)
     end
@@ -271,11 +270,12 @@ class NotificationRequest
       notifications_count: (notifications_count || 0 unless lock_only),
       replace_last_status:,
       last_status_id: (last_status_id if replace_last_status),
-      updated_at: (updated_at unless lock_only)
+      updated_at: (Time.now.utc unless lock_only)
     )
   end
 
   def assign_row(row)
+    remove_instance_variable(:@last_status) if defined?(@last_status) && @last_status&.id != row.last_status_id
     self.id = row.id
     self.notifications_count = row.notifications_count
     self.created_at = row.created_at

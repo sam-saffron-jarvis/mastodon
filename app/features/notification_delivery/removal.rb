@@ -10,7 +10,7 @@ module NotificationDelivery::Removal
       deleted = NotificationQueries::Delete.call(db, id:, account_id:)
       next false unless deleted
 
-      NotificationRequests.from_sender(account_id, deleted.from_account_id)&.reconsider_existence!
+      NotificationRequests.from_sender(account_id, deleted.from_account_id)&.reconcile_after_removal(db)
       true
     end
   end
