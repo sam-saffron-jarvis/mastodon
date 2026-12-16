@@ -86,45 +86,14 @@ module Lists
       end
 
       def lists_for_follow_ids(follow_ids)
-        for_follow_ids(follow_ids).map(&:last)
-      end
+        return [] if follow_ids.empty?
 
-      def for_follow_ids(follow_ids)
-        rows = ListQueries.db do |db|
-          ListQueries::MembershipsWithListsForFollowIds.call(db, follow_ids:)
-        end
-        rows.map { |row| [from_row(membership_attributes(row)), Lists::List.from_row(list_attributes(row))] }
+        rows = ListQueries.db { |db| Lists::Queries::ContainingFollow.call(db, follow_ids:) }
+        rows.map { |row| Lists::List.from_row(row) }
       end
 
       def from_row(row)
-        new(attributes_from_row(row))
-      end
-
-      def attributes_from_row(row)
-        attributes = row.to_h
-        membership = {
-          id: attributes[:id] || attributes[:membership_id],
-          list_id: attributes[:list_id] || attributes[:membership_list_id],
-          account_id: attributes[:account_id] || attributes[:membership_account_id],
-          follow_id: attributes.fetch(:follow_id, attributes[:membership_follow_id]),
-          follow_request_id: attributes.fetch(:follow_request_id, attributes[:membership_follow_request_id]),
-        }
-        membership[:follow_id] = attributes[:membership_follow_id] if attributes.key?(:membership_follow_id)
-        membership[:follow_request_id] = attributes[:membership_follow_request_id] if attributes.key?(:membership_follow_request_id)
-        membership
-      end
-
-      def list_attributes(row)
-        attributes = row.to_h
-        {
-          id: attributes[:id],
-          account_id: attributes[:account_id],
-          title: attributes[:title],
-          replies_policy: attributes[:replies_policy],
-          exclusive: attributes[:exclusive],
-          created_at: attributes[:created_at],
-          updated_at: attributes[:updated_at],
-        }
+        new(row.to_h)
       end
 
       private
@@ -143,17 +112,6 @@ module Lists
         return [] if binds.value?(nil)
 
         ListQueries.db { |db| ListQueries::MemberPage.variant(*parts).call(db, **binds) }
-      end
-
-      def membership_attributes(row)
-        attributes = row.to_h
-        {
-          id: attributes[:membership_id],
-          list_id: attributes[:membership_list_id],
-          account_id: attributes[:membership_account_id],
-          follow_id: attributes[:membership_follow_id],
-          follow_request_id: attributes[:membership_follow_request_id],
-        }
       end
     end
 

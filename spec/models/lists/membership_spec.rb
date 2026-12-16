@@ -71,13 +71,16 @@ RSpec.describe Lists::Membership do
       expect(described_class.exists?(list_id: list.id, account_id: Fabricate(:account).id)).to be(false)
     end
 
-    it 'loads memberships and lists together for follow ids' do
+    it 'finds only the lists containing the selected follow edges', :aggregate_failures do
       follow = Fabricate(:follow, account: owner)
-      membership = described_class.create!(list:, account: follow.target_account)
+      described_class.create!(list:, account: follow.target_account)
+      other_follow = Fabricate(:follow, target_account: follow.target_account)
+      other_list = Lists::List.create!(other_follow.account, title: 'other')
+      described_class.create!(list: other_list, account: other_follow.target_account)
 
-      pairs = described_class.for_follow_ids([follow.id])
-
-      expect(pairs.map { |pair| [pair[0].id, pair[1].id] }).to eq([[membership.id, list.id]])
+      expect(described_class.lists_for_follow_ids([follow.id])).to eq([list])
+      expect(described_class.lists_for_follow_ids([follow.id, other_follow.id])).to eq([list, other_list])
+      expect(statement_dispatches { expect(described_class.lists_for_follow_ids([])).to be_empty }).to eq(0)
     end
   end
 end

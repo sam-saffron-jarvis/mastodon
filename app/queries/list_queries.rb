@@ -227,19 +227,6 @@ module ListQueries
     FROM list_accounts la WHERE la.account_id = :account_id ORDER BY la.id
   SQL
 
-  # One query for the follow -> (membership, list) rows that stock loads with
-  # includes(:list). find_each ordering is by the membership primary key.
-  MembershipsWithListsForFollowIds = many(<<~SQL.squish)
-    SELECT la.id AS membership_id, la.list_id AS membership_list_id,
-           la.account_id AS membership_account_id, la.follow_id AS membership_follow_id,
-           la.follow_request_id AS membership_follow_request_id,
-           l.id, l.account_id, l.title, l.replies_policy, l.exclusive, l.created_at, l.updated_at
-    FROM list_accounts la
-    INNER JOIN lists l ON l.id = la.list_id
-    WHERE la.follow_id = ANY(:follow_ids::bigint[])
-    ORDER BY la.id
-  SQL
-
   ReassignMembershipsForFollows = exec(<<~SQL.squish)
     UPDATE list_accounts SET account_id = :account_id
     WHERE follow_id = ANY(:follow_ids::bigint[])

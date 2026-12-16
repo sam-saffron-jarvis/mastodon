@@ -18,6 +18,13 @@ module Lists
         AND pair.owner_id <> pair.account_id AND follow.id IS NULL
     SQL
 
+    ContainingFollow = many <<~SQL
+      SELECT l.* FROM list_accounts m
+      JOIN lists l ON l.id = m.list_id
+      WHERE m.follow_id = ANY(:follow_ids::bigint[])
+      ORDER BY m.id
+    SQL
+
     FeedMembers = many <<~SQL
       SELECT m.account_id, stats.last_status_at
       FROM list_accounts m
