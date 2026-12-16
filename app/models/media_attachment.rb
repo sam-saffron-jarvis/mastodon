@@ -514,6 +514,17 @@ class MediaAttachment
 
   validate :validate_media_constraints
 
+  def reprocess_original!(started)
+    self.processing_value = started.processing
+    self.updated_at = started.updated_at
+    @saved_snapshot['processing'] = self[:processing]
+    @saved_snapshot['updated_at'] = self[:updated_at]
+    @reprocessing_original = true
+    file.reprocess!(:original)
+  ensure
+    @reprocessing_original = false
+  end
+
   def save(**options)
     validate = options.fetch(:validate, true)
     now = Time.now.utc
@@ -534,7 +545,11 @@ class MediaAttachment
     was_new = new_record?
     previous_snapshot = was_new ? nil : (@saved_snapshot || attributes)
     self.class.write do |db, transaction|
-      row = MediaPersistence.save(db, self, new_record: was_new)
+      row = if @reprocessing_original
+              MediaProcessing.save_original(db, self)
+            else
+              MediaPersistence.save(db, self, new_record: was_new)
+            end
       next false unless row
 
       assign_attributes(row.to_h)

@@ -7,18 +7,27 @@ module MediaProcessing
 
   def transcode!(media)
     row = write(Queries::SetProcessingState, media.id, processing: state(:in_progress))
-    media.processing_value = row.processing
-    media.updated_at = row.updated_at
-    media.file.reprocess!(:original)
+    media.reprocess_original!(row)
     raise Mastodon::Persistence::RecordInvalid, media unless media.valid?
 
-    original = media.file_meta.is_a?(Hash) ? media.file_meta.with_indifferent_access.slice(:original) : {}
-    write(Queries::CompleteProcessing, media.id, processing: state(:complete), type: media.type_value,
-          file_file_name: media.file_file_name, file_content_type: media.file_content_type,
-          file_file_size: media.file_file_size, file_updated_at: media.file_updated_at&.getutc&.floor(6),
-          file_storage_schema_version: media.file_storage_schema_version, original_metadata: original) { media.flush_attachments }
+    write(Queries::CompleteProcessing, media.id, processing: state(:complete), **original_binds(media)) { media.flush_attachments }
     true
   end
+
+  # Paperclip invokes instance.save during reprocess!, before completion.
+  # Its copy predates the transcode and must not restore caption, thumbnail,
+  # focus or post linkage from the start of the job.
+  def save_original(db, media)
+    Queries::SaveOriginal.call(db, id: media.id, updated_at: media.updated_at.getutc.floor(6), blurhash: media.blurhash, **original_binds(media))
+  end
+
+  def original_binds(media)
+    original = media.file_meta.is_a?(Hash) ? media.file_meta.with_indifferent_access.slice(:original) : {}
+    { type: media.type_value, file_file_name: media.file_file_name, file_content_type: media.file_content_type,
+      file_file_size: media.file_file_size, file_updated_at: media.file_updated_at&.getutc&.floor(6),
+      file_storage_schema_version: media.file_storage_schema_version, original_metadata: original }
+  end
+  private_class_method :original_binds
 
   def fail!(raw_id)
     id = MediaAttachment.cast_id(raw_id)

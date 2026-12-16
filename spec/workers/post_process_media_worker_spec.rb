@@ -3,6 +3,8 @@
 require 'rails_helper'
 
 RSpec.describe PostProcessMediaWorker, :attachment_processing do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:worker) { described_class.new }
 
   describe '#perform' do
@@ -32,6 +34,26 @@ RSpec.describe PostProcessMediaWorker, :attachment_processing do
       expect(media.reload).to have_attributes(description: 'Edited while encoding', status_id: status.id, processing: 'complete')
       expect(media.file_meta).to eq('focus' => { 'x' => 0.1, 'y' => -0.2 }, 'small' => { 'width' => 40 }, 'original' => { 'width' => 120 })
       expect(Rails.cache).to have_received(:delete).with("v3:statuses/#{status.id}").once
+    end
+
+    it 'persists only the processed original when Paperclip saves before a failed completion', :aggregate_failures do
+      media = media_attachment
+      current = MediaAttachment.find(media.id)
+      status = Fabricate(:status, account: media.account)
+      started = Time.current.change(usec: 0)
+      allow(media.file).to receive(:reprocess!).with(:original) do
+        current.reload.update!(description: 'new caption', status_id: status.id, file_meta: { 'focus' => { 'x' => 0.2 } })
+        media.file_meta = { 'original' => { 'width' => 99 } }
+        travel_to(started + 2.minutes)
+        media.save!
+      end
+      allow(MediaProcessing::Queries::CompleteProcessing).to receive(:call).and_raise('completion interrupted')
+      travel_to(started)
+
+      expect { MediaProcessing.transcode!(media) }.to raise_error('completion interrupted')
+      expect(current.reload.updated_at).to eq(started + 2.minutes)
+      expect(current).to have_attributes(description: 'new caption', status_id: status.id, processing: 'in_progress')
+      expect(current.file_meta).to eq('focus' => { 'x' => 0.2 }, 'original' => { 'width' => 99 })
     end
 
     it 'returns true for non-existent record' do
