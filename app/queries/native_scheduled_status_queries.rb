@@ -57,15 +57,6 @@ module NativeScheduledStatusQueries
     WHERE id = :id AND account_id = :account_id
   SQL
 
-  # `has_many :media_attachments, dependent: :nullify` unlinks without a
-  # timestamp bump before the row is deleted.
-  NullifyMedia = exec(<<~SQL).custom_plan
-    UPDATE media_attachments
-    SET scheduled_status_id = NULL
-    WHERE scheduled_status_id = :id
-      AND EXISTS (SELECT 1 FROM scheduled_statuses WHERE id = :id AND account_id = :account_id)
-  SQL
-
   Delete = one(<<~SQL).custom_plan
     DELETE FROM scheduled_statuses
     WHERE id = :id AND (:account_id::bigint IS NULL OR account_id = :account_id)

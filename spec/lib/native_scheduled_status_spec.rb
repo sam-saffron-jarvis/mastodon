@@ -247,11 +247,31 @@ RSpec.describe NativeScheduledStatus do
       media.reload
       previous_updated_at = media.updated_at
 
-      described_class.destroy!(row)
+      expect(capture_sql_labels { described_class.destroy!(row) }).to eq(['NativeScheduledStatusQueries::Delete'])
 
       expect(scheduled_status_row(row.id)).to be_nil
       expect(media.reload.scheduled_status_id).to be_nil
       expect(media.updated_at).to eq(previous_updated_at)
+    end
+  end
+
+  context 'when cancelling on the standalone writer', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'rolls the schedule and both upload reservations back together', :aggregate_failures do
+      media = Fabricate.times(2, :media_attachment, account:)
+      row = create_scheduled_status(account:, media:)
+
+      with_standalone_writer do |source|
+        source.transaction do |db|
+          described_class.destroy!(row)
+          expect(MediaAttachmentQueries::ForScheduledStatus.call(db, id: row.id)).to be_empty
+          expect { described_class.find!(row.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(described_class.find_owned!(account.id, row.id).media_attachments.map(&:id)).to match_array(media.map(&:id))
+      end
     end
   end
 

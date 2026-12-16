@@ -119,7 +119,7 @@ module Mastodon
       marker_write: %w(NativeMarkerQueries::Insert NativeMarkerQueries::LockedOwned NativeMarkerQueries::Update).freeze,
       scheduled_status_lifecycle: %w(
         NativeScheduledStatusQueries::Insert
-        NativeScheduledStatusQueries::Update NativeScheduledStatusQueries::NullifyMedia
+        NativeScheduledStatusQueries::Update
         NativeScheduledStatusQueries::Delete NativeScheduledStatusQueries::DeleteBatch
       ).freeze,
       appeal_write: %w(

@@ -186,12 +186,11 @@ module NativeScheduledStatus
       end
     end
 
-    # `@status.destroy!`: unlink media first, then delete, in one transaction.
+    # The foreign key unlinks uploads only if this owner still owns the
+    # deleted schedule. It does not change upload timestamps or run callbacks.
     def destroy!(status)
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, _transaction|
-        args = { id: status.id, account_id: status.account_id }
-        Queries::NullifyMedia.call(db, **args)
-        removed = Queries::Delete.call(db, **args)
+        removed = Queries::Delete.call(db, id: status.id, account_id: status.account_id)
         raise Mastodon::Persistence::RecordNotFound, not_found_message(status.id) unless removed
       end
 
