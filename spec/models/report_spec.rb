@@ -18,6 +18,42 @@ RSpec.describe Report do
     end
   end
 
+  describe 'collection evidence batches' do
+    it 'creates links in submitted order, including repeated IDs, in one write' do
+      target = Fabricate(:account)
+      first, second = Fabricate.times(2, :collection, account: target)
+      report = Fabricate.build(:report, target_account: target, collection_ids: [second.id, first.id, second.id])
+
+      writes = capture_notifications('sql.qsql') { report.save! }
+
+      expect(writes.count { |event| event.payload[:label] == 'CollectionReportQueries::Insert' }).to eq(1)
+      expect(report.reload.collection_ids).to eq([second.id, first.id, second.id])
+    end
+
+    it 'rolls back the report when any collection link cannot be inserted' do
+      target = Fabricate(:account)
+      collection = Fabricate(:collection, account: target)
+      report = Fabricate.build(:report, target_account: target, collection_ids: [collection.id, -1])
+
+      expect { report.save! }.to raise_error(Mastodon::Persistence::InvalidForeignKey)
+      expect(described_class.targeting_account(target.id)).to be_empty
+      expect(report).to be_new_record
+    end
+
+    it 'removes all matching links in one write without editing other reports' do
+      target = Fabricate(:account)
+      first, second = Fabricate.times(2, :collection, account: target)
+      report = Fabricate(:report, target_account: target, collection_ids: [first.id, second.id, first.id])
+      other_report = Fabricate(:report, target_account: target, collection_ids: [first.id])
+
+      writes = capture_notifications('sql.qsql') { report.remove_collection_evidence!([first.id]) }
+
+      expect(writes.count { |event| event.payload[:label] == 'CollectionReportQueries::Delete' }).to eq(1)
+      expect(report.reload.collection_ids).to eq([second.id])
+      expect(other_report.reload.collection_ids).to eq([first.id])
+    end
+  end
+
   describe 'statuses' do
     it 'returns the statuses for the report' do
       status = Fabricate(:status)

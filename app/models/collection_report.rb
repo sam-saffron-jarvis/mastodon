@@ -52,8 +52,23 @@ class CollectionReport
       end
     end
 
-    def links_for_report(report_id)
-      read { |db| CollectionReportQueries::ByReportId.call(db, report_id:) }.map { |row| from_row(row) }
+    def evidence_links(report_id)
+      read { |db| CollectionReportQueries::ByReportId.call(db, report_id:) }
+    end
+
+    def insert_evidence(report_id, collection_ids)
+      return [] if collection_ids.empty?
+
+      now = Time.now.utc
+      write(INSERT_LABEL) do |db|
+        CollectionReportQueries::Insert.call(db, collection_ids:, report_id:, created_at: now, updated_at: now)
+      end
+    end
+
+    def delete_evidence(report_id, ids)
+      return if ids.empty?
+
+      write(DELETE_LABEL) { |db| CollectionReportQueries::Delete.call(db, report_id:, ids:) }
     end
 
     def delete_for_report(report_id)
@@ -139,10 +154,7 @@ class CollectionReport
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
-    now = Time.now.utc
-    row = self.class.write(INSERT_LABEL) do |db|
-      CollectionReportQueries::Insert.call(db, collection_id:, report_id:, created_at: now, updated_at: now)
-    end
+    row = self.class.insert_evidence(report_id, [collection_id]).sole
     self.id = row.id
     self.created_at = row.created_at
     self.updated_at = row.updated_at
@@ -153,7 +165,7 @@ class CollectionReport
   def destroy
     return if new_record? || @destroyed
 
-    self.class.write(DELETE_LABEL) { |db| CollectionReportQueries::Delete.call(db, id:) }
+    self.class.delete_evidence(report_id, [id])
     @destroyed = true
     self
   end

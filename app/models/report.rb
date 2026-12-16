@@ -381,14 +381,14 @@ class Report
 
   def add_collection_evidence!(ids)
     change_collection_evidence! do |links|
-      (ids - links.map(&:collection_id)).each { |cid| CollectionReport.create!(collection_id: cid, report_id: id) }
+      CollectionReport.insert_evidence(id, ids - links.map(&:collection_id))
     end
   end
 
   def remove_collection_evidence!(ids)
     removed = ids.to_set
     change_collection_evidence! do |links|
-      links.each { |link| link.destroy! if removed.include?(link.collection_id) }
+      CollectionReport.delete_evidence(id, links.filter_map { |link| link.id if removed.include?(link.collection_id) })
     end
   end
 
@@ -396,7 +396,7 @@ class Report
     return @collection_ids_cache if @collection_ids_cache
     return Array(@pending_collection_ids) if new_record?
 
-    CollectionReport.links_for_report(id).map(&:collection_id)
+    CollectionReport.evidence_links(id).map(&:collection_id)
   end
 
   def collection_ids=(value)
@@ -404,11 +404,9 @@ class Report
     @collection_ids_cache = nil
     if persisted?
       allowed = self.class.read { |db| FeaturedCollections::Queries::CollectionsByIds.call(db, ids:) }.map(&:id)
-      links = CollectionReport.links_for_report(id)
-      links.each { |link| link.destroy! unless allowed.include?(link.collection_id) }
-      (ids.uniq & allowed).difference(links.map(&:collection_id)).each do |cid|
-        CollectionReport.create!(collection_id: cid, report_id: id)
-      end
+      links = CollectionReport.evidence_links(id)
+      CollectionReport.delete_evidence(id, links.filter_map { |link| link.id unless allowed.include?(link.collection_id) })
+      CollectionReport.insert_evidence(id, (ids.uniq & allowed).difference(links.map(&:collection_id)))
     else
       @pending_collection_ids = ids
     end
@@ -532,9 +530,7 @@ class Report
               inserted = self.class.write(INSERT_LABEL) do |db|
                 ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
               end
-              Array(@pending_collection_ids).each do |cid|
-                CollectionReport.create!(collection_id: cid, report_id: inserted.id)
-              end
+              CollectionReport.insert_evidence(inserted.id, Array(@pending_collection_ids))
               inserted
             end
           else
@@ -626,7 +622,7 @@ class Report
       count = self.class.write(TOUCH_LABEL) { |db| ReportQueries::Touch.call(db, id:, updated_at: now) }
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" if count.zero?
 
-      yield CollectionReport.links_for_report(id)
+      yield CollectionReport.evidence_links(id)
     end
     @collection_ids_cache = nil
     self.updated_at = now
