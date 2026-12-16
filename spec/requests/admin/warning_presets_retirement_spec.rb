@@ -65,16 +65,19 @@ RSpec.describe 'Admin warning preset retirement' do
       expect(response).to have_http_status(200)
       expect(response.body).to include('Preset - Preset text')
 
-      expect do
-        post "/admin/accounts/#{target_account.id}/moderation_action", params: {
-          admin_account_action: {
-            type: 'none',
-            text: 'custom tail',
-            send_email_notification: '0',
-            warning_preset_id: preset.id,
-          },
-        }
-      end.to change(AccountWarning, :count).by(1)
+      events = capture_notifications('sql.qsql') do
+        expect do
+          post "/admin/accounts/#{target_account.id}/moderation_action", params: {
+            admin_account_action: {
+              type: 'none',
+              text: 'custom tail',
+              send_email_notification: '0',
+              warning_preset_id: preset.id,
+            },
+          }
+        end.to change(AccountWarning, :count).by(1)
+      end
+      expect(events.map { |event| event.payload[:label] }.grep(/\AAccountWarningPresetQueries::/)).to eq(['AccountWarningPresetQueries::Text'])
 
       expect(response).to redirect_to(admin_account_path(target_account.id))
       expect(AccountWarning.last.text).to eq("Preset text\n\ncustom tail")

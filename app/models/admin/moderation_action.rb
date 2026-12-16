@@ -123,10 +123,10 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def text_for_warning
-    [warning_preset&.text, text].compact.join("\n\n")
+    [warning_preset_text, text].compact.join("\n\n")
   end
 
-  def warning_preset
-    @warning_preset ||= AccountWarningPreset.find(warning_preset_id) if warning_preset_id.present?
+  def warning_preset_text
+    @warning_preset_text ||= AccountWarningPreset.text_for_moderation!(warning_preset_id) if warning_preset_id.present?
   end
 end

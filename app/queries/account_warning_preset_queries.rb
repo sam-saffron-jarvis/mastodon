@@ -14,6 +14,9 @@ module AccountWarningPresetQueries
     LIMIT 1
   SQL
 
+  # A submitted preset contributes only its text to a moderation warning.
+  Text = value 'SELECT text FROM account_warning_presets WHERE id = :id'
+
   # `find` with several ids. The caller preserves the input order when stock
   # did, so the statement itself has no ORDER BY.
   FindMany = many <<~SQL.squish

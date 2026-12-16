@@ -79,6 +79,10 @@ class AccountWarningPreset
       end
     end
 
+    def text_for_moderation!(id)
+      lookup!(AccountWarningPresetQueries::Text, id)
+    end
+
     private
 
     def from_row(row)
@@ -86,9 +90,13 @@ class AccountWarningPreset
     end
 
     def find_one(id)
+      from_row(lookup!(AccountWarningPresetQueries::Find, id))
+    end
+
+    def lookup!(query, id)
       cast_id = ID_TYPE.cast(id)
-      row = (with_db { |db| AccountWarningPresetQueries::Find.call(db, id: cast_id) } if cast_id && ID_RANGE.cover?(cast_id))
-      return from_row(row) if row
+      row = with_db { |db| query.call(db, id: cast_id) } if cast_id && ID_RANGE.cover?(cast_id)
+      return row if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
     end
