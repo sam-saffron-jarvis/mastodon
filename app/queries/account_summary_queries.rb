@@ -20,7 +20,6 @@ module AccountSummaryQueries
     RETURNING #{COLUMNS}
   SQL
 
-  Delete = exec 'DELETE FROM account_summaries WHERE account_id = :account_id'
   RefreshDelete = exec <<~SQL
     DELETE FROM account_summaries
     WHERE NOT EXISTS (

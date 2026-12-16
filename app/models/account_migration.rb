@@ -23,8 +23,6 @@ class AccountMigration
   COOLDOWN_PERIOD = 30.days.freeze
 
   INSERT_LABEL = 'AccountMigrationQueries::Insert'.freeze
-  UPDATE_LABEL = 'AccountMigrationQueries::Update'.freeze
-  DELETE_LABEL = 'AccountMigrationQueries::Delete'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :acct, :string, default: ''
@@ -200,59 +198,18 @@ class AccountMigration
     ((cooldown_at - Time.current) / 1.day).ceil
   end
 
-  def save
-    save!
-    true
-  rescue Mastodon::Persistence::RecordInvalid
-    false
-  end
-
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     now = Time.now.utc
-    row = if new_record?
-            self.class.write(INSERT_LABEL) do |db|
-              AccountMigrationQueries::Insert.call(
-                db, acct: acct.to_s, followers_count: followers_count || 0, account_id:, target_account_id:,
-                    created_at: created_at || now, updated_at: now
-              )
-            end
-          else
-            self.class.write(UPDATE_LABEL) do |db|
-              AccountMigrationQueries::Update.call(
-                db, id:, acct: acct.to_s, followers_count: followers_count || 0, account_id:, target_account_id:, updated_at: now
-              )
-            end
-          end
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountMigration with 'id'=#{id.inspect}" unless row
-
+    row = self.class.write(INSERT_LABEL) do |db|
+      AccountMigrationQueries::Insert.call(
+        db, acct: acct.to_s, followers_count: followers_count || 0, account_id:, target_account_id:,
+            created_at: created_at || now, updated_at: now
+      )
+    end
     assign_row(row)
     self
-  end
-
-  def destroy
-    return if new_record? || @destroyed
-
-    self.class.write(DELETE_LABEL) { |db| AccountMigrationQueries::Delete.call(db, id:) }
-    @destroyed = true
-    self
-  end
-
-  def destroy!
-    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'AccountMigration was not destroyed')
-  end
-
-  def reload(*)
-    row = self.class.read { |db| AccountMigrationQueries::Find.call(db, id:) }
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountMigration with 'id'=#{id.inspect}" unless row
-
-    assign_row(row)
-    self
-  end
-
-  def to_param
-    id&.to_s
   end
 
   def ==(other)

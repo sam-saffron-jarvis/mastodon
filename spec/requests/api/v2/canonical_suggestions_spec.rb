@@ -29,7 +29,7 @@ RSpec.describe 'Suggestion response and authorization boundaries' do
     user.account.follow!(friend)
     friend.follow!(first)
     user.account.block!(hidden)
-    AccountSummary.create!(account_id: second.id, language: 'en')
+    AccountSummary.upsert(account_id: second.id, language: 'en')
     FollowRecommendation.create!(account_id: second.id, rank: 1, reason: %w(most_followed most_interactions))
     Setting.bootstrap_timeline_accounts = [first.acct, hidden.acct].join(',')
     Setting.noindex = true

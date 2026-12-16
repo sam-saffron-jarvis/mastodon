@@ -46,7 +46,7 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
 
   def dismiss_bulk
     FilteredNotificationCleanupWorker.perform_async(current_account.id, @requests.map(&:from_account_id))
-    @requests.each(&:destroy!)
+    @requests.each { |request| NotificationRequests.dismiss!(request) }
     render_empty
   end
 

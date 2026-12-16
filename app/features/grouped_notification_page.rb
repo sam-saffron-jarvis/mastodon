@@ -26,7 +26,7 @@ class GroupedNotificationPage
     private
 
     def event
-      @event ||= Notification.from_row(@row)
+      @event ||= Notifications.from_row(@row)
     end
   end
 

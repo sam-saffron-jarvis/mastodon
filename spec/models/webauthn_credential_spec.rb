@@ -38,7 +38,8 @@ RSpec.describe WebauthnCredential do
       expect { UserSecurity::SecurityKeys.verify_assertion(own.user_id, assertion(other, 1), challenge: nil) }
         .to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(described_class.remove_owned(own.user_id, other.id.to_s)).to be_nil
-      expect(other.reload).to eq(other)
+      expect(described_class.find(other.id)).to eq(other)
+      expect(Set[other]).to include(described_class.find(other.id))
     end
   end
 
@@ -51,7 +52,7 @@ RSpec.describe WebauthnCredential do
       end
 
       expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, verified, challenge: 'challenge')).to be false
-      expect(credential.reload.sign_count).to eq(7)
+      expect(described_class.find(credential.id).sign_count).to eq(7)
     end
 
     it 'accepts a zero-counter authenticator but does not advance a removed key', :aggregate_failures do
@@ -61,7 +62,7 @@ RSpec.describe WebauthnCredential do
       allow(verified).to receive(:verify) { described_class.remove_owned(credential.user_id, credential.id) }
 
       expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, verified, challenge: nil)).to be false
-      expect { credential.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { described_class.find(credential.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
     end
 
     it 'leaves the counter unchanged if verification raises', :aggregate_failures do
@@ -70,7 +71,7 @@ RSpec.describe WebauthnCredential do
       allow(verified).to receive(:verify).and_raise(WebAuthn::Error)
 
       expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, verified, challenge: nil)).to be false
-      expect(credential.reload.sign_count).to eq(3)
+      expect(described_class.find(credential.id).sign_count).to eq(3)
     end
   end
 

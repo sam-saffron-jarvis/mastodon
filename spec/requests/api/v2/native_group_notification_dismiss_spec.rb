@@ -9,13 +9,13 @@ RSpec.describe 'V2 notification dismissal' do
     sender = Fabricate(:account)
     status = Fabricate(:status, account: sender)
     notice = Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
-    pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
+    pending = Fabricate(:notification_request, account: user.account, from_account: sender, last_status: status)
 
     dismiss("ungrouped-0#{notice.id}")
 
     expect(response).to have_http_status(:ok)
-    expect(Notification.exists?(notice.id)).to be(false)
-    expect(NotificationRequest.exists?(pending.id)).to be(false)
+    expect(Notifications.exists?(notice.id)).to be(false)
+    expect(NotificationRequests.exists?(pending.id)).to be(false)
   end
 
   it 'treats foreign and absent ungrouped IDs as successful no-ops', :aggregate_failures do
@@ -27,7 +27,7 @@ RSpec.describe 'V2 notification dismissal' do
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to eq({})
     end
-    expect(Notification.exists?(notice.id)).to be(true)
+    expect(Notifications.exists?(notice.id)).to be(true)
   end
 
   it 'dismisses each row in the owner’s group without touching another group or owner', :aggregate_failures do
@@ -39,9 +39,9 @@ RSpec.describe 'V2 notification dismissal' do
     dismiss(key)
 
     expect(response).to have_http_status(:ok)
-    expect(owned.map { |notification| Notification.exists?(notification.id) }).to all(be(false))
-    expect(Notification.exists?(foreign.id)).to be(true)
-    expect(Notification.exists?(different_group.id)).to be(true)
+    expect(owned.map { |notification| Notifications.exists?(notification.id) }).to all(be(false))
+    expect(Notifications.exists?(foreign.id)).to be(true)
+    expect(Notifications.exists?(different_group.id)).to be(true)
   end
 
   def dismiss(key)

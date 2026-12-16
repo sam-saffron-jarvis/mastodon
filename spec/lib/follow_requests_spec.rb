@@ -13,7 +13,7 @@ RSpec.describe FollowRequests do
       request
       list.add_members!(target)
       membership_id = Lists::Membership.for_list(list.id).sole.id
-      notification = Notification.create!(account: target, activity: request, type: :follow_request)
+      notification = Fabricate(:notification, account: target, activity: request, type: :follow_request)
       MergeWorker.clear
 
       described_class.authorize!(request)
@@ -24,7 +24,7 @@ RSpec.describe FollowRequests do
       expect([source.reload.following_count, target.reload.followers_count]).to eq([1, 1])
       expect(MergeWorker.jobs.pluck('args')).to eq([[target.id, source.id, 'home'], [target.id, list.id, 'list']])
       expect(described_class.find(request.id)).to be_nil
-      expect(Notification.exists?(notification.id)).to be false
+      expect(Notifications.exists?(notification.id)).to be false
     end
 
     [true, false].each do |show_reblogs|
@@ -41,14 +41,14 @@ RSpec.describe FollowRequests do
       list = Fabricate(:list, account: source)
       request
       list.add_members!(target)
-      notification = Notification.create!(account: target, activity: request, type: :follow_request)
-      notification_request = NotificationRequest.create!(account: target, from_account: source, last_status: Fabricate(:status, account: source))
+      notification = Fabricate(:notification, account: target, activity: request, type: :follow_request)
+      notification_request = Fabricate(:notification_request, account: target, from_account: source, last_status: Fabricate(:status, account: source))
 
       described_class.destroy!(request)
 
       expect(Lists::Membership.for_list(list.id)).to be_empty
-      expect(Notification.exists?(notification.id)).to be false
-      expect(NotificationRequest.exists?(notification_request.id)).to be false
+      expect(Notifications.exists?(notification.id)).to be false
+      expect(NotificationRequests.exists?(notification_request.id)).to be false
       expect([source.reload.following_count, target.reload.followers_count]).to eq([0, 0])
     end
   end
@@ -83,13 +83,13 @@ RSpec.describe FollowRequests do
       args = [target.id, request.id, 'FollowRequest', 'follow_request']
       2.times { worker.perform(*args) }
 
-      notification = Notification.for_activity(request)
+      notification = Notifications.for_activity(request)
       expect(notification).to have_attributes(account_id: target.id, activity_type: 'FollowRequest')
       expect(notification).to have_attributes(from_account_id: source.id, type: :follow_request)
       expect(notification.activity).to have_attributes(id: request.id)
       described_class.destroy!(request)
       expect(worker.perform(*args)).to be true
-      expect(Notification.exists?(notification.id)).to be false
+      expect(Notifications.exists?(notification.id)).to be false
     end
   end
 end

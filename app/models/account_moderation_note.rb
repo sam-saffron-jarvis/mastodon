@@ -61,17 +61,6 @@ class AccountModerationNote
       write { |db| AccountModerationNoteQueries::DeleteForTargetAccounts.call(db, target_account_ids:) }
     end
 
-    def create(attributes = nil)
-      record = new(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil)
-      record = new(attributes)
-      record.save!
-      record
-    end
   end
 
   validates :content, presence: true, length: { maximum: CONTENT_SIZE_LIMIT }
@@ -92,7 +81,6 @@ class AccountModerationNote
 
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
-  def destroyed? = @destroyed
 
   def ==(other)
     other.instance_of?(self.class) && !id.nil? && other.id == id
@@ -139,22 +127,15 @@ class AccountModerationNote
     persist_assigned_association(:account, :account_id)
     persist_assigned_association(:target_account, :target_account_id)
 
-    if @new_record
-      self.created_at ||= Time.current.floor(6)
-      self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys
-      row = self.class.write do |db|
-        id.present? ? AccountModerationNoteQueries::InsertWithId.call(db, **binds) : AccountModerationNoteQueries::Insert.call(db, **binds.except(:id))
-      end
-      self.id = row.id
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
-      @new_record = false
-    else
-      self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| AccountModerationNoteQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
-      self.updated_at = row&.updated_at || updated_at
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    row = self.class.write do |db|
+      AccountModerationNoteQueries::Insert.call(db, **attributes.symbolize_keys.except(:id))
     end
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    @new_record = false
     true
   end
 
@@ -162,16 +143,6 @@ class AccountModerationNote
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
-  end
-
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
   end
 
   def destroy

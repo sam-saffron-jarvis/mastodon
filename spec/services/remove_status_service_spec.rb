@@ -57,7 +57,7 @@ RSpec.describe RemoveStatusService, :inline_jobs do
     end
 
     def remove_status_from_notifications
-      change { Notification.for_activity(@favourite)&.account_id }.from(alice.id).to(nil)
+      change { Notifications.for_activity(@favourite)&.account_id }.from(alice.id).to(nil)
     end
 
     def delete_delivery(target, status)

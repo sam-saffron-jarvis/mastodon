@@ -21,8 +21,7 @@ RSpec.describe Scheduler::IpCleanupScheduler do
           .to_not raise_error
         expect { old_ip_block.reload }
           .to raise_error(ActiveRecord::RecordNotFound)
-        expect { old_login_activity.reload }
-          .to raise_error(ActiveRecord::RecordNotFound)
+        expect(LoginActivity.count_for_user(old_login_activity.user_id)).to eq(0)
         expect(session_past_retention.reload.ip)
           .to be_nil
         expect(inactive_user.reload.sign_up_ip)

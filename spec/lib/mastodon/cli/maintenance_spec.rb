@@ -601,7 +601,9 @@ RSpec.describe Mastodon::CLI::Maintenance do
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :webauthn_credentials, :external_id
-          duplicate_record(:webauthn_credential, external_id: external_id)
+          Fabricate(:webauthn_credential, external_id:)
+          duplicate = Fabricate.build(:webauthn_credential, external_id:)
+          described_class::WebauthnCredential.insert!(duplicate.attributes.except('id', 'created_at', 'updated_at'))
         end
       end
 

@@ -15,7 +15,7 @@ RSpec.describe 'Clearing v1 notifications' do
     Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
     Fabricate(:notification, account: user.account)
     foreign = Fabricate(:notification)
-    pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
+    pending = Fabricate(:notification_request, account: user.account, from_account: sender, last_status: status)
 
     2.times do
       post path, headers: headers, params: { account_id: foreign.account_id }
@@ -25,8 +25,8 @@ RSpec.describe 'Clearing v1 notifications' do
     end
 
     expect(stored_notification_count(user.account)).to be_zero
-    expect(Notification.exists?(foreign.id)).to be(true)
-    expect(pending.reload.notifications_count).to eq(1)
+    expect(Notifications.exists?(foreign.id)).to be(true)
+    expect(NotificationRequests.find(pending.id).notifications_count).to eq(1)
   end
 
   context 'with forgery protection enabled' do
@@ -45,7 +45,7 @@ RSpec.describe 'Clearing v1 notifications' do
       post path, headers: { 'Origin' => 'https://different.example', 'X-Qsql-Write' => '1' }
 
       expect(response).to have_http_status(:unauthorized)
-      expect(Notification.exists?(notice.id)).to be(true)
+      expect(Notifications.exists?(notice.id)).to be(true)
     end
   end
 end

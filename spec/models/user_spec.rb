@@ -97,7 +97,6 @@ RSpec.describe User do
       owned = Fabricate(:invite, user: owner)
       other = Fabricate(:invite)
       expect(Invite.for_owner(owner.id)).to eq([owned])
-      expect(owned).not_to receive(:destroy)
       owner.destroy!
       expect(Invite.lookup(owned.id)).to be_nil
       expect(Invite.lookup(other.id)).to eq(other)
@@ -167,10 +166,10 @@ RSpec.describe User do
 
       it 'increments invite uses on creation but does not decrement it on deletion' do
         expect { Fabricate(:user, email: 'alice@example.com', invite: invite) }
-          .to change { invite.reload.uses }.by(1)
+          .to change { Invite.find(invite.id).uses }.by(1)
 
         expect { described_class.find_by(email: 'alice@example.com').destroy }
-          .to_not(change { invite.reload.uses })
+          .to_not(change { Invite.find(invite.id).uses })
       end
     end
   end
@@ -524,7 +523,7 @@ RSpec.describe User do
       result = UserRegistration::ProviderSignIn.resolve(auth, signed_in_user: signed_in)
 
       expect(result).to eq(signed_in)
-      expect(Identity.find(identity.id).user).to eq(linked)
+      expect(Identity.find(identity.id).user_id).to eq(linked.id)
     end
   end
 

@@ -21,11 +21,6 @@ module WebauthnCredentialQueries
     VALUES (:nickname, :public_key, :sign_count, :created_at, :updated_at, :external_id, :user_id)
     RETURNING id, created_at, updated_at
   SQL
-  InsertWithId = one <<~SQL
-    INSERT INTO webauthn_credentials (id, nickname, public_key, sign_count, created_at, updated_at, external_id, user_id)
-    VALUES (:id, :nickname, :public_key, :sign_count, :created_at, :updated_at, :external_id, :user_id)
-    RETURNING id, created_at, updated_at
-  SQL
   AdvanceVerifiedSignCount = one <<~SQL
     UPDATE webauthn_credentials SET sign_count = :new_count, updated_at = :used_at
     WHERE id = :id AND user_id = :user_id AND public_key = :verified_key

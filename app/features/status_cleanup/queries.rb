@@ -68,6 +68,5 @@ module StatusCleanup
         min_status_age = :min_status_age, updated_at = :updated_at
       WHERE id = :id RETURNING id, updated_at
     SQL
-    Delete = exec 'DELETE FROM account_statuses_cleanup_policies WHERE id = :id'
   end
 end

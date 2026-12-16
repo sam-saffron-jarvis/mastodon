@@ -130,12 +130,6 @@ class AccountWarning
       read { |db| AccountWarningQueries::UnoverruledCount.call(db, target_account_id:) }
     end
 
-    def create(attributes = nil)
-      record = new(attributes)
-      record.save
-      record
-    end
-
     def create!(attributes = nil)
       record = new(attributes)
       record.save!
@@ -306,48 +300,25 @@ class AccountWarning
   def appeal_eligible? = created_at.present? && created_at >= APPEAL_WINDOW.ago
   def to_log_human_identifier = target_account&.acct
 
-  def save(**options)
+  def save!(**)
     self.text = text.to_s if text.nil?
     self.include_rule_violations = true if include_rule_violations.nil?
-    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     persist_assigned_association(:account, :account_id)
     persist_assigned_association(:target_account, :target_account_id)
 
-    if @new_record
-      self.created_at ||= Time.current.floor(6)
-      self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys.except(:action).merge(action_value: self[:action])
-      row = self.class.write do |db|
-        id.present? ? AccountWarningQueries::InsertWithId.call(db, **binds) : AccountWarningQueries::Insert.call(db, **binds.except(:id))
-      end
-      self.id = row.id
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
-      @new_record = false
-    else
-      self.updated_at = Time.current.floor(6)
-      binds = attributes.symbolize_keys.except(:action, :created_at).merge(action_value: self[:action])
-      row = self.class.write { |db| AccountWarningQueries::UpdateAll.call(db, **binds) }
-      self.updated_at = row&.updated_at || updated_at
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    binds = attributes.symbolize_keys.except(:action).merge(action_value: self[:action])
+    row = self.class.write do |db|
+      id.present? ? AccountWarningQueries::InsertWithId.call(db, **binds) : AccountWarningQueries::Insert.call(db, **binds.except(:id))
     end
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    @new_record = false
     true
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
-  end
-
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
   end
 
   def destroy
@@ -355,5 +326,4 @@ class AccountWarning
     @destroyed = true
     true
   end
-  alias destroy! destroy
 end

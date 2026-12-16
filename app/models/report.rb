@@ -577,7 +577,7 @@ class Report
       ReportNote.delete_for_report(id)
       CollectionReport.delete_for_report(id)
       rows = self.class.read { |db| ReportQueries::ReportNotifications.call(db, report_id: id) }
-      rows.each { |row| Notification.from_row(row).destroy }
+      rows.each { |row| NotificationDelivery::Removal.one(id: row.id, account_id: row.account_id) }
       delete
     end
   end

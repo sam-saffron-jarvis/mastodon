@@ -5,13 +5,13 @@ module NotificationInbox
 
   # Clearing deliberately does not run the per-notification destroy callback.
   def clear(account_id)
-    Notification.write do |db|
+    Notifications.write do |db|
       NotificationQueries::DeleteWhere.variant(:account_id).call(db, account_id:)
     end
   end
 
   def remove_from_sender(account_id, from_account_id)
-    Notification.write do |db|
+    Notifications.write do |db|
       NotificationQueries::DeleteWhere.variant(:account_id, :from_account_id).call(db, account_id:, from_account_id:)
     end
   end
@@ -23,7 +23,7 @@ module NotificationInbox
     return [] if types.empty?
 
     sender = filters[:account_id].presence
-    sender_id = Notification.cast_id(sender) if sender
+    sender_id = Notifications.cast_id(sender) if sender
     return [] if sender && sender_id.nil?
 
     ascending = cursors[:min_id].present?
@@ -52,40 +52,40 @@ module NotificationInbox
       binds[:after_id] = after_id
     end
 
-    rows = Notification.read { |db| Queries::InboxPage.variant(*parts).call(db, **binds) }
+    rows = Notifications.read { |db| Queries::InboxPage.variant(*parts).call(db, **binds) }
     rows.reverse! if ascending
-    rows.map { |row| Notification.from_row(row) }
+    rows.map { |row| Notifications.from_row(row) }
   end
 
   def find_visible!(account_id, id)
-    cast = Notification.cast_id(id)
-    row = Notification.read { |db| Queries::VisibleNotification.call(db, account_id:, id: cast) } if cast
+    cast = Notifications.cast_id(id)
+    row = Notifications.read { |db| Queries::VisibleNotification.call(db, account_id:, id: cast) } if cast
     raise Mastodon::Persistence::RecordNotFound unless row
 
-    Notification.from_row(row)
+    Notifications.from_row(row)
   end
 
   def find_visible_group!(account_id, group_key)
     return find_visible!(account_id, group_key.delete_prefix('ungrouped-')) if group_key.start_with?('ungrouped-')
 
-    row = Notification.read { |db| Queries::VisibleGroupRepresentative.call(db, account_id:, group_key:) }
+    row = Notifications.read { |db| Queries::VisibleGroupRepresentative.call(db, account_id:, group_key:) }
     raise Mastodon::Persistence::RecordNotFound unless row
 
-    Notification.from_row(row)
+    Notifications.from_row(row)
   end
 
   def dismiss(account_id, id)
-    id = Notification.cast_id(id)
+    id = Notifications.cast_id(id)
     raise Mastodon::Persistence::RecordNotFound unless id && NotificationDelivery::Removal.one(id:, account_id:)
   end
 
   def dismiss_group(account_id, group_key)
     if group_key.start_with?('ungrouped-')
-      id = Notification.cast_id(group_key.delete_prefix('ungrouped-').to_i)
+      id = Notifications.cast_id(group_key.delete_prefix('ungrouped-').to_i)
       NotificationDelivery::Removal.one(id:, account_id:) if id
     else
       # Keep the group snapshot and reconcile each deleted row separately.
-      ids = Notification.read { |db| Queries::OwnedGroupIds.call(db, account_id:, group_key:) }
+      ids = Notifications.read { |db| Queries::OwnedGroupIds.call(db, account_id:, group_key:) }
       ids.each { |id| NotificationDelivery::Removal.one(id:, account_id:) }
     end
   end
@@ -100,7 +100,7 @@ module NotificationInbox
     return 0 if types.empty?
 
     sender = filters[:account_id].presence unless grouped
-    sender_id = Notification.cast_id(sender) if sender
+    sender_id = Notifications.cast_id(sender) if sender
     return 0 if sender && sender_id.nil?
 
     binds = { account_id: user.account_id, marker:, limit:, sender_id:,
@@ -115,7 +115,7 @@ module NotificationInbox
               Queries::Unread
             end
 
-    Notification.read { |db| query.call(db, **binds) }
+    Notifications.read { |db| query.call(db, **binds) }
   end
 
   def eligible_types(filters)

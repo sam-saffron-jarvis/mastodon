@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
 class Invite
-  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
-  include PlainModelAssociations
 
   COMMENT_SIZE_LIMIT = 420
   ELIGIBLE_CODE_CHARACTERS = [*('a'..'z'), *('A'..'Z'), *('0'..'9')].freeze
@@ -32,9 +30,7 @@ class Invite
       return if attributes.nil?
 
       attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
-      record = allocate
-      record.send(:init_from_row, attrs.transform_keys(&:to_s))
-      record
+      new(attrs.stringify_keys.slice(*COLUMN_NAMES))
     end
 
     def read(&block)
@@ -88,15 +84,29 @@ class Invite
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Invite"
     end
 
-    def create(attributes = nil)
+    # Generates the code and inserts an invite owned by a persisted user.
+    def create_for_user(user, attributes = {})
       record = new(attributes)
-      record.save
-      record
-    end
+      raise ArgumentError, 'invite IDs are assigned on creation' if record.id
 
-    def create!(attributes = nil)
-      record = new(attributes)
-      record.save!
+      record.user = user
+      if user && !user.persisted?
+        raise Mastodon::Persistence::RecordInvalid, user unless user.save
+
+        record.user_id = user.id
+      end
+
+      record.set_code if record.code.blank?
+      return record unless record.valid?(:create)
+
+      record.uses ||= 0
+      record.autofollow = false if record.autofollow.nil?
+      record.created_at ||= Time.current.floor(6)
+      record.updated_at ||= Time.current.floor(6)
+      row = write { |db| InviteQueries::Insert.call(db, **record.attributes.symbolize_keys.except(:id)) }
+      record.id = row.id
+      record.created_at = row.created_at
+      record.updated_at = row.updated_at
       record
     end
   end
@@ -104,56 +114,19 @@ class Invite
   validates :comment, length: { maximum: COMMENT_SIZE_LIMIT }
   validates :user, presence: { message: :required }
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super()
-    @original_attributes = current_attributes
-    assign_attributes(attributes) if attributes
-  end
-
-  def init_from_row(attributes)
-    initialize
-    @new_record = false
-    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    @original_attributes = current_attributes
-    self
-  end
-  private :init_from_row
-
-  def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
-  end
-
-  def []=(attribute, value)
-    @attributes.write_from_user(attribute.to_s, value)
-  end
-  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
-  def attributes = current_attributes
-  def changes
-    baseline = @original_attributes || {}
-    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
-  end
-  def changed? = changes.any?
-  def read_attribute_for_serialization(name)
-    public_send(name)
-  end
-
-  def new_record? = @new_record
+  def new_record? = id.nil?
+  def persisted? = id.present?
 
   def ==(other)
     return true if equal?(other)
 
-    other.instance_of?(self.class) && id.present? && id == other.id
+    other.is_a?(Invite) && id.present? && id == other.id
   end
   alias eql? ==
 
   def hash
-    id.nil? ? object_id.hash : [self.class, id].hash
+    id.nil? ? object_id.hash : [Invite, id].hash
   end
-  def persisted? = !(@new_record || @destroyed)
-  def destroyed? = @destroyed
-  def has_changes_to_save? = changed?
 
   def set_code
     loop do
@@ -197,86 +170,15 @@ class Invite
 
     self.expires_at = row.expires_at
     self.updated_at = row.updated_at
-    @original_attributes.merge!('expires_at' => expires_at, 'updated_at' => updated_at)
     true
-  end
-
-  def reload
-    row = self.class.read { |db| InviteQueries::Find.call(db, id: id) }
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Invite with 'id'=#{id.inspect}" unless row
-
-    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
-    errors.clear
-    self
   end
 
   def user
-    assigned_association(:user) || User.find_by(id: user_id)
+    @user || (User.find_by(id: user_id) if user_id)
   end
 
   def user=(record)
-    remember_association(:user, record)
+    @user = record
     self.user_id = record&.id
-  end
-
-  def save(**options)
-    persist_assigned_association(:user, :user_id)
-    set_code if new_record? && code.blank?
-    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
-
-    if @new_record
-      self.uses ||= 0
-      self.autofollow = false if autofollow.nil?
-      self.created_at ||= Time.current.floor(6)
-      self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys
-      row = self.class.write do |db|
-        id.present? ? InviteQueries::InsertWithId.call(db, **binds) : InviteQueries::Insert.call(db, **binds.except(:id))
-      end
-      self.id = row.id
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
-      @new_record = false
-    else
-      self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| InviteQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at).merge(id: id, updated_at: updated_at)) }
-      self.updated_at = row&.updated_at || updated_at
-    end
-    @original_attributes = current_attributes
-    true
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
-  end
-
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
-  end
-
-  def increment!(name, by = 1)
-    if name.to_sym == :uses && persisted?
-      self.uses = (uses || 0) + by
-      result = self.class.write { |db| InviteQueries::IncrementUses.call(db, id: id) }
-      @original_attributes = current_attributes
-      result
-    else
-      public_send(:"#{name}=", public_send(name).to_i + by)
-      save!
-    end
-  end
-
-  def destroy
-    self.class.write { |db| InviteQueries::Delete.call(db, id: id) }
-    @destroyed = true
-    true
   end
 end

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 class WebauthnCredential
-  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
 
@@ -26,9 +25,7 @@ class WebauthnCredential
       return if attributes.nil?
 
       attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
-      record = allocate
-      record.send(:init_from_row, attrs.transform_keys(&:to_s))
-      record
+      new(attrs.stringify_keys.slice(*COLUMN_NAMES))
     end
 
     def read(&block)
@@ -71,7 +68,26 @@ class WebauthnCredential
     end
 
     def register_for_user(user_id, external_id:, nickname:, public_key:, sign_count:)
-      new(user_id:, external_id:, nickname:, public_key:, sign_count:).tap(&:save)
+      record = new(user_id:, external_id:, nickname:, public_key:, sign_count:)
+      return record unless record.valid?(:create)
+
+      now = Time.current.floor(6)
+      row = write do |db|
+        WebauthnCredentialQueries::Insert.call(
+          db,
+          nickname: record.nickname,
+          public_key: record.public_key,
+          sign_count: record.sign_count,
+          created_at: now,
+          updated_at: now,
+          external_id: record.external_id,
+          user_id: record.user_id
+        )
+      end
+      record.id = row.id
+      record.created_at = row.created_at
+      record.updated_at = row.updated_at
+      record
     end
 
     def remove_owned(user_id, credential_id)
@@ -91,18 +107,6 @@ class WebauthnCredential
 
     def count_named_for_user(user_id, nickname)
       read { |db| WebauthnCredentialQueries::CountNamedForUser.call(db, user_id:, nickname:) }
-    end
-
-    def create(attributes = nil)
-      record = new(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil)
-      record = new(attributes)
-      record.save!
-      record
     end
   end
 
@@ -130,66 +134,13 @@ class WebauthnCredential
     @attributes['sign_count']&.value_before_type_cast
   end
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super()
-    @original_attributes = current_attributes
-    assign_attributes(attributes) if attributes
-  end
-
-  def init_from_row(attributes)
-    initialize
-    @new_record = false
-    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    @original_attributes = current_attributes
-    self
-  end
-  private :init_from_row
-
-  def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
-  end
-
-  def []=(attribute, value)
-    @attributes.write_from_user(attribute.to_s, value)
-  end
-  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
-  def attributes = current_attributes
-  def changes
-    baseline = @original_attributes || {}
-    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
-  end
-  def changed? = changes.any?
   def read_attribute_for_serialization(name)
     public_send(name)
   end
 
-  def new_record? = @new_record
-
-  def initialize_dup(other)
-    super
-    @attributes = @attributes.deep_dup if @attributes.respond_to?(:deep_dup)
-    self[:id] = nil
-    @new_record = true
-    @destroyed = false
-    @errors = nil
-    @original_attributes = current_attributes
-  end
-
-  def ==(other)
-    return true if equal?(other)
-
-    other.instance_of?(self.class) && id.present? && id == other.id
-  end
-  alias eql? ==
-
-  def hash
-    id.nil? ? object_id.hash : [self.class, id].hash
-  end
-  def persisted? = !(@new_record || @destroyed)
-  def destroyed? = @destroyed
-  def has_changes_to_save? = changed?
+  def destroyed? = @destroyed == true
+  def persisted? = id.present? && !destroyed?
+  def new_record? = id.nil?
 
   def validate_plain_uniqueness(attribute)
     query, binds = case attribute.to_sym
@@ -203,41 +154,15 @@ class WebauthnCredential
     errors.add(attribute, :taken) if self.class.read { |db| query.call(db, **binds) }
   end
 
-  def reload
-    fresh = self.class.find(id)
-    init_from_row(fresh.attributes)
-    errors.clear
-    self
+  def ==(other)
+    return true if equal?(other)
+
+    other.is_a?(WebauthnCredential) && id.present? && id == other.id
   end
+  alias eql? ==
 
-  def save(**options)
-    raise ArgumentError, 'A security key can only be enrolled once' unless new_record?
-    return false unless options[:validate] == false || valid?(:create)
-
-    self.created_at ||= Time.current.floor(6)
-    self.updated_at ||= Time.current.floor(6)
-    binds = attributes.symbolize_keys
-    row = self.class.write do |db|
-      id.present? ? WebauthnCredentialQueries::InsertWithId.call(db, **binds) : WebauthnCredentialQueries::Insert.call(db, **binds.except(:id))
-    end
-    self.id = row.id
-    self.created_at = row.created_at
-    self.updated_at = row.updated_at
-    @new_record = false
-    @original_attributes = current_attributes
-    true
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
-  end
-
-  def destroy
-    self.class.write { |db| WebauthnCredentialQueries::Delete.call(db, id:, user_id:) }
-    mark_destroyed
-    true
+  def hash
+    id.nil? ? object_id.hash : [WebauthnCredential, id].hash
   end
 
   private

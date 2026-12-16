@@ -11,7 +11,7 @@ RSpec.describe BlockService do
     let(:bob) { Fabricate(:account, username: 'bob') }
 
     before do
-      NotificationPermission.create!(account: sender, from_account: bob)
+      NotificationPermission.grant!(account_id: sender.id, from_account_id: bob.id)
     end
 
     it 'creates a blocking relation and removes notification permissions' do
@@ -21,17 +21,17 @@ RSpec.describe BlockService do
     end
 
     it 'revokes every permission from the blocked sender, but only for the blocking account' do
-      duplicate = NotificationPermission.create!(account: sender, from_account: bob)
+      duplicate = NotificationPermission.grant!(account_id: sender.id, from_account_id: bob.id)
       other_owner = Fabricate(:account)
-      NotificationPermission.create!(account: other_owner, from_account: bob)
-      NotificationPermission.create!(account: sender, from_account: other_owner)
+      NotificationPermission.grant!(account_id: other_owner.id, from_account_id: bob.id)
+      NotificationPermission.grant!(account_id: sender.id, from_account_id: other_owner.id)
       stub_const('NotificationPermission::CLEANUP_BATCH_SIZE', 1)
 
       events = capture_notifications('sql.qsql') { subject.call(sender, bob) }
       writes = events.filter_map { |event| event.payload[:label] }.grep(/\ANotificationPermissionQueries::/)
       expect(writes).to eq(['NotificationPermissionQueries::Delete[account,from_accounts]'])
 
-      expect { duplicate.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { NotificationPermission.find(duplicate.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(NotificationPermission.allowed?(sender.id, bob.id)).to be(false)
       expect(NotificationPermission.allowed?(other_owner.id, bob.id)).to be(true)
       expect(NotificationPermission.allowed?(sender.id, other_owner.id)).to be(true)

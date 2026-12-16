@@ -36,7 +36,6 @@ module StatusGraphQueries
   ExpiredPolls = many 'SELECT * FROM polls WHERE expires_at IS NOT NULL AND expires_at < CURRENT_TIMESTAMP ORDER BY id'
   CountMentions = value 'SELECT COUNT(*) FROM mentions'
   CountMediaAttachments = value 'SELECT COUNT(*) FROM media_attachments'
-  CountStatusEdits = value 'SELECT COUNT(*) FROM status_edits'
   CountPreviewCards = value 'SELECT COUNT(*) FROM preview_cards'
   CountTaggedObjects = value 'SELECT COUNT(*) FROM tagged_objects'
   CountStatusStats = value 'SELECT COUNT(*) FROM status_stats'
@@ -405,7 +404,6 @@ module StatusGraphQueries
   SQL
   DeletePreviewCard = exec 'DELETE FROM preview_cards WHERE id = :id'
 
-  FindStatusEdit = one 'SELECT * FROM status_edits WHERE id = :id'
   StatusEditsForStatus = many 'SELECT * FROM status_edits WHERE status_id = :status_id ORDER BY id ASC'
   InsertStatusEdit = one <<~SQL
     INSERT INTO status_edits (media_descriptions, ordered_media_attachment_ids, poll_options,
@@ -416,7 +414,6 @@ module StatusGraphQueries
             :created_at, :updated_at)
     RETURNING *
   SQL
-  DeleteStatusEdit = exec 'DELETE FROM status_edits WHERE id = :id'
 
 
   StatusTrendsOrdered = many <<~SQL

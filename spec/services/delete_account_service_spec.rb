@@ -49,7 +49,7 @@ RSpec.describe DeleteAccountService do
       expect { status_with_mention.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { mention.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { media_attachment.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
       expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
       expect { active_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { passive_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
@@ -67,11 +67,11 @@ RSpec.describe DeleteAccountService do
     end
 
     def expect_deletion_of_associated_target_notifications
-      expect { favourite_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { follow_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { mention_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { poll_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { status_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(favourite_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(follow_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(mention_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(poll_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(status_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
     end
   end
 

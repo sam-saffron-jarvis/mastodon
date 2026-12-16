@@ -45,7 +45,7 @@ RSpec.describe StatusCacheHydrator do
         let(:preview_card) { Fabricate(:preview_card, unverified_author_account: account) }
 
         before do
-          PreviewCardsStatus.create(status: status, preview_card: preview_card)
+          PreviewCardsStatus.attach!(status: status, preview_card: preview_card)
         end
 
         it 'renders the same attributes as a full render' do

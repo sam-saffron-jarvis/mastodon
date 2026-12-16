@@ -307,7 +307,7 @@ RSpec.describe 'Notifications' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect { notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
     end
 
     context 'when notification belongs to someone else' do

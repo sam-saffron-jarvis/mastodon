@@ -455,7 +455,7 @@ RSpec.describe 'Accounts' do
       request_headers = headers
       earlier = Fabricate(:user, sign_up_ip: '192.0.2.10')
       recent = Fabricate(:user, sign_up_ip: '192.0.2.20')
-      UserInviteRequest.create!(user: recent, text: 'A registration reason')
+      User.write { |db| UserInviteRequest.record_for_registration!(db, user_id: recent.id, text: 'A registration reason') }
 
       events = capture_notifications('sql.qsql') do
         get '/api/v1/admin/accounts', headers: request_headers, params: { limit: 2 }

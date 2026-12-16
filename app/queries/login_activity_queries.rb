@@ -3,7 +3,6 @@
 module LoginActivityQueries
   extend Qsql::Queries
 
-  Find = one 'SELECT to_jsonb(l) AS attributes FROM login_activities l WHERE l.id = :id LIMIT 1'
   RecentPageForUser = many <<~SQL
     SELECT to_jsonb(l) AS attributes FROM login_activities l
     WHERE l.user_id = :user_id ORDER BY l.id DESC LIMIT :limit OFFSET :offset
@@ -21,11 +20,5 @@ module LoginActivityQueries
     VALUES (:authentication_method, :failure_reason, :ip, :provider, :success, :user_agent, :created_at, :user_id)
     RETURNING id, created_at
   SQL
-  InsertWithId = one <<~SQL
-    INSERT INTO login_activities (id, authentication_method, failure_reason, ip, provider, success, user_agent, created_at, user_id)
-    VALUES (:id, :authentication_method, :failure_reason, :ip, :provider, :success, :user_agent, :created_at, :user_id)
-    RETURNING id, created_at
-  SQL
-  Delete = exec 'DELETE FROM login_activities WHERE id = :id'
   DeleteByIds = exec 'DELETE FROM login_activities WHERE id = ANY(:ids::bigint[]) AND created_at < :cutoff'
 end

@@ -163,8 +163,8 @@ class FavouriteRepository
         entry ||= FavouriteEntry.new(locked, account:, status:)
         # Look up the dependent after any lock wait, so notifications that
         # committed while waiting are visible to the destroy callback.
-        notification = Notification.for_activity(entry)
-        if notification && !notification.destroy
+        notification = Notifications.for_activity(entry)
+        if notification && !NotificationDelivery::Removal.one(id: notification.id, account_id: notification.account_id, missing_ok: true)
           raise Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy favourite notification', notification) if bang
 
           raise Mastodon::Persistence::Rollback

@@ -15,12 +15,12 @@ module UserRegistration::ProviderSignIn
       auth.uid = (auth.uid[0][:uid] || auth.uid[0][:user]) if auth.uid.is_a? Hashie::Array
       Qsql.source.transaction(connection_owner: ApplicationRecord) do
         identity = Identity.find_for_omniauth(auth)
-        linked_user = identity.user
+        linked_user = identity.user_id && User.find_by(id: identity.user_id)
 
         # Keep the signed-in account when connecting a provider. Never replace
         # an unrelated account's existing identity link.
         user = signed_in_user || linked_user || reattach_for_auth(auth) || create_for_auth(auth)
-        identity.link_user!(user) unless linked_user
+        Identity.link_user(identity, user) unless linked_user
         user
       end
     end

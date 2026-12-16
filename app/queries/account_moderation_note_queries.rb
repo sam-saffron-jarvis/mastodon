@@ -33,16 +33,4 @@ module AccountModerationNoteQueries
   DeleteForTargetAccounts = exec <<~SQL
     DELETE FROM account_moderation_notes WHERE target_account_id = ANY(:target_account_ids::bigint[])
   SQL
-
-  InsertWithId = one <<~SQL
-    INSERT INTO account_moderation_notes (id, content, created_at, updated_at, account_id, target_account_id)
-    VALUES (:id, :content, :created_at, :updated_at, :account_id, :target_account_id)
-    RETURNING id, created_at, updated_at
-  SQL
-
-  UpdateAll = one <<~SQL
-    UPDATE account_moderation_notes SET content = :content, updated_at = :updated_at,
-      account_id = :account_id, target_account_id = :target_account_id
-    WHERE id = :id RETURNING id, updated_at
-  SQL
 end

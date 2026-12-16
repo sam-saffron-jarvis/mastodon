@@ -31,6 +31,6 @@ class AfterBlockService < BaseService
   end
 
   def clear_notification_requests!
-    NotificationRequests.from_sender(@account.id, @target_account.id)&.destroy
+    NotificationRequests.remove_from_sender(@account.id, @target_account.id)
   end
 end

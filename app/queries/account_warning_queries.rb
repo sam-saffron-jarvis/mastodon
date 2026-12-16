@@ -39,12 +39,6 @@ module AccountWarningQueries
     VALUES (:id, :action_value, :include_rule_violations, :overruled_at, :status_ids::varchar[], :text, :created_at, :updated_at, :account_id, :report_id, :target_account_id)
     RETURNING id, created_at, updated_at
   SQL
-  UpdateAll = one <<~SQL
-    UPDATE account_warnings SET action = :action_value, include_rule_violations = :include_rule_violations,
-      overruled_at = :overruled_at, status_ids = :status_ids::varchar[], text = :text,
-      updated_at = :updated_at, account_id = :account_id, report_id = :report_id, target_account_id = :target_account_id
-    WHERE id = :id RETURNING id, updated_at
-  SQL
   Overrule = exec 'UPDATE account_warnings SET overruled_at = :now, updated_at = :now WHERE id = :id'
   Delete = exec 'DELETE FROM account_warnings WHERE id = :id'
 end

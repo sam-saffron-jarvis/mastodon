@@ -31,4 +31,26 @@ RSpec.describe Identity do
       expect(described_class.provider_linked?(user_id: identity.user_id, provider: 'wrong-provider')).to be false
     end
   end
+
+
+  describe 'uniqueness and linking' do
+    it 'rejects a duplicate provider identity' do
+      existing = Fabricate(:identity, provider: 'cas', uid: 'duplicate')
+      duplicate = described_class.new(provider: existing.provider, uid: existing.uid)
+
+      expect(duplicate).not_to be_valid
+      expect(duplicate.errors.of_kind?(:uid, :taken)).to be true
+    end
+
+    it 'links an unassigned identity once and refuses to reassign it' do
+      identity = Fabricate(:identity, user: nil, provider: 'cas', uid: 'link-me')
+      first = Fabricate(:user)
+      second = Fabricate(:user)
+
+      described_class.link_user(identity, first)
+      expect(described_class.find(identity.id).user_id).to eq(first.id)
+      expect { described_class.link_user(identity, second) }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(described_class.find(identity.id).user_id).to eq(first.id)
+    end
+  end
 end

@@ -47,7 +47,7 @@ RSpec.describe 'Admin Follow Recommendations' do
 
     def recommended_account(language, rank)
       Fabricate(:account).tap do |account|
-        AccountSummary.create!(account:, language:)
+        AccountSummary.upsert(account_id: account.id, language:)
         FollowRecommendation.create!(account_id: account.id, rank:, reason: ['most_followed'])
       end
     end

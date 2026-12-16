@@ -87,15 +87,12 @@ class AccountRelationshipSeveranceEvent
   end
 
   def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
     super()
     assign_attributes(attributes) if attributes
   end
 
   def init_from_row(attributes)
     initialize
-    @new_record = false
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
     self
   end
@@ -113,10 +110,6 @@ class AccountRelationshipSeveranceEvent
   def read_attribute_for_serialization(name)
     public_send(name)
   end
-
-  def new_record? = @new_record
-  def persisted? = !(@new_record || @destroyed)
-  def destroyed? = @destroyed
 
   def account = assigned_association(:account) || Account.find_by(id: account_id)
   def account=(value)
@@ -148,41 +141,27 @@ class AccountRelationshipSeveranceEvent
     "#{target_name}-#{created_at.to_date.iso8601}"
   end
 
-  def save(**options)
+  def to_param
+    id&.to_s
+  end
+
+  def save!(**)
     persist_assigned_association(:account, :account_id)
     persist_assigned_association(:relationship_severance_event, :relationship_severance_event_id)
-    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
-    if @new_record
-      self.created_at ||= Time.current.floor(6)
-      self.updated_at ||= Time.current.floor(6)
-      binds = { account_id:, relationship_severance_event_id:, created_at:, updated_at: }
-      row = self.class.write do |db|
-        id.present? ? AccountRelationshipSeveranceEventQueries::InsertWithId.call(db, id:, **binds) : AccountRelationshipSeveranceEventQueries::Insert.call(db, **binds)
-      end
-      self.id = row.id
-      self.followers_count = row.followers_count
-      self.following_count = row.following_count
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
-      @new_record = false
-    else
-      self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| AccountRelationshipSeveranceEventQueries::UpdateAll.call(db, **attributes.symbolize_keys.merge(id: id, updated_at: updated_at)) }
-      self.updated_at = row&.updated_at || updated_at
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    row = self.class.write do |db|
+      AccountRelationshipSeveranceEventQueries::Insert.call(
+        db, account_id:, relationship_severance_event_id:, created_at:, updated_at:
+      )
     end
-    true
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
-  end
-
-  def destroy
-    self.class.write { |db| AccountRelationshipSeveranceEventQueries::Delete.call(db, id: id) }
-    @destroyed = true
+    self.id = row.id
+    self.followers_count = row.followers_count
+    self.following_count = row.following_count
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
     true
   end
 

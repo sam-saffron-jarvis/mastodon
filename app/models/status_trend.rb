@@ -92,20 +92,6 @@ class StatusTrend
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find StatusTrend with 'id'=#{id.inspect}"
     end
-
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
-    end
   end
 
   def save(validate: true)
@@ -133,11 +119,6 @@ class StatusTrend
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
-  end
-
-  def update!(attributes)
-    assign_attributes(attributes)
-    save!
   end
 
   def destroy

@@ -12,7 +12,7 @@ class UnfilterNotificationsWorker
     return unless account_id && from_account_id
 
     pair = { account_id:, from_account_id: }
-    return unless Notification.read { |db| NotificationDelivery::Queries::MergeAccountsExist.call(db, **pair) }
+    return unless Notifications.read { |db| NotificationDelivery::Queries::MergeAccountsExist.call(db, **pair) }
 
     merge_conversations(**pair)
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
@@ -49,6 +49,6 @@ class UnfilterNotificationsWorker
       query = query.variant(:before)
       binds[:before_id] = before_id
     end
-    Notification.read { |db| query.call(db, **binds) }
+    Notifications.read { |db| query.call(db, **binds) }
   end
 end

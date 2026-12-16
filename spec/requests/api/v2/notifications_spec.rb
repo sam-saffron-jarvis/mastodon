@@ -131,7 +131,7 @@ RSpec.describe 'Notifications' do
 
     context 'when there are no notifications' do
       before do
-        Notification.destroy_received_by(user.account_id)
+        NotificationDelivery::Removal.for_recipient(user.account_id)
       end
 
       it 'returns 0 notifications' do
@@ -146,7 +146,7 @@ RSpec.describe 'Notifications' do
 
     context 'when there are numerous notifications for the same final group' do
       before do
-        Notification.destroy_received_by(user.account_id)
+        NotificationDelivery::Removal.for_recipient(user.account_id)
         5.times.each { FavouriteService.new.call(Fabricate(:account), Status.latest_for_account(user.account_id)) }
       end
 
@@ -417,7 +417,7 @@ RSpec.describe 'Notifications' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect { notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
     end
 
     context 'with an ungrouped notification' do
@@ -429,7 +429,7 @@ RSpec.describe 'Notifications' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect { notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
+        expect { Notifications.find(notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
       end
     end
 
@@ -438,7 +438,7 @@ RSpec.describe 'Notifications' do
 
       it 'leaves the notification alone' do
         expect { subject }
-          .to_not change(Notification, :count)
+          .to_not change { Notifications.count }
 
         expect(response).to have_http_status(200)
         expect(response.content_type)

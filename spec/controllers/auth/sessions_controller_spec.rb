@@ -378,8 +378,8 @@ RSpec.describe Auth::SessionsController do
         let!(:webauthn_credential) do
           user.update(webauthn_id: WebAuthn.generate_user_id)
           public_key_credential = WebAuthn::Credential.from_create(fake_client.create)
-          WebauthnCredential.create!(
-            user_id: user.id,
+          WebauthnCredential.register_for_user(
+            user.id,
             nickname: 'SecurityKeyNickname',
             external_id: public_key_credential.id,
             public_key: public_key_credential.public_key,
@@ -436,7 +436,7 @@ RSpec.describe Auth::SessionsController do
 
             expect(controller.current_user).to eq user
 
-            expect(webauthn_credential.reload.sign_count).to eq(sign_count)
+            expect(WebauthnCredential.find(webauthn_credential.id).sign_count).to eq(sign_count)
           end
         end
       end

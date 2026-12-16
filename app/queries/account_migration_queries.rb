@@ -36,12 +36,4 @@ module AccountMigrationQueries
     VALUES (:acct, :followers_count, :account_id, :target_account_id, :created_at, :updated_at)
     RETURNING #{COLUMNS}
   SQL
-
-  Update = one <<~SQL
-    UPDATE account_migrations SET acct = :acct, followers_count = :followers_count, account_id = :account_id,
-      target_account_id = :target_account_id, updated_at = :updated_at
-    WHERE id = :id RETURNING #{COLUMNS}
-  SQL
-
-  Delete = exec 'DELETE FROM account_migrations WHERE id = :id'
 end

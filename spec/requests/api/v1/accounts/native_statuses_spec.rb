@@ -46,7 +46,7 @@ RSpec.describe 'Account status pages' do
   it 'omits filter and unverified attribution fields on public cards only for guests' do
     post = Fabricate(:status, account:)
     card = Fabricate(:preview_card, unverified_author_account_id: user.account_id, image: nil)
-    PreviewCardsStatus.create!(status: post, preview_card: card, url: 'https://preview.example/original')
+    PreviewCardsStatus.attach!(status: post, preview_card: card, url: 'https://preview.example/original')
 
     get path, headers: headers
     expect(response.parsed_body.sole).to include(filtered: [], card: include(missing_attribution: true))

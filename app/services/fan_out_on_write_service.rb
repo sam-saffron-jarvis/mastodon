@@ -136,7 +136,7 @@ class FanOutOnWriteService < BaseService
   def each_recipient_batch(query, **binds)
     after_id = nil
     loop do
-      rows = Notification.read do |db|
+      rows = Notifications.read do |db|
         if after_id
           query.variant(:after).call(db, **binds, after_id:, limit: BATCH_SIZE)
         else

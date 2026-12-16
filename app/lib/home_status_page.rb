@@ -277,9 +277,7 @@ module HomeStatusPage
     end
     status.preload_tags(row.tags ? row.tags.map { |data| Tag.instantiate(data) } : [])
     status.preload_tagged_objects(row.tagged_objects ? row.tagged_objects.map { |data| build_tagged_object(status, data) } : [])
-    card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
-    card_link.preload_preview_card(row.card && PreviewCard.instantiate(row.card)) if card_link
-    status.preload_preview_cards_status(card_link)
+    status.preload_preview_cards_status(PreviewCardsStatus.from_payload(row.card_link, row.card))
     status.media_attachments
   end
   private_class_method :attach_payload

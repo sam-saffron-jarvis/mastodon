@@ -15,7 +15,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
   it 'deletes just the follow row in one transaction and retains callback and unmerge order', :aggregate_failures do
     pin = AccountPin.create!(account: follow.account, target_account: followee)
-    notification = Notification.create!(account: followee, activity: follow, type: :follow)
+    notification = Fabricate(:notification, account: followee, activity: follow, type: :follow)
     membership = Lists::Membership.create!(list:, account: followee)
 
     expect(RedisLock).to receive(:acquire).with(hash_including(key: "lock:relationship:#{[follower.id, followee.id].sort.join(':')}")).ordered.and_call_original
@@ -23,7 +23,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     expect(Relationships::Follows::Queries::Delete).to receive(:call).with(anything, id: follow.id).once.ordered.and_wrap_original do |delete, db, **binds|
       expect(Follow.current_transaction).to be_open
       expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS)
-      expect(Notification.exists?(notification.id)).to be(false)
+      expect(Notifications.exists?(notification.id)).to be(false)
       expect(AccountPin.exists?(pin.id)).to be(true)
       delete.call(db, **binds)
     end
@@ -45,7 +45,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
   end
 
   it 'does not retry or check the pending request if the typed delete raises after SQL', :aggregate_failures do
-    notification = Notification.create!(account: followee, activity: follow, type: :follow)
+    notification = Fabricate(:notification, account: followee, activity: follow, type: :follow)
     membership = Lists::Membership.create!(list:, account: followee)
     expect(FollowRequests).to_not receive(:find_pair)
     expect(Relationships::Follows::Queries::Delete).to receive(:call).once.and_wrap_original do |delete, db, **binds|
@@ -55,7 +55,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
     expect { unfollow }.to raise_error(RuntimeError, 'delete acknowledgement failure')
     expect(Follow.lookup(follow.id)).to be_present
-    expect(Notification.exists?(notification.id)).to be(true)
+    expect(Notifications.exists?(notification.id)).to be(true)
     expect(Lists::Membership.exists?(id: membership.id)).to be(true)
     expect(UnmergeWorker.jobs).to be_empty
   end
@@ -98,7 +98,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
 
   it 'restores the relationship and dependent data on outer rollback without publishing', :aggregate_failures do
     follow_id = follow.id
-    notification = Notification.create!(account: followee, activity: follow, type: :follow)
+    notification = Fabricate(:notification, account: followee, activity: follow, type: :follow)
     membership = Lists::Membership.create!(list:, account: followee)
 
     Follow.transaction do
@@ -109,7 +109,7 @@ RSpec.describe UnfollowService, :clean_committed_records, use_transactional_test
     end
 
     expect(Follow.lookup(follow_id)).to be_present
-    expect(Notification.exists?(notification.id)).to be(true)
+    expect(Notifications.exists?(notification.id)).to be(true)
     expect(Lists::Membership.exists?(id: membership.id)).to be(true)
     expect(follower.reload.following_count).to eq(1)
     expect(followee.reload.followers_count).to eq(1)

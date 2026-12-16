@@ -249,7 +249,7 @@ RSpec.describe HomeStatusPage do
       author = Fabricate(:account)
       card = Fabricate(:preview_card, author_account: author)
       original.add_tag(tag)
-      PreviewCardsStatus.create!(status: original, preview_card: card, url: 'https://example.test/original')
+      PreviewCardsStatus.attach!(status: original, preview_card: card, url: 'https://example.test/original')
 
       status = described_class.preload([Status.find(original.id)]).sole
 

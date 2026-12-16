@@ -237,34 +237,34 @@ RSpec.describe Notification do
       UnfilterNotificationsWorker.new.perform(recipient.id, source.id)
       expect(notice).to be_filtered # Snapshot from before the merge job.
 
-      notice.reassign_sender!(survivor.id)
+      Notifications.reassign_sender!(notice, survivor.id)
 
-      expect(notice.reload).to have_attributes(from_account_id: survivor.id, filtered: false, activity_id: mention.id, type: :mention)
+      expect(Notifications.find(notice.id)).to have_attributes(from_account_id: survivor.id, filtered: false, activity_id: mention.id, type: :mention)
     end
 
     it 'does not overwrite a sender that changed since the notification was read' do
       notice = Fabricate(:notification)
-      stale = described_class.find(notice.id)
+      stale = Notifications.find(notice.id)
       current_sender = Fabricate(:account)
-      notice.reassign_sender!(current_sender.id)
+      Notifications.reassign_sender!(notice, current_sender.id)
 
-      stale.reassign_sender!(Fabricate(:account).id)
+      Notifications.reassign_sender!(stale, Fabricate(:account).id)
 
-      expect(notice.reload.from_account_id).to eq(current_sender.id)
+      expect(Notifications.find(notice.id).from_account_id).to eq(current_sender.id)
     end
   end
 
   it 'reconciles the current sender when destroying an older notification snapshot', :aggregate_failures do
     notice = Fabricate(:notification, filtered: true, type: :mention)
-    stale = described_class.find(notice.id)
+    stale = Notifications.find(notice.id)
     new_sender = Fabricate(:account)
-    notice.reassign_sender!(new_sender.id)
-    request = NotificationRequest.create!(account_id: notice.account_id, from_account_id: new_sender.id, last_status_id: notice.activity_id)
+    Notifications.reassign_sender!(notice, new_sender.id)
+    request = NotificationRequests.record_filtered!(account_id: notice.account_id, from_account_id: new_sender.id, last_status_id: notice.activity_id)
 
-    stale.destroy!
+    NotificationDelivery::Removal.one(id: stale.id, account_id: stale.account_id)
 
-    expect(described_class.exists?(notice.id)).to be false
-    expect(NotificationRequest.exists?(request.id)).to be false
+    expect(Notifications.exists?(notice.id)).to be false
+    expect(NotificationRequests.exists?(request.id)).to be false
   end
 
   it 'does not erase a notification moved to a surviving sender during account cleanup' do
@@ -273,32 +273,32 @@ RSpec.describe Notification do
     moved, removed = Array.new(2) do
       Fabricate(:notification, activity: Fabricate(:status, account: sender), type: :mention, filtered: true)
     end
-    request = NotificationRequest.create!(account_id: moved.account_id, from_account_id: sender.id, last_status_id: moved.activity_id)
+    request = NotificationRequests.record_filtered!(account_id: moved.account_id, from_account_id: sender.id, last_status_id: moved.activity_id)
     received = Fabricate(:notification, account: sender, type: :mention, filtered: true)
     incoming = Fabricate(:notification_request, account: sender, from_account: received.from_account)
-    NotificationPermission.create!(account: sender, from_account: survivor)
-    NotificationPermission.create!(account: survivor, from_account: sender)
+    NotificationPermission.grant!(account_id: sender.id, from_account_id: survivor.id)
+    NotificationPermission.grant!(account_id: survivor.id, from_account_id: sender.id)
     allow(AccountQueries::Delete).to receive(:call).and_raise('delete failed')
 
     expect { sender.destroy! }.to raise_error('delete failed')
-    expect(described_class.exists?(received.id)).to be(true)
-    expect(NotificationRequest.exists?(incoming.id)).to be(true)
+    expect(Notifications.exists?(received.id)).to be(true)
+    expect(NotificationRequests.exists?(incoming.id)).to be(true)
     expect(NotificationPermission.allowed?(sender.id, survivor.id)).to be(true)
-    expect(described_class.exists?(moved.id)).to be(true)
-    expect(NotificationRequest.exists?(request.id)).to be(true)
+    expect(Notifications.exists?(moved.id)).to be(true)
+    expect(NotificationRequests.exists?(request.id)).to be(true)
 
-    moved.reassign_sender!(survivor.id)
-    request.reassign_sender!(survivor.id)
+    Notifications.reassign_sender!(moved, survivor.id)
+    NotificationRequests.reassign_sender!(request, survivor.id)
     allow(AccountQueries::Delete).to receive(:call).and_call_original
     sender.destroy!
 
-    expect(described_class.exists?(removed.id)).to be(false)
-    expect(described_class.exists?(received.id)).to be(false)
-    expect(NotificationRequest.exists?(incoming.id)).to be(false)
+    expect(Notifications.exists?(removed.id)).to be(false)
+    expect(Notifications.exists?(received.id)).to be(false)
+    expect(NotificationRequests.exists?(incoming.id)).to be(false)
     expect(NotificationPermission.allowed?(sender.id, survivor.id)).to be(false)
     expect(NotificationPermission.allowed?(survivor.id, sender.id)).to be(false)
-    expect(moved.reload.from_account_id).to eq(survivor.id)
-    expect(request.reload.from_account_id).to eq(survivor.id)
+    expect(Notifications.find(moved.id).from_account_id).to eq(survivor.id)
+    expect(NotificationRequests.find(request.id).from_account_id).to eq(survivor.id)
   end
 
   describe '.destroy_for_activity' do
@@ -312,16 +312,16 @@ RSpec.describe Notification do
         Fabricate(:notification, account: recipient, activity:, type: :mention, filtered: true)
       end
       retained = Fabricate(:notification, account: second, activity: another_activity, type: :mention, filtered: true)
-      first_request = NotificationRequest.create!(account: first, from_account: sender, last_status: activity)
-      second_request = NotificationRequest.create!(account: second, from_account: sender, last_status: another_activity)
+      first_request = Fabricate(:notification_request, account: first, from_account: sender, last_status: activity)
+      second_request = Fabricate(:notification_request, account: second, from_account: sender, last_status: another_activity)
       stub_const('NotificationDelivery::Removal::BATCH_SIZE', 1)
 
-      described_class.destroy_for_activity(activity)
+      Notifications.destroy_for_activity(activity)
 
-      expect(removed.map { |notification| described_class.exists?(notification.id) }).to all(be(false))
-      expect(NotificationRequest.exists?(first_request.id)).to be(false)
-      expect(second_request.reload.notifications_count).to eq(1)
-      expect(retained.reload).to be_filtered
+      expect(removed.map { |notification| Notifications.exists?(notification.id) }).to all(be(false))
+      expect(NotificationRequests.exists?(first_request.id)).to be(false)
+      expect(NotificationRequests.find(second_request.id).notifications_count).to eq(1)
+      expect(Notifications.find(retained.id)).to be_filtered
     end
   end
 
@@ -336,18 +336,18 @@ RSpec.describe Notification do
 
       with_standalone_writer do
         LocalNotificationWorker.new.perform(recipient.id, mention.id, 'Mention', 'mention')
-        notification = described_class.for_activity(mention)
+        notification = Notifications.for_activity(mention)
         pending = NotificationRequests.from_sender(recipient.id, sender.id)
 
         expect(notification).to have_attributes(account_id: recipient.id, filtered: true, group_key: nil)
         expect(pending).to have_attributes(last_status_id: status.id, notifications_count: 1)
         expect { NotificationInbox.dismiss(sender.id, notification.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
-        expect(described_class.exists?(notification.id)).to be true
+        expect(Notifications.exists?(notification.id)).to be true
 
         NotificationInbox.dismiss(recipient.id, notification.id)
 
-        expect(described_class.exists?(notification.id)).to be false
-        expect(NotificationRequest.exists?(pending.id)).to be false
+        expect(Notifications.exists?(notification.id)).to be false
+        expect(NotificationRequests.exists?(pending.id)).to be false
       end
     end
 
@@ -357,7 +357,7 @@ RSpec.describe Notification do
       notices = Array.new(3) do
         Fabricate(:notification, account: recipient, activity: Fabricate(:status, account: sender), type: :mention, filtered: true)
       end
-      request = NotificationRequest.create!(account: recipient, from_account: sender, last_status: notices.last.activity)
+      request = Fabricate(:notification_request, account: recipient, from_account: sender, last_status: notices.last.activity)
       first_dismissal = Thread.current
       second_dismissal = nil
 
@@ -380,8 +380,8 @@ RSpec.describe Notification do
         second_dismissal.value
       end
 
-      expect(notices.map { |notice| described_class.exists?(notice.id) }).to eq([false, false, true])
-      expect(request.reload).to have_attributes(notifications_count: 1, account_id: recipient.id, from_account_id: sender.id, last_status_id: notices.last.activity_id)
+      expect(notices.map { |notice| Notifications.exists?(notice.id) }).to eq([false, false, true])
+      expect(NotificationRequests.find(request.id)).to have_attributes(notifications_count: 1, account_id: recipient.id, from_account_id: sender.id, last_status_id: notices.last.activity_id)
     ensure
       second_dismissal&.join
     end
@@ -397,9 +397,9 @@ RSpec.describe Notification do
 
       with_standalone_writer { NotificationInbox.remove_from_sender(recipient.id, sender.id) }
 
-      expect(Notification.exists?(blocked.id)).to be(false)
-      expect(Notification.exists?(other_sender.id)).to be(true)
-      expect(Notification.exists?(other_recipient.id)).to be(true)
+      expect(Notifications.exists?(blocked.id)).to be(false)
+      expect(Notifications.exists?(other_sender.id)).to be(true)
+      expect(Notifications.exists?(other_recipient.id)).to be(true)
     end
   end
 
@@ -414,7 +414,7 @@ RSpec.describe Notification do
       expect(notification.target_status).to be_nil
     end
     expect(events).to be_empty
-    expect(notification.reload).to have_attributes(from_account: status.account, target_status: status)
+    expect(Notifications.find(notification.id)).to have_attributes(from_account: status.account, target_status: status)
   end
 
   describe '.preload_cache_collection_target_statuses' do
@@ -435,7 +435,7 @@ RSpec.describe Notification do
 
     context 'when notifications are present' do
       before do
-        notifications.each(&:reload)
+        notifications.map! { |notification| Notifications.find(notification.id) }
       end
 
       let(:mention) { Fabricate(:mention) }

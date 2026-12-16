@@ -43,7 +43,7 @@ RSpec.describe 'Invites' do
       visit invites_path
 
       expect { delete_invite(invite) }
-        .to change { invite.reload.expired? }.to(true)
+        .to change { Invite.find(invite.id).expired? }.to(true)
 
       within css_id(invite) do
         expect(page).to have_text I18n.t('invites.expired')

@@ -56,9 +56,9 @@ RSpec.describe AfterBlockService do
 
     subject
 
-    expect(NotificationRequest.exists?(removed.id)).to be(false)
-    expect(NotificationRequest.exists?(unrelated.id)).to be(true)
-    expect(NotificationRequest.exists?(foreign.id)).to be(true)
+    expect(NotificationRequests.exists?(removed.id)).to be(false)
+    expect(NotificationRequests.exists?(unrelated.id)).to be(true)
+    expect(NotificationRequests.exists?(foreign.id)).to be(true)
   end
 
   it 'removes only the blocker’s conversations containing the blocked participant' do

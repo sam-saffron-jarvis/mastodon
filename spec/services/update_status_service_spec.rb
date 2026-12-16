@@ -27,7 +27,7 @@ RSpec.describe UpdateStatusService do
     let(:preview_card) { Fabricate(:preview_card) }
 
     before do
-      PreviewCardsStatus.create(status: status, preview_card: preview_card)
+      PreviewCardsStatus.attach!(status: status, preview_card: preview_card)
     end
 
     it 'updates text, resets card, saves edit history' do
@@ -191,7 +191,7 @@ RSpec.describe UpdateStatusService do
     let(:preview_card) { Fabricate(:preview_card) }
 
     before do
-      PreviewCardsStatus.create(status: status, preview_card: preview_card)
+      PreviewCardsStatus.attach!(status: status, preview_card: preview_card)
     end
 
     it 'updates content warning and saves history' do

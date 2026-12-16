@@ -286,7 +286,7 @@ module FollowRequests
     Qsql.source.transaction do |db, transaction|
       next unless FollowRequestQueries::Delete.call(db, **identity_binds(request), uri: request.uri).positive?
 
-      Notification.for_activity(request)&.destroy
+      Notifications.remove_activity(request)
       enroll(request, destroyed: true)
       transaction.after_commit { yield request } if block_given?
       request

@@ -17,7 +17,8 @@ RSpec.describe Invite do
       invite = Fabricate(:invite)
       registrations = Array.new(2) { Fabricate(:user, invite:) }
       expect(registrations.map { |user| user.reload.invite }).to eq([invite, invite])
-      expect(invite.reload.uses).to eq(2)
+      expect(described_class.find(invite.id).uses).to eq(2)
+      expect(invite.uses).to eq(2)
       expect(registrations).not_to include(invite.user)
     end
   end
@@ -73,24 +74,23 @@ RSpec.describe Invite do
     end
   end
 
-  describe 'Callbacks' do
-    describe 'Setting the invite code' do
-      context 'when creating a new record' do
-        subject { Fabricate.build :invite }
+  describe 'Setting the invite code' do
+    context 'when creating a new record' do
+      it 'sets a code value' do
+        user = Fabricate(:user)
+        invite = described_class.create_for_user(user, max_uses: nil, expires_at: nil)
 
-        it 'sets a code value' do
-          expect { subject.save }
-            .to change(subject, :code).from(be_blank).to(be_present)
-        end
+        expect(invite.code).to be_present
+        expect(described_class.find(invite.id).code).to eq(invite.code)
       end
+    end
 
-      context 'when updating a record' do
-        subject { Fabricate :invite }
+    context 'when expiring a record' do
+      subject { Fabricate :invite }
 
-        it 'does not change the code value' do
-          expect { subject.update(max_uses: 123_456) }
-            .to not_change(subject, :code)
-        end
+      it 'does not change the code value' do
+        expect { subject.expire! }.to not_change { described_class.find(subject.id).code }
+        expect(subject.expired?).to be true
       end
     end
   end

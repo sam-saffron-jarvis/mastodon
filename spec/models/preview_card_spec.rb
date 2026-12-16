@@ -9,9 +9,9 @@ RSpec.describe PreviewCard do
       first = Fabricate(:preview_card)
       second = Fabricate(:preview_card)
       unrelated = Fabricate(:preview_card)
-      PreviewCardsStatus.create!(status: status, preview_card: first)
-      PreviewCardsStatus.create!(status: status, preview_card: second)
-      PreviewCardsStatus.create!(status: Fabricate(:status), preview_card: unrelated)
+      PreviewCardsStatus.attach!(status: status, preview_card: first)
+      PreviewCardsStatus.attach!(status: status, preview_card: second)
+      PreviewCardsStatus.attach!(status: Fabricate(:status), preview_card: unrelated)
 
       expect(described_class.linked_urls_for_status(status.id)).to contain_exactly(first.url, second.url)
     end

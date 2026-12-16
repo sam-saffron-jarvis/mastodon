@@ -9,7 +9,8 @@ module Posting::Edit
   def self.call(status, editor_id:, options:)
     Status.write do |db, transaction|
       status.lock_for_edit!(db)
-      Posting::History.capture_baseline(status)&.save!
+      baseline = Posting::History.capture_baseline(status)
+      Posting::History.append!(baseline) if baseline
       media_changed = options.key?(:media_ids) && Posting::EditMedia.call(db, status, ids: options[:media_ids], attributes: options[:media_attributes])
       poll = Posting::EditPoll.call(status, options[:poll]) if options.key?(:poll)
       assign_attributes(status, options)

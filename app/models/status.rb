@@ -534,7 +534,7 @@ class Status
   def preview_cards_status
     return @preview_cards_status if defined?(@preview_cards_status)
 
-    @preview_cards_status = id && PreviewCardsStatus.find_by(status_id: id)
+    @preview_cards_status = id && PreviewCardsStatus.for_status(id)
   end
 
   def preload_preview_cards_status(record)
@@ -572,7 +572,7 @@ class Status
     return [] unless persisted?
 
     self.class.read { |db| StatusGraphQueries::StatusEditsForStatus.call(db, status_id: id) }
-      .map { |row| StatusEdit.instantiate(row.to_h).preload_status(self) }
+      .map { |row| StatusEdit.from_row(row.to_h).preload_status(self) }
   end
 
   def reblogs
@@ -1221,10 +1221,6 @@ class Status
     self.local = account.local? if account
   end
 
-  def set_poll_id
-    update_column(:poll_id, @preloadable_poll.id)
-  end
-
   def validate_visibility_value
     unless visibility_value.is_a?(Integer) && visibility_value >= 0 && visibility_value < VISIBILITIES.size
       errors.add(:visibility, :inclusion)
@@ -1266,6 +1262,4 @@ class Status
     attrs[:status_id] = id
     @preloadable_poll = Poll.new(attrs, account: poll_account, status: self)
   end
-
-  def validate_text_presence_placeholder; end
 end

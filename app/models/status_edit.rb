@@ -18,7 +18,8 @@
 #  status_id                    :bigint(8)        not null
 #
 class StatusEdit
-  include StatusGraph::Record
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
   class PreservedMediaAttachment < ActiveModelSerializers::Model
     attributes :media_attachment, :description
@@ -78,36 +79,40 @@ class StatusEdit
   end
 
   class << self
-    def count
-      read { |db| StatusGraphQueries::CountStatusEdits.call(db) }
-    end
-
-    def find_one(id)
-      cast = cast_id(id)
-      row = (read { |db| StatusGraphQueries::FindStatusEdit.call(db, id: cast) } if cast)
-      return instantiate(row.to_h.stringify_keys) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find StatusEdit with 'id'=#{id.inspect}"
-    end
-
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
+    def from_row(attributes)
+      attrs = attributes.to_h.transform_keys(&:to_s)
+      new(attrs.slice(*attribute_names))
     end
   end
 
+  def persisted? = !id.nil?
+  def new_record? = id.nil?
+  def destroyed? = false
+
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    @attributes.write_from_user(attribute.to_s, value)
+  end
+
+  def ==(other)
+    other.is_a?(StatusEdit) && !id.nil? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [StatusEdit, id].hash
+  end
+
+  def read_attribute_for_serialization(attribute)
+    public_send(attribute)
+  end
+
   def local? = status&.local?
-  def sensitive? = !!self[:sensitive]
-  def rate_limit? = !!self[:rate_limit]
+  def sensitive? = !!sensitive
+  def rate_limit? = !!rate_limit
   def application = status&.application
   def edited? = status&.edited?
   def edited_at = status&.edited_at
@@ -157,46 +162,4 @@ class StatusEdit
 
   def proper = self
   def reblog? = false
-
-  def save(**options)
-    validate = options.fetch(:validate, true)
-    now = Time.now.utc
-    self.created_at ||= now
-    self.updated_at = now
-    return false if validate && !valid?
-
-    self.class.write do |db, transaction|
-      persist_belongs_to_records!([@status, @account])
-      self.status_id = @status.id if @status&.id
-      self.account_id = @account.id if @account&.id
-      binds = {
-        media_descriptions: media_descriptions, ordered_media_attachment_ids: ordered_media_attachment_ids,
-        poll_options: poll_options, sensitive: sensitive, spoiler_text: spoiler_text || '',
-        text: text || '', account_id: account_id, quote_id: quote_id, status_id: status_id,
-        created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6),
-      }
-      row = StatusGraphQueries::InsertStatusEdit.call(db, **binds)
-      assign_attributes(row.to_h)
-      mark_persisted
-
-      if rate_limit? && account&.local?
-        limiter = RateLimiter.new(account, family: :statuses)
-        limiter.record!
-        transaction.after_rollback { limiter.rollback! }
-      end
-      true
-    end
-  end
-
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
-
-    true
-  end
-
-  def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteStatusEdit.call(db, id: id) } if persisted?
-    mark_destroyed
-    self
-  end
 end

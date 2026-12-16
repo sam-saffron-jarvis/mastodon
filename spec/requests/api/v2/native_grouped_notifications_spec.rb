@@ -279,7 +279,7 @@ RSpec.describe 'Grouped notification pages' do
     NotificationPolicy.create!(account: viewer, for_not_following: :filter)
     mention = Fabricate(:mention, account: viewer)
     NotifyService.new.call(viewer, :mention, mention)
-    notification = Notification.for_activity(mention)
+    notification = Notifications.for_activity(mention)
     expect(notification.account_id).to eq(viewer.id)
     expect(notification).to be_filtered
 
@@ -320,7 +320,7 @@ RSpec.describe 'Grouped notification pages' do
   end
 
   it 'projects ordinary occurrences and only loads the historical sample of grouped senders' do
-    expect(Notification).not_to receive(:instantiate)
+    expect(Notification).not_to receive(:new)
     events = capture_notifications('sql.qsql') do
       read_notifications({ types: %w(follow), grouped_types: %w(follow) })
     end
@@ -333,7 +333,8 @@ RSpec.describe 'Grouped notification pages' do
 
   it 'projects both a reaction and its target without fetching a writable notification, post or counters' do
     target_id = rows[:first_favourite].activity.status_id
-    [Notification, Status, StatusStat].each { |model| expect(model).not_to receive(:instantiate) }
+    expect(Notification).not_to receive(:new)
+    [Status, StatusStat].each { |model| expect(model).not_to receive(:instantiate) }
 
     result = page({ types: %w(favourite), grouped_types: %w(favourite) })
 

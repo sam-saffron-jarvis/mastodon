@@ -20,7 +20,7 @@ RSpec.describe 'Account unfollow effects', :clean_committed_records, use_transac
   it 'cleans up of the follow, associated list membership, notification and endorsement', :aggregate_failures do
     follow = actor.follow!(target)
     pin = AccountPin.create!(account: actor, target_account: target)
-    notification = Notification.create!(account: target, activity: follow, type: :follow)
+    notification = Fabricate(:notification, account: target, activity: follow, type: :follow)
     list = Fabricate(:list, account: actor)
     membership = Lists::Membership.create!(list:, account: target)
 
@@ -29,7 +29,7 @@ RSpec.describe 'Account unfollow effects', :clean_committed_records, use_transac
     expect(response.parsed_body).to include(following: false, requested: false, endorsed: false)
     expect(Follow.lookup(follow.id)).to be_nil
     expect(AccountPin.exists?(pin.id)).to be(false)
-    expect(Notification.exists?(notification.id)).to be(false)
+    expect(Notifications.exists?(notification.id)).to be(false)
     expect(Lists::Membership.exists?(id: membership.id)).to be(false)
     expect(actor.reload.following_count).to eq(0)
     expect(target.reload.followers_count).to eq(0)
@@ -43,12 +43,12 @@ RSpec.describe 'Account unfollow effects', :clean_committed_records, use_transac
 
     it 'removes only the pending request with no feed or delivery effects', :aggregate_failures do
       pending_request = actor.request_follow!(target)
-      notification = Notification.create!(account: target, activity: pending_request, type: :follow_request)
+      notification = Fabricate(:notification, account: target, activity: pending_request, type: :follow_request)
 
       request_unfollow
       expect(response.parsed_body).to include(following: false, requested: false)
       expect(FollowRequests.find(pending_request.id)).to be_nil
-      expect(Notification.exists?(notification.id)).to be(false)
+      expect(Notifications.exists?(notification.id)).to be(false)
       expect(UnmergeWorker).to_not have_received(:perform_async)
       expect(ActivityPub::DeliveryWorker).to_not have_received(:perform_async)
     end

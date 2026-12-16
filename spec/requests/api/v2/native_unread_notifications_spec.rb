@@ -70,7 +70,7 @@ RSpec.describe 'Grouped unread notifications' do
                else
                  Fabricate(:status, account: from_account)
                end
-    Notification.create!(account: user.account, activity:, type:, group_key:, filtered:)
+    Fabricate(:notification, account: user.account, activity:, type:, group_key:, filtered:)
   end
 
   def unread_count(**params)

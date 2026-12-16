@@ -489,7 +489,7 @@ class Follow
     return self if destroyed?
 
     self.class.transaction do |db, transaction|
-      Notification.for_activity(self)&.destroy
+      Notifications.remove_activity(self)
       affected = Queries::Delete.call(db, id:)
       if affected.positive?
         AccountPinQueries::DeletePair.call(db, account_id:, target_account_id:)

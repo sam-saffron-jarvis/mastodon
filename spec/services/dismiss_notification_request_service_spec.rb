@@ -10,7 +10,7 @@ RSpec.describe DismissNotificationRequestService do
 
     it 'destroys the request and queues a worker', :aggregate_failures do
       expect { described_class.new.call(request) }
-        .to change(request, :destroyed?).to(true)
+        .to change { NotificationRequests.exists?(request.id) }.from(true).to(false)
 
       expect(FilteredNotificationCleanupWorker)
         .to have_enqueued_sidekiq_job(receiver.id, sender.id)

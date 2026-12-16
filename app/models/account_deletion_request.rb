@@ -71,12 +71,6 @@ class AccountDeletionRequest
       write(DELETE_BY_ACCOUNT_LABEL) { |db| AccountDeletionRequestQueries::DeleteByAccountId.call(db, account_id:) }
     end
 
-    def create(attributes = {})
-      record = new(attributes)
-      record.save
-      record
-    end
-
     def create!(attributes = {})
       record = new(attributes)
       record.save!
@@ -94,10 +88,6 @@ class AccountDeletionRequest
     @destroyed = false
     super(attributes || {})
   end
-
-  def new_record? = @new_record == true
-  def persisted? = !new_record?
-  def destroyed? = @destroyed == true
 
   def [](attribute)
     @attributes.fetch_value(attribute.to_s)
@@ -122,15 +112,6 @@ class AccountDeletionRequest
     created_at + DELAY_TO_DELETION
   end
 
-  def save
-    return false unless valid?
-
-    save!
-    true
-  rescue Mastodon::Persistence::RecordInvalid
-    false
-  end
-
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
@@ -148,15 +129,11 @@ class AccountDeletionRequest
   end
 
   def destroy
-    return if new_record? || @destroyed
+    return if @new_record || @destroyed
 
     self.class.write(DELETE_LABEL) { |db| AccountDeletionRequestQueries::Delete.call(db, id:) }
     @destroyed = true
     self
-  end
-
-  def destroy!
-    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'AccountDeletionRequest was not destroyed')
   end
 
   def reload(*)
@@ -168,10 +145,6 @@ class AccountDeletionRequest
     @new_record = false
     @destroyed = false
     self
-  end
-
-  def to_param
-    id&.to_s
   end
 
   def ==(other)

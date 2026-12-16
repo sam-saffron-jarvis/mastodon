@@ -26,7 +26,7 @@ RSpec.describe 'Accounts in grouped notifications' do
     end
 
     def favourite_notifications
-      @favourites.map { |activity| Notification.for_activity(activity) }
+      @favourites.map { |activity| Notifications.for_activity(activity) }
     end
 
     it_behaves_like 'forbidden for wrong scope', 'write write:notifications'

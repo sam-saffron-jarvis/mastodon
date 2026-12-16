@@ -112,7 +112,7 @@ RSpec.describe ActivityPub::NoteSerializer do
     let(:preview_card) { Fabricate(:preview_card) }
 
     before do
-      PreviewCardsStatus.create(status: parent, preview_card: preview_card)
+      PreviewCardsStatus.attach!(status: parent, preview_card: preview_card)
     end
 
     it 'has the expected shape (using FEP-8967)' do

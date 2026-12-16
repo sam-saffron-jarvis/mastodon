@@ -18,7 +18,6 @@ class AccountDomainBlock
   extend ActiveModel::Naming
 
   INSERT_LABEL = 'AccountDomainBlockQueries::Insert'.freeze
-  UPDATE_LABEL = 'AccountDomainBlockQueries::Update'.freeze
   DELETE_LABEL = 'AccountDomainBlockQueries::Delete'.freeze
   IMPORT_BATCH_SIZE = 1_000
 
@@ -201,17 +200,9 @@ class AccountDomainBlock
 
     persist_assigned_association(:account, :account_id) if account_id.nil?
     now = Time.now.utc
-    row = if new_record?
-            self.class.write(INSERT_LABEL) do |db|
-              AccountDomainBlockQueries::Insert.call(db, domain: domain.to_s, account_id:, created_at: now, updated_at: now)
-            end
-          else
-            self.class.write(UPDATE_LABEL) do |db|
-              AccountDomainBlockQueries::Update.call(db, id:, domain: domain.to_s, account_id:, updated_at: now)
-            end
-          end
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDomainBlock with 'id'=#{id.inspect}" unless row
-
+    row = self.class.write(INSERT_LABEL) do |db|
+      AccountDomainBlockQueries::Insert.call(db, domain: domain.to_s, account_id:, created_at: now, updated_at: now)
+    end
     assign_row(row)
     self.class.invalidate_block_caches(account_id, domain)
     self
@@ -229,18 +220,6 @@ class AccountDomainBlock
 
   def destroy!
     destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'AccountDomainBlock was not destroyed')
-  end
-
-  def reload(*)
-    row = self.class.read { |db| AccountDomainBlockQueries::Find.call(db, id:) }
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountDomainBlock with 'id'=#{id.inspect}" unless row
-
-    assign_row(row)
-    self
-  end
-
-  def to_param
-    id&.to_s
   end
 
   def ==(other)

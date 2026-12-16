@@ -16,16 +16,16 @@ module NotificationFixtureHelpers
   # These examples populate small inboxes. Read the stored rows independently
   # of the endpoint's visibility, pagination and grouping logic.
   def stored_notifications(account)
-    Notification.read { |db| Queries::FixtureInbox.call(db, account_id: account.id) }
+    Notifications.read { |db| Queries::FixtureInbox.call(db, account_id: account.id) }
   end
 
   def stored_notification_count(account)
-    Notification.read { |db| Queries::InboxCount.call(db, account_id: account.id) }
+    Notifications.read { |db| Queries::InboxCount.call(db, account_id: account.id) }
   end
 
   def seed_pending_request(account_id:, from_account_id:, notifications_count:)
     now = Time.current.floor(6)
-    NotificationRequest.write do |db|
+    Notifications.write do |db|
       NotificationRequestQueries::Insert.call(db, account_id:, from_account_id:, notifications_count:,
                                               created_at: now, updated_at: now, last_status_id: nil)
     end

@@ -16,8 +16,11 @@
 #  from_account_id :bigint(8)        not null
 #
 
+# Value object for a notification occurrence. Reads and writes are named
+# operations in Notifications and NotificationInbox.
 class Notification
-  include StatusGraph::Record
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
   LEGACY_TYPE_CLASS_MAP = {
     'Mention' => :mention,
@@ -75,92 +78,12 @@ class Notification
       stored_type.presence&.to_sym || LEGACY_TYPE_CLASS_MAP[activity_type]
     end
 
-    def instantiate(attributes = {})
-      record = new(attributes || {}, _from_row: true)
-      record.send(:mark_persisted)
-      record
-    end
-
-    def find_one(id)
-      cast = cast_id(id)
-      row = (read { |db| NotificationQueries::Find.call(db, id: cast) } if cast)
-      return from_row(row) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}"
-    end
-
-    def for_activity(activity)
-      return unless activity&.id
-
-      row = read { |db| NotificationQueries::LatestForActivity.call(db, activity_id: activity.id, activity_type: activity_type_for(activity)) }
-      from_row(row) if row
-    end
-
-    def latest_quote_notification
-      row = read { |db| NotificationQueries::LatestQuote.call(db) }
-      from_row(row) if row
-    end
-
-    def destroy_for_activity(activity)
-      NotificationDelivery::Removal.for_activity(activity.id, activity_type_for(activity))
-    end
-
-    def destroy_received_by(account_id)
-      NotificationDelivery::Removal.for_recipient(account_id)
-    end
-
-    def each_sent_by(from_account_id)
-      return enum_for(__method__, from_account_id) unless block_given?
-
-      NotificationDelivery::Removal.each_batch(NotificationQueries::SenderBatch, from_account_id:) do |rows|
-        rows.each { |row| yield from_row(row) }
-      end
-    end
-
     def activity_type_for(activity)
       case activity
       when FavouriteEntry then FavouriteEntry::ACTIVITY_TYPE
       when FollowRequests::Request then FollowRequests::ACTIVITY_TYPE
       else activity.class.name
       end
-    end
-
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
-    end
-
-    def exists?(id)
-      cast = cast_id(id)
-      cast ? !read { |db| NotificationQueries::ExistsById.call(db, id: cast) }.nil? : false
-    end
-
-    def count
-      read { |db| NotificationQueries::Count.call(db) }
-    end
-
-    def from_row(row)
-      instantiate(
-        id: row.id,
-        account_id: row.account_id,
-        from_account_id: row.from_account_id,
-        activity_id: row.activity_id,
-        activity_type: row.activity_type,
-        filtered: row.filtered,
-        group_key: row.group_key,
-        type: row.type,
-        created_at: row.created_at,
-        updated_at: row.updated_at
-      )
     end
 
     def preload_cache_collection_target_statuses(notifications, &block)
@@ -218,18 +141,18 @@ class Notification
     end
   end
 
-  def initialize(attributes = nil, _from_row: false, **kwargs)
+  def initialize(attributes = nil, hydrated: false, **kwargs)
     attrs = {}
     (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
     kwargs.each { |key, value| attrs[key.to_s] = value }
     account = attrs.delete('account')
     from_account = attrs.delete('from_account')
     activity = attrs.delete('activity')
-    super(attrs)
+    super(attrs.transform_keys(&:to_sym).slice(*self.class.attribute_names.map(&:to_sym)))
     self.account = account if account
     self.from_account = from_account if from_account
     self.activity = activity if activity
-    set_from_account unless _from_row || !new_record?
+    set_from_account unless hydrated
   end
 
   def account=(value)
@@ -277,7 +200,7 @@ class Notification
   def from_account
     return @from_account if defined?(@from_account)
 
-    set_from_account if new_record? && from_account_id.nil?
+    set_from_account if from_account_id.nil? && activity_type.present?
     @from_account = from_account_id && Account.find_by(id: from_account_id)
   end
 
@@ -319,22 +242,6 @@ class Notification
   def favourite=(entry)
     @favourite_id = activity_id
     @favourite = entry
-  end
-
-  def reload
-    row = self.class.read { |db| NotificationQueries::Find.call(db, id: id) }
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Notification with 'id'=#{id.inspect}" unless row
-
-    assign_row(row)
-    %i(
-      @activity_record @favourite @favourite_id @from_account
-      @status @mention @follow @poll @report @account_relationship_severance_event
-      @account_warning @generated_annual_report @quote @collection_item @collection
-    ).each do |name|
-      remove_instance_variable(name) if instance_variable_defined?(name)
-    end
-    mark_persisted
-    self
   end
 
   def target_status
@@ -445,112 +352,7 @@ class Notification
     preload_status(record)
   end
 
-  def save(validate: true)
-    return false unless new_record?
-
-    set_from_account if from_account_id.nil?
-    save_built_associations!
-    return false if validate && !valid?
-
-    insert_record
-    true
-  end
-
-  def save!
-    save || raise(Mastodon::Persistence::RecordInvalid, self)
-    true
-  end
-
-  def reassign_sender!(sender_id)
-    row = write do |db|
-      NotificationQueries::Update.call(db, id:, previous_sender_id: from_account_id, from_account_id: sender_id, updated_at: Time.current.floor(6))
-    end
-    return unless row
-
-    assign_row(row)
-    remove_instance_variable(:@from_account) if defined?(@from_account)
-    self
-  end
-
-  def destroy
-    return self unless persisted?
-
-    NotificationDelivery::Removal.one(id:, account_id:)
-    mark_destroyed
-    self
-  end
-
-  def destroy!
-    destroy || raise(Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy Notification', self))
-  end
-
-  private
-
-  def save_built_associations!
-    if @account && @account.respond_to?(:new_record?) && @account.new_record? && account_id.nil?
-      @account.save!
-      self.account_id = @account.id
-    end
-    if @from_account && @from_account.respond_to?(:new_record?) && @from_account.new_record? && from_account_id.nil?
-      @from_account.save!
-      self.from_account_id = @from_account.id
-    end
-  end
-
-  def activity_class
-    case activity_type
-    when 'Status' then Status
-    when 'Mention' then Mention
-    when 'Follow' then Follow
-    when 'Poll' then Poll
-    when 'Report' then Report
-    when 'Quote' then Quote
-    when 'Collection' then ::Collection
-    when 'CollectionItem' then CollectionItem
-    when 'Account' then Account
-    when 'AccountRelationshipSeveranceEvent' then AccountRelationshipSeveranceEvent
-    when 'AccountWarning' then AccountWarning
-    end
-  end
-
-  def assign_row(row)
-    self.id = row.id
-    self.account_id = row.account_id
-    self.from_account_id = row.from_account_id
-    self.activity_id = row.activity_id
-    self.activity_type = row.activity_type
-    self.filtered = row.filtered
-    self.group_key = row.group_key
-    self.type = row.type
-    self.created_at = row.created_at
-    self.updated_at = row.updated_at
-  end
-
-  def insert_record
-    now = Time.current.floor(6)
-    self.created_at ||= now
-    self.updated_at = now
-    row = write do |db|
-      NotificationQueries::Insert.call(
-        db,
-        account_id: account_id,
-        from_account_id: from_account_id,
-        activity_type: activity_type,
-        activity_id: activity_id,
-        type: @stored_type,
-        filtered: filtered?,
-        group_key: group_key,
-        created_at: created_at,
-        updated_at: updated_at
-      )
-    end
-    assign_row(row)
-    mark_persisted
-    self
-  end
-
   def set_from_account
-    return unless new_record?
     return if activity_type.blank? && !defined?(@activity_record)
 
     case activity_type
@@ -575,13 +377,54 @@ class Notification
     end
   end
 
+  def read_attribute_for_serialization(attribute)
+    public_send(attribute)
+  end
+
+  def [](attribute)
+    public_send(attribute)
+  end
+
+  def persisted? = !id.nil?
+
+  def to_param
+    id&.to_s
+  end
+
+  def ==(other)
+    return true if equal?(other)
+    return false unless other.is_a?(Notification)
+    return false if id.nil?
+
+    other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [Notification, id].hash
+  end
+
+  private
+
+  def activity_class
+    case activity_type
+    when 'Status' then Status
+    when 'Mention' then Mention
+    when 'Follow' then Follow
+    when 'Poll' then Poll
+    when 'Report' then Report
+    when 'Quote' then Quote
+    when 'Collection' then ::Collection
+    when 'CollectionItem' then CollectionItem
+    when 'Account' then Account
+    when 'AccountRelationshipSeveranceEvent' then AccountRelationshipSeveranceEvent
+    when 'AccountWarning' then AccountWarning
+    end
+  end
+
   def quoted_update_sender_id
     return unless activity.is_a?(Status) && activity.id
 
-    self.class.read { |db| NotificationDelivery::Queries::QuotedUpdateSenderId.call(db, status_id: activity.id) }
-  end
-
-  def write(&block)
-    self.class.write(&block)
+    Notifications.read { |db| NotificationDelivery::Queries::QuotedUpdateSenderId.call(db, status_id: activity.id) }
   end
 end

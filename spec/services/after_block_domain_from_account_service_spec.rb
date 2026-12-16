@@ -10,7 +10,7 @@ RSpec.describe AfterBlockDomainFromAccountService do
   let(:alice) { Fabricate(:account, username: 'alice') }
 
   before do
-    NotificationPermission.create!(account: alice, from_account: wolf)
+    NotificationPermission.grant!(account_id: alice.id, from_account_id: wolf.id)
 
     wolf.follow!(alice)
     alice.follow!(dog)
@@ -42,13 +42,13 @@ RSpec.describe AfterBlockDomainFromAccountService do
     removed_notification = Fabricate(:notification, account: alice, activity: removed_follow)
     subdomain_notification = Fabricate(:notification, account: alice, activity: subdomain_follow)
     other_notification = Fabricate(:notification, account: another_recipient, activity: other_follow)
-    NotificationPermission.create!(account: another_recipient, from_account: wolf)
+    NotificationPermission.grant!(account_id: another_recipient.id, from_account_id: wolf.id)
 
     subject.call(alice, 'evil.org')
 
-    expect(Notification.find_by(id: removed_notification.id)).to be_nil
-    expect(Notification.find(subdomain_notification.id)).to eq(subdomain_notification)
-    expect(Notification.find(other_notification.id)).to eq(other_notification)
+    expect(Notifications.lookup(removed_notification.id)).to be_nil
+    expect(Notifications.find(subdomain_notification.id)).to eq(subdomain_notification)
+    expect(Notifications.find(other_notification.id)).to eq(other_notification)
     expect(subdomain.following?(alice)).to be(true)
     expect(wolf.following?(another_recipient)).to be(true)
     expect(NotificationPermission.allowed?(another_recipient.id, wolf.id)).to be(true)

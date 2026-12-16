@@ -32,7 +32,7 @@ class NotifyService < BaseService
 
     notification.filtered = disposition.filter?
     notification.group_key = NotificationDelivery::GroupKey.for(notification)
-    notification.save!
+    Notifications.record!(notification)
 
     # The underlying activity can be missing after the write.
     return if notification.activity.nil?
@@ -51,11 +51,9 @@ class NotifyService < BaseService
   def record_request(notification)
     return unless %i(mention quote).include?(notification.type)
 
-    account_id = notification.account_id
-    from_account_id = notification.from_account_id
-    request = NotificationRequests.from_sender(account_id, from_account_id) || NotificationRequest.new(account_id:, from_account_id:)
-    request.last_status_id = notification.target_status.id
-    request.save
+    NotificationRequests.record_filtered!(account_id: notification.account_id,
+                                           from_account_id: notification.from_account_id,
+                                           last_status_id: notification.target_status.id)
   end
 
   def deliver(notification, recipient, user)

@@ -14,15 +14,15 @@ RSpec.describe 'Clearing v2 notifications' do
     sign_in(session_user)
     Fabricate(:notification, account: user.account, activity: status, type: :mention, filtered: true)
     foreign = Fabricate(:notification, account: session_user.account)
-    pending = NotificationRequest.create!(account: user.account, from_account: sender, last_status: status)
+    pending = Fabricate(:notification_request, account: user.account, from_account: sender, last_status: status)
 
     post "/api/v2/notifications/clear?account_id=#{foreign.account_id}", headers: headers
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to eq({})
     expect(stored_notification_count(user.account)).to be_zero
-    expect(Notification.exists?(foreign.id)).to be(true)
-    expect(pending.reload.notifications_count).to eq(1)
+    expect(Notifications.exists?(foreign.id)).to be(true)
+    expect(NotificationRequests.find(pending.id).notifications_count).to eq(1)
   end
 
   context 'with a read-only token' do
@@ -34,7 +34,7 @@ RSpec.describe 'Clearing v2 notifications' do
       post '/api/v2/notifications/clear', headers: headers
 
       expect(response).to have_http_status(:forbidden)
-      expect(Notification.exists?(notice.id)).to be(true)
+      expect(Notifications.exists?(notice.id)).to be(true)
     end
   end
 end

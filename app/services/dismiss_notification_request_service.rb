@@ -3,6 +3,6 @@
 class DismissNotificationRequestService < BaseService
   def call(request)
     FilteredNotificationCleanupWorker.perform_async(request.account_id, request.from_account_id)
-    request.destroy!
+    NotificationRequests.dismiss!(request)
   end
 end

@@ -70,20 +70,20 @@ RSpec.describe Mention do
       with_standalone_writer do |source|
         source.transaction do
           mention.destroy
-          expect(Notification.find_by(id: notification.id)).to be_nil
+          expect(Notifications.lookup(notification.id)).to be_nil
           expect(described_class.find_by(id: mention.id)).to be_nil
           raise Mastodon::Persistence::Rollback
         end
 
         expect(mention).to be_persisted
         expect(described_class.find_by(id: mention.id)).to eq(mention)
-        expect(Notification.find_by(id: notification.id)).to eq(notification)
+        expect(Notifications.lookup(notification.id)).to eq(notification)
         mention.destroy
       end
 
       expect(described_class.find_by(id: mention.id)).to be_nil
-      expect(Notification.find_by(id: notification.id)).to be_nil
-      expect(Notification.find_by(id: other.id)).to eq(other)
+      expect(Notifications.lookup(notification.id)).to be_nil
+      expect(Notifications.lookup(other.id)).to eq(other)
     end
   end
 end

@@ -30,17 +30,4 @@ module AccountRelationshipSeveranceEventQueries
     {account_counts}
     RETURNING id, followers_count, following_count, created_at, updated_at
   SQL
-  InsertWithId = one <<~SQL
-    INSERT INTO account_relationship_severance_events (id, followers_count, following_count, created_at, updated_at, account_id, relationship_severance_event_id)
-    SELECT :id, counts.followers_count, counts.following_count, :created_at, :updated_at, :account_id, :relationship_severance_event_id
-    {account_counts}
-    RETURNING id, followers_count, following_count, created_at, updated_at
-  SQL
-  UpdateAll = one <<~SQL
-    UPDATE account_relationship_severance_events SET followers_count = :followers_count,
-      following_count = :following_count, updated_at = :updated_at, account_id = :account_id,
-      relationship_severance_event_id = :relationship_severance_event_id
-    WHERE id = :id RETURNING id, updated_at
-  SQL
-  Delete = exec 'DELETE FROM account_relationship_severance_events WHERE id = :id'
 end

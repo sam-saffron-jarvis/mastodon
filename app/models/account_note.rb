@@ -164,7 +164,6 @@ class AccountNote
     @new_record = true
     @destroyed = false
     super()
-    @original_values = tracked_values
     assign_attributes(attributes) if attributes
   end
 
@@ -192,8 +191,6 @@ class AccountNote
     remove_instance_variable(:@target_account) if defined?(@target_account) && previous_id != target_account_id
   end
 
-  def changed? = @original_values != tracked_values
-
   def account
     return @account if defined?(@account)
 
@@ -218,21 +215,11 @@ class AccountNote
     @target_account = value
   end
 
-  def save
-    return false unless valid?
-
-    save!
-    true
-  rescue Mastodon::Persistence::RecordInvalid
-    false
-  end
-
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     persist_assigned_association(:account, :account_id) if account_id.nil?
     persist_assigned_association(:target_account, :target_account_id) if target_account_id.nil?
-    return self if persisted? && !changed?
 
     now = Time.now.utc.floor(6)
     row = if new_record?
@@ -252,8 +239,10 @@ class AccountNote
   end
 
   def change_comment!(comment)
+    return self if persisted? && comment.to_s == self.comment.to_s
+
     self.comment = comment
-    save! if changed?
+    save!
     self
   end
 
@@ -266,20 +255,12 @@ class AccountNote
     self
   end
 
-  def destroy!
-    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'AccountNote was not destroyed')
-  end
-
   def reload(*)
     row = self.class.read { |db| AccountNoteQueries::Find.call(db, id:) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountNote with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
     self
-  end
-
-  def to_param
-    id&.to_s
   end
 
   def ==(other)
@@ -304,11 +285,8 @@ class AccountNote
     errors.add(:account_id, :taken) if exists
   end
 
-  def tracked_values = [account_id, target_account_id, comment&.dup]
-
   def mark_persisted!
     @new_record = false
-    @original_values = tracked_values
   end
 
   def assign_row(row)
@@ -316,6 +294,5 @@ class AccountNote
     assign_attributes(attrs.slice(*self.class.attribute_names))
     @new_record = false
     @destroyed = false
-    @original_values = tracked_values
   end
 end

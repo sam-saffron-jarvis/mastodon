@@ -5,12 +5,15 @@ module NotificationDelivery::Removal
 
   # Reconcile the sender on the row actually deleted, not a stale snapshot.
   # A missing (or foreign) ID performs no request write.
-  def self.one(id:, account_id:)
-    Notification.write do |db|
+  # A dependent may already have been dismissed. Direct inbox dismissal
+  # still needs to distinguish missing from deleted for its 404 response.
+  def self.one(id:, account_id:, missing_ok: false)
+    Notifications.write do |db|
       deleted = NotificationQueries::Delete.call(db, id:, account_id:)
-      next false unless deleted
+      next missing_ok unless deleted
 
-      NotificationRequests.from_sender(account_id, deleted.from_account_id)&.reconcile_after_removal(db)
+      request = NotificationRequests.from_sender(account_id, deleted.from_account_id)
+      NotificationRequests.reconcile_after_removal(db, request) if request
       true
     end
   end
@@ -35,7 +38,7 @@ module NotificationDelivery::Removal
     loop do
       statement = before_id ? query.variant(:before) : query
       binds = before_id ? scope.merge(before_id:) : scope
-      rows = Notification.read { |db| statement.call(db, **binds, limit: BATCH_SIZE) }
+      rows = Notifications.read { |db| statement.call(db, **binds, limit: BATCH_SIZE) }
       break if rows.empty?
 
       yield rows

@@ -22,7 +22,7 @@ module Quotes::Persistence
   end
 
   def self.delete(db, quote)
-    Notification.destroy_for_activity(quote)
+    Notifications.destroy_for_activity(quote)
     Quotes::Queries::DeleteQuote.call(db, id: quote.id).positive?
   end
 

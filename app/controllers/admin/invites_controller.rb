@@ -12,10 +12,9 @@ module Admin
     def create
       authorize :invite, :create?
 
-      @invite      = Invite.new(resource_params)
-      @invite.user = current_user
+      @invite = Invite.create_for_user(current_user, resource_params)
 
-      if @invite.save
+      if @invite.persisted?
         redirect_to admin_invites_path
       else
         @invites = filtered_invites

@@ -33,8 +33,8 @@ RSpec.describe FilteredNotificationCleanupWorker do
 
       described_class.new.perform(recipient.id, [sender.id, sender.id])
 
-      expect(Notification.exists?(visible.id)).to be(true)
-      expect(Notification.exists?(foreign.id)).to be(true)
+      expect(Notifications.exists?(visible.id)).to be(true)
+      expect(Notifications.exists?(foreign.id)).to be(true)
       expect(notifications_from(sender).map(&:id)).to eq([visible.id])
     end
 

@@ -1651,7 +1651,11 @@ class User
   end
 
   def increment_invite_uses
-    invite&.increment!(:uses)
+    return unless invite_id
+
+    uses = Invite.write { |db| InviteQueries::IncrementUses.call(db, id: invite_id) }
+    cached = @preloaded[:invite]
+    cached.uses = uses if uses && cached&.id == invite_id
   end
 
   def pending_devise_notifications

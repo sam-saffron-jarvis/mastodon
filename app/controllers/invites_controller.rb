@@ -17,10 +17,9 @@ class InvitesController < ApplicationController
   def create
     authorize :invite, :create?
 
-    @invite      = Invite.new(resource_params)
-    @invite.user = current_user
+    @invite = Invite.create_for_user(current_user, resource_params)
 
-    if @invite.save
+    if @invite.persisted?
       redirect_to invites_path
     else
       @invites = invites

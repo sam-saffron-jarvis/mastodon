@@ -12,7 +12,7 @@ RSpec.describe 'Notification request acceptance' do
 
     expect(response).to have_http_status(:ok)
     expect(NotificationPermission.allowed?(user.account_id, request_record.from_account_id)).to be true
-    expect(NotificationRequest.exists?(request_record.id)).to be false
+    expect(NotificationRequests.exists?(request_record.id)).to be false
     expect(UnfilterNotificationsWorker).to have_enqueued_sidekiq_job(user.account_id, request_record.from_account_id).once
     expect(redis.get("notification_unfilter_jobs:#{user.account_id}")).to eq('1')
     expect(redis.ttl("notification_unfilter_jobs:#{user.account_id}")).to be_between(29.minutes.to_i, 30.minutes.to_i)
@@ -24,7 +24,7 @@ RSpec.describe 'Notification request acceptance' do
     accept_request(foreign)
 
     expect(response).to have_http_status(:not_found)
-    expect(NotificationRequest.exists?(foreign.id)).to be true
+    expect(NotificationRequests.exists?(foreign.id)).to be true
     expect(UnfilterNotificationsWorker.jobs).to be_empty
   end
 
@@ -36,8 +36,8 @@ RSpec.describe 'Notification request acceptance' do
     expect(response).to have_http_status(:ok)
     expect(UnfilterNotificationsWorker.jobs.pluck('args')).to match_array(owned.map { |record| [user.account_id, record.from_account_id] })
     expect(redis.get("notification_unfilter_jobs:#{user.account_id}")).to eq('2')
-    expect(NotificationRequest.exists?(foreign.id)).to be(true)
-    expect(owned.map { |request| NotificationRequest.exists?(request.id) }).to all(be(false))
+    expect(NotificationRequests.exists?(foreign.id)).to be(true)
+    expect(owned.map { |request| NotificationRequests.exists?(request.id) }).to all(be(false))
   end
 
   it 'leaves the request in place if enqueue fails, after the permission and merge counter have been set', :aggregate_failures do
@@ -48,7 +48,7 @@ RSpec.describe 'Notification request acceptance' do
 
     expect(NotificationPermission.allowed?(user.account_id, record.from_account_id)).to be(true)
     expect(redis.get("notification_unfilter_jobs:#{user.account_id}")).to eq('1')
-    expect(NotificationRequest.exists?(record.id)).to be(true)
+    expect(NotificationRequests.exists?(record.id)).to be(true)
   end
 
   def accept_request(record)

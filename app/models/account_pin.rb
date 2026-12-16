@@ -180,15 +180,6 @@ class AccountPin
     self.target_account_id = value&.id
   end
 
-  def save
-    return false unless valid?
-
-    save!
-    true
-  rescue Mastodon::Persistence::RecordInvalid
-    false
-  end
-
   def save!
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
@@ -225,10 +216,6 @@ class AccountPin
 
     assign_row(row)
     self
-  end
-
-  def to_param
-    id&.to_s
   end
 
   def ==(other)

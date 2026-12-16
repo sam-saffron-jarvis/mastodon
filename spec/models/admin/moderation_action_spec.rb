@@ -87,7 +87,7 @@ RSpec.describe Admin::ModerationAction do
       before do
         preview_card = Fabricate(:preview_card)
         statuses.each do |status|
-          PreviewCardsStatus.create!(status:, preview_card:)
+          PreviewCardsStatus.attach!(status:, preview_card:)
         end
       end
 

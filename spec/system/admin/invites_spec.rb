@@ -33,7 +33,7 @@ RSpec.describe 'Admin Invites' do
 
       for_invite(invite) do
         expect { expire_invite }
-          .to change { invite.reload.expired? }.from(false).to(true)
+          .to change { Invite.find(invite.id).expired? }.from(false).to(true)
       end
     end
 

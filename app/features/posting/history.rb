@@ -27,6 +27,36 @@ module Posting::History
   end
 
   def self.record!(status, **options)
-    capture(status, **options).save!
+    append!(capture(status, **options))
+  end
+
+  def self.append!(edit)
+    now = Time.now.utc
+    edit.created_at ||= now
+    edit.updated_at = now
+    Status.write do |db, transaction|
+      row = StatusGraphQueries::InsertStatusEdit.call(
+        db,
+        media_descriptions: edit.media_descriptions,
+        ordered_media_attachment_ids: edit.ordered_media_attachment_ids,
+        poll_options: edit.poll_options,
+        sensitive: edit.sensitive,
+        spoiler_text: edit.spoiler_text || '',
+        text: edit.text || '',
+        account_id: edit.account_id,
+        quote_id: edit.quote_id,
+        status_id: edit.status_id,
+        created_at: edit.created_at.getutc.floor(6),
+        updated_at: edit.updated_at.getutc.floor(6)
+      )
+      edit.assign_attributes(row.to_h)
+
+      if edit.rate_limit? && (account = edit.account)&.local?
+        limiter = RateLimiter.new(account, family: :statuses)
+        limiter.record!
+        transaction.after_rollback { limiter.rollback! }
+      end
+      true
+    end
   end
 end

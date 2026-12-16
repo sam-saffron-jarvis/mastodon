@@ -58,23 +58,35 @@ RSpec.describe UnfavouriteService do
       ApplicationRecord.transaction do
         expect(subject.call(actor, status).id).to eq(favourite.id)
         expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
-        expect(Notification.exists?(notification.id)).to be(false)
+        expect(Notifications.exists?(notification.id)).to be(false)
         expect(status.favourites_count).to eq(0)
         expect(ActivityPub::DeliveryWorker.jobs).to be_empty
         raise Mastodon::Persistence::Rollback
       end
 
       expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
-      expect(Notification.exists?(notification.id)).to be(true)
+      expect(Notifications.exists?(notification.id)).to be(true)
       expect(status.favourites_count).to eq(1)
       expect(ActivityPub::DeliveryWorker.jobs).to be_empty
     end
 
+    it 'still removes the favourite if its notification was dismissed after lookup' do
+      notification = Fabricate(:notification, account: actor, activity: favourite, type: :favourite)
+      allow(Notifications).to receive(:for_activity).and_wrap_original do |lookup, entry|
+        lookup.call(entry).tap { NotificationInbox.dismiss(actor.id, notification.id) }
+      end
+
+      expect(subject.call(actor, status).id).to eq(favourite.id)
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
+      expect(Notifications.exists?(notification.id)).to be(false)
+      expect(status.reload.favourites_count).to eq(0)
+    end
+
     it 'does not delete the favourite when dependent destruction fails on the standalone writer', :aggregate_failures do
       notification = Fabricate(:notification, account: actor, activity: favourite, type: :favourite)
-      expect(Notification).to receive(:for_activity).with(have_attributes(id: favourite.id)).once.and_return(notification)
-      expect(notification).to receive(:destroy).once.and_wrap_original do |destroy|
-        destroy.call
+      expect(Notifications).to receive(:for_activity).with(have_attributes(id: favourite.id)).once.and_return(notification)
+      expect(NotificationDelivery::Removal).to receive(:one).with(id: notification.id, account_id: notification.account_id, missing_ok: true).once.and_wrap_original do |one, **binds|
+        one.call(**binds)
         false
       end
       expect(Favourites::Queries::Delete).not_to receive(:call)
@@ -86,7 +98,7 @@ RSpec.describe UnfavouriteService do
       end
 
       expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
-      expect(Notification.exists?(notification.id)).to be(true)
+      expect(Notifications.exists?(notification.id)).to be(true)
       expect(status.reload.favourites_count).to eq(1)
       expect(ActivityPub::DeliveryWorker.jobs).to be_empty
     end
@@ -108,7 +120,7 @@ RSpec.describe UnfavouriteService do
       end
 
       expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
-      expect(Notification.exists?(notification.id)).to be(false)
+      expect(Notifications.exists?(notification.id)).to be(false)
       expect(status.reload.favourites_count).to eq(0)
       expect { subject.call(actor, status) }.to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(ActivityPub::DeliveryWorker.jobs).to be_empty

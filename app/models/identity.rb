@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
 class Identity
-  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
-  include PlainModelAssociations
 
   COLUMN_NAMES = %w(id provider uid created_at updated_at user_id).freeze
 
@@ -22,9 +20,7 @@ class Identity
       return if attributes.nil?
 
       attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
-      record = allocate
-      record.send(:init_from_row, attrs.transform_keys(&:to_s))
-      record
+      new(attrs.stringify_keys.slice(*COLUMN_NAMES))
     end
 
     def read(&block)
@@ -69,152 +65,68 @@ class Identity
       !!read { |db| IdentityQueries::ProviderLinked.call(db, user_id:, provider:) }
     end
 
+    # Resolves the provider identity row used by a sign-in attempt. Linking to a
+    # user happens separately once the callback knows which user owns it.
     def find_for_omniauth(auth)
-      lookup(uid: auth.uid, provider: auth.provider) || create!(uid: auth.uid, provider: auth.provider)
+      lookup(uid: auth.uid, provider: auth.provider) || insert_for_auth(auth)
     end
 
-    def create!(attributes = nil)
-      record = new(attributes)
-      record.save!
-      record
+    def link_user(identity, user)
+      raise ArgumentError, 'identity and user must be persisted' unless identity.persisted? && user.persisted?
+
+      row = write do |db|
+        IdentityQueries::LinkUnassigned.call(db, id: identity.id, user_id: user.id, updated_at: Time.current.floor(6))
+      end
+      unless row
+        identity.errors.add(:user, :taken)
+        raise Mastodon::Persistence::RecordInvalid, identity
+      end
+
+      identity.user_id = user.id
+      identity.updated_at = row.updated_at
+      identity
+    end
+
+    private
+
+    def insert_for_auth(auth)
+      identity = new(uid: auth.uid, provider: auth.provider)
+      raise Mastodon::Persistence::RecordInvalid, identity unless identity.valid?
+
+      now = Time.current.floor(6)
+      row = write do |db|
+        IdentityQueries::Insert.call(db, uid: identity.uid, provider: identity.provider, user_id: nil, created_at: now, updated_at: now)
+      end
+      identity.id = row.id
+      identity.created_at = row.created_at
+      identity.updated_at = row.updated_at
+      identity
     end
   end
 
-  validates :uid, presence: true
-  validates :provider, presence: true
+  validates :uid, :provider, presence: true
   validate :validate_uniqueness
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super()
-    @original_attributes = current_attributes
-    assign_attributes(attributes) if attributes
-  end
-
-  def init_from_row(attributes)
-    initialize
-    @new_record = false
-    @destroyed = false
-    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    @original_attributes = current_attributes
-    self
-  end
-  private :init_from_row
-
-  def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
-  end
-
-  def []=(attribute, value)
-    @attributes.write_from_user(attribute.to_s, value)
-  end
-  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
-  def attributes = current_attributes
-  def changes
-    baseline = @original_attributes || {}
-    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
-  end
-  def changed? = changes.any?
-  def will_save_change_to_uid? = changes.key?('uid')
-  def will_save_change_to_provider? = changes.key?('provider')
-  def read_attribute_for_serialization(name)
-    public_send(name)
-  end
-
-  def new_record? = @new_record
+  def persisted? = id.present?
+  def new_record? = !persisted?
 
   def ==(other)
     return true if equal?(other)
 
-    other.instance_of?(self.class) && id.present? && id == other.id
+    other.is_a?(Identity) && id.present? && id == other.id
   end
   alias eql? ==
 
   def hash
-    id.nil? ? object_id.hash : [self.class, id].hash
+    id.nil? ? object_id.hash : [Identity, id].hash
   end
-  def persisted? = !(@new_record || @destroyed)
-  def destroyed? = @destroyed
-  def has_changes_to_save? = changed?
+
+  private
 
   def validate_uniqueness
     return if uid.blank? || provider.blank?
 
-    exists = if persisted?
-               self.class.read { |db| IdentityQueries::ExistsUidProviderExcept.call(db, uid:, provider:, id:) }
-             else
-               self.class.lookup(uid:, provider:)
-             end
-    errors.add(:uid, :taken) if exists
-  end
-
-  def save(**options)
-    persist_assigned_association(:user, :user_id)
-    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
-
-    if @new_record
-      self.created_at ||= Time.current.floor(6)
-      self.updated_at ||= Time.current.floor(6)
-      binds = attributes.symbolize_keys
-      row = self.class.write do |db|
-        id.present? ? IdentityQueries::InsertWithId.call(db, **binds) : IdentityQueries::Insert.call(db, **binds.except(:id))
-      end
-      self.id = row.id
-      self.created_at = row.created_at
-      self.updated_at = row.updated_at
-      @new_record = false
-    else
-      self.updated_at = Time.current.floor(6)
-      row = self.class.write { |db| IdentityQueries::UpdateAll.call(db, **attributes.symbolize_keys.except(:created_at)) }
-      self.updated_at = row&.updated_at || updated_at
-    end
-    @original_attributes = current_attributes
-    true
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
-  end
-
-  def update(attrs = {})
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attrs = {})
-    assign_attributes(attrs)
-    save!
-  end
-
-  def link_user!(record)
-    raise ArgumentError, 'identity and user must be persisted' unless persisted? && record.persisted?
-
-    row = self.class.write { |db| IdentityQueries::LinkUnassigned.call(db, id: id, user_id: record.id, updated_at: Time.current.floor(6)) }
-    unless row
-      errors.add(:user, :taken)
-      raise Mastodon::Persistence::RecordInvalid, self
-    end
-
-    self.user = record
-    self.updated_at = row.updated_at
-    @original_attributes = current_attributes
-  end
-
-  def user
-    assigned_association(:user) || (User.find_by(id: user_id) if user_id)
-  end
-
-  def user=(record)
-    remember_association(:user, record)
-    self.user_id = record&.id
-  end
-
-  def destroy
-    self.class.write { |db| IdentityQueries::Delete.call(db, id: id) }
-    @destroyed = true
-    true
+    existing = self.class.lookup(uid:, provider:)
+    errors.add(:uid, :taken) if existing && existing.id != id
   end
 end

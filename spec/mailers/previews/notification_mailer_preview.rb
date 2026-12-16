@@ -35,7 +35,7 @@ class NotificationMailerPreview < ActionMailer::Preview
 
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/quote
   def quote
-    notification = Notification.latest_quote_notification
+    notification = Notifications.latest_quote_notification
     activity = notification.activity
 
     mailer_for(activity.quoted_account, activity).quote
@@ -46,7 +46,7 @@ class NotificationMailerPreview < ActionMailer::Preview
   def mailer_for(account, activity)
     NotificationMailer.with(
       recipient: account,
-      notification: Notification.for_activity(activity)
+      notification: Notifications.for_activity(activity)
     )
   end
 end

@@ -81,12 +81,6 @@ class AccountStatusesCleanupPolicy
       read { |db| StatusCleanup::Queries::Count.call(db) }
     end
 
-    def create(attributes = nil)
-      record = new(attributes)
-      record.save
-      record
-    end
-
     def create!(attributes = nil)
       record = new(attributes)
       record.save!
@@ -261,25 +255,6 @@ class AccountStatusesCleanupPolicy
     assign_attributes(attributes)
     save!
   end
-
-  def reload
-    return self if new_record?
-
-    row = self.class.read { |db| StatusCleanup::Queries::Find.call(db, id: id) }
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountStatusesCleanupPolicy with 'id'=#{id.inspect}" unless row
-
-    init_from_row(row.to_h.stringify_keys)
-    self
-  end
-
-  def destroy
-    return false if @destroyed
-
-    self.class.write { |db| StatusCleanup::Queries::Delete.call(db, id: id) }
-    @destroyed = true
-    true
-  end
-  alias destroy! destroy
 
   def ==(other) = other.instance_of?(self.class) && id.present? && other.id == id
   alias eql? ==

@@ -208,18 +208,14 @@ module Mastodon
       ).freeze,
       account_migration_write: %w(
         AccountMigrationQueries::Insert
-        AccountMigrationQueries::Update
-        AccountMigrationQueries::Delete
       ).freeze,
       account_summary_write: %w(
         AccountSummaryQueries::Upsert
-        AccountSummaryQueries::Delete
         AccountSummaryQueries::RefreshDelete
         AccountSummaryQueries::RefreshUpsert
       ).freeze,
       account_domain_block_write: %w(
         AccountDomainBlockQueries::Insert
-        AccountDomainBlockQueries::Update
         AccountDomainBlockQueries::Delete
       ).freeze,
       account_note_write: %w(
@@ -358,7 +354,7 @@ module Mastodon
         StatusGraphQueries::InsertPreviewCardsStatus StatusGraphQueries::DeletePreviewCardsStatus
         StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
         PreviewCardQueries::ClearImages PreviewCardQueries::DeleteStatusLinks
-        StatusGraphQueries::InsertStatusEdit StatusGraphQueries::DeleteStatusEdit
+        StatusGraphQueries::InsertStatusEdit
         ConversationMutes::Queries::Insert ConversationMutes::Queries::Delete ConversationMutes::Queries::PurgeBatch
         ConversationMutes::Queries::LockedOwned ConversationMutes::Queries::LockedOwnedNullConversation
         StatusPins::Queries::InsertStatusPin StatusPins::Queries::UpdateStatusPin StatusPins::Queries::DeleteStatusPin
@@ -415,17 +411,11 @@ module Mastodon
         UserQueries::Delete
         UserRegistration::Queries::LockExpiredRegistrations
         IdentityQueries::Insert
-        IdentityQueries::InsertWithId
-        IdentityQueries::UpdateAll
         IdentityQueries::LinkUnassigned
-        IdentityQueries::Delete
         LoginActivityQueries::Insert
-        LoginActivityQueries::InsertWithId
-        LoginActivityQueries::Delete
         LoginActivityQueries::DeleteByIds
         WebauthnCredentialQueries::AdvanceVerifiedSignCount
         WebauthnCredentialQueries::Insert
-        WebauthnCredentialQueries::InsertWithId
         WebauthnCredentialQueries::Delete
         WebauthnCredentialQueries::DeleteByUser
         SessionActivationQueries::Insert
@@ -435,22 +425,16 @@ module Mastodon
         SessionActivationQueries::DestroyOwnedSubscription
         SessionActivationQueries::UpdateIpNullByIds
         InviteQueries::Insert
-        InviteQueries::InsertWithId
-        InviteQueries::UpdateAll
         InviteQueries::IncrementUses
-        InviteQueries::Delete
         InviteQueries::DeleteUnused
         InviteQueries::Expire
         InviteQueries::ExpireAvailable
         AccountModerationNoteQueries::Insert
-        AccountModerationNoteQueries::InsertWithId
-        AccountModerationNoteQueries::UpdateAll
         AccountModerationNoteQueries::Delete
         AccountModerationNoteQueries::DeleteForTargetAccounts
         AccountWarningQueries::Overrule
         AccountWarningQueries::Insert
         AccountWarningQueries::InsertWithId
-        AccountWarningQueries::UpdateAll
         AccountWarningQueries::Delete
         SeveredRelationshipQueries::ReassignRemoteAccount
         SeveredRelationshipQueries::ReassignLocalAccount
@@ -465,9 +449,6 @@ module Mastodon
         RelationshipSeveranceEventQueries::UpdateAll
         RelationshipSeveranceEventQueries::Delete
         AccountRelationshipSeveranceEventQueries::Insert
-        AccountRelationshipSeveranceEventQueries::InsertWithId
-        AccountRelationshipSeveranceEventQueries::UpdateAll
-        AccountRelationshipSeveranceEventQueries::Delete
         Relationships::Blocks::Queries::InsertPair
         Relationships::Blocks::Queries::UpdateFederationUri
         Relationships::Blocks::Queries::DeletePair
@@ -610,8 +591,6 @@ module Mastodon
       ).freeze,
       user_invite_request_write: %w(
         UserInviteRequestQueries::Insert
-        UserInviteRequestQueries::InsertWithId
-        UserInviteRequestQueries::Delete
       ).freeze,
       account_reach_filter_write: %w(
         AccountReachFilterQueries::Insert
@@ -633,7 +612,6 @@ module Mastodon
         StatusCleanup::Queries::Insert
         StatusCleanup::Queries::InsertWithId
         StatusCleanup::Queries::UpdateAll
-        StatusCleanup::Queries::Delete
       ).freeze,
       account_stat_write: %w(
         AccountStatQueries::ReassignAccount

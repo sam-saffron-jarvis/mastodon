@@ -29,7 +29,7 @@ class BatchedRemoveStatusService < BaseService
     # TODO: remove later, when we have added appropriate foreign keys
     status_ids = statuses_and_reblogs.map(&:id)
     unless status_ids.empty?
-      PreviewCardsStatus.write do |db|
+      Status.write do |db|
         BatchedRemoveStatusQueries::DeletePreviewCardsStatusesByStatusIds.call(db, ids: status_ids)
       end
     end

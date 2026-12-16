@@ -76,13 +76,13 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
 
   it 'destroys the quote notification, not a notification with the same activity id for another type', :aggregate_failures do
     quote = described_class.create!(status:, quoted_status: target, state: :accepted)
-    quote_notification = Notification.create!(account: target.account, activity: quote, type: :quote)
-    status_notification = Notification.create!(account: target.account, activity: status, type: :status)
+    quote_notification = Fabricate(:notification, account: target.account, activity: quote, type: :quote)
+    status_notification = Fabricate(:notification, account: target.account, activity: status, type: :status)
 
     quote.destroy
 
-    expect(Notification.find_by(id: quote_notification.id)).to be_nil
-    expect(Notification.find_by(id: status_notification.id)).to eq(status_notification)
+    expect(Notifications.lookup(quote_notification.id)).to be_nil
+    expect(Notifications.lookup(status_notification.id)).to eq(status_notification)
   end
 
   it 'leaves the incoming quoted status link nullified when the target is destroyed' do
@@ -110,17 +110,17 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
 
   it 'keeps a rolled back destruction persisted and leaves its notification and counter intact', :aggregate_failures do
     quote = described_class.create!(status: status, quoted_status: target, state: :accepted)
-    notification = Notification.create!(account: target.account, activity: quote, type: :quote)
+    notification = Fabricate(:notification, account: target.account, activity: quote, type: :quote)
     ApplicationRecord.transaction do
       quote.destroy
       expect(quote).to be_destroyed
-      expect(Notification.find_by(id: notification.id)).to be_nil
+      expect(Notifications.lookup(notification.id)).to be_nil
       raise ActiveRecord::Rollback
     end
 
     expect(quote).to be_persisted
     expect(described_class.find(quote.id)).to be_accepted
-    expect(Notification.find_by(id: notification.id)).to eq(notification)
+    expect(Notifications.lookup(notification.id)).to eq(notification)
     expect(target.reload.quotes_count).to eq(1)
   end
 end

@@ -18,7 +18,7 @@ RSpec.describe 'Native admin account details' do
   it 'keeps the stock renderer and missing-record handling for local and remote accounts', :aggregate_failures do
     role = Fabricate(:user_role, highlighted: true)
     local = Fabricate(:user, role:, sign_up_ip: '2001:db8::1234').account
-    UserInviteRequest.create!(user: local.user, text: 'Résumé 🍄')
+    User.write { |db| UserInviteRequest.record_for_registration!(db, user_id: local.user.id, text: 'Résumé 🍄') }
     remote = Fabricate(:account, domain: 'remote.example')
     { local.id => 200, remote.id => 200, -1 => 404 }.each do |id, status|
       stock = read(id)

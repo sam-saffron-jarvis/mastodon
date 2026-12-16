@@ -3,26 +3,41 @@
 require 'rails_helper'
 
 RSpec.describe LoginActivity do
-  it_behaves_like 'BrowserDetection'
+  it_behaves_like 'BrowserDetection', false
+
+  it 'records a missing user agent as an empty string' do
+    user = Fabricate(:user)
+    attempt = described_class.record_attempt(user_id: user.id, authentication_method: :password, success: true, ip: '192.0.2.1', user_agent: nil)
+
+    expect(attempt.user_agent).to eq('')
+    expect(described_class.recent_page_for(user.id, page: 1).first.user_agent).to eq('')
+  end
 
   describe 'Validation and persistence' do
     it 'does not persist an attempt without an owner or a supported authentication method' do
       user = Fabricate(:user)
-      missing_owner = Fabricate.build(:login_activity, user: nil)
-      unknown_method = Fabricate.build(:login_activity, user:, authentication_method: :not_an_auth_method)
+      missing_owner = described_class.record_attempt(
+        user_id: nil, authentication_method: :password, success: true, ip: '192.0.2.1', user_agent: 'test'
+      )
+      unknown_method = described_class.record_attempt(
+        user_id: user.id, authentication_method: :not_an_auth_method, success: true, ip: '192.0.2.1', user_agent: 'test'
+      )
 
-      expect { missing_owner.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
-      expect { unknown_method.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(missing_owner.id).to be_nil
+      expect(missing_owner.errors[:user_id]).to be_present
+      expect(unknown_method.id).to be_nil
+      expect(unknown_method.errors[:authentication_method]).to be_present
       expect(described_class.count_for_user(user.id)).to eq(0)
     end
 
     it 'persists supported methods as strings for the actual owner' do
       user = Fabricate(:user)
-      attempt = Fabricate(:login_activity, user:, authentication_method: :webauthn)
+      Fabricate(:login_activity, user:, authentication_method: :webauthn)
+      attempt = described_class.recent_page_for(user.id, page: 1).first
 
-      expect(attempt.reload).to be_webauthn
+      expect(attempt).to be_webauthn
       expect(attempt.authentication_method).to eq('webauthn')
-      expect(attempt.user).to eq(user)
+      expect(attempt.user_id).to eq(user.id)
     end
   end
 

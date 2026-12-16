@@ -50,7 +50,7 @@ module NotificationDelivery
     def policy
       return @policy if defined?(@policy)
 
-      @policy = Notification.read do |db|
+      @policy = Notifications.read do |db|
         Queries::RecipientPolicy.call(db, account_id: @recipient.id, from_account_id: @sender.id)
       end
     end
@@ -106,7 +106,7 @@ module NotificationDelivery
 
       # A conversation can involve several people. A direct mention of the
       # sender by the recipient within 100 intervening posts makes it solicited.
-      Notification.read do |db|
+      Notifications.read do |db|
         Queries::RepliesToPrivateMention.call(db, id: reply_to, recipient_id: @recipient.id, sender_id: @sender.id, depth_limit: 100)
       end
     end

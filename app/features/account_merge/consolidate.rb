@@ -37,9 +37,9 @@ module AccountMerge::Consolidate
     TagFollows.merge_to!(from:, into:)
     Quotes::Persistence.transfer_author(from_id: old_id, into: id)
 
-    reattribute_notification_senders(Notification, old_id, id)
+    reattribute_notification_senders(Notifications, old_id, id)
     reattribute_notification_senders(NotificationPermission, old_id, id)
-    reattribute_notification_senders(NotificationRequest, old_id, id)
+    reattribute_notification_senders(NotificationRequests, old_id, id)
     move_rows(Follow.each_incoming(old_id), :target_account_id, old_id) { |row| row.update_attribute(:target_account_id, id) }
     FollowRequests.reassign!(old_id, id, :incoming)
     move_rows(Block.incoming(old_id), :target_account_id, old_id) { |row| row.update_attribute(:target_account_id, id) }
@@ -66,7 +66,7 @@ module AccountMerge::Consolidate
     model.each_sent_by(old_id) do |row|
       raise ArgumentError, "#{model} returned an unrelated from_account_id" unless row.from_account_id == old_id
 
-      Account.transaction(requires_new: true) { row.reassign_sender!(id) }
+      Account.transaction(requires_new: true) { model.reassign_sender!(row, id) }
     rescue Mastodon::Persistence::RecordNotUnique
       next
     end

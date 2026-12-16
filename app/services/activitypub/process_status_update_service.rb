@@ -59,7 +59,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
                                                   graph_changed: @media_attachments_changed || poll.changed || quote.changed)
       update_counts!
       if revised
-        baseline&.save!
+        Posting::History.append!(baseline) if baseline
         Posting::History.record!(@status, account_id: @account.id, rate_limit: false)
       end
     end

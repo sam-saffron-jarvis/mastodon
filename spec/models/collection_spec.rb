@@ -243,7 +243,7 @@ RSpec.describe Collection do
     it 'removes the collection and all notifications that reference it' do
       expect { collection.destroy }
         .to change(described_class, :count).by(-1)
-        .and change(Notification, :count).by(-2)
+        .and change { Notifications.count }.by(-2)
     end
 
     it 'rolls back dependent notification deletes when the collection delete fails' do
@@ -253,7 +253,7 @@ RSpec.describe Collection do
         raise 'collection delete failed'
       end
 
-      expect { expect { collection.destroy }.to raise_error('collection delete failed') }.not_to change(Notification, :count)
+      expect { expect { collection.destroy }.to raise_error('collection delete failed') }.not_to change { Notifications.count }
       expect(Collection.find(collection.id)).to eq(collection)
     end
   end

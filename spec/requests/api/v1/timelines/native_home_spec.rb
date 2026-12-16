@@ -107,7 +107,7 @@ RSpec.describe 'Native Home timeline' do
     post = Fabricate(:status, account: author)
     card = Fabricate(:preview_card, author_account: author, unverified_author_account_id: viewer.id,
                                    published_at: 1.day.ago, html: '<script>alert(1)</script>hello')
-    link = PreviewCardsStatus.create!(status: post, preview_card: card, url: 'https://preview.example/original')
+    link = PreviewCardsStatus.attach!(status: post, preview_card: card, url: 'https://preview.example/original')
     redis.zadd(feed_key, post.id, post.id)
     card.original_url = link.url
     expected = serialized_record_json(card, REST::PreviewCardSerializer, options: { scope: viewer.user, scope_name: :current_user })

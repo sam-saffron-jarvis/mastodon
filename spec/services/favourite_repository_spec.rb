@@ -50,7 +50,7 @@ RSpec.describe FavouriteRepository do
 
     account.destroy!
 
-    expect(Notification.exists?(notification.id)).to be false
+    expect(Notifications.exists?(notification.id)).to be false
     expect(described_class.fetch_entry(favourite.id)).to be_nil
     expect(status.reload.favourites_count).to eq(0)
   end
@@ -151,7 +151,7 @@ RSpec.describe FavouriteRepository do
 
       expect(described_class.destroy(favourite, status:)).to be_nil
       expect(described_class.fetch_entry(favourite.id).account_id).to eq(next_owner.id)
-      expect(Notification.exists?(notification.id)).to be(true)
+      expect(Notifications.exists?(notification.id)).to be(true)
       expect(status.reload.favourites_count).to eq(1)
     end
 
@@ -164,7 +164,7 @@ RSpec.describe FavouriteRepository do
       end
 
       expect(result).to eq(favourite)
-      expect(Notification.exists?(notification.id)).to be false
+      expect(Notifications.exists?(notification.id)).to be false
     end
 
     it 'moves nonconflicting rows without changing counters in the historical maintenance path' do

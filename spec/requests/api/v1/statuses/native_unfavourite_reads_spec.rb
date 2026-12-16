@@ -110,13 +110,13 @@ RSpec.describe 'Unfavourite authorization and asynchronous removal', :clean_comm
 
     expect(UnfavouriteWorker.jobs.pluck('args')).to eq([[user.account.id, target.id], [user.account.id, target.id]])
     expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
-    expect(Notification.exists?(notification.id)).to be(true)
+    expect(Notifications.exists?(notification.id)).to be(true)
     expect(ActivityPub::DeliveryWorker.jobs).to be_empty
 
     UnfavouriteWorker.drain
 
     expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
-    expect(Notification.exists?(notification.id)).to be(false)
+    expect(Notifications.exists?(notification.id)).to be(false)
     expect(target.reload.favourites_count).to eq(0)
     expect(ActivityPub::DeliveryWorker).to have_enqueued_sidekiq_job(match_json_values(type: 'Undo'), user.account.id, remote.inbox_url).once
   end

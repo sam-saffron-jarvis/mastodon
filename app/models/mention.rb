@@ -199,7 +199,7 @@ class Mention
     return mark_destroyed unless persisted?
 
     self.class.write do |db, transaction|
-      Notification.for_activity(self)&.destroy!
+      Notifications.remove_activity(self)
       StatusGraphQueries::DeleteMention.call(db, id: id)
       @status&.reset_active_mentions
       mark_destroyed

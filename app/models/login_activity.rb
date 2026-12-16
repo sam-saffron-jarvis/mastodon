@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
 class LoginActivity
-  extend PlainModelTransaction
   include ActiveModel::Model
   include ActiveModel::Attributes
-  include PlainModelAssociations
 
   COLUMN_NAMES = %w(id authentication_method failure_reason ip provider success user_agent created_at user_id).freeze
   METHODS = %w(password otp webauthn sign_in_token omniauth).freeze
@@ -28,9 +26,7 @@ class LoginActivity
       return if attributes.nil?
 
       attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
-      record = allocate
-      record.send(:init_from_row, attrs.transform_keys(&:to_s))
-      record
+      new(attrs.stringify_keys.slice(*COLUMN_NAMES))
     end
 
     def read(&block)
@@ -41,8 +37,33 @@ class LoginActivity
       Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
+    # Login history is append-only; invalid attempts are returned with their
+    # validation errors instead of being persisted.
     def record_attempt(user_id:, authentication_method:, success:, ip:, user_agent:, provider: nil, failure_reason: nil)
-      new(user_id:, authentication_method:, success:, ip:, user_agent:, provider:, failure_reason:).tap(&:save)
+      record = new(
+        user_id:, authentication_method:, success:, ip:, user_agent:,
+        provider:, failure_reason:
+      )
+      return record unless record.valid?(:create)
+
+      created_at = record.created_at || Time.current.floor(6)
+      record.user_agent ||= ''
+      row = write do |db|
+        LoginActivityQueries::Insert.call(
+          db,
+          authentication_method: record.authentication_method,
+          failure_reason: record.failure_reason,
+          ip: record.ip,
+          provider: record.provider,
+          success: record.success,
+          user_agent: record.user_agent,
+          created_at:,
+          user_id: record.user_id
+        )
+      end
+      record.id = row.id
+      record.created_at = row.created_at
+      record
     end
 
     def recent_page_for(user_id, page:, limit: Kaminari.config.default_per_page)
@@ -90,33 +111,8 @@ class LoginActivity
   validates :authentication_method, inclusion: { in: METHODS }
   validates :user_id, presence: true
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super()
-    assign_attributes(attributes) if attributes
-  end
-
-  def init_from_row(attributes)
-    initialize
-    @new_record = false
-    attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    self
-  end
-  private :init_from_row
-
-  def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
-  end
-
-  def []=(attribute, value)
-    @attributes.write_from_user(attribute.to_s, value)
-  end
-  def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
-  def attributes = current_attributes
-  def read_attribute_for_serialization(name)
-    public_send(name)
-  end
+  def persisted? = id.present?
+  def new_record? = !persisted?
 
   def success? = !!success
 
@@ -133,62 +129,14 @@ class LoginActivity
   def browser = detection.id
   def platform = detection.platform.id
 
-  def new_record? = @new_record
-
   def ==(other)
     return true if equal?(other)
 
-    other.instance_of?(self.class) && id.present? && id == other.id
+    other.is_a?(LoginActivity) && id.present? && id == other.id
   end
   alias eql? ==
 
   def hash
-    id.nil? ? object_id.hash : [self.class, id].hash
-  end
-  def persisted? = !(@new_record || @destroyed)
-  def destroyed? = @destroyed
-  def save(**options)
-    raise ArgumentError, 'Login activities are append-only' unless new_record?
-
-    persist_assigned_association(:user, :user_id)
-    return false unless options[:validate] == false || valid?(:create)
-
-    self.created_at ||= Time.current.floor(6)
-    self.user_agent ||= ''
-    binds = attributes.symbolize_keys
-    row = self.class.write do |db|
-      id.present? ? LoginActivityQueries::InsertWithId.call(db, **binds) : LoginActivityQueries::Insert.call(db, **binds.except(:id))
-    end
-    self.id = row.id
-    self.created_at = row.created_at
-    @new_record = false
-    true
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
-  end
-
-  def reload
-    row = self.class.read { |db| LoginActivityQueries::Find.call(db, id: id.to_i) }
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find LoginActivity with 'id'=#{id.inspect}" unless row
-
-    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
-    self
-  end
-
-  def user
-    assigned_association(:user) || User.find_by(id: user_id)
-  end
-  def user=(record)
-    remember_association(:user, record)
-    self.user_id = record&.id
-  end
-  def destroy
-    self.class.write { |db| LoginActivityQueries::Delete.call(db, id: id) }
-    @destroyed = true
-    true
+    id.nil? ? object_id.hash : [LoginActivity, id].hash
   end
 end

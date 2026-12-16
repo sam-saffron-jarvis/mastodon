@@ -27,8 +27,8 @@ RSpec.describe AccountSummary do
   it 'returns a materialized list with matching language first regardless of account ID' do
     other_language = Fabricate(:account)
     matching_language = Fabricate(:account)
-    described_class.create!(account: other_language, language: 'es')
-    described_class.create!(account: matching_language, language: 'en')
+    described_class.upsert(account_id: other_language.id, language: 'es')
+    described_class.upsert(account_id: matching_language.id, language: 'en')
 
     result = described_class.localized(:en)
 

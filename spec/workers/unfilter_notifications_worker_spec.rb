@@ -108,9 +108,9 @@ RSpec.describe UnfilterNotificationsWorker do
         queued = PushConversationWorker.jobs.pluck('args').flatten.map { |id| AccountConversation.find_owned!(recipient.id, id).last_status_id }
         expect(queued).to eq([later_status.id, initial.id])
         expect(conversation_status_ids).to match_array([later_status.id, initial.id])
-        expect(later_notification.reload).not_to be_filtered
-        expect(public_notification.reload).not_to be_filtered
-        expect(foreign_notification.reload).to be_filtered
+        expect(Notifications.find(later_notification.id)).not_to be_filtered
+        expect(Notifications.find(public_notification.id)).not_to be_filtered
+        expect(Notifications.find(foreign_notification.id)).to be_filtered
         expect(redis.get("notification_unfilter_jobs:#{recipient.id}")).to eq('0')
         expect(redis).to have_received(:publish).with("timeline:#{recipient.id}:notifications", '{"event":"notifications_merged","payload":"1"}').once
       end

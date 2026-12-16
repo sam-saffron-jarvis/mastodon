@@ -141,11 +141,11 @@ RSpec.describe Status do
 
   describe '#edits' do
     it 'reads new revisions in order without including edits for another status', :aggregate_failures do
-      first = StatusEdit.create!(status: subject, account: alice, text: 'First')
+      first = Fabricate(:status_edit, status: subject, account: alice, text: 'First')
       expect(subject.edits).to eq([first])
 
-      StatusEdit.create!(status: other, account: bob, text: 'Unrelated')
-      second = StatusEdit.create!(status: subject, account: alice, text: 'Second')
+      Fabricate(:status_edit, status: other, account: bob, text: 'Unrelated')
+      second = Fabricate(:status_edit, status: subject, account: alice, text: 'Second')
 
       edits = subject.edits
       expect(edits).to eq([first, second])

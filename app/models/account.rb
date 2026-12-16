@@ -139,8 +139,6 @@ class Account
 
     def column_names = COLUMN_NAMES
 
-    def protocols = PROTOCOLS
-
     def normalize_value_for(name, value)
       case name.to_sym
       when :username
@@ -395,10 +393,6 @@ class Account
     self[:protocol] = mapped.nil? ? value : mapped
   end
 
-  def protocols
-    PROTOCOLS
-  end
-
   def ostatus? = raw_attribute('protocol') == 0
   def activitypub? = raw_attribute('protocol') == 1
 
@@ -486,35 +480,6 @@ class Account
     @saved_changes || {}
   end
 
-  def previous_changes
-    saved_changes
-  end
-
-  def saved_change_to_attribute?(name)
-    saved_changes.key?(name.to_s)
-  end
-
-  def saved_change_to_attribute(name)
-    saved_changes[name.to_s]
-  end
-
-  def attribute_before_last_save(name)
-    saved_changes.dig(name.to_s, 0)
-  end
-
-  def clear_changes_information
-    @original_attributes = current_attributes
-    @saved_changes = {}
-  end
-
-  def restore_attributes
-    (@original_attributes || {}).each do |name, value|
-      next if raw_attribute(name) == value
-
-      self[name] = value
-    end
-  end
-
   COLUMN_NAMES.each do |column|
     next if method_defined?(:"#{column}?")
 
@@ -531,12 +496,6 @@ class Account
     define_method(:"saved_change_to_#{column}?") do
       saved_changes.key?(column)
     end
-    define_method(:"#{column}_before_last_save") do
-      saved_changes.dig(column, 0)
-    end
-    define_method(:"#{column}_was") do
-      (@original_attributes || {})[column]
-    end
   end
 
   def new_record? = @new_record
@@ -544,11 +503,6 @@ class Account
   def destroyed? = @destroyed
   # A cached miss (nil) is different from a lookup not yet attempted.
   def preloaded?(name) = @preloaded.key?(name)
-
-  def persisted_new_record?
-    @previously_new_record || false
-  end
-  alias previously_new_record? persisted_new_record?
 
   def preload_user(value)
     @preloaded[:user] = value
@@ -652,14 +606,6 @@ class Account
 
   def destroy!
     destroy
-  end
-
-  def increment!(name, by = 1)
-    update!(name => (public_send(name).to_i + by))
-  end
-
-  def decrement!(name, by = 1)
-    update!(name => (public_send(name).to_i - by))
   end
 
   def valid?(context = nil)
@@ -795,7 +741,6 @@ class Account
     self.updated_at = row.updated_at
     @new_record = false
     @destroyed = false
-    @previously_new_record = true
     persist_assigned_keypairs
     persist_assigned_user
     AccountLifecycle::Provision.after_insert(self, reach_filter_staged: preloaded?(:reach_filter))
@@ -843,7 +788,6 @@ class Account
     return false unless row
 
     self.updated_at = row.updated_at
-    @previously_new_record = false
     changes_applied
     run_after_save
     run_after_update

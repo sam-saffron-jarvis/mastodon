@@ -12,7 +12,7 @@ RSpec.describe 'Notification request dismissal' do
 
     expect(response).to have_http_status(:ok)
     expect(NotificationPermission.allowed?(user.account_id, request_record.from_account_id)).to be false
-    expect(NotificationRequest.exists?(request_record.id)).to be false
+    expect(NotificationRequests.exists?(request_record.id)).to be false
     expect(FilteredNotificationCleanupWorker).to have_enqueued_sidekiq_job(user.account_id, request_record.from_account_id).once
   end
 
@@ -22,7 +22,7 @@ RSpec.describe 'Notification request dismissal' do
     dismiss_request(foreign)
 
     expect(response).to have_http_status(:not_found)
-    expect(NotificationRequest.exists?(foreign.id)).to be true
+    expect(NotificationRequests.exists?(foreign.id)).to be true
     expect(FilteredNotificationCleanupWorker.jobs).to be_empty
   end
 
@@ -33,8 +33,8 @@ RSpec.describe 'Notification request dismissal' do
 
     expect(response).to have_http_status(:ok)
     expect(FilteredNotificationCleanupWorker.jobs.pluck('args')).to match([[user.account_id, match_array(owned.map(&:from_account_id))]])
-    expect(NotificationRequest.exists?(foreign.id)).to be(true)
-    expect(owned.map { |request| NotificationRequest.exists?(request.id) }).to all(be(false))
+    expect(NotificationRequests.exists?(foreign.id)).to be(true)
+    expect(owned.map { |request| NotificationRequests.exists?(request.id) }).to all(be(false))
   end
 
   it 'does not remove the request before cleanup has been queued' do
@@ -42,7 +42,7 @@ RSpec.describe 'Notification request dismissal' do
     allow(FilteredNotificationCleanupWorker).to receive(:perform_async).and_raise('queue unavailable')
 
     expect { dismiss_request(record) }.to raise_error('queue unavailable')
-    expect(NotificationRequest.exists?(record.id)).to be(true)
+    expect(NotificationRequests.exists?(record.id)).to be(true)
   end
 
   def dismiss_request(record)

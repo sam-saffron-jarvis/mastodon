@@ -29,9 +29,7 @@ module ReportEvidence
       status.preload_account(Account.instantiate(row.author))
       status.preload_application(row.application && Doorkeeper::Application.instantiate(row.application))
       status.preload_media_attachments(Array(row.media).map { |data| MediaAttachment.instantiate(data).preload_status(status.discarded? ? nil : status) })
-      card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
-      card_link&.preload_preview_card(row.card && PreviewCard.instantiate(row.card))
-      status.preload_preview_cards_status(card_link)
+      status.preload_preview_cards_status(PreviewCardsStatus.from_payload(row.card_link, row.card))
     end
   end
 

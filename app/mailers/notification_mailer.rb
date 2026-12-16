@@ -50,7 +50,7 @@ class NotificationMailer < ApplicationMailer
   private
 
   def process_params
-    @notification = params[:notification] || Notification.find(params[:notification_id])
+    @notification = params[:notification] || Notifications.find(params[:notification_id])
     @me = params[:recipient] || Account.find(params[:recipient_id])
     @user = @me.user
     if @user.nil? && @me.respond_to?(:id) && @me.id

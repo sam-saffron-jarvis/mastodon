@@ -119,14 +119,14 @@ RSpec.describe AccountMerge::Consolidate do
     it 'does not transfer a notification permission already moved by another merge' do
       recipient = Fabricate(:account)
       current = Fabricate(:account)
-      permission = NotificationPermission.create!(account: recipient, from_account: other_account)
+      permission = NotificationPermission.grant!(account_id: recipient.id, from_account_id: other_account.id)
       stale = NotificationPermission.each_sent_by(other_account.id).find { |item| item.id == permission.id }
-      permission.reassign_sender!(current.id)
+      NotificationPermission.reassign_sender!(permission, current.id)
 
-      stale.reassign_sender!(account.id)
+      expect(NotificationPermission.reassign_sender!(stale, account.id)).to be_nil
 
-      expect(permission.reload.from_account_id).to eq(current.id)
-      expect(stale.reload.from_account.id).to eq(current.id)
+      expect(NotificationPermission.find(permission.id).from_account_id).to eq(current.id)
+      expect(NotificationPermission.find(stale.id).from_account_id).to eq(current.id)
       expect(NotificationPermission.allowed?(recipient.id, account.id)).to be(false)
     end
 
@@ -134,23 +134,23 @@ RSpec.describe AccountMerge::Consolidate do
       recipient = Fabricate(:account)
       mention = Fabricate(:mention, account: recipient, status:)
       notice = Fabricate(:notification, account: recipient, activity: mention, type: :mention, filtered: true)
-      permission = NotificationPermission.create!(account: recipient, from_account: other_account)
+      permission = NotificationPermission.grant!(account_id: recipient.id, from_account_id: other_account.id)
       request = Fabricate(:notification_request, account: recipient, from_account: other_account, last_status: status)
       unrelated = Fabricate(:notification)
       conflict_owner = Fabricate(:account)
       existing = Fabricate(:notification_request, account: conflict_owner, from_account: account)
       conflict = Fabricate(:notification_request, account: conflict_owner, from_account: other_account)
       # The conflicting newer row is visited first. The next batch still moves.
-      stub_const('NotificationRequest::CLEANUP_BATCH_SIZE', 1)
+      stub_const('NotificationRequests::CLEANUP_BATCH_SIZE', 1)
 
       AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
 
-      expect(notice.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id)
-      expect(permission.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id)
-      expect(request.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id, notifications_count: 1)
-      expect(unrelated.reload.from_account_id).to eq(unrelated.activity.account_id)
-      expect(existing.reload.from_account_id).to eq(account.id)
-      expect(conflict.reload.from_account_id).to eq(other_account.id)
+      expect(Notifications.find(notice.id)).to have_attributes(account_id: recipient.id, from_account_id: account.id)
+      expect(NotificationPermission.find(permission.id)).to have_attributes(account_id: recipient.id, from_account_id: account.id)
+      expect(NotificationRequests.find(request.id)).to have_attributes(account_id: recipient.id, from_account_id: account.id, notifications_count: 1)
+      expect(Notifications.find(unrelated.id).from_account_id).to eq(unrelated.activity.account_id)
+      expect(NotificationRequests.find(existing.id).from_account_id).to eq(account.id)
+      expect(NotificationRequests.find(conflict.id).from_account_id).to eq(other_account.id)
     end
 
     it 'moves both sides of a quote without replaying acceptance or changing the activity', :aggregate_failures do

@@ -159,7 +159,7 @@ RSpec.describe ActivityPub::Activity::Create do
       expect(redis.zscore(FeedManager.instance.key(:home, follower.id), reply.id)).to be_within(0.1).of(reply.id.to_f)
 
       # Creates two notifications
-      expect(Notification.count).to eq 2
+      expect(Notifications.count).to eq 2
     end
 
     it 'ignores unprocessable mentions and tagged collections', :aggregate_failures do

@@ -8,42 +8,15 @@
 #  sensitive  :boolean          default(FALSE), not null
 #  account_id :bigint(8)        not null, primary key
 #
-
-class AccountSummary
-  include ActiveModel::Model
-  include ActiveModel::Attributes
-  extend ActiveModel::Naming
-
+class AccountSummary < Data.define(:account_id, :language, :sensitive)
   # Accounts who haven't posted in this long won't be updated
   MAX_STATUS_AGE = 1.week
 
   UPSERT_LABEL = 'AccountSummaryQueries::Upsert'.freeze
-  DELETE_LABEL = 'AccountSummaryQueries::Delete'.freeze
   REFRESH_DELETE_LABEL = 'AccountSummaryQueries::RefreshDelete'.freeze
   REFRESH_UPSERT_LABEL = 'AccountSummaryQueries::RefreshUpsert'.freeze
 
-  attribute :account_id, :integer, limit: 8
-  attribute :language, :string
-  attribute :sensitive, :boolean, default: false
-
   class << self
-    def i18n_scope = :activerecord
-
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
-
-    def instantiate(attributes)
-      attrs = attributes.to_h.transform_keys(&:to_s)
-      record = new(attrs.slice(*attribute_names))
-      record.send(:mark_persisted!)
-      record
-    end
-
-    def from_row(row)
-      instantiate(row.to_h)
-    end
-
     def read
       Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
     end
@@ -54,10 +27,6 @@ class AccountSummary
       else
         Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
       end
-    end
-
-    def find(account_id)
-      for_account(account_id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}")
     end
 
     def for_account(account_id)
@@ -72,29 +41,9 @@ class AccountSummary
       read { |db| AccountSummaryQueries::Localized.call(db, locale: locale&.to_s) }.map { |row| from_row(row) }
     end
 
-    def create(attributes = {})
-      record = new(attributes)
-      record.save
-      record
-    end
-
-    def create!(attributes = {})
-      record = new(attributes)
-      record.save!
-      record
-    end
-
-    def insert_all!(rows)
-      Array(rows).each do |row|
-        attrs = row.to_h.symbolize_keys
-        attrs[:sensitive] = false if attrs[:sensitive].nil?
-        write(UPSERT_LABEL) do |db|
-          AccountSummaryQueries::Upsert.call(
-            db, account_id: attrs[:account_id].to_i, language: attrs[:language], sensitive: attrs[:sensitive] == true
-          )
-        end
-      end
-      []
+    def upsert(account_id:, language:, sensitive: false)
+      row = write(UPSERT_LABEL) { |db| AccountSummaryQueries::Upsert.call(db, account_id:, language:, sensitive:) }
+      from_row(row)
     end
 
     def refresh
@@ -122,86 +71,11 @@ class AccountSummary
         break if ids.size < 1000
       end
     end
-  end
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super(attributes || {})
-  end
+    private
 
-  def new_record? = @new_record == true
-  def persisted? = !new_record?
-  def destroyed? = @destroyed == true
-
-  def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
-  end
-
-  def []=(attribute, value)
-    _write_attribute(attribute.to_s, value)
-  end
-
-  def account
-    return @account if defined?(@account)
-
-    @account = account_id && Account.find_by(id: account_id)
-  end
-
-  def account=(value)
-    @account = value
-    self.account_id = value&.id
-  end
-
-  def save
-    save!
-    true
-  rescue Mastodon::Persistence::RecordInvalid
-    false
-  end
-
-  def save!
-    row = self.class.write(UPSERT_LABEL) do |db|
-      AccountSummaryQueries::Upsert.call(db, account_id: account_id.to_i, language:, sensitive: sensitive == true)
+    def from_row(row)
+      new(row.account_id, row.language, row.sensitive)
     end
-    attrs = row.to_h.transform_keys(&:to_s)
-    assign_attributes(attrs.slice(*self.class.attribute_names))
-    @new_record = false
-    self
-  end
-
-  def reload(*)
-    row = self.class.read { |db| AccountSummaryQueries::Find.call(db, account_id: account_id.to_i) }
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountSummary with 'account_id'=#{account_id.inspect}" unless row
-
-    attrs = row.to_h.transform_keys(&:to_s)
-    assign_attributes(attrs.slice(*self.class.attribute_names))
-    @new_record = false
-    self
-  end
-
-  def destroy
-    self.class.write(DELETE_LABEL) { |db| AccountSummaryQueries::Delete.call(db, account_id: account_id.to_i) }
-    @destroyed = true
-    self
-  end
-
-  def destroy!
-    destroy
-  end
-
-  def ==(other)
-    other.instance_of?(self.class) && !account_id.nil? && other.account_id == account_id
-  end
-  alias eql? ==
-
-  def hash
-    [self.class, account_id].hash
-  end
-
-  private
-
-  def mark_persisted!
-    @new_record = false
   end
 end
