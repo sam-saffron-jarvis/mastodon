@@ -90,11 +90,11 @@ class UserRole
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def find(id)

@@ -214,6 +214,38 @@ module Mastodon
 
     module_function
 
+    # Raw PG errors can also escape a transaction boundary, outside the
+    # statement translator. Preserve the original cause for constraint checks,
+    # and never recast unknown or connection errors as a failed statement.
+    def with_pg_errors(translate_cancellation: true)
+      yield
+    rescue PG::Error => e
+      raise_pg_error(e, translate_cancellation:)
+    end
+
+    def raise_pg_error(error, translate_cancellation: true)
+      klass = mapped_pg_class(error)
+      raise error unless klass && (translate_cancellation || klass != QueryCanceled)
+
+      raise klass, "#{error.class}: #{error.message}"
+    end
+
+    def mapped_pg_class(error)
+      case error
+      when PG::UniqueViolation then RecordNotUnique
+      when PG::ForeignKeyViolation then InvalidForeignKey
+      when PG::NotNullViolation then NotNullViolation
+      when PG::CheckViolation then CheckViolation
+      when PG::ExclusionViolation then ExclusionViolation
+      when PG::StringDataRightTruncation then ValueTooLong
+      when PG::NumericValueOutOfRange then RangeError
+      when PG::TRSerializationFailure then SerializationFailure
+      when PG::TRDeadlockDetected then Deadlocked
+      when PG::QueryCanceled then QueryCanceled
+      end
+    end
+    private_class_method :mapped_pg_class
+
     # Translate a PostgreSQL error into the app-owned hierarchy. Non-PG/qsql
     # errors are returned unchanged so callers preserve their own error classes.
     def translate_pg_error(error, statement = nil, params = nil)
@@ -255,28 +287,13 @@ module Mastodon
       when '57014' then return QueryCanceled
       end
 
+      mapped = mapped_pg_class(error)
+      return mapped if mapped
+
       if pg_error_is?(error, :ReadOnlySqlTransaction)
         ReadOnlyError
-      elsif pg_error_is?(error, :UniqueViolation)
-        RecordNotUnique
-      elsif pg_error_is?(error, :ForeignKeyViolation)
-        InvalidForeignKey
-      elsif pg_error_is?(error, :NotNullViolation)
-        NotNullViolation
-      elsif pg_error_is?(error, :CheckViolation)
-        CheckViolation
-      elsif pg_error_is?(error, :ExclusionViolation)
-        ExclusionViolation
-      elsif pg_error_is?(error, :StringDataRightTruncation)
-        ValueTooLong
-      elsif pg_error_is?(error, :NumericValueOutOfRange)
-        RangeError
-      elsif pg_error_is?(error, :SerializationFailure) || pg_error_is?(error, :TRSerializationFailure)
+      elsif pg_error_is?(error, :SerializationFailure)
         SerializationFailure
-      elsif pg_error_is?(error, :TRDeadlockDetected)
-        Deadlocked
-      elsif pg_error_is?(error, :QueryCanceled)
-        QueryCanceled
       elsif pg_error_is?(error, :ConnectionBad)
         error.message.to_s.end_with?("\n") ? ConnectionFailed : ConnectionNotEstablished
       elsif pg_error_is?(error, :ProtocolViolation)

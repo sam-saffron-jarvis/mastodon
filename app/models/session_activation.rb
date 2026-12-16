@@ -37,11 +37,11 @@ class SessionActivation
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def recent_for_user(user_id)
@@ -380,7 +380,7 @@ class SessionActivation
         self.created_at ||= Time.current.floor(6)
         self.updated_at ||= Time.current.floor(6)
         binds = attributes.symbolize_keys
-        row = Account.translate_errors do
+        row = Mastodon::Persistence.with_pg_errors do
           id.present? ? SessionActivationQueries::InsertWithId.call(db, **binds) : SessionActivationQueries::Insert.call(db, **binds.except(:id))
         end
         self.id = row.id

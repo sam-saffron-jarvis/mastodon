@@ -47,21 +47,6 @@ class InstanceModerationNote
     'updated_at' => nil,
   }.freeze
 
-  # Rails wraps these PostgreSQL failures in ActiveRecord errors; qsql passes
-  # them through, so the translated class keeps controller/error behaviour.
-  PG_ERRORS = {
-    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
-    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
-    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
-    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
-    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
-    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
-    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
-    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
-    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
-    PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
-  }.freeze
-
   # Column declaration order follows the retired table so #attributes keeps the
   # same shape for form and presenter callers. Active Record's datetime type
   # keeps the time-zone-aware value the views render.
@@ -211,24 +196,15 @@ class InstanceModerationNote
     end
 
     def read(&block)
-      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def transaction(&block)
-      translate_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
-    end
-
-    def translate_errors
-      yield
-    rescue PG::Error => e
-      target = PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-      raise unless target
-
-      raise target, "#{e.class}: #{e.message}"
+      Mastodon::Persistence.with_pg_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
     end
   end
 

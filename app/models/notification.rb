@@ -527,7 +527,7 @@ class Notification
     mark_destroyed
     self
   rescue PG::Error => e
-    self.class.translate_errors { raise e }
+    Mastodon::Persistence.raise_pg_error(e)
   end
 
   def destroy!

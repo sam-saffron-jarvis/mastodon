@@ -153,7 +153,7 @@ class AccountNote
     def reassign!(ids_query, update_query, old_account_id, new_account_id)
       ids = read { |db| ids_query.call(db, account_id: old_account_id) }
       ids.each do |id|
-        Account.translate_errors do
+        Mastodon::Persistence.with_pg_errors do
           Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
             row = update_query.call(db, id:, old_account_id:, new_account_id:, now: Time.current.floor(6))
             if row

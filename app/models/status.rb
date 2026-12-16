@@ -1038,10 +1038,7 @@ class Status
     raise
   rescue PG::Error => e
     rollback_rate_limit
-    translated = self.class::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
-
-    raise
+    Mastodon::Persistence.raise_pg_error(e)
   end
 
   def save!(**options)

@@ -69,11 +69,11 @@ module Doorkeeper
       end
 
       def read(&block)
-        translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+        Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
       end
 
       def write(&block)
-        translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+        Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
       end
 
       def transaction(&block)
@@ -82,15 +82,6 @@ module Doorkeeper
 
       def with_primary_role
         yield
-      end
-
-      def translate_errors
-        yield
-      rescue PG::Error => e
-        target = Account::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-        raise unless target
-
-        raise target, "#{e.class}: #{e.message}"
       end
 
       def find(id)

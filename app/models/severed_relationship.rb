@@ -52,11 +52,11 @@ class SeveredRelationship
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def for_local_account(account_id)
@@ -86,7 +86,7 @@ class SeveredRelationship
     def reassign!(ids_query, update_query, old_account_id, new_account_id)
       ids = read { |db| ids_query.call(db, account_id: old_account_id) }
       ids.each do |id|
-        Account.translate_errors do
+        Mastodon::Persistence.with_pg_errors do
           Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
             update_query.call(db, id:, old_account_id:, new_account_id:, now: Time.current.floor(6))
           end

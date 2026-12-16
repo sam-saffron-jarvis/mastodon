@@ -36,11 +36,11 @@ class AccountStat
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def find(id)
@@ -76,7 +76,7 @@ class AccountStat
     end
 
     def reassign_account!(old_account_id, new_account_id)
-      Account.translate_errors do
+      Mastodon::Persistence.with_pg_errors do
         Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
           AccountStatQueries::ReassignAccount.call(db, old_account_id:, new_account_id:, now: Time.current.floor(6))
         end

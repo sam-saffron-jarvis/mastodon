@@ -17,7 +17,7 @@ module AnnouncementMutes
     end
     return existing if existing
 
-    AnnouncementMuteQueries.translate_errors do
+    Mastodon::Persistence.with_pg_errors(translate_cancellation: false) do
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |tx_db, _transaction|
         raise_taken!(account_id:, announcement_id:) if AnnouncementMuteQueries::Exists.call(tx_db, account_id:, announcement_id:)
 

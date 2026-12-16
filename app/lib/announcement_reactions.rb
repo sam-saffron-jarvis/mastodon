@@ -70,7 +70,7 @@ module AnnouncementReactions
   def create!(account_id:, announcement_id:, name:)
     reaction = Reaction.new(account_id:, announcement_id:, name:)
 
-    Queries.translate_errors do
+    Mastodon::Persistence.with_pg_errors(translate_cancellation: false) do
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
         raise Mastodon::Persistence::RecordInvalid, reaction unless reaction.valid?
 
@@ -103,7 +103,7 @@ module AnnouncementReactions
   end
 
   def destroy!(id:, announcement_id:, name:)
-    Queries.translate_errors do
+    Mastodon::Persistence.with_pg_errors(translate_cancellation: false) do
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
         # Rails only runs the destroy commit callback when the DELETE affected
         # a row. Another request may have won since the scoped lookup.

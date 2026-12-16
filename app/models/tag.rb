@@ -442,10 +442,7 @@ class Tag
     mark_persisted
     true
   rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
-
-    raise
+    Mastodon::Persistence.raise_pg_error(e)
   end
 
   def saved_changes = @saved_changes || {}
@@ -506,5 +503,4 @@ class Tag
       remove_instance_variable(ivar) if instance_variable_defined?(ivar)
     end
   end
-
 end

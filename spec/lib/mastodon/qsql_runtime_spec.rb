@@ -44,3 +44,26 @@ RSpec.describe Mastodon::QsqlRuntime::StandaloneSource do
     end
   end
 end
+
+RSpec.describe Mastodon::Persistence do
+  it 'retains the PG cause and class prefix for raw constraint violations' do
+    error = PG::UniqueViolation.new('duplicate')
+    expect { described_class.with_pg_errors { raise error } }
+      .to raise_error(described_class::RecordNotUnique, 'PG::UniqueViolation: duplicate') { |e| expect(e.cause).to equal(error) }
+  end
+
+  it 'preserves the original unknown and connection failures, including their backtraces' do
+    [PG::Error.new('other'), PG::ConnectionBad.new('closed')].each do |error|
+      error.set_backtrace(['original'])
+      expect { described_class.with_pg_errors { raise error } }.to raise_error(error.class) do |caught|
+        expect(caught).to equal(error)
+        expect(caught.backtrace).to eq(['original'])
+      end
+    end
+  end
+
+  it 'retains the distinct cancellation behavior of the list and announcement reads' do
+    expect { described_class.with_pg_errors { raise PG::QueryCanceled } }.to raise_error(described_class::QueryCanceled)
+    expect { described_class.with_pg_errors(translate_cancellation: false) { raise PG::QueryCanceled } }.to raise_error(PG::QueryCanceled)
+  end
+end

@@ -32,11 +32,11 @@ class AccountModerationNote
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(&block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(&block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(&block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(&block) }
     end
 
     def count = read { |db| AccountModerationNoteQueries::Count.call(db) }

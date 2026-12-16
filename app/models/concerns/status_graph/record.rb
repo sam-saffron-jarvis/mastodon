@@ -15,19 +15,6 @@ module StatusGraph
       extend PlainModelTransaction
     end
 
-    PG_ERRORS = {
-      PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
-      PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
-      PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
-      PG::CheckViolation => Mastodon::Persistence::CheckViolation,
-      PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
-      PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
-      PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
-      PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
-      PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
-      PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
-    }.freeze
-
     ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
     ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
 
@@ -111,24 +98,15 @@ module StatusGraph
       end
 
       def read(&block)
-        translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+        Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
       end
 
       def write(&block)
-        translate_errors do
+        Mastodon::Persistence.with_pg_errors do
           Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
             yield(db, transaction)
           end
         end
-      end
-
-      def translate_errors
-        yield
-      rescue PG::Error => e
-        target = PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-        raise unless target
-
-        raise target, "#{e.class}: #{e.message}"
       end
 
       def cast_id(id)

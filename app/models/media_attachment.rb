@@ -494,7 +494,6 @@ class MediaAttachment
       errors.add(:file, :blank) if file_file_name.blank? && file.queued_for_write[:original].blank?
       errors.add(:thumbnail, :present) if thumbnail_file_name.present? && !audio_or_video?
     end
-
   end
 
   def check_video_dimensions
@@ -861,10 +860,7 @@ class MediaAttachment
       true
     end
   rescue PG::Error => e
-    translated = StatusGraph::Record::PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-    raise translated, "#{e.class}: #{e.message}" if translated
-
-    raise
+    Mastodon::Persistence.raise_pg_error(e)
   end
 
   def save!(**)

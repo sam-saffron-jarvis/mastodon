@@ -110,7 +110,7 @@ class ModerationSubscription
     end
 
     def transaction(&block)
-      translate_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
     end
   end
 

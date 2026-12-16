@@ -3,19 +3,6 @@
 module AccountAliases
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
-  PG_ERRORS = {
-    PG::UniqueViolation => Mastodon::Persistence::RecordNotUnique,
-    PG::NotNullViolation => Mastodon::Persistence::NotNullViolation,
-    PG::ForeignKeyViolation => Mastodon::Persistence::InvalidForeignKey,
-    PG::CheckViolation => Mastodon::Persistence::CheckViolation,
-    PG::ExclusionViolation => Mastodon::Persistence::ExclusionViolation,
-    PG::NumericValueOutOfRange => Mastodon::Persistence::RangeError,
-    PG::StringDataRightTruncation => Mastodon::Persistence::ValueTooLong,
-    PG::TRSerializationFailure => Mastodon::Persistence::SerializationFailure,
-    PG::TRDeadlockDetected => Mastodon::Persistence::Deadlocked,
-    PG::QueryCanceled => Mastodon::Persistence::QueryCanceled,
-  }.freeze
-
   Entry = Data.define(:id, :acct) do
     def pretty_acct
       username, domain = acct.split('@', 2)
@@ -158,7 +145,7 @@ module AccountAliases
     end
 
     def transaction(&block)
-      translate_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
     end
 
     private
@@ -184,16 +171,7 @@ module AccountAliases
     end
 
     def with_db(&block)
-      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
-    end
-
-    def translate_errors
-      yield
-    rescue PG::Error => e
-      target = PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-      raise unless target
-
-      raise target, "#{e.class}: #{e.message}"
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
   end
 end

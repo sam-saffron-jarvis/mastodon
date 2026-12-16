@@ -258,11 +258,11 @@ class User
     end
 
     def read(&block)
-      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def write(&block)
-      translate_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
     def transaction(&block)
@@ -293,17 +293,6 @@ class User
 
         max_id = ids.last - 1
       end
-    end
-
-    PG_ERRORS = Account::PG_ERRORS
-
-    def translate_errors
-      yield
-    rescue PG::Error => e
-      target = PG_ERRORS.find { |pg_class, _| e.is_a?(pg_class) }&.last
-      raise unless target
-
-      raise target, "#{e.class}: #{e.message}"
     end
 
     def find(*ids)
