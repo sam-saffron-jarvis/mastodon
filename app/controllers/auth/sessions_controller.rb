@@ -188,7 +188,7 @@ class Auth::SessionsController < Devise::SessionsController
     clear_2fa_attempt_from_user(user)
     clear_attempt_from_session
 
-    user.update_sign_in!(new_sign_in: true)
+    UserSecurity::SignInActivity.record(user, new_sign_in: true)
     sign_in(user)
     flash.delete(:notice)
 

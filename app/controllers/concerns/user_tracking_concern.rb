@@ -12,7 +12,7 @@ module UserTrackingConcern
   private
 
   def update_user_sign_in
-    current_user.update_sign_in! if user_needs_sign_in_update?
+    UserSecurity::SignInActivity.record(current_user) if user_needs_sign_in_update?
   end
 
   def user_needs_sign_in_update?

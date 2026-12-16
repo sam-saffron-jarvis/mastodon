@@ -292,14 +292,14 @@ RSpec.describe User do
     end
   end
 
-  describe '#update_sign_in!' do
+  describe 'sign-in activity' do
     context 'with an existing user' do
       let!(:user) { Fabricate :user, last_sign_in_at: 10.days.ago, current_sign_in_at:, sign_in_count: 123 }
       let(:current_sign_in_at) { 1.hour.ago }
 
       context 'with new sign in false' do
         it 'updates timestamps but not counts' do
-          expect { user.update_sign_in!(new_sign_in: false) }
+          expect { UserSecurity::SignInActivity.record(user) }
             .to change(user, :last_sign_in_at).to(current_sign_in_at)
             .and change(user, :current_sign_in_at)
             .and not_change(user, :sign_in_count)
@@ -308,10 +308,25 @@ RSpec.describe User do
 
       context 'with new sign in true' do
         it 'updates timestamps and counts' do
-          expect { user.update_sign_in!(new_sign_in: true) }
+          expect { UserSecurity::SignInActivity.record(user, new_sign_in: true) }
             .to change(user, :last_sign_in_at).to(current_sign_in_at)
             .and change(user, :current_sign_in_at)
             .and change(user, :sign_in_count).by(1)
+        end
+      end
+
+      context 'when the previous sign-in was outside the active window' do
+        let(:current_sign_in_at) { (User::Activity::ACTIVE_DURATION + 1.day).ago }
+
+        it 'records the login, marks the feed and queues one regeneration', :aggregate_failures do
+          allow(ActivityTracker).to receive(:record).and_call_original
+
+          UserSecurity::SignInActivity.record(user, new_sign_in: true)
+          UserSecurity::SignInActivity.record(user, new_sign_in: true)
+
+          expect(ActivityTracker).to have_received(:record).with('activity:logins', user.id).twice
+          expect(HomeFeed.new(user.account)).to be_regenerating
+          expect(RegenerationWorker).to have_enqueued_sidekiq_job(user.account_id).once
         end
       end
 
@@ -321,7 +336,7 @@ RSpec.describe User do
         before { travel_to(1.minute.ago) }
 
         it 'updates last sign in to now' do
-          expect { user.update_sign_in! }
+          expect { UserSecurity::SignInActivity.record(user) }
             .to change(user, :last_sign_in_at).to(Time.now.utc)
         end
       end
@@ -333,7 +348,7 @@ RSpec.describe User do
       before { allow(ActivityTracker).to receive(:record) }
 
       it 'does not persist the user' do
-        expect { user.update_sign_in! }
+        expect { UserSecurity::SignInActivity.record(user) }
           .to_not change(user, :persisted?).from(false)
         expect(ActivityTracker)
           .to_not have_received(:record).with('activity:logins', anything)

@@ -1300,17 +1300,6 @@ class User
     nil
   end
 
-  def update_sign_in!(new_sign_in: false)
-    new_current = Time.now.utc
-    self.last_sign_in_at = current_sign_in_at || new_current
-    self.current_sign_in_at = new_current
-    increment(:sign_in_count) if new_sign_in
-    unless new_record?
-      save(validate: false)
-      prepare_returning_user!
-    end
-  end
-
   def pending? = !approved?
   def active_for_authentication? = account.present? && !account.memorial?
 
@@ -1697,10 +1686,6 @@ class User
     end
   end
 
-  def login!(request = nil)
-    update_sign_in!(new_sign_in: true)
-  end
-
   # Two factor -------------------------------------------------------------
 
   def validate_and_consume_otp!(code, otp_secret: self.otp_secret)
@@ -1747,21 +1732,6 @@ class User
 
   private
 
-  def prepare_returning_user!
-    return unless confirmed?
-
-    ActivityTracker.record('activity:logins', id)
-    regenerate_feed! if inactive_since_duration?
-  end
-
-  def regenerate_feed!
-    home_feed = HomeFeed.new(account)
-    return if home_feed.regenerating?
-
-    home_feed.regeneration_in_progress!
-    RegenerationWorker.perform_async(account_id)
-  end
-
   def trigger_webhooks
     TriggerWebhookWorker.perform_async('account.created', 'Account', account_id)
   end
@@ -1789,7 +1759,4 @@ class User
     send_devise_notification(:password_change)
   end
 
-  def inactive_since_duration?
-    last_sign_in_at.present? && last_sign_in_at < User::Activity::ACTIVE_DURATION.ago
-  end
 end

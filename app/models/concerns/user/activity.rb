@@ -33,9 +33,4 @@ module User::Activity
     current_sign_in_at.present? && current_sign_in_at >= ACTIVE_DURATION.ago
   end
 
-  private
-
-  def inactive_since_duration?
-    last_sign_in_at < ACTIVE_DURATION.ago
-  end
 end
