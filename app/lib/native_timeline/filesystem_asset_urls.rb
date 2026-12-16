@@ -5,7 +5,6 @@ module NativeTimeline
   # request to use the existing Paperclip adapter, not a missing attachment.
   class FilesystemAssetUrls
     SYSTEM_PATH = '/system/:prefix_url:class/:attachment/:id_partition/:style/:filename'
-    FILESYSTEM_PATH = ':rails_root/public/system/:prefix_path:class/:attachment/:id_partition/:style/:filename'
     DEFAULT_URL = '/:attachment/:style/missing.png'
     SAFE_FILENAME = /\A[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\z/
     ATTACHMENTS = {
@@ -53,8 +52,13 @@ module NativeTimeline
 
     def self.standard_filesystem?
       options = Paperclip::Attachment.default_options
-      return false unless options.values_at(:storage, :url, :path, :default_url, :default_style, :escape_url, :use_timestamp) ==
-                          [:filesystem, SYSTEM_PATH, FILESYSTEM_PATH, DEFAULT_URL, :original, true, false]
+      return false unless options.values_at(:storage, :url, :default_url, :default_style, :escape_url, :use_timestamp) ==
+                          [:filesystem, SYSTEM_PATH, DEFAULT_URL, :original, true, false]
+
+      # PAPERCLIP_ROOT_PATH moves files on disk, not the public /system URL.
+      root = Rails.configuration.x.file_storage_root_path
+      return false unless root.present? && options[:path] == File.join(root, ':prefix_path:class/:attachment/:id_partition/:style/:filename')
+
       return false unless options[:interpolator] == Paperclip::Interpolations && options[:url_generator] == Paperclip::UrlGenerator && options[:styles] == {}
       return false if Rails.configuration.action_controller.asset_host || ActivityPub::TagManager.instance.use_storage?
 

@@ -75,6 +75,18 @@ RSpec.describe NativeTimeline::FilesystemAssetUrls do
     expect(described_class.build(reference: ->(**) { raise URI::InvalidURIError })).to be_nil
   end
 
+  it 'accepts a relocated media directory without changing the public URL or accepting custom layouts' do
+    defaults = Paperclip::Attachment.default_options
+    root = '/volume/media'
+    path = "#{root}/:prefix_path:class/:attachment/:id_partition/:style/:filename"
+    allow(Rails.configuration.x).to receive(:file_storage_root_path).and_return(root)
+    allow(Paperclip::Attachment).to receive(:default_options).and_return(defaults.merge(path:))
+
+    expect(constructor.url(**file_options)).to eq(reference.call(**file_options))
+    allow(Paperclip::Attachment).to receive(:default_options).and_return(defaults.merge(path: "#{root}/:filename"))
+    expect(described_class.build(reference:)).to be_nil
+  end
+
   it 'does not enable the shortcut for non-filesystem or customized Paperclip options' do
     defaults = Paperclip::Attachment.default_options
     [{ storage: :s3 }, { url: '/custom/:filename' }, { path: '/custom/:filename' }, { default_url: '/missing.png' }, { escape_url: false }].each do |override|
