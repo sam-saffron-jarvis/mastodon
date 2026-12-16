@@ -44,7 +44,8 @@ RSpec.describe 'Tag' do
       media = Fabricate(:media_attachment, status: life_status, account: owner)
       life_status.update_column(:ordered_media_attachment_ids, [media.id])
       request_headers = headers
-      allow(HomeStatusPage).to receive(:preload).and_call_original
+      allow(HomeStatusPage).to receive(:project).and_call_original
+      allow(Status).to receive(:instantiate).and_call_original
 
       queries = capture_notifications('sql.qsql') do
         get "/api/v1/timelines/tag/#{hashtag}", headers: request_headers, params: { limit: 1 }
@@ -60,7 +61,8 @@ RSpec.describe 'Tag' do
         prev: api_v1_timelines_tag_url(hashtag, limit: 1, min_id: life_status.id),
         next: api_v1_timelines_tag_url(hashtag, limit: 1, max_id: life_status.id)
       )
-      expect(HomeStatusPage).to have_received(:preload).with(array_including(have_attributes(id: life_status.id)), render_media: true)
+      expect(Status).not_to have_received(:instantiate)
+      expect(HomeStatusPage).to have_received(:project).with(array_including(have_attributes(id: life_status.id)), render_media: true)
       expect(queries.map { |event| event.payload[:label] }).to include(a_string_starting_with('NativeStatusReadQueries::TagPageRows'), 'HomeStatusPageQueries::Follows')
     end
 

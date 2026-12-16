@@ -38,6 +38,18 @@ RSpec.describe 'Public' do
 
       it_behaves_like 'forbidden for wrong scope', 'profile'
 
+      it 'keeps guest output and links intact without materializing status records' do
+        path = '/api/v1/timelines/public?limit=2'
+        ClimateControl.modify(REPLICA_DB_NAME: 'configured') { get path }
+        expect(response).to have_http_status(:ok)
+        expected = [response.parsed_body, response.headers['Link']]
+        expect(expected.first.size).to eq(2)
+        expect(Status).not_to receive(:instantiate)
+        get path
+        expect(response).to have_http_status(:ok)
+        expect([response.parsed_body, response.headers['Link']]).to eq(expected)
+      end
+
       context 'with an authorized user' do
         it_behaves_like 'a successful request to the public timeline'
       end
