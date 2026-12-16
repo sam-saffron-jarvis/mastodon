@@ -68,8 +68,8 @@ module UserRegistration::Approval
       if user.approved?
         onboard(user)
       else
-        User.each_with_permissions(:manage_users, with_accounts: true) do |reviewer|
-          next unless reviewer.allows_pending_account_emails?
+        StaffNotifications.each_recipient(:manage_users) do |reviewer|
+          next unless reviewer.settings['notification_emails.pending_account']
 
           AdminMailer.with(recipient: reviewer.account).new_pending_account(user).deliver_later
         end

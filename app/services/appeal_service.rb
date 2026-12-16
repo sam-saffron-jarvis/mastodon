@@ -22,8 +22,8 @@ class AppealService < BaseService
   end
 
   def notify_staff!
-    User.each_with_permissions(:manage_appeals, with_accounts: true) do |u|
-      AdminMailer.with(recipient: u.account).new_appeal(@appeal).deliver_later if u.allows_appeal_emails?
+    StaffNotifications.each_recipient(:manage_appeals) do |u|
+      AdminMailer.with(recipient: u.account).new_appeal(@appeal).deliver_later if u.settings['notification_emails.appeal']
     end
   end
 end

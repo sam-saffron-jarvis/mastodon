@@ -135,22 +135,6 @@ module User::HasSettings
     settings['default_quote_policy'] || 'public'
   end
 
-  def allows_report_emails?
-    settings['notification_emails.report']
-  end
-
-  def allows_pending_account_emails?
-    settings['notification_emails.pending_account']
-  end
-
-  def allows_appeal_emails?
-    settings['notification_emails.appeal']
-  end
-
-  def allows_trends_review_emails?
-    settings['notification_emails.trends']
-  end
-
   def aggregates_reblogs?
     settings['aggregate_reblogs']
   end

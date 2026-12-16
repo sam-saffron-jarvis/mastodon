@@ -26,10 +26,8 @@ class Scheduler::ModerationListSynchronizationScheduler
     ids = ModerationSuggestion.new_suggestion_ids
     return if ids.empty?
 
-    User.each_with_permissions(:manage_federation) do |user|
-      next unless user.settings['notification_emails.moderation_suggestions']
-
-      AdminMailer.with(recipient_id: user.account_id).new_moderation_suggestions.deliver_later
+    StaffNotifications.each_subscriber_id(:manage_federation, 'notification_emails.moderation_suggestions') do |account_id|
+      AdminMailer.with(recipient_id: account_id).new_moderation_suggestions.deliver_later
     end
 
     ModerationSuggestion.mark_mailed!(ids)

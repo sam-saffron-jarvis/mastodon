@@ -988,6 +988,24 @@ RSpec.describe User do
     end
   end
 
+  describe 'staff notification recipients' do
+    it 'walks only authorized recipients without loading users or unrequested accounts' do
+      stub_const('User::READ_BATCH_SIZE', 1)
+      first = Fabricate(:admin_user)
+      Fabricate(:user)
+      last = Fabricate(:owner_user)
+      first.update!(settings_attributes: { 'notification_emails.pending_account' => false })
+      last.update!(settings_attributes: { 'notification_emails.pending_account' => true })
+      ids = [first.account_id, last.account_id]
+      expect(User).not_to receive(:instantiate)
+      expect(Account).not_to receive(:instantiate)
+
+      expect(StaffNotifications.enum_for(:each_account_id, :manage_users).to_a).to eq(ids)
+      expect(StaffNotifications.enum_for(:each_subscriber_id, :manage_users, 'notification_emails.pending_account').to_a).to eq([last.account_id])
+      expect(StaffNotifications.enum_for(:each_recipient, :manage_users).map(&:account_id)).to eq(ids)
+    end
+  end
+
   describe '.each_with_permissions' do
     before { Fabricate(:moderator_user) }
 

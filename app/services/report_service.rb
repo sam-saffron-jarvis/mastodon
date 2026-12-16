@@ -47,9 +47,9 @@ class ReportService < BaseService
   def notify_staff!
     return if @report.unresolved_siblings?
 
-    User.each_with_permissions(:manage_reports, with_accounts: true) do |u|
+    StaffNotifications.each_recipient(:manage_reports) do |u|
       LocalNotificationWorker.perform_async(u.account_id, @report.id, 'Report', 'admin.report')
-      AdminMailer.with(recipient: u.account).new_report(@report).deliver_later if u.allows_report_emails?
+      AdminMailer.with(recipient: u.account).new_report(@report).deliver_later if u.settings['notification_emails.report']
     end
   end
 

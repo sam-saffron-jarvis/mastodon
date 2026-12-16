@@ -309,15 +309,7 @@ class User
     def each_with_permissions(*privileges, with_accounts: false)
       return enum_for(__method__, *privileges, with_accounts:) unless block_given?
 
-      role_ids = UserRole.that_can(*privileges).map(&:id)
-      return if role_ids.empty?
-
-      query = with_accounts ? UserQueries::UsersWithRolesAndAccountsBatch : UserQueries::UsersWithRolesBatch
-      each_user_batch(query, role_ids:) do |row|
-        user = instantiate(row.user_attributes)
-        user.preload_account(Account.instantiate(row.account_attributes)) if with_accounts
-        yield user
-      end
+      StaffNotifications.each_user(*privileges, with_accounts:) { |user| yield user }
     end
 
     def normalize_value_for(name, value)
@@ -337,10 +329,6 @@ class User
       else
         value
       end
-    end
-
-    def skip_mx_check?
-      Rails.env.local?
     end
 
     def count

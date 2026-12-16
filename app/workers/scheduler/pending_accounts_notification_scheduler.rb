@@ -23,10 +23,8 @@ class Scheduler::PendingAccountsNotificationScheduler
   private
 
   def notify_staff_about_pending_accounts!(account_ids)
-    User.each_with_permissions(:manage_users) do |u|
-      next unless u.allows_pending_account_emails?
-
-      AdminMailer.with(recipient_id: u.account_id).new_pending_accounts(account_ids).deliver_later
+    StaffNotifications.each_subscriber_id(:manage_users, 'notification_emails.pending_account') do |account_id|
+      AdminMailer.with(recipient_id: account_id).new_pending_accounts(account_ids).deliver_later
     end
   end
 end

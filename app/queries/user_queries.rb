@@ -53,21 +53,6 @@ module UserQueries
 
   Latest = one 'SELECT {user_json} FROM users u ORDER BY u.id DESC LIMIT 1'
   Exists = value 'SELECT 1 AS one FROM users WHERE id = :id LIMIT 1'
-  fragment :users_with_roles_page, <<~SQL
-    WHERE u.role_id = ANY(:role_ids::bigint[]) AND (:after_id::bigint IS NULL OR u.id > :after_id)
-    ORDER BY u.id LIMIT :limit
-  SQL
-
-  UsersWithRolesBatch = many(<<~SQL).skip_if_empty(:role_ids)
-    SELECT u.id, {user_json} FROM users u {users_with_roles_page}
-  SQL
-
-  UsersWithRolesAndAccountsBatch = many(<<~SQL).skip_if_empty(:role_ids)
-    SELECT u.id, {user_json}, to_jsonb(a) - 'private_key' AS account_attributes
-    FROM users u LEFT JOIN accounts a ON a.id = u.account_id
-    {users_with_roles_page}
-  SQL
-
   EarlierSignInsBatch = many <<~SQL
     SELECT u.id, {user_json} FROM users u
     WHERE u.current_sign_in_at < :cutoff AND (:after_id::bigint IS NULL OR u.id > :after_id)

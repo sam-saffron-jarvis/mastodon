@@ -89,7 +89,7 @@ class SoftwareUpdateCheckService < BaseService
     has_new_urgent_version = new_updates.any?(&:urgent?)
     has_new_patch_version  = new_updates.any?(&:patch_type?)
 
-    User.each_with_permissions(:view_devops, with_accounts: true) do |user|
+    StaffNotifications.each_recipient(:view_devops) do |user|
       next unless should_notify_user?(user, has_new_urgent_version, has_new_patch_version)
 
       if has_new_urgent_version
@@ -107,7 +107,7 @@ class SoftwareUpdateCheckService < BaseService
   def send_notification_for_end_of_support_warning!(deprecation_notice, warning_type)
     return if deprecation_notice.warning_issued == warning_type
 
-    User.each_with_permissions(:view_devops, with_accounts: true) do |user|
+    StaffNotifications.each_recipient(:view_devops) do |user|
       next unless should_notify_about_end_of_support?(user)
 
       AdminMailer.with(recipient: user.account).public_send("end_of_support_#{warning_type}").deliver_later
