@@ -15,13 +15,9 @@ class UserInviteRequest
   attribute :user_id, :integer, limit: 8
 
   class << self
-    def table_name = 'user_invite_requests'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'UserInviteRequest')
-    def column_names = COLUMN_NAMES
     def ignored_columns = []
-    def primary_key = 'id'
-
     def instantiate(attributes)
       return if attributes.nil?
 
@@ -91,7 +87,6 @@ class UserInviteRequest
 
   def current_attributes = COLUMN_NAMES.index_with { |name| self[name] }
   def attributes = current_attributes
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -99,10 +94,6 @@ class UserInviteRequest
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
-
   def user
     @user || (User.find_by(id: user_id) if user_id)
   end

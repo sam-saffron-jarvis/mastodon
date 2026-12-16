@@ -20,11 +20,8 @@ class LoginActivity
   attribute :user_id, :integer, limit: 8
 
   class << self
-    def table_name = 'login_activities'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'LoginActivity')
-    def column_names = COLUMN_NAMES
-    def ignored_columns = []
     def authentication_methods = METHODS.index_by(&:itself)
 
     def instantiate(attributes)
@@ -121,7 +118,6 @@ class LoginActivity
   end
   def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
   def attributes = current_attributes
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -155,10 +151,6 @@ class LoginActivity
   end
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
-
   def save(**options)
     raise ArgumentError, 'Login activities are append-only' unless new_record?
 

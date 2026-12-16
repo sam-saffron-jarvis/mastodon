@@ -21,10 +21,8 @@ class WebauthnCredential
   Removal = Data.define(:credential, :event)
 
   class << self
-    def table_name = 'webauthn_credentials'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'WebauthnCredential')
-    def column_names = COLUMN_NAMES
     def ignored_columns = []
 
     def instantiate(attributes)
@@ -168,7 +166,6 @@ class WebauthnCredential
   end
   def current_attributes = COLUMN_NAMES.index_with { |n| self[n] }
   def attributes = current_attributes
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def changes
     baseline = @original_attributes || {}
     current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
@@ -202,9 +199,6 @@ class WebauthnCredential
   end
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
   def has_changes_to_save? = changed?
 
   def validate_plain_uniqueness(attribute)

@@ -151,10 +151,6 @@ class Account
   class << self
     def i18n_scope = :activerecord
 
-    def table_name = 'accounts'
-
-    def primary_key = 'id'
-
     def column_names = COLUMN_NAMES
 
     def protocols = PROTOCOLS
@@ -577,9 +573,6 @@ class Account
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
   # A cached miss (nil) is different from a lookup not yet attempted.
   def preloaded?(name) = @preloaded.key?(name)
 

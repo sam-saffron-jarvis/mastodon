@@ -45,13 +45,9 @@ module Doorkeeper
     COLUMN_NAMES = attribute_names.freeze
 
     class << self
-      def table_name = 'oauth_access_tokens'
       def i18n_scope = :activerecord
       def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Doorkeeper::AccessToken')
-      def column_names = COLUMN_NAMES
       def ignored_columns = []
-      def primary_key = 'id'
-
       def refresh_token_revoked_on_use? = false
 
       def cache(&block)
@@ -376,14 +372,10 @@ module Doorkeeper
       super.tap { |values| values['last_used_ip'] = values['last_used_ip']&.to_s }
     end
 
-    def has_attribute?(name) = @attributes.key?(name.to_s)
     def new_record? = @new_record
     def persisted? = !(@new_record || @destroyed)
     def destroyed? = @destroyed
     def readonly? = false
-    def strict_loading? = false
-    def marked_for_destruction? = false
-
     def current_attributes = @attributes.to_hash
     private :current_attributes
 

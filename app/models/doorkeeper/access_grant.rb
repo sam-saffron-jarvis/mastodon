@@ -26,10 +26,8 @@ module Doorkeeper
     COLUMN_NAMES = attribute_names.freeze
 
     class << self
-      def table_name = 'oauth_access_grants'
       def i18n_scope = :activerecord
       def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Doorkeeper::AccessGrant')
-      def column_names = COLUMN_NAMES
       def instantiate(attributes)
         return if attributes.nil?
 
@@ -203,14 +201,9 @@ module Doorkeeper
       @attributes.write_from_user(attribute.to_s, value)
     end
 
-    def has_attribute?(name) = @attributes.key?(name.to_s)
     def new_record? = @new_record
     def persisted? = !(@new_record || @destroyed)
     def destroyed? = @destroyed
-    def readonly? = false
-    def strict_loading? = false
-    def marked_for_destruction? = false
-
     def changes
       COLUMN_NAMES.each_with_object({}) do |column, out|
         previous = @original_attributes[column]

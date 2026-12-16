@@ -140,8 +140,6 @@ class User
 
   class << self
     def i18n_scope = :activerecord
-    def table_name = 'users'
-
     DEVISE_CONFIG_NAMES = %i(
       confirm_within allow_unconfirmed_access_for reconfirmable reset_password_within
       reset_password_keys confirmation_keys authentication_keys case_insensitive_keys
@@ -243,8 +241,6 @@ class User
     def to_adapter
       @to_adapter ||= OrmAdapter.new
     end
-    def primary_key = 'id'
-    def column_names = COLUMN_NAMES
     def ignored_columns = IGNORED_COLUMNS
 
     def model_name
@@ -801,9 +797,6 @@ class User
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
   # A cached miss (nil) is different from a lookup not yet attempted.
   def preloaded?(name) = @preloaded.key?(name)
   def previously_new_record? = @previously_new_record || false
