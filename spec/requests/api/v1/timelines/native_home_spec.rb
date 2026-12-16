@@ -103,6 +103,20 @@ RSpec.describe 'Native Home timeline' do
     expect(seen).to eq([outer.id, inner.id])
   end
 
+  it 'renders a linked preview with the original URL, sanitized embed and author without a card model' do
+    post = Fabricate(:status, account: author)
+    card = Fabricate(:preview_card, author_account: author, unverified_author_account_id: viewer.id,
+                                   published_at: 1.day.ago, html: '<script>alert(1)</script>hello')
+    link = PreviewCardsStatus.create!(status: post, preview_card: card, url: 'https://preview.example/original')
+    redis.zadd(feed_key, post.id, post.id)
+    card.original_url = link.url
+    expected = serialized_record_json(card, REST::PreviewCardSerializer, options: { scope: viewer.user, scope_name: :current_user })
+    expect(PreviewCard).not_to receive(:instantiate)
+
+    expect_home([post.id])
+    expect(response.parsed_body.sole.fetch('card')).to eq(expected)
+  end
+
   it 'checks the kept bit from the payload even if a selected post was just discarded' do
     post = Fabricate(:status, account: author)
     media = Fabricate(:media_attachment, status: post, account: author)

@@ -48,11 +48,7 @@ class TimelinePost
       end
       item
     end
-    if payload.card
-      @preview_card = PreviewCard.instantiate(payload.card)
-      @preview_card.original_url = payload.card_link['url']
-      @preview_card.preload_author_account(authors[@preview_card.author_account_id])
-    end
+    @preview_card = TimelineCard.from_payload(payload.card, payload.card_link, authors) if payload.card
   end
 
   def application

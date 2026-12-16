@@ -49,8 +49,7 @@ class REST::Timeline
     result[:emojis] = emojis(serializer.emojis)
     result[:tagged_collections] = serializer.tagged_collections.map { |collection| REST::CollectionSerializer.new(collection, @options).serializable_hash }
     result[:quote] = quote(serializer.quote, shallow:)
-    card = status.preview_card
-    result[:card] = card && REST::PreviewCardSerializer.new(card, @options).serializable_hash
+    result[:card] = card(status.preview_card)
     poll = status.preloadable_poll
     result[:poll] = poll && REST::PollSerializer.new(poll, @options).serializable_hash
     result[:quote_approval] = serializer.quote_approval
@@ -68,6 +67,13 @@ class REST::Timeline
     target = serializer.quoted_status
     result[:quoted_status] = target && post(target, shallow: true)
     result
+  end
+
+  def card(item)
+    return unless item
+    return REST::PreviewCardSerializer.new(item, @options).serializable_hash unless item.is_a?(TimelineCard)
+
+    item.render(@options[:scope].account_id, @html ||= NativeTimeline::Html.new) { |author| account(author) }
   end
 
   def account(author)

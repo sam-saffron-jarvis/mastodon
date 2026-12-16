@@ -6,7 +6,6 @@ module NativeTimeline
 
     EMPTY = [].freeze
     MEDIA_TYPES = %w(image gifv video unknown audio).freeze
-    CARD_TYPES = %w(link photo video rich).freeze
 
     def self.enqueue(batch, status_ids, poll_ids, viewer_id)
       [batch.call(NativeTimelineAttachmentQueries::Media, status_ids: status_ids),
@@ -64,28 +63,7 @@ module NativeTimeline
       row = @cards[status.id]
       return unless row
 
-      result = {
-        url: row.original_url.presence || row.url,
-        title: row.title,
-        description: row.description,
-        language: row.language,
-        type: CARD_TYPES[row.type],
-        author_name: row.author_name,
-        author_url: row.author_url,
-        provider_name: row.provider_name,
-        provider_url: row.provider_url,
-        html: @html.oembed(row.html),
-        width: row.width,
-        height: row.height,
-        image: card_image_url(row),
-        image_description: row.image_description,
-        embed_url: row.embed_url,
-        blurhash: row.blurhash,
-        published_at: row.published_at,
-      }
-      result[:missing_attribution] = row.unverified_author_account_id == @viewer_id if @viewer_id
-      result[:authors] = card_authors(row, accounts)
-      result
+      TimelineCard.new(row.to_h, row.original_url, row.author_account_id).render(@viewer_id, @html) { |id| accounts.render(id) }
     end
 
     def poll(status, accounts)
@@ -164,21 +142,6 @@ module NativeTimeline
         filename: row.file_file_name, storage_schema_version: row.file_storage_schema_version, local: remote_url.nil?,
         style: style, format: format
       )
-    end
-
-    def card_image_url(row)
-      return if row.image_file_name.blank?
-
-      Assets.attachment_url(
-        collection: :preview_cards, attachment: :image, id: row.id,
-        filename: row.image_file_name, storage_schema_version: row.image_storage_schema_version, local: false
-      )
-    end
-
-    def card_authors(row, accounts)
-      return [] if row.author_name.blank? && row.author_url.blank? && row.author_account_id.nil?
-
-      [{ name: row.author_name, url: row.author_url, account: row.author_account_id && accounts.render(row.author_account_id) }]
     end
   end
 end

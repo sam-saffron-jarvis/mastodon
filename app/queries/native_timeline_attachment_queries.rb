@@ -21,7 +21,7 @@ module NativeTimelineAttachmentQueries
            pcs.status_id, pcs.url AS original_url,
            c.id, c.url, c.title, c.description, c.language, c.type, c.author_name, c.author_url,
            c.provider_name, c.provider_url, c.html, c.width, c.height,
-           c.image_file_name, c.image_storage_schema_version, c.image_description,
+           c.image_file_name, c.image_content_type, c.image_storage_schema_version, c.image_description,
            c.embed_url, c.blurhash, c.published_at, c.author_account_id, c.unverified_author_account_id
     FROM preview_cards_statuses pcs
     JOIN preview_cards c ON c.id = pcs.preview_card_id
