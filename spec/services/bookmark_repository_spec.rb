@@ -336,10 +336,10 @@ RSpec.describe BookmarkRepository do
       expect(account.bookmarked?(Fabricate(:status, reblog: status))).to be true
     end
 
-    it 'fills Status.bookmarks_map' do
+    it 'marks only saved posts in the page relationship map' do
       described_class.create_or_find!(account: account, status: status)
 
-      expect(Status.bookmarks_map([status.id, Fabricate(:status).id], account.id)).to eq(status.id => true)
+      expect(StatusRelationshipsPresenter.new([status, Fabricate(:status)], account.id).bookmarks_map).to eq(status.id => true)
     end
 
     it 'adds local bookmarkers to the private search audience' do

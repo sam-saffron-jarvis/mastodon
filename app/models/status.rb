@@ -828,12 +828,6 @@ class Status
       statuses.reject { |status| StatusFilter.new(status, account).filtered? }
     end
 
-    def bookmarks_map(status_ids, account)
-      account_id = account.respond_to?(:id) ? account.id : account
-      ids = Array(status_ids).map { |id| id.respond_to?(:id) ? id.id : id }.compact
-      BookmarkRepository.status_ids(account_id, ids).index_with(true)
-    end
-
     def from_text(text)
       return [] if text.blank?
 

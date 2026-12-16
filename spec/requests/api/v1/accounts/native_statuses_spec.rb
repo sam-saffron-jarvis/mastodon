@@ -43,6 +43,31 @@ RSpec.describe 'Account status pages' do
     end
   end
 
+  it 'omits filter and unverified attribution fields on public cards only for guests' do
+    post = Fabricate(:status, account:)
+    card = Fabricate(:preview_card, unverified_author_account_id: user.account_id, image: nil)
+    PreviewCardsStatus.create!(status: post, preview_card: card, url: 'https://preview.example/original')
+
+    get path, headers: headers
+    expect(response.parsed_body.sole).to include(filtered: [], card: include(missing_attribution: true))
+    get path
+    guest = response.parsed_body.sole
+    expect(guest).not_to have_key(:filtered)
+    expect(guest.fetch(:card)).not_to have_key(:missing_attribution)
+  end
+
+  it 'checks the nested author outside the page before exposing a shallow quote ID' do
+    inner, middle = Fabricate.times(2, :status)
+    Fabricate(:quote, status: middle, quoted_status: inner, state: :accepted)
+    Fabricate(:quote, status: Fabricate(:status, account:), quoted_status: middle, state: :accepted)
+    get path, headers: headers
+    expect(response.parsed_body.sole.dig(:quote, :quoted_status, :quote)).to eq('state' => 'accepted', 'quoted_status_id' => inner.id.to_s)
+
+    inner.account.block!(user.account)
+    get path, headers: headers
+    expect(response.parsed_body.sole.dig(:quote, :quoted_status, :quote)).to eq('state' => 'unauthorized', 'quoted_status_id' => nil)
+  end
+
   it 'includes self-replies and boosts, but not replies to others or direct posts in the profile' do
     original = Fabricate(:status, account:)
     self_reply = Fabricate(:status, account:, thread: original)
