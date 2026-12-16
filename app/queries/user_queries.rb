@@ -46,11 +46,6 @@ module UserQueries
     SELECT {user_json} FROM users u WHERE u.reset_password_token = :reset_password_token LIMIT 1
   SQL
 
-  FindForLdapUsername = one <<~SQL
-    SELECT {user_json} FROM users u JOIN accounts a ON a.id = u.account_id
-    WHERE lower(a.username) = lower(:username) LIMIT 1
-  SQL
-
   FindForPamUsername = one <<~SQL
     SELECT {user_json} FROM users u JOIN accounts a ON a.id = u.account_id
     WHERE a.username = :username LIMIT 1

@@ -2,9 +2,9 @@
 
 require 'rails_helper'
 
-RSpec.describe User::LdapAuthenticable do
+RSpec.describe UserRegistration::LdapSignIn do
   describe '::ldap_options' do
-    subject { User.ldap_options }
+    subject { described_class.ldap_options }
 
     it 'returns a hash' do
       expect(subject).to be_a Hash

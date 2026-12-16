@@ -7,7 +7,7 @@ require 'devise/omniauth'
 # Table name: users
 #
 # Explicit qsql value object replacing the User ActiveRecord model.
-# All SQL lives in UserQueries; Devise-compatible public methods are kept.
+# Row persistence is explicit; Devise-compatible public methods are kept.
 class User
   extend PlainModelTransaction
   include ActiveModel::Model
@@ -18,7 +18,6 @@ class User
   include User::Activity
   include User::Confirmation
   include User::HasSettings
-  include User::LdapAuthenticable
   include User::PamAuthenticable
   include User::SignInToken
 
@@ -468,6 +467,11 @@ class User
       user = find_or_initialize_with_errors(reset_password_keys, attributes, :not_found)
       user.send_reset_password_instructions if user.persisted?
       user
+    end
+
+    # Warden invokes this via the configured mapping.
+    def authenticate_with_ldap(params = {})
+      UserRegistration::LdapSignIn.authenticate(self, email: params[:email], password: params[:password])
     end
 
     def reset_password_by_token(attributes = {})

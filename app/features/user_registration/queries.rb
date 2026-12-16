@@ -53,4 +53,9 @@ module UserRegistration::Queries
   FindByUnconfirmedEmail = one <<~SQL
     SELECT to_jsonb(u) AS user_attributes FROM users u WHERE lower(u.unconfirmed_email) = lower(:email) LIMIT 1
   SQL
+
+  FindForLdapUsername = one <<~SQL
+    SELECT to_jsonb(u) AS user_attributes FROM users u JOIN accounts a ON a.id = u.account_id
+    WHERE lower(a.username) = lower(:username) LIMIT 1
+  SQL
 end

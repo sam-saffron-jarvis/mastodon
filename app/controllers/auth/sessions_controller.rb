@@ -67,7 +67,7 @@ class Auth::SessionsController < Devise::SessionsController
   # the first authentication step
   def find_user_from_params(allow_external: true, allow_unverified: false)
     if allow_external
-      user   = User.authenticate_with_ldap(user_params) if Devise.ldap_authentication
+      user = UserRegistration::LdapSignIn.authenticate(User, email: user_params[:email], password: user_params[:password]) if Devise.ldap_authentication
       user ||= User.authenticate_with_pam(user_params) if Devise.pam_authentication
       return user if user.present?
     end
