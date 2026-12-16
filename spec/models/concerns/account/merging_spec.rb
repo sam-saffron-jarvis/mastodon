@@ -78,6 +78,26 @@ RSpec.describe AccountMerge::Consolidate do
       expect(received.reload).to have_attributes(account_id: original_reporter, target_account_id: other_account.id)
     end
 
+    it 'moves the reporter without replaying an old assignment, resolution or evidence set' do
+      target = Fabricate(:account)
+      report = Fabricate(:report, account: other_account, target_account: target)
+      reviewer = Fabricate(:account)
+      evidence = Fabricate(:status, account: target)
+      allow(Report).to receive(:each_filed_by).with(other_account.id).and_wrap_original do |find, id|
+        snapshots = []
+        find.call(id) { |snapshot| snapshots << snapshot }
+        report.assign_to_self!(reviewer)
+        report.add_status_evidence!([evidence.id])
+        report.resolve!(reviewer)
+        snapshots
+      end
+
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
+
+      expect(report.reload).to have_attributes(account_id: account.id, assigned_account_id: reviewer.id,
+                                               action_taken_by_account_id: reviewer.id, status_ids: [evidence.id])
+    end
+
     it 'moves only kept statuses and reassigns owned polls and mentions', :aggregate_failures do
       discarded = Fabricate(:status, account: other_account)
       discarded.update_column(:deleted_at, Time.current)

@@ -95,13 +95,9 @@ module ReportQueries
     RETURNING #{COLUMNS}
   SQL
 
-  Update = one <<~SQL
-    UPDATE reports SET action_taken_at = :action_taken_at, category = :category, comment = :comment,
-      forwarded = :forwarded, rule_ids = CAST(:rule_ids AS bigint[]), status_ids = CAST(:status_ids AS bigint[]),
-      uri = :uri, updated_at = :updated_at, account_id = :account_id,
-      action_taken_by_account_id = :action_taken_by_account_id, application_id = :application_id,
-      assigned_account_id = :assigned_account_id, target_account_id = :target_account_id
-    WHERE id = :id
+  ReassignReporter = one <<~SQL
+    UPDATE reports SET account_id = :account_id, updated_at = :updated_at
+    WHERE id = :id AND account_id = :previous_account_id
     RETURNING #{COLUMNS}
   SQL
 

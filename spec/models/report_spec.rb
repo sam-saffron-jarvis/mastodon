@@ -277,6 +277,20 @@ RSpec.describe Report do
     end
   end
 
+  describe '#reassign_reporter!' do
+    it 'does not steal a report that another transfer already reassigned' do
+      report = Fabricate(:report)
+      stale = described_class.find(report.id)
+      first = Fabricate(:account)
+      report.reassign_reporter!(first)
+
+      stale.reassign_reporter!(Fabricate(:account))
+
+      expect(stale.account_id).to eq(first.id)
+      expect(report.reload.account_id).to eq(first.id)
+    end
+  end
+
   describe 'review updates from separate report snapshots' do
     it 'does not overwrite assignment or evidence from another moderation action' do
       report = Fabricate(:report, status_ids: [1])

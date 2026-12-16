@@ -29,7 +29,6 @@ class Report
   COMMENT_SIZE_LIMIT = 1_000
 
   INSERT_LABEL = 'ReportQueries::Insert'.freeze
-  UPDATE_LABEL = 'ReportQueries::Update'.freeze
   DELETE_LABEL = 'ReportQueries::Delete'.freeze
   TOUCH_LABEL = 'ReportQueries::Touch'.freeze
 
@@ -451,6 +450,21 @@ class Report
     write_review_change!(ReportQueries::SetAssignment, assigned_account_id: nil)
   end
 
+  def reassign_reporter!(reporter)
+    previous_account_id = account_id
+    self.account = reporter
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+    row = self.class.write(ReportQueries::ReassignReporter.name) do |db|
+      ReportQueries::ReassignReporter.call(db, id:, account_id:, previous_account_id:, updated_at: Time.now.utc)
+    end
+    # A concurrent transfer wins. Reload (or raise if the report was deleted)
+    # without publishing an update we did not actually make.
+    return reload unless row
+
+    apply_review_change(row)
+  end
+
   def resolve!(acting_account)
     write_review_change!(ReportQueries::SetResolution, action_taken_at: Time.now.utc, action_taken_by_account_id: acting_account.id)
   end
@@ -508,6 +522,8 @@ class Report
   end
 
   def save!
+    raise ArgumentError, 'Use a named report operation to update a persisted report' unless new_record?
+
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
     persist_assigned_association(:account, :account_id)
@@ -517,46 +533,27 @@ class Report
     persist_assigned_association(:application, :application_id)
 
     now = Time.now.utc
-    was_new = new_record?
     binds = {
       action_taken_at:, category: self[:category].to_i, comment: comment.to_s,
       forwarded: forwarded?, rule_ids: self[:rule_ids], status_ids: Array(self[:status_ids]).map(&:to_i),
       uri:, updated_at: now, account_id:, action_taken_by_account_id:, application_id:,
       assigned_account_id:, target_account_id:,
     }
-    row = if was_new
-            # The report and its collection evidence must commit together.
-            ApplicationRecord.transaction(requires_new: true) do
-              inserted = self.class.write(INSERT_LABEL) do |db|
-                ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
-              end
-              CollectionReport.insert_evidence(inserted.id, Array(@pending_collection_ids))
-              inserted
-            end
-          else
-            self.class.write(UPDATE_LABEL) do |db|
-              ReportQueries::Update.call(db, **binds, id:)
-            end
-          end
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
+    # The report and its collection evidence must commit together.
+    row = ApplicationRecord.transaction(requires_new: true) do
+      inserted = self.class.write(INSERT_LABEL) do |db|
+        ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
+      end
+      CollectionReport.insert_evidence(inserted.id, Array(@pending_collection_ids))
+      inserted
+    end
 
     assign_row(row)
-    @pending_collection_ids = nil if was_new
+    @pending_collection_ids = nil
     @collection_ids_cache = nil
-    @category_changed = false
-    @rule_ids_changed = false
-    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(was_new) }
+    mark_persisted!
+    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(true) }
     self
-  end
-
-  def update(attributes = nil, **keywords)
-    attrs = attributes.nil? ? keywords : (keywords.empty? ? attributes : attributes.to_h.merge(keywords))
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
@@ -636,6 +633,10 @@ class Report
     end
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
 
+    apply_review_change(row)
+  end
+
+  def apply_review_change(row)
     assign_row(row)
     mark_persisted!
     ApplicationRecord.current_transaction.after_commit { trigger_webhooks(false) }

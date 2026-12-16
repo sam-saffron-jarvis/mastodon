@@ -41,7 +41,7 @@ RSpec.describe 'Admin Reports' do
     context 'with a reported status' do
       before do
         status = Fabricate(:status, account: report.target_account)
-        report.update(status_ids: [status.id])
+        report.add_status_evidence!([status.id])
       end
 
       it_behaves_like 'successful return'
@@ -58,7 +58,7 @@ RSpec.describe 'Admin Reports' do
     context 'with both status and collection' do
       before do
         status = Fabricate(:status, account: report.target_account)
-        report.update(status_ids: [status.id])
+        report.add_status_evidence!([status.id])
         report.attach_collection_evidence!(Fabricate(:collection, account: report.target_account).id)
       end
 

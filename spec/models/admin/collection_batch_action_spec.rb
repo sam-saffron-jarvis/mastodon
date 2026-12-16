@@ -22,7 +22,6 @@ RSpec.describe Admin::CollectionBatchAction do
 
   before 'create collection report' do
     report.attach_collection_evidence!(collection.id)
-    report.save!
   end
 
   describe '#save!' do

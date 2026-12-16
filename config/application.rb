@@ -247,7 +247,7 @@ module Mastodon
         ReportQueries::AppendStatusEvidence
         ReportQueries::Insert
         ReportQueries::SetAssignment ReportQueries::SetResolution ReportQueries::SetReason
-        ReportQueries::Update
+        ReportQueries::ReassignReporter
         ReportQueries::Delete
         ReportQueries::Touch
       ).freeze,
