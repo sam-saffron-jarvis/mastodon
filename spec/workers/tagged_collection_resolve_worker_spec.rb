@@ -41,6 +41,8 @@ RSpec.describe TaggedCollectionResolveWorker do
 
       it 'updates the matching tag without replacing it', :aggregate_failures do
         tag = TaggedObject.create!(status: status, object: collection, ap_type: 'PreviousType', uri: 'https://example.com/legacy-tag')
+        expect(StatusGraphQueries::FindStatus).not_to receive(:call)
+        expect(StatusGraphQueries::TaggedObjectsForStatus).not_to receive(:call)
 
         expect { subject }.to change { tag.reload.ap_type }.from('PreviousType').to('FeaturedCollection')
         expect(tag.uri).to eq('https://example.com/legacy-tag')
@@ -61,6 +63,16 @@ RSpec.describe TaggedCollectionResolveWorker do
           .with(uri, anything) do
             Fabricate(:remote_collection, account: Fabricate.build(:account, domain: 'example.com'), uri: uri)
           end
+      end
+
+      it 'does not attach when the status is discarded during resolution', :aggregate_failures do
+        allow(service_double).to receive(:call).with(uri, anything) do
+          status.discard!
+          Fabricate(:remote_collection, account: Fabricate(:remote_account), uri: uri)
+        end
+
+        expect { subject }.not_to change(TaggedObject, :count)
+        expect(status.reload).to be_discarded
       end
 
       it 'resolves the collection and adds a new tagged object', :aggregate_failures do

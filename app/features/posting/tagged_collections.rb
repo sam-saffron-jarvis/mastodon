@@ -1,6 +1,33 @@
 # frozen_string_literal: true
 
 module Posting::TaggedCollections
+  STATUS_ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
+  private_constant :STATUS_ID_TYPE
+
+  def self.kept_status_id(raw_id)
+    id = STATUS_ID_TYPE.serialize(raw_id)
+    return if id.nil?
+
+    Qsql.source.with(connection_owner: ApplicationRecord) { |db| Queries::KeptStatusId.call(db, id:) }
+  rescue ActiveModel::RangeError
+    nil
+  end
+
+  def self.resolve(status_id, collection)
+    # Resolve from the current kept status after the network request. A row
+    # with no matched tag means the status is still eligible for a new link.
+    row = Status.read { |db| Queries::ResolutionTarget.call(db, id: status_id, collection_id: collection.id) }
+    return unless row
+
+    tag = if row.id
+            TaggedObject.instantiate(row.to_h.except(:kept_status_id))
+          else
+            TaggedObject.new(status_id:, object_id: collection.id, object_type: 'Collection').preload_object(collection)
+          end
+    tag.ap_type = 'FeaturedCollection'
+    tag.save!
+  end
+
   def self.build(status, collection)
     TaggedObject.new(status:, object: collection, ap_type: 'FeaturedCollection',
                      uri: ActivityPub::TagManager.instance.uri_for(collection))
