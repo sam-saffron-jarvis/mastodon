@@ -3,6 +3,14 @@
 require 'rails_helper'
 
 RSpec.describe UserIp do
+  it 'hydrates only view columns while preserving a read-only record' do
+    timestamp = Time.utc(2025, 1, 3, 5, 17, 43)
+    entry = described_class.instantiate(user_id: '17', ip: '192.0.2.1', used_at: timestamp, projection_count: 3)
+
+    expect(entry).to be_readonly
+    expect(entry.attributes).to eq('user_id' => 17, 'ip' => '192.0.2.1', 'used_at' => timestamp)
+  end
+
   describe 'Scopes' do
     describe '.by_latest_used' do
       let!(:user) { Fabricate :user, sign_up_ip: '192.168.0.1', created_at: 15.days.ago }

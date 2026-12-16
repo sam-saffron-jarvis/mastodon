@@ -24,9 +24,6 @@ class Instance
   attr_writer :domain_block, :unavailable_domain, :domain_allow
 
   class << self
-    def table_name = 'instances'
-    def primary_key = 'domain'
-    def column_names = %w(domain accounts_count)
 
     def default_per_page
       @per_page || (defined?(Kaminari) ? Kaminari.config.default_per_page : 40)

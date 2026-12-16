@@ -36,12 +36,8 @@ class Keypair
   attribute :updated_at, :datetime
 
   class << self
-    def table_name = 'keypairs'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Keypair')
-    def column_names = COLUMN_NAMES
-    def ignored_columns = []
-    def primary_key = 'id'
 
     def instantiate(attributes)
       return if attributes.nil?
@@ -255,7 +251,7 @@ class Keypair
     @cached_account = nil
     @cached_account_id = nil
     super()
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     assign_attributes(attributes) if attributes
   end
 
@@ -272,7 +268,7 @@ class Keypair
         self[key] = value
       end
     end
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     self
   end
   private :init_from_row
@@ -282,9 +278,6 @@ class Keypair
     @attributes.write_from_user(attribute.to_s, value)
   end
 
-  def current_attributes = COLUMN_NAMES.index_with { |name| self[name] }
-  def attributes = current_attributes
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -295,7 +288,7 @@ class Keypair
 
   def changes
     baseline = @original_attributes || {}
-    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+    attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
   end
   def changed? = changes.any?
 
@@ -509,7 +502,7 @@ class Keypair
     self.id = row.id
     self.created_at = row.created_at
     self.updated_at = row.updated_at
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     @new_record = false
     @destroyed = false
     true
@@ -521,7 +514,7 @@ class Keypair
       KeypairQueries::UpdateAll.call(db, **update_binds.merge(id: id, updated_at: updated_at))
     end
     self.updated_at = row&.updated_at || updated_at
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     @new_record = false
     true
   end

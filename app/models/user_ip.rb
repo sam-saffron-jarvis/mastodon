@@ -12,19 +12,10 @@ class UserIp
   attribute :used_at, :datetime
 
   class << self
-    def table_name = 'user_ips'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'UserIp')
-    def column_names = COLUMN_NAMES
-    def ignored_columns = []
-    def primary_key = 'user_id'
     def instantiate(attributes)
-      return if attributes.nil?
-
-      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
-      record = allocate
-      record.send(:init_from_row, attrs.transform_keys(&:to_s))
-      record
+      new(attributes.to_h.stringify_keys.slice(*COLUMN_NAMES)) if attributes
     end
 
     def for_user(user_id)
@@ -70,22 +61,6 @@ class UserIp
     end
   end
 
-  def init_from_row(attributes)
-    initialize
-    attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
-    @original_attributes = current_attributes
-    self
-  end
-  private :init_from_row
-
-  def [](attribute) = @attributes.fetch_value(attribute.to_s)
-  def []=(attribute, value)
-    @attributes.write_from_user(attribute.to_s, value)
-  end
-
-  def current_attributes = COLUMN_NAMES.index_with { |name| self[name] }
-  def attributes = current_attributes
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -94,8 +69,6 @@ class UserIp
   def persisted? = true
   def destroyed? = false
   def readonly? = true
-  def strict_loading? = false
-  def marked_for_destruction? = false
 
   def user
     return @preloaded[:user] if @preloaded&.key?(:user)

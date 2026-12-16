@@ -59,12 +59,8 @@ class AccountReachFilter
     include Lockable
     include AuthorizedFetchHelper
 
-    def table_name = 'account_reach_filters'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'AccountReachFilter')
-    def column_names = COLUMN_NAMES
-    def ignored_columns = []
-    def primary_key = 'id'
 
     def instantiate(attributes)
       return if attributes.nil?
@@ -208,7 +204,7 @@ class AccountReachFilter
     @bloom_filters = nil
     @bloom_dirty = false
     super()
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     assign_attributes(attributes) if attributes
     set_salt
   end
@@ -220,7 +216,7 @@ class AccountReachFilter
     @bloom_filters = nil
     @bloom_dirty = false
     attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     self
   end
   private :init_from_row
@@ -247,15 +243,6 @@ class AccountReachFilter
     self[:bloom_filter] = BloomFilterSerializer.dump(value)
   end
 
-  def current_attributes
-    COLUMN_NAMES.index_with { |name| self[name] }
-  end
-
-  def attributes
-    current_attributes
-  end
-
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -265,7 +252,7 @@ class AccountReachFilter
   def destroyed? = @destroyed
 
   def changed?
-    @bloom_dirty || @original_attributes != current_attributes
+    @bloom_dirty || @original_attributes != attributes
   end
 
   def saturated? = !!self[:saturated]
@@ -405,7 +392,7 @@ class AccountReachFilter
     self.updated_at = row.updated_at
     self[:bloom_filter] = serialized_bloom_filter
     @bloom_dirty = false
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     @new_record = false
     @destroyed = false
     true
@@ -427,7 +414,7 @@ class AccountReachFilter
     self.updated_at = row&.updated_at || updated_at
     self[:bloom_filter] = serialized_bloom_filter
     @bloom_dirty = false
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     @new_record = false
     true
   end

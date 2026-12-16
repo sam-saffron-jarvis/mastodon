@@ -42,10 +42,8 @@ class AccountStatusesCleanupPolicy
   attribute :updated_at, :datetime
 
   class << self
-    def table_name = 'account_statuses_cleanup_policies'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'AccountStatusesCleanupPolicy')
-    def column_names = COLUMN_NAMES
     def instantiate(attributes)
       return if attributes.nil?
 
@@ -121,7 +119,7 @@ class AccountStatusesCleanupPolicy
     @destroyed = false
     @account = nil
     super()
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     assign_attributes(attributes) if attributes
   end
 
@@ -131,7 +129,7 @@ class AccountStatusesCleanupPolicy
     @destroyed = false
     @account = nil
     attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     self
   end
   private :init_from_row
@@ -141,9 +139,6 @@ class AccountStatusesCleanupPolicy
     @attributes.write_from_user(attribute.to_s, value)
   end
 
-  def current_attributes = COLUMN_NAMES.index_with { |name| self[name] }
-  def attributes = current_attributes
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -151,13 +146,10 @@ class AccountStatusesCleanupPolicy
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
 
   def changes
     baseline = @original_attributes || {}
-    current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+    attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
   end
   def changed? = changes.any?
   def has_changes_to_save? = changed?
@@ -333,7 +325,7 @@ class AccountStatusesCleanupPolicy
     self.id = row.id
     self.created_at = row.created_at
     self.updated_at = row.updated_at
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     @new_record = false
     @destroyed = false
     true
@@ -346,7 +338,7 @@ class AccountStatusesCleanupPolicy
       StatusCleanup::Queries::UpdateAll.call(db, **update_binds.merge(id: id, updated_at: updated_at))
     end
     self.updated_at = row&.updated_at || updated_at
-    @original_attributes = current_attributes
+    @original_attributes = self.attributes
     @new_record = false
     true
   end

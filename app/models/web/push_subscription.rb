@@ -50,10 +50,6 @@ class Web::PushSubscription
   validates_with WebPushKeyValidator
 
   class << self
-    def table_name = 'web_push_subscriptions'
-    def primary_key = 'id'
-    def column_names = %w(id data endpoint key_auth key_p256dh standard created_at updated_at access_token_id user_id)
-    def ignored_columns = []
 
     def instantiate(attributes = {})
       record = new(attributes || {})

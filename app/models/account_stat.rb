@@ -18,12 +18,9 @@ class AccountStat
   attribute :updated_at, :datetime
 
   class << self
-    def table_name = 'account_stats'
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'AccountStat')
-    def column_names = COLUMN_NAMES
     def ignored_columns = []
-    def primary_key = 'id'
     def record_timestamps = true
 
     def instantiate(attributes)
@@ -186,7 +183,6 @@ class AccountStat
     current_attributes
   end
 
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -194,9 +190,6 @@ class AccountStat
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed
-  def readonly? = false
-  def strict_loading? = false
-  def marked_for_destruction? = false
 
   def changes
     baseline = @original_attributes || {}
