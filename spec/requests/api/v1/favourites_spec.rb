@@ -30,6 +30,15 @@ RSpec.describe 'Favourites' do
       expect(response.parsed_body).to match_array(expected_response)
     end
 
+    it 'keeps the pagination cursor on the entry, not the status' do
+      entry = FavouriteRepository.page(user.account.id, 1, {}).sole
+
+      expect(entry.id).to eq(favourites.last.id)
+      expect(entry.status).to be_persisted
+      expect(entry.status.id).to eq(favourites.last.status.id)
+      expect(entry.status.has_attribute?(:favourite_cursor)).to be(false)
+    end
+
     context 'with limit param' do
       let(:params) { { limit: 1 } }
 

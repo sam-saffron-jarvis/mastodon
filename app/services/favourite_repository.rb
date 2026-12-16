@@ -68,7 +68,7 @@ class FavouriteRepository
       variants << :before if binds.key?(:max_id)
       rows = run(variants.empty? ? query : query.variant(*variants), **binds)
       rows.reverse! if ascending
-      rows.map { |row| PageEntry.new(row.favourite_cursor, Qsql::Rails.instantiate(Status, row)) }
+      rows.map { |row| PageEntry.new(row.favourite_cursor, Status.instantiate(row.to_h.except(:favourite_cursor))) }
     end
 
     def create!(account:, status:)

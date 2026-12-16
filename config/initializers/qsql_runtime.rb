@@ -4,8 +4,6 @@
 # (raw libpq via pg) instead of Active Record's lease. The qsql Railtie has
 # already built the configured placeholder source; replace it before
 # after_initialize boots queries and validates writes.
-require_relative '../../lib/mastodon/qsql_plain_rails'
-Mastodon::QsqlPlainRails.install!
 Mastodon::QsqlRuntime.install_error_compat!
 
 if Mastodon::QsqlRuntime.ar_free?
