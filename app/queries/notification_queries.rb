@@ -54,16 +54,12 @@ module NotificationQueries
     RETURNING {columns}
   SQL
 
+  # Keep the existing write grant, but never copy delivery fields from the
+  # sender-transfer snapshot: the notification may have been unfiltered.
   Update = one <<~SQL
     UPDATE notifications
-    SET from_account_id = :from_account_id,
-        activity_type = :activity_type,
-        activity_id = :activity_id,
-        type = :type,
-        filtered = :filtered,
-        group_key = :group_key,
-        updated_at = :updated_at
-    WHERE id = :id
+    SET from_account_id = :from_account_id, updated_at = :updated_at
+    WHERE id = :id AND from_account_id = :previous_sender_id
     RETURNING {columns}
   SQL
 

@@ -226,6 +226,34 @@ RSpec.describe Notification do
     GroupedNotificationPage.new(account.id, limit: 4, filters: {}, cursors:, include_filtered: true).load.map(&:id)
   end
 
+  describe '#reassign_sender!' do
+    it 'does not re-filter an already accepted notification when moving its sender', :aggregate_failures do
+      source = Fabricate(:account)
+      survivor = Fabricate(:account)
+      recipient = Fabricate(:account)
+      mention = Fabricate(:mention, account: recipient, status: Fabricate(:status, account: source))
+      notice = Fabricate(:notification, account: recipient, activity: mention, filtered: true, type: :mention)
+
+      UnfilterNotificationsWorker.new.perform(recipient.id, source.id)
+      expect(notice).to be_filtered # Snapshot from before the merge job.
+
+      notice.reassign_sender!(survivor.id)
+
+      expect(notice.reload).to have_attributes(from_account_id: survivor.id, filtered: false, activity_id: mention.id, type: :mention)
+    end
+
+    it 'does not overwrite a sender that changed since the notification was read' do
+      notice = Fabricate(:notification)
+      stale = described_class.find(notice.id)
+      current_sender = Fabricate(:account)
+      notice.reassign_sender!(current_sender.id)
+
+      stale.reassign_sender!(Fabricate(:account).id)
+
+      expect(notice.reload.from_account_id).to eq(current_sender.id)
+    end
+  end
+
   describe '.destroy_for_activity' do
     it 'reconciles each affected inbox request across batches but retains unrelated notifications', :aggregate_failures do
       sender = Fabricate(:account)

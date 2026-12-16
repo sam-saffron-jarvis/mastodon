@@ -487,11 +487,13 @@ class Notification
   end
 
   def save(validate: true)
+    return false unless new_record?
+
     set_from_account
     save_built_associations!
     return false if validate && !valid?
 
-    @new_record ? insert_record : update_record
+    insert_record
     true
   end
 
@@ -500,15 +502,15 @@ class Notification
     true
   end
 
-  def update!(attributes = {})
-    attributes.each { |key, value| public_send(:"#{key}=", value) }
-    save! && self
-  end
-
   def reassign_sender!(sender_id)
-    self.from_account_id = sender_id
+    row = write do |db|
+      NotificationQueries::Update.call(db, id:, previous_sender_id: from_account_id, from_account_id: sender_id, updated_at: Time.current.floor(6))
+    end
+    return unless row
+
+    assign_row(row)
     remove_instance_variable(:@from_account) if defined?(@from_account)
-    save(validate: false) || raise(Mastodon::Persistence::RecordNotSaved, 'Failed to reassign the notification sender')
+    self
   end
 
   def destroy
@@ -591,25 +593,6 @@ class Notification
     end
     assign_row(row)
     mark_persisted
-    self
-  end
-
-  def update_record
-    self.updated_at = Time.current.floor(6)
-    row = write do |db|
-      NotificationQueries::Update.call(
-        db,
-        id: id,
-        from_account_id: from_account_id,
-        activity_type: activity_type,
-        activity_id: activity_id,
-        type: @stored_type,
-        filtered: filtered?,
-        group_key: group_key,
-        updated_at: updated_at
-      )
-    end
-    assign_row(row) if row
     self
   end
 
