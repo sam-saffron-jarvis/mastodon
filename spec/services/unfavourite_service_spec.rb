@@ -33,6 +33,8 @@ RSpec.describe UnfavouriteService do
   end
 
   context 'with committed remote favourites', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
     let(:author) { Fabricate(:remote_account, protocol: :activitypub) }
     let(:status) { Fabricate(:status, account: author) }
     let(:actor) { Fabricate(:account) }
@@ -65,6 +67,50 @@ RSpec.describe UnfavouriteService do
       expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
       expect(Notification.exists?(notification.id)).to be(true)
       expect(status.favourites_count).to eq(1)
+      expect(ActivityPub::DeliveryWorker.jobs).to be_empty
+    end
+
+    it 'does not delete the favourite when dependent destruction fails on the standalone writer', :aggregate_failures do
+      notification = Fabricate(:notification, account: actor, activity: favourite, type: :favourite)
+      expect(Notification).to receive(:for_activity).with(have_attributes(id: favourite.id)).once.and_return(notification)
+      expect(notification).to receive(:destroy).once.and_wrap_original do |destroy|
+        destroy.call
+        false
+      end
+      expect(Favourites::Queries::Delete).not_to receive(:call)
+
+      with_standalone_writer do
+        expect { subject.call(actor, status) }.to raise_error(Mastodon::Persistence::RecordNotDestroyed) do |error|
+          expect(error.record).to eq(notification)
+        end
+      end
+
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
+      expect(Notification.exists?(notification.id)).to be(true)
+      expect(status.reload.favourites_count).to eq(1)
+      expect(ActivityPub::DeliveryWorker.jobs).to be_empty
+    end
+
+    it 'does not publish or replay an unfavourite after an unknown standalone commit', :aggregate_failures do
+      notification = Fabricate(:notification, account: actor, activity: favourite, type: :favourite)
+      expect(Favourites::Queries::Delete).to receive(:call).once.and_call_original
+
+      with_standalone_writer do |source|
+        source.with do |db|
+          expect(db).to receive(:transaction).once.and_wrap_original do |commit, &writes|
+            commit.call(&writes)
+            raise Mastodon::Persistence::ConnectionFailed, 'lost standalone unfavourite COMMIT acknowledgement'
+          end
+
+          expect { subject.call(actor, status) }
+            .to raise_error(Mastodon::Persistence::ConnectionFailed, 'lost standalone unfavourite COMMIT acknowledgement')
+        end
+      end
+
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
+      expect(Notification.exists?(notification.id)).to be(false)
+      expect(status.reload.favourites_count).to eq(0)
+      expect { subject.call(actor, status) }.to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(ActivityPub::DeliveryWorker.jobs).to be_empty
     end
 
