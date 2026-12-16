@@ -3,9 +3,9 @@
 module Posting::DraftConversation
   # Replies to a boost join the original post's conversation. Continuations
   # by the same author still credit the account they were replying to.
-  def self.prepare(status, built_root:)
-    status.thread = status.thread.reblog if status.thread&.reblog?
+  def self.prepare(status)
     parent = status.thread
+    status.thread = parent = parent.reblog if parent&.reblog?
     status.reply = !status.in_reply_to_id.nil? || !parent.nil? unless status[:reply]
 
     if status.reply? && parent
@@ -15,10 +15,6 @@ module Posting::DraftConversation
                                         parent.account_id
                                       end
       status.conversation_id ||= parent.conversation_id
-    elsif status.conversation_id.nil?
-      return built_root || Conversation.new
     end
-
-    built_root
   end
 end

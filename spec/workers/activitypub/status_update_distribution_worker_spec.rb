@@ -18,7 +18,7 @@ RSpec.describe ActivityPub::StatusUpdateDistributionWorker do
         status.text = 'bar'
         status.edited_at = Time.now.utc
         Posting::History.record!(status)
-        status.save!
+        Posting::Revision.commit!(status)
       end
 
       context 'with public status' do

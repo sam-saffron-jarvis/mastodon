@@ -47,7 +47,7 @@ RSpec.describe ActivityPub::NoteSerializer do
     let(:collection) { Fabricate(:collection) }
 
     before do
-      TaggedObject.create!(status: parent, object: collection, ap_type: 'FeaturedCollection', uri: ActivityPub::TagManager.instance.uri_for(collection))
+      Posting::TaggedCollections.attach_collections(parent, [collection])
     end
 
     it 'has the expected shape' do

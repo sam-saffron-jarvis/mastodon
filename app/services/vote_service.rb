@@ -35,7 +35,7 @@ class VoteService < BaseService
       end
     end
 
-    increment_voters_count! unless already_voted
+    @poll.increment_voters_count! unless already_voted
 
     ActivityTracker.increment('activity:interactions')
 
@@ -73,15 +73,5 @@ class VoteService < BaseService
 
   def build_json(vote)
     serialize_payload(vote, ActivityPub::VoteSerializer).to_json
-  end
-
-  def increment_voters_count!
-    unless @poll.voters_count.nil?
-      @poll.voters_count = @poll.voters_count + 1
-      @poll.save
-    end
-  rescue Mastodon::Persistence::StaleObjectError
-    @poll.reload
-    retry
   end
 end

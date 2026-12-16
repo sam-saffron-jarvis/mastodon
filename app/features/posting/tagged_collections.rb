@@ -2,7 +2,8 @@
 
 module Posting::TaggedCollections
   STATUS_ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
-  private_constant :STATUS_ID_TYPE
+  FEATURED_COLLECTION = 'FeaturedCollection'
+  private_constant :STATUS_ID_TYPE, :FEATURED_COLLECTION
 
   def self.kept_status_id(raw_id)
     id = STATUS_ID_TYPE.serialize(raw_id)
@@ -14,59 +15,61 @@ module Posting::TaggedCollections
   end
 
   def self.resolve(status_id, collection)
-    # Resolve from the current kept status after the network request. A row
-    # with no matched tag means the status is still eligible for a new link.
-    row = Status.read { |db| Queries::ResolutionTarget.call(db, id: status_id, collection_id: collection.id) }
-    return unless row
-
-    tag = if row.id
-            TaggedObject.instantiate(row.to_h.except(:kept_status_id))
-          else
-            TaggedObject.new(status_id:, object_id: collection.id, object_type: 'Collection').preload_object(collection)
-          end
-    tag.ap_type = 'FeaturedCollection'
-    tag.save!
+    Status.write { |db| Queries::Resolve.call(db, id: status_id, collection_id: collection.id, now: Time.now.utc.floor(6)) }
   end
 
   def self.build(status, collection)
-    TaggedObject.new(status:, object: collection, ap_type: 'FeaturedCollection',
+    TaggedObject.new(status:, object: collection, ap_type: FEATURED_COLLECTION,
                      uri: ActivityPub::TagManager.instance.uri_for(collection))
   end
 
-  def self.persist_assigned(status_id, records)
-    records.each do |record|
-      next if record.persisted?
+  def self.attach_collections(status, collections)
+    return if collections.empty?
 
-      record.status_id = status_id
-      record.save!
-    end
+    records = collections.uniq.map { |collection| build(status, collection) }
+    Status.write { |db| attach(db, status.id, records) }
   end
 
   def self.reconcile_scan(db, status, previous:, current:)
+    records = current.uniq
     if status.persisted?
-      persist_assigned(status.id, current)
-      removed_ids = (previous - current).filter_map(&:id)
-      Posting::TaggedCollections::Queries::DeleteByIds.call(db, ids: removed_ids) unless removed_ids.empty?
+      attach(db, status.id, records.select(&:new_record?))
+      remove(db, status.id, previous - records)
     end
-    status.preload_tagged_objects(current.uniq)
+    status.preload_tagged_objects(records)
   end
 
   def self.replace_from_federation(status, collections)
-    existing = status.tagged_objects
-    by_uri = existing.index_by(&:uri)
-    seen = Set.new
+    records = collections.uniq.map { |collection| build(status, collection) }.uniq(&:uri)
+    uris = records.map(&:uri).to_set
+    Status.write do |db|
+      # Serialize with Resolve, then read in a fresh statement: a resolver may
+      # have filled an object slot without its URI after the inbox loaded tags.
+      row = StatusGraphQueries::LockStatus.call(db, id: status.id)
+      raise Mastodon::Persistence::RecordNotFound unless row && !row.deleted_at && status.stored_identity?(row)
 
-    kept = collections.uniq.filter_map do |collection|
-      uri = ActivityPub::TagManager.instance.uri_for(collection)
-      next unless seen.add?(uri)
-
-      tag = by_uri[uri] || TaggedObject.new(status_id: status.id)
-      tag.assign_attributes(object_type: collection.class.name, object_id: collection.id, uri:, ap_type: 'FeaturedCollection')
-      tag.save!
-      tag
+      existing = StatusGraphQueries::TaggedObjectsForStatus.call(db, status_id: status.id)
+      remove(db, status.id, existing.reject { |tag| uris.include?(tag.uri) })
+      attach(db, status.id, records, refresh: true)
     end
-
-    existing.each { |tag| tag.destroy unless seen.include?(tag.uri) }
-    status.preload_tagged_objects(kept)
+    status.preload_tagged_objects(records)
   end
+
+  def self.attach(db, status_id, records, refresh: false)
+    return if records.empty?
+
+    query = refresh ? Queries::Attach.variant(:refresh) : Queries::Attach
+    rows = query.call(db, status_id:, object_ids: records.map(&:object_id), uris: records.map(&:uri), now: Time.now.utc.floor(6))
+    by_uri = rows.index_by(&:uri)
+    records.each do |record|
+      record.status_id = status_id
+      record.assign_attributes(by_uri.fetch(record.uri).to_h)
+    end
+  end
+
+  def self.remove(db, status_id, records)
+    ids = records.filter_map(&:id)
+    Queries::DeleteByIds.call(db, status_id:, ids:) unless ids.empty?
+  end
+  private_class_method :remove
 end

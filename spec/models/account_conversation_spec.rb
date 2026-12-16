@@ -99,7 +99,7 @@ RSpec.describe AccountConversation do
       status       = Fabricate(:status, account: alice, visibility: :direct)
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [status.id, last_status.id])
       last_status.build_mention(account: bob).save!
-      last_status.destroy!
+      last_status.destroy
       conversation.reload
       expect(conversation.last_status).to eq status
       expect(conversation.status_ids).to eq [status.id]
@@ -109,7 +109,7 @@ RSpec.describe AccountConversation do
       last_status  = Fabricate(:status, account: alice, visibility: :direct)
       conversation = described_class.create!(account: alice, conversation_id: last_status.conversation_id, participant_account_ids: [bob.id], status_ids: [last_status.id])
       last_status.build_mention(account: bob).save!
-      last_status.destroy!
+      last_status.destroy
       expect { conversation.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
     end
   end

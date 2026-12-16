@@ -1,18 +1,18 @@
 # frozen_string_literal: true
 
 module Quotes::Creation
-  def self.save_pending!(status, target)
+  def self.save_pending!(status, target, rate_limit: false)
     quote = Quotes::Draft.attach(status, target)
-    persist_pending!(status, quote)
+    persist_pending!(status, quote, rate_limit:)
     quote
   end
 
-  def self.persist_pending!(status, quote)
+  def self.persist_pending!(status, quote, rate_limit:)
     raise ArgumentError, 'expected a new status with a pending quote' unless status.new_record? && quote&.new_record? && quote.pending?
 
-    status.prepare_draft_for_insert!
+    status.prepare_draft!
     draft_id, root_id = status.id, status.conversation_id
-    limiter = RateLimiter.new(status.account, family: :statuses) if status.rate_limit? && status.account.local?
+    limiter = RateLimiter.new(status.account, family: :statuses) if rate_limit && status.account.local?
 
     Status.write do |db, transaction|
       recorded = false
@@ -27,7 +27,6 @@ module Quotes::Creation
       # Save the quote last: it validates against the already persisted
       # status, linked conversation root and charged rate reservation.
       status.insert_draft!(db, defer_quote: true)
-      Posting::LinkConversationRoot.call(status) if status.conversation && status.in_reply_to_id.nil?
       if limiter
         limiter.record!
         recorded = true
@@ -64,7 +63,7 @@ module Quotes::Creation
     raise Mastodon::Persistence::RecordInvalid, status unless status.valid?
 
     if status.changed?
-      status.save!(validate: false)
+      Posting::Revision.commit!(status, validate: false)
     else
       Status.write { |_, transaction| transaction.after_commit { Posting::Updated.call(status) } }
     end

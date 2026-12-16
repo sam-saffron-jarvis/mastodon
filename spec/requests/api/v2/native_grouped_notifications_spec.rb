@@ -243,7 +243,8 @@ RSpec.describe 'Grouped notification pages' do
     end
 
     it 'batches viewer ballots, preserves implicit owner votes and defers unordered multiple choices', :aggregate_failures do
-      poll.update!(multiple: true)
+      poll.multiple = true
+      poll.save!
       [1, 0].each { |choice| Fabricate(:poll_vote, poll:, account: user.account, choice:) }
       expected = poll.own_votes(user.account)
       status = Fabricate(:status, account: user.account)

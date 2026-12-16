@@ -41,8 +41,7 @@ module Posting::FederatedPoll
     poll.expires_at = parser.expires_at
     poll.voters_count = parser.voters_count
     poll.cached_tallies = parser.cached_tallies
-    poll.reset_votes! if reset_votes
-    poll.save!
+    reset_votes ? poll.reset_votes! : poll.save!
     status.poll_id = poll.id
     status.preload_poll(poll)
   end

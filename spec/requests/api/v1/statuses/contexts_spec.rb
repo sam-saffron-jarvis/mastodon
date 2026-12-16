@@ -39,9 +39,7 @@ RSpec.describe 'API V1 Statuses Contexts' do
           query.call(*args, **params).tap do |members|
             next unless members.key?(reply.id)
 
-            reply.text = 'Later private edit'
-            reply.visibility = :private
-            reply.save!
+            StatusFixture.write_row(reply, text: 'Later private edit', visibility: :private)
           end
         end
 

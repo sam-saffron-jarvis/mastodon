@@ -27,8 +27,7 @@ RSpec.describe 'Typed poll vote authorization', :clean_committed_records, use_tr
 
   it 'does not replace the status visibility check', :aggregate_failures do
     post = poll.status
-    post.visibility = :private
-    post.save!
+    StatusFixture.write_row(post, visibility: :private)
     expect(NativeApiAuthQueries::StatusCreateOwner).to receive(:call).with(anything, owner_id: user.id).once.and_call_original
 
     vote

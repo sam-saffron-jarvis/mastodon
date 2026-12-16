@@ -544,7 +544,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
           ActiveRecord::Base.connection.remove_index :statuses, :uri
           Fabricate(:status, account: account, uri: uri)
           duplicate = Fabricate.build(:status, account: account, uri: uri)
-          duplicate.save(validate: false)
+          duplicate.save!(validate: false)
           Fabricate(:status_pin, account: account, status: duplicate)
           Fabricate(:status, in_reply_to_id: duplicate.id)
           Fabricate(:status, reblog_of_id: duplicate.id)

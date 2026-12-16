@@ -91,7 +91,7 @@ RSpec.describe 'Typed status show API' do
 
     it 'keeps the single-object response, flags, filters, and cache headers on the REST serializer', :aggregate_failures do
       status.text = 'A status to filter'
-      status.save!
+      Posting::Revision.commit!(status)
       FavouriteRepository.create!(account: user.account, status:)
       BookmarkRepository.create_or_find!(account: user.account, status:)
       user.account.mute_conversation!(status.conversation)
@@ -183,7 +183,7 @@ RSpec.describe 'Typed status show API' do
       poll = Fabricate(:poll, account: owner, status:)
       allow(CustomEmoji).to receive(:from_text).and_call_original
       status.preloadable_poll = poll
-      status.save!
+      Posting::Revision.commit!(status)
       Fabricate(:poll_vote, poll:, account: user.account, choice: 1)
 
       stock = read_status(stock: true)
@@ -459,8 +459,7 @@ RSpec.describe 'Typed status show API' do
     end
 
     it 'keeps ambiguous header and parameter credentials on stock authorization', :aggregate_failures do
-      status.visibility = :private
-      status.save!
+      StatusFixture.write_row(status, visibility: :private)
       url = "#{path}?access_token=#{token.token}"
       stock = read_status(url, stock: true)
       expect(stock.first).to eq(404)

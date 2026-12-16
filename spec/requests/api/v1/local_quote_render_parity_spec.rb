@@ -64,7 +64,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
         after_dispatch do |quote|
           concurrent = Status.find(target_id)
           concurrent.text = 'Not the authorized row'
-          concurrent.save!
+          Posting::Revision.commit!(concurrent)
           Account.find(author_id).update!(display_name: 'Not the authorized author')
           StatusFixture.counts(Status.find(target_id).status_stat, quotes_count: 100)
           Account.find(author_id).account_stat.update!(followers_count: 17)
@@ -140,9 +140,9 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
     collection = Fabricate(:collection, account: author)
     other_status = Fabricate(:status, account: author)
     other_collection = Fabricate(:collection, account: author)
-    TaggedObject.create!(status: other_status, object: other_collection, ap_type: 'FeaturedCollection')
+    Posting::TaggedCollections.attach_collections(other_status, [other_collection])
     allow_any_instance_of(REST::ShallowStatusSerializer).to receive(:tagged_collections).and_wrap_original do |read|
-      on_separate_database_connection(TaggedObject) { TaggedObject.create!(status_id: target.id, object: collection, ap_type: 'FeaturedCollection') }
+      on_separate_database_connection(Status) { Posting::TaggedCollections.attach_collections(target, [collection]) }
       read.call
     end
 

@@ -37,7 +37,6 @@ module StatusGraphQueries
   CountMentions = value 'SELECT COUNT(*) FROM mentions'
   CountMediaAttachments = value 'SELECT COUNT(*) FROM media_attachments'
   CountPreviewCards = value 'SELECT COUNT(*) FROM preview_cards'
-  CountTaggedObjects = value 'SELECT COUNT(*) FROM tagged_objects'
   CountTags = value 'SELECT COUNT(*) FROM tags'
   TagReviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NOT NULL ORDER BY id DESC'
   TagUnreviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NULL ORDER BY id DESC'
@@ -107,14 +106,9 @@ module StatusGraphQueries
 
   UpdateStatusPollId = exec 'UPDATE statuses SET poll_id = :poll_id WHERE id = :id'
 
-  UpdateStatusConversation = exec 'UPDATE statuses SET conversation_id = :conversation_id WHERE id = :id'
 
   # Graph reads for concrete Status instances.
-  PollsByAccount = many <<~SQL
-    SELECT p.* FROM polls p WHERE p.account_id = :account_id /*after*/ ORDER BY p.id LIMIT :limit
-  SQL
-  PollsByAccount.optional(:after, 'AND p.id > :after_id')
-
+  FirstPollForAccount = one 'SELECT * FROM polls WHERE account_id = :account_id ORDER BY id LIMIT 1'
 
   MentionsForStatus = many <<~SQL
     SELECT m.* FROM mentions m WHERE m.status_id = :status_id ORDER BY m.id
@@ -251,12 +245,6 @@ module StatusGraphQueries
     VALUES (:created_at, :parent_account_id, :parent_status_id, :updated_at, :uri)
     RETURNING *
   SQL
-  UpdateConversation = one <<~SQL
-    UPDATE conversations SET parent_account_id = :parent_account_id, parent_status_id = :parent_status_id,
-      updated_at = :updated_at, uri = :uri
-    WHERE id = :id RETURNING *
-  SQL
-  DeleteConversation = exec 'DELETE FROM conversations WHERE id = :id'
   ConversationByParentStatus = one 'SELECT * FROM conversations WHERE parent_status_id = :parent_status_id LIMIT 1'
 
   FindPoll = one 'SELECT * FROM polls WHERE id = :id'
@@ -268,24 +256,20 @@ module StatusGraphQueries
             :lock_version, :multiple, :options::varchar[], :voters_count, :votes_count, :created_at, :updated_at)
     RETURNING *
   SQL
-  UpdatePoll = one <<~SQL
-    UPDATE polls SET
-      account_id = CASE WHEN 'account_id' = ANY(:columns::text[]) THEN :account_id ELSE account_id END,
-      status_id = CASE WHEN 'status_id' = ANY(:columns::text[]) THEN :status_id ELSE status_id END,
-      cached_tallies = CASE WHEN 'cached_tallies' = ANY(:columns::text[]) THEN :cached_tallies::bigint[] ELSE cached_tallies END,
-      expires_at = CASE WHEN 'expires_at' = ANY(:columns::text[]) THEN :expires_at ELSE expires_at END,
-      hide_totals = CASE WHEN 'hide_totals' = ANY(:columns::text[]) THEN :hide_totals ELSE hide_totals END,
-      last_fetched_at = CASE WHEN 'last_fetched_at' = ANY(:columns::text[]) THEN :last_fetched_at ELSE last_fetched_at END,
-      multiple = CASE WHEN 'multiple' = ANY(:columns::text[]) THEN :multiple ELSE multiple END,
-      options = CASE WHEN 'options' = ANY(:columns::text[]) THEN :options::varchar[] ELSE options END,
-      voters_count = CASE WHEN 'voters_count' = ANY(:columns::text[]) THEN :voters_count ELSE voters_count END,
-      votes_count = CASE WHEN 'votes_count' = ANY(:columns::text[]) THEN :votes_count ELSE votes_count END,
-      updated_at = CASE WHEN 'updated_at' = ANY(:columns::text[]) THEN :updated_at ELSE updated_at END,
-      lock_version = lock_version + 1
-    WHERE id = :id AND lock_version = :lock_version
+  # A version match protects all poll content, including the tallies. Neither
+  # the parent post nor its owner is editable through a ballot or poll edit.
+  RevisePoll = one <<~SQL
+    UPDATE polls SET cached_tallies = :cached_tallies::bigint[], expires_at = :expires_at,
+      hide_totals = :hide_totals, last_fetched_at = :last_fetched_at, multiple = :multiple,
+      options = :options::varchar[], voters_count = :voters_count, votes_count = :votes_count,
+      updated_at = :updated_at, lock_version = lock_version + 1
+    WHERE id = :id AND lock_version = :lock_version AND account_id = :account_id AND status_id = :status_id
     RETURNING *
   SQL
-  DeletePoll = exec 'DELETE FROM polls WHERE id = :id'
+  DeletePoll = value <<~SQL
+    DELETE FROM polls WHERE id = :id AND status_id = :status_id AND account_id = :account_id
+      AND lock_version = :lock_version RETURNING id
+  SQL
 
   FindMention = one 'SELECT * FROM mentions WHERE id = :id'
   LatestMention = one 'SELECT * FROM mentions ORDER BY id DESC LIMIT 1'
@@ -337,17 +321,6 @@ module StatusGraphQueries
            object_id AS tagged_object_id
     FROM tagged_objects WHERE id = :id
   SQL
-  InsertTaggedObject = one <<~SQL
-    INSERT INTO tagged_objects (ap_type, object_type, uri, object_id, status_id, created_at, updated_at)
-    VALUES (:ap_type, :object_type, :uri, :object_id, :status_id, :created_at, :updated_at)
-    RETURNING id, ap_type, object_type, uri, status_id, created_at, updated_at, object_id AS tagged_object_id
-  SQL
-  UpdateTaggedObject = one <<~SQL
-    UPDATE tagged_objects SET ap_type = :ap_type, object_type = :object_type, uri = :uri,
-      object_id = :object_id, status_id = :status_id, updated_at = :updated_at
-    WHERE id = :id RETURNING id, ap_type, object_type, uri, status_id, created_at, updated_at, object_id AS tagged_object_id
-  SQL
-  DeleteTaggedObject = exec 'DELETE FROM tagged_objects WHERE id = :id'
 
   FindPreviewCardByUrl = one 'SELECT * FROM preview_cards WHERE url = :url LIMIT 1'
   FindPreviewCardByUrlWithAllowedTrend = one <<~SQL

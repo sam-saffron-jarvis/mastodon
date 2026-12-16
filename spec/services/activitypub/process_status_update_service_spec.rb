@@ -59,14 +59,14 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
     it 'reuses a known tagged collection and removes the ones absent from a federated edit', :aggregate_failures do
       uri = ActivityPub::TagManager.instance.uri_for(featured_collection)
-      kept = TaggedObject.create!(status: status, object: featured_collection, uri: uri, ap_type: 'FeaturedCollection')
-      removed = TaggedObject.create!(status: status, object: Fabricate(:collection), uri: 'https://example.com/old-collection', ap_type: 'FeaturedCollection')
+      kept = Fabricate(:tagged_object, status: status, object: featured_collection, uri: uri)
+      removed = Fabricate(:tagged_object, status: status, object: Fabricate(:collection), uri: 'https://example.com/old-collection')
       json['tag'] << { 'type' => 'FeaturedCollection', 'id' => uri }
 
       subject.call(status, json, json)
 
       expect(status.reload.tagged_objects.map(&:id)).to eq([kept.id])
-      expect(TaggedObject.find_by(id: removed.id)).to be_nil
+      expect { TaggedObject.find(removed.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(TaggedCollectionResolveWorker).to have_enqueued_sidekiq_job(status.id, bogus_collection, anything)
     end
 
@@ -295,7 +295,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       before do
         Posting::History.record!(status, at_time: status.created_at, rate_limit: false)
         status.assign_attributes(text: 'Hello newer world', edited_at: Time.now.utc)
-        status.save!
+        Posting::Revision.commit!(status)
         Posting::History.record!(status, rate_limit: false)
       end
 
@@ -338,7 +338,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
       before do
         status.ordered_media_attachment_ids = nil
-        status.save!
+        Posting::Revision.commit!(status)
         subject.call(status, json, json)
       end
 
@@ -551,7 +551,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       before do
         poll = Fabricate(:poll, status: status)
         status.preloadable_poll = poll
-        status.save!
+        Posting::Revision.commit!(status)
       end
 
       it 'removes poll and records media change in edit' do
@@ -1267,7 +1267,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
     end
 
     it 'rolls back the replacement and does not verify it when saving the edit fails', :aggregate_failures do
-      expect(Posting::Queries::UpdateStatus).to receive(:call).with(anything, hash_including(id: status.id)).once.and_raise(Mastodon::Persistence::RecordInvalid, status)
+      expect(Posting::Queries::ReviseContent).to receive(:call).with(anything, hash_including(id: status.id)).once.and_raise(Mastodon::Persistence::RecordInvalid, status)
       expect(ActivityPub::VerifyQuoteService).not_to receive(:new)
 
       expect { subject.call(status, json, json) }.to raise_error(Mastodon::Persistence::RecordInvalid)

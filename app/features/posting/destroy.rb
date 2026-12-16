@@ -8,13 +8,14 @@ module Posting::Destroy
       Status.write do |db, transaction|
         row = StatusGraphQueries::LockStatus.call(db, id: status.id)
         next unless row
+        raise Mastodon::Persistence::RecordNotFound unless status.stored_identity?(row)
 
         status.refresh_for_destruction!(row)
         AccountConversations::RemoveStatus.call(status)
         status.quote&.destroy
         FavouriteRepository.destroy_for_status(status)
         BookmarkRepository.destroy_for_status(status)
-        Posting::Queries::DeleteStatus.call(db, id: status.id)
+        Posting::Queries::DeleteStatus.call(db, id: status.id, author: status.account_id)
         StatusGraphQueries::DeleteStatusTags.call(db, status_id: status.id)
         StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: status.id)
         update_counters(db, transaction, status)

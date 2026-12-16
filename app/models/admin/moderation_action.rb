@@ -112,7 +112,7 @@ class Admin::ModerationAction < Admin::BaseAction
       next false unless status.lock_for_edit(db) && (status.with_media? || status.with_preview_card?)
 
       status.sensitive = true
-      status.save
+      Posting::Revision.call(status)
     end
   end
 

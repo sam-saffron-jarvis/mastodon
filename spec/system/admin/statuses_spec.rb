@@ -37,10 +37,10 @@ RSpec.describe 'Admin::Statuses' do
   describe 'Viewing a status' do
     before do
       status.attach_media(Fabricate(:media_attachment, type: :image, account: account))
-      status.save!
+      Posting::Revision.commit!(status)
       Posting::History.record!(status, at_time: status.created_at, rate_limit: false)
       status.text = 'Hello, this is an edited post'
-      status.save!
+      Posting::Revision.commit!(status)
       Posting::History.record!(status, rate_limit: false)
     end
 

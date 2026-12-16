@@ -14,13 +14,14 @@ class ReblogService < BaseService
     original = requested_status.proper || raise(Mastodon::Persistence::RecordNotFound)
     authorize_with account, original, :reblog?
 
-    Reblogs::Persistence.find_or_create(account, original, after_commit: method(:distribute)) do
+    rate_limit = ActiveModel::Type::Boolean.new.cast(options[:with_rate_limit])
+    Reblogs::Persistence.find_or_create(account, original, after_commit: method(:distribute), rate_limit:) do
       visibility = if original.hidden?
                      original.visibility
                    else
                      options[:visibility] || account.user&.setting_default_privacy
                    end
-      { text: '', visibility:, rate_limit: options[:with_rate_limit] }
+      { text: '', visibility: }
     end
   end
 

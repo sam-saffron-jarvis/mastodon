@@ -284,7 +284,7 @@ module HomeStatusPage
 
   def self.build_tagged_object(status, data)
     data = data.transform_keys(&:to_s)
-    tagged = TaggedObject.instantiate(data.except('collection'))
+    tagged = TaggedObject.from_row(data.except('collection'))
     tagged.preload_status(status)
     if tagged.object_type == 'Collection'
       attributes = data['collection']

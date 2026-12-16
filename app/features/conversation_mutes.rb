@@ -108,7 +108,7 @@ module ConversationMutes
 
     def insert(account_id, conversation)
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, _transaction|
-        conversation.save if conversation.new_record?
+        conversation.save! if conversation.new_record?
         Queries::Insert.call(db, account_id:, conversation_id: conversation.id)
       end
     rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique

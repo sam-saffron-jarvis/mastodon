@@ -150,7 +150,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       actor_id = actor.id
       expect(ActivityPub::DistributionWorker).to receive(:perform_async).once.and_wrap_original do |enqueue, id|
         on_separate_database_connection(ApplicationRecord) do
-          Poll.create!(status_id: id, account: Account.find(actor_id), options: %w(Yes No), expires_at: 1.hour.from_now)
+          Poll.new(status_id: id, account: Account.find(actor_id), options: %w(Yes No), expires_at: 1.hour.from_now).save!
         end
         enqueue.call(id)
       end
@@ -272,8 +272,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
     end
 
     it 'denies boosting a hidden target and never queues publication or removal', :aggregate_failures do
-      original.visibility = :private
-      original.save!
+      StatusFixture.write_row(original, visibility: :private)
 
       post "/api/v1/statuses/#{original.id}/reblog", headers: headers
 
@@ -330,7 +329,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       original_id = original.id
       conversation_id = original.conversation_id
       actor.mute_conversation!(original.conversation)
-      Conversation.delete(conversation_id)
+      Status.write { |db| StatusFixture::DeleteConversation.call(db, id: conversation_id) }
 
       reply_to(original_id)
 

@@ -60,7 +60,7 @@ RSpec.describe 'Boost creation persistence', :clean_committed_records, use_trans
       expect(guard).to receive(:call).with(anything, id: original_id).once.and_wrap_original do |lock, db, **binds|
         on_separate_database_connection(ApplicationRecord) do
           original = Status.find(original_id)
-          target_state == :discarded ? original.discard! : original.destroy!
+          target_state == :discarded ? original.discard! : original.destroy
         end
         lock.call(db, **binds)
       end

@@ -27,10 +27,6 @@ class Conversation
   validate :validate_uri_uniqueness
   before_validation :set_parent_account, on: :create
 
-  attr_writer :native_root_insert
-
-  def native_root_insert? = @native_root_insert == true
-
   def parent_status
     return @parent_status if defined?(@parent_status) && matches_foreign_key?(@parent_status, :parent_status_id)
 
@@ -58,15 +54,11 @@ class Conversation
     self.parent_account_id = record&.id
   end
 
-  def preload_parent_account(record)
-    @parent_account = record
-    self
-  end
+  # Part of the post insert, not a separate transaction or savepoint.
+  def set_root!(db, status)
+    return if parent_status_id
 
-  def set_root!(status)
-    row = self.class.write do |db|
-      StatusGraphQueries::SetConversationRoot.call(db, id: id, parent_status_id: status.id, parent_account_id: status.account_id)
-    end
+    row = StatusGraphQueries::SetConversationRoot.call(db, id:, parent_status_id: status.id, parent_account_id: status.account_id)
     return unless row
 
     assign_attributes(row.to_h)
@@ -90,13 +82,6 @@ class Conversation
     :conversation
   end
 
-  def link_native_root!(status)
-    @native_root_link = true
-    update!(parent_status: status, parent_account: status.account)
-  ensure
-    @native_root_link = @native_root_insert = false
-  end
-
   class << self
     def find_one(id)
       cast = cast_id(id)
@@ -106,29 +91,20 @@ class Conversation
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Conversation with 'id'=#{id.inspect}"
     end
 
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      case attrs.keys.sort
-      when [:uri]
-        row = read { |db| StatusGraphQueries::ConversationByUri.call(db, uri: attrs[:uri]) }
-      when [:parent_status_id]
-        row = read { |db| StatusGraphQueries::ConversationByParentStatus.call(db, parent_status_id: attrs[:parent_status_id]) }
-      when %i(id parent_account_id)
-        id = cast_id(attrs[:id])
-        account_id = cast_id(attrs[:parent_account_id])
-        return unless id && account_id
+    def for_parent(account_id, id)
+      id = cast_id(id)
+      account_id = cast_id(account_id)
+      return unless id && account_id
 
-        row = read do |db|
-          StatusGraphQueries::ConversationByParentAccountAndId.call(db, id: id, parent_account_id: account_id)
-        end
-      else
-        return super
-      end
-      row && instantiate(row.to_h.stringify_keys)
+      row = read { |db| StatusGraphQueries::ConversationByParentAccountAndId.call(db, id:, parent_account_id: account_id) }
+      instantiate(row.to_h) if row
     end
 
     def find_or_create_by_uri!(uri)
-      find_by(uri: uri) || write do |db|
+      existing = read { |db| StatusGraphQueries::ConversationByUri.call(db, uri:) }
+      return instantiate(existing.to_h) if existing
+
+      write do |db|
         row = StatusGraphQueries::InsertConversationForUri.call(db, uri: uri) || StatusGraphQueries::ConversationByUri.call(db, uri: uri)
         raise Mastodon::Persistence::RecordNotFound, 'Conversation disappeared during creation' unless row
 
@@ -136,26 +112,8 @@ class Conversation
       end
     end
 
-    def delete(id)
-      find_one(id).destroy
-    end
-
     def count
       read { |db| StatusGraphQueries::CountConversations.call(db) }
-    end
-
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
     end
   end
 
@@ -163,53 +121,20 @@ class Conversation
     super(context || (new_record? ? :create : :update))
   end
 
-  def save(**options)
-    validate = options.fetch(:validate, true)
-    now = Time.now.utc
-    self.created_at ||= now
-    self.updated_at = now
-    return false if validate && !valid?
+  def save!
+    raise ArgumentError, 'expected a new conversation' unless new_record?
+    raise Mastodon::Persistence::RecordInvalid, self unless valid?
 
     persist_belongs_to_records!([@parent_account, @parent_status])
-    self.parent_account_id = @parent_account.id if @parent_account&.id
-    self.parent_status_id = @parent_status.id if @parent_status&.id
-    binds = { parent_account_id: parent_account&.id || parent_account_id,
-              parent_status_id: parent_status&.id || parent_status_id,
-              uri: uri, created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6) }
-    row = if new_record?
-            self.class.write { |db| StatusGraphQueries::InsertConversation.call(db, **binds) }
-          else
-            self.class.write { |db| StatusGraphQueries::UpdateConversation.call(db, id: id, **binds.except(:created_at)) }
-          end
-    return false unless row
-
+    now = Time.now.utc.floor(6)
+    row = self.class.write do |db|
+      StatusGraphQueries::InsertConversation.call(db, parent_account_id: @parent_account&.id || parent_account_id,
+                                                 parent_status_id: @parent_status&.id || parent_status_id,
+                                                 uri:, created_at: created_at&.floor(6) || now, updated_at: now)
+    end
     assign_attributes(row.to_h)
     mark_persisted
     true
-  rescue PG::Error => e
-    Mastodon::Persistence.raise_pg_error(e)
-  end
-
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
-
-    true
-  end
-
-  def update(attributes)
-    assign_attributes(attributes)
-    save
-  end
-
-  def update!(attributes)
-    assign_attributes(attributes)
-    save!
-  end
-
-  def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteConversation.call(db, id: id) } if persisted?
-    mark_destroyed
-    self
   end
 
   private

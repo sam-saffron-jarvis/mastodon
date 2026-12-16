@@ -12,7 +12,7 @@ module Posting::FederatedRevision
     # Changes erased by sanitization do not create a visible revision.
     changed = visible_text_changed?(old_text, status.text) || old_warning.to_s != status.spoiler_text.to_s || graph_changed
     status.edited_at = parser.edited_at if changed
-    status.save!
+    Posting::Revision.commit!(status)
     changed
   end
 

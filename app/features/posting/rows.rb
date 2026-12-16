@@ -14,13 +14,6 @@ module Posting::Rows
     end
   end
 
-  def self.update(db, status, columns)
-    binds = attributes(status).except(:created_at)
-    raise ArgumentError, 'Unsupported status columns' unless (columns - binds.keys).empty?
-
-    Posting::Queries::UpdateStatus.call(db, id: status.id, columns: columns.map(&:to_s), **binds)
-  end
-
   def self.insert_backdated(db, status, binds)
     query = Posting::Queries::InsertStatusWithId.variant(:ignore_id_collision)
     101.times do
@@ -39,25 +32,16 @@ module Posting::Rows
   def self.attributes(status)
     {
       account_id: status.account_id, application_id: status.application_id, conversation_id: status.conversation_id,
-      created_at: cast_time(status.created_at), deleted_at: cast_time(status.deleted_at),
-      edited_at: cast_time(status.edited_at), fetched_replies_at: cast_time(status.fetched_replies_at),
+      created_at: status.created_at&.floor(6), deleted_at: status.deleted_at&.floor(6),
+      edited_at: status.edited_at&.floor(6), fetched_replies_at: status.fetched_replies_at&.floor(6),
       language: status.language, local: status[:local], ordered_media_attachment_ids: status.ordered_media_attachment_ids,
-      poll_id: status.poll_id, quote_approval_policy: status.quote_approval_policy || 0,
-      reblog_of_id: status.reblog_of_id, reply: status.reply? || false, sensitive: status.sensitive?,
-      spoiler_text: status.spoiler_text.to_s, text: status.text.to_s, trendable: status[:trendable],
-      updated_at: cast_time(status.updated_at || Time.now.utc), uri: status.uri, url: status.url,
+      poll_id: status.poll_id, quote_approval_policy: status.quote_approval_policy,
+      reblog_of_id: status.reblog_of_id, reply: status.reply?, sensitive: status.sensitive?,
+      spoiler_text: status.spoiler_text, text: status.text, trendable: status[:trendable],
+      updated_at: status.updated_at&.floor(6), uri: status.uri, url: status.url,
       visibility: status.visibility_value || 0, in_reply_to_account_id: status.in_reply_to_account_id,
       in_reply_to_id: status.in_reply_to_id,
     }
   end
   private_class_method :attributes
-
-  def self.cast_time(value)
-    return nil if value.nil?
-    return value.getutc.floor(6) if value.is_a?(Time)
-    return value.to_time.getutc.floor(6) if value.respond_to?(:to_time)
-
-    value
-  end
-  private_class_method :cast_time
 end

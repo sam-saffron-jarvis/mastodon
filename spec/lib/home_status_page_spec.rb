@@ -260,8 +260,8 @@ RSpec.describe HomeStatusPage do
 
     it 'preloads tagged collections and keeps unresolved tags unresolved', :aggregate_failures do
       collection = Fabricate(:collection)
-      TaggedObject.create!(status: original, ap_type: 'FeaturedCollection', object: collection)
-      TaggedObject.create!(status: original, ap_type: 'FeaturedCollection', object_type: 'Collection', object_id: 0)
+      Posting::TaggedCollections.attach_collections(original, [collection])
+      Posting::TaggedCollections.attach_collections(original, [Collection.new(id: 0)])
 
       status = described_class.preload([Status.find(original.id)]).sole
       queries = capture_notifications('sql.active_record') do

@@ -158,21 +158,115 @@ RSpec.describe Status do
       original = subject
       stale = described_class.find(original.id)
       original.spoiler_text = 'Other editor’s warning'
-      original.save!
+      Posting::Revision.commit!(original)
 
       expect(stale.changed?).to be(false)
       stale.text = 'Changed text'
       expect(stale.changed?).to be(true)
-      stale.save!
+      Posting::Revision.commit!(stale)
 
       expect(stale).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning', changed?: false)
       expect(original.reload).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning')
     end
 
+    it 'does not relink hashtags removed after the post was read' do
+      tag = Fabricate(:tag)
+      subject.tags = [tag]
+      described_class.find(subject.id).tags = []
+
+      subject.text = 'Revision without the removed hashtag'
+      Posting::Revision.commit!(subject)
+
+      expect(subject.reload.tags).to be_empty
+    end
+
+    it 'cannot edit a post that changed hands or was discarded after lookup', :aggregate_failures do
+      stale = described_class.find(subject.id)
+      StatusFixture.write_row(subject, account_id: bob.id)
+      stale.text = 'Stale edit'
+      expect { Posting::Revision.commit!(stale) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(subject.reload.text).not_to eq('Stale edit')
+
+      stale = described_class.find(other.id)
+      other.discard!
+      stale.text = 'Too late'
+      expect { Posting::Revision.commit!(stale) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(other.reload.text).not_to eq('Too late')
+    end
+
+    it 'cannot redirect an edit by assigning another post ID' do
+      original_text = other.text
+      subject.id = other.id
+      subject.text = 'Wrong row'
+
+      expect { Posting::Revision.commit!(subject) }.to raise_error(ArgumentError)
+      expect(other.reload.text).to eq(original_text)
+    end
+
+    it 'refuses to lock a different post even by the same author' do
+      target = Fabricate(:status, account: alice)
+      subject.id = target.id
+      expect { Posting::Edit.call(subject, editor_id: alice.id, options: { text: 'Wrong post' }) }
+        .to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(target.reload.text).not_to eq('Wrong post')
+    end
+
+    it 'does not remove a transferred post on behalf of the old author' do
+      stale = described_class.find(subject.id)
+      StatusFixture.write_row(subject, account_id: bob.id)
+      expect { stale.discard }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { stale.destroy }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      stale.delete
+      expect(subject.reload).to be_kept
+    end
+
+    it 'silently drops only the original row, even with a synthetic response ID' do
+      original = subject.id
+      subject.id = other.id
+      subject.delete
+      expect(described_class.find_by(id: original)).to be_nil
+      expect(other.reload).to be_kept
+    end
+
+    it 'does not overwrite the winning reply parent after a late fetch' do
+      stale = described_class.find(subject.id)
+      winner = Fabricate(:status)
+      expect(Posting::ReplyParent.resolve!(subject, winner)).to be(true)
+      expect(Posting::ReplyParent.resolve!(stale, other)).to be(false)
+      expect(subject.reload.in_reply_to_id).to eq(winner.id)
+    end
+
+    it 'distinguishes a cleared nullable field from an omitted field', :aggregate_failures do
+      post = Fabricate(:status, language: 'en', edited_at: 1.hour.ago, sensitive: true, ordered_media_attachment_ids: [11, 12])
+      stale = described_class.find(post.id)
+      post.ordered_media_attachment_ids = [12, 11]
+      Posting::Revision.commit!(post)
+      stale.edited_at = nil
+      stale.language = nil
+      stale.sensitive = false
+      Posting::Revision.commit!(stale)
+
+      expect(stale).to have_attributes(language: nil, edited_at: nil, sensitive: false, ordered_media_attachment_ids: [12, 11])
+      expect(post.reload).to have_attributes(language: nil, edited_at: nil, sensitive: false, ordered_media_attachment_ids: [12, 11])
+    end
+
+    it 'drops both poll caches when a concurrent edit detaches the poll' do
+      post = Fabricate(:status, account: alice, poll_attributes: { options: %w(Yes No), expires_at: 1.day.from_now })
+      stale = described_class.find(post.id)
+      expect(stale.poll).to be_present
+      Posting::Edit.call(post, editor_id: alice.id, options: { poll: nil })
+      stale.text = 'Just text now'
+      Posting::Revision.commit!(stale)
+      expect(stale.poll_id).to be_nil
+      expect(stale.preloadable_poll).to be_nil
+      expect(stale.poll).to be_nil
+    end
+
     it 'rejects raw updates to non-writable fields without a statement' do
       original = subject
-      expect(Posting::Queries::UpdateStatus).not_to receive(:call)
-      expect { Posting::Rows.update(nil, original, [:created_at]) }.to raise_error(ArgumentError, 'Unsupported status columns')
+      expect(Posting::Queries::ReviseContent).not_to receive(:call)
+      original.created_at = 1.day.ago
+      expect { Posting::Revision.commit!(original) }.to raise_error(ArgumentError, /created_at/)
     end
   end
 
@@ -183,13 +277,12 @@ RSpec.describe Status do
 
     it 'returns false if a remote URI is set' do
       alice.update(domain: 'example.com')
-      subject.save
+      Posting::Revision.commit!(subject)
       expect(subject.local?).to be false
     end
 
     it 'returns true if a URI is set and `local` is true' do
-      subject.assign_attributes(uri: 'example.com', local: true)
-      subject.save!
+      StatusFixture.write_row(subject, uri: 'example.com')
       expect(subject.local?).to be true
     end
   end
@@ -263,7 +356,7 @@ RSpec.describe Status do
   describe '#verb' do
     context 'when destroyed?' do
       it 'returns :delete' do
-        subject.destroy!
+        subject.destroy
         expect(subject.verb).to be :delete
       end
     end
@@ -353,7 +446,7 @@ RSpec.describe Status do
         status_stat.untrusted_reblogs_count = 0
         StatusFixture.counts(status_stat)
       end
-      subject.save
+      Posting::Revision.commit!(subject)
     end
 
     it 'is incremented by the number of reblogs' do
@@ -420,7 +513,7 @@ RSpec.describe Status do
         status_stat.untrusted_favourites_count = 0
         StatusFixture.counts(status_stat)
       end
-      subject.save
+      Posting::Revision.commit!(subject)
     end
 
     it 'is incremented by favorites' do
@@ -524,7 +617,7 @@ RSpec.describe Status do
     context 'when ordered_media_attachment_ids is set' do
       before do
         status.ordered_media_attachment_ids = [first_attachment.id, second_attachment.id, last_attachment.id, extra_attachment.id]
-        status.save!
+        Posting::Revision.commit!(status)
       end
 
       it 'returns up to MEDIA_ATTACHMENTS_LIMIT attachments in the expected order' do
@@ -744,6 +837,23 @@ RSpec.describe Status do
         final        = Fabricate(:status, thread: intermediary, account: alice)
 
         expect(final.in_reply_to_account_id).to eq bob.id
+      end
+
+      it 'uses the supplied draft conversation rather than inserting a second root' do
+        root = Conversation.new(uri: 'https://example.org/conversation/1')
+        post = described_class.new(account: alice, conversation: root, text: 'First')
+        expect { post.save! }.to change(Conversation, :count).by(1)
+        expect(post.conversation).to equal(root)
+        expect(root.reload.parent_status_id).to eq(post.id)
+      end
+
+      it 'does not keep a provisional conversation when a draft becomes a reply' do
+        parent = Fabricate(:status)
+        post = described_class.new(account: alice, text: 'Actually a reply')
+        expect(post).to be_valid
+        post.thread = parent
+        expect { post.save! }.not_to change(Conversation, :count)
+        expect(post.conversation_id).to eq(parent.conversation_id)
       end
 
       it 'creates new conversation for stand-alone status' do

@@ -701,8 +701,7 @@ RSpec.describe NotifyService do
         context 'when notification is a private mention' do
           before do
             post = notification.target_status
-            post.visibility = :direct
-            post.save!
+            StatusFixture.write_row(post, visibility: :direct)
           end
 
           it 'returns true' do
@@ -713,8 +712,7 @@ RSpec.describe NotifyService do
             before do
               original_status = Fabricate(:status, account: notification.account, visibility: :direct)
               post = notification.target_status
-              post.thread = original_status
-              post.save!
+              Posting::ReplyParent.resolve!(post, original_status)
             end
 
             it 'returns true' do
@@ -726,8 +724,7 @@ RSpec.describe NotifyService do
             before do
               original_status = Fabricate(:status, account: notification.account, visibility: :direct)
               post = notification.target_status
-              post.thread = original_status
-              post.save!
+              Posting::ReplyParent.resolve!(post, original_status)
               Fabricate(:mention, status: original_status, account: notification.from_account)
             end
 
@@ -741,8 +738,7 @@ RSpec.describe NotifyService do
               original_status = Fabricate(:status, visibility: :direct)
               intermediary_status = Fabricate(:status, visibility: :direct, thread: original_status)
               post = notification.target_status
-              post.thread = intermediary_status
-              post.save!
+              Posting::ReplyParent.resolve!(post, intermediary_status)
               Fabricate(:mention, status: original_status, account: notification.from_account)
             end
 

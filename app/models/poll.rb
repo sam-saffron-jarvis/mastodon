@@ -180,7 +180,13 @@ class Poll
     self.cached_tallies = options.map { 0 }
     self.votes_count = 0
     self.voters_count = 0
-    delete_votes unless new_record?
+    # Win the version check before deleting ballots. Counts and ballots
+    # must either both reset or both survive the transaction.
+    self.class.write do |db|
+      existing = persisted?
+      save!
+      PollVoteQueries::DeleteForPoll.call(db, poll_id: id) if existing
+    end
   end
 
   class << self
@@ -209,43 +215,33 @@ class Poll
       super
     end
 
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
-    end
-
     def first_for_account(account_id)
-      row = read { |db| StatusGraphQueries::PollsByAccount.call(db, account_id:, limit: 1) }.first
+      row = read { |db| StatusGraphQueries::FirstPollForAccount.call(db, account_id:) }
       instantiate(row.to_h) if row
     end
 
-    def each_for_account(account_id)
-      return enum_for(__method__, account_id) unless block_given?
-
-      query = StatusGraphQueries::PollsByAccount
-      binds = { account_id: account_id, limit: 1000 }
-      loop do
-        rows = read { |db| query.call(db, **binds) }
-        rows.each { |row| yield instantiate(row.to_h) }
-        break if rows.size < binds[:limit]
-
-        query = StatusGraphQueries::PollsByAccount.variant(:after)
-        binds[:after_id] = rows.last.id
+    def transfer_author(from_id, into)
+      write do |db, transaction|
+        posts = AccountMerge::Queries::TransferPolls.call(db, from_id:, into:, now: Time.now.utc.floor(6))
+        transaction.after_commit { posts.each { |id| Rails.cache.delete("v3:statuses/#{id}") } }
       end
     end
   end
 
-  def save(**save_options)
-    validate = save_options.fetch(:validate, true)
+  def increment_voters_count!
+    return if voters_count.nil?
+
+    self.voters_count += 1
+    save
+  rescue Mastodon::Persistence::StaleObjectError
+    reload
+    retry
+  end
+
+  def save(validate: true)
+    raise ArgumentError, 'Cannot save a removed poll' if destroyed?
+    check_identity! unless new_record?
+
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now
@@ -258,17 +254,16 @@ class Poll
     return false if validate && !valid?
 
     self.class.write do |db, transaction|
-      author = new_record? ? @account : account
-      owner = new_record? ? @status : status
-      persist_belongs_to_records!([author, owner])
-      self.account_id = author.id if author
-      self.status_id = owner.id if owner
       was_new = new_record?
-      row = if was_new
-              StatusGraphQueries::InsertPoll.call(db, **poll_binds)
-            else
-              write_poll_columns(db, changes.keys)
-            end
+      if was_new
+        persist_belongs_to_records!([@account, @status])
+        self.account_id = @account.id if @account
+        self.status_id = @status.id if @status
+        row = StatusGraphQueries::InsertPoll.call(db, **poll_binds)
+      else
+        row = StatusGraphQueries::RevisePoll.call(db, id:, **poll_binds.except(:created_at))
+        raise Mastodon::Persistence::StaleObjectError.new(self, 'update') unless row
+      end
       assign_attributes(row.to_h)
       mark_persisted
       transaction.after_commit { reset_parent_cache } unless was_new
@@ -282,50 +277,29 @@ class Poll
     true
   end
 
-  def update(attributes)
-    assign_attributes(attributes)
-    save
-  end
-
-  def update!(attributes)
-    assign_attributes(attributes)
-    save!
-  end
-
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    save(validate: false)
-  end
-
-  def update_column(name, value)
-    update_columns(name => value)
-  end
-
-  def update_columns(attributes)
-    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update an unsaved poll' unless persisted?
-
-    columns = attributes.keys.map(&:to_s)
-    raise ArgumentError, 'Unsupported poll columns' unless (columns - poll_write_columns).empty?
-    return true if columns.empty?
-
-    assign_attributes(attributes)
-    row = self.class.write { |db| write_poll_columns(db, columns) }
-    (columns + ['lock_version']).each do |column|
-      self[column] = row.public_send(column)
-      @saved_snapshot[column] = self[column].deep_dup
-    end
-    reset_association_caches_for_reload
-    true
-  end
-
+  # Ballots cascade only when the versioned parent delete succeeds.
   def destroy
-    delete_votes
-    self.class.write { |db| StatusGraphQueries::DeletePoll.call(db, id: id) } if persisted?
-    mark_destroyed
+    return mark_destroyed unless persisted?
+
+    check_identity!
+    self.class.write do |db, transaction|
+      removed = StatusGraphQueries::DeletePoll.call(db, id:, status_id:, account_id:, lock_version:)
+      raise Mastodon::Persistence::StaleObjectError.new(self, 'destroy') unless removed
+
+      mark_destroyed
+      transaction.after_rollback { @destroyed = false }
+    end
     self
   end
 
   private
+
+  def check_identity!
+    return if id == @saved_snapshot['id'] && account_id == @saved_snapshot['account_id'] &&
+              status_id == @saved_snapshot['status_id'] && lock_version == @saved_snapshot['lock_version']
+
+    raise ArgumentError, 'Poll identity and version are not editable'
+  end
 
   def poll_binds
     {
@@ -337,17 +311,6 @@ class Poll
     }
   end
 
-  def poll_write_columns
-    (poll_binds.keys - %i(created_at lock_version)).map(&:to_s)
-  end
-
-  def write_poll_columns(db, columns)
-    StatusGraphQueries::UpdatePoll.call(
-      db, id: id, columns: columns & poll_write_columns,
-      **poll_binds.except(:created_at).merge(lock_version: @saved_snapshot.fetch('lock_version'))
-    ) || raise(Mastodon::Persistence::StaleObjectError.new(self, 'update'))
-  end
-
   def reset_association_caches_for_reload
     %i(@account @status @expires_in @emojis).each do |variable|
       remove_instance_variable(variable) if instance_variable_defined?(variable)
@@ -356,10 +319,6 @@ class Poll
 
   def emoji_domain
     account&.domain
-  end
-
-  def delete_votes
-    PollVoteRepository.run(PollVoteQueries::DeleteForPoll, poll_id: id)
   end
 
   def prepare_cached_tallies

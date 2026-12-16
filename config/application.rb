@@ -325,32 +325,32 @@ module Mastodon
         RankedTrendQueries::UpsertStatuses RankedTrendQueries::UpsertTags RankedTrendQueries::UpsertLinks
         RankedTrendQueries::DeleteStatuses RankedTrendQueries::DeleteTags RankedTrendQueries::DeleteLinks
         RankedTrendQueries::RecalculateStatusRanks RankedTrendQueries::RecalculateTagRanks RankedTrendQueries::RecalculateLinkRanks
-        RankedTrendQueries::RequestProviderReview RankedTrendQueries::RequestTagReview RankedTrendQueries::SetStatusTrendable RankedTrendQueries::ReviewTags
+        RankedTrendQueries::RequestProviderReview RankedTrendQueries::RequestTagReview RankedTrendQueries::SetStatusTrendable RankedTrendQueries::ReviewTags RankedTrendQueries::ReviewPost
         RankedTrendQueries::SetLinkTrendable RankedTrendQueries::UpdateTagPeak RankedTrendQueries::UpdateLinkPeak
       ).freeze,
       status_graph_write: %w(
         Posting::Queries::InsertStatus Posting::Queries::InsertStatusWithId
         Posting::Queries::InsertStatusWithId[ignore_id_collision]
-        Posting::Queries::UpdateStatus Posting::Queries::DeleteStatus
+        Posting::Queries::ReviseContent Posting::Queries::DeleteStatus
+        Posting::Queries::ExpandAudience Posting::Queries::ResolveThread AccountMerge::Queries::TransferPost AccountMerge::Queries::TransferPolls
         Posting::Queries::LockForDiscard Posting::Queries::MarkDiscarded Posting::Queries::CascadeToBoosts
         Reblogs::Queries::LockKeptTarget StatusGraphQueries::LockStatus
         Posting::Queries::StoreUri StatusGraphQueries::UpdateStatusPollId
-        StatusGraphQueries::UpdateStatusConversation
         StatusGraphQueries::EnsureDiscardedStatusStat
         StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat
         Posting::Queries::SetRemoteStatusCounts
         Posting::Queries::DecrementAuthorStatusCount
         Posting::Queries::IncrementStatusStatCount Posting::Queries::DecrementStatusStatCount
-        StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
+        StatusGraphQueries::InsertConversation
         StatusGraphQueries::InsertConversationForUri StatusGraphQueries::SetConversationRoot
         Quotes::Queries::InsertQuote Quotes::Queries::UpdateQuote Quotes::Queries::DeleteQuote
         Quotes::Queries::TouchQuote Quotes::Queries::TransferAuthor Quotes::Queries::TransferTarget
-        StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll
+        StatusGraphQueries::InsertPoll StatusGraphQueries::RevisePoll StatusGraphQueries::DeletePoll
         PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
         StatusGraphQueries::InsertMention StatusGraphQueries::SetMentionSilence StatusGraphQueries::DeleteMention
         StatusGraphQueries::InsertTag StatusGraphQueries::UpdateTag StatusGraphQueries::DeleteTag
         TagQueries::RecordStatusUsage
-        StatusGraphQueries::InsertTaggedObject StatusGraphQueries::UpdateTaggedObject StatusGraphQueries::DeleteTaggedObject
+        Posting::TaggedCollections::Queries::Resolve Posting::TaggedCollections::Queries::Attach Posting::TaggedCollections::Queries::Attach[refresh]
         StatusGraphQueries::InsertPreviewCardsStatus StatusGraphQueries::DeletePreviewCardsStatus
         StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
         PreviewCardQueries::ClearImages PreviewCardQueries::DeleteStatusLinks

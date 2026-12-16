@@ -206,8 +206,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
     status.account.user.update!(role: role, settings_attributes: { 'show_application' => false, 'noindex' => true })
     status.account.update!(locked: true, discoverable: true)
     user.account.follow!(status.account)
-    status.assign_attributes(application: Fabricate(:application), quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:followers] << 16)
-    status.save!
+    StatusFixture.write_row(status, application_id: Fabricate(:application).id, quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:followers] << 16)
     status.add_tag(Fabricate(:tag, name: 'favourite'))
     Fabricate(:mention, account: user.account, status: status, silent: true)
 

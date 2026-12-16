@@ -59,7 +59,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
                                                   graph_changed: @media_attachments_changed || poll.changed || quote.changed)
       update_counts!
       if revised
-        Posting::History.append!(baseline) if baseline
+        Posting::History.append!(baseline, rate_limit: false) if baseline
         Posting::History.record!(@status, account_id: @account.id, rate_limit: false)
       end
     end
@@ -80,7 +80,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     previous_quote_state = quote&.state
 
     update_interaction_policies!
-    @status.save! if @status.changed?
+    Posting::Revision.commit!(@status) if @status.changed?
     poll = apply_poll(explicit_edit: false)
     Posting::FederatedPoll.notify(@status.preloadable_poll, previous_expires_at: poll.previous_expires_at)
     approval = Quotes::FederatedEdit.refresh_approval(@status, @status_parser)

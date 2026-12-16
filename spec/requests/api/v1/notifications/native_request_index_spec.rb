@@ -38,7 +38,7 @@ RSpec.describe 'Notification request pagination' do
 
   it 'returns nil for the status after it is deleted and still serializes the sender', :aggregate_failures do
     pending = Fabricate(:notification_request, account: user.account)
-    pending.last_status.destroy!
+    pending.last_status.destroy
 
     get path, headers: headers
 

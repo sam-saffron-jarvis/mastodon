@@ -14,10 +14,9 @@ module Posting::EditPoll
       poll.hide_totals = input[:hide_totals] || false
       poll.multiple = input[:multiple] || false
       poll.expires_in = input[:expires_in]
-      poll.reset_votes! if changed
       poll.account_id ||= status.account_id
       poll.status_id = status.id
-      poll.save!
+      changed ? poll.reset_votes! : poll.save!
       status.preload_poll(poll)
       status.poll_id = poll.id
     elsif previous

@@ -28,7 +28,7 @@ RSpec.describe Quotes::Render, :clean_committed_records, use_transactional_tests
   it 'renders independently attached images in the stored order', :aggregate_failures do
     media = Array.new(2) { Fabricate(:media_attachment, account_id: target.account_id, status_id: target.id) }
     target.ordered_media_attachment_ids = media.reverse.map(&:id)
-    target.save!
+    Posting::Revision.commit!(target)
 
     result = render_quote(Quote.find(quote.id)).dig(:quoted_status, :media_attachments)
 

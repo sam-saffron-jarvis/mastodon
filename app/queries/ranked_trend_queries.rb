@@ -179,6 +179,10 @@ module RankedTrendQueries
     ORDER BY trend.score DESC, preview_cards.id DESC LIMIT :limit OFFSET :offset
   SQL
 
+  ReviewPost = one <<~SQL
+    UPDATE statuses SET trendable = :trendable, updated_at = :now WHERE id = :id AND deleted_at IS NULL RETURNING *
+  SQL
+
   SetStatusTrendable = exec <<~SQL
     UPDATE statuses SET trendable = :trendable WHERE id = ANY(:ids::bigint[]) AND deleted_at IS NULL
   SQL

@@ -11,7 +11,7 @@ RSpec.describe RemovalWorker do
     media = Fabricate(:media_attachment, account:, status:)
     booster = Fabricate(:account)
     boost = ReblogService.new.call(booster, status)
-    status.discard_with_reblogs
+    Posting::Discard.call(status, include_already_discarded: true)
 
     2.times { worker.perform(status.id, { 'redraft' => true }) }
 
@@ -24,7 +24,7 @@ RSpec.describe RemovalWorker do
 
   it 'deletes attachments when the caller requested permanent media removal' do
     media = Fabricate(:media_attachment, account:, status:)
-    status.discard_with_reblogs
+    Posting::Discard.call(status, include_already_discarded: true)
 
     worker.perform(status.id, { 'redraft' => false })
 

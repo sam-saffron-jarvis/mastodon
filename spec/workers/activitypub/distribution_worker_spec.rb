@@ -40,8 +40,7 @@ RSpec.describe ActivityPub::DistributionWorker do
       let(:mentioned_account) { Fabricate(:account, protocol: :activitypub, inbox_url: 'https://foo.bar/inbox', domain: 'foo.bar') }
 
       before do
-        status.visibility = :direct
-        status.save!
+        StatusFixture.write_row(status, visibility: :direct)
         status.build_mention(account: mentioned_account).save!
       end
 

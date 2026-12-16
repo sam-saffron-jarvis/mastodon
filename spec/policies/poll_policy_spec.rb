@@ -12,8 +12,7 @@ RSpec.describe PollPolicy do
     context 'when account cannot view status' do
       before do
         post = poll.status
-        post.visibility = :private
-        post.save!
+        StatusFixture.write_row(post, visibility: :private)
       end
 
       it { is_expected.to_not permit(account, poll) }

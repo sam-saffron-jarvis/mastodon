@@ -18,7 +18,7 @@ module AccountMerge::Consolidate
 
     transfer_posts(old_id, id)
     move_rows(MediaAttachment.each_for_account(old_id), :account_id, old_id) { |row| row.update!(account_id: id) }
-    move_rows(Poll.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
+    Poll.transfer_author(old_id, id)
     move_rows(Report.each_filed_by(old_id), :account_id, old_id) { |report| report.reassign_reporter!(into) }
     move_rows(Tombstone.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     FavouriteRepository.reattribute(old_id, id)
@@ -66,14 +66,9 @@ module AccountMerge::Consolidate
     page = Status.read { |db| query.call(db, from_id:) }
     until page.empty?
       page.each do |id|
-        Status.write do |db|
-          # A discard or another repair can win between the scan and the lock.
-          row = StatusGraphQueries::LockStatus.call(db, id:)
-          next unless row && row.account_id == from_id && row.deleted_at.nil?
-
-          status = Status.instantiate(row.to_h)
-          status.account_id = into_id
-          status.save!(validate: false)
+        Status.write do |db, transaction|
+          row = AccountMerge::Queries::TransferPost.call(db, id:, from_id:, into: into_id, now: Time.now.utc.floor(6))
+          transaction.after_commit { Posting::Updated.call(Status.instantiate(row.to_h)) } if row
         end
       rescue Mastodon::Persistence::RecordNotUnique
         next

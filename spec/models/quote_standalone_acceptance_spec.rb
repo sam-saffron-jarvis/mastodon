@@ -40,8 +40,7 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   end
 
   it 'cannot accept a cross-author private target and does not write or invalidate caches', :aggregate_failures do
-    target.visibility = :private
-    target.save!
+    StatusFixture.write_row(target, visibility: :private)
     expect(acceptance_query).not_to receive(:call)
     expect(Quotes::Counter).not_to receive(:call)
     expect_no_cache_deletion

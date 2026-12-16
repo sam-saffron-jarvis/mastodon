@@ -509,16 +509,14 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'does not create a reply to a private status the viewer cannot see' do
-          parent.visibility = :private
-          parent.save!
+          StatusFixture.write_row(parent, visibility: :private)
 
           expect { subject }.not_to change(Status, :count)
           expect(response).to have_http_status(:not_found)
         end
 
         it 'allows a follower to reply to a private parent', :aggregate_failures do
-          parent.visibility = :private
-          parent.save!
+          StatusFixture.write_row(parent, visibility: :private)
           user.account.follow!(parent.account)
 
           subject
@@ -529,8 +527,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'lets a mentioned recipient reply to a private mention without forcing distribution', :aggregate_failures do
-          parent.visibility = :direct
-          parent.save!
+          StatusFixture.write_row(parent, visibility: :direct)
           Fabricate(:mention, status: parent, account: user.account)
 
           post '/api/v1/statuses', headers: headers, params: params.merge(visibility: :direct)
@@ -797,7 +794,7 @@ RSpec.describe '/api/v1/statuses' do
 
       it 'does not add versions or distribute a no-op edit', :aggregate_failures do
         status.assign_attributes(text: 'Unchanged', language: 'en', ordered_media_attachment_ids: [])
-        status.save!
+        Posting::Revision.commit!(status)
 
         put "/api/v1/statuses/#{status.id}", headers: headers, params: { status: 'Unchanged', language: 'en' }
 

@@ -47,7 +47,7 @@ RSpec.describe PollExpirationNotifyWorker do
       it 'reads a fresh Poll and uses its persisted owner on each invocation' do
         worker.perform(poll.id)
         replacement = Fabricate(:status, account: account)
-        poll.update_column(:status_id, replacement.id)
+        Status.write { |db| StatusFixture::MovePoll.call(db, id: poll.id, status_id: replacement.id) }
 
         worker.perform(poll.id)
 

@@ -182,11 +182,8 @@ RSpec.describe ActivityPub::TagManager do
 
     context 'with a remote conversation' do
       let(:account) { Fabricate(:account, domain: 'example.com', uri: 'https://example.com/profiles/dskjfsdf') }
-      let(:status) { Fabricate(:status, account: account, uri: 'https://example.com/posts/1234') }
-
-      before do
-        status.conversation.update!(uri: 'https://example.com/conversations/1234')
-      end
+      let(:conversation) { Conversation.find_or_create_by_uri!('https://example.com/conversations/1234') }
+      let(:status) { Fabricate(:status, account:, conversation:, uri: 'https://example.com/posts/1234') }
 
       it 'returns the expected URL' do
         expect(subject.uri_for(status.conversation)).to eq status.conversation.uri

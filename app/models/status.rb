@@ -31,9 +31,8 @@
 #  reblog_of_id                 :bigint(8)
 #
 
-# The real Status value class. Every row is read and written through the named
-# statements in StatusGraphQueries; graph members are plain values hydrated
-# with #preload_* setters or resolved with explicit queries.
+# A draft or a hydrated post. Posting::Insert owns publication; edits never
+# save the graph. Readers can preload graph members or resolve them lazily.
 class Status
   include StatusGraph::Record
   include Redisable
@@ -47,7 +46,6 @@ class Status
   B = ActiveModel::Type::Boolean.new
   I = ActiveModel::Type::Integer.new(limit: 8)
   IA = StatusGraph::Record::IntegerArrayType.new
-  J = StatusGraph::Record::JsonType.new
 
   attribute :id, I
   attribute :account_id, I
@@ -74,7 +72,6 @@ class Status
   attribute :uri, ActiveModel::Type::String.new
   attribute :url, ActiveModel::Type::String.new
   attribute :visibility, ActiveModel::Type::Integer.new, default: 0
-  attribute :rate_limit, ActiveModel::Type::Boolean.new, default: false
 
   alias_method :visibility_value, :visibility
 
@@ -114,49 +111,20 @@ class Status
   validate :validate_reblog_uniqueness, if: :reblog?
 
   before_validation :prepare_contents, if: :local?
-  before_validation :set_reblog
-  before_validation :set_conversation
-  before_validation :set_local
+  before_validation :set_reblog, if: :new_record?
+  before_validation :set_conversation, if: :new_record?
+  before_validation :set_local, if: :new_record?
   before_validation :set_visibility, if: -> { visibility_value.nil? }
   before_validation :downgrade_quote_policy, if: -> { local? && !distributable? }
 
-  def initialize(attributes = nil, account: nil, application: nil, thread: nil, reblog: nil, conversation: nil,
-                 quote: nil, poll: nil, poll_attributes: nil, media_attachments: nil, **kwargs)
-    attrs = {}
-    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
-    kwargs.each { |key, value| attrs[key.to_s] = value }
-    poll_attributes = attrs.delete('poll_attributes') if poll_attributes.nil? && attrs.key?('poll_attributes')
-    media_attachments = attrs.delete('media_attachments') if media_attachments.nil? && attrs.key?('media_attachments')
-    account = attrs.delete('account') if attrs.key?('account') && account.nil?
-    application = attrs.delete('application') if attrs.key?('application') && application.nil?
-    thread = attrs.delete('thread') if attrs.key?('thread') && thread.nil?
-    reblog = attrs.delete('reblog') if attrs.key?('reblog') && reblog.nil?
-    conversation = attrs.delete('conversation') if attrs.key?('conversation') && conversation.nil?
-    quote = attrs.delete('quote') if attrs.key?('quote') && quote.nil?
-    poll = attrs.delete('poll') if attrs.key?('poll') && poll.nil?
-    override_timestamps = attrs.delete('override_timestamps') if attrs.key?('override_timestamps')
-    @media_attachment_ids = attrs.delete('media_attachment_ids') if attrs.key?('media_attachment_ids')
-    attrs['account_id'] ||= account.id if account&.id
-    attrs['application_id'] ||= application.id if application&.id
-    attrs['in_reply_to_id'] ||= thread.id if thread&.id
-    attrs['reblog_of_id'] ||= reblog.id if reblog&.id
-    attrs['conversation_id'] ||= conversation.id if conversation&.id
-    @account = account if account
-    @application = application if application
-    @thread = thread if thread
-    @reblog = reblog if reblog
-    @conversation = conversation if conversation
-    @preloadable_poll = poll if poll
-    @poll_attributes = poll_attributes if poll_attributes
-    preload_media_attachments(media_attachments) if media_attachments
-    self.override_timestamps = override_timestamps if override_timestamps
-    super(attrs)
-    self.quote = quote if quote
-    build_poll_from_attributes if @poll_attributes
-  end
+  attr_writer :media_attachment_ids
 
-  def rate_limit?
-    !!self[:rate_limit]
+  # A nested poll needs the complete draft, irrespective of argument order.
+  def initialize(attributes = nil, **options)
+    values = (attributes || {}).to_h.symbolize_keys.merge(options)
+    poll = values.delete(:poll_attributes)
+    super(values)
+    self.poll_attributes = poll if poll.present?
   end
 
   def sensitive?
@@ -345,8 +313,13 @@ class Status
   alias preloadable_poll= poll=
 
   def poll_attributes=(attributes)
-    @poll_attributes = attributes
-    build_poll_from_attributes if attributes.present?
+    return if attributes.blank?
+
+    attrs = attributes.to_h.symbolize_keys
+    poll_account = attrs.delete(:account) || account
+    attrs[:account_id] ||= poll_account&.id || account_id
+    attrs[:status_id] = id
+    @preloadable_poll = Poll.new(attrs, account: poll_account, status: self)
   end
 
   def status_stat
@@ -474,7 +447,7 @@ class Status
   def tagged_objects
     @tagged_objects ||= if persisted?
                           self.class.read { |db| StatusGraphQueries::TaggedObjectsForStatus.call(db, status_id: id) }
-                            .map { |row| TaggedObject.instantiate(row.to_h).preload_status(self) }
+                            .map { |row| TaggedObject.from_row(row.to_h).preload_status(self) }
                         else
                           []
                         end
@@ -534,10 +507,6 @@ class Status
 
   def edited?
     edited_at.present?
-  end
-
-  def build_snapshot(**options)
-    Posting::History.capture(self, **options)
   end
 
   def edits
@@ -782,58 +751,56 @@ class Status
 
   # --- persistence ---
 
-  def save(validate: true)
-    Posting::Save.call(self, validate:)
+  # Graph construction may persist a new parent. An existing post must go
+  # through the operation that owns the change, never a graph-wide save.
+  def save!(validate: true)
+    Posting::Insert.call(self, validate:)
   end
 
-  # Low-level record state transitions; posting operations own the write
-  # transaction and the order of commit effects.
-  def prepare_for_save(validate:)
-    prepare_timestamps
-    !validate || valid?
-  end
+  def prepare_draft!(validate: true)
+    raise ArgumentError, 'expected a status draft' unless new_record? && !destroyed?
 
-  def prepare_draft_for_insert!
-    raise Mastodon::Persistence::RecordInvalid, self unless prepare_for_save(validate: true)
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at ||= now
+    self.reply ||= false
+    self.sensitive ||= false
+    self.spoiler_text ||= ''
+    self.text ||= ''
+    self.quote_approval_policy ||= 0
+    raise Mastodon::Persistence::RecordInvalid, self if validate && !valid?
   end
 
   def insert_draft!(db, defer_quote: false)
     @pending_quote = nil if defer_quote
     persist_status_associations!
-    row = Posting::Rows.insert(db, self)
-    assign_from_row(row)
+    assign_attributes(Posting::Rows.insert(db, self).to_h)
     mark_persisted
     persist_children(db)
+    conversation&.set_root!(db, self) unless reply?
     @previously_new_record = true
     self
   end
 
-  def persist_changes!(db)
-    @previously_new_record = false
-    persist_status_associations!
-    row = Posting::Rows.update(db, self, changes.keys.map(&:to_sym) - %i(id created_at rate_limit))
+  def accept_revision!(row)
     raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
 
-    assign_from_row(row)
+    @previously_new_record = false
+    assign_attributes(row.to_h)
     invalidate_stale_associations
     mark_persisted
-    persist_children(db)
-    self
   end
 
   def persist_pending_quote!(quote)
     quote.status = self
-    quote.account ||= account
-    quote.quoted_account ||= quote.quoted_status&.account
     quote.save!
     @pending_quote = nil
-    preload_quote(quote)
   end
 
   def restore_quote_draft!(quote, id:, conversation_id:)
     self.id = id
     self.conversation_id = conversation_id
-    @conversation = @built_conversation = nil unless conversation_id
+    @conversation = nil unless conversation_id
     @saved_snapshot = nil
     mark_new_record
     quote.id = nil
@@ -844,13 +811,7 @@ class Status
 
   def record_stored_uri!(uri)
     self.uri = uri
-    sync_saved_snapshot!(:uri)
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
+    @saved_snapshot['uri'] = self.uri.dup
   end
 
   def discard
@@ -861,14 +822,9 @@ class Status
     discard || raise(Mastodon::Persistence::RecordNotDestroyed, 'Status was not discarded')
   end
 
-  def discard_with_reblogs
-    Posting::Discard.call(self, include_already_discarded: true)
-    self
-  end
-
   def record_discard!(at)
     self.deleted_at = self.updated_at = at
-    sync_saved_snapshot!(:deleted_at, :updated_at)
+    @saved_snapshot['deleted_at'] = @saved_snapshot['updated_at'] = at
   end
 
   def destroy
@@ -876,7 +832,7 @@ class Status
   end
 
   def refresh_for_destruction!(row)
-    assign_from_row(row)
+    assign_attributes(row.to_h)
     invalidate_stale_associations
   end
 
@@ -889,15 +845,12 @@ class Status
     if persisted?
       # Antispam assigns a synthetic response ID before deleting the stored row.
       # Like a raw delete, this must not run destroy callbacks or rewrite the response.
-      self.class.write { |db| Posting::Queries::DeleteStatus.call(db, id: @saved_snapshot.fetch('id')) }
+      self.class.write do |db|
+        Posting::Queries::DeleteStatus.call(db, id: @saved_snapshot.fetch('id'), author: @saved_snapshot.fetch('account_id'))
+      end
     end
 
     mark_destroyed
-    self
-  end
-
-  def destroy!
-    destroy
     self
   end
 
@@ -918,11 +871,16 @@ class Status
     self
   end
 
+  def stored_identity?(row)
+    persisted? && id == @saved_snapshot['id'] && account_id == @saved_snapshot['account_id'] &&
+      row.id == id && row.account_id == account_id
+  end
+
   # A late inbox delivery is ignored if the post changed hands or vanished.
   # An interactive edit of the same stale post must fail instead.
   def lock_for_edit(db)
     row = StatusGraphQueries::LockStatus.call(db, id:)
-    hydrate_persisted_row(row) if row && !row.deleted_at && row.account_id == account_id
+    hydrate_persisted_row(row) if row && !row.deleted_at && stored_identity?(row)
   end
 
   def lock_for_edit!(db)
@@ -951,68 +909,38 @@ class Status
 
   def hydrate_persisted_row(row)
     reset_association_caches_for_reload
-    assign_from_row(row)
+    assign_attributes(row.to_h)
     mark_persisted
     @previously_new_record = false
     errors.clear
     self
   end
 
-  def sync_saved_snapshot!(*names)
-    return unless @saved_snapshot
-
-    names.each do |name|
-      key = name.to_s
-      @saved_snapshot[key] = self[key].deep_dup if @saved_snapshot.key?(key)
-    end
-    @saved_snapshot
-  end
-
-  def prepare_timestamps
-    now = Time.now.utc
-    self.created_at ||= now
-    self.updated_at = now if !new_record? || updated_at.nil?
-    self.reply = false if self[:reply].nil?
-    self.sensitive = false if self[:sensitive].nil?
-    self.spoiler_text = '' if self[:spoiler_text].nil?
-    self.text = '' if self[:text].nil?
-    self.quote_approval_policy = 0 if self[:quote_approval_policy].nil?
-  end
-
-  FOREIGN_KEY_CACHES = {
-    account_id: %i(@account), application_id: %i(@application), conversation_id: %i(@conversation),
-    in_reply_to_account_id: %i(@in_reply_to_account), in_reply_to_id: %i(@thread),
-    reblog_of_id: %i(@reblog),
-  }.freeze
-  private_constant :FOREIGN_KEY_CACHES
-
   def invalidate_stale_associations
-    FOREIGN_KEY_CACHES.each do |key, variables|
-      variables.each do |name|
-        next unless instance_variable_defined?(name)
+    remove_instance_variable(:@account) if defined?(@account) && @account&.id != account_id
+    remove_instance_variable(:@application) if defined?(@application) && @application&.id != application_id
+    remove_instance_variable(:@conversation) if defined?(@conversation) && @conversation&.id != conversation_id
+    remove_instance_variable(:@in_reply_to_account) if defined?(@in_reply_to_account) && @in_reply_to_account&.id != in_reply_to_account_id
+    remove_instance_variable(:@thread) if defined?(@thread) && @thread&.id != in_reply_to_id
+    remove_instance_variable(:@reblog) if defined?(@reblog) && @reblog&.id != reblog_of_id
+    return unless defined?(@preloadable_poll) && @preloadable_poll&.id != poll_id
 
-        associated_id = instance_variable_get(name)&.id
-        remove_instance_variable(name) if self[key] != associated_id
-      end
-    end
+    remove_instance_variable(:@preloadable_poll)
+    remove_instance_variable(:@owned_poll) if defined?(@owned_poll)
   end
 
   def persist_status_associations!
     # A draft may hold an association that was assigned while unsaved and
     # has just received its ID through another graph write. Copy that ID to
     # the draft rather than treating the old, nil foreign key as authoritative.
-    invalidate_stale_associations unless new_record?
-    persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation, @built_conversation])
+    @conversation ||= Conversation.new unless conversation_id || thread
+    persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation])
     self.account_id = @account.id if @account&.id
     self.application_id = @application.id if @application&.id
     self.in_reply_to_account_id = @in_reply_to_account.id if @in_reply_to_account&.id
     self.in_reply_to_id = @thread.id if @thread&.id
     self.reblog_of_id = @reblog.id if @reblog&.id
-    self.conversation_id = @conversation.id if @conversation&.id
-    if @built_conversation&.id
-      self.conversation_id = @built_conversation.id
-      @conversation = @built_conversation
-    end
+    self.conversation_id ||= @conversation&.id || @thread&.conversation_id
   end
 
   # The poll is inserted after its parent. Only its foreign key changes
@@ -1025,7 +953,7 @@ class Status
     poll.save!
     self.poll_id = poll.id
     StatusGraphQueries::UpdateStatusPollId.call(db, id:, poll_id:)
-    sync_saved_snapshot!(:poll_id)
+    @saved_snapshot['poll_id'] = poll_id
   end
 
   def persist_children(db)
@@ -1033,27 +961,10 @@ class Status
     @media_attachment_ids = nil if attachment_ids.present?
     Posting::Media.persist_for_status(db, self, attachment_ids:, attachments: @media_attachments)
     Posting::Mentions.persist_assigned(self, @mentions.reject(&:destroyed?)) if @mentions
-    Posting::TaggedCollections.persist_assigned(id, @tagged_objects.reject(&:destroyed?)) if @tagged_objects
+    Posting::TaggedCollections.attach(db, id, @tagged_objects) if @tagged_objects
     persist_poll(db, @preloadable_poll)
     persist_pending_quote!(@pending_quote) if @pending_quote
-    if defined?(@tags) && @tags
-      @tags.each do |tag|
-        next if tag.destroyed?
-
-        Posting::Tags.link(db, id, tag)
-      end
-    end
-  end
-
-  def assign_from_row(row)
-    row.to_h.each do |key, value|
-      key = key.to_s
-      if self.class.attribute_names.include?(key)
-        public_send(:"#{key}=", value)
-      else
-        @extra_attributes[key] = value
-      end
-    end
+    @tags&.each { |tag| Posting::Tags.link(db, id, tag) unless tag.destroyed? }
   end
 
   def prepare_contents
@@ -1072,7 +983,7 @@ class Status
   end
 
   def set_conversation
-    @built_conversation = Posting::DraftConversation.prepare(self, built_root: @built_conversation)
+    Posting::DraftConversation.prepare(self)
   end
 
   def set_visibility
@@ -1115,13 +1026,5 @@ class Status
 
   def downgrade_quote_policy
     self.quote_approval_policy = 0
-  end
-
-  def build_poll_from_attributes
-    attrs = @poll_attributes.to_h.transform_keys(&:to_sym)
-    poll_account = attrs.delete(:account) || account
-    attrs[:account_id] ||= poll_account&.id || account_id
-    attrs[:status_id] = id
-    @preloadable_poll = Poll.new(attrs, account: poll_account, status: self)
   end
 end

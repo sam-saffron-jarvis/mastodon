@@ -69,7 +69,7 @@ RSpec.describe Status, feature: :fasp do
         let(:visibility) { :public }
 
         it 'queues a job to notify provider' do
-          expect { status.save! }.to enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
+          expect { Posting::Revision.commit!(status) }.to enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
         end
       end
 
@@ -78,7 +78,7 @@ RSpec.describe Status, feature: :fasp do
 
         it 'does not queue a job' do
           expect do
-            status.save!
+            Posting::Revision.commit!(status)
           end.to_not enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
         end
       end
@@ -89,7 +89,7 @@ RSpec.describe Status, feature: :fasp do
       let(:status) { Fabricate(:status, account:) }
 
       it 'does not queue a job' do
-        expect { status.save! }.to_not enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
+        expect { Posting::Revision.commit!(status) }.to_not enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
       end
     end
   end

@@ -340,7 +340,7 @@ RSpec.describe BookmarkRepository do
       policy = Fabricate(:account_statuses_cleanup_policy, account: account)
       policy.record_last_inspected(own_status.id + 1)
 
-      own_status.destroy!
+      own_status.destroy
 
       expect(described_class.find_entry(bookmark.id)).to be_nil
       expect(policy.last_inspected).to eq(own_status.id)

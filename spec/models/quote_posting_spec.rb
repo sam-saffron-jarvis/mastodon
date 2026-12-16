@@ -5,14 +5,14 @@ require 'rails_helper'
 RSpec.describe Quotes::Creation, :clean_committed_records, use_transactional_tests: false do
   let(:author) { Fabricate(:account) }
   let(:target) { Fabricate(:status) }
-  let(:draft) { Status.new(account: author, text: 'Independent comment', rate_limit: true) }
+  let(:draft) { Status.new(account: author, text: 'Independent comment') }
   let(:pending) { Quote.new(status: draft, quoted_status: target) }
 
   before { draft.quote = pending }
 
   it 'keeps the pending post durable if the first post-commit effect fails' do
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.created', 'Status', kind_of(Integer)).and_raise(IOError, 'offline')
-    expect { Quotes::Creation.persist_pending!(draft, pending) }.to raise_error(IOError, 'offline')
+    expect { Quotes::Creation.persist_pending!(draft, pending, rate_limit: true) }.to raise_error(IOError, 'offline')
     stored = Status.find(draft.id)
     expect(stored.uri).to be_nil
     expect(stored.conversation.parent_status_id).to eq(stored.id)
@@ -24,7 +24,7 @@ RSpec.describe Quotes::Creation, :clean_committed_records, use_transactional_tes
     AccountStat.for_account(author.id)&.destroy!
     snapshot = author.build_account_stat
     expect(snapshot).to be_new_record
-    Quotes::Creation.persist_pending!(draft, pending)
+    Quotes::Creation.persist_pending!(draft, pending, rate_limit: true)
     expect(author.account_stat).to equal(snapshot)
     expect(snapshot).to be_persisted
     expect(snapshot).not_to be_changed
@@ -40,7 +40,7 @@ RSpec.describe Quotes::Creation, :clean_committed_records, use_transactional_tes
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     expect do
       Status.write do
-        Quotes::Creation.persist_pending!(draft, pending)
+        Quotes::Creation.persist_pending!(draft, pending, rate_limit: true)
         expect(remaining.call).to eq(before - 1)
         raise IOError, 'cancel'
       end
@@ -55,11 +55,11 @@ RSpec.describe Quotes::Creation, :clean_committed_records, use_transactional_tes
   end
 
   it 'preserves concurrent updates on final validation but still sends the update webhook' do
-    Quotes::Creation.persist_pending!(draft, pending)
+    Quotes::Creation.persist_pending!(draft, pending, rate_limit: true)
     expect(draft.quote.quoted_status).to equal(target)
     concurrent = Status.find(draft.id)
     concurrent.text = 'Concurrent edit'
-    concurrent.save!
+    Posting::Revision.commit!(concurrent)
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.updated', 'Status', draft.id).once
     Quotes::Creation.save_final!(draft)
     expect(Status.find(draft.id).text).to eq('Concurrent edit')

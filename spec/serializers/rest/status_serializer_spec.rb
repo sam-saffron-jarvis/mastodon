@@ -117,7 +117,7 @@ RSpec.describe REST::StatusSerializer do
       let(:collection) { Fabricate(:collection) }
 
       before do
-        TaggedObject.create!(status: status, object: collection, ap_type: 'FeaturedCollection', uri: ActivityPub::TagManager.instance.uri_for(collection))
+        Posting::TaggedCollections.attach_collections(status, [collection])
       end
 
       it 'contains the tagged collection' do

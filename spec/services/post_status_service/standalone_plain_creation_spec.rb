@@ -112,7 +112,7 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
         status = publish(text: 'A rolled-back post #also_rolled_back')
         expect(Status.find(status.id)).to eq(status)
         status.text = 'Second save in the same transaction'
-        status.save!
+        Posting::Revision.commit!(status)
         expect(Status.find(status.id).text).to eq('Second save in the same transaction')
         expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.updated', 'Status', status.id)
         expect(account.reload.statuses_count).to eq(0)
@@ -131,11 +131,11 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
     include_context 'with the standalone writer'
 
     def post_then_fail_edit
-      status = Status.new(account:, text: 'Charged once', rate_limit: true)
-      status.save!
-      allow(Posting::Queries::UpdateStatus).to receive(:call).and_raise(Mastodon::Persistence::RecordNotUnique)
+      status = Status.new(account:, text: 'Charged once')
+      Posting::Insert.call(status, rate_limit: true)
+      allow(Posting::Queries::ReviseContent).to receive(:call).and_raise(Mastodon::Persistence::RecordNotUnique)
       status.text = 'Rejected edit'
-      expect { status.save! }.to raise_error(Mastodon::Persistence::RecordNotUnique)
+      expect { Posting::Revision.commit!(status) }.to raise_error(Mastodon::Persistence::RecordNotUnique)
       status.id
     end
 

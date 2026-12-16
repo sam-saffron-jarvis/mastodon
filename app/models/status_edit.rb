@@ -49,7 +49,13 @@ class StatusEdit
   attribute :status_id, I
   attribute :created_at, T
   attribute :updated_at, T
-  attribute :rate_limit, B, default: false
+
+  validates :status, presence: true
+  validate do
+    errors.add(:status_id, :invalid) if status && (!status.persisted? || status.id != status_id)
+  end
+
+  def self.i18n_scope = :activerecord
 
   def status
     return @status if defined?(@status)
@@ -112,7 +118,6 @@ class StatusEdit
 
   def local? = status&.local?
   def sensitive? = !!sensitive
-  def rate_limit? = !!rate_limit
   def application = status&.application
   def edited? = status&.edited?
   def edited_at = status&.edited_at

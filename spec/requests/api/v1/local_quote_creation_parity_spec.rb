@@ -48,7 +48,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(LinkCrawlWorker).to receive(:perform_async).with(kind_of(Integer)).once.ordered.and_call_original
     expect(DistributionWorker).to receive(:perform_async).with(kind_of(Integer)).once.ordered.and_call_original
     expect(ActivityPub::DistributionWorker).to receive(:perform_async).with(kind_of(Integer)).once.ordered.and_call_original
-    expect(Posting::Queries::UpdateStatus).not_to receive(:call)
+    expect(Posting::Queries::ReviseContent).not_to receive(:call)
 
     post_quote
 
@@ -120,7 +120,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
   it 'rejects an initially denied target just like a missing target without creating a post or quote', :aggregate_failures do
     quoted_status.quote_approval_policy = 0
-    quoted_status.save!
+    Posting::Revision.commit!(quoted_status)
     expect(Posting::Queries::InsertStatus).not_to receive(:call)
     expect(Quotes::Queries::InsertQuote).not_to receive(:call)
 

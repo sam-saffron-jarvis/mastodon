@@ -9,6 +9,16 @@ module AccountMerge
       FROM accounts a WHERE a.uri = :uri AND a.id <> :except_id ORDER BY a.id
     SQL
 
+    TransferPolls = column <<~SQL
+      UPDATE polls SET account_id = :into, updated_at = :now, lock_version = lock_version + 1
+      WHERE account_id = :from_id RETURNING status_id
+    SQL
+
+    TransferPost = one <<~SQL
+      UPDATE statuses SET account_id = :into, updated_at = :now
+      WHERE id = :id AND account_id = :from_id AND deleted_at IS NULL RETURNING *
+    SQL
+
     PostIds = column <<~SQL
       SELECT id FROM statuses WHERE account_id = :from_id AND deleted_at IS NULL /*before*/
       ORDER BY id DESC LIMIT 1000

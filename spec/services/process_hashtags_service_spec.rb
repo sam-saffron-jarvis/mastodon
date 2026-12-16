@@ -14,7 +14,7 @@ RSpec.describe ProcessHashtagsService do
 
     it 'preloads empty tags without querying the association through Active Record' do
       status.text = 'No tags'
-      status.save!
+      Posting::Revision.commit!(status)
       status.reload
       events = capture_notifications('sql.active_record') { subject.call(status) }
 
@@ -25,7 +25,7 @@ RSpec.describe ProcessHashtagsService do
 
     it 'uses normal tag reconciliation if existing tags are attached' do
       status.text = 'No tags now'
-      status.save!
+      Posting::Revision.commit!(status)
       status.add_tag(Fabricate(:tag, name: 'one'))
 
       subject.call(status.reload)
@@ -35,13 +35,13 @@ RSpec.describe ProcessHashtagsService do
 
     it 'moves featured usage only for changed tags and keeps unchanged links', :aggregate_failures do
       status.text = '#common #old'
-      status.save!
+      Posting::Revision.commit!(status)
       subject.call(status)
       common = FeaturedTags.create!(status.account, 'common')
       old = FeaturedTags.create!(status.account, 'old')
       added = FeaturedTags.create!(status.account, 'new')
       status.text = '#common #new'
-      status.save!
+      Posting::Revision.commit!(status)
       labels = capture_notifications('sql.qsql') { subject.call(status) }.map { |event| event.payload[:label] }
 
       expect(labels.count('StatusGraphQueries::AddStatusTag')).to eq(1)

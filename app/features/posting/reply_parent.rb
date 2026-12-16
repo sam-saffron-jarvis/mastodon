@@ -1,6 +1,24 @@
 # frozen_string_literal: true
 
 module Posting::ReplyParent
+  # Fetching the parent can take seconds. A concurrent resolver may have
+  # completed, or the child may have changed hands in the meantime.
+  def self.resolve!(child, parent)
+    Status.write do |db, transaction|
+      next false unless child.lock_for_edit(db) && child.in_reply_to_id.nil?
+
+      child.thread = parent
+      Posting::DraftConversation.prepare(child)
+      raise Mastodon::Persistence::RecordInvalid, child unless child.valid?
+
+      row = Posting::Queries::ResolveThread.call(db, id: child.id, author: child.account_id, parent_id: child.in_reply_to_id,
+                                                recipient_id: child.in_reply_to_account_id, conversation_id: child.conversation_id, now: Time.now.utc.floor(6))
+      child.accept_revision!(row)
+      transaction.after_commit { Posting::Updated.call(child) }
+      true
+    end
+  end
+
   def self.find!(id, viewer)
     if canonical_id?(id)
       row = read(id.to_i, viewer)

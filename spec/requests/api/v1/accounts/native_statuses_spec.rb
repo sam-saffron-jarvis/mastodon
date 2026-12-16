@@ -161,7 +161,7 @@ RSpec.describe 'Account status pages' do
     reply = Fabricate(:status, account:, thread: status)
     poll = Fabricate(:poll, account:, status: reply)
     reply.poll = poll
-    reply.save!
+    Posting::Revision.commit!(reply)
 
     get path, headers: headers
 

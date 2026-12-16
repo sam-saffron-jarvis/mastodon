@@ -39,13 +39,24 @@ RSpec.describe TaggedCollectionResolveWorker do
       let(:status_id) { status.id.to_s }
       let(:collection) { Fabricate(:remote_collection, account: Fabricate(:remote_account), uri: uri) }
 
+      it 'replaces a late URI-less resolution even when the inbox cached an empty list' do
+        expect(status.tagged_objects).to be_empty
+        collection
+        subject
+        expect(status.tagged_objects).to be_empty
+        Posting::TaggedCollections.replace_from_federation(status, [collection])
+        expect(status.reload.tagged_objects).to contain_exactly(have_attributes(object_id: collection.id, uri: uri))
+      end
+
       it 'updates the matching tag without replacing it', :aggregate_failures do
-        tag = TaggedObject.create!(status: status, object: collection, ap_type: 'PreviousType', uri: 'https://example.com/legacy-tag')
+        tag = Fabricate(:tagged_object, status: status, object: collection, ap_type: 'PreviousType', uri: 'https://example.com/legacy-tag')
         expect(StatusGraphQueries::FindStatus).not_to receive(:call)
         expect(StatusGraphQueries::TaggedObjectsForStatus).not_to receive(:call)
 
-        expect { subject }.to change { tag.reload.ap_type }.from('PreviousType').to('FeaturedCollection')
-        expect(tag.uri).to eq('https://example.com/legacy-tag')
+        subject
+
+        row = TaggedObject.find(tag.id)
+        expect(row).to have_attributes(id: tag.id, ap_type: 'FeaturedCollection', uri: 'https://example.com/legacy-tag')
       end
     end
 
@@ -71,7 +82,7 @@ RSpec.describe TaggedCollectionResolveWorker do
           Fabricate(:remote_collection, account: Fabricate(:remote_account), uri: uri)
         end
 
-        expect { subject }.not_to change(TaggedObject, :count)
+        expect { subject }.not_to change { status.reload.tagged_objects.count }
         expect(status.reload).to be_discarded
       end
 

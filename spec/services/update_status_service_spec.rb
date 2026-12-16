@@ -273,7 +273,7 @@ RSpec.describe UpdateStatusService do
 
     before do
       status.poll = poll
-      status.save!
+      Posting::Revision.commit!(status)
       VoteService.new.call(voter, poll, [0])
     end
 

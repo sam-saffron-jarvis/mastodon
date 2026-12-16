@@ -46,6 +46,7 @@ class PostStatusService < BaseService
         schedule_status!
       else
         Posting::Create.call(@account, status_attributes, allowed_mentions: @options[:allowed_mentions],
+                             rate_limit: ActiveModel::Type::Boolean.new.cast(@options[:with_rate_limit]),
                              quoted_status: @quoted_status, visibility: @visibility)
       end
     end
@@ -100,7 +101,6 @@ class PostStatusService < BaseService
       visibility: @visibility,
       language: valid_locale_cascade(@options[:language], @account.user&.settings&.[]('default_language'), @account.user&.locale, I18n.locale, I18n.default_locale),
       application: @options[:application],
-      rate_limit: @options[:with_rate_limit],
       quote_approval_policy: @options[:quote_approval_policy],
     }.compact
   end

@@ -47,7 +47,7 @@ RSpec.describe REST::ShallowQuoteSerializer do
     let(:quote) { Fabricate(:quote, state: :accepted) }
 
     before do
-      quote.quoted_status.destroy!
+      quote.quoted_status.destroy
       quote.reload
     end
 

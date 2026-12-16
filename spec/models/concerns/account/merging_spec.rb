@@ -103,8 +103,7 @@ RSpec.describe AccountMerge::Consolidate do
       survivor = Fabricate(:account)
       allow(AccountMerge::Queries::PostIds).to receive(:call).and_wrap_original do |scan, db, **binds|
         ids = scan.call(db, **binds)
-        moved.account_id = survivor.id
-        moved.save!(validate: false)
+        StatusFixture.write_row(moved, account_id: survivor.id)
         status.discard!
         ids
       end

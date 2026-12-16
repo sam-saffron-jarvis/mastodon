@@ -218,7 +218,7 @@ RSpec.describe 'Native Home timeline' do
       Fabricate(:status_pin, status: quoted, account: viewer)
       poll = Fabricate(:poll, status: quoted, account: remote, options: [':party:', 'Other'])
       quoted.poll_id = poll.id
-      quoted.save!
+      Posting::Revision.commit!(quoted)
       Fabricate(:mention, status:, account: viewer)
       Fabricate(:quote, status:, quoted_status: quoted, state: :accepted)
       redis.zadd(feed_key, [status, boost].map { |entry| [entry.id, entry.id] })

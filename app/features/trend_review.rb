@@ -4,8 +4,16 @@ module TrendReview
   # A moderator's eligibility override keeps ordinary status validation and
   # save effects instead of editing the post or bypassing the status writer.
   def self.set_status_trendable(status, trendable)
-    status.trendable = trendable
-    status.save
+    Status.write do |db, transaction|
+      status.lock_for_edit!(db)
+      status.trendable = trendable
+      next false unless status.valid?
+
+      row = RankedTrendQueries::ReviewPost.call(db, id: status.id, trendable:, now: Time.now.utc.floor(6))
+      status.accept_revision!(row)
+      transaction.after_commit { Posting::Updated.call(status) }
+      true
+    end
   end
 
   def self.for_email(links, tags, statuses)

@@ -10,7 +10,7 @@ module Posting::Mentions
   # Even a no-op scan fires update effects after commit, without rewriting
   # the live status or bumping its timestamp.
   def self.commit_scan!(status)
-    return status.save! if status.changed?
+    return Posting::Revision.commit!(status) if status.changed?
 
     Status.write { |_, transaction| transaction.after_commit { Posting::Updated.call(status) } }
   end
@@ -50,7 +50,10 @@ module Posting::Mentions
       Mention.new(status:, account: recipient, silent: true).save!
       if status.direct_visibility?
         status.visibility = :limited
-        status.save!
+        raise Mastodon::Persistence::RecordInvalid, status unless status.valid?
+
+        status.accept_revision!(Posting::Queries::ExpandAudience.call(db, id: status.id, author: status.account_id, now: Time.now.utc.floor(6)))
+        transaction.after_commit { Posting::Updated.call(status) }
       end
 
       if recipient.following?(status.account)

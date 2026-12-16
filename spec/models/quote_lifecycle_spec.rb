@@ -90,7 +90,7 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   it 'leaves the incoming quoted status link nullified when the target is destroyed' do
     quote = described_class.new(status:, quoted_status: target, state: :accepted).tap(&:save!)
 
-    expect { target.destroy! }.to change { quote.reload.quoted_status_id }.from(target.id).to(nil)
+    expect { target.destroy }.to change { quote.reload.quoted_status_id }.from(target.id).to(nil)
       .and not_change { quote.reload.status_id }.from(status.id)
   end
 

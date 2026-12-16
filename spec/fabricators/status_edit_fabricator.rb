@@ -6,7 +6,9 @@ class FabricatedStatusEdit < StatusEdit
     account.save! if account&.new_record?
     self.status_id = status.id if status
     self.account_id = account.id if account
-    Posting::History.append!(self)
+    saved = Posting::History.append!(self)
+    assign_attributes(saved.attributes)
+    self
   end
 end
 

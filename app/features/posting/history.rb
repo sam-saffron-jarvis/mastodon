@@ -6,10 +6,10 @@ module Posting::History
   end
 
   def self.capture_baseline(status)
-    capture(status, at_time: status.created_at, rate_limit: false) unless exists?(status)
+    capture(status, at_time: status.created_at) unless exists?(status)
   end
 
-  def self.capture(status, account_id: nil, at_time: nil, rate_limit: true)
+  def self.capture(status, account_id: nil, at_time: nil)
     attachments = status.ordered_media_attachments
     StatusEdit.new(
       status_id: status.id,
@@ -21,19 +21,22 @@ module Posting::History
       poll_options: status.preloadable_poll&.options&.dup,
       account_id: account_id || status.account_id,
       created_at: at_time || status.edited_at,
-      quote_id: status.quote&.id,
-      rate_limit: rate_limit
-    )
+      quote_id: status.quote&.id
+    ).preload_status(status)
   end
 
-  def self.record!(status, **options)
-    append!(capture(status, **options))
+  def self.record!(status, account_id: nil, at_time: nil, rate_limit: true)
+    append!(capture(status, account_id:, at_time:), rate_limit:)
   end
 
-  def self.append!(edit)
+  # Appends one revision row from an already captured value. The snapshot is
+  # left untouched; the inserted row is returned as a persisted StatusEdit.
+  def self.append!(edit, rate_limit: false)
+    raise Mastodon::Persistence::RecordInvalid, edit unless edit.valid?
+
     now = Time.now.utc
-    edit.created_at ||= now
-    edit.updated_at = now
+    created_at = (edit.created_at || now).getutc.floor(6)
+    updated_at = now.getutc.floor(6)
     Status.write do |db, transaction|
       row = StatusGraphQueries::InsertStatusEdit.call(
         db,
@@ -46,17 +49,11 @@ module Posting::History
         account_id: edit.account_id,
         quote_id: edit.quote_id,
         status_id: edit.status_id,
-        created_at: edit.created_at.getutc.floor(6),
-        updated_at: edit.updated_at.getutc.floor(6)
+        created_at: created_at,
+        updated_at: updated_at
       )
-      edit.assign_attributes(row.to_h)
-
-      if edit.rate_limit? && (account = edit.account)&.local?
-        limiter = RateLimiter.new(account, family: :statuses)
-        limiter.record!
-        transaction.after_rollback { limiter.rollback! }
-      end
-      true
+      Posting::RateLimit.charge(edit.account, transaction) if rate_limit
+      StatusEdit.from_row(row.to_h).preload_status(edit.status)
     end
   end
 end

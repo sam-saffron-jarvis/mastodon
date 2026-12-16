@@ -279,7 +279,7 @@ class ActivityPub::TagManager
     return unless path_params[:controller] == 'activitypub/contexts'
 
     account_id, conversation_id = path_params[:id].split('-')
-    Conversation.find_by(parent_account_id: account_id, id: conversation_id)
+    Conversation.for_parent(account_id, conversation_id)
   end
 
   def uri_to_resource(uri, klass)

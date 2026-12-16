@@ -50,7 +50,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   def process_status
     @tags                 = []
     @mentions             = []
-    @tagged_objects       = []
+    @tagged_collections   = []
     @links                = []
     @unresolved_mentions  = []
     @unresolved_collections = []
@@ -68,9 +68,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     Status.write do
       conversation = conversation_from_uri(@object['conversation'])
       @status = Status.new(@params.merge(quote: @quote, conversation: conversation), media_attachments: @attachments)
-      @status.save!
+      Posting::Insert.call(@status)
       attach_tags(@status)
-      attach_tagged_objects(@status)
+      attach_tagged_collections(@status)
       attach_mentions(@status)
       attach_counts(@status)
     end
@@ -178,11 +178,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     FeaturedTags.increment_for(@account, @tags.pluck(:id), status.created_at)
   end
 
-  def attach_tagged_objects(status)
-    @tagged_objects.each do |tagged_object|
-      tagged_object.status = status
-      tagged_object.save!
-    end
+  def attach_tagged_collections(status)
+    Posting::TaggedCollections.attach_collections(status, @tagged_collections)
   end
 
   def attach_mentions(status)
@@ -277,7 +274,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     collection = ActivityPub::TagManager.instance.uri_to_resource(tag['id'], Collection)
     collection ||= ActivityPub::FetchRemoteFeaturedCollectionService.new.call(tag['id'], request_id: @options[:request_id])
 
-    @tagged_objects << TaggedObject.new(uri: ActivityPub::TagManager.instance.uri_for(collection), object: collection, ap_type: 'FeaturedCollection') if collection.present?
+    @tagged_collections << collection if collection.present?
   rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
     @unresolved_collections << tag['id']
   end
@@ -364,7 +361,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
       end
     end
 
-    increment_voters_count! unless already_voted
+    poll.increment_voters_count! unless already_voted
     ActivityPub::DistributePollUpdateWorker.perform_in(3.minutes, replied_to_status.id) unless replied_to_status.preloadable_poll.hide_totals?
   end
 
@@ -477,17 +474,5 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     return unless @status.distributable? && @options[:forwardable_json].present? && reply_to_local?
 
     ActivityPub::RawDistributionWorker.perform_async(JSON.generate(@options[:forwardable_json]), replied_to_status.account_id, [@account.preferred_inbox_url])
-  end
-
-  def increment_voters_count!
-    poll = replied_to_status.preloadable_poll
-
-    unless poll.voters_count.nil?
-      poll.voters_count = poll.voters_count + 1
-      poll.save
-    end
-  rescue Mastodon::Persistence::StaleObjectError
-    poll.reload
-    retry
   end
 end
