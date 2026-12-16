@@ -151,6 +151,44 @@ RSpec.describe Account do
       expect(AccountLifecycle::Discoverability).not_to have_received(:after_commit).with(owner, :destroy)
     end
 
+    it 'leaves passive links intact until physical deletion, including when the final delete fails' do
+      third = Fabricate(:account)
+      [[owner, other], [other, owner], [other, third]].each do |author, target|
+        Fabricate(:account_note, account: author, target_account: target)
+        Fabricate(:account_pin, account: author, target_account: target)
+        Fabricate(:account_moderation_note, account: author, target_account: target)
+      end
+      Fabricate(:account_domain_block, account: owner, domain: 'blocked.example')
+      Fabricate(:account_statuses_cleanup_policy, account: owner)
+      Fabricate(:status_pin, account: owner, status: Fabricate(:status, account: owner))
+      migration = Fabricate(:account_migration, account: owner)
+      allow(AccountQueries::Delete).to receive(:call).and_raise('account delete failed')
+
+      expect { owner.destroy! }.to raise_error('account delete failed')
+      expect(AccountNote.find_pair(other.id, owner.id)).to be_present
+      expect(AccountPin.find_pair(owner.id, other.id)).to be_present
+      expect(AccountModerationNote.about_account(owner.id)).not_to be_empty
+      expect(AccountDomainBlock.find_exact(owner.id, 'blocked.example')).to be_present
+      expect(AccountStatusesCleanupPolicy.for_account(owner.id)).to be_present
+      expect(StatusPin.count_for_account(owner.id)).to eq(1)
+      expect(AccountMigration.find(migration.id)).to be_present
+
+      allow(AccountQueries::Delete).to receive(:call).and_call_original
+      owner.destroy!
+      expect(AccountDomainBlock.find_exact(owner.id, 'blocked.example')).to be_nil
+      expect(AccountStatusesCleanupPolicy.for_account(owner.id)).to be_nil
+      expect(StatusPin.count_for_account(owner.id)).to eq(0)
+      expect { AccountMigration.find(migration.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      [[owner, other], [other, owner]].each do |author, target|
+        expect(AccountNote.find_pair(author.id, target.id)).to be_nil
+        expect(AccountPin.find_pair(author.id, target.id)).to be_nil
+        expect(AccountModerationNote.about_account(target.id)).to be_empty
+      end
+      expect(AccountNote.find_pair(other.id, third.id)).to be_present
+      expect(AccountPin.find_pair(other.id, third.id)).to be_present
+      expect(AccountModerationNote.about_account(third.id).size).to eq(1)
+    end
+
     it 'cascades notification policies only for the deleted account', :aggregate_failures do
       NotificationPolicy.create!(account_id: owner.id)
       survivor = NotificationPolicy.create!(account_id: other.id)
