@@ -98,8 +98,17 @@ module HomeStatusPage
     preload_payloads(targets, [], nested_quotes: true, render_media:) unless targets.empty?
   end
 
-  def self.preload_singleton(status, &supported)
-    preload_payloads([status], [], render_media: true, &supported)
+  # Show has already authorized this row. Keep its recoverable read boundary
+  # and reject unsupported graphs before loading the author or any media.
+  def self.project_singleton(row)
+    HomeTimelineDatabase.read_status_creation do |db|
+      payloads = load_payloads(db, [row], render_media: true)
+      payload = payloads.fetch(row.id)
+      next unless yield payload
+
+      authors = TimelineAuthor.load(db, author_ids([row], payloads, render_media: true))
+      TimelinePost.new(row, payload, authors, render_media: true)
+    end
   end
 
   def self.preload_payloads(occurrences, related, render_media:, nested_quotes: false)
@@ -107,11 +116,8 @@ module HomeStatusPage
     return false if selected.empty?
 
     media = []
-    preload_source = block_given? ? method(:read_singleton) : ->(&blk) { HomeTimelineDatabase.with(connection_owner: ApplicationRecord, &blk) }
-    loaded = preload_source.call do |db|
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       payloads = load_payloads(db, selected, render_media:)
-      next false if block_given? && !yield(payloads.fetch(selected.first.id))
-
       selected.each do |status|
         row = payloads.fetch(status.id)
         attachments = attach_payload(status, row)
@@ -136,16 +142,8 @@ module HomeStatusPage
       attach_media_targets(db, media, authors) if render_media
       true
     end
-    return false unless loaded
-
-    true
   end
   private_class_method :preload_payloads
-
-  def self.read_singleton(&)
-    HomeTimelineDatabase.read_status_creation(&)
-  end
-  private_class_method :read_singleton
 
   # Media may come from an earlier snapshot (e.g. quote filters). Resolve
   # every other owner status together, never one query per attachment.

@@ -63,9 +63,9 @@ module NativeStatusShow
     return :missing unless row&.allowed
     return if row.reblog_of_id || !row.visibility.between?(0, Status::VISIBILITIES.size - 1)
 
-    status = Status.instantiate(row.to_h.stringify_keys.except('allowed'))
-    return unless HomeStatusPage.preload_singleton(status) { |payload| supported_payload?(payload) }
-    return if status.account.nil? || status.account.unavailable? || status.account.moved?
+    status = HomeStatusPage.project_singleton(row) { |payload| supported_payload?(payload) }
+    return unless status&.account
+    return if status.account.unavailable? || status.account.moved?
 
     [status, viewer && StatusShowRelationships.new(status, viewer)]
   rescue StatusShowRelationships::ReadError

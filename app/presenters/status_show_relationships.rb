@@ -9,15 +9,14 @@ class StatusShowRelationships
   def initialize(status, account)
     @status = status
     @account = account
-    @direct = HomeTimelineDatabase.direct_available? || HomeTimelineDatabase.ar_free?
-    conversation_id = status.conversation&.id
     pinnable = status.account_id == account.id && StatusRelationshipsPresenter::PINNABLE_VISIBILITIES.include?(status.visibility)
     flags = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
       NativeTimelineRelationshipQueries::StatusFlags.call(
         db,
         viewer_id: account.id,
         status_ids: [status.id],
-        conversation_ids: [conversation_id],
+        # A mute cannot outlive its conversation (cascading foreign key).
+        conversation_ids: [status.conversation_id],
         pinnable_status_ids: pinnable ? [status.id] : [],
         standalone: true
       )
@@ -33,19 +32,7 @@ class StatusShowRelationships
     raise ReadError, e.message
   end
 
-  def direct?
-    @direct
-  end
-
   def filters_map
-    @filters_map ||= { @status.id => matching_filters }
-  end
-
-  private
-
-  def matching_filters
-    return @account.status_matches_filters(@status) unless @direct
-
-    FilterCache.apply(FilterCache.for_account(@account.id, home: true), @status)
+    @filters_map ||= { @status.id => FilterCache.apply(FilterCache.for_account(@account.id, home: true), @status) }
   end
 end

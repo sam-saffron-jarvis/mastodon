@@ -117,6 +117,21 @@ RSpec.describe 'Typed status show API' do
       expect(ar_reads).not_to include(a_string_matching(/\b(?:FROM|JOIN)\s+"?(?:oauth_access_tokens|users|accounts|statuses|polls|follows|status_stats|account_stats)\b/i))
     end
 
+    it 'renders a reply, its application and mentions without loading the parent or mutable post records' do
+      parent = Fabricate(:status)
+      child = Fabricate(:status, account: user.account, thread: parent, application: Fabricate(:application))
+      Fabricate(:mention, status: child, account: parent.account)
+      url = "/api/v1/statuses/#{child.id}"
+      expected = read_status(url, stock: true)
+      expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s, mentions: [include(id: parent.account_id.to_s)], application: include(name: child.application.name))
+
+      expect(Status).not_to receive(:instantiate)
+      expect(Conversation).not_to receive(:instantiate)
+      expect(Mention).not_to receive(:instantiate)
+      expect(read_status(url)).to eq(expected)
+      expect(show_paths).to eq([:typed])
+    end
+
     it 'keeps visibility, missing and discarded rows on the same 404 response', :aggregate_failures do
       author = Fabricate(:account)
       private_status = Fabricate(:status, account: author, visibility: :private)
