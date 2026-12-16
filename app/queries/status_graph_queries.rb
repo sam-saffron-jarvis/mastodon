@@ -131,12 +131,6 @@ module StatusGraphQueries
     WHERE account_id = :account_id AND reblog_of_id = ANY(:ids::bigint[])
   SQL
 
-  FindStatusByUri = one <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE s.uri = :uri AND s.deleted_at IS NULL
-    LIMIT 1
-  SQL
-
   AncestorIds = column <<~SQL
     WITH RECURSIVE search_tree(id, in_reply_to_id, path) AS (
       SELECT id, in_reply_to_id, ARRAY[id] FROM statuses WHERE id = :id
@@ -227,28 +221,9 @@ module StatusGraphQueries
 
   ReplyAccountIdsForStatus = column 'SELECT account_id FROM statuses WHERE in_reply_to_id = :status_id AND deleted_at IS NULL ORDER BY id'
 
-  StatusByUriOrUrl = one <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE s.deleted_at IS NULL AND (s.uri = :uri /*or_alt*/)
-    ORDER BY s.id DESC LIMIT 1
-  SQL
-  StatusByUriOrUrl.optional(:or_alt, 'OR (s.uri = :alt_uri AND s.url = :alt_url)')
-
-  StatusesByUri = many(<<~SQL).skip_if_empty(:uris)
-    SELECT s.* FROM statuses s
-    WHERE s.uri = ANY(:uris::text[]) AND s.deleted_at IS NULL
-    ORDER BY s.id DESC
-  SQL
-
   StatusByAccountAndId = one <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.account_id = :account_id AND s.id = :id AND s.deleted_at IS NULL
-    LIMIT 1
-  SQL
-
-  StatusesByUriAndAccount = one <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE s.uri = :uri AND s.account_id = :account_id AND s.deleted_at IS NULL
     LIMIT 1
   SQL
 

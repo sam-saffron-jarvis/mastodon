@@ -97,8 +97,7 @@ class Form::Import
     return false unless content_type_is_json?
 
     import_statuses = json_data.pluck(:statuses).flatten.uniq
-    db_statuses = Status.by_uris(import_statuses)
-    import_statuses.count != db_statuses.count
+    import_statuses.count != Posting::FederatedUri.ids_for_uris(import_statuses).count
   end
 
   private

@@ -149,7 +149,7 @@ RSpec.describe ActivityPub::Activity::Announce do
 
         it 'fetches the remote status' do
           expect(a_request(:get, 'https://example.com/actor/hello-world')).to have_been_made
-          expect(Status.find_by_uri('https://example.com/actor/hello-world').text).to eq 'Hello world'
+          expect(Posting::FederatedUri.find('https://example.com/actor/hello-world').text).to eq 'Hello world'
         end
       end
 
@@ -161,7 +161,7 @@ RSpec.describe ActivityPub::Activity::Announce do
 
         it 'does not treat the forwarding actor as an enabled relay' do
           expect(a_request(:get, 'https://example.com/actor/hello-world')).to_not have_been_made
-          expect(Status.find_by_uri('https://example.com/actor/hello-world')).to be_nil
+          expect(Posting::FederatedUri.find('https://example.com/actor/hello-world')).to be_nil
         end
       end
 
@@ -172,7 +172,7 @@ RSpec.describe ActivityPub::Activity::Announce do
 
         it 'does not fetch the remote status' do
           expect(a_request(:get, 'https://example.com/actor/hello-world')).to_not have_been_made
-          expect(Status.find_by_uri('https://example.com/actor/hello-world')).to be_nil
+          expect(Posting::FederatedUri.find('https://example.com/actor/hello-world')).to be_nil
         end
 
         it 'does not create anything' do

@@ -301,7 +301,7 @@ class ActivityPub::TagManager
     elsif klass == Collection
       Collection.by_uri(uri.split('#').first)
     elsif klass == Status
-      Status.find_by_uri(uri.split('#').first)
+      Posting::FederatedUri.find(uri.split('#').first)
     else
       klass.find_by(uri: uri.split('#').first)
     end

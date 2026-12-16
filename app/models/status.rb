@@ -711,16 +711,6 @@ class Status
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
     end
 
-    def find_by_uri(uri)
-      row = read { |db| StatusGraphQueries::FindStatusByUri.call(db, uri:) }
-      instantiate(row.to_h) if row
-    end
-
-    def find_by_author_uri(account_id, uri)
-      row = read { |db| StatusGraphQueries::StatusesByUriAndAccount.call(db, uri:, account_id:) }
-      instantiate(row.to_h) if row
-    end
-
     def find_including_discarded(id)
       cast = cast_id(id)
       return unless cast
@@ -739,10 +729,6 @@ class Status
     def by_ids(ids)
       cast_ids = Array(ids).filter_map { |id| cast_id(id.is_a?(Status) ? id.id : id) }
       read { |db| StatusGraphQueries::StatusesByIds.call(db, ids: cast_ids) }.map { |row| instantiate(row.to_h) }
-    end
-
-    def by_uris(uris)
-      read { |db| StatusGraphQueries::StatusesByUri.call(db, uris: Array(uris).compact) }.map { |row| instantiate(row.to_h) }
     end
 
     def find_for_account(account_id, id)

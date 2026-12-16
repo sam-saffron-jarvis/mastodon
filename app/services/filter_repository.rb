@@ -229,7 +229,7 @@ class FilterRepository
     category = create!(Filters::Category.new(title: data['title'], context: data['context']))
     replace_import_keywords!(category.id, data['keywords_attributes'])
     action = data['action'].to_sym
-    status_ids = Status.by_uris(data['statuses']).map(&:id)
+    status_ids = Posting::FederatedUri.ids_for_uris(data['statuses'])
     add_import_statuses!(category.id, status_ids) if status_ids.any?
     update!(category.id, action:, expires_at: data['expires_at'])
   end

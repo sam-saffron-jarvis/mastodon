@@ -53,14 +53,7 @@ class ResolveURLService < BaseService
       alt_uri = parsed_url.to_s
     end
 
-    row = Status.read do |db|
-      if alt_uri
-        StatusGraphQueries::StatusByUriOrUrl.variant(:or_alt).call(db, uri: @url, alt_uri:, alt_url: @url)
-      else
-        StatusGraphQueries::StatusByUriOrUrl.call(db, uri: @url)
-      end
-    end
-    status = row && Status.instantiate(row.to_h.stringify_keys)
+    status = Posting::FederatedUri.find_for_url(@url, alternate_uri: alt_uri)
 
     authorize_with @on_behalf_of, status, :show? unless status.nil?
     status

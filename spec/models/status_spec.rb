@@ -44,15 +44,27 @@ RSpec.describe Status do
     end
   end
 
-  describe '.find_by_author_uri' do
+  describe 'federated post identity' do
+    it 'projects only IDs for federation presence checks and import references', :aggregate_failures do
+      remote = Fabricate(:remote_account)
+      older, newer, discarded = Fabricate.times(3, :status, account: remote)
+      discarded.discard!
+      expect(Status).not_to receive(:instantiate)
+
+      expect(Posting::FederatedUri.exists_for_author?(remote.id, older.uri)).to be(true)
+      expect(Posting::FederatedUri.exists_for_author?(remote.id, discarded.uri)).to be(false)
+      expect(Posting::FederatedUri.exists_for_author?(alice.id, older.uri)).to be(false)
+      expect(Posting::FederatedUri.ids_for_uris([older.uri, nil, newer.uri, discarded.uri, older.uri])).to eq([newer.id, older.id])
+    end
+
     it 'matches only the author and ignores discarded statuses', :aggregate_failures do
       remote = Fabricate(:remote_account)
       status = Fabricate(:status, account: remote)
-      expect(described_class.find_by_author_uri(remote.id, status.uri)).to eq(status)
-      expect(described_class.find_by_author_uri(alice.id, status.uri)).to be_nil
+      expect(Posting::FederatedUri.find_by_author(remote.id, status.uri)).to eq(status)
+      expect(Posting::FederatedUri.find_by_author(alice.id, status.uri)).to be_nil
 
       status.update_column(:deleted_at, Time.current)
-      expect(described_class.find_by_author_uri(remote.id, status.uri)).to be_nil
+      expect(Posting::FederatedUri.find_by_author(remote.id, status.uri)).to be_nil
     end
   end
 
@@ -721,7 +733,7 @@ RSpec.describe Status do
       it 'rejects another kept post with the same URI without loading its row', :aggregate_failures do
         existing = Fabricate(:status, account: remote_account, uri: 'https://example.com/statuses/same')
         subject.uri = existing.uri
-        expect(StatusGraphQueries::FindStatusByUri).not_to receive(:call)
+        expect(Posting::Queries::KeptStatusByUri).not_to receive(:call)
 
         expect(subject).not_to be_valid
         expect(subject.errors.details[:uri]).to include(error: :taken)

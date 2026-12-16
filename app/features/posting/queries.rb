@@ -53,7 +53,23 @@ module Posting::Queries
 
   StoreUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
 
-  KeptStatusIdByUri = value 'SELECT id FROM statuses WHERE uri = :uri AND deleted_at IS NULL LIMIT 1'
+  fragment :kept_status_uri, <<~SQL
+    FROM statuses s WHERE s.deleted_at IS NULL AND (s.uri = :uri /*alternate_url*/)
+    /*author*/
+  SQL
+
+  KeptStatusIdByUri = value 'SELECT s.id {kept_status_uri} LIMIT 1'
+  KeptStatusIdByUri.optional(:author, 'AND s.account_id = :account_id')
+
+  KeptStatusByUri = one 'SELECT s.* {kept_status_uri} /*newest*/ LIMIT 1'
+  KeptStatusByUri.optional(:author, 'AND s.account_id = :account_id')
+    .optional(:newest, 'ORDER BY s.id DESC')
+    .optional(:alternate_url, 'OR (s.uri = :alt_uri AND s.url = :alt_url)')
+
+  KeptStatusIdsByUris = column <<~SQL
+    SELECT s.id FROM statuses s WHERE s.uri = ANY(:uris::text[]) AND s.deleted_at IS NULL
+    ORDER BY s.id DESC
+  SQL
 
   HasEditHistory = value 'SELECT EXISTS (SELECT 1 FROM status_edits WHERE status_id = :status_id)'
 

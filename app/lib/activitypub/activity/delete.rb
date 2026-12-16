@@ -43,8 +43,8 @@ class ActivityPub::Activity::Delete < ActivityPub::Activity
   end
 
   def delete_status
-    @status   = Status.find_by_author_uri(@account.id, object_uri)
-    @status ||= Status.find_by_author_uri(@account.id, @object['atomUri']) if @object.is_a?(Hash) && @object['atomUri'].present?
+    @status   = Posting::FederatedUri.find_by_author(@account.id, object_uri)
+    @status ||= Posting::FederatedUri.find_by_author(@account.id, @object['atomUri']) if @object.is_a?(Hash) && @object['atomUri'].present?
 
     return if @status.nil?
 

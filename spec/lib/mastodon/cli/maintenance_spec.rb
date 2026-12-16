@@ -537,7 +537,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_statuses
-          Status.by_uris([uri])
+          Posting::FederatedUri.ids_for_uris([uri])
         end
 
         def prepare_duplicate_data

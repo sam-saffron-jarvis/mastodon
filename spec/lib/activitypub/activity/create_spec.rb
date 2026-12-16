@@ -133,7 +133,7 @@ RSpec.describe ActivityPub::Activity::Create do
       FeedInsertWorker.drain
 
       # …it creates a status with an unknown parent
-      reply = Status.find_by_uri(reply_json[:id])
+      reply = Posting::FederatedUri.find(reply_json[:id])
       expect(reply.reply?).to be true
       expect(reply.in_reply_to_id).to be_nil
 
@@ -149,7 +149,7 @@ RSpec.describe ActivityPub::Activity::Create do
       Sidekiq::Worker.drain_all
 
       # …it creates a status and insert it into timelines
-      parent = Status.find_by_uri(object_json[:id])
+      parent = Posting::FederatedUri.find(object_json[:id])
       expect(parent.reply?).to be false
       expect(parent.in_reply_to_id).to be_nil
       expect(reply.reload.in_reply_to_id).to eq parent.id
@@ -174,7 +174,7 @@ RSpec.describe ActivityPub::Activity::Create do
       FeedInsertWorker.drain
 
       # …it creates a status
-      status = Status.find_by_uri(invalid_mention_json[:id])
+      status = Posting::FederatedUri.find(invalid_mention_json[:id])
 
       # Check the process did not crash
       expect(status.nil?).to be false
