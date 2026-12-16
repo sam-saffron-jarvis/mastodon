@@ -53,7 +53,7 @@ module ThemeHelper
   def current_theme
     available_themes = Themes.instance.names
 
-    user_theme = current_user&.setting_theme
+    user_theme = current_user&.settings&.theme
     return user_theme if user_theme && available_themes.include?(user_theme)
 
     site_theme = Setting.theme
@@ -63,18 +63,18 @@ module ThemeHelper
   end
 
   def color_scheme
-    current_user&.setting_color_scheme || 'auto'
+    current_user&.settings&.[]('web.color_scheme') || 'auto'
   end
 
   def contrast
-    current_user&.setting_contrast || 'auto'
+    current_user&.settings&.[]('web.contrast') || 'auto'
   end
 
   def theme_color(theme)
     available_colors = available_theme_colors(theme)
     return if available_colors.empty?
 
-    user_color = current_user&.setting_theme_color
+    user_color = current_user&.settings&.[]('web.theme_color')
     return user_color if user_color && available_colors.include?(user_color)
 
     color = Setting.theme_color

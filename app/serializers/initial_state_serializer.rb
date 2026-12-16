@@ -17,25 +17,26 @@ class InitialStateSerializer < ActiveModel::Serializer
     store = default_meta_store
 
     if object.current_account
+      preferences = object_account_user.settings
       store[:me]                = object.current_account.id.to_s
-      store[:boost_modal]       = object_account_user.setting_boost_modal
-      store[:quick_boosting]    = object_account_user.setting_quick_boosting
-      store[:delete_modal]      = object_account_user.setting_delete_modal
-      store[:missing_alt_text_modal] = object_account_user.settings['web.missing_alt_text_modal']
-      store[:auto_play_gif]     = object_account_user.setting_auto_play_gif
-      store[:display_media]     = object_account_user.setting_display_media
-      store[:expand_spoilers]   = object_account_user.setting_expand_spoilers
-      store[:reduce_motion]     = object_account_user.setting_reduce_motion
-      store[:disable_swiping]   = object_account_user.setting_disable_swiping
-      store[:disable_hover_cards] = object_account_user.setting_disable_hover_cards
-      store[:advanced_layout]   = object_account_user.setting_advanced_layout
-      store[:use_blurhash]      = object_account_user.setting_use_blurhash
-      store[:use_pending_items] = object_account_user.setting_use_pending_items
-      store[:show_trends]       = Setting.trends && object_account_user.setting_trends
-      store[:emoji_style]       = object_account_user.settings['web.emoji_style']
-      store[:display_own_boosts] = object_account_user.setting_display_own_boosts
-      store[:display_own_posts] = object_account_user.setting_display_own_posts
-      store[:show_stats_in_feed] = object_account_user.settings['web.show_stats_in_feed']
+      store[:boost_modal]       = preferences['web.reblog_modal']
+      store[:quick_boosting]    = preferences['web.quick_boosting']
+      store[:delete_modal]      = preferences['web.delete_modal']
+      store[:missing_alt_text_modal] = preferences['web.missing_alt_text_modal']
+      store[:auto_play_gif]     = preferences['web.auto_play']
+      store[:display_media]     = preferences['web.display_media']
+      store[:expand_spoilers]   = preferences['web.expand_content_warnings']
+      store[:reduce_motion]     = preferences['web.reduce_motion']
+      store[:disable_swiping]   = preferences['web.disable_swiping']
+      store[:disable_hover_cards] = preferences['web.disable_hover_cards']
+      store[:advanced_layout]   = preferences['web.advanced_layout']
+      store[:use_blurhash]      = preferences['web.use_blurhash']
+      store[:use_pending_items] = preferences['web.use_pending_items']
+      store[:show_trends]       = Setting.trends && preferences['web.trends']
+      store[:emoji_style]       = preferences['web.emoji_style']
+      store[:display_own_boosts] = preferences.display_own_boosts
+      store[:display_own_posts] = preferences.display_own_posts
+      store[:show_stats_in_feed] = preferences['web.show_stats_in_feed']
       store[:wrapstodon] = wrapstodon
     else
       store[:auto_play_gif] = Setting.auto_play_gif
@@ -58,7 +59,7 @@ class InitialStateSerializer < ActiveModel::Serializer
     if object.current_account
       store[:me]                = object.current_account.id.to_s
       store[:default_privacy]   = object.visibility || object_account_user.setting_default_privacy
-      store[:default_sensitive] = object_account_user.setting_default_sensitive
+      store[:default_sensitive] = object_account_user.settings.default_sensitive
       store[:default_language]  = object_account_user.preferred_posting_language
       store[:default_quote_policy] = object_account_user.setting_default_quote_policy
     end

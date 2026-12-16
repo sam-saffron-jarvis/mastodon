@@ -190,7 +190,7 @@ RSpec.describe 'credentials API' do
       expect(user.reload)
         .to have_attributes(
           setting_default_privacy: eq('unlisted'),
-          setting_default_sensitive: be(true)
+          settings: have_attributes(default_sensitive: be(true))
         )
       expect(ActivityPub::UpdateDistributionWorker)
         .to have_enqueued_sidekiq_job(user.account_id)

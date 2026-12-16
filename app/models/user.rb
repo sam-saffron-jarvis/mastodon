@@ -17,7 +17,6 @@ class User
   include Redisable
   include User::Activity
   include User::Confirmation
-  include User::HasSettings
   include User::PamAuthenticable
 
   READ_BATCH_SIZE = 1_000
@@ -1143,6 +1142,33 @@ class User
   def take_pending_registration_account
     @pending_account_attributes.tap { @pending_account_attributes = nil }
   end
+
+  def update_preferences(raise_error: false, **attributes)
+    assign_attributes(attributes.slice(:locale, :time_zone, :chosen_languages, :settings_attributes))
+    raise_error ? save! : save
+  end
+
+  def settings_attributes=(attributes)
+    settings.update(attributes) if attributes.present?
+  end
+
+  def prefers_noindex? = settings['noindex']
+
+  def email_subscriptions_enabled? = settings['email_subscriptions']
+
+  def preferred_posting_language = valid_locale_cascade(settings['default_language'], locale, I18n.locale)
+
+  def setting_default_privacy = settings['default_privacy'] || (account.locked? ? 'private' : 'public')
+
+  def setting_default_quote_policy = settings['default_quote_policy'] || 'public'
+
+  def aggregates_reblogs? = settings['aggregate_reblogs']
+
+  def shows_application? = settings['show_application']
+
+  def show_all_media? = settings['web.display_media'] == 'show_all'
+
+  def hide_all_media? = settings['web.display_media'] == 'hide_all'
 
   def settings
     @settings ||= UserSettingsSerializer.load(self[:settings])

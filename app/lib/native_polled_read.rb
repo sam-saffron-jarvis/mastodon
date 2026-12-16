@@ -34,8 +34,8 @@ module NativePolledRead
       association_keys = %i(moved emojis roles fields)
       associations = payload.extract!(*association_keys)
       payload[:source] = {
-        privacy: user.setting_default_privacy, sensitive: user.setting_default_sensitive,
-        language: user.setting_default_language, note: account.note, fields: account.fields.map(&:to_h),
+        privacy: user.setting_default_privacy, sensitive: user.settings.default_sensitive,
+        language: user.settings.default_language, note: account.note, fields: account.fields.map(&:to_h),
         follow_requests_count: follow_requests.value,
         hide_collections: account.hide_collections, discoverable: account.discoverable,
         indexable: account.indexable, attribution_domains: account.attribution_domains,
