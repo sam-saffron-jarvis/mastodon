@@ -34,7 +34,7 @@ RSpec.describe '/api/v1/statuses' do
         headers
         expect(Status).not_to receive(:instantiate)
 
-        get '/api/v1/statuses', headers:, params: { id: [first.id, 0, last.id, first.id, removed.id] }
+        get '/api/v1/statuses', headers:, params: { id: [first.id, 0, last.id, first.id, removed.id, 2**64, "0#{last.id}"] }
 
         expect(response.parsed_body.pluck(:id)).to eq([last.id.to_s, first.id.to_s])
       end
@@ -71,6 +71,19 @@ RSpec.describe '/api/v1/statuses' do
 
         flags = { bookmarked: true, favourited: true, reblogged: false }
         expect(response.parsed_body.sole).to include(**flags, reblog: include(**flags))
+      end
+
+      it 'does not copy a filter on the wrapper onto its original' do
+        boost = Fabricate(:status, reblog: Fabricate(:status))
+        filters = FilterRepository.new(user.account)
+        rule = filters.create!(Filters::Category.new(phrase: 'wrapper', context: %w(home), action: :hide))
+        filters.create_status_rule!(rule.id, status_id: boost.id)
+
+        get '/api/v1/statuses', headers:, params: { id: [boost.id] }
+
+        post = response.parsed_body.sole
+        expect(post[:filtered].sole[:status_matches]).to eq([boost.id.to_s])
+        expect(post[:reblog][:filtered]).to be_empty
       end
 
       it 'does not disclose a quoted body outside the requested author set' do

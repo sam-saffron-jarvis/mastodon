@@ -23,6 +23,15 @@ RSpec.describe Account, 'preloaded relationship policies' do
     )
   end
 
+  it 'never treats an author outside a preload as proof there is no incoming block' do
+    unseen = Fabricate(:account)
+    unseen.block!(account)
+    account.preload_relations!([target.id.to_s])
+
+    expect(statement_dispatches { expect(account.blocked_by?(target)).to be(false) }).to eq(0)
+    expect(account.blocked_by?(unseen)).to be(true)
+  end
+
   it 'returns only following and incoming blocks for the restricted preload' do
     account.follow!(target)
     target.block!(account)
