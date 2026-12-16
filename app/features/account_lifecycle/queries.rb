@@ -3,6 +3,10 @@
 module AccountLifecycle::Queries
   extend Qsql::Queries
 
+  AvailabilityState = one <<~SQL
+    SELECT requested_deletion_at, suspended_at, suspension_origin FROM accounts WHERE id = :id
+  SQL
+
   DeleteStatusTrends = exec 'DELETE FROM status_trends WHERE account_id = :account_id'
 
   UnallowedDomainAccountIds = many <<~SQL

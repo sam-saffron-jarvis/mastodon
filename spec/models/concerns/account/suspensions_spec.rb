@@ -77,6 +77,96 @@ RSpec.describe AccountLifecycle::Availability do
     end
   end
 
+  context 'with committed account lifecycle writes', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'retains the grace period if another snapshot already requested deletion' do
+      account = Fabricate(:account)
+      stale = Account.find(account.id)
+      expect(stale.deletion_request).to be_nil
+
+      with_standalone_writer do
+        described_class.request_deletion!(account)
+        request = AccountDeletionRequest.for_account(account.id)
+
+        expect { described_class.request_deletion!(stale, date: 1.minute.from_now) }
+          .not_to change { AccountDeletionRequest.oldest_first(limit: 100).map(&:id) }
+        expect(stale.deletion_request).to eq(request)
+      end
+    end
+
+    it 'serializes a suspension and a deletion request for the same account' do
+      account = Fabricate(:account)
+      first_transition = Thread.current
+      second_transition = nil
+
+      with_standalone_writer do
+        allow(AccountDeletionRequestQueries::Insert).to receive(:call).and_wrap_original do |insert, db, **binds|
+          request = insert.call(db, **binds)
+          if Thread.current == first_transition
+            second_transition = Thread.new { described_class.request_deletion!(Account.find(account.id)) }
+            raise 'the second transition did not wait for the account lock' unless wait_for_lock_waiter
+          end
+          request
+        end
+
+        described_class.suspend!(account)
+        second_transition.value
+      end
+
+      expect(AccountDeletionRequest.oldest_first(limit: 100).count { |row| row.account_id == account.id }).to eq(1)
+      expect(account.reload).to be_suspended_locally
+      expect(account).to be_deleted
+    ensure
+      second_transition&.join
+    end
+
+    it 'restores a suspension even if the caller saw the account before it was suspended' do
+      account = Fabricate(:account)
+      stale = Account.find(account.id)
+      expect(stale.deletion_request).to be_nil
+
+      with_standalone_writer do
+        described_class.suspend!(account)
+        described_class.restore!(stale)
+      end
+
+      expect(account.reload).to have_attributes(suspended_at: nil, suspension_origin: nil, deletion_request: nil)
+    end
+
+    it 'leaves a separate deletion marker intact when clearing a suspension' do
+      account = Fabricate(:account)
+      with_standalone_writer do
+        described_class.request_deletion!(account)
+        described_class.suspend!(account)
+        requested_at = account.requested_deletion_at
+
+        described_class.restore!(account)
+
+        expect(account.reload).to have_attributes(requested_deletion_at: requested_at, suspended_at: nil, deletion_request: nil)
+      end
+    end
+
+    it 'commits the suspension when a concurrent insert wins the canonical email block' do
+      account = Fabricate(:user, email: 'shared+first@example.org').account
+      other = Fabricate(:user, email: 'shared+second@example.org').account
+      allow(CanonicalEmailBlocks::Queries::Insert).to receive(:call).and_wrap_original do |insert, db, **binds|
+        if binds[:reference_account_id] == account.id
+          on_separate_database_connection(ApplicationRecord) do
+            CanonicalEmailBlock.create!(reference_account: other, email: other.user_email)
+          end
+        end
+        insert.call(db, **binds)
+      end
+
+      with_standalone_writer { described_class.suspend!(account) }
+
+      expect(account.reload).to be_suspended_locally
+      expect(account.deletion_request).to be_present
+      expect(CanonicalEmailBlock.matching_email(account.user_email).sole.reference_account_id).to eq(other.id)
+    end
+  end
+
   describe '.request_deletion!' do
     it 'retains the original grace-period request when the deletion mark is repeated' do
       account = Fabricate(:account)

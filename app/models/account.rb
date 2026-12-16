@@ -915,19 +915,14 @@ class Account
   end
 
   def deletion_request
-    value = @preloaded[:deletion_request]
-    return value if preloaded?(:deletion_request) && !value&.destroyed?
-
-    live = id ? AccountDeletionRequest.for_account(id) : nil
-    @preloaded[:deletion_request] = live
-    live
+    AccountDeletionRequest.for_account(id) if id
   end
 
-  def ensure_deletion_request!
-    deletion_request || AccountDeletionRequest.create!(account: self).tap do
-      # Creating the request invalidates the cached miss. Read it through qsql
-      # on the next access rather than retaining a row that could roll back.
-      @preloaded.delete(:deletion_request)
+  # A lifecycle transition must compare its assignments with the current row,
+  # not with a controller or worker's older suspension snapshot.
+  def refresh_availability(state)
+    %w(requested_deletion_at suspended_at suspension_origin).each do |field|
+      self[field] = @original_attributes[field] = state.public_send(field)
     end
   end
 

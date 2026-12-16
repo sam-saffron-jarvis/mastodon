@@ -4,39 +4,52 @@ module AccountLifecycle::Availability
   extend Redisable
 
   def self.request_deletion!(account, date: Time.now.utc)
-    account.transaction do
-      account.ensure_deletion_request!
-      account.update!(requested_deletion_at: date)
-    end
-    disconnect_local_streams(account)
+    mark_unavailable!(account, requested_deletion_at: date)
   end
 
   def self.suspend!(account, date: Time.now.utc, origin: :local, block_email: true)
-    account.transaction do
-      account.ensure_deletion_request!
-      account.update!(suspended_at: date, suspension_origin: origin)
+    mark_unavailable!(account, suspended_at: date, suspension_origin: origin) do
       block_canonical_email(account) if block_email
     end
-    disconnect_local_streams(account)
   end
 
   def self.restore!(account)
-    account.transaction do
-      account.deletion_request&.destroy!
+    with_current_availability(account) do
+      AccountDeletionRequest.delete_for_account(account.id)
       account.update!(suspended_at: nil, suspension_origin: nil)
       CanonicalEmailBlock.unblock_account(account.id) if account.local?
     end
   end
 
-  def self.disconnect_local_streams(account)
+  def self.mark_unavailable!(account, **fields)
+    with_current_availability(account) do
+      AccountDeletionRequest.create!(account_id: account.id) unless account.deletion_request
+      account.update!(fields)
+      yield if block_given?
+    end
     redis.publish("timeline:system:#{account.id}", { event: :kill }.to_json) if account.local?
   end
-  private_class_method :disconnect_local_streams
+  private_class_method :mark_unavailable!
+
+  def self.with_current_availability(account)
+    Account.transaction do |db|
+      # This existing grant locks the account row (no key change), not a pin.
+      # Serialize before reading or changing its deletion request.
+      raise Mastodon::Persistence::RecordNotFound unless StatusPins::Queries::LockPinOwner.call(db, id: account.id)
+
+      account.refresh_availability(AccountLifecycle::Queries::AvailabilityState.call(db, id: account.id))
+      yield
+    end
+  end
+  private_class_method :with_current_availability
 
   def self.block_canonical_email(account)
-    return unless account.local? && account.user_email.present?
+    return unless account.local? && (email = account.user_email).present?
 
-    CanonicalEmailBlock.create(reference_account: account, email: account.user_email)
+    # A concurrent block of this hash must roll back only the insert attempt.
+    Account.transaction(requires_new: true) do
+      CanonicalEmailBlock.create(reference_account: account, email:)
+    end
   rescue Mastodon::Persistence::RecordNotUnique
     # Already blocked.
   end
