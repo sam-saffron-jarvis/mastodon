@@ -7,7 +7,7 @@ module AccountWarningPresetQueries
   extend Qsql::Queries
 
   # The retired model's `find` shape: primary key equality with LIMIT 1.
-  Find = one <<~SQL.squish
+  Find = one <<~SQL
     SELECT id, created_at, text, title, updated_at, action_category
     FROM account_warning_presets
     WHERE id = :id
@@ -19,7 +19,7 @@ module AccountWarningPresetQueries
 
   # `find` with several ids. The caller preserves the input order when stock
   # did, so the statement itself has no ORDER BY.
-  FindMany = many <<~SQL.squish
+  FindMany = many <<~SQL
     SELECT id, created_at, text, title, updated_at, action_category
     FROM account_warning_presets
     WHERE id = ANY(:ids::bigint[])
@@ -27,20 +27,20 @@ module AccountWarningPresetQueries
 
   # The moderation dropdown only needs its label, ID, and action category.
   # Keep the existing unordered traversal.
-  All = many <<~SQL.squish
+  All = many <<~SQL
     SELECT id, text, title, action_category
     FROM account_warning_presets
   SQL
 
   # The retired `alphabetic` scope, including its lack of a tie breaker for
   # rows that share both sort columns.
-  Alphabetic = many <<~SQL.squish
+  Alphabetic = many <<~SQL
     SELECT id, created_at, text, title, updated_at, action_category
     FROM account_warning_presets
     ORDER BY title ASC, text ASC
   SQL
 
-  Count = value <<~SQL.squish
+  Count = value <<~SQL
     SELECT count(*)
     FROM account_warning_presets
   SQL
@@ -48,7 +48,7 @@ module AccountWarningPresetQueries
   # Stock INSERT omitted the primary key so the column default consumed one
   # sequence value, and wrote the same current timestamp into both timestamp
   # columns unless a caller had assigned one explicitly.
-  Insert = one <<~SQL.squish
+  Insert = one <<~SQL
     INSERT INTO account_warning_presets (title, text, action_category, created_at, updated_at)
     VALUES (:title, :text, :action_category, :created_at, :updated_at)
     RETURNING id, created_at, updated_at
@@ -56,7 +56,7 @@ module AccountWarningPresetQueries
 
   # A caller that assigned the primary key made Active Record include it in
   # the INSERT, leaving the sequence untouched.
-  InsertWithId = one <<~SQL.squish
+  InsertWithId = one <<~SQL
     INSERT INTO account_warning_presets (id, title, text, action_category, created_at, updated_at)
     VALUES (:id, :title, :text, :action_category, :created_at, :updated_at)
     RETURNING id, created_at, updated_at
@@ -64,7 +64,7 @@ module AccountWarningPresetQueries
 
   # Stock only issued an UPDATE when an attribute changed, and then wrote the
   # changed columns plus a fresh updated_at.
-  Update = one <<~SQL.squish
+  Update = one <<~SQL
     UPDATE account_warning_presets
     SET updated_at = :updated_at /*id*/ /*title*/ /*text*/ /*action_category*/ /*created_at*/
     WHERE id = :id_in_database
@@ -77,7 +77,7 @@ module AccountWarningPresetQueries
   Update.optional(:created_at, ', created_at = :created_at')
 
   # Stock destroy deleted by primary key. A missing row is not an error.
-  Delete = exec <<~SQL.squish
+  Delete = exec <<~SQL
     DELETE FROM account_warning_presets
     WHERE id = :id
   SQL

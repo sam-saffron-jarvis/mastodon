@@ -7,7 +7,7 @@ module NativeMarkerQueries
 
   # The retired model's `find_or_create_by(timeline:)` lookup shape: first row
   # for the owner and timeline, with no explicit order.
-  Owned = one <<~SQL.squish
+  Owned = one <<~SQL
     SELECT id, last_read_id, lock_version, updated_at
     FROM markers
     WHERE user_id = :user_id AND timeline = :timeline
@@ -26,7 +26,7 @@ module NativeMarkerQueries
 
   # Stock created the row with only the association and timestamps, letting the
   # column defaults supply last_read_id and lock_version.
-  Insert = one <<~SQL.squish
+  Insert = one <<~SQL
     INSERT INTO markers (user_id, timeline, created_at, updated_at)
     VALUES (:user_id, :timeline, :now, :now)
     RETURNING id, last_read_id, lock_version, updated_at
@@ -34,20 +34,20 @@ module NativeMarkerQueries
 
   # Stock's versioned update: one lock_version bump and one timestamp per
   # changed row. Zero rows means another writer won the optimistic race.
-  Update = one <<~SQL.squish
+  Update = one <<~SQL
     UPDATE markers
     SET last_read_id = :last_read_id, lock_version = lock_version + 1, updated_at = :now
     WHERE id = :id AND user_id = :user_id AND lock_version = :lock_version
     RETURNING lock_version
   SQL
 
-  Index = many <<~SQL.squish
+  Index = many <<~SQL
     SELECT id, timeline, last_read_id, lock_version, updated_at
     FROM markers
     WHERE user_id = :user_id AND timeline = ANY(:timelines::varchar[])
   SQL
 
-  Notification = value <<~SQL.squish
+  Notification = value <<~SQL
     SELECT last_read_id
     FROM markers
     WHERE user_id = :user_id AND timeline = 'notifications'

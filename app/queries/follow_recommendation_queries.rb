@@ -18,7 +18,7 @@ module FollowRecommendationQueries
     LIMIT 1
   SQL
 
-  fragment :admin_candidates, <<~SQL.squish
+  fragment :admin_candidates, <<~SQL
     FROM global_follow_recommendations r
     JOIN accounts a ON a.id = r.account_id
     JOIN account_summaries summary ON summary.account_id = r.account_id
@@ -27,7 +27,7 @@ module FollowRecommendationQueries
     )
   SQL
 
-  fragment :admin_suppressions, <<~SQL.squish
+  fragment :admin_suppressions, <<~SQL
     FROM follow_recommendation_suppressions fs JOIN accounts a ON a.id = fs.account_id
   SQL
 

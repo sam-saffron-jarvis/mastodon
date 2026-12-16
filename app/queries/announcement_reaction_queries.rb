@@ -8,7 +8,7 @@ module AnnouncementReactionQueries
 
   # Announcement#reactions without a viewer. Stock selected the grouped name and
   # custom emoji, counted every row and ordered the groups by the first reaction.
-  GroupedCounts = many(<<~SQL.squish)
+  GroupedCounts = many(<<~SQL)
     SELECT name, custom_emoji_id, COUNT(*) AS count, FALSE AS me
     FROM announcement_reactions
     WHERE announcement_id = :announcement_id
@@ -19,7 +19,7 @@ module AnnouncementReactionQueries
   # The same read with the viewer's `me` flag. The retired
   # `value_for_reaction_me_column` correlated on announcement and name only, not
   # on the custom emoji, so keep that exact existence test.
-  GroupedCountsForAccount = many(<<~SQL.squish)
+  GroupedCountsForAccount = many(<<~SQL)
     SELECT name, custom_emoji_id, COUNT(*) AS count,
            EXISTS(
              SELECT 1
@@ -36,7 +36,7 @@ module AnnouncementReactionQueries
 
   # PublishAnnouncementReactionWorker's group for one name. Stock grouped the
   # name-filtered relation and took its first row; there is no ORDER BY.
-  GroupedForName = many(<<~SQL.squish)
+  GroupedForName = many(<<~SQL)
     SELECT name, custom_emoji_id, COUNT(*) AS count, FALSE AS me
     FROM announcement_reactions
     WHERE announcement_id = :announcement_id AND name = :name
@@ -45,14 +45,14 @@ module AnnouncementReactionQueries
 
   # ReactionValidator's `new_reaction?`: any row for this announcement and name,
   # regardless of account.
-  ExistsByName = value(<<~SQL.squish)
+  ExistsByName = value(<<~SQL)
     SELECT 1 AS one FROM announcement_reactions
     WHERE announcement_id = :announcement_id AND name = :name
     LIMIT 1
   SQL
 
   # ReactionValidator's reaction cap: distinct names other than the candidate.
-  DistinctNameCount = value(<<~SQL.squish)
+  DistinctNameCount = value(<<~SQL)
     SELECT COUNT(DISTINCT name) FROM announcement_reactions
     WHERE announcement_id = :announcement_id AND name != :name
   SQL
@@ -60,7 +60,7 @@ module AnnouncementReactionQueries
   # ReactionsController#destroy's scoped lookup; the unique index makes this at
   # most one row. Predicate order follows the retired association scope, then
   # `where(account:)`, then `find_by!(name:)`.
-  FindIdForAccountAndName = value(<<~SQL.squish)
+  FindIdForAccountAndName = value(<<~SQL)
     SELECT id FROM announcement_reactions
     WHERE announcement_id = :announcement_id AND account_id = :account_id AND name = :name
     LIMIT 1
@@ -69,7 +69,7 @@ module AnnouncementReactionQueries
   # The retired model's INSERT. Columns keep the table definition's order; no
   # ON CONFLICT, so a uniqueness violation still reaches the caller as
   # Mastodon::Persistence::RecordNotUnique.
-  Insert = value(<<~SQL.squish)
+  Insert = value(<<~SQL)
     INSERT INTO announcement_reactions (account_id, announcement_id, created_at, custom_emoji_id, name, updated_at)
     VALUES (:account_id, :announcement_id, :now, :custom_emoji_id, :name, :now)
     RETURNING id

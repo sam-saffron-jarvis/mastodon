@@ -3,7 +3,7 @@
 module AdminStatusQueries
   extend Qsql::Queries
 
-  fragment :visible, <<~SQL.squish
+  fragment :visible, <<~SQL
     FROM statuses s
     WHERE s.account_id = :account_id AND s.deleted_at IS NULL AND s.visibility IN (0, 1)
       AND (NOT :media::boolean OR EXISTS (

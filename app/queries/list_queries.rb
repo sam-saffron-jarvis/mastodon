@@ -6,12 +6,12 @@
 module ListQueries
   extend Qsql::Queries
 
-  Owned = many(<<~SQL.squish)
+  Owned = many(<<~SQL)
     SELECT l.* FROM lists l WHERE l.account_id = :account_id
   SQL
 
   # The index renders these four fields without hydrating mutable lists.
-  OwnedSummaries = many(<<~SQL.squish).row do
+  OwnedSummaries = many(<<~SQL).row do
     SELECT l.id, l.title, l.replies_policy AS replies_policy_code, l.exclusive
     FROM lists l WHERE l.account_id = :account_id
   SQL
@@ -26,27 +26,27 @@ module ListQueries
     end
   end
 
-  OwnedById = one(<<~SQL.squish)
+  OwnedById = one(<<~SQL)
     SELECT l.* FROM lists l WHERE l.account_id = :account_id AND l.id = :id
   SQL
 
-  FindById = one(<<~SQL.squish)
+  FindById = one(<<~SQL)
     SELECT l.* FROM lists l WHERE l.id = :id
   SQL
 
-  OwnedIds = column(<<~SQL.squish)
+  OwnedIds = column(<<~SQL)
     SELECT l.id FROM lists l WHERE l.account_id = :account_id ORDER BY l.id
   SQL
 
-  OwnedCount = value(<<~SQL.squish)
+  OwnedCount = value(<<~SQL)
     SELECT COUNT(*) FROM lists WHERE account_id = :account_id
   SQL
 
-  CountWithTitle = value(<<~SQL.squish)
+  CountWithTitle = value(<<~SQL)
     SELECT COUNT(*) FROM lists WHERE title = :title
   SQL
 
-  OwnedByTitle = one(<<~SQL.squish)
+  OwnedByTitle = one(<<~SQL)
     SELECT l.* FROM lists l
     WHERE l.account_id = :account_id AND l.title IS NOT DISTINCT FROM :title
     LIMIT 1
@@ -54,7 +54,7 @@ module ListQueries
 
   # Stock where.not(title: titles) handles nil with IS NULL. Titles are NOT
   # NULL, so ignore nil array elements instead of poisoning the comparisons.
-  OwnedIdsExceptTitles = column(<<~SQL.squish)
+  OwnedIdsExceptTitles = column(<<~SQL)
     SELECT l.id FROM lists l
     WHERE l.account_id = :account_id AND l.title <> ALL(array_remove(:titles::varchar[], NULL))
     ORDER BY l.id
@@ -66,13 +66,13 @@ module ListQueries
 
   # The stock account-lists endpoint: lists containing the target account, owned
   # by the viewer. No sort and no follow filter (pending memberships count too).
-  OwnedWithMember = many(<<~SQL.squish)
+  OwnedWithMember = many(<<~SQL)
     SELECT l.* FROM lists l
     INNER JOIN list_accounts la ON la.list_id = l.id
     WHERE l.account_id = :account_id AND la.account_id = :target_id
   SQL
 
-  OwnedIdsWithMember = column(<<~SQL.squish)
+  OwnedIdsWithMember = column(<<~SQL)
     SELECT l.id FROM lists l
     INNER JOIN list_accounts la ON la.list_id = l.id
     WHERE l.account_id = :account_id AND la.account_id = :target_id
@@ -80,7 +80,7 @@ module ListQueries
 
   # Select Accounts in the membership query rather than fetching them again
   # by ID. Visibility is applied before the limit, like the stock association.
-  fragment :members, <<~SQL.squish
+  fragment :members, <<~SQL
     SELECT to_jsonb(a) - 'private_key' AS account_attributes,
            to_jsonb(stats) AS stat_attributes, to_jsonb(owner) AS owner_attributes
     FROM accounts a
@@ -92,7 +92,7 @@ module ListQueries
     WHERE m.list_id = :list_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
   SQL
 
-  MemberPage = many(<<~SQL.squish)
+  MemberPage = many(<<~SQL)
     {members} /*before*/ /*after*/
     ORDER BY a.id DESC
     LIMIT :limit
@@ -104,43 +104,43 @@ module ListQueries
   # The unlimited stock arm has no order and no limit.
   Members = many('{members}')
 
-  ActiveMemberIdsForAccounts = column(<<~SQL.squish)
+  ActiveMemberIdsForAccounts = column(<<~SQL)
     SELECT la.account_id FROM list_accounts la
     WHERE la.list_id = :list_id AND la.account_id = ANY(:account_ids::bigint[])
       AND la.follow_id IS NOT NULL
   SQL
 
-  MemberAccountIds = column(<<~SQL.squish)
+  MemberAccountIds = column(<<~SQL)
     SELECT la.account_id FROM list_accounts la WHERE la.list_id = :list_id
   SQL
 
-  MembershipExists = value(<<~SQL.squish)
+  MembershipExists = value(<<~SQL)
     SELECT 1 AS one FROM list_accounts WHERE list_id = :list_id AND account_id = :account_id LIMIT 1
   SQL
 
-  MembershipExistsForAccountTitle = value(<<~SQL.squish)
+  MembershipExistsForAccountTitle = value(<<~SQL)
     SELECT 1 AS one FROM list_accounts la
     INNER JOIN lists l ON l.id = la.list_id
     WHERE la.account_id = :account_id AND l.title = :title
     LIMIT 1
   SQL
 
-  MembershipExistsById = value(<<~SQL.squish)
+  MembershipExistsById = value(<<~SQL)
     SELECT 1 AS one FROM list_accounts WHERE id = :id LIMIT 1
   SQL
 
-  MembershipById = one(<<~SQL.squish)
+  MembershipById = one(<<~SQL)
     SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
     FROM list_accounts la WHERE la.id = :id
   SQL
 
-  InsertList = one(<<~SQL.squish)
+  InsertList = one(<<~SQL)
     INSERT INTO lists (account_id, title, replies_policy, exclusive, created_at, updated_at)
     VALUES (:account_id, :title, :replies_policy, :exclusive, :now, :now)
     RETURNING *
   SQL
 
-  UpdateList = one(<<~SQL.squish)
+  UpdateList = one(<<~SQL)
     UPDATE lists
     SET updated_at = :now /*title*/ /*replies_policy*/ /*exclusive*/
     WHERE id = :list_id AND account_id = :account_id
@@ -151,11 +151,11 @@ module ListQueries
     .optional(:replies_policy, ', replies_policy = :replies_policy')
     .optional(:exclusive, ', exclusive = :exclusive')
 
-  LockOwnedId = value(<<~SQL.squish)
+  LockOwnedId = value(<<~SQL)
     SELECT id FROM lists WHERE id = :id AND account_id = :account_id FOR UPDATE
   SQL
 
-  DeleteMembershipsForListAccounts = exec(<<~SQL.squish)
+  DeleteMembershipsForListAccounts = exec(<<~SQL)
     DELETE FROM list_accounts
     WHERE list_id = :list_id AND account_id = ANY(:account_ids::bigint[])
   SQL
@@ -163,66 +163,66 @@ module ListQueries
   PURGE_BATCH_SIZE = 1_000
   fragment :purge_batch_size, PURGE_BATCH_SIZE.to_s
 
-  PurgeMembershipIds = column(<<~SQL.squish)
+  PurgeMembershipIds = column(<<~SQL)
     SELECT id FROM list_accounts WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT {purge_batch_size}
   SQL
   PurgeMembershipIds.optional(:after, 'AND id > :after_id')
 
-  PurgeMembershipBatch = exec(<<~SQL.squish)
+  PurgeMembershipBatch = exec(<<~SQL)
     DELETE FROM list_accounts WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
   SQL
 
-  PurgeOwnedIds = column(<<~SQL.squish)
+  PurgeOwnedIds = column(<<~SQL)
     SELECT id FROM lists WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT {purge_batch_size}
   SQL
   PurgeOwnedIds.optional(:after, 'AND id > :after_id')
 
-  PurgeOwnedBatch = exec(<<~SQL.squish)
+  PurgeOwnedBatch = exec(<<~SQL)
     DELETE FROM lists WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
   SQL
 
-  PurgeFeedIds = column(<<~SQL.squish)
+  PurgeFeedIds = column(<<~SQL)
     SELECT id FROM lists WHERE account_id = :account_id
   SQL
 
-  DeleteMembershipsForOwnedLists = exec(<<~SQL.squish)
+  DeleteMembershipsForOwnedLists = exec(<<~SQL)
     DELETE FROM list_accounts
     WHERE list_id IN (SELECT id FROM lists WHERE account_id = :account_id)
   SQL
 
-  DeleteList = exec(<<~SQL.squish)
+  DeleteList = exec(<<~SQL)
     DELETE FROM lists WHERE id = :list_id AND account_id = :account_id
   SQL
 
-  InsertMembership = value(<<~SQL.squish)
+  InsertMembership = value(<<~SQL)
     INSERT INTO list_accounts (list_id, account_id, follow_id, follow_request_id)
     VALUES (:list_id, :account_id, :follow_id, :follow_request_id)
     RETURNING id
   SQL
 
-  AllMemberships = many(<<~SQL.squish)
+  AllMemberships = many(<<~SQL)
     SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
     FROM list_accounts la ORDER BY la.id
   SQL
 
-  MembershipRowsForList = many(<<~SQL.squish)
+  MembershipRowsForList = many(<<~SQL)
     SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
     FROM list_accounts la WHERE la.list_id = :list_id
   SQL
 
-  MembershipRowsForAccount = many(<<~SQL.squish)
+  MembershipRowsForAccount = many(<<~SQL)
     SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
     FROM list_accounts la WHERE la.account_id = :account_id ORDER BY la.id
   SQL
 
-  ReassignMembershipsForFollows = exec(<<~SQL.squish)
+  ReassignMembershipsForFollows = exec(<<~SQL)
     UPDATE list_accounts SET account_id = :account_id
     WHERE follow_id = ANY(:follow_ids::bigint[])
   SQL
 
   # Exact stock relation: membership of the account, active follow or self-owned,
   # limited to owners whose user signed in within User::ACTIVE_DURATION.
-  LocalDistribution = many(<<~SQL.squish)
+  LocalDistribution = many(<<~SQL)
     SELECT l.*
     FROM lists l
     INNER JOIN list_accounts la ON la.list_id = l.id
@@ -234,7 +234,7 @@ module ListQueries
     ORDER BY l.id
   SQL
 
-  LocalDistributionIds = column(<<~SQL.squish)
+  LocalDistributionIds = column(<<~SQL)
     SELECT l.id
     FROM lists l
     INNER JOIN list_accounts la ON la.list_id = l.id
@@ -249,7 +249,7 @@ module ListQueries
   SQL
   LocalDistributionIds.optional(:after, 'AND l.id > :after_id')
 
-  KnownFeedIds = column(<<~SQL.squish)
+  KnownFeedIds = column(<<~SQL)
     SELECT l.id FROM lists l
     WHERE l.id = ANY(:ids::bigint[])
       AND l.account_id IN (

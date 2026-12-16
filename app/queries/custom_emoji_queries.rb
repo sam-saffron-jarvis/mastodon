@@ -38,7 +38,7 @@ module CustomEmojiQueries
       .optional(:pattern, 'AND shortcode ILIKE :pattern')
   end
   Page.optional(:alphabetic, order: 'ORDER BY domain, shortcode, id')
-    .optional(:category_order, order: <<~SQL.squish)
+    .optional(:category_order, order: <<~SQL)
       ORDER BY (SELECT name FROM custom_emoji_categories WHERE id = custom_emojis.category_id) ASC NULLS FIRST,
         shortcode ASC, id ASC
     SQL

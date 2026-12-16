@@ -7,25 +7,25 @@ module UserQueries
 
   fragment :user_json, 'to_jsonb(u) AS user_attributes'
 
-  Find = one <<~SQL.squish
+  Find = one <<~SQL
     SELECT {user_json} FROM users u WHERE u.id = :id LIMIT 1
   SQL
 
   SettingsForPreferences = value 'SELECT settings FROM users WHERE id = :id'
 
-  FindMany = many <<~SQL.squish
+  FindMany = many <<~SQL
     SELECT {user_json} FROM users u WHERE u.id = ANY(:ids::bigint[])
   SQL
 
-  FindByEmail = one <<~SQL.squish
+  FindByEmail = one <<~SQL
     SELECT {user_json} FROM users u WHERE lower(u.email) = lower(:email) LIMIT 1
   SQL
 
-  IdByEmail = value <<~SQL.squish
+  IdByEmail = value <<~SQL
     SELECT u.id FROM users u WHERE lower(u.email) = lower(:email) LIMIT 1
   SQL
 
-  FindByAccountId = one <<~SQL.squish
+  FindByAccountId = one <<~SQL
     SELECT {user_json} FROM users u WHERE u.account_id = :account_id ORDER BY u.id ASC LIMIT 1
   SQL
 
@@ -40,11 +40,11 @@ module UserQueries
     ) r ON TRUE
   SQL
 
-  FindByConfirmationToken = one <<~SQL.squish
+  FindByConfirmationToken = one <<~SQL
     SELECT {user_json} FROM users u WHERE u.confirmation_token = :confirmation_token LIMIT 1
   SQL
 
-  FindByResetPasswordToken = one <<~SQL.squish
+  FindByResetPasswordToken = one <<~SQL
     SELECT {user_json} FROM users u WHERE u.reset_password_token = :reset_password_token LIMIT 1
   SQL
 

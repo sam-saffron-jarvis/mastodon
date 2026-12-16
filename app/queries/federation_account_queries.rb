@@ -6,7 +6,7 @@ module FederationAccountQueries
 
   fragment :account_json, "to_jsonb(a) - 'private_key' AS account_attributes"
 
-  UnexpectedLocalFollowerAccounts = many <<~SQL.squish
+  UnexpectedLocalFollowerAccounts = many <<~SQL
     SELECT {account_json}
     FROM follows f JOIN accounts a ON a.id = f.account_id
     WHERE f.target_account_id = :account_id
@@ -16,7 +16,7 @@ module FederationAccountQueries
     ORDER BY f.id DESC
   SQL
 
-  LocalFollowerRelationsForAccount = many <<~SQL.squish
+  LocalFollowerRelationsForAccount = many <<~SQL
     SELECT to_jsonb(f) AS follow_attributes, {account_json}
     FROM follows f JOIN accounts a ON a.id = f.account_id
     WHERE f.target_account_id = :target_account_id

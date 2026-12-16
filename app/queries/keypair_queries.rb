@@ -28,23 +28,23 @@ module KeypairQueries
   ExistsUri.optional(:except_id, 'AND id <> :id')
   ExistsLocalFragment = value 'SELECT 1 AS one FROM keypairs WHERE account_id = :account_id AND local_fragment = :local_fragment /*except_id*/ LIMIT 1'
   ExistsLocalFragment.optional(:except_id, 'AND id <> :id')
-  Insert = one <<~SQL.squish
+  Insert = one <<~SQL
     INSERT INTO keypairs (account_id, created_at, expires_at, local_fragment, private_key, public_key, revoked, type, uri, updated_at)
     VALUES (:account_id, :created_at, :expires_at, :local_fragment, :private_key_ciphertext, :public_key, :revoked, :type, :uri, :updated_at)
     RETURNING id, created_at, updated_at
   SQL
-  InsertWithId = one <<~SQL.squish
+  InsertWithId = one <<~SQL
     INSERT INTO keypairs (id, account_id, created_at, expires_at, local_fragment, private_key, public_key, revoked, type, uri, updated_at)
     VALUES (:id, :account_id, :created_at, :expires_at, :local_fragment, :private_key_ciphertext, :public_key, :revoked, :type, :uri, :updated_at)
     RETURNING id, created_at, updated_at
   SQL
-  UpdateAll = one <<~SQL.squish
+  UpdateAll = one <<~SQL
     UPDATE keypairs SET account_id = :account_id, expires_at = :expires_at, local_fragment = :local_fragment,
       private_key = :private_key_ciphertext, public_key = :public_key, revoked = :revoked, type = :type,
       uri = :uri, updated_at = :updated_at
     WHERE id = :id RETURNING id, updated_at
   SQL
-  UpsertRemote = one <<~SQL.squish
+  UpsertRemote = one <<~SQL
     INSERT INTO keypairs (account_id, created_at, expires_at, local_fragment, private_key, public_key, revoked, type, uri, updated_at)
     VALUES (:account_id, :created_at, :expires_at, :local_fragment, :private_key_ciphertext, :public_key, :revoked, :type, :uri, :updated_at)
     ON CONFLICT (uri) DO UPDATE SET

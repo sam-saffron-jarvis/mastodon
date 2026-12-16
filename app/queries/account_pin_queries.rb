@@ -12,7 +12,7 @@ module AccountPinQueries
     WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
   SQL
 
-  fragment :visible_endorsements, <<~SQL.squish
+  fragment :visible_endorsements, <<~SQL
     SELECT to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(s) AS stat_attributes,
            CASE WHEN u.id IS NOT NULL THEN
              jsonb_build_object('id', u.id, 'account_id', u.account_id, 'role_id', u.role_id, 'settings', u.settings)

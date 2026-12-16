@@ -3,7 +3,7 @@
 module BackupQueries
   extend Qsql::Queries
 
-  fragment :columns, <<~SQL.squish
+  fragment :columns, <<~SQL
     id, dump_content_type, dump_file_name, dump_file_size, dump_updated_at,
     processed, created_at, updated_at, user_id
   SQL

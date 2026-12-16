@@ -4,7 +4,7 @@ module BulkImports
   module Queries
     extend Qsql::Queries
 
-    fragment :columns, <<~SQL.squish
+    fragment :columns, <<~SQL
       id, finished_at, imported_items, likely_mismatched, missing_status,
       original_filename, overwrite, processed_items, state, total_items,
       type, created_at, updated_at, account_id

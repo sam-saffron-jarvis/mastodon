@@ -9,7 +9,7 @@ module MuteQueries
 
   # The retired model's `find_by(target_account:)` lookup: one row per owner and
   # target, guaranteed by the unique index.
-  Find = one <<~SQL.squish
+  Find = one <<~SQL
     SELECT {columns} FROM mutes
     WHERE account_id = :account_id AND target_account_id = :target_account_id
     LIMIT 1
@@ -25,28 +25,28 @@ module MuteQueries
   DependentByOwner = many 'SELECT {columns} FROM mutes WHERE account_id = :account_id'
   DependentByTarget = many 'SELECT {columns} FROM mutes WHERE target_account_id = :target_account_id'
 
-  Muting = value <<~SQL.squish
+  Muting = value <<~SQL
     SELECT EXISTS (
       SELECT 1 FROM mutes
       WHERE account_id = :account_id AND target_account_id = :target_account_id
     )
   SQL
 
-  Notifying = value <<~SQL.squish
+  Notifying = value <<~SQL
     SELECT EXISTS (
       SELECT 1 FROM mutes
       WHERE account_id = :account_id AND target_account_id = :target_account_id AND hide_notifications
     )
   SQL
 
-  Any = value <<~SQL.squish
+  Any = value <<~SQL
     SELECT EXISTS (
       SELECT 1 FROM mutes
       WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
     )
   SQL
 
-  NotifyingAny = value <<~SQL.squish
+  NotifyingAny = value <<~SQL
     SELECT EXISTS (
       SELECT 1 FROM mutes
       WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
@@ -56,7 +56,7 @@ module MuteQueries
 
   # Stock inserted the association plus explicit timestamps and let the column
   # defaults supply everything else.
-  Insert = one <<~SQL.squish
+  Insert = one <<~SQL
     INSERT INTO mutes (account_id, target_account_id, hide_notifications, expires_at, created_at, updated_at)
     VALUES (:account_id, :target_account_id, :hide_notifications, :expires_at, :now, :now)
     RETURNING {columns}
@@ -73,14 +73,14 @@ module MuteQueries
 
   ExcludedIds = column 'SELECT target_account_id FROM mutes WHERE account_id = :account_id'
 
-  CrutchIds = column <<~SQL.squish
+  CrutchIds = column <<~SQL
     SELECT target_account_id FROM mutes
     WHERE account_id = :account_id AND target_account_id = ANY(:target_account_ids::bigint[])
   SQL
 
   # Stock: mutes joined to their target, `Account.without_suspended` targets
   # excluded, page keyed by mutes.id descending.
-  Page = many <<~SQL.squish
+  Page = many <<~SQL
     SELECT m.id, m.target_account_id, m.expires_at
     FROM mutes m
     JOIN accounts a ON a.id = m.target_account_id
@@ -93,7 +93,7 @@ module MuteQueries
   SQL
 
   # REST::MutedAccountSerializer's own lookup, kept separate from the page read.
-  ExpiresAt = value <<~SQL.squish
+  ExpiresAt = value <<~SQL
     SELECT expires_at FROM mutes
     WHERE account_id = :account_id AND target_account_id = :target_account_id
     LIMIT 1
@@ -101,7 +101,7 @@ module MuteQueries
 
   # MoveWorker's carry-over: local accounts muting the moved-from account,
   # batched on the mute primary key, as the association's find_each was.
-  MutedByLocalBatch = many <<~SQL.squish
+  MutedByLocalBatch = many <<~SQL
     SELECT m.*, a.username, a.domain
     FROM mutes m JOIN accounts a ON a.id = m.account_id
     WHERE m.target_account_id = :target_account_id AND a.domain IS NULL
@@ -110,7 +110,7 @@ module MuteQueries
     LIMIT :limit
   SQL
 
-  ExportedTargets = many <<~SQL.squish
+  ExportedTargets = many <<~SQL
     SELECT a.*, m.hide_notifications
     FROM mutes m JOIN accounts a ON a.id = m.target_account_id
     WHERE m.account_id = :account_id
@@ -123,12 +123,12 @@ module MuteQueries
   PURGE_BATCH_SIZE = 1_000
   fragment :purge_batch_size, PURGE_BATCH_SIZE.to_s
 
-  PurgeOwnerIds = column(<<~SQL.squish)
+  PurgeOwnerIds = column(<<~SQL)
     SELECT id FROM mutes WHERE account_id = :account_id /*after*/ ORDER BY id ASC LIMIT {purge_batch_size}
   SQL
   PurgeOwnerIds.optional(:after, 'AND id > :after_id')
 
-  PurgeTargetIds = column(<<~SQL.squish)
+  PurgeTargetIds = column(<<~SQL)
     SELECT id FROM mutes WHERE target_account_id = :account_id /*after*/ ORDER BY id ASC LIMIT {purge_batch_size}
   SQL
   PurgeTargetIds.optional(:after, 'AND id > :after_id')

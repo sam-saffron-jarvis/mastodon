@@ -4,12 +4,12 @@ module ActivityPubReplyFilterQueries
   extend Qsql::Queries
 
   REMOTE = 's.local IS FALSE AND s.uri IS NOT NULL'
-  ELIGIBLE = <<~SQL.squish.freeze
+  ELIGIBLE = <<~SQL.freeze
     #{REMOTE} AND s.visibility IN (0, 1)
     AND s.created_at <= :created_cutoff
     AND (s.fetched_replies_at IS NULL OR s.fetched_replies_at <= :fetched_cutoff)
   SQL
-  UNSUBSCRIBED = <<~SQL.squish.freeze
+  UNSUBSCRIBED = <<~SQL.freeze
     #{REMOTE} AND NOT EXISTS (
       SELECT 1 FROM follows f
       JOIN accounts follower ON follower.id = f.account_id

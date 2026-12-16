@@ -5,7 +5,7 @@ module PollNotifyQueries
 
   KeptStatusId = value 'SELECT id FROM statuses WHERE id = :id AND deleted_at IS NULL'
 
-  FollowerInboxes = column <<~SQL.squish
+  FollowerInboxes = column <<~SQL
     SELECT DISTINCT coalesce(nullif(a.shared_inbox_url, ''), a.inbox_url)
     FROM follows f
     INNER JOIN accounts a ON a.id = f.account_id

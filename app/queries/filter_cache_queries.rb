@@ -7,13 +7,13 @@ module FilterCacheQueries
 
   # Stock Marshal writes database attributes in physical column order. Keep
   # f.* ahead of the typed rule data so both stock schema layouts encode alike.
-  fragment :cache_record, <<~SQL.squish
+  fragment :cache_record, <<~SQL
     f.*, f.created_at::text AS wire_created_at, f.expires_at::text AS wire_expires_at,
     f.updated_at::text AS wire_updated_at
   SQL
 
   # Keep keyword-backed filters first, followed by status-only filters.
-  Rules = many <<~SQL.squish
+  Rules = many <<~SQL
     SELECT {cache_record}, k.keyword, k.whole_word, NULL::bigint AS status_id
     FROM custom_filter_keywords k JOIN custom_filters f ON f.id = k.custom_filter_id
     WHERE {active_filter}

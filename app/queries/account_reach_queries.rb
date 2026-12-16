@@ -3,7 +3,7 @@
 module AccountReachQueries
   extend Qsql::Queries
 
-  fragment :inboxes, <<~SQL.squish
+  fragment :inboxes, <<~SQL
     SELECT DISTINCT COALESCE(NULLIF(a.shared_inbox_url, ''), a.inbox_url) AS inbox FROM accounts a
   SQL
 
@@ -19,7 +19,7 @@ module AccountReachQueries
       AND (f.target_account_id = :account_id /*thread*/)
   SQL
   FollowerInboxes.optional(:safe, 'AND a.suspended_at IS NULL')
-                 .optional(:thread, <<~SQL.squish)
+                 .optional(:thread, <<~SQL)
                    OR (f.target_account_id = :thread_account_id AND (a.domain IS NULL OR a.domain <> ALL(:excluded_domains::varchar[])))
                  SQL
 

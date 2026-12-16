@@ -5,7 +5,7 @@ module PreviewCardAttributionQueries
 
   Owner = one 'SELECT id, array_to_json(attribution_domains) AS domains FROM accounts WHERE id = :id'
 
-  Recent = many <<~SQL.squish
+  Recent = many <<~SQL
     SELECT id, url FROM preview_cards
     WHERE unverified_author_account_id = :account_id
     ORDER BY id DESC LIMIT :limit

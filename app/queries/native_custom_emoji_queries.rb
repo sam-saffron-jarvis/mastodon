@@ -6,7 +6,7 @@ module NativeCustomEmojiQueries
   fragment :listed, 'e.domain IS NULL AND NOT e.disabled AND e.visible_in_picker'
 
   # Keep the stock unjoined, unordered scan of listed emojis.
-  Listed = many(<<~SQL.squish)
+  Listed = many(<<~SQL)
     SELECT "custom_emojis".* FROM "custom_emojis"
     WHERE "custom_emojis"."domain" IS NULL AND "custom_emojis"."disabled" = :disabled
       AND "custom_emojis"."visible_in_picker" = :visible_in_picker
@@ -28,7 +28,7 @@ module NativeCustomEmojiQueries
     LIMIT 1
   SQL
 
-  Categories = many(<<~SQL.squish)
+  Categories = many(<<~SQL)
     SELECT c.*
     FROM custom_emoji_categories c
     WHERE c.id IN (SELECT e.category_id FROM custom_emojis e WHERE {listed})

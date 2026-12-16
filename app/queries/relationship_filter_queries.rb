@@ -3,7 +3,7 @@
 module RelationshipFilterQueries
   extend Qsql::Queries
 
-  fragment :matching, <<~SQL.squish
+  fragment :matching, <<~SQL
     FROM accounts a /*edge*/
     WHERE TRUE /*relationship*/ /*domain*/ /*location*/ /*status*/ /*dormant*/
   SQL
@@ -14,11 +14,11 @@ module RelationshipFilterQueries
     edge_order = query == Page ? { edge_order: 'f.id DESC,' } : {}
     query.optional(:following, **edge_order, edge: 'JOIN follows f ON f.target_account_id = a.id', relationship: 'AND f.account_id = :account_id AND a.requested_deletion_at IS NULL')
       .optional(:followed_by, **edge_order, edge: 'JOIN follows f ON f.account_id = a.id', relationship: 'AND f.target_account_id = :account_id AND a.requested_deletion_at IS NULL')
-      .optional(:mutual, **edge_order, edge: 'JOIN follows f ON f.account_id = a.id', relationship: <<~SQL.squish)
+      .optional(:mutual, **edge_order, edge: 'JOIN follows f ON f.account_id = a.id', relationship: <<~SQL)
         AND f.target_account_id = :account_id AND a.requested_deletion_at IS NULL
         AND EXISTS (SELECT 1 FROM follows mutual WHERE mutual.account_id = :account_id AND mutual.target_account_id = a.id)
       SQL
-      .optional(:invited, relationship: <<~SQL.squish)
+      .optional(:invited, relationship: <<~SQL)
         AND EXISTS (SELECT 1 FROM users u JOIN invites i ON i.id = u.invite_id WHERE u.account_id = a.id AND i.user_id = :inviter_id)
       SQL
       .optional(:domain, 'AND lower(a.domain) = lower(:domain)')
@@ -26,7 +26,7 @@ module RelationshipFilterQueries
       .optional(:remote, location: 'AND a.domain IS NOT NULL')
       .optional(:moved, status: 'AND a.moved_to_account_id IS NOT NULL')
       .optional(:primary, status: 'AND a.moved_to_account_id IS NULL')
-      .optional(:dormant, <<~SQL.squish)
+      .optional(:dormant, <<~SQL)
         AND EXISTS (SELECT 1 FROM account_stats s WHERE s.account_id = a.id
                     AND (s.last_status_at IS NULL OR s.last_status_at < :dormant_cutoff))
       SQL

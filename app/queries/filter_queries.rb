@@ -6,17 +6,17 @@ module FilterQueries
   fragment :owned_category, 'id = :id AND account_id = :account_id'
   fragment :owned_rule, 'f.id = r.custom_filter_id AND f.account_id = :account_id'
 
-  Categories = many <<~SQL.squish
+  Categories = many <<~SQL
     SELECT * FROM custom_filters WHERE account_id = :account_id /*order*/
   SQL
   Categories.optional(:order, 'ORDER BY phrase ASC')
 
-  Category = one <<~SQL.squish
+  Category = one <<~SQL
     SELECT * FROM custom_filters WHERE {owned_category} /*lock*/
   SQL
   Category.optional(:lock, 'FOR UPDATE')
 
-  CategorySnapshot = one <<~SQL.squish
+  CategorySnapshot = one <<~SQL
     SELECT f.*,
            (SELECT jsonb_agg(k) FROM custom_filter_keywords k WHERE k.custom_filter_id = f.id) AS keywords,
            (SELECT jsonb_agg(s) FROM custom_filter_statuses s WHERE s.custom_filter_id = f.id) AS statuses
@@ -28,7 +28,7 @@ module FilterQueries
 
   # V1 returns the matching keywords, not categories. Keep a joined read with
   # the same ownership constraint and rule scan as the old endpoint.
-  LegacyKeywords = many <<~SQL.squish
+  LegacyKeywords = many <<~SQL
     SELECT r.*, f.phrase AS category_title, f.context, f.expires_at, f.action
     FROM custom_filter_keywords r JOIN custom_filters f ON {owned_rule}
     WHERE TRUE /*id*/
@@ -40,45 +40,45 @@ module FilterQueries
   StatusRules = many 'SELECT * FROM custom_filter_statuses WHERE custom_filter_id = ANY(:ids)'
   StatusRules.group_by(:custom_filter_id)
 
-  Keyword = one <<~SQL.squish
+  Keyword = one <<~SQL
     SELECT r.* FROM custom_filter_keywords r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id
   SQL
-  LegacyKeywordForUpdate = one <<~SQL.squish
+  LegacyKeywordForUpdate = one <<~SQL
     SELECT r.*, EXISTS (SELECT 1 FROM custom_filter_keywords sibling WHERE sibling.custom_filter_id = f.id AND sibling.id <> r.id) AS has_siblings
     FROM custom_filter_keywords r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id
   SQL
-  StatusRule = one <<~SQL.squish
+  StatusRule = one <<~SQL
     SELECT r.* FROM custom_filter_statuses r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id
   SQL
 
-  LockKeywordCategory = one <<~SQL.squish
+  LockKeywordCategory = one <<~SQL
     SELECT f.* FROM custom_filter_keywords r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id FOR UPDATE OF f
   SQL
 
-  InsertCategory = one <<~SQL.squish
+  InsertCategory = one <<~SQL
     INSERT INTO custom_filters (account_id, phrase, context, action, expires_at, created_at, updated_at)
     VALUES (:account_id, :title, :context, :action, :expires_at, :now, :now)
     RETURNING *
   SQL
-  UpdateCategory = one <<~SQL.squish
+  UpdateCategory = one <<~SQL
     UPDATE custom_filters SET phrase = :title, context = :context, action = :action, expires_at = :expires_at, updated_at = :now
     WHERE {owned_category} RETURNING *
   SQL
   DeleteCategory = exec 'DELETE FROM custom_filters WHERE {owned_category}'
 
   # Account purge deliberately skips filter effects and lets PostgreSQL cascade.
-  PurgeCategories = exec <<~SQL.squish
+  PurgeCategories = exec <<~SQL
     DELETE FROM custom_filters WHERE id IN (
       SELECT id FROM custom_filters WHERE account_id = :account_id ORDER BY id LIMIT 1000 FOR UPDATE
     )
   SQL
 
-  InsertKeyword = one <<~SQL.squish
+  InsertKeyword = one <<~SQL
     INSERT INTO custom_filter_keywords (custom_filter_id, keyword, whole_word, created_at, updated_at)
     VALUES (:category_id, :keyword, :whole_word, :now, :now)
     RETURNING *
   SQL
-  UpdateKeyword = one <<~SQL.squish
+  UpdateKeyword = one <<~SQL
     UPDATE custom_filter_keywords SET keyword = :keyword, whole_word = :whole_word, updated_at = :now
     WHERE custom_filter_id = :category_id AND id = :id RETURNING *
   SQL
@@ -87,7 +87,7 @@ module FilterQueries
   # Lock the parent before acting on a snapshot validated by the repository.
   # Parent predicates are rechecked by FOR UPDATE after a wait; UPDATE
   # rechecks the target keyword. A miss must be replanned under the lock.
-  UpdateKeywordFromSnapshot = one <<~SQL.squish
+  UpdateKeywordFromSnapshot = one <<~SQL
     WITH locked AS MATERIALIZED (
       SELECT f.id FROM custom_filters f WHERE id = :category_id AND account_id = :account_id
         /*legacy_guard*/ FOR UPDATE
@@ -98,14 +98,14 @@ module FilterQueries
       AND r.keyword IS NOT DISTINCT FROM :previous_keyword AND r.whole_word IS NOT DISTINCT FROM :previous_whole_word
     RETURNING r.*
   SQL
-  UpdateKeywordFromSnapshot.optional(:legacy_guard, <<~SQL.squish)
+  UpdateKeywordFromSnapshot.optional(:legacy_guard, <<~SQL)
     AND phrase IS NOT DISTINCT FROM :title AND context IS NOT DISTINCT FROM :context
     AND action IS NOT DISTINCT FROM :action AND expires_at IS NOT DISTINCT FROM :expires_at
   SQL
 
   # The caller already holds the parent lock. The target's fresh snapshot
   # must still match the validated keyword and confirm it has no siblings.
-  UpdateLegacyCategoryFromSnapshot = one <<~SQL.squish
+  UpdateLegacyCategoryFromSnapshot = one <<~SQL
     WITH target AS MATERIALIZED (
       SELECT r.id, r.keyword, r.whole_word, r.updated_at
       FROM custom_filter_keywords r WHERE r.custom_filter_id = :id AND r.id = :keyword_id
@@ -128,23 +128,23 @@ module FilterQueries
 
   # As with UPDATE above, the parent lock is taken before the DELETE; the
   # target scan cannot delete a rule that disappeared while the lock waited.
-  DeleteOwnedKeyword = exec <<~SQL.squish
+  DeleteOwnedKeyword = exec <<~SQL
     WITH locked AS MATERIALIZED (
       SELECT f.id FROM custom_filter_keywords r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id FOR UPDATE OF f
     )
     DELETE FROM custom_filter_keywords r USING locked WHERE r.custom_filter_id = locked.id AND r.id = :id
   SQL
-  DeleteOwnedStatusRule = exec <<~SQL.squish
+  DeleteOwnedStatusRule = exec <<~SQL
     WITH locked AS MATERIALIZED (
       SELECT f.id FROM custom_filter_statuses r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id FOR UPDATE OF f
     )
     DELETE FROM custom_filter_statuses r USING locked WHERE r.custom_filter_id = locked.id AND r.id = :id
   SQL
 
-  DuplicateStatusRule = value <<~SQL.squish
+  DuplicateStatusRule = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM custom_filter_statuses WHERE status_id = :status_id AND custom_filter_id = :category_id)
   SQL
-  InsertStatusRule = one <<~SQL.squish
+  InsertStatusRule = one <<~SQL
     INSERT INTO custom_filter_statuses (custom_filter_id, status_id, created_at, updated_at)
     VALUES (:category_id, :status_id, :now, :now)
     ON CONFLICT (status_id, custom_filter_id) DO NOTHING

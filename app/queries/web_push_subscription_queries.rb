@@ -3,7 +3,7 @@
 module WebPushSubscriptionQueries
   extend Qsql::Queries
 
-  fragment :columns, <<~SQL.squish
+  fragment :columns, <<~SQL
     id, data, endpoint, key_auth, key_p256dh, standard,
     created_at, updated_at, access_token_id, user_id
   SQL

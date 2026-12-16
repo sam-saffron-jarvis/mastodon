@@ -9,7 +9,7 @@ module AnnouncementMuteQueries
   # The find half of the retired `find_or_create_by!`. The unique index makes
   # this at most one row, and there is no published filter (the serializer's
   # `exists?` had none either).
-  FindId = value(<<~SQL.squish)
+  FindId = value(<<~SQL)
     SELECT id FROM announcement_mutes
     WHERE account_id = :account_id AND announcement_id = :announcement_id
     LIMIT 1
@@ -17,14 +17,14 @@ module AnnouncementMuteQueries
 
   # `create_or_find_by!`'s inside-a-transaction retry: the winner is read under
   # a row lock so a concurrent DELETE cannot make the retry stale.
-  LockedFindId = value(<<~SQL.squish)
+  LockedFindId = value(<<~SQL)
     SELECT id FROM announcement_mutes
     WHERE account_id = :account_id AND announcement_id = :announcement_id
     LIMIT 1
     FOR UPDATE
   SQL
 
-  Exists = value(<<~SQL.squish)
+  Exists = value(<<~SQL)
     SELECT 1 AS one FROM announcement_mutes
     WHERE account_id = :account_id AND announcement_id = :announcement_id
     LIMIT 1
@@ -32,17 +32,17 @@ module AnnouncementMuteQueries
 
   # No ON CONFLICT: a lost uniqueness race must reach the savepoint rollback and
   # the `create_or_find_by!` retry, exactly as the retired model's INSERT did.
-  Insert = value(<<~SQL.squish)
+  Insert = value(<<~SQL)
     INSERT INTO announcement_mutes (account_id, announcement_id, created_at, updated_at)
     VALUES (:account_id, :announcement_id, :now, :now)
     RETURNING id
   SQL
 
-  DeleteForAccount = exec(<<~SQL.squish)
+  DeleteForAccount = exec(<<~SQL)
     DELETE FROM announcement_mutes WHERE account_id = :account_id
   SQL
 
-  DeleteForAnnouncement = exec(<<~SQL.squish)
+  DeleteForAnnouncement = exec(<<~SQL)
     DELETE FROM announcement_mutes WHERE announcement_id = :announcement_id
   SQL
 

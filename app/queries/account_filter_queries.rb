@@ -3,7 +3,7 @@
 module AccountFilterQueries
   extend Qsql::Queries
 
-  fragment :matching, <<~SQL.squish
+  fragment :matching, <<~SQL
     FROM accounts a
     WHERE a.id <> -99 /*origin*/ /*domain*/ /*status*/ /*username*/ /*display_name*/
       /*email*/ /*ip*/ /*invited_by*/ /*role_ids*/
@@ -21,7 +21,7 @@ module AccountFilterQueries
       .optional(:active, status: 'AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL')
       .optional(:pending, status: 'AND EXISTS (SELECT 1 FROM users u WHERE u.account_id = a.id AND NOT u.approved)')
       .optional(:suspended, status: 'AND a.suspended_at IS NOT NULL')
-      .optional(:disabled, status: <<~SQL.squish)
+      .optional(:disabled, status: <<~SQL)
         AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
         AND EXISTS (SELECT 1 FROM users u WHERE u.account_id = a.id AND u.disabled)
       SQL
@@ -40,7 +40,7 @@ module AccountFilterQueries
     .optional(:offset, 'OFFSET :offset')
     .optional(:recent, order: 'ORDER BY a.id DESC')
     .optional(:ascending, order: 'ORDER BY a.id ASC')
-    .optional(:by_activity, order: <<~SQL.squish)
+    .optional(:by_activity, order: <<~SQL)
       ORDER BY COALESCE((SELECT u.current_sign_in_at FROM users u WHERE u.account_id = a.id),
                         (SELECT st.last_status_at FROM account_stats st WHERE st.account_id = a.id),
                         to_timestamp(0)) DESC, a.id DESC

@@ -3,7 +3,7 @@
 module OEmbedStatusQueries
   extend Qsql::Queries
 
-  Find = one(<<~SQL.squish).row do
+  Find = one(<<~SQL).row do
     SELECT id, account_id, visibility NOT IN (0, 1) AS hidden
     FROM statuses
     WHERE id = :id AND deleted_at IS NULL

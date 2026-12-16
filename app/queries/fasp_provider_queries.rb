@@ -3,7 +3,7 @@
 module FaspProviderQueries
   extend Qsql::Queries
 
-  fragment :columns, <<~SQL.squish
+  fragment :columns, <<~SQL
     id, base_url, confirmed, contact_email, delivery_last_failed_at,
     fediverse_account, name, privacy_policy, provider_public_key_pem,
     remote_identifier, server_private_key_pem, sign_in_url, created_at, updated_at

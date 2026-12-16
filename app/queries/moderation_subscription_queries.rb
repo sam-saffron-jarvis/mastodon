@@ -3,7 +3,7 @@
 module ModerationSubscriptionQueries
   extend Qsql::Queries
 
-  fragment :columns, <<~SQL.squish
+  fragment :columns, <<~SQL
     id, apply_automatically, last_synced_at, list_action, name,
     override_unattributed, preserve_relationships, priority,
     retract_automatically, type, url, created_at, updated_at

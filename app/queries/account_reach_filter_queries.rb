@@ -9,17 +9,17 @@ module AccountReachFilterQueries
   UnsaturatedIdForAccount = value 'SELECT id FROM account_reach_filters WHERE account_id = :account_id AND saturated = FALSE'
   IdExists = value 'SELECT id FROM account_reach_filters WHERE id = :id'
   Count = value 'SELECT count(*) FROM account_reach_filters r'
-  Insert = one <<~SQL.squish
+  Insert = one <<~SQL
     INSERT INTO account_reach_filters (account_id, bloom_filter, salt, saturated, created_at, updated_at)
     VALUES (:account_id, decode(:bloom_filter_hex, 'hex'), :salt, :saturated, :created_at, :updated_at)
     RETURNING id, created_at, updated_at
   SQL
-  InsertWithId = one <<~SQL.squish
+  InsertWithId = one <<~SQL
     INSERT INTO account_reach_filters (id, account_id, bloom_filter, salt, saturated, created_at, updated_at)
     VALUES (:id, :account_id, decode(:bloom_filter_hex, 'hex'), :salt, :saturated, :created_at, :updated_at)
     RETURNING id, created_at, updated_at
   SQL
-  UpdateAll = one <<~SQL.squish
+  UpdateAll = one <<~SQL
     UPDATE account_reach_filters SET account_id = :account_id, bloom_filter = decode(:bloom_filter_hex, 'hex'),
       salt = :salt, saturated = :saturated, updated_at = :updated_at
     WHERE id = :id RETURNING id, updated_at

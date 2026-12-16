@@ -12,17 +12,17 @@ module DoorkeeperQueries
     WebApp = one 'SELECT to_jsonb(a) AS attributes FROM oauth_applications a WHERE a.superapp ORDER BY a.id LIMIT 1'
     ByCreationTime = many 'SELECT to_jsonb(a) AS attributes FROM oauth_applications a ORDER BY a.created_at, a.id'
     CountOwned = value "SELECT COUNT(*) FROM oauth_applications WHERE owner_type = 'User' AND owner_id = :owner_id"
-    OwnedPage = many <<~SQL.squish
+    OwnedPage = many <<~SQL
       SELECT to_jsonb(a) AS attributes FROM oauth_applications a
       WHERE a.owner_type = 'User' AND a.owner_id = :owner_id
       ORDER BY a.id DESC LIMIT :limit OFFSET :offset
     SQL
-    FindOwned = one <<~SQL.squish
+    FindOwned = one <<~SQL
       SELECT to_jsonb(a) AS attributes FROM oauth_applications a
       WHERE a.owner_type = 'User' AND a.owner_id = :owner_id AND a.id = :id
     SQL
     CountAll = value 'SELECT COUNT(*) AS count FROM oauth_applications a'
-    AuthorizedFor = many <<~SQL.squish
+    AuthorizedFor = many <<~SQL
       SELECT to_jsonb(a) AS attributes FROM oauth_applications a
       WHERE EXISTS (
         SELECT 1 FROM oauth_access_tokens t
@@ -32,17 +32,17 @@ module DoorkeeperQueries
     SQL
     ExistsUid = value 'SELECT 1 AS one FROM oauth_applications WHERE uid = :uid /*except_id*/ LIMIT 1'
     ExistsUid.optional(:except_id, 'AND id <> :id')
-    Insert = one <<~SQL.squish
+    Insert = one <<~SQL
       INSERT INTO oauth_applications (confidential, created_at, name, owner_id, owner_type, redirect_uri, scopes, secret, superapp, uid, updated_at, website)
       VALUES (:confidential, :created_at, :name, :owner_id, :owner_type, :redirect_uri, :scopes, :secret, :superapp, :uid, :updated_at, :website)
       RETURNING id, created_at, updated_at
     SQL
-    InsertWithId = one <<~SQL.squish
+    InsertWithId = one <<~SQL
       INSERT INTO oauth_applications (id, confidential, created_at, name, owner_id, owner_type, redirect_uri, scopes, secret, superapp, uid, updated_at, website)
       VALUES (:id, :confidential, :created_at, :name, :owner_id, :owner_type, :redirect_uri, :scopes, :secret, :superapp, :uid, :updated_at, :website)
       RETURNING id, created_at, updated_at
     SQL
-    UpdateAll = one <<~SQL.squish
+    UpdateAll = one <<~SQL
       UPDATE oauth_applications SET
         confidential = CASE WHEN 'confidential' = ANY(:changed::text[]) THEN :confidential ELSE confidential END,
         name = CASE WHEN 'name' = ANY(:changed::text[]) THEN :name ELSE name END,
@@ -67,12 +67,12 @@ module DoorkeeperQueries
     FindForUpdate = one 'SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t WHERE t.id = :id FOR UPDATE'
     FindByToken = one 'SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t WHERE t.token = :token LIMIT 1'
     FindByRefreshToken = one 'SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t WHERE t.refresh_token = :refresh_token LIMIT 1'
-    FirstForOwner = one <<~SQL.squish
+    FirstForOwner = one <<~SQL
       SELECT to_jsonb(t) AS attributes FROM oauth_access_tokens t
       WHERE t.application_id = :application_id AND t.resource_owner_id = :resource_owner_id
       ORDER BY t.id LIMIT 1
     SQL
-    LastUsedByApplication = many <<~SQL.squish
+    LastUsedByApplication = many <<~SQL
       SELECT t.application_id AS application_id, MAX(t.last_used_at) AS last_used_at
       FROM oauth_access_tokens t
       WHERE t.resource_owner_id = :resource_owner_id AND t.last_used_at IS NOT NULL
@@ -82,19 +82,19 @@ module DoorkeeperQueries
     ExistsToken.optional(:except_id, 'AND id <> :id')
     ExistsRefresh = value 'SELECT 1 AS one FROM oauth_access_tokens WHERE refresh_token = :refresh_token /*except_id*/ LIMIT 1'
     ExistsRefresh.optional(:except_id, 'AND id <> :id')
-    Insert = one <<~SQL.squish
+    Insert = one <<~SQL
       INSERT INTO oauth_access_tokens (application_id, created_at, expires_in, last_used_at, last_used_ip, refresh_token, resource_owner_id, revoked_at, scopes, token)
       VALUES (:application_id, :created_at, :expires_in, :last_used_at, :last_used_ip::text::inet, :refresh_token, :resource_owner_id, :revoked_at, :scopes, :token)
       RETURNING id, created_at
     SQL
-    InsertWithId = one <<~SQL.squish
+    InsertWithId = one <<~SQL
       INSERT INTO oauth_access_tokens (id, application_id, created_at, expires_in, last_used_at, last_used_ip, refresh_token, resource_owner_id, revoked_at, scopes, token)
       VALUES (:id, :application_id, :created_at, :expires_in, :last_used_at, :last_used_ip::text::inet, :refresh_token, :resource_owner_id, :revoked_at, :scopes, :token)
       RETURNING id, created_at
     SQL
     # Keep concurrent revocations and credential changes when a stale token
     # instance records last use or updates another unrelated attribute.
-    UpdateAll = one <<~SQL.squish
+    UpdateAll = one <<~SQL
       UPDATE oauth_access_tokens SET
         application_id = CASE WHEN 'application_id' = ANY(:changed::text[]) THEN :application_id ELSE application_id END,
         created_at = CASE WHEN 'created_at' = ANY(:changed::text[]) THEN :created_at ELSE created_at END,
@@ -119,24 +119,24 @@ module DoorkeeperQueries
     Find = one 'SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g WHERE g.id = :id LIMIT 1'
     FindForUpdate = one 'SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g WHERE g.id = :id FOR UPDATE'
     FindByToken = one 'SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g WHERE g.token = :token LIMIT 1'
-    LatestForOwner = one <<~SQL.squish
+    LatestForOwner = one <<~SQL
       SELECT to_jsonb(g) AS attributes FROM oauth_access_grants g
       WHERE g.application_id = :application_id AND g.resource_owner_id = :resource_owner_id
       ORDER BY g.id DESC LIMIT 1
     SQL
     ExistsToken = value 'SELECT 1 AS one FROM oauth_access_grants WHERE token = :token /*except_id*/ LIMIT 1'
     ExistsToken.optional(:except_id, 'AND id <> :id')
-    Insert = one <<~SQL.squish
+    Insert = one <<~SQL
       INSERT INTO oauth_access_grants (application_id, code_challenge, code_challenge_method, created_at, expires_in, redirect_uri, resource_owner_id, revoked_at, scopes, token)
       VALUES (:application_id, :code_challenge, :code_challenge_method, :created_at, :expires_in, :redirect_uri, :resource_owner_id, :revoked_at, :scopes, :token)
       RETURNING id, created_at
     SQL
-    InsertWithId = one <<~SQL.squish
+    InsertWithId = one <<~SQL
       INSERT INTO oauth_access_grants (id, application_id, code_challenge, code_challenge_method, created_at, expires_in, redirect_uri, resource_owner_id, revoked_at, scopes, token)
       VALUES (:id, :application_id, :code_challenge, :code_challenge_method, :created_at, :expires_in, :redirect_uri, :resource_owner_id, :revoked_at, :scopes, :token)
       RETURNING id, created_at
     SQL
-    UpdateAll = one <<~SQL.squish
+    UpdateAll = one <<~SQL
       UPDATE oauth_access_grants SET
         application_id = CASE WHEN 'application_id' = ANY(:changed::text[]) THEN :application_id ELSE application_id END,
         code_challenge = CASE WHEN 'code_challenge' = ANY(:changed::text[]) THEN :code_challenge ELSE code_challenge END,
@@ -151,14 +151,14 @@ module DoorkeeperQueries
     SQL
     Delete = exec 'DELETE FROM oauth_access_grants WHERE id = :id'
     DeleteByApplicationId = exec 'DELETE FROM oauth_access_grants WHERE application_id = :application_id'
-    DeleteExpired = exec <<~SQL.squish
+    DeleteExpired = exec <<~SQL
       DELETE FROM oauth_access_grants WHERE id IN (
         SELECT id FROM oauth_access_grants
         WHERE expires_in IS NOT NULL AND created_at + MAKE_INTERVAL(secs => expires_in) < :now
         ORDER BY id LIMIT :batch_size
       )
     SQL
-    DeleteRevoked = exec <<~SQL.squish
+    DeleteRevoked = exec <<~SQL
       DELETE FROM oauth_access_grants WHERE id IN (
         SELECT id FROM oauth_access_grants WHERE revoked_at < :now ORDER BY id LIMIT :batch_size
       )

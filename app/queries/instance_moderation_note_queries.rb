@@ -26,7 +26,7 @@ module InstanceModerationNoteQueries
   # sequence value), the same timestamp for both timestamp columns unless the
   # caller assigned one, and no ON CONFLICT, so a constraint violation still
   # reaches the caller as the translated ActiveRecord error.
-  Insert = value <<~SQL.squish
+  Insert = value <<~SQL
     INSERT INTO instance_moderation_notes (account_id, content, created_at, domain, updated_at)
     VALUES (:account_id, :content, :created_at, :domain, :updated_at)
     RETURNING id

@@ -3,7 +3,7 @@
 module AccountRelationshipSeveranceEventQueries
   extend Qsql::Queries
 
-  fragment :event_with_details, <<~SQL.squish
+  fragment :event_with_details, <<~SQL
     SELECT to_jsonb(e) AS attributes, to_jsonb(details) AS event_details
     FROM account_relationship_severance_events e
     JOIN relationship_severance_events details ON details.id = e.relationship_severance_event_id
@@ -15,7 +15,7 @@ module AccountRelationshipSeveranceEventQueries
   First = one '{event_with_details} ORDER BY e.id ASC LIMIT 1'
 
   # Take both counts from the same snapshot as the inserted account event.
-  fragment :account_counts, <<~SQL.squish
+  fragment :account_counts, <<~SQL
     FROM (
       SELECT count(*) FILTER (WHERE direction = 0) AS followers_count,
              count(*) FILTER (WHERE direction = 1) AS following_count

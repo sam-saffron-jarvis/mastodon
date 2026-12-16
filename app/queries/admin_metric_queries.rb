@@ -15,10 +15,10 @@ module AdminMetricQueries
          + (SELECT COALESCE(SUM(file_file_size), 0) FROM site_uploads) AS bytes
   SQL
 
-  fragment :domain, <<~SQL.squish
+  fragment :domain, <<~SQL
     (a.domain = :domain OR (:include_subdomains::boolean AND right(a.domain, length(:domain::text) + 1) = '.' || :domain::text))
   SQL
-  fragment :axis, <<~SQL.squish
+  fragment :axis, <<~SQL
     generate_series(:start_at::date::timestamp, :end_at::date::timestamp, '1 day') AS d(day)
   SQL
 

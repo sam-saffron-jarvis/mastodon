@@ -8,17 +8,17 @@ module Relationships
       fragment :fields, 'id, account_id, target_account_id, uri, created_at, updated_at'
 
       ExistsPair = value 'SELECT 1 AS one FROM blocks WHERE account_id = :account_id AND target_account_id = :target_account_id LIMIT 1'
-      Insert = one <<~SQL.squish
+      Insert = one <<~SQL
         INSERT INTO blocks (uri, created_at, updated_at, account_id, target_account_id)
         VALUES (:uri, :created_at, :updated_at, :account_id, :target_account_id)
         RETURNING id, created_at, updated_at
       SQL
-      InsertWithId = one <<~SQL.squish
+      InsertWithId = one <<~SQL
         INSERT INTO blocks (id, uri, created_at, updated_at, account_id, target_account_id)
         VALUES (:id, :uri, :created_at, :updated_at, :account_id, :target_account_id)
         RETURNING id, created_at, updated_at
       SQL
-      UpdateAll = one <<~SQL.squish
+      UpdateAll = one <<~SQL
         UPDATE blocks SET uri = :uri, updated_at = :updated_at, account_id = :account_id, target_account_id = :target_account_id
         WHERE id = :id RETURNING id, updated_at
       SQL

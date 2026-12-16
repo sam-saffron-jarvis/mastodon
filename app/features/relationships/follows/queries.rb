@@ -7,11 +7,11 @@ module Relationships
 
       fragment :follow_columns, 'f.id, f.languages, f.notify, f.show_reblogs, f.uri, f.created_at, f.updated_at, f.account_id, f.target_account_id'
 
-      fragment :follower_accounts, <<~SQL.squish
+      fragment :follower_accounts, <<~SQL
         FROM follows f JOIN accounts a ON a.id = f.account_id
         WHERE f.target_account_id = :account_id AND a.requested_deletion_at IS NULL
       SQL
-      fragment :followed_accounts, <<~SQL.squish
+      fragment :followed_accounts, <<~SQL
         FROM follows f JOIN accounts a ON a.id = f.target_account_id
         WHERE f.account_id = :account_id AND a.requested_deletion_at IS NULL
       SQL

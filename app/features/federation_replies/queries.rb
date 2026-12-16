@@ -11,7 +11,7 @@ module FederationReplies
       ORDER BY s.id ASC LIMIT :limit
     SQL
     Page.optional(:self_replies, author: 'AND s.account_id = :account_id')
-        .optional(:other_replies, author: <<~SQL.squish)
+        .optional(:other_replies, author: <<~SQL)
           AND s.account_id <> :account_id AND EXISTS (
             SELECT 1 FROM accounts a WHERE a.id = s.account_id
               AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL

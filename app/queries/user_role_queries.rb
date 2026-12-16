@@ -26,12 +26,12 @@ module UserRoleQueries
     "#{column} = CASE WHEN '#{column}' = ANY(:changed::text[]) THEN :#{column} ELSE #{column} END"
   end.join(', ').freeze
 
-  UpdateAll = one <<~SQL.squish
+  UpdateAll = one <<~SQL
     UPDATE user_roles SET #{UpdateAssignments}
     WHERE id = :id RETURNING id, updated_at
   SQL
 
-  EnsureEveryone = one <<~SQL.squish
+  EnsureEveryone = one <<~SQL
     INSERT INTO user_roles (id, permissions, position, created_at, updated_at)
     VALUES (-99, :permissions, :position, :now, :now)
     ON CONFLICT (id) DO NOTHING

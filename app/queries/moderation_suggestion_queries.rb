@@ -9,7 +9,7 @@ module ModerationSuggestionQueries
   FindByTarget = one "SELECT #{COLUMNS} FROM moderation_suggestions WHERE target_type = :target_type AND target_key = :target_key AND action = :action LIMIT 1"
   Count = value 'SELECT COUNT(*) FROM moderation_suggestions'
 
-  fragment :review_rows, <<~SQL.squish
+  fragment :review_rows, <<~SQL
     SELECT #{COLUMNS.split(', ').map { |column| "s.#{column}" }.join(', ')}, to_jsonb(ms) AS subscription
     FROM moderation_suggestions s LEFT JOIN moderation_subscriptions ms ON ms.id = s.moderation_subscription_id
   SQL

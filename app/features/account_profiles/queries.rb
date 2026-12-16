@@ -15,7 +15,7 @@ module AccountProfiles
 
     # Page the relationship, not the profile. Filter the viewer's exclusions
     # before LIMIT so hidden rows do not strand the following page.
-    fragment :edge_columns, <<~SQL.squish
+    fragment :edge_columns, <<~SQL
       f.id AS follow_id, to_jsonb(a) - 'private_key' AS account_attributes, to_jsonb(stats) AS stat_attributes
     SQL
     Followers = many <<~SQL
@@ -80,7 +80,7 @@ module AccountProfiles
       .optional(:only_media, 'AND EXISTS (SELECT 1 FROM media_attachments m WHERE m.status_id = s.id AND m.account_id = s.account_id)')
       .optional(:tagged, 'AND EXISTS (SELECT 1 FROM statuses_tags st WHERE st.status_id = s.id AND st.tag_id = :tag_id)')
 
-    fragment :account_status_filter, <<~SQL.squish
+    fragment :account_status_filter, <<~SQL
       FROM statuses s
       WHERE s.account_id = :account_id
         /*kept*/ /*visibilities*/

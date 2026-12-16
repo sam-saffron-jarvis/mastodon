@@ -16,7 +16,7 @@ module Admin
     CountForAction = value 'SELECT COUNT(*) FROM admin_action_logs WHERE action = :action'
     CountForTarget = value 'SELECT COUNT(*) FROM admin_action_logs WHERE target_type = :target_type AND target_id = :target_id'
 
-    fragment :actors, <<~SQL.squish
+    fragment :actors, <<~SQL
       FROM accounts a WHERE EXISTS (SELECT 1 FROM admin_action_logs l WHERE l.account_id = a.id)
       ORDER BY a.username ASC, a.id DESC
     SQL
@@ -24,7 +24,7 @@ module Admin
     Actors = many 'SELECT a.id, a.username {actors}'
     ActorAccounts = many "SELECT to_jsonb(a) - 'private_key' AS account_attributes {actors}"
 
-    fragment :review_filter, <<~SQL.squish
+    fragment :review_filter, <<~SQL
       FROM admin_action_logs WHERE TRUE /*by_actor*/ /*by_action_type*/ /*about_account*/
         /*about_domain*/ /*about_tag*/ /*from_subscription*/
     SQL
@@ -34,7 +34,7 @@ module Admin
     [ReviewCount, ReviewPage].each do |query|
       query.optional(:by_actor, 'AND account_id = :account_id')
         .optional(:by_action_type, 'AND action = :action AND target_type = :action_target_type')
-        .optional(:about_account, <<~SQL.squish)
+        .optional(:about_account, <<~SQL)
           AND ((target_type = 'Account' AND target_id = :target_account_id)
             OR (target_type = 'User' AND target_id IN (SELECT id FROM users WHERE account_id = :target_account_id)))
         SQL

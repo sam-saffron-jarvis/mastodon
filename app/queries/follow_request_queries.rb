@@ -75,7 +75,7 @@ module FollowRequestQueries
     DELETE FROM follow_requests WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id
       AND uri IS NOT DISTINCT FROM :uri
   SQL
-  PurgeIds = column <<~SQL.squish
+  PurgeIds = column <<~SQL
     SELECT id FROM follow_requests WHERE account_id = :account_id
     /*after*/ ORDER BY id LIMIT 1000
   SQL
