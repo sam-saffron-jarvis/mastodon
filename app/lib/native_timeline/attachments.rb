@@ -5,7 +5,6 @@ module NativeTimeline
     include RoutingHelper
 
     EMPTY = [].freeze
-    MEDIA_LIMIT = 4
     MEDIA_TYPES = %w(image gifv video unknown audio).freeze
     CARD_TYPES = %w(link photo video rich).freeze
 
@@ -54,14 +53,7 @@ module NativeTimeline
       rows = media_rows(status)
       return EMPTY if rows.empty?
 
-      ids = status.ordered_media_attachment_ids
-      ordered = if ids.nil?
-                  rows.sort_by(&:id)
-                else
-                  by_id = rows.index_by(&:id)
-                  ids.filter_map { |id| by_id[id] }
-                end
-      ordered.take(MEDIA_LIMIT)
+      StatusContent.ordered_media(rows, status.ordered_media_attachment_ids)
     end
 
     def media(status)

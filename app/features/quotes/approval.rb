@@ -1,6 +1,16 @@
 # frozen_string_literal: true
 
 module Quotes::Approval
+  def self.for_account(status, viewer, policy, follow_source:)
+    decision(status, viewer&.id, policy) do |group|
+      if group == :followers
+        viewer.following?(status.account, source: follow_source)
+      else
+        status.account.following?(viewer, source: follow_source)
+      end
+    end
+  end
+
   # Both the model and preloaded timeline use the same policy. Ask the caller
   # only for the follow directions we need, at most once per decision.
   def self.decision(status, viewer_id, policy)

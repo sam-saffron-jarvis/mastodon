@@ -22,12 +22,7 @@ module Status::SearchConcern
   end
 
   def searchable_text
-    [
-      spoiler_text,
-      FormattingHelper.extract_status_plain_text(self),
-      preloadable_poll&.options&.join("\n\n"),
-      ordered_media_attachments.map(&:description).join("\n\n"),
-    ].compact.join("\n\n")
+    StatusContent.searchable_text(self)
   end
 
   def searchable_properties

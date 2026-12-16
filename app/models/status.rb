@@ -664,21 +664,11 @@ class Status
   def emojis(source: nil)
     return @emojis if defined?(@emojis)
 
-    fields = [spoiler_text, text]
-    poll = preloadable_poll
-    fields += poll.options unless poll.nil?
-
-    @emojis = CustomEmoji.from_text(fields.join(' '), account.domain, source:)
+    @emojis = StatusContent.emojis(self, source:)
   end
 
   def ordered_media_attachments
-    rows = media_attachments
-    if ordered_media_attachment_ids.nil?
-      rows.sort_by(&:id)
-    else
-      map = rows.index_by(&:id)
-      ordered_media_attachment_ids.filter_map { |media_attachment_id| map[media_attachment_id] }
-    end.take(MEDIA_ATTACHMENTS_LIMIT)
+    StatusContent.ordered_media(media_attachments, ordered_media_attachment_ids)
   end
 
   def replies_count
@@ -751,13 +741,7 @@ class Status
   end
 
   def quote_policy_for_account(other_account, follow_source: nil)
-    Quotes::Approval.decision(self, other_account&.id, quote_interaction_policy) do |group|
-      if group == :followers
-        other_account.following?(account, source: follow_source)
-      else
-        account.following?(other_account, source: follow_source)
-      end
-    end
+    Quotes::Approval.for_account(self, other_account, quote_interaction_policy, follow_source:)
   end
 
   # --- class methods ---
