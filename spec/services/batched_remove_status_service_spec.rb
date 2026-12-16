@@ -64,7 +64,7 @@ RSpec.describe BatchedRemoveStatusService, :inline_jobs do
   def feed_ids_for(account)
     HomeFeed
       .new(account)
-      .get(10)
-      .pluck(:id)
+      .kept_rows(10)
+      .map(&:id)
   end
 end

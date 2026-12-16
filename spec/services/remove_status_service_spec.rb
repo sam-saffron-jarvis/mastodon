@@ -52,8 +52,8 @@ RSpec.describe RemoveStatusService, :inline_jobs do
     def home_feed_ids(personage)
       HomeFeed
         .new(personage)
-        .get(10)
-        .pluck(:id)
+        .kept_rows(10)
+        .map(&:id)
     end
 
     def remove_status_from_notifications
