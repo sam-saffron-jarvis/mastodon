@@ -16,6 +16,11 @@ module StatusCleanup::Queries
     WHERE enabled AND id = ANY(:ids::bigint[]) ORDER BY id
   SQL
   Count = value 'SELECT count(*) FROM account_statuses_cleanup_policies p'
+  OldDiscardedStatusIds = column <<~SQL
+    SELECT id FROM statuses WHERE deleted_at <= :cutoff /*after*/ ORDER BY id LIMIT :limit
+  SQL
+  OldDiscardedStatusIds.optional(:after, 'AND id > :after_id')
+
   StatusesToDelete = many <<~SQL.squish
     SELECT to_jsonb(s) AS attributes FROM statuses s
     WHERE s.account_id = :account_id AND s.deleted_at IS NULL

@@ -19,12 +19,6 @@ module StatusGraphQueries
     WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
   SQL
 
-  FindStatusesAny = many(<<~SQL).skip_if_empty(:ids)
-    SELECT s.* FROM statuses s WHERE s.id = ANY(:ids::bigint[])
-  SQL
-
-  # Explicit one-shot condition shapes. These keep their predicates in SQL,
-  # never as an ActiveRecord relation or dynamic SQL builder.
   StatusesByIds = many(<<~SQL).skip_if_empty(:ids)
     SELECT s.* FROM statuses s
     WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
@@ -51,12 +45,6 @@ module StatusGraphQueries
   TagUnreviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NULL ORDER BY id DESC'
   TagMatchesName = many 'SELECT * FROM tags WHERE lower(name) LIKE lower(:pattern) ORDER BY id DESC'
   TagNotFeaturedBy = many 'SELECT * FROM tags WHERE id NOT IN (SELECT tag_id FROM featured_tags WHERE account_id = :account_id) ORDER BY id DESC'
-  StatusesByAccountIncludingDiscarded = many <<~SQL
-    SELECT s.* FROM statuses s
-    WHERE s.account_id = :account_id
-    ORDER BY s.id DESC LIMIT :limit
-  SQL
-
   AccountFeedStatuses = many <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.account_id = :account_id AND s.deleted_at IS NULL
@@ -201,11 +189,6 @@ module StatusGraphQueries
 
   LockStatus = one 'SELECT * FROM statuses WHERE id = :id FOR UPDATE'
 
-  OldDiscardedStatusIds = column <<~SQL
-    SELECT id FROM statuses WHERE deleted_at <= :cutoff /*after*/ ORDER BY id LIMIT :limit
-  SQL
-  OldDiscardedStatusIds.optional(:after, 'AND id > :after_id')
-
   UpdateStatusPollId = exec 'UPDATE statuses SET poll_id = :poll_id WHERE id = :id'
 
   UpdateStatusConversation = exec 'UPDATE statuses SET conversation_id = :conversation_id WHERE id = :id'
@@ -335,14 +318,6 @@ module StatusGraphQueries
 
   MediaForAccount = many <<~SQL
     SELECT * FROM media_attachments WHERE account_id = :account_id ORDER BY id ASC
-  SQL
-
-  MentionExistsForAccount = value <<~SQL
-    SELECT EXISTS (SELECT 1 FROM mentions WHERE account_id = :account_id AND status_id = :status_id AND NOT silent)
-  SQL
-
-  StatusMentions = many <<~SQL
-    SELECT m.* FROM mentions m WHERE m.status_id = ANY(:ids::bigint[]) AND NOT m.silent ORDER BY m.id
   SQL
 
   FindConversation = one 'SELECT * FROM conversations WHERE id = :id'

@@ -50,6 +50,23 @@ RSpec.describe Scheduler::UserCleanupScheduler do
       expect(WebauthnCredential.count_for_user(old_unconfirmed_user.id)).to eq(1)
     end
 
+    it 'queues only expired discarded posts in ID order, including the cutoff', :aggregate_failures do
+      now = Time.current.floor
+      cutoff = now - described_class::DISCARDED_STATUSES_MAX_AGE_DAYS.days
+      owner = confirmed_user.account
+      first = Fabricate(:status, account: owner, deleted_at: cutoff - 1.second)
+      second = Fabricate(:status, account: owner, deleted_at: cutoff)
+      Fabricate(:status, account: owner, deleted_at: cutoff + 1.second)
+      Fabricate(:status, account: owner)
+      stub_const('StatusCleanup::Discarded::BATCH_SIZE', 1)
+      RemovalWorker.clear
+
+      travel_to(now) { subject.perform }
+
+      jobs = RemovalWorker.jobs.pluck('args')
+      expect(jobs).to eq([first.id, second.id].map { |id| [id, { 'immediate' => true, 'skip_streaming' => true }] })
+    end
+
     it 'expires only old unconfirmed email subscriptions, including at the cutoff', :aggregate_failures do
       now = Time.current.floor
       cutoff = now - described_class::UNCONFIRMED_ACCOUNTS_MAX_AGE_DAYS.days
