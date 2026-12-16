@@ -13,10 +13,12 @@ module Reblogs::Persistence
   end
 
   def find_or_create(account, original, after_commit:)
-    Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
-      existing = owned_kept(db, account.id, original.id)
-      next existing if existing
+    # A replay does not write. Avoid an explicit transaction on the standalone
+    # writer; the insert still validates uniqueness against the live pair.
+    existing = find_owned(account.id, original.id)
+    return existing if existing
 
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
       boost = Status.create!(account:, reblog: original, **yield)
       transaction.after_commit { after_commit.call(boost) }
       boost

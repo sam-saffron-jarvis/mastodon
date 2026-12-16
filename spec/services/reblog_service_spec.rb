@@ -57,6 +57,45 @@ RSpec.describe ReblogService do
   context 'with committed records', :clean_committed_records, use_transactional_tests: false, feature: :fasp do
     let(:original) { Fabricate(:status) }
 
+    include_context 'with the standalone writer'
+
+    it 'returns an existing boost with one owned read and no write transaction', :aggregate_failures do
+      boost = subject.call(alice, original, with_rate_limit: true)
+      before_jobs = DistributionWorker.jobs.size
+
+      with_standalone_writer do |source|
+        expect(source).not_to receive(:transaction)
+        expect(Reblogs::Queries::OwnedKept).to receive(:call).with(anything, account_id: alice.id, reblog_of_id: original.id).once.and_call_original
+        expect(subject.call(alice, original, with_rate_limit: true)).to eq(boost)
+      end
+
+      expect(DistributionWorker.jobs.size).to eq(before_jobs)
+      expect(remaining).to eq('299')
+    end
+
+    it 'does not replay or charge the loser when a real boost commits after the read', :aggregate_failures do
+      actor_id = alice.id
+      original_id = original.id
+      winner = nil
+      request_thread = Thread.current
+      allow(Reblogs::Queries::OwnedKept).to receive(:call).and_wrap_original do |read, db, **binds|
+        read.call(db, **binds).tap do
+          if Thread.current == request_thread && !winner
+            winner = on_separate_database_connection(ApplicationRecord) do
+              described_class.new.call(Account.find(actor_id), Status.find(original_id), with_rate_limit: true)
+            end
+          end
+        end
+      end
+      expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
+
+      expect { subject.call(alice, original, with_rate_limit: true) }
+        .to raise_error(Mastodon::Persistence::RecordInvalid) { |error| expect(error.record.errors.details).to include(reblog: [{ error: :taken }]) }
+      expect(original.reblogs.map(&:id)).to eq([winner.id])
+      expect(DistributionWorker).to have_enqueued_sidekiq_job(winner.id).once
+      expect(remaining).to eq('299')
+    end
+
     it 'does not charge twice or repeat lifecycle jobs on an existing boost', :aggregate_failures do
       original
       boost = nil
