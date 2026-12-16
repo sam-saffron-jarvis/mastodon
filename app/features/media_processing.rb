@@ -10,7 +10,7 @@ module MediaProcessing
     media.reprocess_original!(row)
     raise Mastodon::Persistence::RecordInvalid, media unless media.valid?
 
-    write(Queries::CompleteProcessing, media.id, processing: state(:complete), **original_binds(media)) { media.flush_attachments }
+    write(Queries::SaveOriginal, media.id, processing: state(:complete), **original_binds(media)) { media.flush_attachments }
     true
   end
 
@@ -18,7 +18,7 @@ module MediaProcessing
   # Its copy predates the transcode and must not restore caption, thumbnail,
   # focus or post linkage from the start of the job.
   def save_original(db, media)
-    Queries::SaveOriginal.call(db, id: media.id, updated_at: media.updated_at.getutc.floor(6), blurhash: media.blurhash, **original_binds(media))
+    Queries::SaveOriginal.call(db, id: media.id, updated_at: media.updated_at.getutc.floor(6), processing: nil, **original_binds(media))
   end
 
   def original_binds(media)

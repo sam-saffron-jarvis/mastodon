@@ -170,6 +170,51 @@ RSpec.describe 'Media' do
         expect { subject }.to change { media.reload.description }.from('old').to('Lorem ipsum!!!')
       end
 
+      it 'does not put a finished transcode back in the queue when editing its caption' do
+        media.update!(processing: :queued)
+        allow(MediaAttachment).to receive(:find_owned!).and_wrap_original do |lookup, *args, **options|
+          lookup.call(*args, **options).tap do
+            media.update!(processing: :complete, file_meta: { 'original' => { 'width' => 640 } }, file_file_size: 1234)
+          end
+        end
+
+        subject
+
+        expect(response).to have_http_status(200)
+        expect(media.reload).to have_attributes(description: params[:description], processing: 'complete', file_file_size: 1234)
+        expect(response.parsed_body.dig('meta', 'original', 'width')).to eq(640)
+      end
+
+      it 'does not detach a post linked after the ownership check' do
+        post = Fabricate(:status, account: user.account)
+        allow(MediaAttachment).to receive(:find_owned!).and_wrap_original do |lookup, *args, **options|
+          lookup.call(*args, **options).tap { media.update_column(:status_id, post.id) }
+        end
+
+        subject
+
+        expect(response).to have_http_status(404)
+        expect(media.reload).to have_attributes(status_id: post.id, description: 'old')
+      end
+
+      context 'with focus coordinates' do
+        let(:params) { { focus: '0.25,-0.5' } }
+
+        it 'merges focus into the latest metadata without restoring an earlier caption' do
+          allow(MediaAttachment).to receive(:find_owned!).and_wrap_original do |lookup, *args, **options|
+            lookup.call(*args, **options).tap do
+              media.update!(description: 'new', file_meta: { 'original' => { 'width' => 100 } })
+            end
+          end
+
+          subject
+
+          expect(response).to have_http_status(200)
+          expect(media.reload.description).to eq('new')
+          expect(media.file_meta).to eq('focus' => { 'x' => 0.25, 'y' => -0.5 }, 'original' => { 'width' => 100 })
+        end
+      end
+
       context 'when the media is attached to a status' do
         let(:status) { Fabricate(:status, account: user.account) }
 

@@ -21,7 +21,7 @@ class Api::V1::MediaController < Api::BaseController
   end
 
   def update
-    @media_attachment.update!(updateable_media_attachment_params)
+    @media_attachment = MediaUploads::Edit.call(@media_attachment, updateable_media_attachment_params)
     render json: @media_attachment, serializer: REST::MediaAttachmentSerializer, status: status_code_for_media_attachment
   end
 

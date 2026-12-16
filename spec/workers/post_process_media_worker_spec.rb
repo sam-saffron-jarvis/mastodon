@@ -16,6 +16,23 @@ RSpec.describe PostProcessMediaWorker, :attachment_processing do
       expect(media_attachment.reload.processing).to eq('complete')
     end
 
+    context 'with committed uploads', :clean_committed_records, use_transactional_tests: false do
+      include_context 'with the standalone writer'
+
+      it 'can process an original and edit the stale upload with the production grants' do
+        media = media_attachment
+        media.update!(processing: :queued)
+
+        with_standalone_writer do
+          worker.perform(media.id)
+          edited = MediaUploads::Edit.call(media, description: 'New caption', focus: '0.3,-0.4')
+          expect(edited).to have_attributes(processing: 'complete', description: 'New caption', focus: '0.3,-0.4')
+        end
+
+        expect(media.reload).to have_attributes(processing: 'complete', description: 'New caption', focus: '0.3,-0.4')
+      end
+    end
+
     it 'preserves concurrent owner metadata and uses the current post for cache invalidation' do
       media = media_attachment
       status = Fabricate(:status, account: media.account)
@@ -42,17 +59,18 @@ RSpec.describe PostProcessMediaWorker, :attachment_processing do
       status = Fabricate(:status, account: media.account)
       started = Time.current.change(usec: 0)
       allow(media.file).to receive(:reprocess!).with(:original) do
-        current.reload.update!(description: 'new caption', status_id: status.id, file_meta: { 'focus' => { 'x' => 0.2 } })
+        current.reload.update!(description: 'new caption', blurhash: 'new thumbnail', status_id: status.id, file_meta: { 'focus' => { 'x' => 0.2 } })
         media.file_meta = { 'original' => { 'width' => 99 } }
         travel_to(started + 2.minutes)
         media.save!
       end
-      allow(MediaProcessing::Queries::CompleteProcessing).to receive(:call).and_raise('completion interrupted')
+      allow(MediaProcessing::Queries::SaveOriginal).to receive(:call).and_call_original
+      allow(MediaProcessing::Queries::SaveOriginal).to receive(:call).with(anything, hash_including(processing: MediaAttachment::PROCESSING_STATES.index('complete'))).and_raise('completion interrupted')
       travel_to(started)
 
       expect { MediaProcessing.transcode!(media) }.to raise_error('completion interrupted')
       expect(current.reload.updated_at).to eq(started + 2.minutes)
-      expect(current).to have_attributes(description: 'new caption', status_id: status.id, processing: 'in_progress')
+      expect(current).to have_attributes(description: 'new caption', blurhash: 'new thumbnail', status_id: status.id, processing: 'in_progress')
       expect(current.file_meta).to eq('focus' => { 'x' => 0.2 }, 'original' => { 'width' => 99 })
     end
 
