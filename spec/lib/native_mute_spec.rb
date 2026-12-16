@@ -120,6 +120,19 @@ RSpec.describe NativeMute do
   end
 
   describe '.unmute!' do
+    it 'deletes the owned pair in one statement without affecting another viewer', :aggregate_failures do
+      mine = account.mute!(target_account)
+      other = Fabricate(:account).mute!(target_account)
+      result = nil
+      labels = capture_notifications('sql.qsql') do
+        result = account.unmute!(target_account)
+      end.map { |event| event.payload[:label] }
+
+      expect(labels.grep(/\AMuteQueries::/)).to eq(['MuteQueries::Delete'])
+      expect(result).to have_attributes(id: mine.id, destroyed?: true)
+      expect(described_class.find(other.id)).to be_present
+    end
+
     it 'deletes the row and returns the destroyed reader' do
       account.mute!(target_account)
       returned = nil

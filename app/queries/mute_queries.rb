@@ -64,7 +64,11 @@ module MuteQueries
 
   UpdateExpiry = exec 'UPDATE mutes SET expires_at = :expires_at, updated_at = :now WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id'
   UpdateNotifications = exec 'UPDATE mutes SET hide_notifications = :hide_notifications, updated_at = :now WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id'
-  Delete = exec 'DELETE FROM mutes WHERE id = :id AND account_id = :account_id AND target_account_id = :target_account_id'
+  Delete = one <<~SQL
+    DELETE FROM mutes WHERE account_id = :account_id AND target_account_id = :target_account_id
+      AND (:id::bigint IS NULL OR id = :id)
+    RETURNING {columns}
+  SQL
   DeleteExpired = one 'DELETE FROM mutes WHERE id = :id AND expires_at < :cutoff RETURNING {columns}'
 
   ExcludedIds = column 'SELECT target_account_id FROM mutes WHERE account_id = :account_id'

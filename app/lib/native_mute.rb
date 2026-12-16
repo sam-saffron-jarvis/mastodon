@@ -142,28 +142,15 @@ module NativeMute
       raise Mastodon::Persistence::RecordNotUnique, "#{e.class}: #{e.message}"
     end
 
-    # The retired `Account#unmute!`: nil when there is nothing to destroy,
-    # otherwise the destroyed row (the service ignores the return value).
     def unmute!(account, target_account)
-      account_id = account.id
-      target_account_id = target_account.id
-      row = run(Queries::Find, account_id:, target_account_id:)
-      remove_row(row) if row
+      remove(Queries::Delete, account_id: account.id, target_account_id: target_account.id, id: nil)
     end
 
     def expire!(id)
       id = id.first if id.is_a?(Array) && id.size == 1
-      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
-        # PostgreSQL rechecks the expiry when a concurrent renewal held the
-        # row lock. Neither a renewed mute nor a replacement ID is eligible.
-        row = Queries::DeleteExpired.call(db, id: bigint(id), cutoff: Time.now.utc.floor(6))
-        next unless row
-
-        ApplicationRecord.with_connection do |connection|
-          connection.add_transaction_record(CacheInvalidation.new(row.id, row.account_id, row.target_account_id, destroyed: true, created: false))
-        end
-        Mute.new(row).destroyed!
-      end
+      # PostgreSQL rechecks the expiry after a concurrent renewal. A stale
+      # timer cannot delete a renewed mute or a replacement ID.
+      remove(Queries::DeleteExpired, id: bigint(id), cutoff: Time.now.utc.floor(6))
     end
 
     def muting?(account_id, other_account)
@@ -436,26 +423,37 @@ module NativeMute
       end
     end
 
-    def with_cache_invalidation(account_id, target_account_id, id: nil, destroyed: false)
+    def with_cache_invalidation(account_id, target_account_id, id: nil)
       ApplicationRecord.with_connection do |connection|
         connection.transaction do
           result = yield
           next result if result.is_a?(Integer) && result.zero?
 
-          connection.add_transaction_record(CacheInvalidation.new(id || result.id, account_id, target_account_id, destroyed:, created: id.nil?))
+          connection.add_transaction_record(CacheInvalidation.new(id || result.id, account_id, target_account_id, destroyed: false, created: id.nil?))
           result
         end
       end
     end
 
     def destroy_dependent(row)
-      with_cache_invalidation(row.account_id, row.target_account_id, id: row.id, destroyed: true) do
-        run(Queries::Delete, id: row.id, account_id: row.account_id, target_account_id: row.target_account_id)
-      end
+      delete(Queries::Delete, id: row.id, account_id: row.account_id, target_account_id: row.target_account_id)
     end
 
-    def remove_row(row)
-      Mute.new(row).destroyed! if destroy_dependent(row).positive?
+    def remove(statement, **binds)
+      row = delete(statement, **binds)
+      Mute.new(row).destroyed! if row
+    end
+
+    def delete(statement, **binds)
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
+        row = statement.call(db, **binds)
+        next unless row
+
+        ApplicationRecord.with_connection do |connection|
+          connection.add_transaction_record(CacheInvalidation.new(row.id, row.account_id, row.target_account_id, destroyed: true, created: false))
+        end
+        row
+      end
     end
   end
 end
