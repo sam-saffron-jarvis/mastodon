@@ -174,7 +174,6 @@ module Mastodon
       filter_write: %w(
         FilterQueries::Category[lock] FilterQueries::LockKeywordCategory
         FilterQueries::InsertCategory FilterQueries::UpdateCategory FilterQueries::DeleteCategory
-        FilterQueries::DeleteCategoryKeywords FilterQueries::DeleteCategoryStatusRules
         FilterQueries::InsertKeyword FilterQueries::UpdateKeyword FilterQueries::DeleteKeyword
         FilterQueries::UpdateKeywordFromSnapshot FilterQueries::UpdateKeywordFromSnapshot[legacy_guard]
         FilterQueries::UpdateLegacyCategoryFromSnapshot FilterQueries::DeleteOwnedKeyword

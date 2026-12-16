@@ -88,6 +88,30 @@ RSpec.describe FilterRepository, use_transactional_tests: false, clean_committed
     expect(Status.find(status.id)).to eq(status)
   end
 
+  it 'uses one owned delete after locking and defers invalidation until commit', :aggregate_failures do
+    filter = category
+    keyword = repository.create_keyword!(filter.id, keyword: 'kept')
+    rule = repository.create_status_rule!(filter.id, status_id: Fabricate(:status).id)
+    allow(FilterCache).to receive(:invalidate!).and_call_original
+
+    events = capture_notifications('sql.qsql') do
+      ApplicationRecord.transaction do
+        repository.destroy!(filter.id)
+        expect { repository.find(filter.id) }.to raise_error(ActiveRecord::RecordNotFound)
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    labels = events.map { |event| event.payload[:label] }.grep(/\AFilterQueries::/)
+    expect(labels).to eq(%w(FilterQueries::Category[lock] FilterQueries::DeleteCategory FilterQueries::Category))
+    expect(repository.keyword(keyword.id).keyword).to eq('kept')
+    expect(repository.status_rule(rule.id).id).to eq(rule.id)
+    expect(FilterCache).not_to have_received(:invalidate!)
+
+    repository.destroy!(filter.id)
+    expect(FilterCache).to have_received(:invalidate!).with(account.id).once
+  end
+
   it 'exercises exactly the deployed write and lock shapes on a standalone lease' do
     owner = account
     other = Fabricate(:custom_filter)

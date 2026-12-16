@@ -72,10 +72,6 @@ module FilterQueries
     UPDATE custom_filters SET phrase = :title, context = :context, action = :action, expires_at = :expires_at, updated_at = :now
     WHERE {owned_category} RETURNING *
   SQL
-  # Category destruction deletes each dependent table explicitly after taking
-  # the owner-qualified parent lock; the FK cascade remains for silent purge.
-  DeleteCategoryKeywords = exec 'DELETE FROM custom_filter_keywords WHERE custom_filter_id = :id'
-  DeleteCategoryStatusRules = exec 'DELETE FROM custom_filter_statuses WHERE custom_filter_id = :id'
   DeleteCategory = exec 'DELETE FROM custom_filters WHERE {owned_category}'
 
   # Account purge deliberately skips filter effects and lets PostgreSQL cascade.

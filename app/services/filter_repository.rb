@@ -130,21 +130,11 @@ class FilterRepository
   def destroy!(id)
     transaction do |db, tx|
       category = owned_rule!(db, Queries::Category.variant(:lock), id)
-      # Take the lock in a separate command so the deletes see rules committed
-      # while it was waiting. Pipeline sync batches the wire turn, not the SQL:
-      # PostgreSQL executes each command (and its immediate triggers) in order.
-      db.pipeline do |batch|
-        batch.call(Queries::DeleteCategoryKeywords, id: category.id)
-        batch.call(Queries::DeleteCategoryStatusRules, id: category.id)
-        batch.call(Queries::DeleteCategory, id: category.id, account_id: @account_id)
-      end
+      # The parent lock keeps category and rule writers in the same lock
+      # order. The existing foreign keys delete the dependent rules.
+      Queries::DeleteCategory.call(db, id: category.id, account_id: @account_id)
       invalidate(tx)
     end
-  rescue Qsql::PipelineError => e
-    raise Mastodon::Persistence::NotNullViolation, e.cause.message if e.cause.is_a?(PG::NotNullViolation)
-    raise Mastodon::Persistence::InvalidForeignKey, e.cause.message if e.cause.is_a?(PG::ForeignKeyViolation)
-
-    raise
   end
 
   def create_legacy!(category_attributes, keyword_attributes)
