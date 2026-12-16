@@ -46,16 +46,9 @@ module StatusThreads
   # Stock replaces these maps after each walk, before removing invisible
   # members. The quote serializer installs its own map before checking a quote.
   def self.preload_viewer_relations(db, viewer, members)
-    maps = %i(following blocked_by blocking muting domain_blocking_by_domain).index_with { {} }
-    if members.any?
-      NativeTimelineRelationshipQueries::QuoteAuthorFlags.call(db, viewer_id: viewer.id,
-                                                                   author_ids: members.map(&:account_id).uniq,
-                                                                   domains: members.filter_map(&:account_domain).uniq).each do |kind, id, domain|
-        maps.fetch(kind.to_sym)[id || domain] = true
-      end
-    end
-    maps[:blocked_by_scope] = members.map(&:account_id).to_set
-    viewer.use_preloaded_relations!(maps)
+    ids = members.map(&:account_id).uniq
+    domains = members.filter_map(&:account_domain).uniq
+    viewer.use_preloaded_relations!(Relationships::Reads.post_authors(db, viewer.id, ids, domains))
   end
   private_class_method :preload_viewer_relations
 end

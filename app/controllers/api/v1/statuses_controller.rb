@@ -19,7 +19,7 @@ class Api::V1::StatusesController < Api::BaseController
     raise Mastodon::ValidationError if ids.size > DEFAULT_STATUSES_LIMIT
 
     rows = StatusThreads.lookup(ids, current_account)
-    render json: REST::Timeline.lookup(rows, current_user)
+    render json: REST::Timeline.render_rows(rows, current_user, individual_posts: true)
   end
 
   def show

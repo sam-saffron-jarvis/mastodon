@@ -1310,7 +1310,7 @@ class Account
   # ---------------------------------------------------------------------------
 
   def preload_relations!(account_ids, domains = nil, **options)
-    @preloaded_relations = relations_map(account_ids, domains, **options)
+    @preloaded_relations = relations_map(account_ids, domains, scoped: true, **options)
   end
 
   def use_preloaded_relations!(relations)

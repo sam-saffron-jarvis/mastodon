@@ -9,7 +9,7 @@ module NativeTimelineRelationshipQueries
     UNION ALL
     SELECT 'reblog', reblog_of_id
     FROM statuses WHERE account_id = :viewer_id AND reblog_of_id = ANY(:status_ids)
-      AND (NOT :standalone::boolean OR deleted_at IS NULL)
+      AND (NOT :kept_boosts_only::boolean OR deleted_at IS NULL)
     UNION ALL
     SELECT 'bookmark', status_id
     FROM bookmarks WHERE account_id = :viewer_id AND status_id = ANY(:status_ids)

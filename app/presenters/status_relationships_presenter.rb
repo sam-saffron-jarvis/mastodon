@@ -6,15 +6,14 @@ class StatusRelationshipsPresenter
     'reblog' => :reblogs_map, 'favourite' => :favourites_map, 'bookmark' => :bookmarks_map,
     'mute' => :mutes_map, 'pin' => :pins_map,
   }.freeze
-  QUOTE_AUTHOR_KINDS = %i(following blocked_by blocking muting domain_blocking_by_domain).freeze
-  private_constant :FLAG_MAPS, :QUOTE_AUTHOR_KINDS
+  private_constant :FLAG_MAPS
 
   attr_reader(*FLAG_MAPS.values, :filters_map, :attributes_map)
 
-  def initialize(statuses, current_account_id = nil, batch_flags: false, individually: false, **options)
+  def initialize(statuses, current_account_id = nil, batch_flags: false, individual_posts: false, **options)
     @current_account_id = current_account_id
     @batch_flags = batch_flags
-    @individually = individually
+    @individual_posts = individual_posts
 
     # Keeping a reference to @statuses is ok since `StatusRelationshipsPresenter`
     # basically never outlives the statuses collection it is passed
@@ -29,7 +28,7 @@ class StatusRelationshipsPresenter
     status_ids, conversation_ids, pinnable_status_ids, filter_inputs = page_inputs(statuses)
     @filters_map = build_filters_map(filter_inputs).merge(options[:filters_map] || {})
     read_flags(status_ids, conversation_ids, pinnable_status_ids).each { |kind, id| maps.fetch(FLAG_MAPS.fetch(kind))[id] = true }
-    copy_original_flags if individually
+    copy_original_flags if individual_posts
     maps.each { |name, flags| flags.merge!(options[name] || {}) }
     @attributes_map = options[:attributes_map] || {}
   end
@@ -47,11 +46,8 @@ class StatusRelationshipsPresenter
     relations = if @batch_flags && viewer.id == @current_account_id
                   @quote_author_relations ||= load_quote_author_relations(viewer.id, ids, domains)
                 else
-                  viewer.relations_map(ids, domains)
+                  viewer.relations_map(ids, domains, scoped: true)
                 end
-    # A nested quote can have an author outside this page. Missing from
-    # the incoming-block query does not mean that author permits access.
-    relations[:blocked_by_scope] ||= ids.to_set
     viewer.use_preloaded_relations!(relations)
   end
 
@@ -87,13 +83,9 @@ class StatusRelationshipsPresenter
   end
 
   def load_quote_author_relations(viewer_id, author_ids, domains)
-    maps = QUOTE_AUTHOR_KINDS.index_with { {} }
     HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
-      NativeTimelineRelationshipQueries::QuoteAuthorFlags.call(db, viewer_id:, author_ids:, domains: domains.compact).each do |kind, id, domain|
-        maps.fetch(kind.to_sym)[id || domain] = true
-      end
+      Relationships::Reads.post_authors(db, viewer_id, author_ids, domains.compact)
     end
-    maps
   end
 
   def page_inputs(statuses)
@@ -109,13 +101,13 @@ class StatusRelationshipsPresenter
     page.zip(quotes) do |(status, proper), quote|
       target = quote&.quoted_status
       ids.add(status.id).add(status.reblog_of_id).add(quote&.quoted_status_id)
-      conversations.add(status.conversation_id) if @individually
+      conversations.add(status.conversation_id) if @individual_posts
       conversations.add(proper.conversation_id).add(target&.conversation_id)
       pins.add(proper.id) if pinnable?(proper)
       pins.add(target.id) if target && pinnable?(target)
 
       filter_inputs[status.id || status] ||= status
-      filter_inputs[proper.id || proper] ||= proper if @individually
+      filter_inputs[proper.id || proper] ||= proper if @individual_posts
       filter_inputs[target.id || target] ||= target if target
     end
     ids.delete(nil)
@@ -135,7 +127,7 @@ class StatusRelationshipsPresenter
     source.with(connection_owner: ApplicationRecord) do |db|
       # List flags still count discarded boosts until removal, unlike show.
       NativeTimelineRelationshipQueries::StatusFlags.call(db, viewer_id: @current_account_id,
-                                                             status_ids:, conversation_ids:, pinnable_status_ids:, standalone: @individually)
+                                                             status_ids:, conversation_ids:, pinnable_status_ids:, kept_boosts_only: @individual_posts)
     end
   end
 
@@ -152,7 +144,7 @@ class StatusRelationshipsPresenter
       next if filters.empty?
 
       matches[status.id] = filters
-      matches[status.reblog_of_id] = filters if status.reblog? && !@individually
+      matches[status.reblog_of_id] = filters if status.reblog? && !@individual_posts
     end
   end
 end

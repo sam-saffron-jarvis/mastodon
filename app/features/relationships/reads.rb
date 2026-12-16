@@ -24,12 +24,27 @@ module Relationships::Reads
     [maps, blocked_domains]
   end
 
-  def policies(viewer_id, ids, domains, skip_blocking_and_muting: false)
+  # Rendering needs membership, not the follow and mute preferences. Restrict
+  # negative incoming-block answers to this snapshot's authors: a nested
+  # quote can name somebody we have not checked.
+  def post_authors(db, viewer_id, author_ids, domains)
+    maps = %i(following blocked_by blocking muting domain_blocking_by_domain).index_with { {} }
+    maps[:blocked_by_scope] = author_ids.to_set
+    return maps if author_ids.empty?
+
+    NativeTimelineRelationshipQueries::QuoteAuthorFlags.call(db, viewer_id:, author_ids:, domains:).each do |kind, id, domain|
+      maps.fetch(kind.to_sym)[id || domain] = true
+    end
+    maps
+  end
+
+  def policies(viewer_id, ids, domains, skip_blocking_and_muting: false, scoped: false)
     ids = account_ids(ids)
     domains = skip_blocking_and_muting ? [] : Array(domains).compact.map(&:to_s).uniq
     query = skip_blocking_and_muting ? Queries::FollowAndIncomingBlockPolicies : Queries::Policies
     rows, blocked_domains = read_with_domains(query, viewer_id, ids, domains)
     maps = { blocked_by: {}, following: {} }
+    maps[:blocked_by_scope] = ids.to_set if scoped
     maps.merge!(blocking: {}, muting: {}, domain_blocking_by_domain: blocked_domains.index_with(true)) unless skip_blocking_and_muting
     rows.each do |row|
       maps[:blocked_by][row.id] = true if row.blocked_by

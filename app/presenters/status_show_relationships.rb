@@ -18,7 +18,7 @@ class StatusShowRelationships
         # A mute cannot outlive its conversation (cascading foreign key).
         conversation_ids: [status.conversation_id],
         pinnable_status_ids: pinnable ? [status.id] : [],
-        standalone: true
+        kept_boosts_only: true
       )
     end
     maps = flags.group_by(&:first).transform_values { |rows| rows.to_h { |_, id| [id, true] } }

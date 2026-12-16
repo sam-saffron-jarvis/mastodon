@@ -6,13 +6,13 @@
 # ahead of its author: it installs a new viewer relationship snapshot.
 class REST::Timeline
   def self.saved_posts(entries, viewer)
-    lookup(entries.map(&:status), viewer, individually: false)
+    render_rows(entries.map(&:status), viewer, individual_posts: false)
   end
 
-  def self.lookup(rows, viewer, individually: true)
+  def self.render_rows(rows, viewer, individual_posts:)
     posts = HomeStatusPage.project(rows, render_media: true)
     HomeStatusPage.preload_quote_targets(posts)
-    relationships = StatusRelationshipsPresenter.new(posts, viewer&.account_id, batch_flags: true, individually:)
+    relationships = StatusRelationshipsPresenter.new(posts, viewer&.account_id, batch_flags: true, individual_posts:)
     HomeStatusPage.preload_render_quote_accounts(posts, render_media: true)
     render_posts(posts, viewer, relationships)
   end

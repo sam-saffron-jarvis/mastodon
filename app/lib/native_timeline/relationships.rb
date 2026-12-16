@@ -42,7 +42,7 @@ module NativeTimeline
       conversation_ids = conversation_statuses.filter_map(&:conversation_id).uniq
       pinnable_ids = (proper_statuses + quoted_statuses).filter_map { |status| status.id if pinnable?(status, viewer_id) }.uniq
 
-      flags = batch.call(Queries::StatusFlags, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids: pinnable_ids, standalone:)
+      flags = batch.call(Queries::StatusFlags, viewer_id:, status_ids:, conversation_ids:, pinnable_status_ids: pinnable_ids, kept_boosts_only: standalone)
       [author_ids, flags, quote_visibility]
     end
 
