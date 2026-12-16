@@ -32,7 +32,6 @@ module AccountPinQueries
   VisibleEndorsementPage.optional(:before, 'AND p.target_account_id < :max_id')
     .optional(:after, 'AND p.target_account_id > :since_id')
 
-  TouchingAccountIds = column 'SELECT id FROM account_pins WHERE account_id = :account_id OR target_account_id = :account_id'
   OutgoingIds = column 'SELECT id FROM account_pins WHERE account_id = :account_id ORDER BY id'
   IncomingIds = column 'SELECT id FROM account_pins WHERE target_account_id = :account_id ORDER BY id'
 

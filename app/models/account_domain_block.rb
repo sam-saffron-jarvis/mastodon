@@ -20,7 +20,6 @@ class AccountDomainBlock
   INSERT_LABEL = 'AccountDomainBlockQueries::Insert'.freeze
   UPDATE_LABEL = 'AccountDomainBlockQueries::Update'.freeze
   DELETE_LABEL = 'AccountDomainBlockQueries::Delete'.freeze
-  DELETE_BY_ACCOUNT_LABEL = 'AccountDomainBlockQueries::DeleteByAccountId'.freeze
   IMPORT_BATCH_SIZE = 1_000
 
   attribute :id, :integer, limit: 8
@@ -131,10 +130,6 @@ class AccountDomainBlock
 
         after_id = rows.last.id
       end
-    end
-
-    def delete_for_account(account_id)
-      write(DELETE_BY_ACCOUNT_LABEL) { |db| AccountDomainBlockQueries::DeleteByAccountId.call(db, account_id:) }
     end
 
     def create!(attributes = {})

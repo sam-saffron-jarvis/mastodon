@@ -210,7 +210,6 @@ module Mastodon
         AccountMigrationQueries::Insert
         AccountMigrationQueries::Update
         AccountMigrationQueries::Delete
-        AccountMigrationQueries::DeleteByAccountId
       ).freeze,
       account_summary_write: %w(
         AccountSummaryQueries::Upsert
@@ -222,14 +221,12 @@ module Mastodon
         AccountDomainBlockQueries::Insert
         AccountDomainBlockQueries::Update
         AccountDomainBlockQueries::Delete
-        AccountDomainBlockQueries::DeleteByAccountId
       ).freeze,
       account_note_write: %w(
         AccountNoteQueries::Insert
         AccountNoteQueries::ReassignOwner AccountNoteQueries::ReassignTarget
         AccountNoteQueries::Update
         AccountNoteQueries::Delete
-        AccountNoteQueries::DeleteByIds
       ).freeze,
       account_pin_write: %w(
         AccountPinQueries::Insert
@@ -365,7 +362,7 @@ module Mastodon
         ConversationMutes::Queries::Insert ConversationMutes::Queries::Delete ConversationMutes::Queries::PurgeBatch
         ConversationMutes::Queries::LockedOwned ConversationMutes::Queries::LockedOwnedNullConversation
         StatusPins::Queries::InsertStatusPin StatusPins::Queries::UpdateStatusPin StatusPins::Queries::DeleteStatusPin
-        StatusPins::Queries::Transfer StatusPins::Queries::DeleteForAccount
+        StatusPins::Queries::Transfer
         ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch
         PreviewCardAttributionQueries::UpdateAttribution
         StatusGraphQueries::InsertStatusTrend StatusGraphQueries::UpdateStatusTrend StatusGraphQueries::DeleteStatusTrend
@@ -638,7 +635,6 @@ module Mastodon
         StatusCleanup::Queries::InsertWithId
         StatusCleanup::Queries::UpdateAll
         StatusCleanup::Queries::Delete
-        StatusCleanup::Queries::DeleteByAccountId
       ).freeze,
       account_stat_write: %w(
         AccountStatQueries::ReassignAccount

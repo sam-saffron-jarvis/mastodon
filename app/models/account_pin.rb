@@ -17,7 +17,6 @@ class AccountPin
 
   INSERT_LABEL = 'AccountPinQueries::Insert'.freeze
   DELETE_LABEL = 'AccountPinQueries::Delete'.freeze
-  DELETE_BY_IDS_LABEL = 'AccountPinQueries::DeleteByIds'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
@@ -106,14 +105,6 @@ class AccountPin
     def delete_after_unfollow(db, account_id:, target_account_id:)
       row = AccountPinQueries::FindPair.call(db, account_id:, target_account_id:)
       AccountPinQueries::DeleteByIds.call(db, ids: [row.id]) if row
-    end
-
-    # Account deletion owns its cache lifecycle, just like the bulk purge.
-    def delete_links_for_account(account_id)
-      write(DELETE_BY_IDS_LABEL) do |db|
-        ids = AccountPinQueries::TouchingAccountIds.call(db, account_id:)
-        AccountPinQueries::DeleteByIds.call(db, ids:) unless ids.empty?
-      end
     end
 
     def reassign_outgoing!(old_account_id, new_account_id)

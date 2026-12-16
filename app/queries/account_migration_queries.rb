@@ -44,5 +44,4 @@ module AccountMigrationQueries
   SQL
 
   Delete = exec 'DELETE FROM account_migrations WHERE id = :id'
-  DeleteByAccountId = exec 'DELETE FROM account_migrations WHERE account_id = :account_id'
 end

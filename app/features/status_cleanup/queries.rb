@@ -69,6 +69,5 @@ module StatusCleanup
       WHERE id = :id RETURNING id, updated_at
     SQL
     Delete = exec 'DELETE FROM account_statuses_cleanup_policies WHERE id = :id'
-    DeleteByAccountId = exec 'DELETE FROM account_statuses_cleanup_policies WHERE account_id = :account_id'
   end
 end

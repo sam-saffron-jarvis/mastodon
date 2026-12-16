@@ -20,7 +20,6 @@ module AccountNoteQueries
     ORDER BY n.id ASC LIMIT :limit
   SQL
 
-  TouchingAccountIds = column 'SELECT id FROM account_notes WHERE account_id = :account_id OR target_account_id = :account_id'
   OutgoingIds = column 'SELECT id FROM account_notes WHERE account_id = :account_id ORDER BY id'
   IncomingIds = column 'SELECT id FROM account_notes WHERE target_account_id = :account_id ORDER BY id'
 
@@ -47,7 +46,6 @@ module AccountNoteQueries
   SQL
 
   Delete = exec 'DELETE FROM account_notes WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM account_notes WHERE id = ANY(:ids::bigint[])'
   ExistsPair = value 'SELECT 1 AS one FROM account_notes WHERE account_id = :account_id AND target_account_id = :target_account_id LIMIT 1'
   ExistsPairExcept = value 'SELECT 1 AS one FROM account_notes WHERE account_id = :account_id AND target_account_id = :target_account_id AND id <> :except_id LIMIT 1'
 end

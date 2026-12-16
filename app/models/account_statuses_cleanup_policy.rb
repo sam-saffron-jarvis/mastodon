@@ -77,10 +77,6 @@ class AccountStatusesCleanupPolicy
       instantiate(read { |db| StatusCleanup::Queries::FindByAccountId.call(db, account_id:) })
     end
 
-    def delete_for_account(account_id)
-      write { |db| StatusCleanup::Queries::DeleteByAccountId.call(db, account_id:) }
-    end
-
     def count
       read { |db| StatusCleanup::Queries::Count.call(db) }
     end

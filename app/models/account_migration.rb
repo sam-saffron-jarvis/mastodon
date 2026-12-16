@@ -25,7 +25,6 @@ class AccountMigration
   INSERT_LABEL = 'AccountMigrationQueries::Insert'.freeze
   UPDATE_LABEL = 'AccountMigrationQueries::Update'.freeze
   DELETE_LABEL = 'AccountMigrationQueries::Delete'.freeze
-  DELETE_BY_ACCOUNT_LABEL = 'AccountMigrationQueries::DeleteByAccountId'.freeze
 
   attribute :id, :integer, limit: 8
   attribute :acct, :string, default: ''
@@ -115,10 +114,6 @@ class AccountMigration
       migration = new(account:, acct:)
       migration.record_under_lock!
       migration
-    end
-
-    def delete_history_for_account(account_id)
-      write(DELETE_BY_ACCOUNT_LABEL) { |db| AccountMigrationQueries::DeleteByAccountId.call(db, account_id:) }
     end
   end
 

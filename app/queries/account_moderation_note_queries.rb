@@ -7,7 +7,6 @@ module AccountModerationNoteQueries
 
   Find = one "SELECT #{COLUMNS} FROM account_moderation_notes WHERE id = :id LIMIT 1"
 
-  ByAccountId = many "SELECT #{COLUMNS} FROM account_moderation_notes WHERE account_id = :account_id ORDER BY id ASC"
   ByTargetAccountId = many "SELECT #{COLUMNS} FROM account_moderation_notes WHERE target_account_id = :target_account_id ORDER BY id ASC"
 
   ForReview = many <<~SQL

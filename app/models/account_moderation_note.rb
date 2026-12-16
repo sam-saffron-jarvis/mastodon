@@ -44,11 +44,6 @@ class AccountModerationNote
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find AccountModerationNote with 'id'=#{id.inspect}"
     end
 
-    def authored_by(account_id)
-      read { |db| AccountModerationNoteQueries::ByAccountId.call(db, account_id:) }
-        .map { |row| instantiate(row.to_h) }
-    end
-
     def about_account(target_account_id)
       read { |db| AccountModerationNoteQueries::ByTargetAccountId.call(db, target_account_id:) }
         .map { |row| instantiate(row.to_h) }

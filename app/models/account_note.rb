@@ -22,7 +22,6 @@ class AccountNote
   INSERT_LABEL = 'AccountNoteQueries::Insert'.freeze
   UPDATE_LABEL = 'AccountNoteQueries::Update'.freeze
   DELETE_LABEL = 'AccountNoteQueries::Delete'.freeze
-  DELETE_BY_IDS_LABEL = 'AccountNoteQueries::DeleteByIds'.freeze
   MOVE_BATCH_SIZE = 1_000
 
   attribute :id, :integer, limit: 8
@@ -117,13 +116,6 @@ class AccountNote
         break if rows.size < MOVE_BATCH_SIZE
 
         after_id = rows.last.id
-      end
-    end
-
-    def delete_links_for_account(account_id)
-      write(DELETE_BY_IDS_LABEL) do |db|
-        ids = AccountNoteQueries::TouchingAccountIds.call(db, account_id:)
-        AccountNoteQueries::DeleteByIds.call(db, ids:) unless ids.empty?
       end
     end
 

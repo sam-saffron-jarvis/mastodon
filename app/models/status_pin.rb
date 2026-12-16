@@ -121,10 +121,6 @@ class StatusPin
         status
       end
     end
-
-    def delete_for_account(account_id)
-      write { |db| StatusPins::Queries::DeleteForAccount.call(db, account_id:) }
-    end
   end
 
   def save(**options)

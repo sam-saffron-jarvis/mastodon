@@ -5,7 +5,6 @@ module StatusPins
     extend Qsql::Queries
 
     CountForAccount = value 'SELECT COUNT(*) FROM status_pins WHERE account_id = :account_id'
-    DeleteForAccount = exec 'DELETE FROM status_pins WHERE account_id = :account_id'
     Transfer = exec <<~SQL
       UPDATE status_pins p SET account_id = :into, updated_at = :now
       WHERE p.account_id = :from_id AND NOT EXISTS (
