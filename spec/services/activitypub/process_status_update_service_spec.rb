@@ -1249,6 +1249,15 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
       expect { quote.reload }.to raise_error(ActiveRecord::RecordNotFound)
     end
+
+    it 'rolls back the replacement and does not verify it when saving the edit fails', :aggregate_failures do
+      expect(Posting::Queries::UpdateStatus).to receive(:call).with(anything, hash_including(id: status.id)).once.and_raise(Mastodon::Persistence::RecordInvalid, status)
+      expect(ActivityPub::VerifyQuoteService).not_to receive(:new)
+
+      expect { subject.call(status, json, json) }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(status.reload.quote).to have_attributes(id: quote.id, quoted_status_id: quoted_status.id, state: 'accepted')
+      expect(status.edits).to be_empty
+    end
   end
 
   context 'when the status swaps a verified quote with an ID-less Tombstone through an explicit update' do

@@ -19,9 +19,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @status                    = status
     @account                   = status.account
     @media_attachments_changed = false
-    @quote_changed             = false
     @request_id                = request_id
-    @quote                     = nil
     @next_media_attachments    = []
     @next_links                = []
     @media_download_flags      = {}
@@ -48,7 +46,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
   def handle_explicit_update!
     last_edit_date = @status.edited_at.presence || @status.created_at
-    poll = nil
+    poll = quote = nil
 
     Status.transaction do
       record_previous_edit!
@@ -56,12 +54,13 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       update_interaction_policies!
       poll = apply_poll(explicit_edit: true)
       update_metadata!
-      update_immediate_attributes!(poll_changed: poll.changed)
+      quote = Quotes::FederatedEdit.apply(@status, @status_parser)
+      update_immediate_attributes!(poll_changed: poll.changed, quote_changed: quote.changed)
       update_counts!
       create_edits!
     end
 
-    fetch_and_verify_quote!(@quote, @quote_approval_uri, @status_parser.quote_uri) if @quote.present?
+    fetch_and_verify_quote!(quote.quote, quote.approval_uri, @status_parser.quote_uri) if quote.quote.present?
     download_media_files!
     Posting::FederatedPoll.notify(@status.preloadable_poll, previous_expires_at: poll.previous_expires_at)
 
@@ -80,7 +79,8 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @status.save! if @status.changed?
     poll = apply_poll(explicit_edit: false)
     Posting::FederatedPoll.notify(@status.preloadable_poll, previous_expires_at: poll.previous_expires_at)
-    update_quote_approval!
+    approval = Quotes::FederatedEdit.refresh_approval(@status, @status_parser)
+    fetch_and_verify_quote!(approval.quote, approval.approval_uri, @status_parser.quote_uri) if approval
     update_counts!
 
     broadcast_updates! if quote.present? && @status.quote&.state != previous_quote_state
@@ -163,7 +163,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     Posting::FederatedPoll.apply(@status, account: @account, parser:, explicit_edit:)
   end
 
-  def update_immediate_attributes!(poll_changed:)
+  def update_immediate_attributes!(poll_changed:, quote_changed:)
     previous_text         = @status.text
     previous_spoiler_text = @status.spoiler_text
 
@@ -172,7 +172,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @status.sensitive    = @account.sensitized? || @status_parser.sensitive || false
     @status.language     = @status_parser.language
 
-    @significant_changes = text_significantly_changed?(previous_text, @status.text) || spoiler_text_changed?(previous_spoiler_text, @status.spoiler_text) || @media_attachments_changed || poll_changed || @quote_changed
+    @significant_changes = text_significantly_changed?(previous_text, @status.text) || spoiler_text_changed?(previous_spoiler_text, @status.spoiler_text) || @media_attachments_changed || poll_changed || quote_changed
 
     @status.edited_at = @status_parser.edited_at if significant_changes?
 
@@ -201,7 +201,6 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     update_tagged_objects!
     update_mentions!
     update_emojis!
-    update_quote!
   end
 
   def update_tags!
@@ -302,61 +301,6 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       rescue Seahorse::Client::NetworkingError => e
         Rails.logger.warn "Error storing emoji: #{e}"
       end
-    end
-  end
-
-  # This method is only concerned with approval and skips other meaningful changes,
-  # as it is used instead of `update_quote!` in implicit updates
-  def update_quote_approval!
-    quote_uri = @status_parser.quote_uri
-    return unless quote_uri.present? && @status.quote.present?
-
-    quote = @status.quote
-    return if quote.quoted_status.present? && (ActivityPub::TagManager.instance.uri_for(quote.quoted_status) != quote_uri || quote.quoted_status.local?)
-
-    approval_uri = @status_parser.quote_approval_uri
-    approval_uri = nil if unsupported_uri_scheme?(approval_uri) || TagManager.instance.local_url?(approval_uri)
-
-    quote.update(approval_uri: nil, state: :pending, legacy: @status_parser.legacy_quote?) if quote.approval_uri.present? && quote.approval_uri != @status_parser.quote_approval_uri
-
-    fetch_and_verify_quote!(quote, approval_uri, quote_uri)
-  end
-
-  def update_quote!
-    quote_uri = @status_parser.quote_uri
-
-    if @status_parser.quote?
-      approval_uri = @status_parser.quote_approval_uri
-      approval_uri = nil if unsupported_uri_scheme?(approval_uri) || TagManager.instance.local_url?(approval_uri)
-
-      if @status.quote.present?
-        # If the quoted post has changed, discard the old object and create a new one
-        if @status.quote.quoted_status.present? && ActivityPub::TagManager.instance.uri_for(@status.quote.quoted_status) != quote_uri
-          # Revoke the quote while we get a chance… maybe this should be a `before_destroy` hook?
-          RevokeQuoteService.new.call(@status.quote) if @status.quote.quoted_account&.local? && @status.quote.accepted?
-          @status.quote.destroy
-          @status.preload_quote(nil)
-          quote = Quote.create(status: @status, approval_uri: nil, legacy: @status_parser.legacy_quote?, state: @status_parser.deleted_quote? ? :deleted : :pending)
-          @quote_changed = true
-        else
-          quote = @status.quote
-          quote.update(approval_uri: nil, state: :pending, legacy: @status_parser.legacy_quote?) if quote.approval_uri.present? && quote.approval_uri != approval_uri
-        end
-      else
-        quote = Quote.create(status: @status, approval_uri: nil, legacy: @status_parser.legacy_quote?)
-        @quote_changed = true
-      end
-
-      @status.preload_quote(quote)
-      @quote = quote
-      @quote_approval_uri = approval_uri
-
-      quote.save
-    elsif @status.quote.present?
-      @quote = nil
-      @status.quote.destroy
-      @status.preload_quote(nil)
-      @quote_changed = true
     end
   end
 
