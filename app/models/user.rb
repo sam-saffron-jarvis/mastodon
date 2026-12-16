@@ -969,7 +969,7 @@ class User
 
   def update_record
     clear_reset_token = will_save_change_to_encrypted_password? || will_save_change_to_email?
-    prepare_update_security_fields(clear_reset_token:)
+    reconfirmation = prepare_update_security_fields(clear_reset_token:)
     if !changed? && !clear_reset_token
       run_after_commit(:update)
       return true
@@ -987,7 +987,7 @@ class User
     self.updated_at = row.updated_at
     @previously_new_record = false
     changes_applied
-    run_after_update
+    run_after_update(reconfirmation:)
     run_after_commit(:update)
     true
   end
@@ -1005,16 +1005,9 @@ class User
       self.reset_password_sent_at = nil unless reset_password_sent_at.nil?
     end
 
-    @reconfirmation_required = false
-    if self.class.reconfirmable && will_save_change_to_email? && !@bypass_confirmation_postpone && email.present? && persisted?
-      @reconfirmation_required = true
-      old_email = email_was
-      self.unconfirmed_email = email
-      self[:email] = old_email
-      self.confirmation_token = nil
-      generate_confirmation_token
-    end
+    result = UserRegistration::EmailConfirmation.prepare_email_change(self, bypass: @bypass_confirmation_postpone)
     @bypass_confirmation_postpone = false
+    result
   end
 
   def run_after_create
@@ -1025,19 +1018,11 @@ class User
     send_on_create_confirmation_instructions if confirmation_required? && !@skip_confirmation_notification && email.present?
   end
 
-  def run_after_update
+  def run_after_update(reconfirmation:)
     if saved_change_to_encrypted_password? && !@skip_password_change_notification && self.class.send_password_change_notification
       send_devise_notification(:password_change)
     end
-    if @reconfirmation_required && (email.present? || unconfirmed_email.present?)
-      send_reconfirmation_instructions
-      if self.class.send_email_changed_notification
-        old_email = email
-        send_devise_notification(:email_changed, to: old_email)
-      end
-    elsif saved_change_to_email? && !@skip_email_changed_notification && self.class.send_email_changed_notification
-      send_devise_notification(:email_changed, to: email_before_last_save)
-    end
+    UserRegistration::EmailConfirmation.notify_email_change(self, reconfirmation:, skip_email_changed: @skip_email_changed_notification)
     reload_home_feed_if_settings_changed
   end
 
@@ -1465,7 +1450,6 @@ class User
   end
 
   def send_reconfirmation_instructions
-    @reconfirmation_required = false
     send_confirmation_instructions unless @skip_confirmation_notification
   end
 
@@ -1505,7 +1489,6 @@ class User
 
   def skip_reconfirmation!
     @bypass_confirmation_postpone = true
-    @skip_reconfirmation = true
   end
 
   def confirm(args = {})

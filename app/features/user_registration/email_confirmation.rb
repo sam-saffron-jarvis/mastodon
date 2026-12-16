@@ -47,6 +47,25 @@ module UserRegistration::EmailConfirmation
       end
     end
 
+    def prepare_email_change(user, bypass:)
+      return false if bypass || !user.class.reconfirmable || !user.persisted? || !user.will_save_change_to_email? || user.email.blank?
+
+      user.unconfirmed_email = user.email
+      user[:email] = user.email_was
+      user.confirmation_token = nil
+      user.generate_confirmation_token
+      true
+    end
+
+    def notify_email_change(user, reconfirmation:, skip_email_changed:)
+      if reconfirmation && (user.email.present? || user.unconfirmed_email.present?)
+        user.send_reconfirmation_instructions
+        user.send_devise_notification(:email_changed, to: user.email) if user.class.send_email_changed_notification
+      elsif user.saved_change_to_email? && !skip_email_changed && user.class.send_email_changed_notification
+        user.send_devise_notification(:email_changed, to: user.email_before_last_save)
+      end
+    end
+
     private
 
     def pending_email_owner(model, attributes)

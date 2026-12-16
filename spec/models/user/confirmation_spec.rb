@@ -54,6 +54,17 @@ RSpec.describe User::Confirmation do
     end
   end
 
+  describe 'staging a changed email' do
+    it 'sends the reconfirmation link to the new address and the change notice to the current one', :inline_jobs, :aggregate_failures do
+      user = Fabricate(:user, email: 'old@example.com')
+
+      emails = capture_emails { user.update!(email: 'new@example.com') }
+
+      expect(emails.map(&:to)).to eq([['new@example.com'], ['old@example.com']])
+      expect(user.reload).to have_attributes(email: 'old@example.com', unconfirmed_email: 'new@example.com')
+    end
+  end
+
   describe '#confirm' do
     subject { user.confirm }
 
