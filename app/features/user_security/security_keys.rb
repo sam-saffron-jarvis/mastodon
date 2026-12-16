@@ -21,7 +21,7 @@ module UserSecurity::SecurityKeys
       next Enrollment.new(credential: key, recovery_codes: nil, first_key: false) unless key.persisted?
 
       if owner.otp_backup_codes.blank?
-        codes = owner.generate_otp_backup_codes!
+        codes = UserSecurity::RecoveryCodes.prepare(owner)
         owner.save!
       end
       first_key = WebauthnCredential.count_for_user(owner.id) == 1

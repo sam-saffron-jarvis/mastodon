@@ -1269,9 +1269,6 @@ class User
     ROTP::TOTP.new(otp_secret).now
   end
 
-  def otp_provisioning_uri(account_name, otp_secret: self.otp_secret, issuer: 'Mastodon')
-    ROTP::TOTP.new(otp_secret, issuer: issuer).provisioning_uri(account_name)
-  end
   def webauthn_enabled?
     return @preloaded[:webauthn_credentials].present? if preloaded?(:webauthn_credentials)
 
@@ -1584,11 +1581,7 @@ class User
   end
 
   def generate_otp_backup_codes!
-    length = self.class.otp_backup_code_length.to_i
-    count = self.class.otp_number_of_backup_codes.to_i
-    codes = Array.new(count) { SecureRandom.hex(length) }
-    self.otp_backup_codes = codes.map { |code| Devise::Encryptor.digest(self.class, code) }
-    codes
+    UserSecurity::RecoveryCodes.prepare(self)
   end
 
   def invalidate_otp_backup_code!(code)
