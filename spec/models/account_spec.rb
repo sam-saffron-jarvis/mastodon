@@ -166,7 +166,9 @@ RSpec.describe Account do
 
       expect { owner.destroy! }.to raise_error('account delete failed')
       expect(AccountNote.find_pair(other.id, owner.id)).to be_present
-      expect(AccountPin.find_pair(owner.id, other.id)).to be_present
+      # Unlike notes, endorsements must disappear with the earlier unfollow.
+      expect(AccountPin.find_pair(owner.id, other.id)).to be_nil
+      expect(AccountPin.find_pair(other.id, owner.id)).to be_nil
       expect(AccountModerationNote.about_account(owner.id)).not_to be_empty
       expect(AccountDomainBlock.find_exact(owner.id, 'blocked.example')).to be_present
       expect(AccountStatusesCleanupPolicy.for_account(owner.id)).to be_present

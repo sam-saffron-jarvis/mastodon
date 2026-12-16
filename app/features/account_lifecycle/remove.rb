@@ -10,7 +10,7 @@ module AccountLifecycle::Remove
     cleanup_best_effort(account.id)
     return true if account.destroyed?
 
-    # Passive rows (including both directions of notes and pins) cascade
+    # Passive rows (including both directions of private notes) cascade
     # here. Do not delete them early if this final statement might fail.
     account.delete
     AccountSearch::PublicStatuses.enqueue_sync(account.id, indexable: false) if account.indexable?
