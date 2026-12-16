@@ -188,6 +188,10 @@ class CustomEmojiCategory
   end
 
   def save(validate: true)
+    # An unchanged persisted category still needs presence validation, but
+    # it has no unique-name probe or write to protect with a savepoint.
+    return !validate || valid? if persisted? && !changed?
+
     # The savepoint protects the surrounding transaction if the category's
     # unique index rejects an insert after name validation.
     self.class.send(:write) do |db|

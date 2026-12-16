@@ -193,6 +193,15 @@ RSpec.describe CustomEmojiCategory do
   describe 'standalone category persistence', :clean_committed_records, use_transactional_tests: false do
     include_context 'with the standalone writer'
 
+    it 'does not open a standalone transaction for an unchanged category' do
+      with_standalone_writer do |source|
+        category = described_class.create!(name: 'No change')
+        expect(source).not_to receive(:transaction)
+
+        expect(category.update!(name: category.name)).to be(true)
+      end
+    end
+
     it 'recovers from a unique-index conflict on a standalone writer transaction' do
       with_standalone_writer do |source|
         existing = described_class.create!(id: 9_001, name: 'Concurrent')
