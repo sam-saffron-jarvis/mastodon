@@ -1314,23 +1314,6 @@ class User
   end
   protected :persist_disabled_two_factor!
 
-  def applications_last_used
-    Doorkeeper::AccessToken.last_used_by_application(id)
-  end
-
-  def token_for_app(app)
-    return nil if app.nil? || app.owner_type != 'User' || app.owner_id != id
-
-    Doorkeeper::AccessToken.for_owner(application_id: app.id, resource_owner_id: id) ||
-      Doorkeeper::AccessToken.create!(
-        application_id: app.id,
-        resource_owner_id: id,
-        scopes: app.scopes,
-        expires_in: Doorkeeper.configuration.access_token_expires_in,
-        use_refresh_token: Doorkeeper.configuration.refresh_token_enabled?
-      )
-  end
-
   def activate_session(request)
     SessionActivation.activate(
       user_id: id,

@@ -29,6 +29,6 @@ class OAuth::AuthorizedApplicationsController < Doorkeeper::AuthorizedApplicatio
   end
 
   def set_last_used_at_by_app
-    @last_used_at_by_app = current_resource_owner.applications_last_used
+    @last_used_at_by_app = Doorkeeper::AccessToken.last_used_by_application(current_resource_owner.id)
   end
 end

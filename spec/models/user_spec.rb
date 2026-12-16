@@ -723,14 +723,14 @@ RSpec.describe User do
     end
   end
 
-  describe '#token_for_app' do
+  describe UserSecurity::DeveloperAppToken do
     let(:user) { Fabricate(:user) }
 
     context 'when user owns app but does not have tokens' do
       let(:app) { Fabricate(:application, owner: user) }
 
       it 'creates and returns a persisted token' do
-        expect { user.token_for_app(app) }
+        expect { UserSecurity::DeveloperAppToken.fetch_or_create(app, owner_id: user.id) }
           .to change { OAuthTokenCounts.for_application(user.id, app.id) }.by(1)
       end
     end
@@ -740,7 +740,7 @@ RSpec.describe User do
       let!(:token) { Fabricate :access_token, application: app, resource_owner_id: user.id }
 
       it 'returns a persisted token' do
-        expect(user.token_for_app(app))
+        expect(UserSecurity::DeveloperAppToken.fetch_or_create(app, owner_id: user.id))
           .to be_a(Doorkeeper::AccessToken)
           .and eq(token)
       end
@@ -750,14 +750,14 @@ RSpec.describe User do
       let(:app) { Fabricate(:application) }
 
       it 'returns nil' do
-        expect(user.token_for_app(app))
+        expect(UserSecurity::DeveloperAppToken.fetch_or_create(app, owner_id: user.id))
           .to be_nil
       end
     end
 
     context 'when app is nil' do
       it 'returns nil' do
-        expect(user.token_for_app(nil))
+        expect(UserSecurity::DeveloperAppToken.fetch_or_create(nil, owner_id: user.id))
           .to be_nil
       end
     end
@@ -1044,7 +1044,7 @@ RSpec.describe User do
     end
   end
 
-  describe '#applications_last_used' do
+  describe 'OAuth application last used dates' do
     let!(:user) { Fabricate(:user) }
 
     let!(:never_used_application) { Fabricate :application, owner: user }
@@ -1060,7 +1060,7 @@ RSpec.describe User do
     end
 
     it 'returns a hash of unique applications with last used values' do
-      expect(user.applications_last_used)
+      expect(Doorkeeper::AccessToken.last_used_by_application(user.id))
         .to include(application_one.id => be_within(1.0).of(1.day.ago))
         .and include(application_two.id => be_within(1.0).of(5.days.ago))
         .and not_include(never_used_application.id)

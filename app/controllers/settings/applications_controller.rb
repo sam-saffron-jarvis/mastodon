@@ -7,7 +7,9 @@ class Settings::ApplicationsController < Settings::BaseController
     @applications = Doorkeeper::Application.owned_page(current_user.id, page: params[:page])
   end
 
-  def show; end
+  def show
+    set_access_token
+  end
 
   def new
     @application = Doorkeeper::Application.new(
@@ -29,13 +31,13 @@ class Settings::ApplicationsController < Settings::BaseController
   def update
     if @application.update(application_params)
       if @application.scopes_previously_changed?
-        @access_token = current_user.token_for_app(@application)
-        @access_token.destroy
+        rotate_access_token
         redirect_to settings_application_path(@application), notice: I18n.t('applications.token_regenerated')
       else
         redirect_to settings_application_path(@application), notice: I18n.t('generic.changes_saved_msg')
       end
     else
+      set_access_token
       render :show
     end
   end
@@ -46,8 +48,7 @@ class Settings::ApplicationsController < Settings::BaseController
   end
 
   def regenerate
-    @access_token = current_user.token_for_app(@application)
-    @access_token.destroy
+    rotate_access_token
 
     redirect_to settings_application_path(@application), notice: I18n.t('applications.token_regenerated')
   end
@@ -56,6 +57,14 @@ class Settings::ApplicationsController < Settings::BaseController
 
   def set_application
     @application = Doorkeeper::Application.find_owned!(current_user.id, params[:id])
+  end
+
+  def set_access_token
+    @access_token = UserSecurity::DeveloperAppToken.fetch_or_create(@application, owner_id: current_user.id)
+  end
+
+  def rotate_access_token
+    UserSecurity::DeveloperAppToken.rotate(@application, owner_id: current_user.id)
   end
 
   def application_params
