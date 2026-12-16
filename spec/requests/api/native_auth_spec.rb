@@ -15,6 +15,21 @@ RSpec.describe 'Native API authentication' do
     end
   end
 
+  it 'keeps the Everyone snapshot separate from explicit role changes' do
+    owner = Fabricate(:user, role: nil)
+    row = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: owner.id)
+    end
+    viewer = NativeApiAuth::RequestOwner.from_row(row, direct: true, lazy_everyone: false)
+    everyone = viewer.role
+    assigned = Fabricate(:user_role)
+
+    viewer.role = assigned
+    expect(viewer.role).to eq(assigned)
+    viewer.role_id = nil
+    expect(viewer.role).to equal(everyone)
+  end
+
   def request_with_auth(path, token = nil, native: false, stock: false, headers: {})
     @force_stock_auth = stock
     request_headers = { 'Accept' => 'application/json' }

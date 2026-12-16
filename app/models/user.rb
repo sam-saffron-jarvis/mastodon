@@ -704,6 +704,8 @@ class User
     @preloaded[:role] = value
   end
 
+  attr_writer :default_role_source
+
   def preload_invite_request(value)
     @preloaded[:invite_request] = value
   end
@@ -1104,7 +1106,7 @@ class User
     return @preloaded[:role] if preloaded?(:role)
 
     if role_id.nil?
-      UserRole.everyone
+      (@default_role_source || UserRole).everyone
     else
       UserRole.lookup(role_id)
     end
