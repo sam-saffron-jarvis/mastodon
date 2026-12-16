@@ -20,7 +20,7 @@ class Scheduler::IpCleanupScheduler
     SessionActivation.erase_expired_ips(before: IP_RETENTION_PERIOD.ago)
     UserRegistration::Retention.erase_inactive_signup_ips(before: IP_RETENTION_PERIOD.ago)
     LoginActivity.delete_expired(before: IP_RETENTION_PERIOD.ago)
-    Doorkeeper::AccessToken.erase_old_ips(before: IP_RETENTION_PERIOD.ago)
+    OAuthTokens::Retention.erase_old_ips(before: IP_RETENTION_PERIOD.ago)
   end
 
   def clean_expired_ip_blocks!

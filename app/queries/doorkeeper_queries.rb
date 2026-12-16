@@ -124,18 +124,6 @@ module DoorkeeperQueries
     SQL
     Delete = exec 'DELETE FROM oauth_access_tokens WHERE id = :id'
     DeleteByApplicationId = exec 'DELETE FROM oauth_access_tokens WHERE application_id = :application_id'
-    DeleteExpired = exec <<~SQL.squish
-      DELETE FROM oauth_access_tokens WHERE id IN (
-        SELECT id FROM oauth_access_tokens
-        WHERE expires_in IS NOT NULL AND created_at + MAKE_INTERVAL(secs => expires_in) < :now
-        ORDER BY id LIMIT :batch_size FOR UPDATE
-      )
-    SQL
-    DeleteRevoked = exec <<~SQL.squish
-      DELETE FROM oauth_access_tokens WHERE id IN (
-        SELECT id FROM oauth_access_tokens WHERE revoked_at < :now ORDER BY id LIMIT :batch_size FOR UPDATE
-      )
-    SQL
     RevokeForOwner = many <<~SQL.squish
       UPDATE oauth_access_tokens SET revoked_at = :now WHERE id IN (
         SELECT id FROM oauth_access_tokens WHERE resource_owner_id = :resource_owner_id
@@ -144,12 +132,6 @@ module DoorkeeperQueries
       ) RETURNING id
     SQL
     RevokeForApplicationOwner = exec 'UPDATE oauth_access_tokens SET revoked_at = :now WHERE application_id = :application_id AND resource_owner_id = :resource_owner_id AND revoked_at IS NULL'
-    ClearLastUsedIp = exec <<~SQL.squish
-      UPDATE oauth_access_tokens SET last_used_ip = NULL WHERE id IN (
-        SELECT id FROM oauth_access_tokens WHERE last_used_at < :before AND last_used_ip IS NOT NULL
-        ORDER BY id LIMIT :batch_size FOR UPDATE
-      )
-    SQL
   end
 
   module AccessGrantQueries

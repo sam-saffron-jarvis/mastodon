@@ -93,22 +93,6 @@ module Doorkeeper
         instantiate(row.attributes) if row
       end
 
-      def purge_expired_and_revoked(now: Time.now.utc)
-        [DoorkeeperQueries::AccessTokenQueries::DeleteExpired, DoorkeeperQueries::AccessTokenQueries::DeleteRevoked].each do |query|
-          loop do
-            removed = write { |db| query.call(db, now:, batch_size: BATCH_SIZE) }
-            break if removed < BATCH_SIZE
-          end
-        end
-      end
-
-      def erase_old_ips(before:)
-        loop do
-          cleared = write { |db| DoorkeeperQueries::AccessTokenQueries::ClearLastUsedIp.call(db, before:, batch_size: BATCH_SIZE) }
-          break if cleared < BATCH_SIZE
-        end
-      end
-
       # Move backwards so tokens created after the password change do not
       # enter a subsequent batch. Return only the IDs changed by this write.
       def revoke_for_owner!(resource_owner_id)

@@ -38,19 +38,30 @@ RSpec.describe Doorkeeper::AccessToken do
     it { is_expected.to validate_presence_of(:token) }
   end
 
-  describe '.purge_expired_and_revoked' do
+  describe 'access token retention' do
     it 'deletes expired tokens in batches without expiring the boundary itself', :aggregate_failures do
       freeze_time do
-        stub_const('Doorkeeper::AccessToken::BATCH_SIZE', 1)
+        stub_const('OAuthTokens::Retention::BATCH_SIZE', 1)
         current = Fabricate(:access_token, expires_in: 10.hours)
         boundary = Fabricate(:access_token, created_at: 5.minutes.ago, expires_in: 5.minutes)
         expired = Array.new(2) { Fabricate(:access_token, created_at: 10.minutes.ago, expires_in: 5.minutes) }
 
-        described_class.purge_expired_and_revoked
+        OAuthTokens::Retention.purge
         expired.each { |token| expect { token.reload }.to raise_error(Mastodon::Persistence::RecordNotFound) }
         expect(current.reload).to be_persisted
         expect(boundary.reload).to be_persisted
       end
+    end
+
+    it 'purges by ID without instantiating token records or sending stream events', :aggregate_failures do
+      Fabricate(:access_token, revoked_at: 1.minute.ago)
+      expect(described_class).not_to receive(:instantiate)
+      allow(redis).to receive(:publish)
+
+      events = capture_notifications('sql.qsql') { OAuthTokens::Retention.purge }
+
+      expect(events.map { |event| event.payload[:label] }).to eq(%w(OAuthTokens::Retention::Queries::DeleteExpired OAuthTokens::Retention::Queries::DeleteRevoked))
+      expect(redis).not_to have_received(:publish)
     end
 
     it 'removes a revocation only after its time', :aggregate_failures do
@@ -58,7 +69,7 @@ RSpec.describe Doorkeeper::AccessToken do
         revoked = Fabricate(:access_token, revoked_at: 10.minutes.ago)
         future = Fabricate(:access_token, revoked_at: 10.minutes.from_now)
         boundary = Fabricate(:access_token, revoked_at: Time.current)
-        described_class.purge_expired_and_revoked
+        OAuthTokens::Retention.purge
         expect { revoked.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
         expect(future.reload).to be_persisted
         expect(boundary.reload).to be_persisted
@@ -90,12 +101,12 @@ RSpec.describe Doorkeeper::AccessToken do
   end
 
   it 'erases IPs in bounded batches only for tokens strictly older than the cutoff', :aggregate_failures do
-    stub_const('Doorkeeper::AccessToken::BATCH_SIZE', 1)
+    stub_const('OAuthTokens::Retention::BATCH_SIZE', 1)
     before = 1.year.ago.floor(6)
     old = Array.new(2) { Fabricate(:access_token, last_used_at: before - 1.second, last_used_ip: '192.0.2.2') }
     boundary = Fabricate(:access_token, last_used_at: before, last_used_ip: '192.0.2.3')
     unused = Fabricate(:access_token, last_used_at: nil, last_used_ip: '192.0.2.4')
-    described_class.erase_old_ips(before:)
+    OAuthTokens::Retention.erase_old_ips(before:)
     old.each { |token| expect(token.reload.last_used_ip).to be_nil }
     expect(boundary.reload.last_used_ip).to be_present
     expect(unused.reload.last_used_ip).to be_present
