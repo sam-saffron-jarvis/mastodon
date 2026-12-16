@@ -681,19 +681,23 @@ RSpec.describe Account do
     end
   end
 
-  describe '#can_be_attributed_from?' do
+  describe 'AccountProfiles::Attribution.permits?' do
     subject { Fabricate(:account, attribution_domains: %w(example.com)) }
 
     it 'returns true for a matching domain' do
-      expect(subject.can_be_attributed_from?('example.com')).to be true
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'example.com')).to be true
     end
 
     it 'returns true for a subdomain of a domain' do
-      expect(subject.can_be_attributed_from?('foo.example.com')).to be true
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'foo.example.com')).to be true
+    end
+
+    it 'requires a host label boundary' do
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'notexample.com')).to be false
     end
 
     it 'returns false for a non-matching domain' do
-      expect(subject.can_be_attributed_from?('hoge.com')).to be false
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'hoge.com')).to be false
     end
   end
 

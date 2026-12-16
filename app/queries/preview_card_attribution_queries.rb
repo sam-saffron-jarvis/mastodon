@@ -3,8 +3,14 @@
 module PreviewCardAttributionQueries
   extend Qsql::Queries
 
+  Recent = many <<~SQL.squish
+    SELECT id, url FROM preview_cards
+    WHERE unverified_author_account_id = :account_id
+    ORDER BY id DESC LIMIT :limit
+  SQL
+
   Batch = many <<~SQL
-    SELECT * FROM preview_cards
+    SELECT id, url FROM preview_cards
     WHERE unverified_author_account_id = :account_id
       AND id > :after_id
     ORDER BY id ASC

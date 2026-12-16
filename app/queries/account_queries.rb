@@ -68,12 +68,6 @@ module AccountQueries
   ByUsernameAndDomain.optional(:local, domain: 'AND a.domain IS NULL')
     .optional(:remote, domain: 'AND lower(a.domain) = lower(:domain)')
 
-  RecentUnverifiedLinkCards = many <<~SQL.squish
-    SELECT id, url FROM preview_cards
-    WHERE unverified_author_account_id = :account_id
-    ORDER BY id DESC LIMIT :limit
-  SQL
-
   ByOwnerEmail = one <<~SQL.squish
     SELECT {account_json} FROM accounts a JOIN users u ON a.id = u.account_id
     WHERE u.email = :email LIMIT 1

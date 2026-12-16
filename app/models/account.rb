@@ -14,7 +14,6 @@ class Account
   include Paperclip::Validators
   include Attachmentable
   include Redisable
-  include Account::AttributionDomains
   include Account::Counters
   include Account::FaspConcern
   include Account::FinderConcern
@@ -289,11 +288,6 @@ class Account
                  end
         EntityCache.instance.mention(username, domain)
       end
-    end
-
-    def domain_variants(domain)
-      segments = domain.to_s.split('.')
-      Array.new(segments.size) { |i| segments[i..].join('.') }
     end
 
     def read(&block)
