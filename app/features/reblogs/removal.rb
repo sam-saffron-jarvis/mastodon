@@ -9,6 +9,15 @@ module Reblogs::Removal
     end
   end
 
+  # Batch removal starts from kept boosts only; recursive teardown also
+  # sees boosts cascaded by the exact same discard timestamp.
+  def self.kept_boosts_for(status_id)
+    return [] unless status_id
+
+    Status.read { |db| Reblogs::Queries::KeptBoosts.call(db, status_id:) }
+      .map { |row| Status.instantiate(row.to_h) }
+  end
+
   def self.author_ids_for(status)
     rows_for(status, Reblogs::Queries::BoostAuthorsForRemoval)
   end

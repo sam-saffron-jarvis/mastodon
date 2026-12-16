@@ -23,6 +23,19 @@ module Reblogs
       )
     SQL
 
+    fragment :kept_boosts, <<~SQL
+      WHERE s.reblog_of_id = :status_id AND s.deleted_at IS NULL
+    SQL
+    KeptBoosts = many 'SELECT s.* FROM statuses s {kept_boosts}'
+    LocalBoostAuthorIds = column <<~SQL
+      SELECT s.account_id FROM statuses s JOIN accounts a ON a.id = s.account_id
+      {kept_boosts} AND a.domain IS NULL ORDER BY s.id
+    SQL
+    RemoteBoostAuthorInboxes = many <<~SQL
+      SELECT a.shared_inbox_url, a.inbox_url FROM statuses s JOIN accounts a ON a.id = s.account_id
+      {kept_boosts} AND a.domain IS NOT NULL AND a.protocol = 1
+    SQL
+
     fragment :removal_scope, <<~SQL
       FROM statuses s
       WHERE s.reblog_of_id = :id AND (s.deleted_at IS NULL OR s.deleted_at = :deleted_at)

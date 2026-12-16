@@ -142,11 +142,6 @@ module StatusGraphQueries
     .optional(:exclude_following, 'AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer_id AND f.target_account_id = s.account_id)')
     .optional(:exclude_tags, 'AND NOT EXISTS (SELECT 1 FROM statuses_tags forbidden WHERE forbidden.status_id = s.id AND forbidden.tag_id = ANY(:forbidden_tag_ids::bigint[]))')
 
-  StatusesByReblogOf = many(<<~SQL).skip_if_empty(:ids)
-    SELECT s.* FROM statuses s
-    WHERE s.reblog_of_id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
-  SQL
-
   SelfRepliesForStatus = tuples <<~SQL
     SELECT s.id, s.uri FROM statuses s
     WHERE s.account_id = :account_id AND s.in_reply_to_id = :status_id AND s.deleted_at IS NULL
@@ -344,11 +339,6 @@ module StatusGraphQueries
     .optional(:since_id, 'AND s.id > :since_id')
 
   ReplyAccountIdsForStatus = column 'SELECT account_id FROM statuses WHERE in_reply_to_id = :status_id AND deleted_at IS NULL ORDER BY id'
-  RebloggerAccountIdsForStatus = many 'SELECT account_id FROM statuses WHERE reblog_of_id = :status_id AND deleted_at IS NULL ORDER BY id'
-  LocalRebloggerAccountIdsForStatus = many <<~SQL
-    SELECT s.account_id FROM statuses s JOIN accounts a ON a.id = s.account_id
-    WHERE s.reblog_of_id = :status_id AND s.deleted_at IS NULL AND a.domain IS NULL ORDER BY s.id
-  SQL
 
   StatusByUriOrUrl = one <<~SQL
     SELECT s.* FROM statuses s

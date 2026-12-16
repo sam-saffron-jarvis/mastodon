@@ -35,10 +35,7 @@ class ActivityPub::DistributePollUpdateWorker
       account = mention.account
       @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
     end
-    @status.reblogs.each do |reblog|
-      account = reblog.account
-      @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
-    end
+    @inboxes.concat(Reblogs::Audience.remote_inboxes(@status.id))
 
     vote_accounts = PollVoteRepository.run(PollVoteQueries::VoterAccounts, poll_id: @status.preloadable_poll.id)
     accounts = Account.by_ids(vote_accounts.uniq).index_by(&:id)

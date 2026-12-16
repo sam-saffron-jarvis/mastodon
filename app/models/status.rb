@@ -590,15 +590,7 @@ class Status
   end
 
   def reblogs
-    return [] unless id
-
-    self.class.read { |db| StatusGraphQueries::StatusesByReblogOf.call(db, ids: [id]) }
-      .map { |row| self.class.instantiate(row.to_h) }
-  end
-
-  def reblogged_by_accounts
-    ids = id ? self.class.read { |db| StatusGraphQueries::RebloggerAccountIdsForStatus.call(db, status_id: id) }.map(&:account_id) : []
-    ::Account.by_ids(ids)
+    Reblogs::Removal.kept_boosts_for(id)
   end
 
   def reply_account_ids

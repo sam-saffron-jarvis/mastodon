@@ -24,9 +24,7 @@ class ActivityPub::Forwarder
   end
 
   def reblogged_by_account_ids
-    @reblogged_by_account_ids ||= Status.read do |db|
-      StatusGraphQueries::LocalRebloggerAccountIdsForStatus.call(db, status_id: @status.id).map(&:account_id)
-    end
+    @reblogged_by_account_ids ||= Reblogs::Audience.local_author_ids(@status.id)
   end
 
   def quoted_by_account_ids

@@ -8,7 +8,7 @@ class BatchedRemoveStatusService < BaseService
   # @param [Hash] options
   # @option [Boolean] :skip_side_effects Do not modify feeds and send updates to streaming API
   def call(statuses, **options)
-    statuses_and_reblogs = statuses.flat_map { |status| [status] + status.reblogs }
+    statuses_and_reblogs = statuses.flat_map { |status| [status] + Reblogs::Removal.kept_boosts_for(status.id) }
 
     # The conversations for direct visibility statuses also need
     # to be manually updated. This part is not efficient but we

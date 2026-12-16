@@ -87,10 +87,7 @@ class FanOutOnWriteService < BaseService
   end
 
   def notify_about_update!
-    account_ids = Status.read do |db|
-      StatusGraphQueries::LocalRebloggerAccountIdsForStatus.call(db, status_id: @status.id).map(&:account_id)
-    end
-    account_ids.each_slice(1_000) do |batch|
+    Reblogs::Audience.local_author_ids(@status.id).each_slice(1_000) do |batch|
       LocalNotificationWorker.push_bulk(batch) do |account_id|
         [account_id, @status.id, 'Status', 'update']
       end
