@@ -95,16 +95,15 @@ class Api::V1::Timelines::HomeController < Api::V1::Timelines::BaseController
   end
 
   def load_statuses
-    HomeStatusPage.preload(home_statuses, render_media: request.headers['X-Ar-Fixed'] != '1')
-  end
-
-  def home_statuses
-    account_home_feed.get_kept_page(
+    rows = account_home_feed.kept_rows(
       limit_param(DEFAULT_STATUSES_LIMIT),
       home_feed_params[:max_id],
       home_feed_params[:since_id],
       home_feed_params[:min_id]
     )
+    return HomeStatusPage.project(rows, render_media: true) unless request.headers['X-Ar-Fixed'] == '1'
+
+    HomeStatusPage.preload(rows.map { |row| Status.instantiate(row.to_h.stringify_keys) })
   end
 
   def account_home_feed

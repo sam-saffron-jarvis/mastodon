@@ -3,6 +3,36 @@
 class REST::StatusSerializer < ActiveModel::Serializer
   include FormattingHelper
 
+  class ApplicationSerializer < ActiveModel::Serializer
+    attributes :name, :website
+
+    def website
+      object.website.presence
+    end
+  end
+
+  class MentionSerializer < ActiveModel::Serializer
+    attributes :id, :username, :url, :acct
+
+    def id
+      object.account_id.to_s
+    end
+
+    def username
+      object.account.pretty_username
+    end
+
+    def url
+      ActivityPub::TagManager.instance.url_for(object.account)
+    end
+
+    def acct
+      object.account.pretty_acct
+    end
+  end
+
+  class TagSerializer < REST::ShallowTagSerializer; end
+
   # Please update `app/javascript/mastodon/api_types/statuses.ts` when making changes to the attributes
 
   attributes :id, :created_at, :in_reply_to_id, :in_reply_to_account_id,
@@ -21,12 +51,12 @@ class REST::StatusSerializer < ActiveModel::Serializer
   attribute :text, if: :source_requested?
 
   belongs_to :reblog, serializer: REST::StatusSerializer
-  belongs_to :application, if: :show_application?
+  belongs_to :application, serializer: ApplicationSerializer, if: :show_application?
   belongs_to :account, serializer: REST::AccountSerializer
 
   has_many :ordered_media_attachments, key: :media_attachments, serializer: REST::MediaAttachmentSerializer
-  has_many :ordered_mentions, key: :mentions
-  has_many :tags
+  has_many :ordered_mentions, key: :mentions, serializer: MentionSerializer
+  has_many :tags, serializer: TagSerializer
   has_many :emojis, serializer: REST::CustomEmojiSerializer
   has_many :tagged_collections, serializer: REST::CollectionSerializer
 
@@ -202,34 +232,4 @@ class REST::StatusSerializer < ActiveModel::Serializer
   def relationships
     instance_options && instance_options[:relationships]
   end
-
-  class ApplicationSerializer < ActiveModel::Serializer
-    attributes :name, :website
-
-    def website
-      object.website.presence
-    end
-  end
-
-  class MentionSerializer < ActiveModel::Serializer
-    attributes :id, :username, :url, :acct
-
-    def id
-      object.account_id.to_s
-    end
-
-    def username
-      object.account.pretty_username
-    end
-
-    def url
-      ActivityPub::TagManager.instance.url_for(object.account)
-    end
-
-    def acct
-      object.account.pretty_acct
-    end
-  end
-
-  class TagSerializer < REST::ShallowTagSerializer; end
 end

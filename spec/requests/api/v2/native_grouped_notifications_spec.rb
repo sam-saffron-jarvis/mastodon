@@ -295,4 +295,14 @@ RSpec.describe 'Grouped notification pages' do
     group = response.parsed_body[:notification_groups].sole
     expect(group[:sample_account_ids]).to eq(rows.values_at(:second_follow, :first_follow).map { |item| item.from_account_id.to_s })
   end
+
+  it 'projects both a reaction and its target without fetching a writable notification, post or counters' do
+    target_id = rows[:first_favourite].activity.status_id
+    [Notification, Status, StatusStat].each { |model| expect(model).not_to receive(:instantiate) }
+
+    result = page({ types: %w(favourite), grouped_types: %w(favourite) })
+
+    expect(result.fetch('statuses').sole.fetch('id')).to eq(target_id.to_s)
+    expect(result.fetch('notification_groups').sole.fetch('status_id')).to eq(target_id.to_s)
+  end
 end

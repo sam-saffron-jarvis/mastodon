@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
-# The ordinary HomeFeed's bounded Redis window and qsql status page reads.
-# Statuses are plain Status values; graph members are plain records hydrated
-# from the named Payloads statement and attached with explicit preload setters.
+# Home and the grouped inbox project typed rows directly. Endpoints that
+# already own Status records and policy-bearing quote targets use preload.
 module HomeStatusPage
   SIGNED_BIGINT = (-(1 << 63)...(1 << 63)).freeze
   EMPTY = [].freeze
@@ -18,6 +17,49 @@ module HomeStatusPage
       query.call(db, ids:, account_id:, limit:, **filters)
     end
   end
+
+  # The graph for these two lists is bounded: each row can render one
+  # original post. Replies need only their IDs, not the parent or its author.
+  def self.project(rows, render_media: false)
+    return [] if rows.empty?
+
+    render_media &&= !DatabaseHelper.replica_enabled?
+    HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
+      boosts = HomeStatusPageQueries::Related.call(db, ids: rows.filter_map(&:reblog_of_id).uniq)
+      # Legacy chains can require deeper associations. Leave just these
+      # pages to the existing Status graph loader, not a partial projection.
+      if boosts.each_value.any?(&:reblog_of_id)
+        next preload(rows.map { |row| Status.instantiate(row.to_h.stringify_keys) }, render_media:)
+      end
+
+      selected = (rows + boosts.values).uniq(&:id)
+      payloads = load_payloads(db, selected, render_media:)
+      authors = load_authors(db, author_ids(selected, payloads, render_media:))
+      originals = boosts.transform_values do |row|
+        TimelinePost.new(row, payloads.fetch(row.id), authors, render_media:)
+      end
+      rows.map do |row|
+        TimelinePost.new(row, payloads.fetch(row.id), authors, render_media:, reblog: originals[row.reblog_of_id])
+      end
+    end
+  end
+
+  def self.author_ids(selected, payloads, render_media:)
+    ids = selected.map(&:account_id)
+    payloads.each_value do |payload|
+      payload.mentions&.each { |mention| ids << mention.fetch('account_id') }
+      ids << payload.card['author_account_id'] if payload.card
+      payload.attachments&.each { |item| ids << item['account_id'] } if render_media
+    end
+    ids.compact.uniq
+  end
+  private_class_method :author_ids
+
+  def self.load_payloads(db, selected, render_media:)
+    HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
+                                           conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id), render_media:)
+  end
+  private_class_method :load_payloads
 
   def self.preload(statuses, render_media: false)
     return statuses if statuses.empty?
@@ -67,8 +109,7 @@ module HomeStatusPage
     media = []
     preload_source = block_given? ? method(:read_singleton) : ->(&blk) { HomeTimelineDatabase.with(connection_owner: ApplicationRecord, &blk) }
     loaded = preload_source.call do |db|
-      payloads = HomeStatusPageQueries::Payloads.call(db, ids: selected.map(&:id), poll_ids: selected.map(&:poll_id),
-                                                         conversation_ids: selected.map(&:conversation_id), application_ids: selected.map(&:application_id), render_media:)
+      payloads = load_payloads(db, selected, render_media:)
       next false if block_given? && !yield(payloads.fetch(selected.first.id))
 
       selected.each do |status|
@@ -143,7 +184,7 @@ module HomeStatusPage
 
   # The reader only needs these fields if keyword filters read searchable text.
   def self.preload_filter_inputs(statuses)
-    targets = statuses.reject { |status| status.reblog? || (status.media_attachments_loaded? && status.poll_loaded?) }
+    targets = statuses.reject { |status| status.is_a?(TimelinePost) || status.reblog? || (status.media_attachments_loaded? && status.poll_loaded?) }
     return if targets.empty?
 
     rows = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
@@ -255,7 +296,6 @@ module HomeStatusPage
     end
     tagged
   end
-  private_class_method :build_tagged_object
 
   def self.select_candidates(redis:, account_id:, limit:, max_id:, since_id:, min_id:, filters:)
     max_id = max_id.presence&.to_i

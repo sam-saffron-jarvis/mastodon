@@ -35,6 +35,40 @@ RSpec.describe 'Native Home timeline' do
     expect(home_response(params, native: true, pipeline:)).to eq(stock.first(4) + [[{ endpoint: :home, path: :fallback, reason: }]])
   end
 
+  it 'renders the ordinary page from rows, without loading reply parents or writable posts', :aggregate_failures do
+    parent = Fabricate(:status)
+    post = Fabricate(:status, account: author, thread: parent, text: 'Here is the answer')
+    tag = Fabricate(:tag, name: 'projection')
+    post.add_tag(tag)
+    target = Fabricate(:account)
+    Fabricate(:mention, status: post, account: target)
+    Fabricate(:mention, status: post, silent: true)
+    redis.zadd(feed_key, post.id, post.id)
+    token
+
+    [Status, StatusStat, Mention, Tag, Conversation].each { |model| expect(model).not_to receive(:instantiate) }
+    queries = capture_notifications('sql.qsql') { home_response({}) }
+
+    expect(response).to have_http_status(:ok)
+    expect(queries.map { |event| event.payload[:label] }).not_to include('HomeStatusPageQueries::Related')
+    expect(response.parsed_body.sole).to include(id: post.id.to_s, in_reply_to_id: parent.id.to_s,
+                                                mentions: [include(id: target.id.to_s)], tags: [include(name: 'projection')])
+  end
+
+  it 'checks the kept bit from the payload even if a selected post was just discarded' do
+    post = Fabricate(:status, account: author)
+    media = Fabricate(:media_attachment, status: post, account: author)
+    redis.zadd(feed_key, post.id, post.id)
+    allow(HomeStatusPageQueries::Payloads).to receive(:call).and_wrap_original do |query, db, **binds|
+      post.update_column(:deleted_at, Time.current)
+      query.call(db, **binds)
+    end
+
+    home_response({})
+
+    expect(response.parsed_body.sole[:media_attachments].sole[:url]).to eq(media_proxy_url(media.id, :original))
+  end
+
   context 'with interleaved visible, excluded and sparse entries', :aggregate_failures do
     def post_at(second, account: author, **attributes)
       Fabricate(:status, account:, created_at: Time.utc(2026, 1, 1, 0, 0, second), **attributes)
