@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 class Admin::Accounts::ModerationActionsController < Admin::BaseController
-  before_action :set_report
   before_action :set_account
+  before_action :set_report
 
   def new
     authorize @target_account, :show?
+    authorize @report, :show? if with_report?
 
     @account_action  = Admin::AccountAction.new(type: get_param('type'), report_id: get_param('report_id'), send_email_notification: true, include_statuses: true)
     @warning_presets = AccountWarningPreset.for_moderation_form if @target_account.local?
@@ -65,16 +66,6 @@ class Admin::Accounts::ModerationActionsController < Admin::BaseController
     }
   end
 
-  def moderation_params
-    {
-      current_account: current_account,
-      send_email_notification: !@report.spam?,
-      report_id: @report.id,
-      text: get_param('text'),
-      type: action_from_params,
-    }
-  end
-
   def action_from_params
     params[:admin_account_action][:type] if params[:admin_account_action].is_a?(ActionController::Parameters) && params[:admin_account_action][:type]
   end
@@ -95,6 +86,7 @@ class Admin::Accounts::ModerationActionsController < Admin::BaseController
     return unless with_report?
 
     @report = Report.find(report_id)
+    raise Mastodon::Persistence::RecordNotFound unless @report.target_account_id == @target_account.id
   end
 
   def report_id
