@@ -7,7 +7,7 @@ class FiltersController < ApplicationController
   before_action :set_filter, only: :edit
 
   def index
-    @filters = filter_repository.categories(ordered: true)
+    @filters = ::Filters::SettingsIndex.for_account(current_account.id)
   end
 
   def new

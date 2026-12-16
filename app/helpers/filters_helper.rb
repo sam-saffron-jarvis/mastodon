@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
 module FiltersHelper
-  KEYWORDS_LIMIT = 5
-
   def filter_action_label(action)
     safe_join(
       [
@@ -12,9 +10,7 @@ module FiltersHelper
     )
   end
 
-  def filter_keywords(filter)
-    filter.keywords.map(&:keyword).take(KEYWORDS_LIMIT).tap do |list|
-      list << '…' if filter.keywords.size > KEYWORDS_LIMIT
-    end.join(', ')
+  def filter_keyword_preview(words, count:)
+    safe_join(count > words.size ? [*words, '…'] : words, ', ')
   end
 end

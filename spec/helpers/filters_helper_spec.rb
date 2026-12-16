@@ -3,20 +3,19 @@
 require 'rails_helper'
 
 RSpec.describe FiltersHelper do
-  describe '#filter_keywords' do
-    subject { helper.filter_keywords(filter) }
+  describe '#filter_keyword_preview' do
+    subject { helper.filter_keyword_preview(words, count: count) }
 
-    let(:filter) { Fabricate.build :custom_filter, keywords: }
-    let(:keywords) { words.map { |keyword| Fabricate.build(:custom_filter_keyword, keyword:) } }
+    let(:words) { ['<One>'] }
+    let(:count) { words.size }
 
-    context 'with few keywords' do
-      let(:words) { %w(One) }
-
-      it { is_expected.to eq('One') }
+    it 'escapes keyword text' do
+      expect(subject).to eq('&lt;One&gt;')
     end
 
-    context 'with many keywords' do
-      let(:words) { %w(One Two Three Four Five Six Seven Eight Nine Ten) }
+    context 'with more keywords than the preview' do
+      let(:words) { %w(One Two Three Four Five) }
+      let(:count) { 10 }
 
       it { is_expected.to eq('One, Two, Three, Four, Five, …') }
     end
