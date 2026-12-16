@@ -365,28 +365,9 @@ module NativeTimeline
     end
 
     def feature_approval(account)
-      if account.local?
-        discoverable = account.discoverable?
-        allowed = @viewer_id && discoverable && (!account.locked? || following?(account.id) || account.id == @viewer_id)
-        { automatic: discoverable ? [account.locked? ? :followers : :public] : [], manual: [], current_user: allowed ? :automatic : :denied }
-      else
-        policy = InteractionPolicy.new(account.feature_approval_policy)
-        { automatic: policy.automatic.as_keys, manual: policy.manual.as_keys, current_user: remote_feature_policy(account, policy) }
+      AccountProfiles::FeatureApproval.new(account).render(@viewer_id) do |direction|
+        direction == :followers ? following?(account.id) : account.follows_viewer
       end
-    end
-
-    def remote_feature_policy(account, policy)
-      return :denied if @viewer_id.nil?
-      return :automatic if account.id == @viewer_id
-      return :missing if account.feature_approval_policy.zero?
-
-      %i(automatic manual).each do |kind|
-        rule = policy.public_send(kind)
-        return kind if rule.public? || (rule.followers? && following?(account.id)) || (rule.following? && account.follows_viewer)
-      end
-      return :unknown if policy.automatic.unsupported_policy? || policy.manual.unsupported_policy?
-
-      :denied
     end
 
     def global_setting(key, default)

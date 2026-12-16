@@ -189,11 +189,11 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def feature_approval
-    {
-      automatic: object.feature_policy_as_keys(:automatic),
-      manual: object.feature_policy_as_keys(:manual),
-      current_user: object.feature_policy_for_account(current_user&.account, follow_source: instance_options[:follow_read_source] || instance_options[:home_render_reads]),
-    }
+    viewer = current_user&.account
+    source = instance_options[:follow_read_source] || instance_options[:home_render_reads]
+    AccountProfiles::FeatureApproval.new(object).render(viewer&.id) do |direction|
+      direction == :followers ? object.followed_by?(viewer, source:) : object.following?(viewer, source:)
+    end
   end
 
   def email_subscriptions_available?

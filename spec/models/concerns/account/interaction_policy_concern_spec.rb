@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Account::InteractionPolicyConcern do
+RSpec.describe AccountProfiles::FeatureApproval do
   describe '#feature_policy_as_keys' do
     context 'when account is local' do
       context 'when account is discoverable' do
@@ -80,5 +80,18 @@ RSpec.describe Account::InteractionPolicyConcern do
         end
       end
     end
+  end
+
+  it 'does not repeat either negative follow lookup on a manual rule with the same bits' do
+    mask = InteractionPolicy::POLICY_FLAGS.values_at(:followers, :following).sum
+    author = Fabricate.build(:account, domain: 'remote.test', feature_approval_policy: (mask << 16) | mask)
+    attempts = []
+    response = described_class.new(author).render(123) do |direction|
+      attempts << direction
+      false
+    end
+
+    expect(attempts).to eq(%i(followers following))
+    expect(response).to eq(automatic: %w(followers following), manual: %w(followers following), current_user: :denied)
   end
 end

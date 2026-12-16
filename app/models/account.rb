@@ -16,7 +16,6 @@ class Account
   include Redisable
   include Account::Counters
   include Account::FinderConcern
-  include Account::InteractionPolicyConcern
   include Account::Sensitizes
   include Account::Silences
 
@@ -1363,6 +1362,22 @@ class Account
         Relationships::Reads.following?(id, other_id)
       end
     end
+  end
+
+  def feature_policy_as_keys(kind)
+    AccountProfiles::FeatureApproval.new(self).keys(kind)
+  end
+
+  def feature_policy_for_account(viewer, follow_source: nil)
+    AccountProfiles::FeatureApproval.new(self).decision(viewer&.id) do |direction|
+      direction == :followers ? followed_by?(viewer, source: follow_source) : following?(viewer, source: follow_source)
+    end
+  end
+
+  def featureable_by?(other_account)
+    return discoverable? && (!locked? || followed_by?(other_account) || other_account.id == id) if local?
+
+    feature_policy_for_account(other_account).in?(%i(automatic manual))
   end
 
   def following_anyone? = Relationships::Reads.follows_any?(id)
