@@ -183,7 +183,7 @@ RSpec.describe 'Admin Accounts' do
   describe 'POST /admin/accounts/:id/unsuspend' do
     let(:account) { Fabricate(:account) }
 
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     context 'when user is not admin' do
       let(:current_user) { Fabricate(:user, role: UserRole.everyone) }
@@ -202,7 +202,7 @@ RSpec.describe 'Admin Accounts' do
   describe 'DELETE /admin/accounts/:id' do
     let(:account) { Fabricate(:account) }
 
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     context 'when user is not admin' do
       let(:current_user) { Fabricate(:user, role: UserRole.everyone) }

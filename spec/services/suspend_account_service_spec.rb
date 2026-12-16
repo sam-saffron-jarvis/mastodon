@@ -16,7 +16,7 @@ RSpec.describe SuspendAccountService do
       local_follower.follow!(account)
       list.add_members!(account)
 
-      account.suspend!
+      AccountLifecycle::Availability.suspend!(account)
 
       Fabricate(:media_attachment, file: attachment_fixture('boop.ogg'), account: account)
     end

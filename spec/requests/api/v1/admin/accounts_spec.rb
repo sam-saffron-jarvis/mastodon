@@ -290,7 +290,7 @@ RSpec.describe 'Accounts' do
 
     context 'when the account is suspended' do
       before do
-        account.suspend!
+        AccountLifecycle::Availability.suspend!(account)
       end
 
       it_behaves_like 'forbidden for wrong scope', 'write write:accounts read admin:read'
@@ -407,7 +407,7 @@ RSpec.describe 'Accounts' do
 
     context 'when account is suspended' do
       before do
-        account.suspend!
+        AccountLifecycle::Availability.suspend!(account)
       end
 
       it_behaves_like 'forbidden for wrong scope', 'write write:accounts read admin:read'

@@ -13,7 +13,7 @@ RSpec.describe 'CollectionItems' do
     context 'when signed out' do
       context 'when account is permanently suspended' do
         before do
-          account.suspend!
+          AccountLifecycle::Availability.suspend!(account)
           account.deletion_request.destroy
         end
 
@@ -26,7 +26,7 @@ RSpec.describe 'CollectionItems' do
       end
 
       context 'when account is temporarily suspended' do
-        before { account.suspend! }
+        before { AccountLifecycle::Availability.suspend!(account) }
 
         it 'returns http forbidden' do
           subject

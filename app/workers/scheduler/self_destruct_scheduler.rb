@@ -71,7 +71,7 @@ class Scheduler::SelfDestructScheduler
       [json, account.id, inbox_url]
     end
 
-    # Do not call `Account#mark_deleted!` because we don't want to issue a deletion request
+    # The instance is shutting down; mark the account without issuing a deletion request.
     account.update!(requested_deletion_at: Time.now.utc)
     account.deletion_request&.destroy
   end

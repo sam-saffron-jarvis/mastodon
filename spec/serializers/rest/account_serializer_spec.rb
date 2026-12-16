@@ -18,7 +18,7 @@ RSpec.describe REST::AccountSerializer do
 
   context 'when the account is suspended' do
     before do
-      account.suspend!
+      AccountLifecycle::Availability.suspend!(account)
     end
 
     it 'returns empty roles' do

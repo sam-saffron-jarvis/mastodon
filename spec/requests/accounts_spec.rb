@@ -50,7 +50,7 @@ RSpec.describe 'Accounts show response' do
 
   context 'with a permanently suspended account' do
     before do
-      account.suspend!
+      AccountLifecycle::Availability.suspend!(account)
       account.deletion_request.destroy
     end
 
@@ -64,7 +64,7 @@ RSpec.describe 'Accounts show response' do
   end
 
   context 'with a temporarily suspended account' do
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     it 'returns appropriate http response code' do
       { html: 403, json: 200, rss: 403 }.each do |format, code|
@@ -77,7 +77,7 @@ RSpec.describe 'Accounts show response' do
 
   describe 'permanently deleted account check' do
     before do
-      account.mark_deleted!
+      AccountLifecycle::Availability.request_deletion!(account)
       account.deletion_request.destroy
     end
 
@@ -91,7 +91,7 @@ RSpec.describe 'Accounts show response' do
   end
 
   describe 'pending deletion account check' do
-    before { account.mark_deleted! }
+    before { AccountLifecycle::Availability.request_deletion!(account) }
 
     it 'returns appropriate http response code' do
       { html: 403, json: 403, rss: 403 }.each do |format, code|

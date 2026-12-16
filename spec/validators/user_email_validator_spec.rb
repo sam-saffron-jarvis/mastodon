@@ -20,7 +20,7 @@ RSpec.describe UserEmailValidator do
   context 'when canonical email address is blocked' do
     let(:other_user) { Fabricate(:user, email: 'i.n.f.o@host.example') }
 
-    before { other_user.account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(other_user.account) }
 
     it { is_expected.to_not allow_value(email_address).for(:email).with_message(:taken) }
   end

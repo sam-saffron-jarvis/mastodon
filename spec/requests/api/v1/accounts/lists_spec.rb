@@ -25,7 +25,7 @@ RSpec.describe 'Accounts Lists API' do
 
   context 'when requested account is permanently deleted' do
     before do
-      account.mark_deleted!
+      AccountLifecycle::Availability.request_deletion!(account)
       account.deletion_request.destroy
     end
 
@@ -38,7 +38,7 @@ RSpec.describe 'Accounts Lists API' do
 
   context 'when requested account is pending deletion' do
     before do
-      account.mark_deleted!
+      AccountLifecycle::Availability.request_deletion!(account)
     end
 
     it 'returns http not found' do

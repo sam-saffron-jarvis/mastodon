@@ -46,7 +46,7 @@ RSpec.describe 'The /.well-known/webfinger endpoint' do
     let(:resource) { alice.to_webfinger_s }
 
     before do
-      alice.suspend!
+      AccountLifecycle::Availability.suspend!(alice)
       perform_request!
     end
 
@@ -57,7 +57,7 @@ RSpec.describe 'The /.well-known/webfinger endpoint' do
     let(:resource) { alice.to_webfinger_s }
 
     before do
-      alice.mark_deleted!
+      AccountLifecycle::Availability.request_deletion!(alice)
       perform_request!
     end
 
@@ -68,7 +68,7 @@ RSpec.describe 'The /.well-known/webfinger endpoint' do
     let(:resource) { alice.to_webfinger_s }
 
     before do
-      alice.suspend!
+      AccountLifecycle::Availability.suspend!(alice)
       alice.deletion_request.destroy
       perform_request!
     end
@@ -82,7 +82,7 @@ RSpec.describe 'The /.well-known/webfinger endpoint' do
     let(:resource) { alice.to_webfinger_s }
 
     before do
-      alice.mark_deleted!
+      AccountLifecycle::Availability.request_deletion!(alice)
       alice.deletion_request.destroy
       perform_request!
     end

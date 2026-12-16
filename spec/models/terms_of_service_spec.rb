@@ -107,7 +107,7 @@ RSpec.describe TermsOfService do
     let(:user_after) { Fabricate(:user, created_at: published_at + 1.hour) }
 
     before do
-      user_before_suspended.account.suspend!
+      AccountLifecycle::Availability.suspend!(user_before_suspended.account)
       user_before_unconfirmed
       user_before
       user_after
@@ -214,7 +214,7 @@ RSpec.describe TermsOfService do
       terms = Fabricate(:terms_of_service)
       expect(InstanceTerms::Distribution.recipient_count(terms)).to eq(2)
       expect(InstanceTerms::Distribution.batches(terms, cursor: nil).first).to eq([[a.id], a.id])
-      a.account.suspend!
+      AccountLifecycle::Availability.suspend!(a.account)
       expect(InstanceTerms::Distribution.batches(terms, cursor: a.id).to_a).to eq([[[b.id], b.id]])
     end
   end

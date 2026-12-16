@@ -34,7 +34,7 @@ RSpec.describe FanOutOnWriteService do
   context 'when status account is suspended' do
     let(:visibility) { 'public' }
 
-    before { alice.suspend! }
+    before { AccountLifecycle::Availability.suspend!(alice) }
 
     it 'does not execute or broadcast' do
       expect(subject.call(status))

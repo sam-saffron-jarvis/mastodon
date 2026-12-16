@@ -104,7 +104,7 @@ class Admin::AccountAction < Admin::BaseAction
   def handle_suspend!
     authorize(target_account, :suspend?)
     log_action(:suspend, target_account)
-    target_account.suspend!(origin: :local)
+    AccountLifecycle::Availability.suspend!(target_account, origin: :local)
   end
 
   def create_log!

@@ -296,7 +296,7 @@ RSpec.describe 'Admin::Accounts' do
   end
 
   describe 'Undoing a suspension' do
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     it 'marks the account as no longer suspended' do
       visit admin_account_path(account.id)
@@ -312,7 +312,7 @@ RSpec.describe 'Admin::Accounts' do
   end
 
   describe 'Deleting a suspended account' do
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     it 'queues deletion of the account data' do
       visit admin_account_path(account.id)

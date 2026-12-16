@@ -66,7 +66,7 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
   end
 
   it 'does not follow a target that has requested deletion', :aggregate_failures do
-    target.mark_deleted!
+    AccountLifecycle::Availability.request_deletion!(target)
     expect(FollowService).not_to receive(:new)
 
     request_follow

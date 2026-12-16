@@ -65,7 +65,7 @@ class ApproveAppealService < BaseService
   end
 
   def undo_suspend!
-    target_account.unsuspend!
+    AccountLifecycle::Availability.restore!(target_account)
   end
 
   def queue_workers!

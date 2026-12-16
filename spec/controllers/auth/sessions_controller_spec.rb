@@ -46,7 +46,7 @@ RSpec.describe Auth::SessionsController do
 
     context 'with a suspended user' do
       before do
-        user.account.suspend!
+        AccountLifecycle::Availability.suspend!(user.account)
       end
 
       it 'redirects to home after sign out' do
@@ -59,7 +59,7 @@ RSpec.describe Auth::SessionsController do
 
     context 'with a deleted user' do
       before do
-        user.account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(user.account)
       end
 
       it 'redirects to home after sign out' do

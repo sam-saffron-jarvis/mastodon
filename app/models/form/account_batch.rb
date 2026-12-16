@@ -105,14 +105,14 @@ class Form::AccountBatch < Form::BaseBatch
   def reject_account(account)
     authorize(account.user, :reject?)
     log_action(:reject, account.user)
-    account.suspend!(origin: :local)
+    AccountLifecycle::Availability.suspend!(account, origin: :local)
     AccountDeletionWorker.perform_async(account.id, { 'reserve_username' => false })
   end
 
   def suspend_account(account)
     authorize(account, :suspend?)
     log_action(:suspend, account)
-    account.suspend!(origin: :local)
+    AccountLifecycle::Availability.suspend!(account, origin: :local)
     AccountWarning.create!(
       target_account: account,
       account: current_account,

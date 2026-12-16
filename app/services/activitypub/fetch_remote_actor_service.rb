@@ -49,7 +49,7 @@ class ActivityPub::FetchRemoteActorService < BaseService
 
     Rails.logger.debug { "Deleting actor #{uri} because of HTTP 410 response" }
 
-    account.suspend!(origin: :remote)
+    AccountLifecycle::Availability.suspend!(account, origin: :remote)
     AccountDeletionWorker.perform_async(account.id, { 'reserve_username' => false, 'skip_activitypub' => true })
   end
 

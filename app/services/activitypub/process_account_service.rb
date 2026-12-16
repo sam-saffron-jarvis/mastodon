@@ -309,10 +309,10 @@ class ActivityPub::ProcessAccountService < BaseService
     return if @account.suspended? && @account.suspension_origin_local?
 
     if @account.suspended? && !@json['suspended']
-      @account.unsuspend!
+      AccountLifecycle::Availability.restore!(@account)
       @suspension_changed = true
     elsif !@account.suspended? && @json['suspended']
-      @account.suspend!(origin: :remote)
+      AccountLifecycle::Availability.suspend!(@account, origin: :remote)
       @suspension_changed = true
     end
   end

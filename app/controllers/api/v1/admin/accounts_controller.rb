@@ -91,7 +91,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
 
   def unsuspend
     authorize @account, :unsuspend?
-    @account.unsuspend!
+    AccountLifecycle::Availability.restore!(@account)
     Admin::UnsuspensionWorker.perform_async(@account.id)
     log_action :unsuspend, @account
     render json: @account, serializer: REST::Admin::AccountSerializer

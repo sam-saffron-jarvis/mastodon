@@ -24,7 +24,7 @@ RSpec.describe 'Follower accounts' do
     shared_examples 'unavailable account responses' do
       context 'when account is permanently suspended' do
         before do
-          account.suspend!
+          AccountLifecycle::Availability.suspend!(account)
           account.deletion_request.destroy
         end
 
@@ -37,7 +37,7 @@ RSpec.describe 'Follower accounts' do
       end
 
       context 'when account is temporarily suspended' do
-        before { account.suspend! }
+        before { AccountLifecycle::Availability.suspend!(account) }
 
         it 'returns http forbidden' do
           subject

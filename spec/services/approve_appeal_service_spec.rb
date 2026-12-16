@@ -21,7 +21,7 @@ RSpec.describe ApproveAppealService do
       let(:strike) { Fabricate(:account_warning, target_account: target_account, action: :mark_statuses_as_sensitive, status_ids: [deleted_media.status.id, kept_media.status.id]) }
 
       before do
-        target_account.unsuspend!
+        AccountLifecycle::Availability.restore!(target_account)
         deleted_media.status.discard!
       end
 

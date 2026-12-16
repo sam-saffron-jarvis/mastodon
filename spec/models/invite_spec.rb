@@ -68,7 +68,7 @@ RSpec.describe Invite do
 
     it 'returns false when invite creator has been disabled' do
       invite = Fabricate(:invite, max_uses: nil, expires_at: nil)
-      invite.user.account.suspend!
+      AccountLifecycle::Availability.suspend!(invite.user.account)
       expect(invite.valid_for_use?).to be false
     end
   end

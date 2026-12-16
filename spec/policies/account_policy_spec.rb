@@ -39,7 +39,7 @@ RSpec.describe AccountPolicy do
 
   permissions :unsuspend?, :unblock_email? do
     before do
-      alice.suspend!
+      AccountLifecycle::Availability.suspend!(alice)
     end
 
     context 'when staff' do

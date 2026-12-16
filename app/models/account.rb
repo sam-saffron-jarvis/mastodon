@@ -22,7 +22,6 @@ class Account
   include Account::Search
   include Account::Sensitizes
   include Account::Silences
-  include Account::Suspensions
   include Account::StatusesSearch
 
   DEFAULT_FIELDS_SIZE = 4
@@ -1075,7 +1074,7 @@ class Account
     live
   end
 
-  def create_deletion_request!
+  def ensure_deletion_request!
     deletion_request || AccountDeletionRequest.create!(account: self).tap do
       # Creating the request invalidates the cached miss. Read it through qsql
       # on the next access rather than retaining a row that could roll back.
@@ -1316,20 +1315,19 @@ class Account
     username.start_with?('! ')
   end
 
+  def suspended? = suspended_at.present? && !instance_actor?
+  def suspended_locally? = suspended? && suspension_origin_local?
+  def suspended_permanently? = suspended? && deletion_request.nil?
+  def suspended_temporarily? = suspended? && deletion_request.present?
+  def unavailable? = deleted? || suspended?
+  def permanently_unavailable? = unavailable? && deletion_request.nil?
+
   def deleted?
     requested_deletion_at.present? && !instance_actor?
   end
 
   def permanently_deleted?
     deleted? && deletion_request.nil?
-  end
-
-  def mark_deleted!(date: Time.now.utc)
-    transaction do
-      create_deletion_request!
-      update!(requested_deletion_at: date)
-    end
-    redis.publish("timeline:system:#{id}", { event: :kill }.to_json) if local?
   end
 
   def memorialize!

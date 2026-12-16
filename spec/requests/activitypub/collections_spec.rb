@@ -40,7 +40,7 @@ RSpec.describe 'ActivityPub Collections' do
 
         context 'when account is permanently suspended' do
           before do
-            account.suspend!
+            AccountLifecycle::Availability.suspend!(account)
             account.deletion_request.destroy
           end
 
@@ -53,7 +53,7 @@ RSpec.describe 'ActivityPub Collections' do
         end
 
         context 'when account is temporarily suspended' do
-          before { account.suspend! }
+          before { AccountLifecycle::Availability.suspend!(account) }
 
           it 'returns http forbidden' do
             subject
@@ -65,7 +65,7 @@ RSpec.describe 'ActivityPub Collections' do
 
         context 'when account is permanently deleted' do
           before do
-            account.mark_deleted!
+            AccountLifecycle::Availability.request_deletion!(account)
             account.deletion_request.destroy
           end
 
@@ -79,7 +79,7 @@ RSpec.describe 'ActivityPub Collections' do
 
         context 'when account is pending deletion' do
           before do
-            account.mark_deleted!
+            AccountLifecycle::Availability.request_deletion!(account)
           end
 
           it 'returns http forbidden' do

@@ -53,7 +53,7 @@ RSpec.describe 'ActivityPub Replies' do
       let(:parent_visibility) { :public }
 
       before do
-        status.account.suspend!
+        AccountLifecycle::Availability.suspend!(status.account)
         status.account.deletion_request.destroy
       end
 
@@ -68,7 +68,7 @@ RSpec.describe 'ActivityPub Replies' do
     context 'when account is temporarily suspended' do
       let(:parent_visibility) { :public }
 
-      before { status.account.suspend! }
+      before { AccountLifecycle::Availability.suspend!(status.account) }
 
       it 'returns http forbidden' do
         subject
@@ -82,7 +82,7 @@ RSpec.describe 'ActivityPub Replies' do
       let(:parent_visibility) { :public }
 
       before do
-        status.account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(status.account)
         status.account.deletion_request.destroy
       end
 
@@ -98,7 +98,7 @@ RSpec.describe 'ActivityPub Replies' do
       let(:parent_visibility) { :public }
 
       before do
-        status.account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(status.account)
       end
 
       it 'returns http forbidden' do
@@ -282,8 +282,8 @@ RSpec.describe 'ActivityPub Replies' do
       it 'excludes replies from suspended accounts and accounts pending deletion', :aggregate_failures do
         suspended = Fabricate(:status, thread: status)
         deleted = Fabricate(:status, thread: status)
-        suspended.account.suspend!
-        deleted.account.mark_deleted!
+        AccountLifecycle::Availability.suspend!(suspended.account)
+        AccountLifecycle::Availability.request_deletion!(deleted.account)
         get account_status_replies_path(account_username: status.account.username, status_id: status.id, only_other_accounts: true, min_id: remote_reply_status.id - 1)
 
         expect(response).to have_http_status(200)

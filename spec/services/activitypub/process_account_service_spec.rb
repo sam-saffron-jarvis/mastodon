@@ -795,7 +795,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
 
       allow(Admin::UnsuspensionWorker).to receive(:perform_async)
 
-      account.suspend!(origin: suspension_origin)
+      AccountLifecycle::Availability.suspend!(account, origin: suspension_origin)
     end
 
     context 'when locally' do

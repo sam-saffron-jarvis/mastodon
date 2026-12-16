@@ -16,7 +16,7 @@ RSpec.describe NotificationPolicy do
       Fabricate(:notification, account: subject.account, activity: Fabricate(:status, account: suspended_sender), filtered: true, type: :mention)
       Fabricate(:notification_request, account: subject.account, from_account: suspended_sender)
 
-      suspended_sender.suspend!
+      AccountLifecycle::Availability.suspend!(suspended_sender)
 
       subject.summarize!
     end

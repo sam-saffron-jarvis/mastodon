@@ -44,7 +44,7 @@ RSpec.describe AccountControllerConcern do
   context 'when account is temporarily suspended' do
     it 'returns http forbidden' do
       account = Fabricate(:account)
-      account.suspend!
+      AccountLifecycle::Availability.suspend!(account)
       get 'success', params: { account_username: account.username }
       expect(response).to have_http_status(403)
     end
@@ -61,7 +61,7 @@ RSpec.describe AccountControllerConcern do
   context 'when account is pending deletion' do
     it 'returns http forbidden' do
       account = Fabricate(:account)
-      account.mark_deleted!
+      AccountLifecycle::Availability.request_deletion!(account)
       get 'success', params: { account_username: account.username }
       expect(response).to have_http_status(403)
     end

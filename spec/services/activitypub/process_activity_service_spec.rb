@@ -26,7 +26,7 @@ RSpec.describe ActivityPub::ProcessActivityService do
   describe '#call' do
     context 'when actor is suspended' do
       before do
-        actor.suspend!(origin: :remote)
+        AccountLifecycle::Availability.suspend!(actor, origin: :remote)
       end
 
       %w(Accept Add Announce Block Create Flag Follow Like Move Remove).each do |activity_type|

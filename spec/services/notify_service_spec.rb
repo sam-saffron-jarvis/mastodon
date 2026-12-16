@@ -46,12 +46,12 @@ RSpec.describe NotifyService do
   end
 
   it 'does not notify when recipient is suspended' do
-    recipient.suspend!
+    AccountLifecycle::Availability.suspend!(recipient)
     expect { subject }.to_not change(Notification, :count)
   end
 
   it 'does not notify when recipient is deleted' do
-    recipient.mark_deleted!
+    AccountLifecycle::Availability.request_deletion!(recipient)
     expect { subject }.to_not change(Notification, :count)
   end
 

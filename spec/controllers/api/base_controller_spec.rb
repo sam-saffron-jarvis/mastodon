@@ -59,7 +59,7 @@ RSpec.describe Api::BaseController do
     end
 
     it 'returns http forbidden for suspended accounts' do
-      user.account.suspend!
+      AccountLifecycle::Availability.suspend!(user.account)
       post :success
       expect(response).to have_http_status(403)
     end

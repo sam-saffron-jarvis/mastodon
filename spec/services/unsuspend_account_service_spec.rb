@@ -15,7 +15,7 @@ RSpec.describe UnsuspendAccountService do
       local_follower.follow!(account)
       list.add_members!(account)
 
-      account.unsuspend!
+      AccountLifecycle::Availability.restore!(account)
     end
   end
 
@@ -99,7 +99,7 @@ RSpec.describe UnsuspendAccountService do
       context 'when the account is remotely suspended' do
         before do
           allow(resolve_account_service).to receive(:call).with(account) do |account|
-            account.suspend!(origin: :remote)
+            AccountLifecycle::Availability.suspend!(account, origin: :remote)
             account
           end
         end

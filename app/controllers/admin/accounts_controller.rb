@@ -93,7 +93,7 @@ module Admin
 
     def unsuspend
       authorize @account, :unsuspend?
-      @account.unsuspend!
+      AccountLifecycle::Availability.restore!(@account)
       Admin::UnsuspensionWorker.perform_async(@account.id)
       log_action :unsuspend, @account
       redirect_to admin_account_path(@account.id), notice: I18n.t('admin.accounts.unsuspended_msg', username: @account.acct)
