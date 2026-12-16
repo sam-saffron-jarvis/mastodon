@@ -16,12 +16,15 @@ module AccountPersistence::Queries
     silenced_at suspended_at suspension_origin trendable updated_at uri url username
   ).freeze
 
-  UpdateAssignments = (InsertColumns - ['created_at']).map do |column|
-    bind = case column
-           when 'fields' then ':fields::jsonb'
-           when 'also_known_as', 'attribution_domains' then ":#{column}::varchar[]"
-           else ":#{column}"
-           end
+  ColumnBinds = InsertColumns.index_with do |column|
+    case column
+    when 'fields' then ':fields::jsonb'
+    when 'also_known_as', 'attribution_domains' then ":#{column}::varchar[]"
+    else ":#{column}"
+    end
+  end.freeze
+
+  UpdateAssignments = ColumnBinds.except('created_at').map do |column, bind|
     "#{column} = CASE WHEN '#{column}' = ANY(:changed::text[]) THEN #{bind} ELSE #{column} END"
   end.join(', ').freeze
 
@@ -32,13 +35,7 @@ module AccountPersistence::Queries
     WHERE id = :id RETURNING id, updated_at
   SQL
 
-  InsertValues = InsertColumns.map do |column|
-    case column
-    when 'fields' then ':fields::jsonb'
-    when 'also_known_as', 'attribution_domains' then ":#{column}::varchar[]"
-    else ":#{column}"
-    end
-  end.join(', ')
+  InsertValues = ColumnBinds.values.join(', ').freeze
 
   Insert = one <<~SQL.squish
     INSERT INTO accounts (#{InsertColumns.join(', ')})
