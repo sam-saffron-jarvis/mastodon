@@ -80,10 +80,6 @@ class UserRole
     def ignored_columns = []
     def primary_key = 'id'
 
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-
     def instantiate(attributes)
       return if attributes.nil?
 

@@ -42,7 +42,7 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
 
       ApplicationRecord.cache do
         pool.query_cache.compute_if_absent([:unrelated_setting_predicate, []]) { ActiveRecord::Result.empty }
-        expect(described_class).not_to be_status_creation_reader_available(ApplicationRecord)
+        expect(described_class).not_to be_status_creation_reader_available
         expect(Qsql.direct_source).to receive(:with).with(connection_owner: ApplicationRecord).once.and_call_original
         expect(Setting[key, source: described_class]).to eq(expected)
         expect(pool).not_to be_active_connection
@@ -94,6 +94,7 @@ RSpec.describe HomeTimelineDatabase, use_transactional_tests: false do
         ApplicationRecord.connected_to(role: :reading) do
           replica_pool = ApplicationRecord.connection_pool
           expect(replica_pool.db_config).to be_replica
+          expect(described_class).not_to be_status_creation_reader_available
           reader = described_class.with do |db|
             expect(HomeTimelineDatabaseSpecQueries::Database.call(db)).to eq(replica_pool.db_config.database)
             db.pg.backend_pid

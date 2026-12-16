@@ -642,7 +642,7 @@ class Status
                   self.class.read { |db| StatusGraphQueries::StatusHasWarning.call(db, account_id: account_id, status_id: id.to_s) }
   end
 
-  def emojis(source: Qsql.source)
+  def emojis(source: nil)
     return @emojis if defined?(@emojis)
 
     fields = [spoiler_text, text]

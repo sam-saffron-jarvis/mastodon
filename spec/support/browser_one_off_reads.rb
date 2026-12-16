@@ -7,7 +7,7 @@ RSpec.shared_context 'with direct browser index reads' do
     token.update!(last_used_at: Time.current)
     UserRole.everyone
     # Match production's preloaded metadata; setup is outside the observation.
-    [Doorkeeper::AccessToken, User, Account, UserRole, WebauthnCredential].each(&:load_schema)
+    [Doorkeeper::AccessToken, User, Account, UserRole, WebauthnCredential].each(&:attribute_types)
 
     allow(NativeApiAuth).to receive(browser_gate).and_wrap_original do |predicate, request|
       !@stock_browser_read && predicate.call(request)

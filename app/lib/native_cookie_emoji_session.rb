@@ -11,7 +11,7 @@ module NativeCookieEmojiSession
 
   module AccountRead
     def account
-      if !preloaded?(:account) && account_id && (rows = NativeCookieEmojiSession.read(Account, NativeSuggestionsAuthQueries::OwnerAccount, id: account_id))
+      if !preloaded?(:account) && account_id && (rows = NativeCookieEmojiSession.read(NativeSuggestionsAuthQueries::OwnerAccount, id: account_id))
         preload_account(NativeApiAuth.instantiate(Account, rows.first&.attributes))
       end
       super
@@ -48,7 +48,7 @@ module NativeCookieEmojiSession
     key, salt = data
     return unless key.is_a?(Array) && key.size == 1 && key.first.is_a?(Integer) && key.first.between?(1, MAX_ID) && salt.is_a?(String)
 
-    rows = read(User, NativeSuggestionsAuthQueries::Owner, id: key.first)
+    rows = read(NativeSuggestionsAuthQueries::Owner, id: key.first)
     return unless rows
 
     user = NativeApiAuth.instantiate(User, rows.first&.attributes)
@@ -62,7 +62,7 @@ module NativeCookieEmojiSession
   def owned(env, user, session_id)
     return unless env[KEY] == :user && session_id?(session_id) && user.instance_of?(User)
 
-    rows = read(SessionActivation, NativeCustomEmojiQueries::OwnedActivation, user_id: user.id, session_id:)
+    rows = read(NativeCustomEmojiQueries::OwnedActivation, user_id: user.id, session_id:)
     return unless rows
 
     activation = NativeApiAuth.instantiate(SessionActivation, rows.first&.attributes)
@@ -76,17 +76,14 @@ module NativeCookieEmojiSession
   def tracking(session_id)
     return unless session_id?(session_id)
 
-    rows = read(SessionActivation, NativeCustomEmojiQueries::TrackingActivation, session_id:)
+    rows = read(NativeCustomEmojiQueries::TrackingActivation, session_id:)
     [NativeApiAuth.instantiate(SessionActivation, rows.first&.attributes)] if rows
   end
 
-  def read(model, query, **binds)
-    unless Mastodon::QsqlRuntime.ar_free?
-      return unless ActiveRecord.query_transformers.empty?
-      return if model.respond_to?(:current_scope) && (model.current_scope || model.global_current_scope || model.default_scopes?)
-    end
+  def read(query, **binds)
+    return unless Mastodon::QsqlRuntime.ar_free? || ActiveRecord.query_transformers.empty?
 
-    HomeTimelineDatabase.read_status_creation(model) { |db| [query.call(db, **binds)] }
+    HomeTimelineDatabase.read_status_creation { |db| [query.call(db, **binds)] }
   end
 
   def session_id?(value)

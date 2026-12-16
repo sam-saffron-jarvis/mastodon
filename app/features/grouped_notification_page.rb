@@ -15,7 +15,7 @@ class GroupedNotificationPage
     report_notifications = notifications.select { |notification| notification.type == :'admin.report' }
     return if report_notifications.empty?
 
-    HomeTimelineDatabase.with(connection_owner: Report) do |db|
+    HomeTimelineDatabase.with do |db|
       rows = Queries::Reports.call(db, ids: report_notifications.map(&:activity_id).uniq)
       accounts = HomeStatusPage.load_authors(db, rows.values.map(&:target_account_id).uniq)
       reports = rows.transform_values do |row|

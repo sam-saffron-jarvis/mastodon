@@ -30,12 +30,6 @@ module PlainModelTransaction
     @paginates_per || (defined?(Kaminari) ? Kaminari.config.default_per_page : 40)
   end
 
-  # ActiveModel builds its typed defaults lazily. Resolve the declared schema
-  # during metadata warmup, without asking an ORM to introspect the table.
-  def load_schema
-    attribute_types
-  end
-
   def current_transaction
     if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.respond_to?(:current_transaction) && Mastodon::QsqlRuntime.ar_free?
       Mastodon::QsqlRuntime.current_transaction
@@ -46,19 +40,6 @@ module PlainModelTransaction
     end
   end
 
-  # Keep the legacy native guard calls working without advertising
-  # connection_pool through respond_to?: plain models use qsql, and shared
-  # Rails-only fast paths must remain disabled for them.
-  def method_missing(name, *args, **kwargs, &block)
-    if name == :connection_pool && args.empty? && kwargs.empty? && !block
-      return nil if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?
-
-      ActiveRecord::Base.connection_pool if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:connection_pool)
-    else
-      super
-    end
-  end
-
   def with_connection(**_options)
     if defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.respond_to?(:connection) && Mastodon::QsqlRuntime.ar_free?
       yield Mastodon::QsqlRuntime.connection
@@ -66,34 +47,6 @@ module PlainModelTransaction
       ActiveRecord::Base.connection_pool.with_connection(**_options) { |connection| yield connection }
     else
       yield nil
-    end
-  end
-
-  def current_shard
-    if defined?(ActiveRecord::Base) && !(defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?)
-      ActiveRecord::Base.current_shard
-    else
-      :default
-    end
-  end
-
-  def current_role
-    if defined?(ActiveRecord::Base) && !(defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?)
-      ActiveRecord::Base.current_role
-    elsif defined?(Mastodon::QsqlRuntime)
-      Mastodon::QsqlRuntime.current_role
-    else
-      :writing
-    end
-  end
-
-  def current_preventing_writes
-    if defined?(ActiveRecord::Base) && !(defined?(Mastodon::QsqlRuntime) && Mastodon::QsqlRuntime.ar_free?)
-      ActiveRecord::Base.current_preventing_writes
-    elsif defined?(Mastodon::QsqlRuntime)
-      Mastodon::QsqlRuntime.current_role == :reading
-    else
-      false
     end
   end
 end

@@ -80,7 +80,7 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
 
     expect(events).to be_empty
     expect(timestamps(request_id)).to eq(old_timestamps)
-    expect(Follow.connection_pool.with_connection { |db| db.select_value("SELECT uri FROM follow_requests WHERE id = #{request_id}") }).to eq(activity_id)
+    expect(ActiveRecord::Base.connection_pool.with_connection { |db| db.select_value("SELECT uri FROM follow_requests WHERE id = #{request_id}") }).to eq(activity_id)
   end
 
   it 'leaves an unchanged request_follow! a true no-op' do

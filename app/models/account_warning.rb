@@ -71,11 +71,11 @@ class AccountWarning
     end
 
     def read(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: AccountWarning, &block) }
+      Account.translate_errors { Qsql.source.with(&block) }
     end
 
     def write(&block)
-      Account.translate_errors { Qsql.source.with(connection_owner: AccountWarning, &block) }
+      Account.translate_errors { Qsql.source.with(&block) }
     end
 
     def count = read { |db| AccountWarningQueries::Count.call(db) }

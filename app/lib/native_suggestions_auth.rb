@@ -8,7 +8,7 @@ module NativeSuggestionsAuth
     def account
       return super if preloaded?(:account) || account_id.nil?
 
-      rows = NativeSuggestionsAuth.read(Account, NativeSuggestionsAuthQueries::OwnerAccount, id: account_id)
+      rows = NativeSuggestionsAuth.read(NativeSuggestionsAuthQueries::OwnerAccount, id: account_id)
       return super unless rows
 
       preload_account(NativeApiAuth.instantiate(Account, rows.first&.attributes))
@@ -20,14 +20,14 @@ module NativeSuggestionsAuth
 
       return super if preloaded?(:webauthn_credentials)
 
-      rows = NativeSuggestionsAuth.read(WebauthnCredential, NativeSuggestionsAuthQueries::OwnerWebauthn, id:)
+      rows = NativeSuggestionsAuth.read(NativeSuggestionsAuthQueries::OwnerWebauthn, id:)
       rows ? rows.first.has_credentials : super
     end
 
     def role
       return super if role_id && preloaded?(:role)
 
-      rows = NativeSuggestionsAuth.read(UserRole, NativeSuggestionsAuthQueries::OwnerRole, id: role_id || UserRole::EVERYONE_ROLE_ID)
+      rows = NativeSuggestionsAuth.read(NativeSuggestionsAuthQueries::OwnerRole, id: role_id || UserRole::EVERYONE_ROLE_ID)
       return super unless rows
 
       found = NativeApiAuth.instantiate(UserRole, rows.first&.attributes)
@@ -47,7 +47,7 @@ module NativeSuggestionsAuth
   def owner(id)
     raise Mastodon::Persistence::RecordNotFound unless id
 
-    rows = read(User, NativeSuggestionsAuthQueries::Owner, id:)
+    rows = read(NativeSuggestionsAuthQueries::Owner, id:)
     return unless rows
 
     row = rows.first
@@ -56,9 +56,9 @@ module NativeSuggestionsAuth
     NativeApiAuth.instantiate(User, row.attributes).extend(OwnerReads)
   end
 
-  def read(model, query, **binds)
+  def read(query, **binds)
     return unless NativeApiAuth.status_create_owner_connection?
 
-    HomeTimelineDatabase.read_status_creation(model) { |db| [query.call(db, **binds)] }
+    HomeTimelineDatabase.read_status_creation { |db| [query.call(db, **binds)] }
   end
 end

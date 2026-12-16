@@ -144,7 +144,7 @@ class Api::BaseController < ApplicationController
     end
 
     load_application = controller_path == 'api/v1/apps/credentials'
-    unless NativeApiAuth.supported_connection?(load_application:)
+    unless NativeApiAuth.supported_connection?
       return traced ? fallback_to_doorkeeper(:unsupported_connection) { super } : super
     end
 

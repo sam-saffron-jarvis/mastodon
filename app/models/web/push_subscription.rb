@@ -54,10 +54,6 @@ class Web::PushSubscription
     def primary_key = 'id'
     def column_names = %w(id data endpoint key_auth key_p256dh standard created_at updated_at access_token_id user_id)
     def ignored_columns = []
-    def connection_pool = ApplicationRecord.connection_pool
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
 
     def instantiate(attributes = {})
       record = new(attributes || {})

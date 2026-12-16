@@ -189,10 +189,6 @@ class Account
       @model_name ||= ActiveModel::Name.new(self, nil, 'Account')
     end
 
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-
     def instantiate(attributes)
       return if attributes.nil?
 

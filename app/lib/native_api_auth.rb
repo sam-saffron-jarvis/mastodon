@@ -171,15 +171,8 @@ module NativeApiAuth
   def status_create_owner_connection?
     return false if Mastodon::QsqlRuntime.ar_free?
 
-    !DatabaseHelper.replica_enabled? && supported_configuration? && unscoped_owner_models?
+    !DatabaseHelper.replica_enabled? && supported_configuration?
   end
-
-  def unscoped_owner_models?
-    pool = User.connection_pool
-    Account.connection_pool.equal?(pool) && UserRole.connection_pool.equal?(pool) && WebauthnCredential.connection_pool.equal?(pool) &&
-      [User, Account, UserRole, WebauthnCredential].none? { |model| model.current_scope || model.global_current_scope || model.default_scopes? }
-  end
-  private_class_method :unscoped_owner_models?
 
   def request_owner(token, status_create:)
     id = token.resource_owner_id
@@ -196,7 +189,7 @@ module NativeApiAuth
   def read_request_owner(id)
     return unless status_create_owner_connection?
 
-    HomeTimelineDatabase.read_status_creation(User) do |db|
+    HomeTimelineDatabase.read_status_creation do |db|
       [NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: id)]
     end
   end
@@ -205,7 +198,7 @@ module NativeApiAuth
   def status_create_owner(token)
     # Keep ordinary Doorkeeper validation and the current request's token.
     # Never populate the user from the earlier Rack throttle lookup.
-    row = with_status_create_read(User) do |db|
+    row = with_status_create_read do |db|
       NativeApiAuthQueries::StatusCreateOwner.call(db, owner_id: token.resource_owner_id)
     end
     raise Mastodon::Persistence::RecordNotFound unless row
@@ -222,12 +215,12 @@ module NativeApiAuth
   def status_create_everyone_role
     return UserRole.everyone unless status_create_owner_connection?
 
-    pool = UserRole.connection_pool
-    return UserRole.everyone if pool.active_connection&.transaction_open? || UserRole.current_role != :writing || UserRole.current_preventing_writes
+    pool = ActiveRecord::Base.connection_pool
+    return UserRole.everyone if pool.active_connection&.transaction_open? || ActiveRecord::Base.current_role != :writing || ActiveRecord::Base.current_preventing_writes
 
     id = UserRole::EVERYONE_ROLE_ID
-    if status_create_direct_writer?(UserRole)
-      row = HomeTimelineDatabase.with(connection_owner: UserRole) { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
+    if status_create_direct_writer?
+      row = HomeTimelineDatabase.with { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
       unless row
         ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
         row = HomeTimelineDatabase.insert_everyone(id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc.floor(6))
@@ -237,7 +230,7 @@ module NativeApiAuth
 
     row = pool.with_connection(prevent_permanent_checkout: true) do |connection|
       begin
-        Qsql.source.with(connection_owner: UserRole) do |db|
+        Qsql.source.with do |db|
           NativeApiAuthQueries::FindEveryone.call(db, id:) || NativeApiAuthQueries::InsertEveryone.call(
             db, id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc.floor(6)
           )
@@ -249,17 +242,17 @@ module NativeApiAuth
     instantiate(UserRole, row.to_h.stringify_keys)
   end
 
-  def with_status_create_read(model, &block)
-    pool = model.connection_pool
-    if status_create_direct_writer?(model)
-      HomeTimelineDatabase.with(connection_owner: model, &block)
+  def with_status_create_read(&block)
+    pool = ActiveRecord::Base.connection_pool
+    if status_create_direct_writer?
+      HomeTimelineDatabase.with(&block)
     else
-      pool.with_connection(prevent_permanent_checkout: true) { Qsql.source.with(connection_owner: model, &block) }
+      pool.with_connection(prevent_permanent_checkout: true) { Qsql.source.with(&block) }
     end
   end
 
-  def status_create_direct_writer?(model)
-    HomeTimelineDatabase.direct_available? && model.current_role == :writing && !model.current_preventing_writes && !model.connection_pool.active_connection?
+  def status_create_direct_writer?
+    HomeTimelineDatabase.direct_available? && ActiveRecord::Base.current_role == :writing && !ActiveRecord::Base.current_preventing_writes && !ActiveRecord::Base.connection_pool.active_connection?
   end
   private_class_method :with_status_create_read, :status_create_direct_writer?
 
@@ -272,12 +265,10 @@ module NativeApiAuth
       !config.token_secret_fallback_strategy && !config.refresh_token_enabled? && !config.polymorphic_resource_owner?
   end
 
-  def supported_connection?(load_application:)
-    return false if Mastodon::QsqlRuntime.ar_free?
-
-    pool = ApplicationRecord.connection_pool
-    Doorkeeper::AccessToken.connection_pool.equal?(pool) &&
-      (!load_application || Doorkeeper::Application.connection_pool.equal?(pool))
+  # The token cache and the request owner lookup share the Rails primary
+  # lease. A role switch may put ApplicationRecord on a different pool.
+  def supported_connection?
+    !Mastodon::QsqlRuntime.ar_free? && ActiveRecord::Base.connection_pool.equal?(ApplicationRecord.connection_pool)
   end
 
   def supported_token?(token)
@@ -297,14 +288,15 @@ module NativeApiAuth
   end
 
   def account_relationships_connection?
-    return false if Mastodon::QsqlRuntime.ar_free?
-    return false if DatabaseHelper.replica_enabled? || Account.current_role != :writing || Account.current_preventing_writes || Account.current_shard != :default
+    return false if DatabaseHelper.replica_enabled? || !supported_connection?
 
-    pool = Account.connection_pool
-    ApplicationRecord.connection_pool.equal?(pool) && Doorkeeper::AccessToken.connection_pool.equal?(pool) &&
-      !pool.active_connection&.transaction_open? && unscoped_owner_models? &&
-      !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
+    primary_writer? && !ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
   end
+
+  def primary_writer?
+    ActiveRecord::Base.current_role == :writing && ActiveRecord::Base.current_shard == :default && !ActiveRecord::Base.current_preventing_writes
+  end
+  private_class_method :primary_writer?
 
   def account_relationships_request?(request)
     path = request.path_info
@@ -395,8 +387,7 @@ module NativeApiAuth
 
   def status_creation_request?(request)
     request.post? && request.path_info == STATUS_CREATION_PATH && request.get_header('HTTP_AUTHORIZATION').present? &&
-      request.get_header('HTTP_COOKIE').blank? && status_create_owner_connection? &&
-      !Doorkeeper::AccessToken.current_scope && !Doorkeeper::AccessToken.default_scopes?
+      request.get_header('HTTP_COOKIE').blank? && status_create_owner_connection?
   end
 
   def bodyless_request?(request)
@@ -651,13 +642,12 @@ module NativeApiAuth
   def capture_request_token(request, credential, path: nil)
     return unless snapshot_available?(request)
 
-    model = Doorkeeper::AccessToken
-    cache = model.connection_pool.query_cache
+    cache = ActiveRecord::Base.connection_pool.query_cache
     return unless cache.enabled?
 
     # Keep an unsupported source on the existing path. In particular, a
     # Rails-owned transaction or populated cache can carry a different snapshot.
-    result = HomeTimelineDatabase.read_status_creation(model) do |db|
+    result = HomeTimelineDatabase.read_status_creation do |db|
       [NativeApiAuthQueries::RequestToken.call(db, token: credential)]
     end
     return unless result
@@ -679,7 +669,7 @@ module NativeApiAuth
     snapshot = request.get_header(REQUEST_SNAPSHOT)
     return unless snapshot.instance_of?(Snapshot) && snapshot.matches_path?(path) && snapshot_available?(request, allow_idle_lease: preserve_cached_rows)
 
-    cache = Doorkeeper::AccessToken.connection_pool.query_cache
+    cache = ActiveRecord::Base.connection_pool.query_cache
     return unless cache.equal?(snapshot.cache) && cache[snapshot].equal?(snapshot)
 
     # Rack and ActionDispatch don't parse all bodies the same way. Match the
@@ -701,13 +691,10 @@ module NativeApiAuth
 
   def snapshot_available?(request, allow_idle_lease: false)
     return false if request.get_header('HTTP_COOKIE').present? || DatabaseHelper.replica_enabled?
-    return false unless supported_configuration? && supported_connection?(load_application: true) && unscoped_owner_models?
+    return false unless supported_configuration? && supported_connection? && primary_writer?
 
-    [Doorkeeper::AccessToken, Doorkeeper::Application].none? do |model|
-      model.current_scope || model.global_current_scope || model.default_scopes? || model.current_role != :writing ||
-        model.current_shard != :default || model.current_preventing_writes ||
-        (allow_idle_lease ? model.connection_pool.active_connection&.transaction_open? : model.connection_pool.active_connection?)
-    end
+    pool = ActiveRecord::Base.connection_pool
+    allow_idle_lease ? !pool.active_connection&.transaction_open? : !pool.active_connection?
   end
   private_class_method :snapshot_available?
 
@@ -716,17 +703,17 @@ module NativeApiAuth
   end
 
   def with_direct_connection(&block)
-    if Doorkeeper::AccessToken.connection_pool.active_connection&.transaction_open?
-      Qsql.source.with(connection_owner: Doorkeeper::AccessToken, &block)
+    if ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
+      Qsql.source.with(&block)
     else
-      HomeTimelineDatabase.with(connection_owner: Doorkeeper::AccessToken, &block)
+      HomeTimelineDatabase.with(&block)
     end
   end
 
   def track_last_use(token, request)
     # A separately checked-out production handle cannot join a Rails-owned
     # transaction. Tests and any caller already inside one keep stock effects.
-    if Doorkeeper::AccessToken.connection_pool.active_connection&.transaction_open?
+    if ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
       return token.update_last_used(request)
     end
 
@@ -738,22 +725,22 @@ module NativeApiAuth
   end
 
   def track_guarded_last_use(token, request)
-    model = Doorkeeper::AccessToken
-    pool = model.connection_pool
-    return token.update_last_used(request) if DatabaseHelper.replica_enabled? || !supported_configuration? || !supported_connection?(load_application: false)
-    return token.update_last_used(request) if pool.active_connection&.transaction_open? || model.current_scope || model.default_scopes?
+    return token.update_last_used(request) if DatabaseHelper.replica_enabled? || !supported_configuration? || !supported_connection?
+
+    pool = ActiveRecord::Base.connection_pool
+    return token.update_last_used(request) if pool.active_connection&.transaction_open?
     return token.update_last_used(request) unless token.persisted? && !token.readonly? && !token.has_changes_to_save? && !token.use_refresh_token?
 
     # Invalidate the Rails query cache as the stock write would before later
     # request reads, even when the update uses the direct writer.
     apply_last_use(token, request, fallback_on_noop: true) do |**binds|
       binds[:last_used_at] = binds.fetch(:last_used_at).getutc.floor(6)
-      if status_create_direct_writer?(model)
+      if status_create_direct_writer?
         ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
         HomeTimelineDatabase.track_last_use(**binds)
       else
         pool.with_connection(prevent_permanent_checkout: true) do
-          Qsql.source.with(connection_owner: model) { |db| NativeApiAuthQueries::TrackLastUse.call(db, **binds) }
+          Qsql.source.with { |db| NativeApiAuthQueries::TrackLastUse.call(db, **binds) }
         end
       end
     end
@@ -777,10 +764,10 @@ module NativeApiAuth
   private_class_method :apply_last_use
 
   def everyone_role
-    return UserRole.everyone if UserRole.connection_pool&.active_connection&.transaction_open?
+    return UserRole.everyone if !Mastodon::QsqlRuntime.ar_free? && ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
 
     id = UserRole::EVERYONE_ROLE_ID
-    row = HomeTimelineDatabase.with(connection_owner: UserRole) { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
+    row = HomeTimelineDatabase.with { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
     row ||= HomeTimelineDatabase.insert_everyone(id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc)
     UserRole.instantiate(row.to_h.stringify_keys)
   end

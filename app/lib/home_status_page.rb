@@ -94,7 +94,7 @@ module HomeStatusPage
   private_class_method :preload_payloads
 
   def self.read_singleton(&)
-    HomeTimelineDatabase.read_status_creation(Status, &)
+    HomeTimelineDatabase.read_status_creation(&)
   end
   private_class_method :read_singleton
 

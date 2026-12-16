@@ -178,7 +178,7 @@ RSpec.describe 'Bearer snapshot across request throttling', type: :request, use_
   def issue_token(owner_id:, scopes:)
     @application = application
     @token = Fabricate(:access_token, application:, resource_owner_id: owner_id, scopes:, last_used_at: clock)
-    Doorkeeper::AccessToken.connection_pool.release_connection
+    ActiveRecord::Base.connection_pool.release_connection
   end
 
   def bearer_headers

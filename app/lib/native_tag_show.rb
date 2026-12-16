@@ -16,13 +16,13 @@ module NativeTagShow
   module_function
 
   def direct_connection?
-    HomeTimelineDatabase.status_creation_reader_available?(Tag)
+    HomeTimelineDatabase.status_creation_reader_available?
   end
 
   def load(input, account_id, direct: false)
     name = direct ? HashtagNormalizer.new.normalize(input) : Tag.normalize_value_for(:name, input)
     if direct
-      result = HomeTimelineDatabase.read_status_creation(Tag) { |db| [NativeTagShowQueries::ByName.call(db, name:, account_id:)] }
+      result = HomeTimelineDatabase.read_status_creation { |db| [NativeTagShowQueries::ByName.call(db, name:, account_id:)] }
       return unless result
 
       row = result.first

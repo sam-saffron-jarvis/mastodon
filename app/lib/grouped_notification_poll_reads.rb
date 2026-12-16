@@ -8,14 +8,11 @@ module GroupedNotificationPollReads
   def self.with(connection_owner:, &block)
     return Qsql.source.with(connection_owner: ApplicationRecord, &block) if Mastodon::QsqlRuntime.ar_free?
 
-    pool = connection_owner.respond_to?(:connection_pool) ? connection_owner.connection_pool : nil
-    app_pool = ApplicationRecord.respond_to?(:connection_pool) ? ApplicationRecord.connection_pool : nil
-    if pool && app_pool && pool.equal?(app_pool) && connection_owner.respond_to?(:current_shard) &&
-       connection_owner.current_shard == :default && !pool.active_connection?&.transaction_open?
-      HomeTimelineDatabase.with(connection_owner:, &block)
+    pool = ApplicationRecord.connection_pool
+    if connection_owner == ApplicationRecord && ApplicationRecord.current_shard == :default && !pool.active_connection?&.transaction_open?
+      HomeTimelineDatabase.with(&block)
     else
-      owner = Mastodon::QsqlRuntime.active_record_connection_owner?(connection_owner) ? connection_owner : ApplicationRecord
-      Qsql.source.with(connection_owner: owner, &block)
+      Qsql.source.with(connection_owner: ApplicationRecord, &block)
     end
   end
 end

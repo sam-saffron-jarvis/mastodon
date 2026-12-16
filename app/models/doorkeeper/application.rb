@@ -40,29 +40,6 @@ module Doorkeeper
       def ignored_columns = []
       def primary_key = 'id'
 
-      # Plain models have no Rails connection; native fast paths must decline.
-      def current_scope = nil
-      def global_current_scope = nil
-      def default_scopes? = false
-      def scope_attributes? = false
-      def current_role
-        return nil if Mastodon::QsqlRuntime.ar_free?
-
-        ActiveRecord::Base.current_role if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_role)
-      end
-
-      def current_shard
-        return nil if Mastodon::QsqlRuntime.ar_free?
-
-        ActiveRecord::Base.current_shard if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_shard)
-      end
-
-      def current_preventing_writes
-        return true if Mastodon::QsqlRuntime.ar_free?
-
-        ActiveRecord::Base.current_preventing_writes if defined?(ActiveRecord::Base) && ActiveRecord::Base.respond_to?(:current_preventing_writes)
-      end
-
       def instantiate(attributes)
         return if attributes.nil?
 

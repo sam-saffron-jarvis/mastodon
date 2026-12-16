@@ -27,7 +27,7 @@ class Api::V1::CustomEmojisController < Api::BaseController
 
     header = request.get_header('HTTP_COOKIE')
     return unless header&.include?('_mastodon_session=') && header.include?('_session_id=')
-    return unless HomeTimelineDatabase.status_creation_reader_available?(User)
+    return unless HomeTimelineDatabase.status_creation_reader_available?
     return unless cookies.signed['_session_id'].present?
 
     request.set_header(NativeCookieEmojiSession::KEY, :ready)

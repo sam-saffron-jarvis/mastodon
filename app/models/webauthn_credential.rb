@@ -26,9 +26,6 @@ class WebauthnCredential
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'WebauthnCredential')
     def column_names = COLUMN_NAMES
     def ignored_columns = []
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
 
     def instantiate(attributes)
       return if attributes.nil?

@@ -39,7 +39,7 @@ class EntityCache
     # A partial miss refreshes the entire set for the next request. This
     # response keeps the snapshot it already read for each cache hit.
     unless keys.all? { |key| cached.key?(key) }
-      fresh = find_emojis(shortcodes, domain, source || Qsql.source)
+      fresh = find_emojis(shortcodes, domain, source)
       fresh.each do |code, attributes|
         Rails.cache.write(to_key(:emoji, code, domain), attributes, expires_in: MAX_EXPIRATION)
       end
@@ -63,7 +63,7 @@ class EntityCache
     username = username.to_s.downcase
     query = EntityCacheQueries::Mention
     row = Qsql::Rails.with_notification_name('sql.qsql.entity_cache') do
-      Qsql.source.with(connection_owner: Account) do |db|
+      Qsql.source.with do |db|
         domain.nil? ? query.variant(:local).call(db, username:) : query.variant(:remote).call(db, username:, domain: domain.downcase)
       end
     end
@@ -73,9 +73,10 @@ class EntityCache
   def find_emojis(shortcodes, domain, source)
     query = EntityCacheQueries::Emojis
     rows = Qsql::Rails.with_notification_name('sql.qsql.entity_cache') do
-      source.with(connection_owner: CustomEmoji) do |db|
+      read = lambda do |db|
         domain.nil? ? query.variant(:local).call(db, shortcodes:) : query.variant(:remote).call(db, shortcodes:, domain:)
       end
+      source ? source.with(connection_owner: CustomEmoji, &read) : Qsql.source.with(&read)
     end
     rows.to_h { |row| [row.shortcode, row.to_h.stringify_keys] }
   end

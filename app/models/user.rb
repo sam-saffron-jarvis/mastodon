@@ -252,10 +252,6 @@ class User
       @model_name ||= ActiveModel::Name.new(self, nil, 'User')
     end
 
-    def current_scope = nil
-    def global_current_scope = nil
-    def default_scopes? = false
-
     def instantiate(attributes)
       return if attributes.nil?
 
