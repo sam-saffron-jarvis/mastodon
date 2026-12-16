@@ -192,9 +192,7 @@ class Account
     def instantiate(attributes)
       return if attributes.nil?
 
-      record = allocate
-      record.send(:init_from_row, attributes)
-      record
+      new(nil, attributes)
     end
 
     def cast_id(value)
@@ -391,32 +389,27 @@ class Account
   # Construction / persistence / dirty tracking
   # ---------------------------------------------------------------------------
 
-  def initialize(attributes = nil)
-    @new_record = true
+  def initialize(attributes = nil, persisted_attributes = nil)
+    @new_record = persisted_attributes.nil?
+    @saved_changes = {} unless @new_record
     @destroyed = false
     @preloaded = {}
     @avatar_attachment = @header_attachment = nil
     super()
+    load_row_attributes(persisted_attributes) unless @new_record
     @original_attributes = current_attributes
     assign_attributes(attributes) if attributes
   end
 
-  def init_from_row(attributes)
-    initialize
-    @new_record = false
-    @destroyed = false
-    @preloaded = {}
+  def load_row_attributes(attributes)
     attributes.to_h.each do |name, value|
       key = name.to_s
       next unless COLUMN_NAMES.include?(key)
 
       self[key] = value
     end
-    @original_attributes = current_attributes
-    @saved_changes = {}
-    self
   end
-  private :init_from_row
+  private :load_row_attributes
 
   def initialize_copy(other)
     super
@@ -641,7 +634,7 @@ class Account
     row = self.class.read { |db| AccountQueries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
 
-    init_from_row(row.account_attributes)
+    initialize(nil, row.account_attributes)
     errors.clear
     self
   end

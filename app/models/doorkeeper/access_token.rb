@@ -65,9 +65,7 @@ module Doorkeeper
       def instantiate(attributes)
         return if attributes.nil?
 
-        record = allocate
-        record.send(:init_from_row, attributes)
-        record
+        new(nil, attributes)
       end
 
       def read(&block)
@@ -354,28 +352,18 @@ module Doorkeeper
     before_validation :generate_token, on: :create
     before_validation :generate_refresh_token, on: :create, if: :use_refresh_token?
 
-    def initialize(attributes = nil)
-      @new_record = true
+    def initialize(attributes = nil, persisted_attributes = nil)
+      @new_record = persisted_attributes.nil?
       @destroyed = false
       @application = nil
       @loaded_application_id = nil
       @saved_changes = {}
       @use_refresh_token = false
       super()
+      assign_row_attributes(persisted_attributes) unless @new_record
       @original_attributes = current_attributes
       assign_attributes(attributes) if attributes
     end
-
-    def init_from_row(attributes)
-      initialize
-      @new_record = false
-      @destroyed = false
-      @saved_changes = {}
-      assign_row_attributes(attributes)
-      @original_attributes = current_attributes
-      self
-    end
-    private :init_from_row
 
     def assign_row_attributes(attributes)
       attributes.to_h.each do |name, value|
@@ -667,7 +655,7 @@ module Doorkeeper
       row = self.class.read { |db| DoorkeeperQueries::AccessTokenQueries::Find.call(db, id: id) }
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}" unless row
 
-      init_from_row(row.attributes)
+      initialize(nil, row.attributes)
       self
     end
 
