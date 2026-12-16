@@ -70,7 +70,7 @@ module User::Omniauthable
         user.account.avatar_remote_url = nil
       end
 
-      user.mark_email_as_confirmed! if email_is_verified
+      UserRegistration::Approval.confirm_without_token!(user) if email_is_verified
       user.save!
       user
     end

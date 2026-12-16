@@ -422,6 +422,23 @@ RSpec.describe User do
     end
   end
 
+  describe 'signup approval policy' do
+    it 'requires manual approval for an IP rule even with a bypassing invite', :aggregate_failures do
+      role = Fabricate(:user_role, permissions: UserRole::FLAGS.fetch(:invite_bypass_approval))
+      invite = Fabricate(:invite, user: Fabricate(:user, role:))
+      expect(invite).to be_bypass_approval
+      user = Fabricate.build(:user, invite:, sign_up_ip: '192.0.2.5')
+      Setting.registrations_mode = 'open'
+      Fabricate(:ip_block, ip: '192.0.2.0/24', severity: :sign_up_requires_approval)
+      allow(user).to receive(:email_domain).and_call_original
+
+      UserRegistration::Approval.apply_signup_policy(user)
+
+      expect(user).not_to be_approved
+      expect(user).not_to have_received(:email_domain)
+    end
+  end
+
   describe '#approve!' do
     subject { user.approve! }
 

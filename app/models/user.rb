@@ -979,7 +979,7 @@ class User
     return unless new_record?
 
     if @registration_reason&.text.blank?
-      errors.add(:invite_request, :blank) if invite_text_required?
+      errors.add(:invite_request, :blank) if UserRegistration::Approval.reason_required?(self)
     elsif !@registration_reason.valid?
       @registration_reason.errors.each { |error| errors.import(error, attribute: :"invite_request.#{error.attribute}") }
     end
@@ -1000,10 +1000,6 @@ class User
 
   def validate_email_dns?
     email_changed? && !external? && !self.class.skip_mx_check?
-  end
-
-  def invite_text_required?
-    Setting.require_invite_text && !open_registrations? && !invite&.bypass_approval? && !external? && !bypass_registration_checks?
   end
 
   # ---------------------------------------------------------------------------
@@ -1162,8 +1158,7 @@ class User
   end
 
   def run_before_create
-    set_approved
-    set_age_verified_at
+    UserRegistration::Approval.apply_signup_policy(self)
     materialize_nested_attributes
     persist_account_association
     generate_confirmation_token if !confirmed? && !@skip_confirmation_notification
@@ -1232,19 +1227,6 @@ class User
 
   def run_after_commit(action)
     send_pending_devise_notifications
-  end
-
-  def set_approved
-    self.approved = if requires_approval?
-                      false
-                    else
-                      open_registrations? || valid_bypassing_invitation? || external?
-                    end
-    self.disabled ||= !approved && Setting.postpone_confirmation_emails
-  end
-
-  def set_age_verified_at
-    self.age_verified_at = Time.now.utc if Setting.min_age.present? && age_verified_at.nil?
   end
 
   # ---------------------------------------------------------------------------
@@ -1382,7 +1364,6 @@ class User
 
   def invited? = invite_id.present?
   def valid_invitation? = invite_id.present? && invite&.valid_for_use?
-  def valid_bypassing_invitation? = valid_invitation? && invite&.bypass_approval?
 
   def disable!
     update!(disabled: true)
@@ -1402,10 +1383,7 @@ class User
   def to_log_route_param = account_id
 
   def mark_email_as_confirmed!
-    wrap_email_confirmation do
-      skip_confirmation!
-      save!
-    end
+    UserRegistration::Approval.confirm_without_token!(self)
   end
 
   def email_domain
@@ -1452,12 +1430,7 @@ class User
   def unconfirmed_or_pending? = unconfirmed? || pending?
 
   def approve!
-    return if approved?
-
-    enable! if disabled?
-    update!(approved: true)
-    reload unless confirmed?
-    prepare_new_user! if confirmed?
+    UserRegistration::Approval.approve!(self)
   end
 
   def otp_enabled? = otp_required_for_login?
@@ -1796,7 +1769,7 @@ class User
       return false
     end
 
-    wrap_email_confirmation do
+    UserRegistration::Approval.confirm_email(self) do
       self.confirmed_at = Time.now.utc
       saved = if pending_reconfirmation?
                 skip_reconfirmation!
@@ -1913,44 +1886,11 @@ class User
 
   private
 
-  def wrap_email_confirmation
-    new_user = !confirmed?
-    self.approved = true if grant_approval_on_confirmation?
-    result = yield
-    after_confirmation_tasks if new_user
-    result
-  end
-
-  def after_confirmation_tasks
-    reload unless approved?
-    if approved?
-      prepare_new_user!
-    else
-      notify_staff_about_pending_account!
-    end
-  end
-
-  def prepare_new_user!
-    BootstrapTimelineWorker.perform_async(account_id)
-    ActivityTracker.increment('activity:accounts:local')
-    ActivityTracker.record('activity:logins', id)
-    UserMailer.welcome(self).deliver_later(wait: 1.hour)
-    TriggerWebhookWorker.perform_async('account.approved', 'Account', account_id)
-  end
-
   def prepare_returning_user!
     return unless confirmed?
 
     ActivityTracker.record('activity:logins', id)
     regenerate_feed! if inactive_since_duration?
-  end
-
-  def notify_staff_about_pending_account!
-    User.each_with_permissions(:manage_users, with_accounts: true) do |u|
-      next unless u.allows_pending_account_emails?
-
-      AdminMailer.with(recipient: u.account).new_pending_account(self).deliver_later
-    end
   end
 
   def regenerate_feed!
@@ -1959,34 +1899,6 @@ class User
 
     home_feed.regeneration_in_progress!
     RegenerationWorker.perform_async(account_id)
-  end
-
-  def grant_approval_on_confirmation?
-    open_registrations? && !requires_approval?
-  end
-
-  def requires_approval?
-    sign_up_from_ip_requires_approval? || sign_up_email_requires_approval? || sign_up_username_requires_approval?
-  end
-
-  def sign_up_from_ip_requires_approval?
-    sign_up_ip.present? && IpBlock.requires_registration_approval?(sign_up_ip.to_s)
-  end
-
-  def sign_up_email_requires_approval?
-    return false if email_domain.blank?
-
-    records = []
-    records = DomainResource.new(email_domain).mx unless self.class.skip_mx_check?
-    EmailDomainBlock.requires_approval?(records + [email_domain], attempt_ip: sign_up_ip)
-  end
-
-  def sign_up_username_requires_approval?
-    account&.username? && UsernameBlock.matches?(account.username, allow_with_approval: true)
-  end
-
-  def open_registrations?
-    Setting.registrations_mode == 'open'
   end
 
   def trigger_webhooks
