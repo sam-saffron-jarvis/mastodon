@@ -1,97 +1,34 @@
 # frozen_string_literal: true
 
+# Keep the authorized root and both walks on their original visibility
+# snapshots. The root contributes to viewer flags but isn't in the response.
 class NativeStatusContext
-  Queries = NativeStatusContextQueries
+  delegate :id, :in_reply_to_id, to: :@root
 
-  attr_reader :id
-
-  def initialize(id, viewer, ancestors_limit:, descendants_limit:, descendants_depth:)
-    @id = id
-    @viewer_id = viewer&.id
-    @viewer_domain = viewer&.domain
-    @ancestors_limit = ancestors_limit
-    @descendants_limit = descendants_limit
-    @descendants_depth = descendants_depth
-  end
-
-  def load
-    Qsql.with do |db|
-      @root = Queries::Root.call(db, id: id, **viewer_binds)
-      next :missing unless @root&.allowed
-
-      ancestors, descendants = tree_ids(db)
-      # In a malformed cyclic tree the two walks may overlap. Preserve stock.
-      next :unsupported if ancestors.include?(id) || ancestors.intersect?(descendants)
-
-      load_page(db, ancestors, descendants) ? :loaded : :unsupported
-    end
-  end
-
-  def json
-    payload = {
-      ancestors: @ancestors.map { |status| @page.render(status) },
-      descendants: @descendants.map { |status| @page.render(status) },
-    }
-    ActiveSupport::JSON.encode(payload, escape: false)
+  def initialize(root)
+    @root = root
   end
 
   def should_fetch_replies?
-    FederationReplies::FetchPolicy.due?(local: @root.local, distributable: [0, 1].include?(@root.visibility),
+    FederationReplies::FetchPolicy.due?(local: @root.local || @root.uri.nil?, distributable: [0, 1].include?(@root.visibility),
                                        created_at: @root.created_at, fetched_replies_at: @root.fetched_replies_at)
   end
 
-  private
+  def prepare(ancestors, descendants)
+    return if ancestors.empty? && descendants.empty?
 
-  def viewer_binds
-    { viewer_id: @viewer_id, viewer_domain: @viewer_domain }
+    @ancestor_count = ancestors.size
+    @graph = HomeStatusPage.project([@root, *ancestors, *descendants], render_media: true)
+    HomeStatusPage.preload_quote_targets(@graph)
+    HomeStatusPage.preload_render_quote_accounts(@graph, render_media: true)
   end
 
-  def tree_ids(db)
-    key = "ancestors:#{id}" if @root.in_reply_to_id
-    cached = Rails.cache.fetch(key) if key
-    read_ancestors = key && (cached.nil? || cached[:limit] < @ancestors_limit)
+  def json(viewer)
+    return { ancestors: [], descendants: [] } unless @graph
 
-    ancestors, descendants = db.pipeline do |batch|
-      [
-        (batch.call(Queries::Ancestors, parent_id: @root.in_reply_to_id, limit: @ancestors_limit) if read_ancestors),
-        batch.call(Queries::Descendants, id: id, limit: @descendants_limit + 1, depth: @descendants_depth&.next),
-      ]
-    end
-
-    ancestor_ids = if ancestors
-                     ancestors.value.reverse!.tap { |ids| Rails.cache.write(key, limit: @ancestors_limit, ids: ids) }
-                   elsif cached
-                     cached[:ids].last(@ancestors_limit)
-                   else
-                     []
-                   end
-    [ancestor_ids, descendants.value - [id]]
-  end
-
-  def load_page(db, ancestor_ids, descendant_ids)
-    members = Queries::Members.call(db, ids: ancestor_ids + descendant_ids, **viewer_binds)
-    visible_ancestors = ancestor_ids.select { |member| members[member]&.allowed }
-    visible_descendants = descendant_ids.filter_map { |member| members[member] if members[member]&.allowed }
-    self_replies, other_replies = visible_descendants.partition { |member| member.in_reply_to_account_id == member.account_id }
-    visible_descendant_ids = (self_replies + other_replies).map(&:id)
-
-    if visible_ancestors.empty? && visible_descendant_ids.empty?
-      @ancestors = @descendants = []
-      return true
-    end
-
-    ids = [id] + visible_ancestors + visible_descendant_ids
-    rows = NativeTimelineQueries::Related.call(db, ids: ids).index_by(&:id)
-    return false unless rows.size == ids.size
-
-    @page = NativeTimeline::StatusPage.new(@viewer_id)
-    # Stock's last tree walk preloads all kept descendant authors (even those
-    # filtered out). The first serialized accepted quote then replaces that map.
-    follow_scope = descendant_ids.filter_map { |member| members[member]&.account_id }.uniq if @viewer_id
-    return false unless @page.load(db, ids.map { |member| rows.fetch(member) }, follow_scope: follow_scope)
-
-    @ancestors = @page.statuses[1, visible_ancestors.size]
-    @descendants = @page.statuses.drop(1 + visible_ancestors.size)
-    true
+    relationships = StatusRelationshipsPresenter.new(@graph, viewer&.account_id, batch_flags: true)
+    page = REST::Timeline.new(viewer, relationships, home_render_media: true, home_render_reads: HomeStatusRenderReads::Page.new)
+    result = { ancestors: page.posts(@graph.slice(1, @ancestor_count)), descendants: page.posts(@graph.drop(1 + @ancestor_count)) }
+    ActiveSupport::JSON.encode(result, escape: false)
   end
 end

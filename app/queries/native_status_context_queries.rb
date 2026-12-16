@@ -70,18 +70,9 @@ module NativeStatusContextQueries
       ))
   SQL
 
-  fragment :kept_members, <<~SQL
-    FROM statuses s JOIN accounts a ON a.id = s.account_id
-    WHERE s.id = ANY(:ids) AND s.deleted_at IS NULL
-  SQL
-
-  Members = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
-    SELECT s.id, s.account_id, s.in_reply_to_account_id, ({visible_member}) AS allowed
-    {kept_members}
-  SQL
-
   MemberStatuses = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
     SELECT s.*, a.domain AS account_domain, ({visible_member}) AS allowed
-    {kept_members}
+    FROM statuses s JOIN accounts a ON a.id = s.account_id
+    WHERE s.id = ANY(:ids) AND s.deleted_at IS NULL
   SQL
 end

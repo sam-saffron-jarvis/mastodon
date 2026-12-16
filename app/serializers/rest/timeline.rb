@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Authenticated pages have a fixed expansion, not a client-defined include
+# Timeline pages have a fixed expansion, not a client-defined include
 # tree. Use the REST serializers for field policy and specialized payloads,
 # and walk the page in wire order. In particular, do not move a quote check
 # ahead of its author: it installs a new viewer relationship snapshot.
@@ -40,7 +40,7 @@ class REST::Timeline
   def post(status, shallow: false)
     serializer = REST::StatusSerializer.new(status, @options)
     result = serializer.attributes
-    result[:filtered] = serializer.filtered.map { |item| REST::FilterResultSerializer.new(item, @options).serializable_hash }
+    result[:filtered] = serializer.filtered.map { |item| REST::FilterResultSerializer.new(item, @options).serializable_hash } if serializer.current_user?
     reblog = status.reblog
     result[:reblog] = reblog && post(reblog)
     if serializer.show_application?
@@ -78,7 +78,7 @@ class REST::Timeline
     return unless item
     return REST::PreviewCardSerializer.new(item, @options).serializable_hash unless item.is_a?(TimelineCard)
 
-    item.render(@options[:scope].account_id, @html ||= NativeTimeline::Html.new) { |author| account(author) }
+    item.render(@options[:scope]&.account_id, @html ||= NativeTimeline::Html.new) { |author| account(author) }
   end
 
   def account(author)

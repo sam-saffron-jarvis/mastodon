@@ -48,7 +48,7 @@ RSpec.describe 'API V1 Statuses Contexts' do
         expect(response.parsed_body[:descendants].sole).to include(id: reply.id.to_s, content: include('Visible snapshot'), favourited: true)
         expect(response.body).not_to include('Later private edit')
         expect(events.map { |e| e.payload[:label] }).not_to include('HomeStatusPageQueries::Related')
-        expect(Status).to have_received(:instantiate).at_most(:once)
+        expect(Status).not_to have_received(:instantiate)
       end
 
       it 'preserves the full response across the projected and model render paths', :aggregate_failures do
@@ -89,12 +89,13 @@ RSpec.describe 'API V1 Statuses Contexts' do
         media = Fabricate(:media_attachment, status: reply, account: owner)
         Rails.cache.delete(EntityCache.instance.to_key(:emoji, emoji.shortcode, nil))
         allow(HomeStatusRenderReads).to receive(:with).and_call_original
-        allow(HomeStatusPage).to receive(:preload).and_wrap_original do |preload, graph, **options|
-          preload.call(graph, **options).tap do |loaded|
-            attachment = loaded.find { |status| status.id == reply.id }.media_attachments.sole
+        expect(HomeStatusPage).to receive(:project).and_wrap_original do |project, graph, **options|
+          project.call(graph, **options).tap do |loaded|
+            rendered = loaded.find { |status| status.id == reply.id }
+            attachment = rendered.media_attachments.sole
             reads = capture_notifications('sql.qsql') do
-              expect(attachment.status).to eq(reply)
-              expect(attachment.account).to eq(owner)
+              expect(attachment.status).to equal(rendered)
+              expect(attachment.account).to have_attributes(id: owner.id, suspended?: true)
             end
             expect(reads).to be_empty
           end

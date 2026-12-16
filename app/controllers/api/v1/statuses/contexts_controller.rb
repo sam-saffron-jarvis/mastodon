@@ -21,46 +21,41 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
   def show
     cache_if_unauthenticated!
 
-    if @native_context
-      refresh_context(@native_context)
-      return render json: @native_context.json
-    end
-
-    ancestors_limit         = CONTEXT_LIMIT
-    descendants_limit       = CONTEXT_LIMIT
-    descendants_depth_limit = nil
-
-    if current_account.nil?
-      ancestors_limit         = ANCESTORS_LIMIT
-      descendants_limit       = DESCENDANTS_LIMIT
-      descendants_depth_limit = DESCENDANTS_DEPTH_LIMIT
-    end
-
-    ancestors_results   = @status.in_reply_to_id.nil? ? [] : StatusThreads.ancestors(@status, current_account, limit: ancestors_limit)
-    descendants_results = StatusThreads.descendants(@status.id, current_account, limit: descendants_limit, depth: descendants_depth_limit)
-    statuses = ancestors_results + descendants_results
-    @context = Context.new(ancestors: ancestors_results, descendants: descendants_results)
-
-    if statuses.empty?
+    viewer = current_account
+    ancestors = StatusThreads.ancestors(@status, viewer, limit: viewer ? CONTEXT_LIMIT : ANCESTORS_LIMIT)
+    descendants = StatusThreads.descendants(@status.id, viewer, limit: viewer ? CONTEXT_LIMIT : DESCENDANTS_LIMIT,
+                                                                depth: viewer ? nil : DESCENDANTS_DEPTH_LIMIT)
+    if @status.is_a?(NativeStatusContext)
+      @status.prepare(ancestors, descendants)
       refresh_context(@status)
-      return render json: @context, serializer: REST::ContextSerializer
+      render json: @status.json(current_user)
+    else
+      render_model_context(ancestors, descendants)
     end
-
-    graph = [@status, *statuses]
-    render_media = default_context_render?
-    HomeStatusPage.preload(graph, render_media:)
-    HomeStatusPage.preload_quote_targets(graph)
-    HomeStatusPage.preload_render_quote_accounts(graph, render_media:)
-    refresh_context(@status)
-
-    render json: @context, serializer: REST::ContextSerializer,
-           relationships: StatusRelationshipsPresenter.new(graph, current_user&.account_id, batch_flags: true),
-           home_status_page: true, home_render_media: render_media,
-           emoji_read_source: (HomeStatusRenderReads if render_media), follow_read_source: (HomeStatusRenderReads if render_media),
-           everyone_role_loader: -> { @context_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
   private
+
+  def render_model_context(ancestors, descendants)
+    context = Context.new(ancestors: status_records(ancestors), descendants: status_records(descendants))
+    if ancestors.empty? && descendants.empty?
+      refresh_context(@status)
+      return render json: context, serializer: REST::ContextSerializer
+    end
+
+    graph = [@status, *context.ancestors, *context.descendants]
+    HomeStatusPage.preload(graph, render_media: false)
+    HomeStatusPage.preload_quote_targets(graph)
+    HomeStatusPage.preload_render_quote_accounts(graph)
+    refresh_context(@status)
+    render json: context, serializer: REST::ContextSerializer,
+           relationships: StatusRelationshipsPresenter.new(graph, current_user&.account_id, batch_flags: true),
+           home_status_page: true, everyone_role_loader: -> { @context_everyone_role ||= NativeApiAuth.everyone_role }
+  end
+
+  def status_records(rows)
+    rows.map { |row| Status.instantiate(row.to_h.except(:allowed, :account_domain)) }
+  end
 
   def refresh_context(status)
     refresh_key = "context:#{status.id}:refresh"
@@ -79,20 +74,6 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
   end
 
   def set_status
-    if native_context?
-      viewer = current_account
-      context = NativeStatusContext.new(
-        params[:status_id].to_i, viewer,
-        ancestors_limit: viewer ? CONTEXT_LIMIT : ANCESTORS_LIMIT,
-        descendants_limit: viewer ? CONTEXT_LIMIT : DESCENDANTS_LIMIT,
-        descendants_depth: viewer ? nil : DESCENDANTS_DEPTH_LIMIT
-      )
-      case context.load
-      when :missing then return not_found
-      when :loaded then return @native_context = context
-      end
-    end
-
     id = params[:status_id]
     if canonical_context_id?
       viewer = current_account
@@ -101,7 +82,7 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
       end
       return not_found unless row&.allowed
 
-      @status = Status.instantiate(row.to_h.stringify_keys.except('allowed'))
+      @status = projected_context? ? NativeStatusContext.new(row) : Status.instantiate(row.to_h.except(:allowed))
     else
       @status = Status.find(id)
       authorize @status, :show?
@@ -110,18 +91,11 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
     not_found
   end
 
-  def default_context_render?
-    # Stock auth (including replicas) and explicit native fallbacks keep their previous render reads.
-    @direct_api_auth == true && request.headers['X-Qsql-Native'] != '1' &&
-      canonical_context_params? && request.request_parameters.empty?
-  end
-
-  def native_context?
-    request.headers['X-Qsql-Native'] == '1' && !replica_enabled? && canonical_context_params?
-  end
-
-  def canonical_context_params?
-    request.query_parameters.empty? && (params.keys - %w(controller action status_id)).empty? && canonical_context_id?
+  # Explicit native requests now share the same authorized rows and renderer
+  # as ordinary requests. Keep non-standard parameters and replicas on models.
+  def projected_context?
+    !replica_enabled? && request.query_parameters.empty? && request.request_parameters.empty? &&
+      (params.keys - %w(controller action status_id)).empty?
   end
 
   def canonical_context_id?
