@@ -590,6 +590,27 @@ RSpec.describe User do
   end
 
   describe 'settings' do
+    it 'queues the old settings for feed rebuilding, without loading the new settings again', :aggregate_failures do
+      user = Fabricate(:user, settings: { display_own_posts: false, display_own_boosts: true })
+      MultiMergeIntoOwnHomeWorker.clear
+      user.settings.update(display_own_posts: true, display_own_boosts: false)
+      allow(UserSettingsSerializer).to receive(:load).and_call_original
+
+      user.save!
+
+      expect(MultiMergeIntoOwnHomeWorker).to have_enqueued_sidekiq_job(user.account_id, false, true).once
+      expect(UserSettingsSerializer).to have_received(:load).once
+      expect(user.reload.settings).to have_attributes(display_own_posts: true, display_own_boosts: false)
+    end
+
+    it 'does not queue feed rebuilding for an unrelated user edit' do
+      user = Fabricate(:user)
+      MultiMergeIntoOwnHomeWorker.clear
+      user.update!(locale: 'fr')
+
+      expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+    end
+
     it 'is instance of UserSettings' do
       user = Fabricate(:user)
       expect(user.settings).to be_a UserSettings

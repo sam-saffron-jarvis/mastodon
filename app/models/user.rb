@@ -773,15 +773,8 @@ class User
     @saved_changes = {}
   end
 
-  def saved_change_to_settings
-    pair = saved_changes['settings']
-    return nil unless pair
-
-    [UserSettingsSerializer.load(pair[0]), UserSettingsSerializer.load(pair[1])]
-  end
-
   COLUMN_NAMES.each do |column|
-    next if method_defined?(:"#{column}?")
+    next if method_defined?("#{column}?")
 
     define_method(:"#{column}?") do
       value = raw_attribute(column)
@@ -1244,9 +1237,7 @@ class User
   def run_after_create
     increment_invite_uses
     trigger_webhooks
-    if saved_change_to_settings
-      reload_home_feed
-    end
+    reload_home_feed_if_settings_changed
     send_pending_devise_notifications
     send_on_create_confirmation_instructions if confirmation_required? && !@skip_confirmation_notification && email.present?
   end
@@ -1264,7 +1255,7 @@ class User
     elsif saved_change_to_email? && !@skip_email_changed_notification && self.class.send_email_changed_notification
       send_devise_notification(:email_changed, to: email_before_last_save)
     end
-    reload_home_feed if saved_change_to_settings
+    reload_home_feed_if_settings_changed
   end
 
   def run_after_commit(action)
@@ -2074,18 +2065,11 @@ class User
     TriggerWebhookWorker.perform_async('account.created', 'Account', account_id)
   end
 
-  def reload_home_feed
-    reblog_setting = initial_setting_display_own_boosts
-    post_setting = initial_setting_display_own_posts
-    MultiMergeIntoOwnHomeWorker.perform_async(account.id, post_setting, reblog_setting)
-  end
+  def reload_home_feed_if_settings_changed
+    return unless saved_change_to_settings?
 
-  def initial_setting_display_own_boosts
-    saved_change_to_settings.first['display_own_boosts']
-  end
-
-  def initial_setting_display_own_posts
-    saved_change_to_settings.first['display_own_posts']
+    previous = UserSettingsSerializer.load(settings_before_last_save)
+    MultiMergeIntoOwnHomeWorker.perform_async(account.id, previous['display_own_posts'], previous['display_own_boosts'])
   end
 
   def increment_invite_uses
