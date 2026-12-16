@@ -1563,33 +1563,6 @@ class User
     @expected_reset_token = nil
   end
 
-  def reset_password!
-    # First, change password to something random, this revokes sessions and on-going access:
-    change_password!(SecureRandom.hex)
-
-    # Finally, send a reset password prompt to the user
-    send_reset_password_instructions
-  end
-
-  def revoke_access!
-    Doorkeeper::AccessGrant.revoke_for_owner!(id)
-    Doorkeeper::AccessToken.revoke_for_owner!(id) do |token_ids|
-      Web::PushSubscription.delete_for_tokens(token_ids)
-      payload = { event: :kill }.to_json
-      redis.pipelined do |pipeline|
-        token_ids.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }
-      end
-    end
-  end
-
-  def change_password!(new_password)
-    transaction do
-      update!(password: new_password)
-      revoke_sessions!
-    end
-    revoke_access!
-  end
-
   # Confirmable ------------------------------------------------------------
 
   def confirmation_required? = !confirmed?

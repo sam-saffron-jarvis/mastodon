@@ -383,12 +383,12 @@ RSpec.describe Mastodon::CLI::Accounts do
         it 'returns a new password for the user' do
           allow(SecureRandom).to receive(:hex).and_return(new_password)
           allow(Account).to receive(:find_local).and_return(user.account)
-          allow(user).to receive(:change_password!).and_call_original
+          allow(UserSecurity::PasswordChange).to receive(:replace!).and_call_original
 
           expect { subject }
             .to output_results(new_password)
 
-          expect(user).to have_received(:change_password!).with(new_password)
+          expect(UserSecurity::PasswordChange).to have_received(:replace!).with(user, new_password)
           expect(user.reload).to_not be_valid_password(original_password)
         end
       end

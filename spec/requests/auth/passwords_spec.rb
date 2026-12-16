@@ -18,6 +18,18 @@ RSpec.describe 'Auth Passwords' do
     let(:user) { Fabricate(:user) }
     let(:password) { 'reset0password' }
 
+    it 'revokes only the reset owner’s OAuth token after a valid reset', :aggregate_failures do
+      token = Fabricate(:access_token, resource_owner_id: user.id)
+      other_token = Fabricate(:access_token, resource_owner_id: Fabricate(:user).id)
+      raw_token = user.send_reset_password_instructions
+
+      put user_password_path, params: { user: { password: password, password_confirmation: password, reset_password_token: raw_token } }
+
+      expect(user.reload).to be_valid_password(password)
+      expect(token.reload).to be_revoked
+      expect(other_token.reload).not_to be_revoked
+    end
+
     context 'with invalid reset_password_token' do
       it 'renders reset password and retains password' do
         put user_password_path, params: { user: { password: password, password_confirmation: password, reset_password_token: 'some_invalid_value' } }

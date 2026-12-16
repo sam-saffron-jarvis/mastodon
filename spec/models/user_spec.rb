@@ -751,7 +751,7 @@ RSpec.describe User do
     end
   end
 
-  describe '#revoke_access!' do
+  describe 'revoking OAuth access' do
     subject(:user) { Fabricate(:user, disabled: false, current_sign_in_at: current_sign_in_at, last_sign_in_at: nil) }
 
     let(:current_sign_in_at) { Time.zone.now }
@@ -767,7 +767,7 @@ RSpec.describe User do
     end
 
     it 'revokes tokens' do
-      user.revoke_access!
+      UserSecurity::PasswordChange.revoke_oauth!(user)
 
       expect(redis_pipeline_stub)
         .to have_received(:publish).with("timeline:access_token:#{token.id}", { event: :kill }.to_json).once
@@ -808,7 +808,7 @@ RSpec.describe User do
     end
   end
 
-  describe '#reset_password!' do
+  describe 'administrative password reset' do
     subject(:user) { Fabricate(:user, password: original_password) }
 
     let(:original_password) { 'foobar12345' }
@@ -821,8 +821,18 @@ RSpec.describe User do
 
     before { stub_redis }
 
+    it 'does not revoke sessions or OAuth access when the replacement password is invalid', :aggregate_failures do
+      expect { UserSecurity::PasswordChange.replace!(user, 'short') }.to raise_error(Mastodon::Persistence::RecordInvalid)
+
+      expect(user.reload).to be_valid_password(original_password)
+      expect(session_activation.reload).to be_persisted
+      expect(access_token.reload).not_to be_revoked
+      expect(web_push_subscription.reload).to be_persisted
+      expect(redis_pipeline_stub).not_to have_received(:publish)
+    end
+
     it 'changes the password immediately and revokes related access' do
-      expect { user.reset_password! }
+      expect { UserSecurity::PasswordChange.admin_reset!(user) }
         .to remove_activated_sessions
         .and remove_active_user_tokens
         .and remove_user_web_subscriptions

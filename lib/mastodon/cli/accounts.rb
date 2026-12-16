@@ -192,7 +192,7 @@ module Mastodon::CLI
       # Password changes are a little different, as we also need to ensure
       # sessions, subscriptions, and access tokens are revoked after changing:
       password = SecureRandom.hex if options[:reset_password]
-      user.change_password!(password) if options[:reset_password]
+      UserSecurity::PasswordChange.replace!(user, password) if options[:reset_password]
 
       if user.save
         user.confirm if options[:confirm]

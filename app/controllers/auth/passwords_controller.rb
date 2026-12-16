@@ -8,11 +8,7 @@ class Auth::PasswordsController < Devise::PasswordsController
 
   def update
     super do |resource|
-      if resource.errors.empty?
-        resource.revoke_sessions!
-
-        resource.revoke_access!
-      end
+      UserSecurity::PasswordChange.after_token_reset(resource) if resource.errors.empty?
     end
   end
 
