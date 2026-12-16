@@ -448,8 +448,6 @@ module StatusGraphQueries
     RETURNING *
   SQL
 
-  DeleteStatus = exec 'DELETE FROM statuses WHERE id = :id'
-
   OldDiscardedStatusIds = column <<~SQL
     SELECT id FROM statuses WHERE deleted_at <= :cutoff /*after*/ ORDER BY id LIMIT :limit
   SQL
@@ -544,12 +542,6 @@ module StatusGraphQueries
         ELSE untrusted_reblogs_count END,
       updated_at = CURRENT_TIMESTAMP
     WHERE status_id = :status_id
-  SQL
-
-  DecrementAccountStatusCount = one <<~SQL
-    UPDATE account_stats SET statuses_count = GREATEST(statuses_count - 1, 0), updated_at = CURRENT_TIMESTAMP
-    WHERE account_id = :account_id
-    RETURNING *
   SQL
 
   IncrementStatusStatCount = exec <<~SQL

@@ -12,13 +12,6 @@ module Status::FaspConcern
     Fasp::AnnounceContentLifecycleEventWorker.perform_async(uri, 'new')
   end
 
-  def announce_deleted_content_to_subscribed_fasp
-    return unless Mastodon::Feature.fasp_enabled?
-    return unless account_indexable? && public_visibility?
-
-    Fasp::AnnounceContentLifecycleEventWorker.perform_async(uri, 'delete')
-  end
-
   def announce_trends_to_subscribed_fasp
     return unless Mastodon::Feature.fasp_enabled?
     return unless account_indexable?

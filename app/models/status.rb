@@ -1116,34 +1116,24 @@ class Status
   end
 
   def destroy
-    return self if destroyed?
-
-    if persisted?
-      self.class.write do |db, transaction|
-        row = StatusGraphQueries::LockStatus.call(db, id: id)
-        next unless row
-
-        assign_from_row(row)
-        invalidate_stale_associations
-        unlink_from_conversations!
-        quote&.destroy
-        destroy_favourite_entries
-        destroy_bookmark_entries
-        StatusGraphQueries::DeleteStatus.call(db, id: id)
-        delete_children(db)
-        decrement_counter_caches(db, transaction)
-        transaction.after_commit { announce_deleted_content_to_subscribed_fasp }
-      end
-    end
-    mark_destroyed
-    self
+    Posting::Destroy.call(self)
   end
+
+  def refresh_for_destruction!(row)
+    assign_from_row(row)
+    invalidate_stale_associations
+  end
+
+  # Counter cleanup must refresh only already-loaded objects; no extra reads.
+  def loaded_author = @account
+  def loaded_reblog = @reblog
+  def loaded_thread = @thread
 
   def delete
     if persisted?
       # Antispam assigns a synthetic response ID before deleting the stored row.
       # Like a raw delete, this must not run destroy callbacks or rewrite the response.
-      self.class.write { |db| StatusGraphQueries::DeleteStatus.call(db, id: @saved_snapshot.fetch('id')) }
+      self.class.write { |db| Posting::Queries::DeleteStatus.call(db, id: @saved_snapshot.fetch('id')) }
     end
 
     mark_destroyed
@@ -1230,22 +1220,6 @@ class Status
 
   def id_in_database
     id if persisted?
-  end
-
-  def unlink_from_conversations!
-    return unless direct_visibility? && conversation_id && persisted?
-
-    # A recipient or participant list may have changed after an edit. Remove
-    # from the conversations that actually contain this status, rather than
-    # reconstructing the original inboxes from its current mentions.
-    self.class.write do |db|
-      rows = AccountConversations::Queries::AccountConversationsContainingStatus.call(db, conversation_id: conversation_id, status_id: id)
-      rows.each do |row|
-        entry = AccountConversation.instantiate(row.to_h)
-        remaining = entry.status_ids - [id]
-        remaining.empty? ? entry.destroy : entry.update!(status_ids: remaining)
-      end
-    end
   end
 
   def reset_media_attachments
@@ -1458,11 +1432,6 @@ class Status
     mention.save!
   end
 
-  def delete_children(db)
-    StatusGraphQueries::DeleteStatusTags.call(db, status_id: id)
-    StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: id)
-  end
-
   def persist_tag_delta(previous, current)
     old_ids = previous.map(&:id).compact
     new_ids = current.map(&:id).compact
@@ -1618,40 +1587,6 @@ class Status
     account&.increment_count!(:statuses_count, status_created_at: created_at)
     reblog&.increment_count!(:reblogs_count) if reblog?
     thread&.increment_count!(:replies_count) if in_reply_to_id && distributable?
-  end
-
-  def destroy_favourite_entries
-    FavouriteRepository.destroy_for_status(self)
-  end
-
-  def destroy_bookmark_entries
-    BookmarkRepository.destroy_for_status(self)
-  end
-
-  def decrement_counter_caches(db, transaction)
-    return if direct_visibility?
-
-    stat = StatusGraphQueries::DecrementAccountStatusCount.call(db, account_id: account_id)
-    preload_written_account_stat(stat, transaction)
-    adjust_related_status_counters(db, StatusGraphQueries::DecrementStatusStatCount)
-  end
-
-  def preload_written_account_stat(row, transaction)
-    author = @account
-    return unless row && author.respond_to?(:preload_account_stat)
-
-    transaction.after_commit { author.preload_account_stat(AccountStat.instantiate(row.to_h)) }
-  end
-
-  def adjust_related_status_counters(db, query)
-    if reblog_of_id
-      query.call(db, status_id: reblog_of_id, replies_delta: 0, reblogs_delta: 1)
-      @reblog.reset_status_stat if @reblog.respond_to?(:reset_status_stat)
-    end
-    return unless in_reply_to_id && distributable?
-
-    query.call(db, status_id: in_reply_to_id, replies_delta: 1, reblogs_delta: 0)
-    @thread.reset_status_stat if @thread.respond_to?(:reset_status_stat)
   end
 
   def trigger_create_webhooks

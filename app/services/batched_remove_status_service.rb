@@ -14,7 +14,7 @@ class BatchedRemoveStatusService < BaseService
     # to be manually updated. This part is not efficient but we
     # rely on direct visibility statuses being relatively rare.
     statuses_with_account_conversations = statuses.select(&:direct_visibility?)
-    statuses_with_account_conversations.each(&:unlink_from_conversations!)
+    statuses_with_account_conversations.each { |status| AccountConversations::RemoveStatus.call(status) }
 
     # We do not batch all deletes into one to avoid having a long-running
     # transaction lock the database, but we use the delete method instead

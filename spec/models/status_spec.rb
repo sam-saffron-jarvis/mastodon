@@ -203,6 +203,27 @@ RSpec.describe Status do
     end
   end
 
+  describe 'destroying a complete post graph' do
+    it 'rolls back the post, dependent interactions, and counters on a late failure', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+      favourite = Fabricate(:favourite, status: subject)
+      bookmark = Fabricate(:bookmark, status: subject)
+      author = subject.account
+      author_count = author.reload.statuses_count
+      allow(Posting::Queries::DecrementAuthorStatusCount).to receive(:call).with(anything, account_id: author.id).and_wrap_original do |decrement, db, **binds|
+        decrement.call(db, **binds)
+        raise 'failed after status and dependent deletion'
+      end
+
+      expect { Posting::Destroy.call(subject) }.to raise_error('failed after status and dependent deletion')
+      expect(subject).not_to be_destroyed
+      expect(described_class.find(subject.id)).to eq(subject)
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
+      expect(BookmarkRepository.find(account_id: bookmark.account_id, status_id: subject.id)).to be_present
+      expect(subject.reload.favourites_count).to eq(1)
+      expect(author.reload.statuses_count).to eq(author_count)
+    end
+  end
+
   describe '#verb' do
     context 'when destroyed?' do
       it 'returns :delete' do

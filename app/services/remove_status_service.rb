@@ -50,7 +50,7 @@ class RemoveStatusService < BaseService
       # Revoke the quote while we get a chance… maybe this should be a `before_destroy` hook?
       RevokeQuoteService.new.call(@status.quote) if @status.quote&.quoted_account&.local? && @status.quote&.accepted?
 
-      @status.destroy! if permanently?
+      Posting::Destroy.call(@status) if permanently?
     end
   end
 

@@ -30,7 +30,7 @@ class Vacuum::StatusesVacuum
       break if rows.empty?
 
       statuses = rows.map { |row| Status.instantiate(row.to_h) }
-      statuses.each(&:unlink_from_conversations!)
+      statuses.each { |status| AccountConversations::RemoveStatus.call(status) }
       ids = statuses.map(&:id)
       if Chewy.enabled?
         remove_from_index(ids, 'chewy:queue:StatusesIndex')

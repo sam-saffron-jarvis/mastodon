@@ -9,4 +9,12 @@ module Posting::Queries
     UPDATE statuses SET deleted_at = :now
     WHERE reblog_of_id = :id AND (deleted_at IS NULL OR deleted_at = :old_deleted_at)
   SQL
+
+  DeleteStatus = exec 'DELETE FROM statuses WHERE id = :id'
+
+  DecrementAuthorStatusCount = one <<~SQL
+    UPDATE account_stats SET statuses_count = GREATEST(statuses_count - 1, 0), updated_at = CURRENT_TIMESTAMP
+    WHERE account_id = :account_id
+    RETURNING *
+  SQL
 end

@@ -339,7 +339,7 @@ module Mastodon
       status_graph_write: %w(
         StatusGraphQueries::InsertStatus StatusGraphQueries::InsertStatusWithId
         StatusGraphQueries::InsertStatusWithId[ignore_id_collision]
-        StatusGraphQueries::UpdateStatus StatusGraphQueries::DeleteStatus
+        StatusGraphQueries::UpdateStatus Posting::Queries::DeleteStatus
         Posting::Queries::LockForDiscard Posting::Queries::MarkDiscarded Posting::Queries::CascadeToBoosts
         Reblogs::Queries::LockKeptTarget StatusGraphQueries::LockStatus
         StatusGraphQueries::UpdateStatusUri StatusGraphQueries::UpdateStatusPollId
@@ -347,7 +347,7 @@ module Mastodon
         StatusGraphQueries::EnsureDiscardedStatusStat
         StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat
         StatusGraphQueries::SetRemoteStatusCounts
-        StatusGraphQueries::DecrementAccountStatusCount
+        Posting::Queries::DecrementAuthorStatusCount
         StatusGraphQueries::IncrementStatusStatCount StatusGraphQueries::DecrementStatusStatCount
         StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
         StatusGraphQueries::InsertConversationForUri StatusGraphQueries::SetConversationRoot
