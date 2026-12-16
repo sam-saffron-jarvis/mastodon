@@ -15,7 +15,7 @@ class Vacuum::MediaAttachmentsVacuum
   private
 
   def vacuum_cached_files!
-    MediaAttachment.expired_cache_batches(created_before: @retention_period.ago, updated_before: @retention_period.ago).each do |media_attachments|
+    MediaMaintenance.expired_cache_batches(created_before: @retention_period.ago, updated_before: @retention_period.ago).each do |media_attachments|
       AttachmentBatch.new(MediaAttachment, media_attachments).clear
     rescue => e
       Rails.logger.error("Skipping batch while removing cached media attachments due to error: #{e}")
@@ -23,7 +23,7 @@ class Vacuum::MediaAttachmentsVacuum
   end
 
   def vacuum_orphaned_records!
-    MediaAttachment.orphan_batches(TTL.ago).each do |media_attachments|
+    MediaMaintenance.orphan_batches(TTL.ago).each do |media_attachments|
       AttachmentBatch.new(MediaAttachment, media_attachments).delete
     rescue => e
       Rails.logger.error("Skipping batch while removing orphaned media attachments due to error: #{e}")

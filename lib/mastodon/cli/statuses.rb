@@ -108,9 +108,9 @@ module Mastodon::CLI
       before    = options[:days].pred.days.ago
       processed = 0
       removed   = 0
-      progress  = create_progress_bar(MediaAttachment.count_orphans(before))
+      progress  = create_progress_bar(MediaMaintenance.count_orphans(before))
 
-      MediaAttachment.orphan_batches(before).each do |batch|
+      MediaMaintenance.orphan_batches(before).each do |batch|
         batch.each do |media_attachment|
           media_attachment.destroy!
 

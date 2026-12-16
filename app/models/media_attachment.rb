@@ -606,8 +606,6 @@ class MediaAttachment
       row && instantiate(row.to_h)
     end
 
-    def storage_usage = read { |db| MediaAttachmentQueries::Usage.call(db) }
-
     def find_owned!(account_id, id, not_posted: false)
       query = not_posted ? MediaAttachmentQueries::FindOwned.variant(:not_posted) : MediaAttachmentQueries::FindOwned
       find_attachment!(query, id, account_id:)
@@ -673,56 +671,9 @@ class MediaAttachment
     def each_for_account(account_id)
       return enum_for(__method__, account_id) unless block_given?
 
-      each_attachment_batch(MediaAttachmentQueries::AccountBatch, account_id:) do |batch|
+      MediaMaintenance.account_batches(account_id).each do |batch|
         batch.each { |media| yield media }
       end
-    end
-
-    def count_orphans(before)
-      read { |db| MediaAttachmentQueries::OrphanCount.call(db, before: before.getutc.floor(6)) }
-    end
-
-    def orphan_batches(before)
-      each_attachment_batch(MediaAttachmentQueries::OrphanBatch, before: before.getutc.floor(6))
-    end
-
-    def expired_cache_batches(created_before:, updated_before:)
-      each_attachment_batch(MediaAttachmentQueries::ExpiredCacheBatch, before: created_before.getutc.floor(6), updated_before: updated_before.getutc.floor(6))
-    end
-
-    def cached_prune_candidates(before:, keep_interacted:)
-      parts = keep_interacted ? [:keep_interacted] : []
-      maintenance_candidates(MediaAttachmentQueries::CachedPruneCount, MediaAttachmentQueries::CachedPruneBatch, parts, before: before.getutc.floor(6))
-    end
-
-    def refresh_candidates(since_id:, status_id: nil, account_id: nil, domain: nil)
-      parts, binds = if status_id
-                       [[:status], { status_id: cast_id(status_id) }]
-                     elsif account_id
-                       [[:account], { account_id: account_id }]
-                     elsif domain
-                       normalized = TagManager.instance.normalize_domain(domain)
-                       [[:domain], { domain: normalized, suffix: ".#{normalized}" }]
-                     else
-                       [[:remote], {}]
-                     end
-      if since_id
-        parts << :oldest
-        binds[:oldest_id] = since_id
-      end
-      maintenance_candidates(MediaAttachmentQueries::RefreshCount, MediaAttachmentQueries::RefreshBatch, parts, **binds)
-    end
-
-    def delete_ids(ids)
-      return 0 if ids.empty?
-
-      write { |db| MediaAttachmentQueries::DeleteMany.call(db, ids:) }
-    end
-
-    def clear_cached_files_for_ids(ids)
-      return 0 if ids.empty?
-
-      write { |db| MediaAttachmentQueries::ClearCachedFiles.call(db, ids:) }
     end
 
     def for_status_ids(ids)
@@ -773,26 +724,6 @@ class MediaAttachment
       return instantiate(row.to_h) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find MediaAttachment with 'id'=#{id.inspect}"
-    end
-
-    def maintenance_candidates(count, batch, parts, **binds)
-      count = count.variant(*parts) unless parts.empty?
-      [-> { read { |db| count.call(db, **binds) } }, each_attachment_batch(batch, parts, **binds)]
-    end
-
-    def each_attachment_batch(query, parts = [], **binds)
-      return enum_for(__method__, query, parts, **binds) unless block_given?
-
-      limit = 1000
-      initial = parts.empty? ? query : query.variant(*parts)
-      next_page = query.variant(*parts, :after)
-      rows = read { |db| initial.call(db, limit:, **binds) }
-      until rows.empty?
-        yield rows.map { |row| instantiate(row.to_h) }
-        break if rows.size < limit
-
-        rows = read { |db| next_page.call(db, limit:, after_id: rows.last.id, **binds) }
-      end
     end
   end
 

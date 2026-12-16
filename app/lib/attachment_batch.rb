@@ -35,7 +35,7 @@ class AttachmentBatch
 
     remove_files
     if klass == MediaAttachment
-      MediaAttachment.delete_ids(records.map(&:id))
+      MediaMaintenance.delete_ids(records.map(&:id))
     else
       records.each(&:destroy)
     end
@@ -49,7 +49,7 @@ class AttachmentBatch
       attributes = nullified_attributes
       Account.by_ids(records.map(&:id)).each { |account| account.update(attributes) }
     elsif klass == MediaAttachment
-      MediaAttachment.clear_cached_files_for_ids(records.map(&:id))
+      MediaMaintenance.clear_cached_files_for_ids(records.map(&:id))
     else
       PreviewCard.clear_cached_images_for_ids(records.map(&:id))
     end

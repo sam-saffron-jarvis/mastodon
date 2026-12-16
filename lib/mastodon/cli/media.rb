@@ -44,9 +44,9 @@ module Mastodon::CLI
       time_ago = options[:days].days.ago
 
       if options[:prune_profiles] || options[:remove_headers]
-        profiles = MediaProfileCandidates.new(time_ago)
+        profiles = MediaMaintenance::ProfileCandidates.new(time_ago)
         processed, aggregate = parallelize_batches_with_progress(count: profiles.method(:count), batches: profiles.each_batch) do |account|
-          next if !options[:include_follows] && MediaProfileCandidates.follows?(account)
+          next if !options[:include_follows] && MediaMaintenance::ProfileCandidates.follows?(account)
           next if account.avatar.blank? && account.header.blank?
           next if options[:remove_headers] && account.header.blank?
 
@@ -66,7 +66,7 @@ module Mastodon::CLI
       end
 
       unless options[:prune_profiles] || options[:remove_headers]
-        count, batches = MediaAttachment.cached_prune_candidates(before: time_ago, keep_interacted: options[:keep_interacted])
+        count, batches = MediaMaintenance.cached_prune_candidates(before: time_ago, keep_interacted: options[:keep_interacted])
         processed, aggregate = parallelize_batches_with_progress(count:, batches:) do |media_attachment|
           next if media_attachment.file.blank?
 
@@ -241,7 +241,7 @@ module Mastodon::CLI
                end
 
       since_id = Mastodon::Snowflake.id_at(options[:days].days.ago, with_random: false) if options[:days].present?
-      count, batches = MediaAttachment.refresh_candidates(since_id:, **source)
+      count, batches = MediaMaintenance.refresh_candidates(since_id:, **source)
       processed, aggregate = parallelize_batches_with_progress(count:, batches:) do |media_attachment|
         next if media_attachment.remote_url.blank? || (!options[:force] && media_attachment.file_file_name.present?)
         owner = media_attachment.account
@@ -308,8 +308,8 @@ module Mastodon::CLI
     private
 
     def object_storage_summary
-      media = MediaAttachment.storage_usage
-      profiles = MediaAttachment.read { |db| MediaAttachmentQueries::ProfileUsage.call(db) }
+      media = MediaMaintenance.storage_usage
+      profiles = MediaMaintenance.profile_usage
       emojis = CustomEmoji.read { |db| EmojiMaintenanceQueries::StorageUsage.call(db) }
       [
         [:attachments, media.total, media.local],

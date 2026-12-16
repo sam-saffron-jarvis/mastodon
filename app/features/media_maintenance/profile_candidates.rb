@@ -3,17 +3,17 @@
 # Remote profiles considered by tootctl's media pruning. The age limits are
 # part of the query, and batches hold full records because Account#save! must
 # keep unrelated profile fields when persisting removal of an avatar or header.
-class MediaProfileCandidates
+class MediaMaintenance::ProfileCandidates
   def initialize(before)
     @before = before.getutc.floor(6)
   end
 
   def self.follows?(account)
-    MediaAttachment.read { |db| MediaAttachmentQueries::ProfileHasFollows.call(db, account_id: account.id) }
+    MediaAttachment.read { |db| MediaMaintenance::Queries::ProfileHasFollows.call(db, account_id: account.id) }
   end
 
   def count
-    MediaAttachment.read { |db| MediaAttachmentQueries::ProfileCount.call(db, before: @before) }
+    MediaAttachment.read { |db| MediaMaintenance::Queries::ProfileCount.call(db, before: @before) }
   end
 
   def each_batch(batch_size: 1000)
@@ -23,9 +23,9 @@ class MediaProfileCandidates
     loop do
       rows = MediaAttachment.read do |db|
         if after_id
-          MediaAttachmentQueries::ProfileBatch.variant(:after).call(db, before: @before, limit: batch_size, after_id: after_id)
+          MediaMaintenance::Queries::ProfileBatch.variant(:after).call(db, before: @before, limit: batch_size, after_id: after_id)
         else
-          MediaAttachmentQueries::ProfileBatch.call(db, before: @before, limit: batch_size)
+          MediaMaintenance::Queries::ProfileBatch.call(db, before: @before, limit: batch_size)
         end
       end
       break if rows.empty?

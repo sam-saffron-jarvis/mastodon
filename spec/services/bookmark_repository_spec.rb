@@ -349,7 +349,7 @@ RSpec.describe BookmarkRepository do
 
     it 'excludes cached media on bookmarked statuses from pruning', :aggregate_failures do
       attachment = Fabricate(:media_attachment, status: status, remote_url: 'https://example.com/remote.jpg')
-      _, candidates = MediaAttachment.cached_prune_candidates(before: 1.minute.from_now, keep_interacted: true)
+      _, candidates = MediaMaintenance.cached_prune_candidates(before: 1.minute.from_now, keep_interacted: true)
       expect(candidates.to_a.flatten).to include(attachment)
 
       described_class.create_or_find!(account: account, status: status)
