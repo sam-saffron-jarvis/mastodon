@@ -185,7 +185,7 @@ module Mastodon::CLI
       user.disabled = false if options[:enable]
       user.disabled = true if options[:disable]
       user.approved = true if options[:approve]
-      user.disable_two_factor! if options[:disable_2fa]
+      UserSecurity::TwoFactorSettings.disable_all!(user) if options[:disable_2fa]
       UserSecurity::SignInChallenge.disable!(user) if options[:disable_sign_in_token]
       UserSecurity::SignInChallenge.enable!(user) if options[:enable_sign_in_token]
 
