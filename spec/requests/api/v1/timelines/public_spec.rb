@@ -38,6 +38,14 @@ RSpec.describe 'Public' do
 
       it_behaves_like 'forbidden for wrong scope', 'profile'
 
+      it 'excludes unlisted posts on the ordinary and fallback paths' do
+        Fabricate(:status, visibility: :unlisted)
+        [{}, { unused: '1' }].each do |query|
+          get '/api/v1/timelines/public', params: query
+          expect(response.parsed_body.pluck(:id)).to match_array(expected_statuses.map { |status| status.id.to_s })
+        end
+      end
+
       it 'keeps guest output and links intact without materializing status records' do
         path = '/api/v1/timelines/public?limit=2'
         ClimateControl.modify(REPLICA_DB_NAME: 'configured') { get path }
