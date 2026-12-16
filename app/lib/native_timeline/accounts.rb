@@ -4,40 +4,9 @@ module NativeTimeline
   class Accounts
     EMPTY = [].freeze
 
-    class Actor < SimpleDelegator
-      def local? = domain.nil?
-      def remote? = !local?
-      def instance_actor? = id == -99
-      def numeric_ap_id? = id_scheme == 1
-      def object_type = :person
-      def to_param = username
-      def acct = local? ? username : "#{username}@#{domain}"
-      def invalidated_username? = username.start_with?('! ')
-      def pretty_username = invalidated_username? ? id.to_s : username
-
-      def pretty_acct
-        @pretty_acct ||= if invalidated_username?
-                           "#{id}@handle.invalid"
-                         elsif local?
-                           username
-                         else
-                           "#{username}@#{Addressable::IDNA.to_unicode(domain)}"
-                         end
-      end
-    end
-
-    class Account < Actor
-      def sensitized? = !sensitized_at.nil?
-      def silenced? = !silenced_at.nil?
-      def suspended? = !instance_actor? && !suspended_at.nil?
-      def deleted? = !instance_actor? && !requested_deletion_at.nil?
-      def unavailable? = deleted? || suspended?
-      def locked? = locked
-      def discoverable? = !!discoverable
-      def group? = actor_type == 'Group'
-      def bot? = %w(Application Service).include?(actor_type)
-      def moved? = !moved_to_account_id.nil?
-      def memorial? = memorial
+    class Account < Profile
+      delegate :role_name, :role_color, :role_highlighted, :role_permissions, :everyone_permissions,
+               :followed_by_viewer, :follows_viewer, :user_settings, to: :@row
 
       def user_shows_application?
         preference('show_application', true)
@@ -51,7 +20,7 @@ module NativeTimeline
       end
 
       def fields
-        @fields ||= Array(__getobj__.fields).filter_map do |field|
+        @fields ||= Array(@row.fields).filter_map do |field|
           Field.new(field, local?)
         rescue ArgumentError, TypeError, NoMethodError
           nil
@@ -260,8 +229,8 @@ module NativeTimeline
     def render_account(account, include_moved: true)
       unavailable = account.unavailable?
       uri = @urls.account_uri(account)
-      avatar, avatar_static = profile_image_urls(account, :avatar)
-      header, header_static = profile_image_urls(account, :header)
+      avatar, avatar_static = Assets.profile_urls(account, :avatar)
+      header, header_static = Assets.profile_urls(account, :header)
 
       payload = {
         id: account.id.to_s,
@@ -310,19 +279,6 @@ module NativeTimeline
       payload[:roles] = render_roles(account) if account.local?
       payload[:fields] = unavailable ? EMPTY : (@profile_fields[account.id] ||= render_fields(account))
       payload
-    end
-
-    def profile_image_urls(account, attachment)
-      filename = account.public_send(:"#{attachment}_file_name") unless account.unavailable?
-      options = { collection: 'accounts', attachment: attachment, id: account.id, filename: filename,
-                  local: account.local?, storage_schema_version: account.public_send(:"#{attachment}_storage_schema_version") }
-      original = Assets.attachment_url(**options)
-      static = if !account.unavailable? && account.public_send(:"#{attachment}_content_type") == 'image/gif'
-                 Assets.attachment_url(**options, style: :static, format: 'png')
-               else
-                 original
-               end
-      [original, static]
     end
 
     def render_note(account)

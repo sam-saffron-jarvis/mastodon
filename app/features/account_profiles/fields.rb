@@ -6,8 +6,8 @@ module AccountProfiles
 
     module_function
 
-    def read(account)
-      stored_fields(account[:fields]).filter_map do |field|
+    def read(account, fields: account[:fields])
+      stored_fields(fields).filter_map do |field|
         next unless field.is_a?(Hash) && field['name'].is_a?(String) && field['value'].is_a?(String)
 
         Account::Field.new(account, field)

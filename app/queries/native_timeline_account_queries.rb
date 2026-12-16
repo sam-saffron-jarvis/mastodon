@@ -3,7 +3,7 @@
 module NativeTimelineAccountQueries
   extend Qsql::Queries
 
-  fragment :profile_columns, <<~SQL
+  fragment :public_profile, <<~SQL
     a.id, a.username, a.domain, a.display_name, a.note, a.fields,
            a.uri, a.url, a.id_scheme, a.actor_type, a.created_at, a.updated_at,
            a.locked, a.discoverable, a.indexable, a.hide_collections,
@@ -15,8 +15,24 @@ module NativeTimelineAccountQueries
            GREATEST(stats.followers_count, 0) AS followers_count,
            GREATEST(stats.following_count, 0) AS following_count,
            GREATEST(stats.statuses_count, 0) AS statuses_count,
-           stats.last_status_at, u.id AS user_id, u.settings AS user_settings,
-           u.approved AS user_approved, u.confirmed_at AS user_confirmed_at,
+           stats.last_status_at, u.id AS user_id, u.settings AS user_settings
+  SQL
+
+  # Ordinary REST pages need neither private keys nor an early follow or
+  # Everyone snapshot. Those decisions belong to the rendering connection.
+  PageAuthors = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
+    SELECT {public_profile}, u.role_id, row_to_json(role) AS assigned_role
+    FROM accounts a
+    LEFT JOIN account_stats stats ON stats.account_id = a.id
+    LEFT JOIN LATERAL (
+      SELECT id, role_id, settings FROM users WHERE account_id = a.id LIMIT 1
+    ) u ON TRUE
+    LEFT JOIN user_roles role ON role.id = u.role_id
+    WHERE a.id = ANY(:ids::bigint[])
+  SQL
+
+  fragment :viewer_profile, <<~SQL
+    u.approved AS user_approved, u.confirmed_at AS user_confirmed_at,
            role.id AS role_id, role.name AS role_name, role.color AS role_color,
            role.highlighted AS role_highlighted, role.permissions AS role_permissions,
            COALESCE(everyone.permissions, 0) AS everyone_permissions,
@@ -36,7 +52,7 @@ module NativeTimelineAccountQueries
   SQL
 
   ById = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
-    SELECT {profile_columns}
+    SELECT {public_profile}, {viewer_profile}
 
     FROM accounts a
     {profile_joins}

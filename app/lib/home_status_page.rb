@@ -34,7 +34,7 @@ module HomeStatusPage
 
       selected = (rows + boosts.values).uniq(&:id)
       payloads = load_payloads(db, selected, render_media:)
-      authors = load_authors(db, author_ids(selected, payloads, render_media:))
+      authors = TimelineAuthor.load(db, author_ids(selected, payloads, render_media:))
       originals = boosts.transform_values do |row|
         TimelinePost.new(row, payloads.fetch(row.id), authors, render_media:)
       end

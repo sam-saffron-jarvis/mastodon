@@ -4,7 +4,7 @@ module Quotes::Approval
   def self.for_account(status, viewer, policy, follow_source:)
     decision(status, viewer&.id, policy) do |group|
       if group == :followers
-        viewer.following?(status.account, source: follow_source)
+        status.account.followed_by?(viewer, source: follow_source)
       else
         status.account.following?(viewer, source: follow_source)
       end

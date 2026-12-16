@@ -33,15 +33,7 @@ module NativeTimeline
       end
     end
 
-    class GraphAccounts < Accounts
-      def load_verified_rows(rows, settings)
-        # Profile discovery only memoizes fields and emojifiable text. The
-        # stability check guarantees both still match the full account rows.
-        rows.each { |id, row| self[id].__setobj__(row) }
-        @settings = settings
-      end
-    end
-    private_constant :ProfileInput, :PollInput, :PollInputs, :GraphStatus, :GraphAccounts
+    private_constant :ProfileInput, :PollInput, :PollInputs, :GraphStatus
 
     private
 
@@ -65,7 +57,7 @@ module NativeTimeline
         poll = PollInput.new(**input.symbolize_keys)
         [poll.id, poll]
       end
-      accounts = GraphAccounts.from_rows(profiles, @viewer_id, html: @html, content_cache: @content_cache)
+      accounts = Accounts.from_rows(profiles, @viewer_id, html: @html, content_cache: @content_cache)
       input_polls = PollInputs.new(polls)
       statuses = {}
       rows.each_value { |row| statuses[row.id] = GraphStatus.new(row, statuses, accounts[row.account_id], input_polls) }
@@ -98,7 +90,7 @@ module NativeTimeline
 
       @tags = tags_result.value
       @accounts = accounts
-      @accounts.load_verified_rows(account_rows, settings)
+      @accounts.load_rows(account_rows, settings)
       @accounts.resolve_extras(emojis, handles)
       @by_id = statuses
       @by_id.each_value do |status|

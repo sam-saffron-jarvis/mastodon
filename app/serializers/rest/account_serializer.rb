@@ -79,10 +79,14 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def avatar
+    return object.avatar_urls.first if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.avatar.default_url : object.avatar_original_url)
   end
 
   def avatar_static
+    return object.avatar_urls.last if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.avatar.default_url : object.avatar_static_url)
   end
 
@@ -91,10 +95,14 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def header
+    return object.header_urls.first if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.header.default_url : object.header_original_url)
   end
 
   def header_static
+    return object.header_urls.last if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.header.default_url : object.header_static_url)
   end
 

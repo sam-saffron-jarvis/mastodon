@@ -138,4 +138,52 @@ RSpec.describe REST::AccountSerializer do
       end
     end
   end
+
+  describe 'projected timeline authors' do
+    def render(author, serializer = described_class)
+      serialized_record_json(author, serializer, options: { scope: current_user, scope_name: :current_user,
+                                                           home_status_page: true, home_render_reads: HomeStatusRenderReads::Page.new })
+    end
+
+    def projection(author)
+      HomeTimelineDatabase.with { |db| TimelineAuthor.load(db, [author.id]).fetch(author.id) }
+    end
+
+    it 'matches the public and partial serializers without creating writable authors, users or counters' do
+      user.update!(settings_attributes: { 'show_application' => false, 'noindex' => false })
+      account.update!(locked: true, discoverable: true, fields: [{ name: 'Site', value: 'https://example.org' }])
+      account.account_stat.update!(followers_count: -3, statuses_count: 13, last_status_at: default_datetime)
+      current_user.account.follow!(account)
+      full = render(account.reload)
+      partial = render(account, REST::PartialAccountSerializer)
+      [Account, User, AccountStat].each { |model| expect(model).not_to receive(:instantiate) }
+
+      author = projection(account)
+
+      expect(author).not_to respond_to(:save!, :private_key, :user_email)
+      expect(author.user_shows_application?).to be(false)
+      expect(render(author)).to eq(full)
+      expect(render(author, REST::PartialAccountSerializer)).to eq(partial)
+    end
+
+    it 'respects directional viewer snapshots, including a negative entry installed after the page load' do
+      account.update!(locked: true, discoverable: true)
+      current_user.account.follow!(account)
+      author = projection(account)
+      expect(render(author).dig('feature_approval', 'current_user')).to eq('automatic')
+
+      current_user.account.use_preloaded_relations!(following: {})
+      expect(render(author).dig('feature_approval', 'current_user')).to eq('denied')
+    end
+
+    it 'matches remote handles, animated assets, unavailable redaction and an absent counter row' do
+      remote = Fabricate(:account, domain: 'xn--bcher-kva.test', display_name: 'Remote Author')
+      remote.account_stat.destroy! if remote.account_stat.persisted?
+      remote.update_columns(avatar_file_name: 'a.v2.gif', avatar_content_type: 'image/gif', avatar_storage_schema_version: 1,
+                            header_file_name: 'b.png', header_content_type: 'image/png', header_storage_schema_version: 0)
+      expect(render(projection(remote))).to eq(render(remote.reload))
+      remote.update_columns(suspended_at: Time.current, silenced_at: Time.current)
+      expect(render(projection(remote))).to eq(render(remote.reload))
+    end
+  end
 end

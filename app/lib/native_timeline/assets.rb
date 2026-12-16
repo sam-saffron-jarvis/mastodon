@@ -18,6 +18,19 @@ module NativeTimeline
       end
     end
 
+    def self.profile_urls(account, attachment)
+      filename = account.public_send(:"#{attachment}_file_name") unless account.unavailable?
+      options = { collection: 'accounts', attachment: attachment, id: account.id, filename: filename,
+                  local: account.local?, storage_schema_version: account.public_send(:"#{attachment}_storage_schema_version") }
+      original = attachment_url(**options)
+      static = if !account.unavailable? && account.public_send(:"#{attachment}_content_type") == 'image/gif'
+                 attachment_url(**options, style: :static, format: 'png')
+               else
+                 original
+               end
+      [original, static]
+    end
+
     def self.compile!
       @filesystem = FilesystemAssetUrls.build(reference: method(:paperclip_attachment_url))
     end

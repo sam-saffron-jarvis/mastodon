@@ -10,9 +10,8 @@ module HomeStatusRenderReads
     end
 
     def following?(account, other_account, &fallback)
-      return fallback.call unless account&.persisted? && other_account.is_a?(Account) && other_account.persisted?
-
-      key = [account.id, other_account.id]
+      key = [HomeStatusRenderReads.persisted_id(account), HomeStatusRenderReads.persisted_id(other_account)]
+      return fallback.call unless key.all?
       @follows.fetch(key) { @follows[key] = HomeStatusRenderReads.following?(account, other_account, &fallback) }
     end
 
@@ -25,11 +24,19 @@ module HomeStatusRenderReads
     end
   end
 
-  def self.following?(account, other_account)
-    return yield unless account&.persisted? && other_account.is_a?(Account) && other_account.persisted?
+  # A projected author contributes its database ID rather than a mutable
+  # Account. Never memoize draft or multi-target lookups on this page.
+  def self.persisted_id(value)
+    return value if value.is_a?(Integer)
 
-    account_id = account.id
-    target_account_id = other_account.id
+    value.id if value.is_a?(Account) && value.persisted?
+  end
+
+  def self.following?(account, other_account)
+    account_id = persisted_id(account)
+    target_account_id = persisted_id(other_account)
+    return yield unless account_id && target_account_id
+
     Qsql.source.with(connection_owner: ApplicationRecord) do |db|
       HomeStatusPageQueries::Follows.call(db, account_id:, target_account_id:) || false
     end

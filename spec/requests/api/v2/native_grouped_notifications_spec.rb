@@ -291,7 +291,7 @@ RSpec.describe 'Grouped notification pages' do
     end
 
     expect(response).to have_http_status(200)
-    expect(events.count { |event| event.payload[:label] == 'HomeStatusPageQueries::Authors' }).to eq(1)
+    expect(events.filter_map { |event| event.payload[:label] }.grep(/Authors$/)).to eq(['NativeTimelineAccountQueries::PageAuthors'])
     group = response.parsed_body[:notification_groups].sole
     expect(group[:sample_account_ids]).to eq(rows.values_at(:second_follow, :first_follow).map { |item| item.from_account_id.to_s })
   end

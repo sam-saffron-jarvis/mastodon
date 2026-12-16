@@ -108,7 +108,7 @@ class GroupedNotificationPage
       # Group summaries read their own historical samples. Do not hydrate
       # the page representative a second time just to throw it away.
       sender_ids = page.filter_map { |item| item.from_account_id unless item.display_group_key }
-      authors = HomeStatusPage.load_authors(db, sender_ids.uniq)
+      authors = TimelineAuthor.load(db, sender_ids.uniq)
       rows = HomeStatusPageQueries::Related.call(db, ids: page.filter_map(&:status_id).uniq)
       statuses = HomeStatusPage.project(rows.values).index_by(&:id)
       HomeStatusPage.preload_quote_targets(statuses.values)

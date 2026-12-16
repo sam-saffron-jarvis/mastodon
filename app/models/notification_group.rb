@@ -66,7 +66,8 @@ class NotificationGroup < ActiveModelSerializers::Model
 
       HomeTimelineDatabase.with do |db|
         details = query.call(db, **binds)
-        authors = HomeStatusPage.load_authors(db, details.values.flat_map(&:sample_account_ids).uniq)
+        ids = details.values.flat_map(&:sample_account_ids).uniq
+        authors = pagination_range ? TimelineAuthor.load(db, ids) : HomeStatusPage.load_authors(db, ids)
         [details, authors]
       end
     end
