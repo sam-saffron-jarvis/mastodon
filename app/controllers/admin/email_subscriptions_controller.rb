@@ -11,7 +11,7 @@ class Admin::EmailSubscriptionsController < Admin::BaseController
 
     @accounts = EmailSubscription.admin_accounts_with_subscribers
     @roles = UserRole.with_email_subscription_permissions
-    @assigned_user_counts = User.assigned_user_counts(@roles.map(&:id))
+    @assigned_user_counts = UserRoleAssignments::Counts.for_roles(@roles.map(&:id))
   end
 
   def destroy

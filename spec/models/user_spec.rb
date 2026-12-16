@@ -1053,7 +1053,7 @@ RSpec.describe User do
     end
   end
 
-  describe '.assigned_user_counts' do
+  describe 'explicit role assignment counts' do
     it 'counts explicitly assigned users, not users who fall back to Everyone' do
       role = Fabricate(:user_role)
       everyone = UserRole.everyone
@@ -1061,7 +1061,7 @@ RSpec.describe User do
       Fabricate(:user, role: role)
       Fabricate(:user, role: nil)
 
-      expect(described_class.assigned_user_counts([role.id, everyone.id])).to eq(role.id => 2)
+      expect(UserRoleAssignments::Counts.for_roles([role.id, everyone.id])).to eq(role.id => 2)
     end
   end
 

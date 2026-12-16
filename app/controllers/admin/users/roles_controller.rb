@@ -11,9 +11,8 @@ module Admin
     def update
       authorize @user, :change_role?
 
-      @user.current_account = current_account
-
-      if @user.update(resource_params)
+      role_id = resource_params.fetch(:role_id, @user.role_id)
+      if UserRoleAssignments::Change.call(@user, role_id:, operator_role: current_account.user_role)
         log_action :change_role, @user
         redirect_to admin_account_path(@user.account_id), notice: I18n.t('admin.accounts.change_role.changed_msg')
       else

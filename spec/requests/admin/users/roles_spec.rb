@@ -31,6 +31,35 @@ RSpec.describe 'Admin Users Roles' do
     end
   end
 
+  context 'when the moderator can edit the target user' do
+    let(:moderator_role) { Fabricate(:user_role, permissions: UserRole::FLAGS[:manage_roles], position: 10) }
+    let(:moderator) { Fabricate(:user, role: moderator_role) }
+    let(:user) { Fabricate(:user) }
+
+    before { sign_in moderator }
+
+    it 'rejects assigning a role above the moderator', :aggregate_failures do
+      elevated = Fabricate(:user_role, position: 11)
+
+      put admin_user_role_path(user.id), params: { user: { role_id: elevated.id } }
+
+      expect(response).to have_http_status(:ok)
+      expect(user.reload.role_id).to be_nil
+    end
+
+    it 'assigns a lower role and can restore the default role', :aggregate_failures do
+      lower = Fabricate(:user_role, position: 9)
+
+      put admin_user_role_path(user.id), params: { user: { role_id: lower.id } }
+      expect(response).to redirect_to(admin_account_path(user.account_id))
+      expect(user.reload.role_id).to eq(lower.id)
+
+      put admin_user_role_path(user.id), params: { user: { role_id: '' } }
+      expect(response).to redirect_to(admin_account_path(user.account_id))
+      expect(user.reload.role_id).to be_nil
+    end
+  end
+
   describe 'PUT /admin/users/:user_id/role' do
     before { sign_in Fabricate(:admin_user) }
 

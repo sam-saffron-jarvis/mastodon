@@ -130,8 +130,7 @@ class User
 
   attr_accessor :registration_form_time, :password_confirmation, :otp_attempt
   attr_reader :password, :current_password
-  attr_reader :invite_code, :sign_in_token_attempt, :current_account
-  attr_writer :current_account
+  attr_reader :invite_code, :sign_in_token_attempt
 
   class << self
     def i18n_scope = :activerecord
@@ -305,12 +304,6 @@ class User
       return [] if cast_ids.empty?
 
       read { |db| UserQueries::FindMany.call(db, ids: cast_ids) }.map { |row| instantiate(row.user_attributes) }
-    end
-
-    def assigned_user_counts(role_ids)
-      return {} if role_ids.empty?
-
-      read { |db| UserQueries::AssignedUserCounts.call(db, role_ids:) }.transform_values(&:user_count)
     end
 
     def each_with_permissions(*privileges, with_accounts: false)
@@ -845,7 +838,6 @@ class User
   validates :website, absence: true, on: :create
   validates :confirm_password, absence: true, on: :create
   validates :date_of_birth, presence: true, date_of_birth: true, on: :create, if: -> { Setting.min_age.present? && !bypass_registration_checks? }
-  validate :validate_role_elevation
   validate :validate_account
   validate :validate_registration_reason
   validate :validate_password_confirmation
@@ -887,10 +879,6 @@ class User
     elsif !@registration_reason.valid?
       @registration_reason.errors.each { |error| errors.import(error, attribute: :"invite_request.#{error.attribute}") }
     end
-  end
-
-  def validate_role_elevation
-    errors.add(:role_id, :elevated) if defined?(@current_account) && role&.overrides?(@current_account&.user_role)
   end
 
   def validate_account

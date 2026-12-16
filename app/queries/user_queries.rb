@@ -53,11 +53,6 @@ module UserQueries
 
   Latest = one 'SELECT {user_json} FROM users u ORDER BY u.id DESC LIMIT 1'
   Exists = value 'SELECT 1 AS one FROM users WHERE id = :id LIMIT 1'
-  AssignedUserCounts = many(<<~SQL).index_by(:role_id).skip_if_empty(:role_ids)
-    SELECT role_id, count(*) AS user_count FROM users WHERE role_id = ANY(:role_ids::bigint[])
-    GROUP BY role_id
-  SQL
-
   fragment :users_with_roles_page, <<~SQL
     WHERE u.role_id = ANY(:role_ids::bigint[]) AND (:after_id::bigint IS NULL OR u.id > :after_id)
     ORDER BY u.id LIMIT :limit
