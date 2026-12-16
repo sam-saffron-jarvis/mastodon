@@ -217,7 +217,7 @@ class Follow
     @destroyed = false
     super()
     assign_attributes(attributes) if attributes
-    @original_attributes = current_attributes
+    changes_applied
   end
 
   def init_from_row(attributes)
@@ -225,7 +225,7 @@ class Follow
     @new_record = false
     @destroyed = false
     attributes.each { |k, v| self[k] = v if COLUMN_NAMES.include?(k) }
-    @original_attributes = current_attributes
+    changes_applied
     self
   end
   private :init_from_row
@@ -247,10 +247,12 @@ class Follow
   alias changes_to_save changes
 
   def changes_applied
-    @original_attributes = current_attributes
+    @original_attributes = current_attributes.deep_dup
   end
 
-  def changed? = changes.any?
+  def changed?
+    COLUMN_NAMES.any? { |name| attribute_changed?(name) }
+  end
   def read_attribute_for_serialization(name)
     public_send(name)
   end
@@ -334,17 +336,8 @@ class Follow
 
       if new_record?
         insert_record(db, transaction, recover_pair_conflict:)
-      elsif changed?
-        self.updated_at = Time.current.floor(6) unless changes.key?('updated_at')
-        raise ArgumentError, 'cannot change the ID of a persisted follow' if changes.key?('id')
-
-        row = Queries::UpdateAll.call(db, **attributes_for_db.except(:created_at), changed: changes.keys,
-                                           original_account_id: @original_attributes.fetch('account_id'),
-                                           original_target_account_id: @original_attributes.fetch('target_account_id'))
-        self.updated_at = row.updated_at if row
-        transaction.after_commit { invalidate_caches } if row
-        @previously_new_record = false
       else
+        update_record(db, transaction)
         @previously_new_record = false
       end
       changes_applied
@@ -413,6 +406,29 @@ class Follow
   end
 
   private
+
+  def attribute_changed?(name)
+    @original_attributes&.[](name) != self[name]
+  end
+
+  def update_record(db, transaction)
+    changed = COLUMN_NAMES.select { |name| attribute_changed?(name) }
+    return if changed.empty?
+
+    unless changed.include?('updated_at')
+      self.updated_at = Time.current.floor(6)
+      changed << 'updated_at' if attribute_changed?('updated_at')
+    end
+    raise ArgumentError, 'cannot change the ID of a persisted follow' if changed.include?('id')
+
+    row = Queries::UpdateAll.call(db, **attributes_for_db.except(:created_at), changed:,
+                                      original_account_id: @original_attributes.fetch('account_id'),
+                                      original_target_account_id: @original_attributes.fetch('target_account_id'))
+    return unless row
+
+    self.updated_at = row.updated_at
+    transaction.after_commit { invalidate_caches }
+  end
 
   def attributes_for_db
     {

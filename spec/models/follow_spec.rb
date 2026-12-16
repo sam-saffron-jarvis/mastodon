@@ -24,6 +24,28 @@ RSpec.describe Follow do
     end
   end
 
+  describe 'persisted option changes' do
+    it 'writes modified languages in place without resetting untouched options', :aggregate_failures do
+      edge = Fabricate(:follow, languages: ['en'], notify: false)
+      original_timestamp = edge.updated_at
+      edit = described_class.find(edge.id)
+      edge.update!(notify: true)
+      after_options_change = 1.minute.from_now.floor(6)
+
+      travel_to(after_options_change, with_usec: true) do
+        edit.languages << 'fr'
+        expect(edit).to be_changed
+        expect(edit.changes).to eq('languages' => [%w(en), %w(en fr)])
+        expect(Relationships::Follows::Queries::UpdateAll).to receive(:call).with(anything, hash_including(changed: %w(languages updated_at))).once.and_call_original
+        edit.save!
+      end
+
+      expect(edit).not_to be_changed
+      expect(edit.reload).to have_attributes(languages: %w(en fr), notify: true, updated_at: after_options_change)
+      expect(edit.updated_at).to be > original_timestamp
+    end
+  end
+
   describe 'Validations' do
     subject { Fabricate.build :follow, rate_limit: true }
 
