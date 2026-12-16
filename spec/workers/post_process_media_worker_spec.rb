@@ -25,7 +25,7 @@ RSpec.describe PostProcessMediaWorker, :attachment_processing do
 
         with_standalone_writer do
           worker.perform(media.id)
-          edited = MediaUploads::Edit.call(media, description: 'New caption', focus: '0.3,-0.4')
+          edited = MediaUploads.edit!(media, description: 'New caption', focus: '0.3,-0.4')
           expect(edited).to have_attributes(processing: 'complete', description: 'New caption', focus: '0.3,-0.4')
         end
 

@@ -29,6 +29,46 @@ RSpec.describe MediaAttachment, :attachment_processing do
     end
   end
 
+  describe 'removing an upload', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'keeps the original until the outer commit and does no cleanup on rollback' do
+      media = Fabricate(:media_attachment)
+      path = media.file.path(:original)
+
+      with_standalone_writer do |source|
+        source.transaction do
+          expect(MediaUploads.remove_unposted!(media.account_id, media.id)).to be true
+          expect(described_class.find_by(id: media.id)).to be_nil
+          expect(File.exist?(path)).to be true
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(File.exist?(path)).to be true
+        expect(described_class.find(media.id)).to eq(media)
+        expect(MediaUploads.remove_unposted!(media.account_id, media.id)).to be true
+        expect(File.exist?(path)).to be false
+      end
+    end
+
+    it 'does not remove a claimed or transferred upload' do
+      owner = Fabricate(:account)
+      media = Fabricate(:media_attachment, account: owner)
+      path = media.file.path(:original)
+      post = Fabricate(:status, account: owner)
+      media.update_column(:status_id, post.id)
+      stranger = Fabricate(:account)
+
+      with_standalone_writer do
+        expect(MediaUploads.remove_unposted!(owner.id, media.id)).to be false
+        expect { MediaUploads.remove_unposted!(stranger.id, media.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      end
+
+      expect(media.reload.status_id).to eq(post.id)
+      expect(File.exist?(path)).to be true
+    end
+  end
+
   describe 'remote download failures' do
     let(:file_url) { 'https://media.example/video' }
     let(:thumbnail_url) { 'https://media.example/thumbnail' }

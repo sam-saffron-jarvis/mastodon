@@ -6,16 +6,19 @@ module MediaMaintenance::Remove
   def self.call(media)
     return media.mark_destroyed unless media.persisted?
 
-    paths = paths_to_invalidate(media) if Rails.configuration.x.cache_buster.enabled
     MediaAttachment.write do |db, transaction|
-      MediaAttachmentQueries::Delete.call(db, id: media.id)
-      transaction.after_commit do
-        remove_file(media, :file)
-        remove_file(media, :thumbnail)
-        CacheBusterWorker.push_bulk(paths) { |path| [path] } if paths.present?
-      end
+      after_commit(transaction, media) if MediaAttachmentQueries::Delete.call(db, id: media.id).positive?
     end
     media.mark_destroyed
+  end
+
+  def self.after_commit(transaction, media)
+    paths = paths_to_invalidate(media) if Rails.configuration.x.cache_buster.enabled
+    transaction.after_commit do
+      remove_file(media, :file)
+      remove_file(media, :thumbnail)
+      CacheBusterWorker.push_bulk(paths) { |path| [path] } if paths.present?
+    end
   end
 
   def self.paths_to_invalidate(media)

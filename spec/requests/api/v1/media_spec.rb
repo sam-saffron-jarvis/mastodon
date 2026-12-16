@@ -287,6 +287,15 @@ RSpec.describe 'Media' do
     context 'when media is not attached to a status' do
       let(:media) { Fabricate(:media_attachment, account: user.account, status: nil) }
 
+      it 'checks ownership and usage in the delete itself' do
+        media
+        events = capture_notifications('sql.qsql') { subject }
+        labels = events.map { |event| event.payload[:label] }.grep(/Media(?:Attachment|Uploads)/)
+
+        expect(response).to have_http_status(200)
+        expect(labels).to eq(['MediaUploads::Queries::RemoveUnposted'])
+      end
+
       it 'returns http empty response' do
         subject
 

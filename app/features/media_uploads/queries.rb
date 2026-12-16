@@ -21,4 +21,15 @@ module MediaUploads::Queries
     WHERE id = :id AND account_id = :account_id AND status_id IS NULL
     RETURNING *
   SQL
+
+  RemoveUnposted = one <<~SQL
+    DELETE FROM media_attachments
+    WHERE id = :id AND account_id = :account_id AND status_id IS NULL
+    RETURNING *
+  SQL
+
+  Posted = value <<~SQL
+    SELECT status_id FROM media_attachments
+    WHERE id = :id AND account_id = :account_id AND status_id IS NOT NULL
+  SQL
 end
