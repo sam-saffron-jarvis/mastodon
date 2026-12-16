@@ -75,7 +75,7 @@ RSpec.describe ActivityPub::Forwarder do
     let(:mallory) { Fabricate(:account, domain: 'remote2.example.com', inbox_url: 'https://remote2.example.com/users/mallory/inbox', protocol: :activitypub) }
 
     before do
-      Status.create!(account: alice, reblog: status)
+      Status.new(account: alice, reblog: status).tap(&:save!)
       Fabricate(:quote, status: Fabricate(:status, account: bob), quoted_status: status, state: :accepted)
 
       eve.follow!(alice)

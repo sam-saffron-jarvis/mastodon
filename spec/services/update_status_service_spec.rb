@@ -99,6 +99,23 @@ RSpec.describe UpdateStatusService do
       expect(status.reload.tags.map(&:name)).to eq(['after'])
     end
 
+    it 'does not broadcast a rolled back policy change or record a text edit', :aggregate_failures do
+      original = status
+      expect(DistributionWorker).not_to receive(:perform_async)
+      expect(ActivityPub::StatusUpdateDistributionWorker).not_to receive(:perform_async)
+      expect(TriggerWebhookWorker).not_to receive(:perform_async)
+
+      ApplicationRecord.transaction do
+        policy = InteractionPolicy::POLICY_FLAGS[:followers] << 16
+        Posting::Edit.change_quote_policy!(original, policy)
+        expect(original.reload.quote_approval_policy).to eq(policy)
+        expect(original.edits).to be_empty
+        raise ActiveRecord::Rollback
+      end
+
+      expect(original.reload.quote_approval_policy).to be_zero
+    end
+
     it 'rolls back history and media changes without emitting edit effects', :aggregate_failures do
       original = status
       media = Fabricate(:media_attachment, account: original.account)
@@ -255,7 +272,8 @@ RSpec.describe UpdateStatusService do
     let!(:voter) { Fabricate(:account) }
 
     before do
-      status.update(poll: poll)
+      status.poll = poll
+      status.save!
       VoteService.new.call(voter, poll, [0])
     end
 

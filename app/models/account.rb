@@ -1011,7 +1011,7 @@ class Account
   end
 
   def pinned_statuses
-    StatusPin.pinned_statuses(self)
+    StatusPins.pinned_statuses(self)
   end
 
   def featured_tags
@@ -1371,7 +1371,7 @@ class Account
 
     Reblogs::Persistence.find_owned(id, proper.id).present?
   end
-  def pinned?(status) = StatusPin.exists?(account: self, status:)
+  def pinned?(status) = StatusPins.exists?(account: self, status:)
 
   def status_matches_filters(status)
     active_filters = FilterCache.for_account(id)

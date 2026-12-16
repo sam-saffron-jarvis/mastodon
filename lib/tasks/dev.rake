@@ -6,13 +6,13 @@ namespace :dev do
     Chewy.strategy(:mastodon) do
       # Use normal model writes so reruns preserve the existing records and an
       # initial run still creates attachments, polls and other side effects.
-      seed_record = ->(model, id, **attributes) { model.find_by(id:) || model.create!(id:, **attributes) }
+      seed_record = ->(model, id, **attributes) { model.find_by(id:) || model.new(id:, **attributes).tap(&:save!) }
       seed_attachment = lambda do |id, account, filename, **attributes|
         MediaAttachment.find_by(id:) || File.open(Rails.root.join('spec/fixtures/files', filename)) do |file|
           MediaAttachment.create!(id:, account:, file:, **attributes)
         end
       end
-      seed_quote = ->(status, **attributes) { Quote.find_by(status_id: status.id) || Quote.create!(status:, **attributes) }
+      seed_quote = ->(status, **attributes) { Quote.find_by(status_id: status.id) || Quote.new(status:, **attributes).tap(&:save!) }
 
       # Create a valid account to showcase multiple post types
       showcase_account = seed_record.call(Account, 10_000_000, username: 'showcase_account')
@@ -81,7 +81,7 @@ namespace :dev do
         thread: public_self_reply_with_cw
       )
       unless unlisted_self_reply_with_cw_tag_mention.mentions.any? { |mention| mention.account_id == showcase_account.id }
-        Mention.create!(status: unlisted_self_reply_with_cw_tag_mention, account: showcase_account)
+        Mention.new(status: unlisted_self_reply_with_cw_tag_mention, account: showcase_account).save!
       end
       ProcessHashtagsService.new.call(unlisted_self_reply_with_cw_tag_mention)
 
@@ -345,7 +345,7 @@ namespace :dev do
       )
 
       [public_self_reply_with_cw, private_mentionless].each do |status|
-        StatusPin.create!(account: showcase_account, status:) unless StatusPin.for_pair(account_id: showcase_account.id, status_id: status.id)
+        StatusPins.pin!(account: showcase_account, status_id: status.id) unless showcase_account.pinned?(status)
       end
 
       showcase_account.update!(

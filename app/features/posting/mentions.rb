@@ -7,13 +7,6 @@ module Posting::Mentions
     Mention.for_status(status.id).each { |mention| mention.preload_status(status) }
   end
 
-  def self.replace(status, mentions)
-    Status.write do
-      (for_status(status) - mentions).each(&:destroy)
-      persist_assigned(status, mentions)
-    end
-  end
-
   # Even a no-op scan fires update effects after commit, without rewriting
   # the live status or bumping its timestamp.
   def self.commit_scan!(status)
@@ -24,7 +17,7 @@ module Posting::Mentions
 
   def self.persist_assigned(status, mentions)
     mentions.each do |mention|
-      next if mention.persisted? && mention.status_id == status.id && !mention.changes.key?('status_id')
+      next unless mention.new_record?
 
       mention.status = status
       mention.save!
@@ -34,7 +27,8 @@ module Posting::Mentions
   def self.reconcile_scan(status, previous:, current:)
     current = reject_blocked(status.account_id, current)
     unless status.persisted?
-      status.mentions = current.uniq
+      status.preload_mentions(current.uniq)
+      status.preload_active_mentions(status.mentions.reject(&:silent?))
       return
     end
 
@@ -42,8 +36,28 @@ module Posting::Mentions
       mention.status_id = status.id
       mention.save! if mention.new_record? || mention.silent == false
     end
-    silence(previous - current)
+    silence(status.id, previous - current)
     status.reset_mentions
+  end
+
+  # A later delivery can extend the audience of an existing remote post.
+  # Decide access and visibility from the same locked version of that post.
+  def self.deliver_to_inbox(status, recipient)
+    Status.write do |db, transaction|
+      next false unless status.lock_for_edit(db)
+      next true if Queries::ForRecipient.call(db, status_id: status.id, account_id: recipient.id)
+
+      Mention.new(status:, account: recipient, silent: true).save!
+      if status.direct_visibility?
+        status.visibility = :limited
+        status.save!
+      end
+
+      if recipient.following?(status.account)
+        transaction.after_commit { FeedInsertWorker.perform_async(status.id, recipient.id, 'home') }
+      end
+      true
+    end
   end
 
   def self.replace_from_federation(status, account_ids)
@@ -55,7 +69,7 @@ module Posting::Mentions
       if (mention = by_account_id[account_id])
         activate(mention) if mention.silent?
       else
-        updated << Mention.create!(status_id: status.id, account_id:, silent: false)
+        updated << Mention.new(status:, account_id:).tap(&:save!)
       end
     end
 
@@ -77,7 +91,7 @@ module Posting::Mentions
       mention = Mention.instantiate(row.to_h).preload_status(status)
       activate(mention) if mention.silent?
     else
-      Mention.create!(status_id: status.id, account_id:, silent: false)
+      Mention.new(status:, account_id:).tap(&:save!)
     end
   end
 
@@ -101,11 +115,13 @@ module Posting::Mentions
   end
   private_class_method :reject_blocked
 
-  def self.silence(mentions)
-    ids = mentions.filter_map(&:id)
-    return if ids.empty?
+  def self.silence(status_id, mentions)
+    scanned = mentions.select(&:persisted?)
+    return if scanned.empty?
 
-    Status.write { |db| Posting::Mentions::Queries::Silence.call(db, ids:, updated_at: Time.now.utc.floor(6)) }
+    Status.write do |db|
+      Queries::Silence.call(db, status_id:, ids: scanned.map(&:id), account_ids: scanned.map(&:account_id), updated_at: Time.now.utc.floor(6))
+    end
   end
   private_class_method :silence
 end

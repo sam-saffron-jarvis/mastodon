@@ -106,7 +106,7 @@ RSpec.describe ActivityPub::FetchAllRepliesService do
         local_actor = Fabricate(:account)
         older, kept, discarded = Fabricate.times(3, :status, account: local_actor)
         # Local posts get a URI on create; exercise legacy rows that still lack one.
-        [older, kept, discarded].each { |parent| parent.update_column(:uri, nil) }
+        [older, kept, discarded].each { |parent| StatusFixture.write_row(parent, uri: nil) }
         discarded.discard!
         old_reply = Fabricate(:status, account: actor, in_reply_to_id: older.id, uri: 'http://example.com/older-reply', created_at: 1.year.ago)
         kept_reply = Fabricate(:status, account: actor, in_reply_to_id: kept.id, uri: 'http://example.com/kept-reply', created_at: 1.year.ago)

@@ -9,8 +9,20 @@ module AccountMerge
       FROM accounts a WHERE a.uri = :uri AND a.id <> :except_id ORDER BY a.id
     SQL
 
+    PostIds = column <<~SQL
+      SELECT id FROM statuses WHERE account_id = :from_id AND deleted_at IS NULL /*before*/
+      ORDER BY id DESC LIMIT 1000
+    SQL
+    PostIds.optional(:before, 'AND id < :before_id')
+
     # These tables have no per-record merge hooks. Move only the owner, never
     # write back the rest of an object loaded before a concurrent edit.
+    MentionRecipients = exec <<~SQL
+      UPDATE mentions m SET account_id = :into, updated_at = :now
+      WHERE m.account_id = :from_id AND NOT EXISTS (
+        SELECT 1 FROM mentions kept WHERE kept.status_id = m.status_id AND kept.account_id = :into
+      )
+    SQL
     Collections = exec <<~SQL
       UPDATE collections SET account_id = :into, updated_at = :now WHERE account_id = :from_id
     SQL

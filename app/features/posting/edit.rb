@@ -9,6 +9,7 @@ module Posting::Edit
   def self.call(status, editor_id:, options:)
     Status.write do |db, transaction|
       status.lock_for_edit!(db)
+      previous_text = status.text.dup
       baseline = Posting::History.capture_baseline(status)
       Posting::History.append!(baseline) if baseline
       media_changed = options.key?(:media_ids) && Posting::EditMedia.call(db, status, ids: options[:media_ids], attributes: options[:media_attributes])
@@ -19,12 +20,29 @@ module Posting::Edit
       status.edited_at = Time.now.utc
       status.save!
       Posting::History.record!(status, account_id: editor_id)
-      recrawl = status.text_previously_changed?
+      recrawl = status.text != previous_text
       transaction.after_commit { publish(status, previous_expires_at: poll&.previous_expires_at, recrawl:) }
     end
     status
   rescue NoChangesSubmitted
     status.reload
+  end
+
+  # Policy-only edits must use the current visibility and the authorized
+  # author, but do not create a text revision or recrawl the post.
+  def self.change_quote_policy!(status, policy)
+    Status.write do |db, transaction|
+      status.lock_for_edit!(db)
+      previous = status.quote_approval_policy
+      status.quote_approval_policy = policy
+      status.save!
+      next if status.quote_approval_policy == previous
+
+      transaction.after_commit do
+        DistributionWorker.perform_async(status.id, { 'update' => true, 'skip_notifications' => true })
+        ActivityPub::StatusUpdateDistributionWorker.perform_async(status.id, { 'updated_at' => Time.now.utc.iso8601 })
+      end
+    end
   end
 
   def self.assign_attributes(status, options)

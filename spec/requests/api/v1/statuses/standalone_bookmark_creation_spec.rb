@@ -100,7 +100,7 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
   end
 
   it 'still allows a private status from a followed author', :aggregate_failures do
-    status.update_column(:visibility, :private)
+    StatusFixture.write_row(status, visibility: :private)
     user.account.follow!(author)
 
     request_bookmark
@@ -111,10 +111,10 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
   end
 
   it 'treats a discarded status as absent even if restored immediately after the status read', :aggregate_failures do
-    status.update_column(:deleted_at, Time.current)
+    StatusFixture.write_row(status, deleted_at: Time.current)
     path
     expect(StatusGraphQueries::FindStatus).to receive(:call).once.and_wrap_original do |read, db, **binds|
-      read.call(db, **binds).tap { commit_independently { status.update_column(:deleted_at, nil) } }
+      read.call(db, **binds).tap { commit_independently { StatusFixture.write_row(status, deleted_at: nil) } }
     end
     expect(BookmarkRepository).not_to receive(:create_or_find!)
 
@@ -125,8 +125,8 @@ RSpec.describe 'Bookmark creation at transaction and policy boundaries', :clean_
   end
 
   it 'does not reopen a private status made public after the status read', :aggregate_failures do
-    status.update_column(:visibility, :private)
-    after_reading_status { status.update_column(:visibility, :public) }
+    StatusFixture.write_row(status, visibility: :private)
+    after_reading_status { StatusFixture.write_row(status, visibility: :public) }
     expect(BookmarkRepository).not_to receive(:create_or_find!)
 
     request_bookmark

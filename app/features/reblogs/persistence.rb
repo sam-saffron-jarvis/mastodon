@@ -19,7 +19,8 @@ module Reblogs::Persistence
     return existing if existing
 
     Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
-      boost = Status.create!(account:, reblog: original, **yield)
+      boost = Status.new(account:, reblog: original, **yield)
+      boost.save!
       transaction.after_commit { after_commit.call(boost) }
       boost
     end

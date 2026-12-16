@@ -66,7 +66,9 @@ RSpec.describe TagFeed do
 
     it 'can restrict to local' do
       status_tagged_with_cats.account.update(domain: 'example.com')
-      status_tagged_with_cats.update(local: false, uri: 'example.com/toot')
+      status_tagged_with_cats.local = false
+      status_tagged_with_cats.uri = 'example.com/toot'
+      status_tagged_with_cats.save!
       results = described_class.new(tag_cats, nil, any: [tag_dogs.name], local: true).get(20)
       expect(results).to_not include status_tagged_with_cats
     end

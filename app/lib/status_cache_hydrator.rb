@@ -62,7 +62,7 @@ class StatusCacheHydrator
     payload[:reblogged]  = reblogged
     payload[:muted]      = muted
     payload[:bookmarked] = bookmarked
-    payload[:pinned]     = StatusPin.exists?(account:, status:) if status.account_id == account.id
+    payload[:pinned]     = StatusPins.exists?(account:, status:) if status.account_id == account.id
     payload[:filtered]   = mapped_applied_custom_filter(account, status)
     payload[:quote_approval][:current_user] = status.quote_policy_for_account(account) if payload[:quote_approval]
     payload[:quote] = hydrate_quote_payload(payload[:quote], status.quote, account, nested:) if payload[:quote]

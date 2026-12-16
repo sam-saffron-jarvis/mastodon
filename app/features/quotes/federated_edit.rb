@@ -25,13 +25,13 @@ module Quotes::FederatedEdit
         RevokeQuoteService.new.call(quote) if quote.quoted_account&.local? && quote.accepted?
         quote.destroy
         status.preload_quote(nil)
-        quote = Quote.create(status:, approval_uri: nil, legacy: parser.legacy_quote?, state: parser.deleted_quote? ? :deleted : :pending)
+        quote = Quote.new(status:, approval_uri: nil, legacy: parser.legacy_quote?, state: parser.deleted_quote? ? :deleted : :pending)
         changed = true
       else
         clear_stale_approval(quote, approval_uri, parser)
       end
     else
-      quote = Quote.create(status:, approval_uri: nil, legacy: parser.legacy_quote?)
+      quote = Quote.new(status:, approval_uri: nil, legacy: parser.legacy_quote?)
       changed = true
     end
 
@@ -66,7 +66,10 @@ module Quotes::FederatedEdit
   def self.clear_stale_approval(quote, comparison_uri, parser)
     return unless quote.approval_uri.present? && quote.approval_uri != comparison_uri
 
-    quote.update(approval_uri: nil, state: :pending, legacy: parser.legacy_quote?)
+    quote.approval_uri = nil
+    quote.state = :pending
+    quote.legacy = parser.legacy_quote?
+    quote.save
   end
   private_class_method :clear_stale_approval
 end

@@ -18,7 +18,7 @@ RSpec.describe 'Typed status pin authorization', :clean_committed_records, use_t
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: status.id.to_s, pinned: true)
-    expect(StatusPin.exists?(account: user.account, status:)).to be(true)
+    expect(StatusPins.exists?(account: user.account, status:)).to be(true)
     expect(ActivityPub::RawDistributionWorker).to have_enqueued_sidekiq_job(match_json_values(type: 'Add'), user.account.id).once
   end
 
@@ -29,7 +29,7 @@ RSpec.describe 'Typed status pin authorization', :clean_committed_records, use_t
     pin(status)
 
     expect(response).to have_http_status(:unprocessable_content)
-    expect(StatusPin.exists?(account: user.account, status:)).to be(false)
+    expect(StatusPins.exists?(account: user.account, status:)).to be(false)
     expect(ActivityPub::RawDistributionWorker.jobs).to be_empty
   end
 
@@ -41,7 +41,7 @@ RSpec.describe 'Typed status pin authorization', :clean_committed_records, use_t
     expect(NativeApiAuthQueries::RequestToken).to receive(:call).with(anything, token: token.token).once.and_call_original
     allow(ActivityPub::RawDistributionWorker).to receive(:perform_async) do |*|
       expect(policy.last_inspected).to eq(status.id)
-      expect(StatusPin.exists?(account: user.account, status:)).to be(false)
+      expect(StatusPins.exists?(account: user.account, status:)).to be(false)
     end
 
     pin(status, action: 'unpin')

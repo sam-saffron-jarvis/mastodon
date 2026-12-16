@@ -17,7 +17,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   end
 
   it 'commits pending creation, access, and acceptance in order before validation and distribution', :aggregate_failures do
-    quoted_status.status_stat.update!(quotes_count: 4)
+    StatusFixture.counts(quoted_status.status_stat, quotes_count: 4)
     expect(StatusGraphQueries::InsertConversation).to receive(:call).once.ordered.and_call_original
     expect(Posting::Queries::InsertStatus).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::SetConversationRoot).to receive(:call).once.ordered.and_call_original
@@ -39,7 +39,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(StatusGraphQueries::UpdateStatusStat).to receive(:call).once.ordered.and_call_original
     allow(Rails.cache).to receive(:delete).and_call_original
     expect(Rails.cache).to receive(:delete).with(%r{\Av3:statuses/\d+\z}).once.ordered.and_wrap_original do |delete, key|
-      expect(StatusStat.find_by!(status_id: quoted_status.id).quotes_count).to eq(5)
+      expect(StatusStat.for_status(quoted_status.id).quotes_count).to eq(5)
       delete.call(key)
     end
     expect(Rails.cache).to receive(:delete).with(%r{\Astatuses/show:v3:statuses/\d+\z}).once.ordered.and_call_original
@@ -71,7 +71,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
       checks << [target, target.account, allowed]
       next unless checks.length == 1
 
-      Status.find(target.id).update_column(:quote_approval_policy, 0)
+      StatusFixture.write_row(Status.find(target.id), quote_approval_policy: 0)
       Account.find(author_id).update!(display_name: 'After authorization')
     end
 
@@ -119,7 +119,8 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   end
 
   it 'rejects an initially denied target just like a missing target without creating a post or quote', :aggregate_failures do
-    quoted_status.update!(quote_approval_policy: 0)
+    quoted_status.quote_approval_policy = 0
+    quoted_status.save!
     expect(Posting::Queries::InsertStatus).not_to receive(:call)
     expect(Quotes::Queries::InsertQuote).not_to receive(:call)
 
@@ -279,11 +280,11 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   end
 
   it 'samples the counter only after acceptance commits and writes only its own changes', :aggregate_failures do
-    stat = StatusStat.create!(status: quoted_status, quotes_count: 2)
+    stat = StatusFixture.counts(StatusStat.new(status: quoted_status), quotes_count: 2)
     checks = 0
     observe_target_quote_checks do |_, _|
       checks += 1
-      stat.update_columns(quotes_count: 5) if checks == 2
+      StatusFixture.raw_counts(stat, quotes_count: 5) if checks == 2
     end
     allow(StatusGraphQueries::StatusStatForStatus).to receive(:call).and_call_original
     expect(StatusGraphQueries::StatusStatForStatus).to receive(:call).with(anything, status_id: quoted_status.id).once.and_wrap_original do |read, db, **binds|
@@ -312,11 +313,11 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   end
 
   it 'uses a loaded status stat snapshot for the counter without resampling it', :aggregate_failures do
-    stat = StatusStat.create!(status: quoted_status, quotes_count: 2)
+    stat = StatusFixture.counts(StatusStat.new(status: quoted_status), quotes_count: 2)
     captured = []
     observe_target_quote_checks do |target, _|
       captured << target.status_stat
-      stat.update_columns(quotes_count: 5) if captured.one?
+      StatusFixture.raw_counts(stat, quotes_count: 5) if captured.one?
     end
     allow(StatusGraphQueries::StatusStatForStatus).to receive(:call).and_call_original
     expect(StatusGraphQueries::StatusStatForStatus).to receive(:call).with(anything, status_id: quoted_status.id).once.and_call_original
@@ -330,8 +331,8 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   end
 
   it 'preserves validation-time counter clamps on the same typed write', :aggregate_failures do
-    stat = StatusStat.create!(status: quoted_status, quotes_count: 2)
-    stat.update_columns(untrusted_favourites_count: -3)
+    stat = StatusFixture.counts(StatusStat.new(status: quoted_status), quotes_count: 2)
+    StatusFixture.raw_counts(stat, untrusted_favourites_count: -3)
     expect(StatusGraphQueries::UpdateStatusStat).to receive(:call).with(anything, hash_including(id: stat.id, quotes_count: 3, untrusted_favourites_count: 0,
                                                                                                write_untrusted_favourites_count: true)).once.and_call_original
 
@@ -362,7 +363,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
     expect(response).to have_http_status(:ok)
     expect(checks).to eq([true, true])
     expect(Quote.find_by(status_id: posted_id)).to be_nil
-    expect(StatusStat.find_by(status_id: quoted_status.id)).to be_nil
+    expect(StatusStat.for_status(quoted_status.id)).to be_nil
     expect(Rails.cache).to have_received(:delete).with("v3:statuses/#{posted_id}").once
     expect(Rails.cache).to have_received(:delete).with("statuses/show:v3:statuses/#{posted_id}").once
   end
@@ -398,7 +399,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(posted_status.quote).to be_pending
     expect(posted_status.mentions.sole).to be_silent
-    expect(StatusStat.find_by(status_id: quoted_status.id)).to be_nil
+    expect(StatusStat.for_status(quoted_status.id)).to be_nil
     expect_no_cache_invalidation_or_distribution
   end
 
@@ -417,7 +418,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
 
     expect(posted_status.quote).to be_accepted
     expect(posted_status.mentions.sole).to be_silent
-    expect(StatusStat.find_by(status_id: quoted_status.id)).to be_nil
+    expect(StatusStat.for_status(quoted_status.id)).to be_nil
     expect_no_cache_invalidation_or_distribution
   end
 
@@ -446,7 +447,7 @@ RSpec.describe 'Local quote creation stock parity', :clean_committed_records, us
   end
 
   it 'does not replay acceptance when the counter sample is lost after the read', :aggregate_failures do
-    stat = StatusStat.create!(status: quoted_status, quotes_count: 2)
+    stat = StatusFixture.counts(StatusStat.new(status: quoted_status), quotes_count: 2)
     allow(Rails.cache).to receive(:delete).and_call_original
     expect(Quotes::Queries::InsertQuote).to receive(:call).once.and_call_original
     expect(Quotes::Queries::UpdateQuote).to receive(:call).once.and_call_original

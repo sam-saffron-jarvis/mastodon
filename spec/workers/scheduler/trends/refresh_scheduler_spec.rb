@@ -13,7 +13,7 @@ RSpec.describe Scheduler::Trends::RefreshScheduler do
       link = Fabricate(:preview_card, language: 'en', trendable: true)
       status = Fabricate(:status, language: 'en', trendable: true, created_at: 1.minute.ago)
       status.status_stat.favourites_count = 5
-      status.status_stat.save!
+      StatusFixture.counts(status.status_stat)
       old_tag = Fabricate(:tag_trend, language: '')
       old_link = Fabricate(:preview_card_trend, language: 'en')
       old_status = Fabricate(:status_trend, language: 'en')

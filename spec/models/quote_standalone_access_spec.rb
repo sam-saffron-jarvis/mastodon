@@ -4,7 +4,7 @@ require 'rails_helper'
 
 RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false do
   let(:status) { Fabricate(:status) }
-  let(:quote) { described_class.create!(status:, quoted_status: Fabricate(:status)) }
+  let(:quote) { described_class.new(status:, quoted_status: Fabricate(:status)).tap(&:save!) }
   let(:quotee) { quote.quoted_account }
   let(:pair_query) { StatusGraphQueries::MentionExists }
   let(:insert) { StatusGraphQueries::InsertMention }
@@ -76,7 +76,9 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   end
 
   it 'does not write a mention for a quote without a quoted author' do
-    quote.update!(quoted_status: nil, quoted_account: nil)
+    quote.quoted_status = nil
+    quote.quoted_account = nil
+    quote.save!
     expect(insert).not_to receive(:call)
 
     expect(quote.ensure_quoted_access).to be_nil

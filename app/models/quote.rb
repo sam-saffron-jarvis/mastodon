@@ -22,7 +22,6 @@ class Quote
 
   STATES = %w(pending accepted rejected revoked deleted).freeze
   BACKGROUND_REFRESH_INTERVAL = 1.week
-  REFRESH_DEADLINE = 6.hours
 
   I = ActiveModel::Type::Integer.new(limit: 8)
   T = StatusGraph::Record::TimeType.new
@@ -156,9 +155,9 @@ class Quote
   end
 
   def accept!(approval_uri: nil)
-    attributes = { state: :accepted }
-    attributes[:approval_uri] = approval_uri if approval_uri.present?
-    update!(attributes)
+    self.state = :accepted
+    self.approval_uri = approval_uri if approval_uri.present?
+    save!
     Quotes::Lifecycle.invalidate_parent_cache(status_id) if state_previously_changed?
     self
   end
@@ -168,22 +167,16 @@ class Quote
   end
 
   def reject!
-    if accepted?
-      update!(state: :revoked, approval_uri: nil)
-    elsif !revoked?
-      update!(state: :rejected, approval_uri: nil)
-    end
+    return self if revoked?
+
+    self.state = accepted? ? :revoked : :rejected
+    self.approval_uri = nil
+    save!
     self
   end
 
   def ensure_quoted_access
     Quotes::Access.grant(self)
-  end
-
-  def schedule_refresh_if_stale!
-    return unless quoted_status_id.present? && approval_uri.present? && updated_at && updated_at <= BACKGROUND_REFRESH_INTERVAL.ago
-
-    ActivityPub::QuoteRefreshWorker.perform_in(rand(REFRESH_DEADLINE), id)
   end
 
   def sign?
@@ -229,20 +222,6 @@ class Quote
       return instantiate(row.to_h.stringify_keys) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Quote with 'id'=#{id.inspect}"
-    end
-
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
     end
   end
 
@@ -292,27 +271,12 @@ class Quote
     true
   end
 
-  def update(attributes)
-    assign_attributes(attributes)
-    save
-  end
-
-  def update!(attributes)
-    assign_attributes(attributes)
-    save!
-  end
-
   def refresh_from_snapshot!(snapshot)
     raise ArgumentError, 'The quote snapshot belongs to a different record' unless persisted? && snapshot.id == id
 
     assign_attributes(snapshot.attributes)
     reset_association_caches_for_reload
     mark_persisted
-  end
-
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    save(validate: false)
   end
 
   def touch

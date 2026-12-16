@@ -87,7 +87,8 @@ RSpec.describe ActivityPub::Activity::QuoteRequest do
     context 'when trying to quote a quotable local status' do
       before do
         stub_request(:get, 'https://example.com/unknown-status').to_return(status: 200, body: status_json.to_json, headers: { 'Content-Type': 'application/activity+json' })
-        quoted_post.update(quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:public] << 16)
+        quoted_post.quote_approval_policy = InteractionPolicy::POLICY_FLAGS[:public] << 16
+        quoted_post.save!
       end
 
       it 'accepts the quote and sends an Accept activity' do
@@ -105,7 +106,8 @@ RSpec.describe ActivityPub::Activity::QuoteRequest do
       let(:instrument) { status_json.without('@context') }
 
       before do
-        quoted_post.update(quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:public] << 16)
+        quoted_post.quote_approval_policy = InteractionPolicy::POLICY_FLAGS[:public] << 16
+        quoted_post.save!
       end
 
       it 'accepts the quote and sends an Accept activity' do

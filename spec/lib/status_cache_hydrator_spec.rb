@@ -322,7 +322,7 @@ RSpec.describe StatusCacheHydrator do
           let(:reblog) { Fabricate(:status, account: account) }
 
           before do
-            StatusPin.create!(account: account, status: reblog)
+            StatusPins.pin!(account: account, status_id: reblog.id)
           end
 
           it 'renders the same attributes as a full render' do

@@ -53,7 +53,7 @@ RSpec.describe BatchedRemoveStatusService, :inline_jobs do
   end
 
   it 'includes kept boosts in the batch removal plan' do
-    boost = Status.create!(account: jeff, reblog: status_alice_other, visibility: :public)
+    boost = Status.new(account: jeff, reblog: status_alice_other, visibility: :public).tap(&:save!)
     expect(Reblogs::Queries::KeptBoosts).to receive(:call).with(anything, status_id: status_alice_other.id).once.and_call_original
 
     subject.call([status_alice_other], skip_side_effects: true)

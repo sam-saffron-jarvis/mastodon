@@ -5,7 +5,7 @@ require 'rails_helper'
 RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_tests: false do
   let(:status) { Fabricate(:status) }
   let(:target) { Fabricate(:status, visibility: :public) }
-  let(:quote) { Quote.create!(status:, quoted_status: target) }
+  let(:quote) { Quote.new(status:, quoted_status: target).tap(&:save!) }
   let(:sample) { StatusGraphQueries::StatusStatForStatus }
   let(:insert) { StatusGraphQueries::InsertStatusStat }
   let(:update) { StatusGraphQueries::UpdateStatusStat }
@@ -37,10 +37,10 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
   end
 
   it 'updates the loaded, clamped count by its primary key without resampling or overwriting an unrelated row', :aggregate_failures do
-    row = StatusStat.create!(status: target, quotes_count: -3)
-    unrelated = StatusStat.create!(status: Fabricate(:status), quotes_count: 10)
+    row = StatusFixture.counts(StatusStat.new(status: target), quotes_count: -3)
+    unrelated = StatusFixture.counts(StatusStat.new(status: Fabricate(:status)), quotes_count: 10)
     snapshot = target.status_stat
-    StatusStat.find(row.id).update_columns(quotes_count: 8)
+    StatusFixture.raw_counts(StatusStat.find(row.id), quotes_count: 8)
     expect(sample).not_to receive(:call)
     expect(insert).not_to receive(:call)
     expect(update).to receive(:call).with(anything, hash_including(id: row.id, quotes_count: 1, write_quotes_count: true)).once.and_call_original
@@ -71,8 +71,8 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
   end
 
   it 'persists validation-time clamps on the sampled stat', :aggregate_failures do
-    row = StatusStat.create!(status: target, quotes_count: 2)
-    row.update_columns(untrusted_favourites_count: -3)
+    row = StatusFixture.counts(StatusStat.new(status: target), quotes_count: 2)
+    StatusFixture.raw_counts(row, untrusted_favourites_count: -3)
     target.reset_status_stat
     expect(update).to receive(:call).with(anything, hash_including(id: row.id, untrusted_favourites_count: 0, write_untrusted_favourites_count: true)).once.and_call_original
 
@@ -82,9 +82,9 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
   end
 
   it 'persists extra dirty columns on the loaded stat without overwriting unrelated changes', :aggregate_failures do
-    row = StatusStat.create!(status: target, quotes_count: 2)
+    row = StatusFixture.counts(StatusStat.new(status: target), quotes_count: 2)
     target.status_stat.replies_count = 7
-    StatusStat.find(row.id).update_columns(favourites_count: 5)
+    StatusFixture.raw_counts(StatusStat.find(row.id), favourites_count: 5)
     expect(sample).not_to receive(:call)
 
     quote.accept!
@@ -94,7 +94,7 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
   end
 
   it 'does not touch the sampled stat when the decrement is already clamped at zero', :aggregate_failures do
-    stat = StatusStat.create!(status: target, quotes_count: 0)
+    stat = StatusFixture.counts(StatusStat.new(status: target), quotes_count: 0)
     updated_at = stat.updated_at
     expect(update).not_to receive(:call)
 
@@ -105,11 +105,15 @@ RSpec.describe Quotes::Counter, :clean_committed_records, use_transactional_test
   end
 
   it 'does not recreate a sampled row deleted before the update', :aggregate_failures do
-    row = StatusStat.create!(status: target, quotes_count: 2)
+    row = StatusFixture.counts(StatusStat.new(status: target), quotes_count: 2)
     target.reset_status_stat
     expect(update).to receive(:call).once.and_wrap_original do |write, db, **binds|
-      query = StatusGraphQueries::DeleteStatusStat
-      independently(allowed_writes: [query.label]) { |connection| query.call(connection, id: row.id) }
+      on_separate_database_connection(ApplicationRecord) do
+        ApplicationRecord.transaction do
+          ApplicationRecord.lease_connection.execute("SET LOCAL lock_timeout = '2s'")
+          StatusFixture.remove_counts(row)
+        end
+      end
       write.call(db, **binds).tap { |result| expect(result).to be_nil }
     end
     expect(insert).not_to receive(:call)

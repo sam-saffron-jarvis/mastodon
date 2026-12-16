@@ -76,7 +76,7 @@ RSpec.describe Scheduler::FollowRecommendationsScheduler do
     def record_interactions(account)
       Fabricate(:status, account: account).tap do |status|
         status.status_stat.favourites_count = 5
-        status.status_stat.save!
+        StatusFixture.counts(status.status_stat)
       end
     end
   end

@@ -27,7 +27,7 @@ class ActivityPub::Activity::Add < ActivityPub::Activity
 
     return unless !status.nil? && status.account_id == @account.id && !@account.pinned?(status)
 
-    StatusPin.create!(account_id: @account.id, status_id: status.id)
+    StatusPins.pin!(account: @account, status_id: status.id)
   end
 
   def add_featured_tags

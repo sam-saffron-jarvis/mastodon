@@ -134,7 +134,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       mention_account = Fabricate(:account)
       expect(LinkCrawlWorker).to receive(:perform_async).once.and_wrap_original do |enqueue, id|
         on_separate_database_connection(ApplicationRecord) do
-          Mention.create!(status_id: id, account: Account.find(mention_account.id))
+          Mention.new(status_id: id, account: Account.find(mention_account.id)).save!
         end
         enqueue.call(id)
       end
@@ -230,7 +230,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
       expect(response).to have_http_status(:ok)
       expect(response.parsed_body).to include(id: status_id.to_s, text: 'Original status')
       expect(Status.find_including_discarded!(status_id)).to be_discarded
-      expect(StatusStat.find_by(status_id: status_id)).to have_attributes(reblogs_count: 0, replies_count: 0)
+      expect(StatusStat.for_status(status_id)).to have_attributes(reblogs_count: 0, replies_count: 0)
       expect(RemovalWorker).to have_enqueued_sidekiq_job(status_id, { 'redraft' => true }).once
     end
   end
@@ -272,7 +272,8 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
     end
 
     it 'denies boosting a hidden target and never queues publication or removal', :aggregate_failures do
-      original.update!(visibility: :private)
+      original.visibility = :private
+      original.save!
 
       post "/api/v1/statuses/#{original.id}/reblog", headers: headers
 

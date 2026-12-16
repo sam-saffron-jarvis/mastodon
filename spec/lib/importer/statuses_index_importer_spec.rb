@@ -90,7 +90,7 @@ RSpec.describe Importer::StatusesIndexImporter do
       rows.each do |attributes|
         record = Status.new(attributes.merge(account: account))
         record.save!(validate: false)
-        record.update_column(:uri, nil) if attributes[:uri].nil? && record.uri
+        StatusFixture.write_row(record, uri: nil) if attributes[:uri].nil? && record.uri
       end
       allow(importer).to receive(:in_work_unit) { |ids| batches << ids }
     end

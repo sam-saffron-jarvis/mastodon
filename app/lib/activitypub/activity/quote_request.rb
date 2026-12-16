@@ -30,7 +30,8 @@ class ActivityPub::Activity::QuoteRequest < ActivityPub::Activity
     return unless quote&.quoted_status == quoted_status
 
     quote.ensure_quoted_access
-    quote.update!(activity_uri: @json['id'])
+    quote.activity_uri = @json['id']
+    quote.save!
     quote.accept!
 
     json = serialize_payload(quote, ActivityPub::AcceptQuoteRequestSerializer).to_json

@@ -18,8 +18,10 @@ RSpec.describe StatusThreads do
     end
 
     it 'does not return conversation history user is not allowed to see' do
-      reply_to_status.update(visibility: :private)
-      status.update(visibility: :direct)
+      reply_to_status.visibility = :private
+      reply_to_status.save!
+      status.visibility = :direct
+      status.save!
 
       expect(described_class.ancestors(reply_to_second_reply, viewer, limit: 4).map(&:id)).to_not include(reply_to_status.id, status.id)
     end
@@ -93,8 +95,10 @@ RSpec.describe StatusThreads do
     end
 
     it 'does not return replies user is not allowed to see' do
-      reply_to_status_from_alice.update(visibility: :private)
-      reply_to_alice_reply_from_jeff.update(visibility: :direct)
+      reply_to_status_from_alice.visibility = :private
+      reply_to_status_from_alice.save!
+      reply_to_alice_reply_from_jeff.visibility = :direct
+      reply_to_alice_reply_from_jeff.save!
 
       expect(described_class.descendants(status.id, viewer, limit: 4).map(&:id)).to_not include(reply_to_status_from_alice.id, reply_to_alice_reply_from_jeff.id)
     end

@@ -192,7 +192,8 @@ RSpec.describe FanOutOnWriteService do
         subject.call(status)
 
         Posting::History.record!(status, at_time: status.created_at, rate_limit: false)
-        status.update!(text: 'Hello @bob @eve #hoge (edited)')
+        status.text = 'Hello @bob @eve #hoge (edited)'
+        status.save!
         Posting::History.record!(status, account_id: status.account_id)
 
         redis.set("subscribed:timeline:#{eve.id}:notifications", '1')

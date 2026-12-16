@@ -42,7 +42,7 @@ RSpec.describe 'API OEmbed' do
       end
 
       it 'keeps the lookup-miss body for a discarded status' do
-        status.update_column(:deleted_at, Time.current)
+        StatusFixture.write_row(status, deleted_at: Time.current)
         get '/api/oembed', params: { url: short_account_status_url(status.account, status) }
 
         expect(response).to have_http_status(404)

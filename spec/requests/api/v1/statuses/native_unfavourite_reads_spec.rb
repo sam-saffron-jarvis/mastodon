@@ -43,7 +43,7 @@ RSpec.describe 'Unfavourite authorization and asynchronous removal', :clean_comm
 
   it 'does not enqueue if the favourited status is no longer kept', :aggregate_failures do
     favourite = Fabricate(:favourite, account: user.account, status: status)
-    status.update_column(:deleted_at, Time.current)
+    StatusFixture.write_row(status, deleted_at: Time.current)
 
     request_unfavourite
 
@@ -85,7 +85,7 @@ RSpec.describe 'Unfavourite authorization and asynchronous removal', :clean_comm
 
   it 'floors the prediction at zero with an already zero counter', :aggregate_failures do
     favourite = Fabricate(:favourite, account: user.account, status: status)
-    status.reload.status_stat.update!(favourites_count: 0)
+    StatusFixture.counts(status.reload.status_stat, favourites_count: 0)
 
     request_unfavourite
 

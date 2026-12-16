@@ -16,7 +16,7 @@ RSpec.describe TaggedCollectionResolveWorker do
     end
 
     context 'with a discarded status' do
-      let(:status_id) { Fabricate(:status).tap { |status| status.update_column(:deleted_at, 1.day.ago) }.id }
+      let(:status_id) { Fabricate(:status).tap { |status| StatusFixture.write_row(status, deleted_at: 1.day.ago) }.id }
 
       it 'does not resolve the collection', :aggregate_failures do
         allow(ActivityPub::FetchRemoteFeaturedCollectionService).to receive(:new)

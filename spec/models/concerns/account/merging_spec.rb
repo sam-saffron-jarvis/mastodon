@@ -98,9 +98,55 @@ RSpec.describe AccountMerge::Consolidate do
                                                action_taken_by_account_id: reviewer.id, status_ids: [evidence.id])
     end
 
+    it 'leaves posts moved or discarded between the account scan and transfer alone', :aggregate_failures do
+      moved = Fabricate(:status, account: other_account)
+      survivor = Fabricate(:account)
+      allow(AccountMerge::Queries::PostIds).to receive(:call).and_wrap_original do |scan, db, **binds|
+        ids = scan.call(db, **binds)
+        moved.account_id = survivor.id
+        moved.save!(validate: false)
+        status.discard!
+        ids
+      end
+
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
+
+      expect(moved.reload.account_id).to eq(survivor.id)
+      expect(status.reload.account_id).to eq(other_account.id)
+      expect(status).to be_discarded
+    end
+
+    it 'preserves silent recipients, skips collisions and rejects a stale edit after transfer', :aggregate_failures do
+      post = Fabricate(:status)
+      stale = Fabricate(:mention, account: other_account, status: post, silent: true)
+      shared = Fabricate(:status)
+      duplicate = Fabricate(:mention, account: other_account, status: shared)
+      kept = Fabricate(:mention, account: account, status: shared, silent: true)
+
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
+
+      stale.destroy
+      expect(stale).not_to be_destroyed
+      stale.silent = false
+      expect(stale.save).to be(false)
+      expect(stale.reload).to have_attributes(account_id: account.id, status_id: post.id, silent: true)
+      expect(duplicate.reload.account_id).to eq(other_account.id)
+      expect(kept.reload).to have_attributes(account_id: account.id, silent: true)
+    end
+
+    it 'does not silence a recipient transferred since the text scan' do
+      post = Fabricate(:status)
+      previous = Fabricate(:mention, account: other_account, status: post)
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
+
+      Posting::Mentions.reconcile_scan(post, previous: [previous], current: [])
+
+      expect(previous.reload).to have_attributes(account_id: account.id, silent: false)
+    end
+
     it 'moves only kept statuses and reassigns owned polls and mentions', :aggregate_failures do
       discarded = Fabricate(:status, account: other_account)
-      discarded.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
       poll = Fabricate(:poll, account: other_account, status: status)
       foreign_status = Fabricate(:status)
       mention = Fabricate(:mention, account: other_account, status: foreign_status)
@@ -155,8 +201,8 @@ RSpec.describe AccountMerge::Consolidate do
 
     it 'moves both sides of a quote without replaying acceptance or changing the activity', :aggregate_failures do
       target = Fabricate(:status)
-      outgoing = Quote.create!(status:, quoted_status: target, state: :accepted)
-      incoming = Quote.create!(status: Fabricate(:status), quoted_status: status, state: :pending)
+      outgoing = Quote.new(status:, quoted_status: target, state: :accepted).tap(&:save!)
+      incoming = Quote.new(status: Fabricate(:status), quoted_status: status, state: :pending).tap(&:save!)
       unrelated = Fabricate(:quote)
       original = unrelated.attributes
       activity = outgoing.activity_uri

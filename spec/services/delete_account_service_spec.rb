@@ -8,8 +8,8 @@ RSpec.describe DeleteAccountService do
 
     let!(:status) { Fabricate(:status, account: account) }
     let!(:reported_status) { Fabricate(:status, account: account) }
-    let!(:mention) { Fabricate(:mention, account: local_follower) }
-    let!(:status_with_mention) { Fabricate(:status, account: account, mentions: [mention]) }
+    let!(:status_with_mention) { Fabricate(:status, account: account) }
+    let!(:mention) { Fabricate(:mention, account: local_follower, status: status_with_mention) }
     let!(:media_attachment) { Fabricate(:media_attachment, account: account) }
     let!(:notification) { Fabricate(:notification, account: account) }
     let!(:favourite) { Fabricate(:favourite, account: account, status: Fabricate(:status, account: local_follower)) }

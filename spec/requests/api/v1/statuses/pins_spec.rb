@@ -164,7 +164,7 @@ RSpec.describe 'Pins' do
       policy.record_last_inspected(status.id + 1)
       allow(ActivityPub::RawDistributionWorker).to receive(:perform_async) do |*|
         expect(policy.last_inspected).to eq(status.id)
-        expect(StatusPin.exists?(account: user.account, status: status)).to be false
+        expect(StatusPins.exists?(account: user.account, status: status)).to be false
       end
 
       ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do

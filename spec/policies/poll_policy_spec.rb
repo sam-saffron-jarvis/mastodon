@@ -10,7 +10,11 @@ RSpec.describe PollPolicy do
 
   permissions :vote? do
     context 'when account cannot view status' do
-      before { poll.status.update(visibility: :private) }
+      before do
+        post = poll.status
+        post.visibility = :private
+        post.save!
+      end
 
       it { is_expected.to_not permit(account, poll) }
     end

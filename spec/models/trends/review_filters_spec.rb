@@ -13,7 +13,7 @@ RSpec.describe 'Trends review filters' do
     mention = Fabricate(:mention, status: status)
     Fabricate(:mention, status: status, silent: true)
     media = Fabricate(:media_attachment, account: status.account, status: status)
-    status.create_status_stat!(favourites_count: 2)
+    StatusFixture.counts(StatusStat.new(status: status), favourites_count: 2)
     filter = Trends::StatusFilter.new(locale: 'en', trending: 'allowed')
 
     expect(filter.review_page(1).map(&:id)).to eq([higher.status_id])

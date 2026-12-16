@@ -38,7 +38,8 @@ RSpec.describe Posting::Create do
     expect(StatusGraphQueries::UpdateStatusPollId).not_to receive(:call)
     expect(StatusGraphQueries::InsertPoll).not_to receive(:call)
 
-    status.update!(text: 'Edited with the same uploads and poll')
+    status.text = 'Edited with the same uploads and poll'
+    status.save!
 
     expect(status.reload.poll_id).to eq(poll_id)
     expect(media.reload.status_id).to eq(status.id)

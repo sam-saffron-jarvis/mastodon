@@ -18,11 +18,13 @@ RSpec.describe ProcessLinksService do
       subject.call(status)
       tag = status.reload.tagged_objects.sole
 
-      status.update!(text: url)
+      status.text = url
+      status.save!
       subject.call(status)
       expect(status.reload.tagged_objects.map(&:id)).to eq([tag.id])
 
-      status.update!(text: 'No more collection')
+      status.text = 'No more collection'
+      status.save!
       subject.call(status)
       expect(status.reload.tagged_objects).to be_empty
     end

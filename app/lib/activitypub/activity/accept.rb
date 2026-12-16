@@ -53,7 +53,9 @@ class ActivityPub::Activity::Accept < ActivityPub::Activity
     # NOTE: we are not going through `ActivityPub::VerifyQuoteService` as the `Accept` is as authoritative
     # as the stamp, but this means we are not checking the stamp, which may lead to inconsistencies
     # in case of an implementation bug
-    quote.update!(state: :accepted, approval_uri: approval_uri)
+    quote.state = :accepted
+    quote.approval_uri = approval_uri
+    quote.save!
 
     DistributionWorker.perform_async(quote.status_id, { 'update' => true })
     ActivityPub::StatusUpdateDistributionWorker.perform_async(quote.status_id, { 'updated_at' => Time.now.utc.iso8601 })

@@ -44,7 +44,7 @@ RSpec.describe StatusReachFinder do
         let(:bob) { Fabricate(:account, username: 'bob', domain: 'foo.bar', protocol: :activitypub, inbox_url: 'https://foo.bar/inbox') }
 
         before do
-          Status.create!(account: bob, reblog: status)
+          Status.new(account: bob, reblog: status).tap(&:save!)
         end
 
         it 'includes the inbox of the reblogger' do
@@ -63,8 +63,8 @@ RSpec.describe StatusReachFinder do
       it 'projects cascade-discarded boost authors without hydrating boost records', :aggregate_failures do
         discarded_author = Fabricate(:remote_account, protocol: :activitypub, inbox_url: 'https://discarded.test/inbox')
         visible_author = Fabricate(:remote_account, protocol: :activitypub, inbox_url: 'https://cascade.test/inbox')
-        discarded = Status.create!(account: discarded_author, reblog: status)
-        Status.create!(account: visible_author, reblog: status)
+        discarded = Status.new(account: discarded_author, reblog: status).tap(&:save!)
+        Status.new(account: visible_author, reblog: status).tap(&:save!)
         discarded.discard!
         travel 1.second do
           status.discard!
@@ -99,7 +99,7 @@ RSpec.describe StatusReachFinder do
         let(:bob) { Fabricate(:account, username: 'bob', domain: 'foo.bar', protocol: :activitypub, inbox_url: 'https://foo.bar/inbox') }
 
         before do
-          Status.create!(account: bob, thread: status, text: 'Hoge')
+          Status.new(account: bob, thread: status, text: 'Hoge').tap(&:save!)
         end
 
         it 'includes the inbox of the replier' do

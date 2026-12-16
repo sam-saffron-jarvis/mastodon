@@ -5,7 +5,8 @@ require 'rails_helper'
 RSpec.describe ActivityPub::StatusUpdateDistributionWorker do
   subject { described_class.new }
 
-  let(:status)   { Fabricate(:status, text: 'foo') }
+  let(:status) { Fabricate(:status, text: 'foo', visibility:) }
+  let(:visibility) { :public }
   let(:follower) { Fabricate(:account, protocol: :activitypub, inbox_url: 'http://example.com', domain: 'example.com') }
 
   describe '#perform' do
@@ -21,9 +22,7 @@ RSpec.describe ActivityPub::StatusUpdateDistributionWorker do
       end
 
       context 'with public status' do
-        before do
-          status.update(visibility: :public)
-        end
+        let(:visibility) { :public }
 
         it 'delivers to followers' do
           expect { subject.perform(status.id) }
@@ -32,9 +31,7 @@ RSpec.describe ActivityPub::StatusUpdateDistributionWorker do
       end
 
       context 'with private status' do
-        before do
-          status.update(visibility: :private)
-        end
+        let(:visibility) { :private }
 
         it 'delivers to followers' do
           expect { subject.perform(status.id) }
@@ -49,9 +46,7 @@ RSpec.describe ActivityPub::StatusUpdateDistributionWorker do
       end
 
       context 'with public status' do
-        before do
-          status.update(visibility: :public)
-        end
+        let(:visibility) { :public }
 
         it 'delivers to followers' do
           expect { subject.perform(status.id, { 'updated_at' => Time.now.utc.iso8601 }) }
@@ -60,9 +55,7 @@ RSpec.describe ActivityPub::StatusUpdateDistributionWorker do
       end
 
       context 'with private status' do
-        before do
-          status.update(visibility: :private)
-        end
+        let(:visibility) { :private }
 
         it 'delivers to followers' do
           expect { subject.perform(status.id, { 'updated_at' => Time.now.utc.iso8601 }) }

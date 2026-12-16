@@ -160,7 +160,8 @@ RSpec.describe 'Account status pages' do
     quote = Fabricate(:quote, status:, state: :accepted)
     reply = Fabricate(:status, account:, thread: status)
     poll = Fabricate(:poll, account:, status: reply)
-    reply.update!(poll:)
+    reply.poll = poll
+    reply.save!
 
     get path, headers: headers
 
@@ -179,7 +180,7 @@ RSpec.describe 'Account status pages' do
     let!(:poll) do
       status = Fabricate(:status, account:)
       Fabricate(:poll, status:, account: poll_owner, options: ['First :account_status_poll:', 'Second']).tap do |record|
-        status.update_column(:poll_id, record.id)
+        StatusFixture.write_row(status, poll_id: record.id)
       end
     end
 

@@ -31,7 +31,7 @@ RSpec.describe NotificationMailer do
   let(:own_status)     { Fabricate(:status, account: receiver.account, text: 'The body of the own status') }
 
   describe 'mention' do
-    let(:mention) { Mention.create!(account: receiver.account, status: foreign_status) }
+    let(:mention) { Mention.new(account: receiver.account, status: foreign_status).tap(&:save!) }
     let(:notification) { Fabricate(:notification, account: receiver.account, activity: mention) }
     let(:mail) { prepared_mailer_for(receiver.account).mention }
 
@@ -124,7 +124,7 @@ RSpec.describe NotificationMailer do
   end
 
   describe 'reblog' do
-    let(:reblog) { Status.create!(account: sender, reblog: own_status) }
+    let(:reblog) { Status.new(account: sender, reblog: own_status).tap(&:save!) }
     let(:notification) { Fabricate(:notification, account: receiver.account, activity: reblog) }
     let(:mail) { prepared_mailer_for(own_status.account).reblog }
 

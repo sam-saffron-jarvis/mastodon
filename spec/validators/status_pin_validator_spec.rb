@@ -12,7 +12,11 @@ RSpec.describe StatusPinValidator do
   end
 
   context 'when pin account is not status account' do
-    before { subject.save }
+    before do
+      subject.account.save!
+      subject.status.save!
+      StatusPins.pin!(account: subject.account, status_id: subject.status.id)
+    end
 
     let(:status) { Fabricate :status, account: Fabricate(:account) }
 

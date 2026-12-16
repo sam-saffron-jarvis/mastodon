@@ -94,41 +94,19 @@ class StatusTrend
     end
   end
 
-  def save(validate: true)
-    return false if validate && !valid?
-
-    row = self.class.write do |db|
-      persist_belongs_to_records!([@status, @account])
-      self.status_id = @status.id if @status
-      self.account_id = @account.id if @account
-      binds = { allowed: allowed?, language: language, rank: rank, score: score, status_id: status_id, account_id: account_id }
-      if new_record?
-        StatusGraphQueries::InsertStatusTrend.call(db, **binds)
-      else
-        StatusGraphQueries::UpdateStatusTrend.call(db, id: id, **binds)
-      end
-    end
-    return false unless row
-
-    assign_attributes(row.to_h)
-    mark_persisted
-    true
-  end
-
-  def save!(**options)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
-
-    true
-  end
-
-  def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteStatusTrend.call(db, id: id) } if persisted?
-    mark_destroyed
-    self
-  end
-
   def allowed?
     !!self[:allowed]
+  end
+
+  def ==(other)
+    return true if equal?(other)
+
+    other.is_a?(StatusTrend) && !id.nil? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [StatusTrend, id].hash
   end
 
   private

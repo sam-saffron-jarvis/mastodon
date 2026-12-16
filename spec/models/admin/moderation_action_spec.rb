@@ -100,6 +100,34 @@ RSpec.describe Admin::ModerationAction do
         expect(report.reload).to be_action_taken
       end
 
+      context 'with remote statuses' do
+        let(:target_account) { Fabricate(:remote_account) }
+
+        it 'does not mark a remote post reassigned after the review snapshot' do
+          moved, kept = statuses
+          replacement = Fabricate(:remote_account)
+          allow(ReportEvidence).to receive(:for_review).and_wrap_original do |review, ids|
+            rows = review.call(ids)
+            StatusFixture.write_row(moved, account_id: replacement.id)
+            rows
+          end
+
+          subject.save!
+
+          expect(moved.reload).not_to be_sensitive
+          expect(kept.reload).to be_sensitive
+        end
+
+        it 'marks the statuses sensitive without creating local edits' do
+          expect { subject.save! }.to_not change { statuses.sum { |status| status.reload.edits.size } }
+
+          statuses.each do |status|
+            expect(status.reload).to be_sensitive
+          end
+          expect(report.reload).to be_action_taken
+        end
+      end
+
       context 'with attached collections' do
         let(:status_ids) { [] }
         let(:collections) { Fabricate.times(2, :collection, account: target_account) }

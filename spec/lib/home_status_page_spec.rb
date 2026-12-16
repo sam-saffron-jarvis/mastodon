@@ -68,8 +68,8 @@ RSpec.describe HomeStatusPage do
 
     it 'loads reblog counters in the same batch and defaults missing stats to zero', :aggregate_failures do
       boost
-      StatusStat.find_by(status_id: original.id).update_columns(replies_count: -1, favourites_count: 7)
-      StatusStat.find_by(status_id: boost.id)&.destroy
+      StatusFixture.raw_counts(StatusStat.for_status(original.id), replies_count: -1, favourites_count: 7)
+      StatusFixture.remove_counts(StatusStat.for_status(boost.id))
       page = [Status.find(boost.id)]
       queries = capture_notifications('sql.qsql') { described_class.preload(page) }
 
@@ -83,9 +83,9 @@ RSpec.describe HomeStatusPage do
       first = Fabricate(:media_attachment, status: original)
       meta = { 'original' => { 'width' => 5, 'height' => 1 } }
       media.update_column(:file_meta, meta)
-      original.update_columns(ordered_media_attachment_ids: [media.id, first.id, media.id])
+      StatusFixture.write_row(original, ordered_media_attachment_ids: [media.id, first.id, media.id])
       poll = Fabricate(:poll, status: original, account: original.account, options: ['Red, blue', 'Green'], cached_tallies: [3, 9])
-      original.update_column(:poll_id, poll.id)
+      StatusFixture.write_row(original, poll_id: poll.id)
 
       status = described_class.preload([Status.find(original.id)]).sole
 
@@ -130,7 +130,7 @@ RSpec.describe HomeStatusPage do
       media = Fabricate(:media_attachment, status: original)
       media.update_column(:account_id, nil)
       status = Status.find(original.id)
-      original.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(original, deleted_at: Time.current)
 
       queries = capture_notifications('sql.active_record') do
         described_class.preload([status], render_media: true)
@@ -174,7 +174,7 @@ RSpec.describe HomeStatusPage do
       first = Fabricate(:media_attachment, status: original, account: suspended)
       second = Fabricate(:media_attachment, status: other)
       page = [Status.find(original.id), Status.find(other.id)]
-      other.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(other, deleted_at: Time.current)
 
       described_class.preload(page, render_media: true)
       queries = capture_notifications('sql.qsql') do
@@ -202,7 +202,7 @@ RSpec.describe HomeStatusPage do
       expect(first_media).not_to be_account_loaded
       expect(second_media.status).to eq(other)
       owner.update_column(:suspended_at, Time.current)
-      other.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(other, deleted_at: Time.current)
 
       queries = capture_notifications('sql.qsql') { described_class.preload_render_quote_accounts(page, render_media: true) }
       expect(queries.map { |event| event.payload[:label] }).to contain_exactly('HomeStatusPageQueries::Authors', 'HomeStatusPageQueries::Related')
@@ -318,7 +318,7 @@ RSpec.describe HomeStatusPage do
 
     it 'loads only missing quoted filter inputs and uses the stock attachment order', :aggregate_failures do
       media = Fabricate(:media_attachment, status: original, description: 'caption')
-      original.update_column(:ordered_media_attachment_ids, [media.id])
+      StatusFixture.write_row(original, ordered_media_attachment_ids: [media.id])
       status = Status.find(original.id)
       described_class.preload_filter_inputs([status])
 

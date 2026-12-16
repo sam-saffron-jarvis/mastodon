@@ -700,7 +700,9 @@ RSpec.describe NotifyService do
 
         context 'when notification is a private mention' do
           before do
-            notification.target_status.update(visibility: :direct)
+            post = notification.target_status
+            post.visibility = :direct
+            post.save!
           end
 
           it 'returns true' do
@@ -710,7 +712,9 @@ RSpec.describe NotifyService do
           context 'when the message chain is initiated by recipient, but sender is not mentioned' do
             before do
               original_status = Fabricate(:status, account: notification.account, visibility: :direct)
-              notification.target_status.update(thread: original_status)
+              post = notification.target_status
+              post.thread = original_status
+              post.save!
             end
 
             it 'returns true' do
@@ -721,7 +725,9 @@ RSpec.describe NotifyService do
           context 'when the message chain is initiated by recipient, and sender is mentioned' do
             before do
               original_status = Fabricate(:status, account: notification.account, visibility: :direct)
-              notification.target_status.update(thread: original_status)
+              post = notification.target_status
+              post.thread = original_status
+              post.save!
               Fabricate(:mention, status: original_status, account: notification.from_account)
             end
 
@@ -734,7 +740,9 @@ RSpec.describe NotifyService do
             before do
               original_status = Fabricate(:status, visibility: :direct)
               intermediary_status = Fabricate(:status, visibility: :direct, thread: original_status)
-              notification.target_status.update(thread: intermediary_status)
+              post = notification.target_status
+              post.thread = intermediary_status
+              post.save!
               Fabricate(:mention, status: original_status, account: notification.from_account)
             end
 

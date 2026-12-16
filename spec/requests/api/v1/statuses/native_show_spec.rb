@@ -90,13 +90,14 @@ RSpec.describe 'Typed status show API' do
     end
 
     it 'keeps the single-object response, flags, filters, and cache headers on the REST serializer', :aggregate_failures do
-      status.update!(text: 'A status to filter')
+      status.text = 'A status to filter'
+      status.save!
       FavouriteRepository.create!(account: user.account, status:)
       BookmarkRepository.create_or_find!(account: user.account, status:)
       user.account.mute_conversation!(status.conversation)
       Fabricate(:status_pin, account: user.account, status:)
       boost = Fabricate(:status, account: user.account, reblog: status)
-      boost.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(boost, deleted_at: Time.current)
       repository = FilterRepository.new(user.account)
       filter = repository.create!(Filters::Category.new(phrase: 'A filter', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'to filter' }]))
       repository.create_status_rule!(filter.id, status_id: status.id)
@@ -141,7 +142,7 @@ RSpec.describe 'Typed status show API' do
       blocked = Fabricate(:status, account: blocked_author)
       blocked_author.block!(user.account)
       discarded = Fabricate(:status, account: author)
-      discarded.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
 
       [[private_status.id, 404], [direct.id, 200], [blocked.id, 404], [discarded.id, 404], [2**63 - 1, 404]].each do |id, code|
         url = "/api/v1/statuses/#{id}"
@@ -181,7 +182,8 @@ RSpec.describe 'Typed status show API' do
       owner = Fabricate(:remote_account)
       poll = Fabricate(:poll, account: owner, status:)
       allow(CustomEmoji).to receive(:from_text).and_call_original
-      status.update!(preloadable_poll: poll)
+      status.preloadable_poll = poll
+      status.save!
       Fabricate(:poll_vote, poll:, account: user.account, choice: 1)
 
       stock = read_status(stock: true)
@@ -419,12 +421,12 @@ RSpec.describe 'Typed status show API' do
       token.update!(resource_owner_id: nil)
       status_id = status.id
       before_status_lookup do
-        in_another_connection { Status.find(status_id).update_column(:visibility, :private) }
+        in_another_connection { StatusFixture.write_row(Status.find(status_id), visibility: :private) }
       end
 
       stock = read_status(stock: true)
       expect(stock.first).to eq(404)
-      status.update_column(:visibility, :public)
+      StatusFixture.write_row(status, visibility: :public)
 
       expect(read_status).to eq(stock)
       expect(candidate_reads).to eq(%w(NativeApiAuthQueries::RequestToken))
@@ -457,7 +459,8 @@ RSpec.describe 'Typed status show API' do
     end
 
     it 'keeps ambiguous header and parameter credentials on stock authorization', :aggregate_failures do
-      status.update!(visibility: :private)
+      status.visibility = :private
+      status.save!
       url = "#{path}?access_token=#{token.token}"
       stock = read_status(url, stock: true)
       expect(stock.first).to eq(404)

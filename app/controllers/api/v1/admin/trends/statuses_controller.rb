@@ -21,7 +21,7 @@ class Api::V1::Admin::Trends::StatusesController < Api::V1::Trends::StatusesCont
     authorize [:admin, :status], :review?
 
     status = Status.find(params[:id])
-    status.update(trendable: true)
+    TrendReview.set_status_trendable(status, true)
     render json: status, serializer: REST::Admin::Trends::StatusSerializer
   end
 
@@ -29,7 +29,7 @@ class Api::V1::Admin::Trends::StatusesController < Api::V1::Trends::StatusesCont
     authorize [:admin, :status], :review?
 
     status = Status.find(params[:id])
-    status.update(trendable: false)
+    TrendReview.set_status_trendable(status, false)
     render json: status, serializer: REST::Admin::Trends::StatusSerializer
   end
 

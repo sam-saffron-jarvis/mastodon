@@ -38,7 +38,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
         Rails.logger.debug { "Not processing #{object_uri}: authorship change is not supported" }
         return reject_payload!
       elsif @options[:delivered_to_account_id].present?
-        postprocess_audience_and_deliver
+        return reject_payload! unless Posting::Mentions.deliver_to_inbox(@status, delivered_to_account)
       end
     end
 
@@ -67,7 +67,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
     Status.write do
       conversation = conversation_from_uri(@object['conversation'])
-      @status = Status.create!(@params.merge(quote: @quote, conversation: conversation), media_attachments: @attachments)
+      @status = Status.new(@params.merge(quote: @quote, conversation: conversation), media_attachments: @attachments)
+      @status.save!
       attach_tags(@status)
       attach_tagged_objects(@status)
       attach_mentions(@status)
@@ -154,17 +155,6 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     # Accounts that are tagged but are not in the audience are not
     # supposed to be notified explicitly
     @silenced_account_ids = @mentions.filter_map { |mention| mention.account_id if mention.account.local? } - accounts_in_audience.map(&:id)
-  end
-
-  def postprocess_audience_and_deliver
-    return if @status.mentions.any? { |mention| mention.account_id == @options[:delivered_to_account_id] }
-
-    @status.build_mention(account: delivered_to_account, silent: true).save!
-    @status.update(visibility: :limited) if @status.direct_visibility?
-
-    return unless delivered_to_account.following?(@account)
-
-    FeedInsertWorker.perform_async(@status.id, delivered_to_account.id, 'home')
   end
 
   def delivered_to_account

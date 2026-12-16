@@ -48,7 +48,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     last_edit_date = @status.edited_at.presence || @status.created_at
     poll = quote = revised = nil
 
-    Status.transaction do
+    Status.write do
       baseline = Posting::History.capture_baseline(@status)
       update_media_attachments!
       update_interaction_policies!

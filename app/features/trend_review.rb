@@ -1,6 +1,13 @@
 # frozen_string_literal: true
 
 module TrendReview
+  # A moderator's eligibility override keeps ordinary status validation and
+  # save effects instead of editing the post or bypassing the status writer.
+  def self.set_status_trendable(status, trendable)
+    status.trendable = trendable
+    status.save
+  end
+
   def self.for_email(links, tags, statuses)
     link_rows, tag_rows, status_rows = Qsql.with do |db|
       handles = db.pipeline do |pipeline|

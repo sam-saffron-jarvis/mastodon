@@ -2,14 +2,6 @@
 
 # Encode the post row independently of association state and commit effects.
 module Posting::Rows
-  UPDATABLE = %i(
-    account_id application_id conversation_id deleted_at edited_at fetched_replies_at
-    language local ordered_media_attachment_ids poll_id quote_approval_policy reblog_of_id
-    reply sensitive spoiler_text text trendable updated_at uri url visibility
-    in_reply_to_account_id in_reply_to_id
-  ).freeze
-  private_constant :UPDATABLE
-
   def self.insert(db, status)
     Reblogs::Persistence.require_kept_target!(db, status.reblog_of_id) if status.reblog?
     binds = attributes(status)
@@ -22,12 +14,11 @@ module Posting::Rows
     end
   end
 
-  def self.check_update_columns!(columns)
-    raise ArgumentError, 'Unsupported status columns' unless (columns - UPDATABLE).empty?
-  end
-
   def self.update(db, status, columns)
-    Posting::Queries::UpdateStatus.call(db, id: status.id, columns: (columns & UPDATABLE).map(&:to_s), **attributes(status).except(:created_at))
+    binds = attributes(status).except(:created_at)
+    raise ArgumentError, 'Unsupported status columns' unless (columns - binds.keys).empty?
+
+    Posting::Queries::UpdateStatus.call(db, id: status.id, columns: columns.map(&:to_s), **binds)
   end
 
   def self.insert_backdated(db, status, binds)

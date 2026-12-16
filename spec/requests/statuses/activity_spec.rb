@@ -5,7 +5,8 @@ require 'rails_helper'
 RSpec.describe 'Status Activity' do
   describe 'GET /users/:account_username/statuses/:id/activity' do
     let(:account) { Fabricate(:account) }
-    let(:status)  { Fabricate(:status, account: account) }
+    let(:status) { Fabricate(:status, account:, visibility:) }
+    let(:visibility) { :public }
 
     it 'resolves a numeric activity ID with or without the retired experiment header', :aggregate_failures do
       path = activity_ap_account_status_path(account.id, status, format: :json)
@@ -51,7 +52,7 @@ RSpec.describe 'Status Activity' do
       end
 
       context 'when status is public' do
-        before { status.update(visibility: :public) }
+        let(:visibility) { :public }
 
         it 'returns http success' do
           subject
@@ -64,7 +65,7 @@ RSpec.describe 'Status Activity' do
       end
 
       context 'when status is private' do
-        before { status.update(visibility: :private) }
+        let(:visibility) { :private }
 
         it 'returns http not_found' do
           subject
@@ -75,7 +76,7 @@ RSpec.describe 'Status Activity' do
       end
 
       context 'when status is direct' do
-        before { status.update(visibility: :direct) }
+        let(:visibility) { :direct }
 
         it 'returns http not_found' do
           subject
@@ -94,7 +95,7 @@ RSpec.describe 'Status Activity' do
       before { sign_in(user) }
 
       context 'when status is public' do
-        before { status.update(visibility: :public) }
+        let(:visibility) { :public }
 
         it 'returns http success' do
           subject
@@ -107,7 +108,7 @@ RSpec.describe 'Status Activity' do
       end
 
       context 'when status is private' do
-        before { status.update(visibility: :private) }
+        let(:visibility) { :private }
 
         context 'when user is authorized to see it' do
           before { user.account.follow!(account) }
@@ -133,7 +134,7 @@ RSpec.describe 'Status Activity' do
       end
 
       context 'when status is direct' do
-        before { status.update(visibility: :direct) }
+        let(:visibility) { :direct }
 
         context 'when user is authorized to see it' do
           before { Fabricate(:mention, account: user.account, status: status) }
@@ -165,7 +166,7 @@ RSpec.describe 'Status Activity' do
       let(:remote_account) { Fabricate(:account, domain: 'example.com') }
 
       context 'when status is public' do
-        before { status.update(visibility: :public) }
+        let(:visibility) { :public }
 
         it 'returns http success' do
           subject
@@ -178,7 +179,7 @@ RSpec.describe 'Status Activity' do
       end
 
       context 'when status is private' do
-        before { status.update(visibility: :private) }
+        let(:visibility) { :private }
 
         context 'when user is authorized to see it' do
           before { remote_account.follow!(account) }
@@ -204,7 +205,7 @@ RSpec.describe 'Status Activity' do
       end
 
       context 'when status is direct' do
-        before { status.update(visibility: :direct) }
+        let(:visibility) { :direct }
 
         context 'when user is authorized to see it' do
           before { Fabricate(:mention, account: remote_account, status: status) }

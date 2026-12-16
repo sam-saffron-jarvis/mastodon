@@ -9,7 +9,7 @@ RSpec.describe StatusTrend do
     it 'requires a status' do
       trend = Fabricate.build(:status_trend, status: nil)
 
-      expect(trend.save).to be(false)
+      expect(trend).not_to be_valid
       expect(trend.errors.of_kind?(:status, :blank)).to be(true)
       expect(trend).to be_new_record
     end
@@ -17,7 +17,7 @@ RSpec.describe StatusTrend do
     it 'requires a account' do
       trend = Fabricate.build(:status_trend, account: nil)
 
-      expect(trend.save).to be(false)
+      expect(trend).not_to be_valid
       expect(trend.errors.of_kind?(:account, :blank)).to be(true)
       expect(trend).to be_new_record
     end

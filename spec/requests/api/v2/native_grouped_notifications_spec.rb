@@ -215,7 +215,7 @@ RSpec.describe 'Grouped notification pages' do
     let(:poll) do
       status = Fabricate(:status, account: user.account)
       Fabricate(:poll, status:, account: poll_owner, options: ['First :grouped_warm:', 'Second :grouped_cold:']).tap do |record|
-        status.update_column(:poll_id, record.id)
+        StatusFixture.write_row(status, poll_id: record.id)
         candidate_notification(user.account, :poll, record)
       end
     end
@@ -248,7 +248,7 @@ RSpec.describe 'Grouped notification pages' do
       expected = poll.own_votes(user.account)
       status = Fabricate(:status, account: user.account)
       mine = Fabricate(:poll, status:, account: user.account)
-      status.update_column(:poll_id, mine.id)
+      StatusFixture.write_row(status, poll_id: mine.id)
       candidate_notification(user.account, :poll, mine)
 
       labels = capture_notifications('sql.qsql') { read_notifications(poll_params) }.map { |event| event.payload[:label] }
@@ -264,7 +264,7 @@ RSpec.describe 'Grouped notification pages' do
       original = poll
       status = Fabricate(:status, account: user.account)
       other = Fabricate(:poll, status:, account: poll_owner, options: ['Other :grouped_warm:', 'Second'])
-      status.update_column(:poll_id, other.id)
+      StatusFixture.write_row(status, poll_id: other.id)
       candidate_notification(user.account, :poll, other)
 
       statuses = page(poll_params).fetch('statuses')

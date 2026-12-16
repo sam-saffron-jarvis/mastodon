@@ -18,11 +18,12 @@ RSpec.describe Mention do
     end
 
     it 'rejects a repeated recipient on the same status even when the existing mention is silent', :aggregate_failures do
-      existing = described_class.create!(account: recipient, status: status, silent: true)
-      duplicate = described_class.create(account: recipient, status: status)
+      existing = described_class.new(account: recipient, status: status, silent: true).tap(&:save!)
+      duplicate = described_class.new(account: recipient, status: status)
+      expect(duplicate.save).to be(false)
       other_status = Fabricate(:status, account: author)
-      another = described_class.create!(account: recipient, status: other_status)
-      other_recipient = described_class.create!(account: Fabricate(:account), status: status)
+      another = described_class.new(account: recipient, status: other_status).tap(&:save!)
+      other_recipient = described_class.new(account: Fabricate(:account), status: status).tap(&:save!)
 
       expect(duplicate.errors.of_kind?(:account_id, :taken)).to be(true)
       expect(duplicate).not_to be_persisted
@@ -31,7 +32,7 @@ RSpec.describe Mention do
     end
 
     it 'resets the dirty snapshot when reloading a persisted mention', :aggregate_failures do
-      mention = described_class.create!(account: recipient, status: status)
+      mention = described_class.new(account: recipient, status: status).tap(&:save!)
       mention.silent = true
 
       expect(mention.changes).to eq('silent' => [false, true])
@@ -40,16 +41,18 @@ RSpec.describe Mention do
     end
 
     it 'reuses its row when switching a mention between silent and active', :aggregate_failures do
-      mention = described_class.create!(account: recipient, status: status)
+      mention = described_class.new(account: recipient, status: status).tap(&:save!)
       expect(status.active_mentions).to contain_exactly(mention)
 
-      mention.update!(silent: true)
+      mention.silent = true
+      mention.save!
       expect(status.active_mentions).to be_empty
       expect(mention.reload).to be_silent
 
       # Use the parent's loaded mention to exercise its active-mention cache.
       mention = status.mentions.sole
-      mention.update!(silent: false)
+      mention.silent = false
+      mention.save!
       expect(status.active_mentions).to contain_exactly(mention)
       expect(described_class.for_status(status.id)).to contain_exactly(mention)
     end
@@ -62,7 +65,11 @@ RSpec.describe Mention do
       status = Fabricate(:status)
       account = Fabricate(:account)
       mention = with_standalone_writer do
-        described_class.create!(status: status, account: account, silent: true).tap { |row| row.update!(silent: false) }
+        row = described_class.new(status:, account:, silent: true)
+        row.save!
+        row.silent = false
+        row.save!
+        row
       end
       notification = Fabricate(:notification, activity: mention, account: account, from_account: status.account)
       other = Fabricate(:notification, activity: status, account: account, from_account: status.account)

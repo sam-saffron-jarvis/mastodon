@@ -42,7 +42,7 @@ RSpec.describe 'Tag' do
       user.account.follow!(account)
       owner = Fabricate(:account, suspended_at: Time.current)
       media = Fabricate(:media_attachment, status: life_status, account: owner)
-      life_status.update_column(:ordered_media_attachment_ids, [media.id])
+      StatusFixture.write_row(life_status, ordered_media_attachment_ids: [media.id])
       request_headers = headers
       allow(HomeStatusPage).to receive(:project).and_call_original
       allow(Status).to receive(:instantiate).and_call_original

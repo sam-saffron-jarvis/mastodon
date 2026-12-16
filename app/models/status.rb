@@ -77,7 +77,6 @@ class Status
   attribute :rate_limit, ActiveModel::Type::Boolean.new, default: false
 
   alias_method :visibility_value, :visibility
-  alias_method :visibility_value=, :visibility=
 
   attr_accessor :override_timestamps
 
@@ -86,11 +85,11 @@ class Status
   end
 
   def visibility=(value)
-    self.visibility_value = if value.is_a?(String) || value.is_a?(Symbol)
-                              VISIBILITIES.index(value.to_s) || -1
-                            else
-                              value
-                            end
+    self[:visibility] = if value.is_a?(String) || value.is_a?(Symbol)
+                          VISIBILITIES.index(value.to_s) || -1
+                        else
+                          value
+                        end
   end
 
   def public_visibility? = visibility == 'public'
@@ -166,10 +165,6 @@ class Status
 
   def spoiler_text?
     self[:spoiler_text].present?
-  end
-
-  def rate_limit=(value)
-    self[:rate_limit] = value
   end
 
   # --- protocol helpers ---
@@ -254,11 +249,6 @@ class Status
     @in_reply_to_account = in_reply_to_account_id && ::Account.find_by(id: in_reply_to_account_id)
   end
 
-  def preload_in_reply_to_account(record)
-    @in_reply_to_account = record
-    self
-  end
-
   def application
     return @application if defined?(@application)
 
@@ -334,7 +324,6 @@ class Status
     remove_instance_variable(:@owned_poll) if defined?(@owned_poll)
     self
   end
-  alias preload_preloadable_poll preload_poll
 
   def poll_loaded?
     defined?(@preloadable_poll) ? true : false
@@ -363,21 +352,12 @@ class Status
   def status_stat
     return @status_stat if defined?(@status_stat) && @status_stat
 
-    @status_stat = id ? StatusStat.find_by(status_id: id) : nil
-    unless @status_stat
-      @status_stat = StatusStat.new(status_id: id)
-      @status_stat.preload_status(self)
-    end
-    @status_stat
+    @status_stat = (id && StatusStat.for_status(id)) || StatusStat.new(status: self)
   end
 
   def preload_status_stat(stat)
     @status_stat = stat
     self
-  end
-
-  def create_status_stat!(attributes = {})
-    StatusStat.create!(attributes, status: self)
   end
 
   def reset_status_stat
@@ -390,14 +370,6 @@ class Status
 
   def preload_mentions(records)
     @mentions = Array(records).dup
-    self
-  end
-
-  def mentions=(records)
-    records = Array(records).uniq
-    Posting::Mentions.replace(self, records) if persisted?
-    preload_mentions(records)
-    preload_active_mentions(@mentions.reject(&:silent?))
     self
   end
 
@@ -703,10 +675,6 @@ class Status
   # --- class methods ---
 
   class << self
-    def find(id)
-      find_one(id)
-    end
-
     def find_one(id)
       cast = cast_id(id)
       row = cast && read { |db| StatusGraphQueries::FindStatus.call(db, id: cast) }
@@ -772,19 +740,6 @@ class Status
       account_feed_statuses(account_id, limit: 1).first
     end
 
-    def each_kept_for_account(account_id)
-      return enum_for(__method__, account_id) unless block_given?
-
-      page = account_feed_statuses(account_id, limit: 1000)
-      until page.empty?
-        cursor = page.last.id
-        page.each { |status| yield status }
-        break if page.size < 1000
-
-        page = account_feed_statuses(account_id, limit: 1000, before_id: cursor)
-      end
-    end
-
     def count
       read { |db| StatusGraphQueries::CountStatuses.call(db) }
     end
@@ -798,24 +753,6 @@ class Status
 
     def recent_public_posts_for_email(limit:)
       read { |db| StatusGraphQueries::RecentPublicPostsForEmail.call(db, limit:) }.map { |row| instantiate(row.to_h) }
-    end
-
-    def transaction(&block)
-      write(&block)
-    end
-
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
     end
 
     def from_text(text)
@@ -832,28 +769,21 @@ class Status
       end
     end
 
-    def account_feed_statuses(account_id, limit:, visibilities: nil, before_id: nil)
-      parts = []
+    def account_feed_statuses(account_id, limit:, visibilities: nil)
+      query = StatusGraphQueries::AccountFeedStatuses
       binds = { account_id:, limit: }
       if visibilities
-        parts << :visibilities
+        query = query.variant(:visibilities)
         binds[:visibilities] = visibilities.map { |v| v.is_a?(Integer) ? v : VISIBILITIES.index(v.to_s) }
       end
-      if before_id
-        parts << :before_id
-        binds[:before_id] = before_id
-      end
-      query = StatusGraphQueries::AccountFeedStatuses.variant(*parts)
-      read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h.stringify_keys) }
+      read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h) }
     end
   end
 
   # --- persistence ---
 
-  def save(**options)
-    # A creation's reservation can still be pending on the outer transaction
-    # when the same status is saved a second time.
-    (@posting_save ||= Posting::Save.new).call(self, validate: options.fetch(:validate, true))
+  def save(validate: true)
+    Posting::Save.call(self, validate:)
   end
 
   # Low-level record state transitions; posting operations own the write
@@ -874,24 +804,20 @@ class Status
     assign_from_row(row)
     mark_persisted
     persist_children(db)
-    @previous_snapshot = nil
     @previously_new_record = true
-    @saved_snapshot = attributes.deep_dup
     self
   end
 
   def persist_changes!(db)
-    @previous_snapshot = @saved_snapshot
     @previously_new_record = false
     persist_status_associations!
-    row = Posting::Rows.update(db, self, changes.keys.map(&:to_sym))
+    row = Posting::Rows.update(db, self, changes.keys.map(&:to_sym) - %i(id created_at rate_limit))
     raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
 
     assign_from_row(row)
     invalidate_stale_associations
     mark_persisted
     persist_children(db)
-    @saved_snapshot = attributes.deep_dup
     self
   end
 
@@ -925,55 +851,6 @@ class Status
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
-  end
-
-  def update(attributes)
-    assign_attributes(attributes)
-    save
-  end
-
-  def update!(attributes)
-    assign_attributes(attributes)
-    save!
-  end
-
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    save(validate: false)
-  end
-
-  def update_column(name, value)
-    update_columns(name => value)
-  end
-
-  def update_columns(attributes)
-    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update a status without a persisted row' unless persisted?
-
-    columns = attributes.keys.map(&:to_sym)
-    Posting::Rows.check_update_columns!(columns)
-    return true if columns.empty?
-
-    assign_attributes(attributes)
-    row = self.class.write { |db| Posting::Rows.update(db, self, columns) }
-    return false unless row
-
-    columns.each { |column| public_send(:"#{column}=", row.public_send(column)) }
-    sync_saved_snapshot!(*columns)
-    invalidate_stale_associations
-    if columns.include?(:poll_id)
-      remove_instance_variable(:@preloadable_poll) if defined?(@preloadable_poll) && @preloadable_poll&.id != poll_id
-      remove_instance_variable(:@owned_poll) if defined?(@owned_poll) && @owned_poll&.id != poll_id
-    end
-    true
-  end
-
-  def touch
-    self.class.write do |_db, transaction|
-      next false unless update_column(:updated_at, Time.current)
-
-      transaction.after_commit { Posting::Updated.call(self) }
-      true
-    end
   end
 
   def discard
@@ -1041,16 +918,15 @@ class Status
     self
   end
 
-  # Local edits must snapshot the previous text and attachments only after
-  # competing writers have finished. Scope the locked row to the same author
-  # that the caller observed before entering the transaction.
-  def lock_for_edit!(db)
-    row = StatusGraphQueries::LockStatus.call(db, id: id)
-    if row.nil? || row.deleted_at || row.account_id != account_id
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}"
-    end
+  # A late inbox delivery is ignored if the post changed hands or vanished.
+  # An interactive edit of the same stale post must fail instead.
+  def lock_for_edit(db)
+    row = StatusGraphQueries::LockStatus.call(db, id:)
+    hydrate_persisted_row(row) if row && !row.deleted_at && row.account_id == account_id
+  end
 
-    hydrate_persisted_row(row)
+  def lock_for_edit!(db)
+    lock_for_edit(db) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}")
   end
 
   def reset_association_caches_for_reload
@@ -1062,27 +938,8 @@ class Status
   end
   private :reset_association_caches_for_reload
 
-  def changed?
-    return true if new_record?
-    return false unless @saved_snapshot
-
-    attributes != @saved_snapshot
-  end
-
   def previously_new_record?
     persisted? && @previously_new_record == true
-  end
-
-  def text_previously_changed?
-    !@previous_snapshot.nil? && !@saved_snapshot.nil? && @previous_snapshot['text'] != @saved_snapshot['text']
-  end
-
-  def quote_approval_policy_previously_changed?
-    !@previous_snapshot.nil? && @previous_snapshot['quote_approval_policy'] != @saved_snapshot['quote_approval_policy']
-  end
-
-  def marked_for_destruction?
-    false
   end
 
   def reset_media_attachments
@@ -1090,19 +947,12 @@ class Status
     self
   end
 
-  def reset_tags
-    remove_instance_variable(:@tags) if defined?(@tags)
-    self
-  end
-  
-
   private
 
   def hydrate_persisted_row(row)
     reset_association_caches_for_reload
     assign_from_row(row)
     mark_persisted
-    @previous_snapshot = nil
     @previously_new_record = false
     errors.clear
     self
@@ -1111,7 +961,6 @@ class Status
   def sync_saved_snapshot!(*names)
     return unless @saved_snapshot
 
-    @saved_snapshot = @saved_snapshot.dup
     names.each do |name|
       key = name.to_s
       @saved_snapshot[key] = self[key].deep_dup if @saved_snapshot.key?(key)
@@ -1166,13 +1015,26 @@ class Status
     end
   end
 
+  # The poll is inserted after its parent. Only its foreign key changes
+  # after the row snapshot; don't duplicate the whole post a second time.
+  def persist_poll(db, poll)
+    return unless poll && (!poll.persisted? || poll.status_id.nil?)
+
+    poll.account_id ||= account_id
+    poll.status_id = id
+    poll.save!
+    self.poll_id = poll.id
+    StatusGraphQueries::UpdateStatusPollId.call(db, id:, poll_id:)
+    sync_saved_snapshot!(:poll_id)
+  end
+
   def persist_children(db)
     attachment_ids = @media_attachment_ids
     @media_attachment_ids = nil if attachment_ids.present?
     Posting::Media.persist_for_status(db, self, attachment_ids:, attachments: @media_attachments)
     Posting::Mentions.persist_assigned(self, @mentions.reject(&:destroyed?)) if @mentions
     Posting::TaggedCollections.persist_assigned(id, @tagged_objects.reject(&:destroyed?)) if @tagged_objects
-    Posting::PersistPoll.persist_for_status(db, self, @preloadable_poll)
+    persist_poll(db, @preloadable_poll)
     persist_pending_quote!(@pending_quote) if @pending_quote
     if defined?(@tags) && @tags
       @tags.each do |tag|

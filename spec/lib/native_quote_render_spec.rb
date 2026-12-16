@@ -15,7 +15,7 @@ RSpec.describe Quotes::Render, :clean_committed_records, use_transactional_tests
   it 'reads each relationship against the nested post rather than the post wrapping it', :aggregate_failures do
     viewer.mute_conversation!(target.conversation)
     BookmarkRepository.create_or_find!(account: viewer, status: target)
-    StatusPin.create!(account: viewer, status: quote.status)
+    StatusPins.pin!(account: viewer, status_id: quote.status.id)
     FavouriteService.new.call(viewer, target)
     ReblogService.new.call(viewer, target)
 
@@ -27,7 +27,8 @@ RSpec.describe Quotes::Render, :clean_committed_records, use_transactional_tests
 
   it 'renders independently attached images in the stored order', :aggregate_failures do
     media = Array.new(2) { Fabricate(:media_attachment, account_id: target.account_id, status_id: target.id) }
-    target.update!(ordered_media_attachment_ids: media.reverse.map(&:id))
+    target.ordered_media_attachment_ids = media.reverse.map(&:id)
+    target.save!
 
     result = render_quote(Quote.find(quote.id)).dig(:quoted_status, :media_attachments)
 
@@ -46,21 +47,21 @@ RSpec.describe Quotes::Render, :clean_committed_records, use_transactional_tests
 
   it 'renders zero counters from an unsaved target stat without creating a row', :aggregate_failures do
     quote
-    target.status_stat.destroy
+    StatusFixture.remove_counts(target.status_stat)
     fresh_target = Status.find(target.id)
     fresh_quote = Quote.find(quote.id).preload_quoted_status(fresh_target)
 
     expect(render_quote(fresh_quote).fetch(:quoted_status)).to include(replies_count: 0, reblogs_count: 0, favourites_count: 0, quotes_count: 0)
     expect(fresh_target.status_stat).to be_new_record
     expect(fresh_target.status_stat.status).to equal(fresh_target)
-    expect(StatusStat.find_by(status_id: target.id)).to be_nil
+    expect(StatusStat.for_status(target.id)).to be_nil
   end
 
   it 'sees a committed pin on a self-quoted post without confusing the post IDs', :aggregate_failures do
     own_quote = Fabricate(:quote, status: Fabricate(:status, account: viewer), quoted_status: Fabricate(:status, account: viewer), state: :accepted)
     expect(render_quote(own_quote).dig(:quoted_status, :pinned)).to be(false)
 
-    on_separate_database_connection(StatusPin) { StatusPin.create!(account: viewer, status: own_quote.quoted_status) }
+    on_separate_database_connection(ApplicationRecord) { StatusPins.pin!(account: viewer, status_id: own_quote.quoted_status.id) }
 
     expect(render_quote(own_quote).dig(:quoted_status, :pinned)).to be(true)
     expect(viewer.pinned?(own_quote.status)).to be(false)

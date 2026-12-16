@@ -57,7 +57,9 @@ RSpec.describe Quotes::Creation, :clean_committed_records, use_transactional_tes
   it 'preserves concurrent updates on final validation but still sends the update webhook' do
     Quotes::Creation.persist_pending!(draft, pending)
     expect(draft.quote.quoted_status).to equal(target)
-    Status.find(draft.id).update!(text: 'Concurrent edit')
+    concurrent = Status.find(draft.id)
+    concurrent.text = 'Concurrent edit'
+    concurrent.save!
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.updated', 'Status', draft.id).once
     Quotes::Creation.save_final!(draft)
     expect(Status.find(draft.id).text).to eq('Concurrent edit')

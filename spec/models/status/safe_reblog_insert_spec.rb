@@ -32,7 +32,7 @@ RSpec.describe 'Boost creation persistence', :clean_committed_records, use_trans
   end
 
   it 'normalizes an ID-only boost of a boost without loading the wrapper', :aggregate_failures do
-    wrapper = Status.create!(account: Fabricate(:account), reblog: target, visibility: :public)
+    wrapper = Status.new(account: Fabricate(:account), reblog: target, visibility: :public).tap(&:save!)
     draft = Status.new(account:, reblog_of_id: wrapper.id, visibility: :public)
     allow(StatusGraphQueries::FindStatus).to receive(:call).and_call_original
     expect(StatusGraphQueries::FindStatus).not_to receive(:call).with(anything, id: wrapper.id)

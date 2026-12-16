@@ -610,7 +610,7 @@ RSpec.describe FeedManager do
       Fabricate(:mention, status: hidden, account: muted)
       discarded = Fabricate(:status)
       missing = Fabricate(:status, account: author, reblog: discarded)
-      discarded.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
       denied = [Fabricate(:status, account: author, language: 'de'),
                 Fabricate(:status, account: author, reblog: hidden),
                 Fabricate(:status, account: author, reblog: Fabricate(:status, account: remote)),
@@ -801,8 +801,8 @@ RSpec.describe FeedManager do
     let(:target_account) { Fabricate(:account) }
     let(:status_from_followed_account_first) { Fabricate(:status, account: followed_account) }
     let(:status_from_target_account) { Fabricate(:status, account: target_account) }
-    let(:status_from_followed_account_mentions_target_account) { Fabricate(:status, account: followed_account, mentions: [Fabricate(:mention, account: target_account)]) }
-    let(:status_mentions_target_account) { Fabricate(:status, mentions: [Fabricate(:mention, account: target_account)]) }
+    let(:status_from_followed_account_mentions_target_account) { Fabricate(:status, account: followed_account).tap { |post| Fabricate(:mention, account: target_account, status: post) } }
+    let(:status_mentions_target_account) { Fabricate(:status).tap { |post| Fabricate(:mention, account: target_account, status: post) } }
     let(:status_from_followed_account_reblogs_status_mentions_target_account) { Fabricate(:status, account: followed_account, reblog: status_mentions_target_account) }
     let(:status_from_followed_account_reblogs_status_from_target_account) { Fabricate(:status, account: followed_account, reblog: status_from_target_account) }
     let(:status_from_followed_account_next) { Fabricate(:status, account: followed_account) }
@@ -825,7 +825,7 @@ RSpec.describe FeedManager do
       silent = Fabricate(:status)
       Fabricate(:mention, account: target_account, status: silent, silent: true)
       discarded = Fabricate(:status, account: target_account)
-      discarded.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
       removed = [status_from_target_account, status_from_followed_account_mentions_target_account,
                  status_from_followed_account_reblogs_status_mentions_target_account,
                  status_from_followed_account_reblogs_status_from_target_account]

@@ -126,7 +126,7 @@ RSpec.describe REST::QuoteSerializer do
     end
 
     it 'includes the target when a silent mention grants access without exposing that mention' do
-      Mention.create!(account: current_user.account, status: target, silent: true)
+      Mention.new(account: current_user.account, status: target, silent: true).save!
 
       expect(subject).to include(
         'state' => 'accepted',

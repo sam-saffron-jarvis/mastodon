@@ -27,8 +27,8 @@ RSpec.describe ActivityPub::DistributePollUpdateWorker do
       personal = Fabricate(:remote_account, protocol: :activitypub, shared_inbox_url: ' ')
       discarded = Fabricate(:remote_account, protocol: :activitypub)
       legacy = Fabricate(:remote_account, protocol: :ostatus)
-      [shared, personal, legacy].each { |author| Status.create!(account: author, reblog: status) }
-      Status.create!(account: discarded, reblog: status).discard!
+      [shared, personal, legacy].each { |author| Status.new(account: author, reblog: status).tap(&:save!) }
+      Status.new(account: discarded, reblog: status).tap(&:save!).discard!
       expect(Reblogs::Queries::KeptBoosts).not_to receive(:call)
 
       subject.perform(status.id)

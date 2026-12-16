@@ -22,7 +22,7 @@ class RemoveStatusService < BaseService
     with_redis_lock("distribute:#{@status.id}") do
       Posting::Discard.call(@status, include_already_discarded: true)
 
-      StatusPin.for_status(@status.id)&.destroy
+      StatusPins.unpin(account_id: @status.account_id, status_id: @status.id)
 
       remove_from_self if @account.local?
       remove_from_followers

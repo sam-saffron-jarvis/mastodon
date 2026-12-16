@@ -135,7 +135,7 @@ RSpec.describe AdminMailer do
 
         other_tag_trend.destroy
         tag_trend.destroy
-        status_trend.destroy
+        StatusTrend.write { |db| RankedTrendQueries::DeleteStatuses.call(db, ids: [status_trend.status_id]) }
         expect { mail.deliver }
           .to send_email(
             to: recipient.user_email,
@@ -154,7 +154,7 @@ RSpec.describe AdminMailer do
           .to be_successfully_enqueued
 
         tag_trend.destroy
-        status_trend.destroy
+        StatusTrend.write { |db| RankedTrendQueries::DeleteStatuses.call(db, ids: [status_trend.status_id]) }
         link_trend.destroy
 
         expect { mail.deliver }

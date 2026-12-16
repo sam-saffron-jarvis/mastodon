@@ -164,7 +164,7 @@ module Mastodon
       account_merge: %w(
         AccountMerge::Queries::LockAccounts AccountMerge::Queries::Collections
         AccountMerge::Queries::CollectionMemberships AccountMerge::Queries::DeletionRequests
-        AccountMerge::Queries::ListMemberships
+        AccountMerge::Queries::ListMemberships AccountMerge::Queries::MentionRecipients
         AccountMerge::Queries::BlockedEmailReferences
         AccountMerge::Queries::WarningSubjects
         AccountMerge::Queries::AppealAuthors
@@ -337,7 +337,7 @@ module Mastodon
         Posting::Queries::StoreUri StatusGraphQueries::UpdateStatusPollId
         StatusGraphQueries::UpdateStatusConversation
         StatusGraphQueries::EnsureDiscardedStatusStat
-        StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat
+        StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat
         Posting::Queries::SetRemoteStatusCounts
         Posting::Queries::DecrementAuthorStatusCount
         Posting::Queries::IncrementStatusStatCount Posting::Queries::DecrementStatusStatCount
@@ -347,7 +347,7 @@ module Mastodon
         Quotes::Queries::TouchQuote Quotes::Queries::TransferAuthor Quotes::Queries::TransferTarget
         StatusGraphQueries::InsertPoll StatusGraphQueries::UpdatePoll StatusGraphQueries::DeletePoll
         PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
-        StatusGraphQueries::InsertMention StatusGraphQueries::UpdateMention StatusGraphQueries::DeleteMention
+        StatusGraphQueries::InsertMention StatusGraphQueries::SetMentionSilence StatusGraphQueries::DeleteMention
         StatusGraphQueries::InsertTag StatusGraphQueries::UpdateTag StatusGraphQueries::DeleteTag
         TagQueries::RecordStatusUsage
         StatusGraphQueries::InsertTaggedObject StatusGraphQueries::UpdateTaggedObject StatusGraphQueries::DeleteTaggedObject
@@ -357,11 +357,10 @@ module Mastodon
         StatusGraphQueries::InsertStatusEdit
         ConversationMutes::Queries::Insert ConversationMutes::Queries::Delete ConversationMutes::Queries::PurgeBatch
         ConversationMutes::Queries::LockedOwned ConversationMutes::Queries::LockedOwnedNullConversation
-        StatusPins::Queries::InsertStatusPin StatusPins::Queries::UpdateStatusPin StatusPins::Queries::DeleteStatusPin
+        StatusPins::Queries::InsertStatusPin StatusPins::Queries::DeleteStatusPin
         StatusPins::Queries::Transfer
         ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch
         PreviewCardAttributionQueries::UpdateAttribution
-        StatusGraphQueries::InsertStatusTrend StatusGraphQueries::UpdateStatusTrend StatusGraphQueries::DeleteStatusTrend
         AccountLifecycle::Queries::DeleteStatusTrends
         StatusGraphQueries::InsertTagTrend StatusGraphQueries::UpdateTagTrend StatusGraphQueries::DeleteTagTrend
         StatusGraphQueries::InsertPreviewCardTrend StatusGraphQueries::UpdatePreviewCardTrend StatusGraphQueries::DeletePreviewCardTrend

@@ -68,7 +68,7 @@ RSpec.describe Mastodon::CLI::Cache do
       let(:status_stat) { Fabricate(:status_stat) }
 
       before do
-        status_stat.update(replies_count: 123)
+        StatusFixture.counts(status_stat, replies_count: 123)
       end
 
       it 're-calculates status records in the cache' do
@@ -90,7 +90,7 @@ RSpec.describe Mastodon::CLI::Cache do
         Fabricate(:quote, quoted_status: target, state: :pending)
         discarded_stat = Fabricate(:status_stat)
         discarded_stat.status.discard!
-        status_stat.reload.update!(replies_count: 99, reblogs_count: 99, favourites_count: 99, quotes_count: 99, untrusted_favourites_count: 50)
+        StatusFixture.counts(status_stat.reload, replies_count: 99, reblogs_count: 99, favourites_count: 99, quotes_count: 99, untrusted_favourites_count: 50)
 
         expect { subject }.to output_results('OK, recounted')
         expect(status_stat.reload).to have_attributes(replies_count: 1, reblogs_count: 1, favourites_count: 1, quotes_count: 1, untrusted_favourites_count: 50)

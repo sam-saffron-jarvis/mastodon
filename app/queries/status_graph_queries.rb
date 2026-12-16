@@ -38,7 +38,6 @@ module StatusGraphQueries
   CountMediaAttachments = value 'SELECT COUNT(*) FROM media_attachments'
   CountPreviewCards = value 'SELECT COUNT(*) FROM preview_cards'
   CountTaggedObjects = value 'SELECT COUNT(*) FROM tagged_objects'
-  CountStatusStats = value 'SELECT COUNT(*) FROM status_stats'
   CountTags = value 'SELECT COUNT(*) FROM tags'
   TagReviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NOT NULL ORDER BY id DESC'
   TagUnreviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NULL ORDER BY id DESC'
@@ -47,11 +46,10 @@ module StatusGraphQueries
   AccountFeedStatuses = many <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.account_id = :account_id AND s.deleted_at IS NULL
-      /*visibilities*/ /*before_id*/
+      /*visibilities*/
     ORDER BY s.id DESC LIMIT :limit
   SQL
   AccountFeedStatuses.optional(:visibilities, 'AND s.visibility = ANY(:visibilities::int[])')
-    .optional(:before_id, 'AND s.id < :before_id')
 
   LatestKeptBoost = one <<~SQL
     SELECT s.* FROM statuses s
@@ -112,11 +110,6 @@ module StatusGraphQueries
   UpdateStatusConversation = exec 'UPDATE statuses SET conversation_id = :conversation_id WHERE id = :id'
 
   # Graph reads for concrete Status instances.
-  MentionsByAccount = many <<~SQL
-    SELECT m.* FROM mentions m WHERE m.account_id = :account_id /*after*/ ORDER BY m.id LIMIT :limit
-  SQL
-  MentionsByAccount.optional(:after, 'AND m.id > :after_id')
-
   PollsByAccount = many <<~SQL
     SELECT p.* FROM polls p WHERE p.account_id = :account_id /*after*/ ORDER BY p.id LIMIT :limit
   SQL
@@ -173,7 +166,6 @@ module StatusGraphQueries
     WHERE id = :id
     RETURNING *
   SQL
-  DeleteStatusStat = exec 'DELETE FROM status_stats WHERE id = :id'
 
   AddStatusTag = exec <<~SQL
     INSERT INTO statuses_tags (status_id, tag_id) VALUES (:status_id, :tag_id)
@@ -302,12 +294,13 @@ module StatusGraphQueries
     VALUES (:account_id, :status_id, :silent, :created_at, :updated_at)
     RETURNING *
   SQL
-  UpdateMention = one <<~SQL
-    UPDATE mentions SET account_id = :account_id, status_id = :status_id, silent = :silent,
-      updated_at = :updated_at
-    WHERE id = :id RETURNING *
+  SetMentionSilence = one <<~SQL
+    UPDATE mentions SET silent = :silent, updated_at = :updated_at
+    WHERE id = :id AND account_id = :account_id AND status_id = :status_id RETURNING *
   SQL
-  DeleteMention = exec 'DELETE FROM mentions WHERE id = :id'
+  DeleteMention = value <<~SQL
+    DELETE FROM mentions WHERE id = :id AND account_id = :account_id AND status_id = :status_id RETURNING id
+  SQL
 
   MentionExists = value <<~SQL
     SELECT EXISTS (
@@ -438,17 +431,6 @@ module StatusGraphQueries
   SQL
   FindStatusTrend = one 'SELECT * FROM status_trends WHERE id = :id'
   StatusTrendByStatus = one 'SELECT * FROM status_trends WHERE status_id = :status_id'
-  InsertStatusTrend = one <<~SQL
-    INSERT INTO status_trends (allowed, language, rank, score, account_id, status_id)
-    VALUES (:allowed, :language, :rank, :score, :account_id, :status_id) RETURNING *
-  SQL
-  UpdateStatusTrend = one <<~SQL
-    UPDATE status_trends SET allowed = :allowed, language = :language, rank = :rank, score = :score,
-      account_id = :account_id, status_id = :status_id
-    WHERE id = :id RETURNING *
-  SQL
-  DeleteStatusTrend = exec 'DELETE FROM status_trends WHERE id = :id'
-
   FindTagTrend = one 'SELECT * FROM tag_trends WHERE id = :id'
   TagTrendByTag = one 'SELECT * FROM tag_trends WHERE tag_id = :tag_id LIMIT 1'
   InsertTagTrend = one <<~SQL

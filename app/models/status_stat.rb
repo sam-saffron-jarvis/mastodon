@@ -39,27 +39,9 @@ class StatusStat
   before_validation :clamp_untrusted_counts
 
   class << self
-    def create!(attributes = nil, **kwargs)
-      record = new(attributes, **kwargs)
-      yield record if block_given?
-      record.save!
-      record
-    end
-
-    def count
-      read { |db| StatusGraphQueries::CountStatusStats.call(db) }
-    end
-
-    def find_by(attributes)
-      attrs = attributes.to_h.symbolize_keys
-      if attrs.keys == [:status_id]
-        cast = cast_id(attrs[:status_id])
-        return unless cast
-
-        row = read { |db| StatusGraphQueries::StatusStatForStatus.call(db, status_id: cast) }
-        return row && instantiate(row.to_h.stringify_keys)
-      end
-      super
+    def for_status(status_id)
+      row = read { |db| StatusGraphQueries::StatusStatForStatus.call(db, status_id:) }
+      instantiate(row.to_h) if row
     end
 
     def find_one(id)
@@ -69,14 +51,6 @@ class StatusStat
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find StatusStat with 'id'=#{id.inspect}"
     end
-
-    def find_by_status_id(status_id)
-      return unless status_id
-
-      row = read { |db| StatusGraphQueries::StatusStatForStatus.call(db, status_id: status_id) }
-      row && instantiate(row.to_h.stringify_keys)
-    end
-
   end
 
   def status
@@ -100,99 +74,44 @@ class StatusStat
   def favourites_count = [self[:favourites_count], 0].max
   def quotes_count = [self[:quotes_count], 0].max
 
-  def save(validate: true)
-    return false if destroyed? || (validate && !valid?)
+  # A loaded counter is a snapshot. Only send changed counts, and do not
+  # import unrelated values from RETURNING into that snapshot.
+  def store_counts
+    return false unless status_id && valid?
     return true unless changed?
 
     now = Time.current.getutc.floor(6)
     self.created_at ||= now
     self.updated_at = now unless updated_at && changes.key?('updated_at')
-
     if new_record?
-      row = self.class.write do |db|
-        persist_belongs_to_records!([@status])
-        self.status_id = @status.id if @status
-        StatusGraphQueries::InsertStatusStat.call(db, **binds)
-      end
+      row = self.class.write { |db| StatusGraphQueries::InsertStatusStat.call(db, **counter_values, status_id:, created_at:) }
       assign_attributes(row.to_h)
     else
-      columns = changes.keys
-      row = self.class.write { |db| write_columns(db, columns) }
-      # A partial update must not refresh sampled attributes that this save
-      # did not write, even if they changed in the database in the meantime.
-      columns.each { |column| self[column] = row.public_send(column) } if row
+      write_counts(changes.keys.map(&:to_sym) - %i(id created_at status_id))
     end
-
     mark_persisted
     @status&.preload_status_stat(self)
     true
   end
 
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
+  def write_counts(columns)
+    values = counter_values
+    raise ArgumentError, 'Unsupported status stat columns' unless (columns - values.keys).empty?
 
-    true
-  end
-
-  def update(attributes)
-    assign_attributes(attributes)
-    save
-  end
-
-  def update!(attributes)
-    assign_attributes(attributes)
-    save!
-  end
-
-  def update_column(name, value)
-    update_columns(name => value)
-  end
-
-  def update_columns(attributes)
-    raise Mastodon::Persistence::RecordNotSaved, 'Cannot update unsaved status stats' unless persisted?
-
-    columns = attributes.keys.map(&:to_s)
-    allowed = binds.keys.map(&:to_s) - %w(status_id created_at)
-    raise ArgumentError, 'Unsupported status stat columns' unless (columns - allowed).empty?
-    return true if columns.empty?
-
-    assign_attributes(attributes)
-    row = self.class.write { |db| write_columns(db, columns) }
-    return false unless row
-
-    columns.each do |column|
-      self[column] = row.public_send(column)
-      @saved_snapshot[column] = self[column].deep_dup
-    end
-    true
-  end
-
-  def destroy
-    self.class.write { |db| StatusGraphQueries::DeleteStatusStat.call(db, id: id) } if persisted?
-    mark_destroyed
-    self
+    flags = values.keys.to_h { |key| [:"write_#{key}", columns.include?(key)] }
+    row = self.class.write { |db| StatusGraphQueries::UpdateStatusStat.call(db, id:, **values, **flags) }
+    columns.each { |key| self[key] = row.public_send(key) } if row
+    row
   end
 
   private
 
+  def counter_values
+    attributes.symbolize_keys.except(:id, :status_id, :created_at)
+  end
+
   def reset_association_caches_for_reload
     remove_instance_variable(:@status) if defined?(@status)
-  end
-
-  def write_columns(db, columns)
-    attrs = binds.except(:status_id, :created_at)
-    changed = attrs.keys.index_with { |key| columns.include?(key.to_s) }
-    flags = changed.transform_keys { |key| :"write_#{key}" }
-    StatusGraphQueries::UpdateStatusStat.call(db, id: id, **attrs, **flags)
-  end
-
-  def binds
-    {
-      status_id: status_id, replies_count: self[:replies_count], favourites_count: self[:favourites_count],
-      reblogs_count: self[:reblogs_count], quotes_count: self[:quotes_count],
-      untrusted_favourites_count: untrusted_favourites_count, untrusted_reblogs_count: untrusted_reblogs_count,
-      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
-    }
   end
 
   def clamp_untrusted_counts

@@ -43,7 +43,7 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
     to_remove = []
     to_add    = status_ids
 
-    StatusPin.status_ids(@account.id).each do |status_id|
+    StatusPins.status_ids(@account.id).each do |status_id|
       if status_ids.include?(status_id)
         to_add.delete(status_id)
       else
@@ -52,11 +52,11 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
     end
 
     to_remove.each do |status_id|
-      StatusPin.for_pair(account_id: @account.id, status_id:)&.destroy
+      StatusPins.unpin(account_id: @account.id, status_id:)
     end
 
     to_add.each do |status_id|
-      StatusPin.create!(account_id: @account.id, status_id: status_id)
+      StatusPins.pin!(account: @account, status_id:)
     end
   end
 

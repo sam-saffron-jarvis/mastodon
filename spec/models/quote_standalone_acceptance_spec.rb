@@ -5,7 +5,7 @@ require 'rails_helper'
 RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false do
   let(:status) { Fabricate(:status) }
   let(:target) { Fabricate(:status, visibility: :public) }
-  let!(:quote) { described_class.create!(status:, quoted_status: target) }
+  let!(:quote) { described_class.new(status:, quoted_status: target).tap(&:save!) }
   let(:acceptance_query) { Quotes::Queries::UpdateQuote }
 
   it 'commits acceptance before the separate counter write and invalidates both caches once', :aggregate_failures do
@@ -40,7 +40,8 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   end
 
   it 'cannot accept a cross-author private target and does not write or invalidate caches', :aggregate_failures do
-    target.update!(visibility: :private)
+    target.visibility = :private
+    target.save!
     expect(acceptance_query).not_to receive(:call)
     expect(Quotes::Counter).not_to receive(:call)
     expect_no_cache_deletion
@@ -53,7 +54,9 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
   end
 
   it 'leaves independently persisted unrelated values intact', :aggregate_failures do
-    described_class.find(quote.id).update!(activity_uri: 'https://example.invalid/new-activity')
+    other = described_class.find(quote.id)
+    other.activity_uri = 'https://example.invalid/new-activity'
+    other.save!
     expect(acceptance_query).to receive(:call).with(anything, hash_including(id: quote.id, columns: %w(state updated_at))).once.and_call_original
 
     travel(1.minute) { quote.accept! }
@@ -155,7 +158,8 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
 
   it 'restores the original write baseline when multiple writes roll back' do
     ApplicationRecord.transaction do
-      quote.update!(activity_uri: 'https://example.invalid/request')
+      quote.activity_uri = 'https://example.invalid/request'
+      quote.save!
       quote.accept!
       raise ActiveRecord::Rollback
     end
@@ -180,7 +184,9 @@ RSpec.describe Quote, :clean_committed_records, use_transactional_tests: false d
 
   it 'stores and refreshes an approval URI for a remote quote without incrementing twice', :aggregate_failures do
     remote = Fabricate(:status, account: Fabricate(:account, domain: 'example.invalid'))
-    quote.update!(quoted_status: remote, activity_uri: 'https://example.invalid/request')
+    quote.quoted_status = remote
+    quote.activity_uri = 'https://example.invalid/request'
+    quote.save!
     quote.accept!(approval_uri: 'https://example.invalid/approval/1')
     expect(committed_quote.approval_uri).to eq('https://example.invalid/approval/1')
 

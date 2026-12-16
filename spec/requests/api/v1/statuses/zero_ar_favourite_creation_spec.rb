@@ -57,7 +57,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   end
 
   it 'does not reveal a hidden status to an ownerless token', :aggregate_failures do
-    status.update_column(:visibility, :private)
+    StatusFixture.write_row(status, visibility: :private)
     token.update!(resource_owner_id: nil)
 
     request_favourite
@@ -87,9 +87,9 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   end
 
   it 'does not retry a missed kept-status lookup if the target is restored afterward', :aggregate_failures do
-    status.update_column(:deleted_at, Time.current)
+    StatusFixture.write_row(status, deleted_at: Time.current)
     id = status.id
-    after_status_lookup { Status.find_including_discarded!(id).update_column(:deleted_at, nil) }
+    after_status_lookup { StatusFixture.write_row(Status.find_including_discarded!(id), deleted_at: nil) }
 
     request_favourite
 
@@ -99,9 +99,9 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   end
 
   it 'authorizes the concealment snapshot if a private status is made public after lookup', :aggregate_failures do
-    status.update_column(:visibility, :private)
+    StatusFixture.write_row(status, visibility: :private)
     id = status.id
-    after_status_lookup { Status.find(id).update_column(:visibility, :public) }
+    after_status_lookup { StatusFixture.write_row(Status.find(id), visibility: :public) }
 
     request_favourite
 
@@ -113,7 +113,7 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
   it 'returns the scope error for a status seen public before it was concealed', :aggregate_failures do
     token.update!(scopes: 'read')
     id = status.id
-    after_status_lookup { Status.find(id).update_column(:visibility, :private) }
+    after_status_lookup { StatusFixture.write_row(Status.find(id), visibility: :private) }
 
     request_favourite
 
@@ -206,7 +206,8 @@ RSpec.describe 'Favourite authorization and rendering', :clean_committed_records
     status.account.user.update!(role: role, settings_attributes: { 'show_application' => false, 'noindex' => true })
     status.account.update!(locked: true, discoverable: true)
     user.account.follow!(status.account)
-    status.update!(application: Fabricate(:application), quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:followers] << 16)
+    status.assign_attributes(application: Fabricate(:application), quote_approval_policy: InteractionPolicy::POLICY_FLAGS[:followers] << 16)
+    status.save!
     status.add_tag(Fabricate(:tag, name: 'favourite'))
     Fabricate(:mention, account: user.account, status: status, silent: true)
 

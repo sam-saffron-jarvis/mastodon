@@ -19,6 +19,8 @@ RSpec.describe 'API V1 Admin Trends Statuses' do
   end
 
   describe 'POST /api/v1/admin/trends/statuses/:id/approve' do
+    let(:status) { Fabricate(:status, trendable: false) }
+
     before do
       post "/api/v1/admin/trends/statuses/#{status.id}/approve", headers: headers
     end
@@ -32,9 +34,15 @@ RSpec.describe 'API V1 Admin Trends Statuses' do
       expect(response.content_type)
         .to start_with('application/json')
     end
+
+    it 'allows the status in trends' do
+      expect(status.reload.trendable?).to be(true)
+    end
   end
 
   describe 'POST /api/v1/admin/trends/statuses/:id/unapprove' do
+    let(:status) { Fabricate(:status, trendable: true) }
+
     before do
       post "/api/v1/admin/trends/statuses/#{status.id}/reject", headers: headers
     end
@@ -47,6 +55,10 @@ RSpec.describe 'API V1 Admin Trends Statuses' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
+    end
+
+    it 'removes the status from trends' do
+      expect(status.reload.trendable?).to be(false)
     end
   end
 end

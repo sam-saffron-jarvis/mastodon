@@ -272,7 +272,8 @@ RSpec.describe 'Native API authentication' do
     path = "/api/v1/statuses/#{status.id}/context"
 
     expect(request_with_auth(path, token).first).to eq(200)
-    status.update!(visibility: :private)
+    status.visibility = :private
+    status.save!
     expect(request_with_auth(path, token).first).to eq(404)
     token.update!(scopes: 'write:statuses')
     expect(request_with_auth(path, token).first).to eq(403)

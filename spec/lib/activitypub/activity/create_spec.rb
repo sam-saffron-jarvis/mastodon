@@ -553,6 +553,71 @@ RSpec.describe ActivityPub::Activity::Create do
         end
       end
 
+      context 'when delivering an existing direct status to a local account' do
+        subject { described_class.new(json, sender, delivery: true, delivered_to_account_id: recipient.id) }
+
+        let(:recipient) { Fabricate(:account) }
+        let(:object_json) { build_object }
+        let!(:status) { Fabricate(:status, uri: object_json[:id], account: sender, text: object_json[:content], visibility: :direct) }
+
+        before { recipient.follow!(sender) }
+
+        it 'does not overwrite a visibility change since the URI lookup' do
+          allow(subject).to receive(:find_existing_status).and_wrap_original do |find|
+            found = find.call
+            StatusFixture.write_row(status, visibility: :private)
+            found
+          end
+
+          subject.perform
+
+          expect(status.reload.visibility).to eq 'private'
+          expect(status.mentions.sole).to have_attributes(account_id: recipient.id, silent: true)
+        end
+
+        it 'does not grant access or distribute after the author changes', :aggregate_failures do
+          replacement = Fabricate(:remote_account)
+          allow(subject).to receive(:find_existing_status).and_wrap_original do |find|
+            found = find.call
+            StatusFixture.write_row(status, account_id: replacement.id)
+            found
+          end
+
+          expect(subject.perform).to be_nil
+
+          expect(status.reload.mentions).to be_empty
+          expect(status).to be_direct_visibility
+          expect(FeedInsertWorker).not_to have_enqueued_sidekiq_job(status.id, recipient.id, 'home')
+        end
+
+        it 'does not enqueue a feed insert if delivery rolls back' do
+          Status.write do
+            subject.perform
+            raise Mastodon::Persistence::Rollback
+          end
+
+          expect(status.reload.mentions).to be_empty
+          expect(status).to be_direct_visibility
+          expect(FeedInsertWorker).not_to have_enqueued_sidekiq_job(status.id, recipient.id, 'home')
+        end
+
+        it 'does not enqueue another insert for a repeat delivery' do
+          2.times { expect(described_class.new(json, sender, delivery: true, delivered_to_account_id: recipient.id).perform).to eq(status) }
+
+          expect(status.reload.mentions.sole.account_id).to eq(recipient.id)
+          expect(FeedInsertWorker).to have_enqueued_sidekiq_job(status.id, recipient.id, 'home').once
+        end
+
+        it 'adds a silent mention and transitions visibility to limited', :aggregate_failures do
+          subject.perform
+          status.reload
+
+          expect(status.visibility).to eq 'limited'
+          expect(status.mentions.any? { |mention| mention.account_id == recipient.id && mention.silent? }).to be true
+          expect(FeedInsertWorker).to have_enqueued_sidekiq_job(status.id, recipient.id, 'home')
+        end
+      end
+
       context 'with a reply without explicitly setting a conversation' do
         let(:original_status) { Fabricate(:status) }
 

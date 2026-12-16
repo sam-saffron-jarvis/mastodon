@@ -27,7 +27,7 @@ RSpec.describe SEO::SocialMediaPostingSerializer do
     end
 
     context 'when the status has been edited' do
-      before { record.update! edited_at: 1.hour.ago }
+      let(:record) { Fabricate(:status, text: 'Hello world', edited_at: 1.hour.ago) }
 
       it 'includes the edit timestamp' do
         expect(subject['date_modified'])

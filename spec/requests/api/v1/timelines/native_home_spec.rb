@@ -122,7 +122,7 @@ RSpec.describe 'Native Home timeline' do
     media = Fabricate(:media_attachment, status: post, account: author)
     redis.zadd(feed_key, post.id, post.id)
     allow(HomeStatusPageQueries::Payloads).to receive(:call).and_wrap_original do |query, db, **binds|
-      post.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(post, deleted_at: Time.current)
       query.call(db, **binds)
     end
 
@@ -217,7 +217,8 @@ RSpec.describe 'Native Home timeline' do
       Fabricate(:quote, status: quoted, quoted_status: target, state: :accepted)
       Fabricate(:status_pin, status: quoted, account: viewer)
       poll = Fabricate(:poll, status: quoted, account: remote, options: [':party:', 'Other'])
-      quoted.update!(poll_id: poll.id)
+      quoted.poll_id = poll.id
+      quoted.save!
       Fabricate(:mention, status:, account: viewer)
       Fabricate(:quote, status:, quoted_status: quoted, state: :accepted)
       redis.zadd(feed_key, [status, boost].map { |entry| [entry.id, entry.id] })

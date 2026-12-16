@@ -54,7 +54,7 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
 
       it 'keeps the authorized target and counter but renders late payload and relationship facts', :aggregate_failures do
         stat = target.status_stat
-        stat.update!(quotes_count: 3)
+        StatusFixture.counts(stat, quotes_count: 3)
         author.update!(display_name: 'Authorized author')
         mentioned_id = Fabricate(:account).id
         target_id = target.id
@@ -62,12 +62,14 @@ RSpec.describe 'Local quote create rendering', :clean_committed_records, use_tra
         viewer_id = user.account_id
 
         after_dispatch do |quote|
-          Status.find(target_id).update!(text: 'Not the authorized row')
+          concurrent = Status.find(target_id)
+          concurrent.text = 'Not the authorized row'
+          concurrent.save!
           Account.find(author_id).update!(display_name: 'Not the authorized author')
-          Status.find(target_id).status_stat.update!(quotes_count: 100)
+          StatusFixture.counts(Status.find(target_id).status_stat, quotes_count: 100)
           Account.find(author_id).account_stat.update!(followers_count: 17)
-          Mention.create!(status_id: target_id, account_id: mentioned_id, silent: false)
-          StatusPin.create!(status_id: quote.status_id, account_id: viewer_id)
+          Mention.new(status_id: target_id, account_id: mentioned_id, silent: false).save!
+          StatusPins.pin!(account: Account.find(viewer_id), status_id: quote.status_id)
         end
 
         # This write comes after the first nested serializer field. A flag

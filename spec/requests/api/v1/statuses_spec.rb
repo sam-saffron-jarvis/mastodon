@@ -63,7 +63,7 @@ RSpec.describe '/api/v1/statuses' do
         original = Fabricate(:status)
         boost = Fabricate(:status, reblog: original)
         old = Fabricate(:status, account: user.account, reblog: original)
-        old.update_column(:deleted_at, Time.current)
+        StatusFixture.write_row(old, deleted_at: Time.current)
         Fabricate(:bookmark, account: user.account, status: original)
         Fabricate(:favourite, account: user.account, status: original)
 
@@ -509,14 +509,16 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'does not create a reply to a private status the viewer cannot see' do
-          parent.update!(visibility: :private)
+          parent.visibility = :private
+          parent.save!
 
           expect { subject }.not_to change(Status, :count)
           expect(response).to have_http_status(:not_found)
         end
 
         it 'allows a follower to reply to a private parent', :aggregate_failures do
-          parent.update!(visibility: :private)
+          parent.visibility = :private
+          parent.save!
           user.account.follow!(parent.account)
 
           subject
@@ -527,7 +529,8 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'lets a mentioned recipient reply to a private mention without forcing distribution', :aggregate_failures do
-          parent.update!(visibility: :direct)
+          parent.visibility = :direct
+          parent.save!
           Fabricate(:mention, status: parent, account: user.account)
 
           post '/api/v1/statuses', headers: headers, params: params.merge(visibility: :direct)
@@ -667,7 +670,7 @@ RSpec.describe '/api/v1/statuses' do
 
         expect(response).to have_http_status(:ok)
         expect(Status.find_including_discarded!(boost.id)).to be_discarded
-        expect(StatusPin.for_status(status.id)).to be_nil
+        expect(StatusPins.for_status(status.id)).to be_nil
         expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true }).once
         expect(RemovalWorker).not_to have_enqueued_sidekiq_job(boost.id)
 
@@ -688,14 +691,14 @@ RSpec.describe '/api/v1/statuses' do
           expect(response).to have_http_status(:ok)
           expect(Status.find_including_discarded!(status.id)).to be_discarded
           expect(Status.find_including_discarded!(boost.id)).to be_discarded
-          expect(StatusPin.for_status(status.id)).to be_nil
+          expect(StatusPins.for_status(status.id)).to be_nil
           expect(RemovalWorker).not_to have_enqueued_sidekiq_job
           raise ActiveRecord::Rollback
         end
 
         expect(Status.find(status.id)).not_to be_discarded
         expect(Status.find(boost.id)).not_to be_discarded
-        expect(StatusPin.for_status(status.id)).to have_attributes(id: pin.id)
+        expect(StatusPins.for_status(status.id)).to have_attributes(id: pin.id)
         expect(RemovalWorker).not_to have_enqueued_sidekiq_job
       end
 
@@ -717,7 +720,7 @@ RSpec.describe '/api/v1/statuses' do
         expect { subject }.to raise_error(ActiveRecord::ConnectionFailed, 'lost status delete COMMIT reply')
         expect(Status.find_including_discarded!(status.id)).to be_discarded
         expect(Status.find_including_discarded!(boost.id)).to be_discarded
-        expect(StatusPin.for_status(status.id)).to be_nil
+        expect(StatusPins.for_status(status.id)).to be_nil
         expect(RemovalWorker).not_to have_enqueued_sidekiq_job
       end
 
@@ -793,7 +796,8 @@ RSpec.describe '/api/v1/statuses' do
       end
 
       it 'does not add versions or distribute a no-op edit', :aggregate_failures do
-        status.update!(text: 'Unchanged', language: 'en', ordered_media_attachment_ids: [])
+        status.assign_attributes(text: 'Unchanged', language: 'en', ordered_media_attachment_ids: [])
+        status.save!
 
         put "/api/v1/statuses/#{status.id}", headers: headers, params: { status: 'Unchanged', language: 'en' }
 

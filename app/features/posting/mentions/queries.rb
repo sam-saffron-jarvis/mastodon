@@ -6,8 +6,10 @@ module Posting
       extend Qsql::Queries
 
       Silence = exec <<~SQL
-        UPDATE mentions SET silent = TRUE, updated_at = :updated_at
-        WHERE id = ANY(:ids::bigint[]) AND NOT silent
+        UPDATE mentions m SET silent = TRUE, updated_at = :updated_at
+        FROM unnest(:ids::bigint[], :account_ids::bigint[]) AS scanned(id, account_id)
+        WHERE m.id = scanned.id AND m.account_id = scanned.account_id
+          AND m.status_id = :status_id AND NOT m.silent
       SQL
 
       ForRecipient = one <<~SQL

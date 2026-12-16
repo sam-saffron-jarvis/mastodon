@@ -338,7 +338,7 @@ RSpec.describe 'ActivityPub Outboxes' do
     Fabricate(:status, thread: status)
     Fabricate(:status, account: account, thread: status, visibility: :private)
     Fabricate(:status, account: account, thread: status, visibility: :direct)
-    Fabricate(:status, account: account, thread: status).update_column(:deleted_at, Time.current)
+    StatusFixture.write_row(Fabricate(:status, account:, thread: status), deleted_at: Time.current)
     Array.new(6) { |index| Fabricate(:status, account: account, thread: status, visibility: index.even? ? :unlisted : :public) }
   end
 

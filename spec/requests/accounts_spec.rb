@@ -264,8 +264,8 @@ RSpec.describe 'Accounts show response' do
 
         before do
           status_media.attach_media(Fabricate(:media_attachment, account: account, type: :image))
-          StatusPin.create!(account:, status: status_pinned)
-          StatusPin.create!(account:, status: status_private)
+          StatusPins.pin!(account:, status_id: status_pinned.id)
+          StatusPins.pin!(account:, status_id: status_private.id)
         end
 
         context 'with a normal account in an RSS request' do
@@ -294,7 +294,7 @@ RSpec.describe 'Accounts show response' do
         it 'applies the RSS limit after excluding hidden, deleted and boosted posts', :aggregate_failures do
           newest = Fabricate(:status, account: account, visibility: :unlisted)
           discarded = Fabricate(:status, account: account)
-          discarded.update_column(:deleted_at, Time.current)
+          StatusFixture.write_row(discarded, deleted_at: Time.current)
           Fabricate(:status, account: account, visibility: :private)
           Fabricate(:status, account: account, reblog: Fabricate(:status))
 

@@ -16,7 +16,7 @@ module AccountMerge::Consolidate
     id = into.id
     raise ArgumentError, 'expected two persisted accounts' unless old_id && id && old_id != id
 
-    move_rows(Status.each_kept_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
+    transfer_posts(old_id, id)
     move_rows(MediaAttachment.each_for_account(old_id), :account_id, old_id) { |row| row.update!(account_id: id) }
     move_rows(Poll.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     move_rows(Report.each_filed_by(old_id), :account_id, old_id) { |report| report.reassign_reporter!(into) }
@@ -30,7 +30,6 @@ module AccountMerge::Consolidate
     AccountStat.reassign_account!(old_id, id)
     AccountMerge::Transfer.call(from_id: old_id, into: id)
     PollVoteRepository.reassign_account(old_id, id)
-    move_rows(Mention.each_for_account(old_id), :account_id, old_id) { |row| row.update_attribute(:account_id, id) }
     AccountNote.reassign_outgoing!(old_id, id)
     suppression = FollowRecommendationSuppression.for_account(old_id)
     move_rows([suppression], :account_id, old_id) { |row| row.reassign_to!(id) } if suppression
@@ -61,6 +60,28 @@ module AccountMerge::Consolidate
     rows = Account.read { |db| AccountMerge::Queries::DuplicatesByUri.call(db, uri: account.uri, except_id: account.id) }
     rows.map { |row| Account.instantiate(row.account_attributes) }
   end
+
+  def transfer_posts(from_id, into_id)
+    query = AccountMerge::Queries::PostIds
+    page = Status.read { |db| query.call(db, from_id:) }
+    until page.empty?
+      page.each do |id|
+        Status.write do |db|
+          # A discard or another repair can win between the scan and the lock.
+          row = StatusGraphQueries::LockStatus.call(db, id:)
+          next unless row && row.account_id == from_id && row.deleted_at.nil?
+
+          status = Status.instantiate(row.to_h)
+          status.account_id = into_id
+          status.save!(validate: false)
+        end
+      rescue Mastodon::Persistence::RecordNotUnique
+        next
+      end
+      page = Status.read { |db| query.variant(:before).call(db, from_id:, before_id: page.last) }
+    end
+  end
+  private_class_method :transfer_posts
 
   def reattribute_notification_senders(model, old_id, id)
     model.each_sent_by(old_id) do |row|

@@ -226,7 +226,7 @@ class FavouriteRepository
     end
 
     def change_counter(db, transaction, status, delta)
-      return if status.marked_for_destruction? || status.destroyed?
+      return if status.destroyed?
 
       Queries::ChangeStat.call(db, status_id: status.id, delta:, local: status.local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.current.floor(6))
       status.reset_status_stat

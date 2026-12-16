@@ -7,17 +7,14 @@ class Api::V1::Statuses::PinsController < Api::V1::Statuses::BaseController
   def create
     # Preserve StatusPinValidator's combined errors (including the pin limit)
     # and the uniqueness error before serializing or distributing an Add.
-    StatusPin.create!(account: current_account, status: @status)
+    StatusPins.pin!(account: current_account, status_id: @status.id)
     distribute_add_activity!
     render json: @status, serializer: REST::StatusSerializer
   end
 
   def destroy
-    # Destroy can rewind the author's cleanup cursor before Remove is sent.
-    pin = StatusPin.for_pair(account_id: current_account.id, status_id: @status.id)
-
-    if pin
-      pin.destroy!
+    # Unpin can rewind the author's cleanup cursor before Remove is sent.
+    if StatusPins.unpin(account_id: current_account.id, status_id: @status.id)
       distribute_remove_activity!
     end
 

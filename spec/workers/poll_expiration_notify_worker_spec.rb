@@ -56,7 +56,7 @@ RSpec.describe PollExpirationNotifyWorker do
       end
 
       it 'raises the required-owner error before enqueue for a discarded owner' do
-        status.update_column(:deleted_at, Time.current)
+        StatusFixture.write_row(status, deleted_at: Time.current)
 
         expect { worker.perform(poll.id) }.to raise_error(NoMethodError) { |error|
           expect(error.name).to eq(:id)

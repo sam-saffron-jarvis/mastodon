@@ -64,37 +64,8 @@ class Mention
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Mention with 'id'=#{id.inspect}"
     end
 
-    def create(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save
-      record
-    end
-
-    def create!(attributes = nil, **kwargs, &block)
-      record = new(attributes, **kwargs)
-      block&.call(record)
-      record.save!
-      record
-    end
-
     def for_status(status_id)
       read { |db| StatusGraphQueries::MentionsForStatus.call(db, status_id:) }.map { |row| instantiate(row.to_h) }
-    end
-
-    def each_for_account(account_id)
-      return enum_for(__method__, account_id) unless block_given?
-
-      query = StatusGraphQueries::MentionsByAccount
-      binds = { account_id: account_id, limit: 1000 }
-      loop do
-        rows = read { |db| query.call(db, **binds) }
-        rows.each { |row| yield instantiate(row.to_h) }
-        break if rows.size < binds[:limit]
-
-        query = StatusGraphQueries::MentionsByAccount.variant(:after)
-        binds[:after_id] = rows.last.id
-      end
     end
 
     def latest
@@ -141,57 +112,42 @@ class Mention
     account&.acct
   end
 
-  def save(**options)
-    validate = options.fetch(:validate, true)
+  def save
+    return false if destroyed?
+
     now = Time.now.utc
     self.silent = false if self[:silent].nil?
     self.created_at ||= now
     self.updated_at = now
-    return false if validate && !valid?
+    return false unless valid?
 
     self.class.write do |db|
-      owner = status
-      author = account
-      persist_belongs_to_records!([author, owner])
-      self.account_id = author.id if author
-      self.status_id = owner.id if owner
-      binds = { account_id: account_id, status_id: status_id, silent: silent?,
-                created_at: created_at.getutc.floor(6), updated_at: updated_at.getutc.floor(6) }
-      row = if new_record?
-              StatusGraphQueries::InsertMention.call(db, **binds)
-            else
-              StatusGraphQueries::UpdateMention.call(db, id: id, **binds.except(:created_at))
-            end
+      if new_record?
+        author = account
+        owner = status
+        persist_belongs_to_records!([author, owner])
+        self.account_id = author.id
+        self.status_id = owner.id
+        row = StatusGraphQueries::InsertMention.call(db, account_id:, status_id:, silent: silent?,
+                                                    created_at: created_at.getutc.floor(6), updated_at: now.floor(6))
+      else
+        row = StatusGraphQueries::SetMentionSilence.call(db, id:, account_id:, status_id:, silent: silent?, updated_at: now.floor(6))
+      end
       next false unless row
 
       assign_attributes(row.to_h)
       mark_persisted
-      owner&.reset_active_mentions
+      @status&.reset_active_mentions
       true
     end
   rescue PG::Error => e
     Mastodon::Persistence.raise_pg_error(e)
   end
 
-  def save!(**)
-    raise Mastodon::Persistence::RecordInvalid, self unless save(**)
+  def save!
+    raise Mastodon::Persistence::RecordInvalid, self unless save
 
     true
-  end
-
-  def update(attributes)
-    assign_attributes(attributes)
-    save
-  end
-
-  def update!(attributes)
-    assign_attributes(attributes)
-    save!
-  end
-
-  def update_attribute(name, value)
-    public_send(:"#{name}=", value)
-    save(validate: false)
   end
 
   def destroy
@@ -199,8 +155,9 @@ class Mention
     return mark_destroyed unless persisted?
 
     self.class.write do |db, transaction|
+      next unless StatusGraphQueries::DeleteMention.call(db, id:, account_id:, status_id:)
+
       Notifications.remove_activity(self)
-      StatusGraphQueries::DeleteMention.call(db, id: id)
       @status&.reset_active_mentions
       mark_destroyed
       transaction.after_rollback do

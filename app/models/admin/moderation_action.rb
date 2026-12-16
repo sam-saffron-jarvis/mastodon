@@ -92,17 +92,27 @@ class Admin::ModerationAction < Admin::BaseAction
     representative_account = Account.representative
 
     ReportEvidence.for_review(status_ids).reverse_each do |status|
-      next if status.discarded? || !(status.with_media? || status.with_preview_card?)
+      next if status.account_id != target_account.id || status.discarded? || !(status.with_media? || status.with_preview_card?)
 
       authorize([:admin, status], :update?)
 
       if target_account.local?
         UpdateStatusService.new.call(status, representative_account.id, sensitive: true)
-      else
-        status.update(sensitive: true)
+      elsif !mark_remote_sensitive(status)
+        next
       end
 
       log_action(:update, status)
+    end
+  end
+
+  # Remote moderation is local metadata, not an edit by the remote author.
+  def mark_remote_sensitive(status)
+    Status.write do |db|
+      next false unless status.lock_for_edit(db) && (status.with_media? || status.with_preview_card?)
+
+      status.sensitive = true
+      status.save
     end
   end
 

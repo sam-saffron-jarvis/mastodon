@@ -46,7 +46,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
   describe '#call' do
     it 'caps a remote count without erasing an omitted observation or loading the previous stat', :aggregate_failures do
-      stat = status.create_status_stat!(favourites_count: 7, reblogs_count: 3, untrusted_favourites_count: 12, untrusted_reblogs_count: 15)
+      stat = StatusFixture.counts(StatusStat.new(status: status), favourites_count: 7, reblogs_count: 3, untrusted_favourites_count: 12, untrusted_reblogs_count: 15)
       status.preload_status_stat(stat)
       json['likes'] = { 'totalItems' => StatusStat::MAX_UNTRUSTED_COUNT + 1 }
       expect(StatusStat).not_to receive(:find_by).with(status_id: status.id)
@@ -294,7 +294,8 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
     context 'when receiving an edit older than the latest processed' do
       before do
         Posting::History.record!(status, at_time: status.created_at, rate_limit: false)
-        status.update!(text: 'Hello newer world', edited_at: Time.now.utc)
+        status.assign_attributes(text: 'Hello newer world', edited_at: Time.now.utc)
+        status.save!
         Posting::History.record!(status, rate_limit: false)
       end
 
@@ -336,7 +337,8 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       before do
-        status.update(ordered_media_attachment_ids: nil)
+        status.ordered_media_attachment_ids = nil
+        status.save!
         subject.call(status, json, json)
       end
 
@@ -548,7 +550,8 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
     context 'when originally with a poll' do
       before do
         poll = Fabricate(:poll, status: status)
-        status.update(preloadable_poll: poll)
+        status.preloadable_poll = poll
+        status.save!
       end
 
       it 'removes poll and records media change in edit' do

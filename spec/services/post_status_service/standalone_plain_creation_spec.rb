@@ -53,11 +53,11 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
     end
 
     it 'increments the live parent tuple and leaves unrelated counters unchanged', :aggregate_failures do
-      stat = parent.create_status_stat!(favourites_count: 7, reblogs_count: 4, quotes_count: 3, created_at: 1.day.ago, updated_at: 1.day.ago)
-      stat.update_columns(replies_count: -5, untrusted_favourites_count: -3, untrusted_reblogs_count: StatusStat::MAX_UNTRUSTED_COUNT + 1)
+      stat = StatusFixture.counts(StatusStat.new(status: parent), favourites_count: 7, reblogs_count: 4, quotes_count: 3, created_at: 1.day.ago, updated_at: 1.day.ago)
+      StatusFixture.raw_counts(stat, replies_count: -5, untrusted_favourites_count: -3, untrusted_reblogs_count: StatusStat::MAX_UNTRUSTED_COUNT + 1)
       original_time = stat.reload.created_at
       allow(Posting::Queries::IncrementStatusStatCount).to receive(:call).and_wrap_original do |update, db, **binds|
-        stat.update_columns(replies_count: 10, favourites_count: 8) if binds[:status_id] == parent.id
+        StatusFixture.raw_counts(stat, replies_count: 10, favourites_count: 8) if binds[:status_id] == parent.id
         update.call(db, **binds)
       end
 
@@ -76,7 +76,7 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
       account
       expect(Posting::Queries::InsertStatus).to receive(:call).once.and_call_original
       expect(Posting::Queries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: parent.id, replies_delta: 1, reblogs_delta: 0).once.and_wrap_original do |update, db, **binds|
-        on_separate_database_connection(ApplicationRecord) { StatusStat.create!(status: Status.find(parent.id), replies_count: 9) }
+        on_separate_database_connection(ApplicationRecord) { StatusFixture.counts(StatusStat.new(status: Status.find(parent.id)), replies_count: 9) }
         update.call(db, **binds)
       end
 
@@ -111,7 +111,8 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
       ApplicationRecord.transaction do
         status = publish(text: 'A rolled-back post #also_rolled_back')
         expect(Status.find(status.id)).to eq(status)
-        status.update!(text: 'Second save in the same transaction')
+        status.text = 'Second save in the same transaction'
+        status.save!
         expect(Status.find(status.id).text).to eq('Second save in the same transaction')
         expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.updated', 'Status', status.id)
         expect(account.reload.statuses_count).to eq(0)
@@ -124,6 +125,35 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
     expect(account.reload.statuses_count).to eq(0)
     expect(remaining).to eq('300')
     expect_no_publication
+  end
+
+  context 'when a second write rolls back to its savepoint' do
+    include_context 'with the standalone writer'
+
+    def post_then_fail_edit
+      status = Status.new(account:, text: 'Charged once', rate_limit: true)
+      status.save!
+      allow(Posting::Queries::UpdateStatus).to receive(:call).and_raise(Mastodon::Persistence::RecordNotUnique)
+      status.text = 'Rejected edit'
+      expect { status.save! }.to raise_error(Mastodon::Persistence::RecordNotUnique)
+      status.id
+    end
+
+    it 'keeps the charge for a committed post on the Rails writer' do
+      account
+      id = ApplicationRecord.transaction { post_then_fail_edit }
+
+      expect(Status.find(id).text).to eq('Charged once')
+      expect(remaining).to eq('299')
+    end
+
+    it 'keeps the charge for a committed post on the standalone writer' do
+      account
+      id = with_standalone_writer { |source| source.transaction { post_then_fail_edit } }
+
+      expect(Status.find(id).text).to eq('Charged once')
+      expect(remaining).to eq('299')
+    end
   end
 
   it 'publishes the correct status for two calls on one service after outer commit', :aggregate_failures do

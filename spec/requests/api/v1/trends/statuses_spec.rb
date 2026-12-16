@@ -85,7 +85,7 @@ RSpec.describe 'API V1 Trends Statuses' do
             status_stat.favourites_count = 0
             status_stat.untrusted_reblogs_count = 1_000_000_000
             status_stat.untrusted_favourites_count = 1_000_000_000
-            status_stat.save
+            StatusFixture.counts(status_stat)
           end
           real_remote_account = Fabricate(:account, domain: 'other.com')
           real_status = Fabricate(:status, account: real_remote_account, text: 'I make real friends online', trendable: true, language: 'en')
@@ -94,7 +94,7 @@ RSpec.describe 'API V1 Trends Statuses' do
             status_stat.favourites_count = 10
             status_stat.untrusted_reblogs_count = 10
             status_stat.untrusted_favourites_count = 10
-            status_stat.save
+            StatusFixture.counts(status_stat)
           end
           Trends.statuses.add(fake_status, 100)
           Trends.statuses.add(real_status, 101)

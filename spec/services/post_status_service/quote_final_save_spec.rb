@@ -71,7 +71,7 @@ RSpec.describe Quotes::Creation, '.save_final!', :clean_committed_records, use_t
   end
 
   it 'preserves an independently changed status when the final save is clean', :aggregate_failures do
-    Status.find(status.id).update_columns(text: 'Concurrent edit')
+    StatusFixture.write_row(Status.find(status.id), text: 'Concurrent edit')
 
     described_class.save_final!(status)
 
@@ -95,7 +95,7 @@ RSpec.describe Quotes::Creation, '.save_final!', :clean_committed_records, use_t
   end
 
   it 'validates even when there are no dirty attributes and leaves the committed quote intact on failure', :aggregate_failures do
-    status.update_columns(text: 'a' * (StatusLengthValidator::MAX_CHARS + 1))
+    StatusFixture.write_row(status, text: 'a' * (StatusLengthValidator::MAX_CHARS + 1))
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     expect(Posting::Queries::UpdateStatus).not_to receive(:call)
 

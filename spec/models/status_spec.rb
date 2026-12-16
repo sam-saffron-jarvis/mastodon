@@ -63,7 +63,7 @@ RSpec.describe Status do
       expect(Posting::FederatedUri.find_by_author(remote.id, status.uri)).to eq(status)
       expect(Posting::FederatedUri.find_by_author(alice.id, status.uri)).to be_nil
 
-      status.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(status, deleted_at: Time.current)
       expect(Posting::FederatedUri.find_by_author(remote.id, status.uri)).to be_nil
     end
   end
@@ -73,7 +73,7 @@ RSpec.describe Status do
       expect(described_class.find_for_account!(alice.id, subject.id.to_s)).to eq(subject)
       expect { described_class.find_for_account!(bob.id, subject.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
 
-      subject.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(subject, deleted_at: Time.current)
       expect { described_class.find_for_account!(alice.id, subject.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(described_class.find_including_discarded!(subject.id)).to eq(subject)
     end
@@ -83,14 +83,14 @@ RSpec.describe Status do
     it 'ignores discarded statuses and statuses from another account', :aggregate_failures do
       expect(described_class.account_has_statuses?(subject.account_id)).to be(true)
       other
-      subject.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(subject, deleted_at: Time.current)
       expect(described_class.account_has_statuses?(subject.account_id)).to be(false)
     end
   end
 
   describe '.purge_ids' do
     it 'purges only selected ids even when already discarded', :aggregate_failures do
-      subject.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(subject, deleted_at: Time.current)
       unrelated = other
 
       expect(described_class.purge_ids([subject.id])).to eq(1)
@@ -157,9 +157,13 @@ RSpec.describe Status do
     it 'updates only dirty columns from a stale status instance', :aggregate_failures do
       original = subject
       stale = described_class.find(original.id)
-      original.update!(spoiler_text: 'Other editor’s warning')
+      original.spoiler_text = 'Other editor’s warning'
+      original.save!
 
-      stale.update!(text: 'Changed text')
+      expect(stale.changed?).to be(false)
+      stale.text = 'Changed text'
+      expect(stale.changed?).to be(true)
+      stale.save!
 
       expect(stale).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning', changed?: false)
       expect(original.reload).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning')
@@ -168,7 +172,7 @@ RSpec.describe Status do
     it 'rejects raw updates to non-writable fields without a statement' do
       original = subject
       expect(Posting::Queries::UpdateStatus).not_to receive(:call)
-      expect { original.update_columns(created_at: 1.day.ago) }.to raise_error(ArgumentError, 'Unsupported status columns')
+      expect { Posting::Rows.update(nil, original, [:created_at]) }.to raise_error(ArgumentError, 'Unsupported status columns')
     end
   end
 
@@ -184,7 +188,8 @@ RSpec.describe Status do
     end
 
     it 'returns true if a URI is set and `local` is true' do
-      subject.update(uri: 'example.com', local: true)
+      subject.assign_attributes(uri: 'example.com', local: true)
+      subject.save!
       expect(subject.local?).to be true
     end
   end
@@ -346,7 +351,7 @@ RSpec.describe Status do
       alice.update(domain: 'example.com')
       subject.status_stat.tap do |status_stat|
         status_stat.untrusted_reblogs_count = 0
-        status_stat.save
+        StatusFixture.counts(status_stat)
       end
       subject.save
     end
@@ -413,7 +418,7 @@ RSpec.describe Status do
       alice.update(domain: 'example.com')
       subject.status_stat.tap do |status_stat|
         status_stat.untrusted_favourites_count = 0
-        status_stat.save
+        StatusFixture.counts(status_stat)
       end
       subject.save
     end
@@ -518,7 +523,8 @@ RSpec.describe Status do
 
     context 'when ordered_media_attachment_ids is set' do
       before do
-        status.update!(ordered_media_attachment_ids: [first_attachment.id, second_attachment.id, last_attachment.id, extra_attachment.id])
+        status.ordered_media_attachment_ids = [first_attachment.id, second_attachment.id, last_attachment.id, extra_attachment.id]
+        status.save!
       end
 
       it 'returns up to MEDIA_ATTACHMENTS_LIMIT attachments in the expected order' do
@@ -534,7 +540,7 @@ RSpec.describe Status do
     it 'returns only kept boosts of the status', :aggregate_failures do
       Fabricate(:status, reblog: Fabricate(:status))
       discarded = Fabricate(:status, reblog: original)
-      discarded.update_column(:deleted_at, Time.current)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
 
       expect(original.reblogs).to contain_exactly(reblog)
       expect(reblog.reblogs).to be_empty
@@ -743,7 +749,7 @@ RSpec.describe Status do
       it 'creates new conversation for stand-alone status' do
         new_status = nil
         expect do
-          new_status = described_class.create(account: alice, text: 'First')
+          new_status = described_class.new(account: alice, text: 'First').tap(&:save!)
         end.to change(Conversation, :count).by(1)
 
         expect(new_status.conversation_id).to_not be_nil
@@ -752,13 +758,13 @@ RSpec.describe Status do
 
       it 'keeps conversation of parent node' do
         parent = Fabricate(:status, text: 'First')
-        expect(described_class.create(account: alice, thread: parent, text: 'Response').conversation_id).to eq parent.conversation_id
+        expect(described_class.new(account: alice, thread: parent, text: 'Response').tap(&:save!).conversation_id).to eq parent.conversation_id
       end
 
       it 'joins the original conversation when replying to a boost', :aggregate_failures do
         original = Fabricate(:status, account: bob)
         boost = ReblogService.new.call(alice, original)
-        reply = described_class.create!(account: alice, thread: boost, text: 'Reply to the original')
+        reply = described_class.new(account: alice, thread: boost, text: 'Reply to the original').tap(&:save!)
 
         expect(reply.reload).to have_attributes(in_reply_to_id: original.id, in_reply_to_account_id: bob.id,
                                                 conversation_id: original.conversation_id, reply: true)
@@ -767,18 +773,18 @@ RSpec.describe Status do
 
     describe 'Setting the `local` flag correctly' do
       it 'sets `local` to true for status by local account' do
-        expect(described_class.create(account: alice, text: 'foo').local).to be true
+        expect(described_class.new(account: alice, text: 'foo').tap(&:save!).local).to be true
       end
 
       it 'sets `local` to false for status by remote account' do
         alice.update(domain: 'example.com')
-        expect(described_class.create(account: alice, text: 'foo').local).to be false
+        expect(described_class.new(account: alice, text: 'foo').tap(&:save!).local).to be false
       end
     end
 
     describe 'after_create' do
       it 'saves ActivityPub uri as uri for local status' do
-        status = described_class.create(account: alice, text: 'foo')
+        status = described_class.new(account: alice, text: 'foo').tap(&:save!)
         status.reload
         expect(status.uri).to start_with('https://')
       end

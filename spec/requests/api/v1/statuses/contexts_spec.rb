@@ -37,7 +37,11 @@ RSpec.describe 'API V1 Statuses Contexts' do
         allow(Status).to receive(:instantiate).and_call_original
         allow(NativeStatusContextQueries::MemberStatuses).to receive(:call).and_wrap_original do |query, *args, **params|
           query.call(*args, **params).tap do |members|
-            reply.update!(text: 'Later private edit', visibility: :private) if members.key?(reply.id)
+            next unless members.key?(reply.id)
+
+            reply.text = 'Later private edit'
+            reply.visibility = :private
+            reply.save!
           end
         end
 

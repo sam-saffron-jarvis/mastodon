@@ -32,7 +32,7 @@ RSpec.describe 'Home', :inline_jobs do
         ReblogService.new.call(bob, reblogged)
         # TODO: use PostStatusService argument when available rather than manually creating quote
         quoting = PostStatusService.new.call(bob, text: 'Self-quote from bob.')
-        Quote.create!(status: quoting, quoted_status: quoted, state: :accepted)
+        Quote.new(status: quoting, quoted_status: quoted, state: :accepted).tap(&:save!)
         PostStatusService.new.call(ana, text: 'New toot from ana.')
       end
 

@@ -27,7 +27,7 @@ RSpec.describe ActivityPub::Activity::Remove do
       end
 
       before do
-        StatusPin.create!(account: sender, status: status)
+        StatusPins.pin!(account: sender, status_id: status.id)
       end
 
       it 'removes a pin' do

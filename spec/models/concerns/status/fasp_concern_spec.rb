@@ -57,7 +57,7 @@ RSpec.describe Status, feature: :fasp do
     before do
       # Create status and clear sidekiq queues to only catch
       # jobs queued due to the update
-      status
+      status.text = 'A revised post'
       Sidekiq::Worker.clear_all
     end
 
@@ -69,7 +69,7 @@ RSpec.describe Status, feature: :fasp do
         let(:visibility) { :public }
 
         it 'queues a job to notify provider' do
-          expect { status.touch }.to enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
+          expect { status.save! }.to enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
         end
       end
 
@@ -78,7 +78,7 @@ RSpec.describe Status, feature: :fasp do
 
         it 'does not queue a job' do
           expect do
-            status.touch
+            status.save!
           end.to_not enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
         end
       end
@@ -89,7 +89,7 @@ RSpec.describe Status, feature: :fasp do
       let(:status) { Fabricate(:status, account:) }
 
       it 'does not queue a job' do
-        expect { status.touch }.to_not enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
+        expect { status.save! }.to_not enqueue_sidekiq_job(Fasp::AnnounceContentLifecycleEventWorker)
       end
     end
   end
@@ -100,7 +100,7 @@ RSpec.describe Status, feature: :fasp do
     before do
       # Create status and clear sidekiq queues to only catch
       # jobs queued due to the update
-      status
+      status.text = 'A revised post'
       Sidekiq::Worker.clear_all
     end
 

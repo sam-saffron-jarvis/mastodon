@@ -172,14 +172,14 @@ RSpec.describe Account do
       expect(AccountModerationNote.about_account(owner.id)).not_to be_empty
       expect(AccountDomainBlock.blocked_exact?(owner.id, 'blocked.example')).to be(true)
       expect(AccountStatusesCleanupPolicy.for_account(owner.id)).to be_present
-      expect(StatusPin.count_for_account(owner.id)).to eq(1)
+      expect(StatusPins.count_for_account(owner.id)).to eq(1)
       expect(AccountMigration.find(migration.id)).to be_present
 
       allow(AccountQueries::Delete).to receive(:call).and_call_original
       owner.destroy!
       expect(AccountDomainBlock.blocked_exact?(owner.id, 'blocked.example')).to be(false)
       expect(AccountStatusesCleanupPolicy.for_account(owner.id)).to be_nil
-      expect(StatusPin.count_for_account(owner.id)).to eq(0)
+      expect(StatusPins.count_for_account(owner.id)).to eq(0)
       expect { AccountMigration.find(migration.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
       [[owner, other], [other, owner]].each do |author, target|
         expect(AccountNote.find_pair(author.id, target.id)).to be_nil
