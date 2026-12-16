@@ -536,6 +536,7 @@ class User
     @saved_changes = {} unless @new_record
     @settings = nil
     @replace_settings = false
+    @settings_rollbacks = []
     @destroyed = false
     @preloaded = {}
     super()
@@ -992,25 +993,54 @@ class User
                  edits = @settings.edits
                  previous.as_json.merge(edits).reject { |key, value| value.nil? && edits.key?(key) }
                end
-      snapshot = [@original_attributes, @saved_changes, @settings, @replace_settings, self[:settings], updated_at]
-      restore = proc do
-        @original_attributes, @saved_changes, @settings, @replace_settings, draft, timestamp = snapshot
-        self[:settings] = draft
-        self.updated_at = timestamp
-      end
-      transaction.after_rollback(&restore)
+      merged = UserSettings.new(values)
+      payload = values == previous.as_json ? stored : UserSettingsSerializer.dump(merged)
+      restore = track_settings_rollback(transaction)
 
       @original_attributes = @original_attributes.merge('settings' => stored)
-      @settings = UserSettings.new(values)
-      self[:settings] = values == previous.as_json ? stored : UserSettingsSerializer.dump(@settings)
+      @settings = merged
+      @replace_settings = false
+      self[:settings] = payload
       if write_record_update(clear_reset_token:)
         schedule_own_feed_rebuild(transaction, previous, @settings)
         true
       else
-        restore.call
+        rollback_settings_through(restore)
         false
       end
     end
+  end
+
+  def track_settings_rollback(transaction)
+    original, saved, draft, replacement, raw, timestamp = @original_attributes, @saved_changes, @settings, @replace_settings, self[:settings], updated_at
+    restore = proc do
+      @original_attributes = original
+      @saved_changes = saved
+      self.updated_at = timestamp
+
+      # A later full replacement supersedes any earlier edits. Otherwise keep
+      # the later draft's touched keys (even removals), not its stored baseline.
+      unless @replace_settings
+        draft.merge_edits!(@settings.edits)
+        @settings = draft
+        @replace_settings = replacement
+        self[:settings] = replacement ? UserSettingsSerializer.dump(draft) : raw
+      end
+    end
+
+    @settings_rollbacks << restore
+    transaction.after_commit { @settings_rollbacks.delete(restore) }
+    transaction.after_rollback { rollback_settings_through(restore) }
+    restore
+  end
+
+  def rollback_settings_through(restore)
+    index = @settings_rollbacks.index(restore)
+    return unless index
+
+    # Savepoint callbacks can run oldest first. Unwind only the rolled-back
+    # suffix, newest first, so the earliest snapshot restores the baseline.
+    @settings_rollbacks.slice!(index..).reverse_each(&:call)
   end
 
   def write_record_update(clear_reset_token:)
@@ -1035,7 +1065,7 @@ class User
     true
   end
 
-  private :save_settings_change, :write_record_update
+  private :save_settings_change, :track_settings_rollback, :rollback_settings_through, :write_record_update
 
   def persist_update(columns)
     raise ArgumentError, 'cannot change the ID of a persisted user' if will_save_change_to_id?

@@ -762,6 +762,73 @@ RSpec.describe User do
       expect(user.settings.display_own_posts).to be false
       expect(described_class.find(user.id).settings.display_own_posts).to be true
     end
+
+    it 'retries all settings edits after two saves in one rolled-back transaction', :aggregate_failures do
+      user = Fabricate(:user)
+      MultiMergeIntoOwnHomeWorker.clear
+
+      with_standalone_writer do |source|
+        source.transaction do
+          user.update_preferences(settings_attributes: { display_own_posts: false }, raise_error: true)
+          user.update_preferences(settings_attributes: { display_own_boosts: true }, raise_error: true)
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(user.saved_change_to_settings?).to be false
+        expect(user.settings).to have_attributes(display_own_posts: false, display_own_boosts: true)
+        expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+        expect(described_class.find(user.id).settings.as_json).to be_empty
+        described_class.find(user.id).update!(settings_attributes: { default_language: 'fr' })
+        user.save!
+      end
+
+      expect(user.reload.settings.as_json).to eq(display_own_posts: false, display_own_boosts: true, default_language: 'fr')
+    end
+
+    it 'keeps later edits when an inner savepoint and then the outer transaction roll back', :aggregate_failures do
+      user = Fabricate(:user, settings: { default_language: 'en' }).reload
+
+      with_standalone_writer do |source|
+        source.transaction do
+          user.update!(settings_attributes: { display_own_posts: false, default_language: 'fr' })
+          source.transaction(requires_new: true) do
+            user.settings[:default_language] = nil
+            user.save!
+            raise Mastodon::Persistence::Rollback
+          end
+
+          expect(user.saved_change_to_settings?).to be true
+          expect(described_class.find(user.id).settings.default_language).to eq('fr')
+          expect(user.settings.default_language).to be_nil
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(user.saved_change_to_settings?).to be false
+        expect(described_class.find(user.id).settings.as_json).to eq(default_language: 'en')
+        user.save!
+      end
+
+      expect(user.reload.settings.as_json).to eq(display_own_posts: false)
+    end
+
+    it 'keeps a later full replacement and subsequent edits when retrying after rollback', :aggregate_failures do
+      user = Fabricate(:user, settings: { default_language: 'en' }).reload
+
+      with_standalone_writer do |source|
+        source.transaction do
+          user.update!(settings_attributes: { email_subscriptions: true })
+          user.update!(settings: { display_own_posts: false })
+          user.update!(settings_attributes: { display_own_boosts: true })
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(user.saved_change_to_settings?).to be false
+        expect(described_class.find(user.id).settings.as_json).to eq(default_language: 'en')
+        user.save!
+      end
+
+      expect(user.reload.settings.as_json).to eq(display_own_posts: false, display_own_boosts: true)
+    end
   end
 
   describe '#setting_default_privacy' do

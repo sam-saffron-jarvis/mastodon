@@ -101,6 +101,18 @@ class UserSettings
     @edits[definition.key] = @original_hash[definition.key]
   end
 
+  # Apply already-typed edits, including nil removals, when restoring a draft.
+  def merge_edits!(edits)
+    edits.each do |key, value|
+      if value.nil?
+        @original_hash.delete(key)
+      else
+        @original_hash[key] = value
+      end
+    end
+    @edits.merge!(edits)
+  end
+
   def update(params)
     params.each do |k, v|
       self[k] = v unless v.nil?
