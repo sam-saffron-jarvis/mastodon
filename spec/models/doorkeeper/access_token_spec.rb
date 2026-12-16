@@ -55,6 +55,38 @@ RSpec.describe Doorkeeper::AccessToken do
     it { is_expected.to validate_presence_of(:token) }
   end
 
+  describe 'credential generation' do
+    it 'passes typed generator inputs and stores only transformed credentials', :aggregate_failures do
+      owner = Fabricate(:user)
+      application = Fabricate(:application, scopes: 'read write')
+      timestamp = 1.minute.ago.floor(6)
+      generator = Class.new { def self.generate(_attributes); end }
+      stub_const('TestOAuthTokenGenerator', generator)
+      strategy = Doorkeeper::SecretStoring::Sha256Hash
+      allow(Doorkeeper.config).to receive_messages(access_token_generator: 'TestOAuthTokenGenerator', token_secret_strategy: strategy, custom_access_token_attributes: ['last_used_at'])
+      allow(generator).to receive(:generate).and_return('generated-access-secret')
+
+      token = described_class.create!(application:, resource_owner_id: owner.id, scopes: 'read write', created_at: timestamp, expires_in: 60, last_used_at: timestamp, use_refresh_token: true)
+
+      expect(generator).to have_received(:generate).with(application:, resource_owner_id: owner.id, scopes: Doorkeeper::OAuth::Scopes.from_string('read write'), created_at: timestamp, expires_in: 60, 'last_used_at' => timestamp)
+      expect(token.plaintext_token).to eq('generated-access-secret')
+      expect(token.token).to eq(strategy.transform_secret(token.plaintext_token))
+      expect(token.plaintext_refresh_token).to be_present
+      expect(token.refresh_token).to eq(strategy.transform_secret(token.plaintext_refresh_token))
+      expect(described_class.by_token(token.plaintext_token).plaintext_token).to be_nil
+      expect(described_class.by_refresh_token(token.plaintext_refresh_token).plaintext_refresh_token).to be_nil
+    end
+
+    it 'uses the built-in credential generator when saving without validation' do
+      allow(Doorkeeper.config).to receive(:access_token_generator).and_return('MissingOAuthTokenGenerator')
+      token = described_class.new(use_refresh_token: true)
+
+      token.save!(validate: false)
+
+      expect(token.reload).to have_attributes(token: be_present, refresh_token: be_present)
+    end
+  end
+
   describe 'access token retention' do
     it 'deletes expired tokens in batches without expiring the boundary itself', :aggregate_failures do
       freeze_time do

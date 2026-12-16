@@ -4,7 +4,7 @@ require 'ipaddr'
 
 module Doorkeeper
   # Plain ActiveModel value object replacing Doorkeeper's ActiveRecord
-  # AccessToken model. All SQL lives in DoorkeeperQueries::AccessTokenQueries.
+  # AccessToken model. Business workflows live under OAuthTokens.
   class AccessToken
     extend PlainModelTransaction
     include ActiveModel::Model
@@ -590,10 +590,7 @@ module Doorkeeper
         @raw_token = Doorkeeper::OAuth::Helpers::UniqueToken.generate
         self.class.secret_strategy.store_secret(self, :token, @raw_token)
       end
-      if use_refresh_token? && refresh_token.blank?
-        @raw_refresh_token = Doorkeeper::OAuth::Helpers::UniqueToken.generate
-        self.class.secret_strategy.store_secret(self, :refresh_token, @raw_refresh_token)
-      end
+      generate_refresh_token if use_refresh_token? && refresh_token.blank?
       row = self.class.write { |db| OAuthTokens::Rows.insert(db, self) }
       self.id = row.id
       self.created_at = row.created_at
@@ -621,7 +618,7 @@ module Doorkeeper
 
     def generate_token
       self.created_at ||= Time.now.utc
-      @raw_token = token_generator.generate(attributes_for_token_generator)
+      @raw_token = OAuthTokens::Issuance.generate_access_secret(self)
       self.class.secret_strategy.store_secret(self, :token, @raw_token)
       @raw_token
     end
@@ -629,30 +626,6 @@ module Doorkeeper
     def generate_refresh_token
       @raw_refresh_token = Doorkeeper::OAuth::Helpers::UniqueToken.generate
       self.class.secret_strategy.store_secret(self, :refresh_token, @raw_refresh_token)
-    end
-
-    def attributes_for_token_generator
-      {
-        resource_owner_id: resource_owner_id,
-        scopes: scopes,
-        application: application,
-        expires_in: expires_in,
-        created_at: created_at,
-      }.tap do |attributes|
-        Doorkeeper.config.custom_access_token_attributes.each do |attribute_name|
-          attributes[attribute_name] = public_send(attribute_name) if respond_to?(attribute_name)
-        end
-      end
-    end
-
-    def token_generator
-      generator_name = Doorkeeper.config.access_token_generator
-      generator = generator_name.constantize
-      return generator if generator.respond_to?(:generate)
-
-      raise Doorkeeper::Errors::UnableToGenerateToken, "#{generator} does not respond to `.generate`."
-    rescue NameError
-      raise Doorkeeper::Errors::TokenGeneratorNotFound, "#{generator_name} not found"
     end
 
     def validate_token_uniqueness
