@@ -434,8 +434,6 @@ module Mastodon
         WebauthnCredentialQueries::DeleteByUser
         SessionActivationQueries::Insert
         SessionActivationQueries::RecordActivity SessionActivationQueries::LockForPushReplacement SessionActivationQueries::SetPushSubscription
-        SessionActivationQueries::InsertWithId
-        SessionActivationQueries::UpdateAll
         SessionActivationQueries::DestroySelected
         SessionActivationQueries::DestroyOwnedToken
         SessionActivationQueries::DestroyOwnedSubscription

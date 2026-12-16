@@ -54,9 +54,14 @@ RSpec.describe 'Cookie custom emoji session reads', :clean_committed_records, us
     expect(user.account.reload).to be_suspended
   end
 
-  it 'preserves the independent session tracking update', :aggregate_failures do
+  it 'records activity from the independent cookie tracking read', :aggregate_failures do
     activation = user.session_activations.sole
-    travel_to(2.days.ago) { activation.save! }
+    # Age the activation, not the signed cookie or the Warden login.
+    ApplicationRecord.with_connection do |connection|
+      session_id = connection.quote(activation.id)
+      observed_at = connection.quote(2.days.ago)
+      connection.update("UPDATE session_activations SET updated_at = #{observed_at} WHERE id = #{session_id}")
+    end
     expect(activation.reload.updated_at).to be < 1.day.ago
     expect(NativeCustomEmojiQueries::TrackingActivation).to receive(:call).with(anything, session_id: activation.session_id).once.and_call_original
 
@@ -64,6 +69,14 @@ RSpec.describe 'Cookie custom emoji session reads', :clean_committed_records, us
 
     expect(response).to have_http_status(:ok)
     expect(activation.reload.updated_at).to be > 1.minute.ago
+  end
+
+  it 'does not write activity for a recently used session' do
+    expect(SessionActivationQueries::RecordActivity).not_to receive(:call)
+
+    read_catalog
+
+    expect(response).to have_http_status(:ok)
   end
 
   def read_catalog
@@ -78,19 +91,5 @@ RSpec.describe 'Cookie custom emoji session reads', :clean_committed_records, us
         on_separate_database_connection(Account) { AccountInterposition.suspend(account_id) }
       end
     end
-  end
-
-  it 'records activity through the independent cookie tracking read after the session ages', :aggregate_failures do
-    activation = user.session_activations.sole
-    attributes = activation.attributes.symbolize_keys.except(:created_at)
-    SessionActivation.write do |db|
-      SessionActivationQueries::UpdateAll.call(db, **attributes.merge(updated_at: 2.days.ago))
-    end
-    expect(NativeCustomEmojiQueries::TrackingActivation).to receive(:call).with(anything, session_id: activation.session_id).once.and_call_original
-
-    read_catalog
-
-    expect(response).to have_http_status(:ok)
-    expect(activation.reload.updated_at).to be > 1.minute.ago
   end
 end

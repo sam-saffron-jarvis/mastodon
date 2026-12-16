@@ -1265,12 +1265,6 @@ class User
   end
   protected :persist_disabled_two_factor!
 
-  def web_push_subscription(session)
-    return nil if session.nil?
-
-    session.web_push_subscription
-  end
-
   def invite_code=(code)
     self.invite = Invite.lookup_code(code) if code.present?
     @invite_code = code

@@ -12,7 +12,6 @@ module SessionActivationQueries
     SELECT to_jsonb(s) AS attributes FROM session_activations s
     WHERE s.user_id = :user_id ORDER BY s.updated_at DESC, s.id DESC
   SQL
-  ExistsSession = value 'SELECT 1 AS one FROM session_activations WHERE session_id = :session_id LIMIT 1'
   ExistsOwnedSession = value 'SELECT 1 AS one FROM session_activations WHERE session_id = :session_id AND user_id = :user_id LIMIT 1'
 
   RevocationByCookie = many 'SELECT id, user_id FROM session_activations WHERE session_id = :session_id'
@@ -35,17 +34,6 @@ module SessionActivationQueries
     INSERT INTO session_activations (ip, user_agent, created_at, updated_at, access_token_id, session_id, user_id, web_push_subscription_id)
     VALUES (:ip, :user_agent, :created_at, :updated_at, :access_token_id, :session_id, :user_id, :web_push_subscription_id)
     RETURNING id, created_at, updated_at
-  SQL
-  InsertWithId = one <<~SQL
-    INSERT INTO session_activations (id, ip, user_agent, created_at, updated_at, access_token_id, session_id, user_id, web_push_subscription_id)
-    VALUES (:id, :ip, :user_agent, :created_at, :updated_at, :access_token_id, :session_id, :user_id, :web_push_subscription_id)
-    RETURNING id, created_at, updated_at
-  SQL
-  UpdateAll = one <<~SQL
-    UPDATE session_activations SET ip = :ip::text::inet, user_agent = :user_agent, updated_at = :updated_at,
-      access_token_id = :access_token_id, session_id = :session_id, user_id = :user_id,
-      web_push_subscription_id = :web_push_subscription_id
-    WHERE id = :id RETURNING id, updated_at
   SQL
   RecordActivity = one <<~SQL
     UPDATE session_activations

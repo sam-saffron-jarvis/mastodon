@@ -14,7 +14,7 @@ module SessionTrackingConcern
   def set_session_activity
     return unless session_needs_update?
 
-    current_session.record_activity!
+    BrowserSessions.record_activity(current_session)
   end
 
   def session_needs_update?

@@ -26,7 +26,7 @@ Warden::Manager.after_fetch do |user, warden|
 
   if session
     remote_ip = warden.request.remote_ip
-    session.record_observed_ip!(remote_ip) if session.ip != remote_ip
+    BrowserSessions.observe_ip(session, remote_ip) if session.ip != remote_ip
 
     warden.cookies.signed['_session_id'] = {
       value: session_id,
@@ -80,7 +80,8 @@ module Devise
       end
 
       def authenticate!
-        resource = SessionActivation.for_cookie(session_cookie)&.user
+        activation = SessionActivation.for_cookie(session_cookie)
+        resource = User.find_by(id: activation.user_id) if activation
 
         unless resource
           cookies.delete('_session_id')

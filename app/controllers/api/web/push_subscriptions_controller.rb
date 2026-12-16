@@ -7,7 +7,7 @@ class Api::Web::PushSubscriptionsController < Api::Web::BaseController
   skip_forgery_protection only: :destroy
 
   def create
-    @push_subscription = active_session.replace_push_subscription!(**web_push_subscription_params)
+    @push_subscription = BrowserSessions.replace_push_subscription!(active_session, **web_push_subscription_params)
 
     render json: @push_subscription, serializer: REST::WebPushSubscriptionSerializer
   end

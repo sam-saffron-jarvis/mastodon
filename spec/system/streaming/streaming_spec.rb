@@ -85,7 +85,7 @@ RSpec.describe 'Streaming', :inline_jobs, :streaming do
       expect(streaming_client.status).to eq(101)
       expect(streaming_client.open?).to be(true)
 
-      session_activation.destroy!
+      BrowserSessions.revoke_owned!(user.id, session_activation.id)
 
       expect(streaming_client.wait_for(:closed).code).to be(1000)
       expect(streaming_client.open?).to be(false)

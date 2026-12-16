@@ -3,38 +3,18 @@
 require 'rails_helper'
 
 RSpec.describe SessionActivation do
-  it_behaves_like 'BrowserDetection'
+  it_behaves_like 'BrowserDetection', false
 
-  describe '.active?' do
-    subject { described_class.active?(id) }
-
-    context 'when id is absent' do
-      let(:id) { nil }
-
-      it 'returns nil' do
-        expect(subject).to be_nil
-      end
+  describe '.for_cookie' do
+    it 'returns no activation for an absent or unknown cookie' do
+      expect(described_class.for_cookie(nil)).to be_nil
+      expect(described_class.for_cookie('unknown')).to be_nil
     end
 
-    context 'when id is present' do
-      let(:id) { '1' }
-      let!(:session_activation) { Fabricate(:session_activation, session_id: id) }
+    it 'looks up an existing activation by its cookie value' do
+      activation = Fabricate(:session_activation)
 
-      context 'when id exists as session_id' do
-        it 'returns true' do
-          expect(subject).to be true
-        end
-      end
-
-      context 'when id does not exist as session_id' do
-        before do
-          session_activation.update!(session_id: '2')
-        end
-
-        it 'returns false' do
-          expect(subject).to be false
-        end
-      end
+      expect(described_class.for_cookie(activation.session_id)).to eq(activation)
     end
   end
 
@@ -55,6 +35,12 @@ RSpec.describe SessionActivation do
       expect { older.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect(Doorkeeper::AccessToken.find_by(id: older.access_token_id)).to be_nil
       expect(other_user.reload).to be_persisted
+    end
+
+    it 'stores an empty user agent if the request has none' do
+      session_id = BrowserSessions.activate(user.id, user_agent: nil, ip: nil)
+
+      expect(described_class.for_cookie(session_id).user_agent).to eq('')
     end
 
     it 'rolls back issuance and pruning together without disconnecting the old session', :aggregate_failures do
@@ -143,16 +129,25 @@ RSpec.describe SessionActivation do
     end
   end
 
-  describe '#record_activity!' do
+  describe 'recording activity' do
     it 'refreshes the timestamp without writing a stale IP back to the session', :aggregate_failures do
       activation = Fabricate(:session_activation, ip: '192.0.2.2', updated_at: 2.days.ago)
       stale_activation = described_class.for_cookie(activation.session_id)
 
-      activation.record_observed_ip!('192.0.2.3')
-      stale_activation.record_activity!
+      BrowserSessions.observe_ip(activation, '192.0.2.3')
+      BrowserSessions.record_activity(stale_activation)
 
       expect(activation.reload.updated_at).to be > 1.minute.ago
       expect(IPAddr.new(activation.ip).to_s).to eq('192.0.2.3')
+    end
+
+    it 'does not revive a session revoked after it was read', :aggregate_failures do
+      activation = Fabricate(:session_activation)
+      BrowserSessions.revoke_cookie(activation.session_id)
+
+      expect(BrowserSessions.record_activity(activation)).to be false
+      expect(BrowserSessions.observe_ip(activation, '192.0.2.3')).to be false
+      expect(described_class.for_cookie(activation.session_id)).to be_nil
     end
   end
 end

@@ -135,17 +135,10 @@ RSpec.describe 'API Web Push Subscriptions' do
     end
 
     context 'with a user who has a session with a prior subscription' do
-      before do
-        # Trigger creation of a `SessionActivation` for the user so that the
-        # prior_subscription setup and verification works as expected
-        get about_path
-      end
-
       let!(:prior_subscription) do
-        activation = user.session_activations.last
-        subscription = Fabricate(:web_push_subscription, user:, access_token: activation.access_token)
-        activation.update!(web_push_subscription: subscription)
-        subscription
+        post api_web_push_subscriptions_path, params: create_payload
+        expect(response).to have_http_status(:ok)
+        created_push_subscription
       end
 
       it 'destroys prior subscription when creating new one' do
@@ -155,6 +148,7 @@ RSpec.describe 'API Web Push Subscriptions' do
           .to have_http_status(200)
         expect { prior_subscription.reload }
           .to raise_error(ActiveRecord::RecordNotFound)
+        expect(user.session_activations.first.web_push_subscription).to eq(created_push_subscription)
       end
     end
 

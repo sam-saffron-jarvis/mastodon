@@ -66,10 +66,7 @@ module NativeCookieEmojiSession
     return unless rows
 
     activation = NativeApiAuth.instantiate(SessionActivation, rows.first&.attributes)
-    if activation
-      activation.user = user
-      env[KEY] = :owned
-    end
+    env[KEY] = :owned if activation
     [activation]
   end
 

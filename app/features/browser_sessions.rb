@@ -30,6 +30,37 @@ module BrowserSessions
     )
   end
 
+  def self.record_activity(session)
+    persist_activity(session, ip: nil, replace_ip: false)
+  end
+
+  def self.observe_ip(session, ip)
+    persist_activity(session, ip:, replace_ip: true)
+  end
+
+  def self.replace_push_subscription!(activation, endpoint:, key_auth:, key_p256dh:, standard:, data:)
+    id = activation.id
+    user_id = activation.user_id
+    subscription, activity_time = Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
+      session = SessionActivationQueries::LockForPushReplacement.call(db, id:, user_id:)
+      raise Mastodon::Persistence::RecordNotFound unless session&.access_token_id
+
+      # Take locks in the same order as revocation: session, then access token.
+      created = Web::PushSubscription.create!(user_id:, access_token_id: session.access_token_id, endpoint:, key_auth:, key_p256dh:, standard:, data:)
+      result = SessionActivationQueries::SetPushSubscription.call(db, id:, user_id:, access_token_id: session.access_token_id, subscription_id: created.id, attached_at: Time.current.floor(6))
+      raise Mastodon::Persistence::RecordNotFound unless result
+
+      if session.web_push_subscription_id
+        SessionActivationQueries::DestroyOwnedSubscription.call(db, subscription_id: session.web_push_subscription_id, user_id:)
+      end
+      [created, result.updated_at]
+    end
+
+    activation.web_push_subscription_id = subscription.id
+    activation.updated_at = activity_time
+    subscription
+  end
+
   def self.revoke_cookie(session_id)
     return if session_id.blank?
 
@@ -72,6 +103,20 @@ module BrowserSessions
       SessionActivationQueries::UpdateIpNullByIds.call(db, ids: batch.map(&:id), cutoff: before)
     end
   end
+
+  def self.persist_activity(session, ip:, replace_ip:)
+    row = Mastodon::Persistence.with_pg_errors do
+      Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        SessionActivationQueries::RecordActivity.call(db, id: session.id, user_id: session.user_id, ip:, replace_ip:, observed_at: Time.current.floor(6))
+      end
+    end
+    return false unless row
+
+    session.ip = row.ip
+    session.updated_at = row.updated_at
+    true
+  end
+  private_class_method :persist_activity
 
   def self.each_cleanup_batch(query, cutoff:)
     max_id = (2**63) - 1

@@ -238,7 +238,7 @@ module ApplicationHelper
 
     if user_signed_in? && current_user.functional?
       state_params[:settings]          = state_params[:settings].merge(WebSettings.fetch(current_user) || {})
-      state_params[:push_subscription] = current_account.user.web_push_subscription(current_session)
+      state_params[:push_subscription] = current_session&.web_push_subscription
       state_params[:current_account]   = current_account
       state_params[:token]             = current_session.token
       state_params[:admin]             = Account.find_local(Setting.site_contact_username.strip.gsub(/\A@/, ''))
