@@ -395,7 +395,7 @@ class Status
   end
 
   def mentions
-    @mentions ||= load_mentions
+    @mentions ||= Posting::Mentions.for_status(self)
   end
 
   def preload_mentions(records)
@@ -405,12 +405,7 @@ class Status
 
   def mentions=(records)
     records = Array(records).uniq
-    if persisted?
-      self.class.write do
-        (load_mentions - records).each(&:destroy)
-        records.each { |mention| persist_mention!(mention) }
-      end
-    end
+    Posting::Mentions.replace(self, records) if persisted?
     preload_mentions(records)
     preload_active_mentions(@mentions.reject(&:silent?))
     self
@@ -487,12 +482,7 @@ class Status
   def add_tag(tag)
     return tag if tags.include?(tag)
 
-    if persisted?
-      self.class.write do |db|
-        tag.save! if tag.new_record?
-        StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
-      end
-    end
+    Posting::Tags.add(id, tag) if persisted?
     tags << tag
     tag
   end
@@ -515,7 +505,7 @@ class Status
     records = Array(records)
     previous = tags
     preload_tags(records)
-    persist_tag_delta(previous, records) if persisted?
+    Posting::Tags.replace(id, previous:, current: records) if persisted?
     self
   end
 
@@ -1398,29 +1388,10 @@ class Status
   end
 
   def persist_children(db)
-    if @media_attachment_ids.present?
-      ids = Array(@media_attachment_ids).map(&:to_i).uniq
-      @media_attachment_ids = nil
-      StatusGraphQueries::AttachMediaAttachmentsByIds.call(db, ids: ids, status_id: id, updated_at: Time.now.utc.floor(6)) unless ids.empty?
-    end
-    Array(@media_attachments).each do |media|
-      next if media.nil? || media.destroyed?
-
-      if media.new_record?
-        media.status = self
-        media.account ||= account
-        media.save!
-        next
-      end
-      next if media.status_id == id
-
-      StatusGraphQueries::AttachMediaAttachment.variant(:timestamp).call(
-        db, id: media.id, status_id: id, updated_at: Time.now.utc.floor(6)
-      )
-      media.status_id = id
-      media.preload_status(self) if media.respond_to?(:preload_status)
-    end
-    @mentions&.each { |mention| persist_mention!(mention) unless mention.destroyed? }
+    attachment_ids = @media_attachment_ids
+    @media_attachment_ids = nil if attachment_ids.present?
+    Posting::Media.persist_for_status(db, self, attachment_ids:, attachments: @media_attachments)
+    Posting::Mentions.persist_assigned(self, @mentions.reject(&:destroyed?)) if @mentions
     if defined?(@tagged_objects) && @tagged_objects
       @tagged_objects.each do |tagged|
         next if tagged.destroyed? || tagged.persisted?
@@ -1429,46 +1400,14 @@ class Status
         tagged.save!
       end
     end
-    if @preloadable_poll && (!@preloadable_poll.persisted? || @preloadable_poll.status_id.nil?)
-      @preloadable_poll.account_id ||= account_id
-      @preloadable_poll.status_id = id
-      @preloadable_poll.save!
-      self.poll_id = @preloadable_poll.id
-      (@extra_attributes ||= {})['poll_id'] = poll_id
-      StatusGraphQueries::UpdateStatusPollId.call(db, id: id, poll_id: poll_id) if persisted?
-    end
+    Posting::PersistPoll.persist_for_status(db, self, @preloadable_poll)
     persist_pending_quote!(@pending_quote) if @pending_quote
     if defined?(@tags) && @tags
       @tags.each do |tag|
         next if tag.destroyed?
 
-        tag.save! if tag.new_record?
-        StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag.id)
+        Posting::Tags.link(db, id, tag)
       end
-    end
-  end
-
-  def load_mentions
-    return [] unless persisted?
-
-    Mention.for_status(id).each { |mention| mention.preload_status(self) }
-  end
-
-  def persist_mention!(mention)
-    return if mention.persisted? && mention.status_id == id && !mention.changes.key?('status_id')
-
-    mention.status = self
-    mention.save!
-  end
-
-  def persist_tag_delta(previous, current)
-    old_ids = previous.map(&:id).compact
-    new_ids = current.map(&:id).compact
-    removed = old_ids - new_ids
-    added = new_ids - old_ids
-    self.class.write do |db|
-      removed.each { |tag_id| StatusGraphQueries::RemoveStatusTag.call(db, status_id: id, tag_id: tag_id) }
-      added.each { |tag_id| StatusGraphQueries::AddStatusTag.call(db, status_id: id, tag_id: tag_id) }
     end
   end
 

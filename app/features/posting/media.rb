@@ -41,6 +41,31 @@ module Posting::Media
     current
   end
 
+  # After inserting the post row, link only the attachments that the caller
+  # actually loaded or assigned. A missing cache is not a second media read.
+  def persist_for_status(db, status, attachment_ids:, attachments:)
+    if attachment_ids.present?
+      ids = Array(attachment_ids).map(&:to_i).uniq
+      StatusGraphQueries::AttachMediaAttachmentsByIds.call(db, ids:, status_id: status.id, updated_at: Time.now.utc.floor(6)) unless ids.empty?
+    end
+
+    Array(attachments).each do |media|
+      next if media.nil? || media.destroyed?
+
+      if media.new_record?
+        media.status = status
+        media.account ||= status.account
+        media.save!
+      elsif media.status_id != status.id
+        StatusGraphQueries::AttachMediaAttachment.variant(:timestamp).call(
+          db, id: media.id, status_id: status.id, updated_at: Time.now.utc.floor(6)
+        )
+        media.status_id = status.id
+        media.preload_status(status) if media.respond_to?(:preload_status)
+      end
+    end
+  end
+
   def validate!(ids, attachments)
     validate_ids!(ids, attachments.map(&:id))
     validate_content!(attachments)

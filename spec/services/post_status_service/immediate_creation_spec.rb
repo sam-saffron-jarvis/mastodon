@@ -31,6 +31,19 @@ RSpec.describe Posting::Create do
     expect(media.reload.status_id).to eq(status.id)
   end
 
+  it 'does not relink already-owned uploads and polls on a later status save', :aggregate_failures do
+    status = described_class.call(account, attributes, allowed_mentions: nil, quoted_status: nil, visibility: :public)
+    poll_id = status.poll_id
+    expect(StatusGraphQueries::AttachMediaAttachment.variant(:timestamp)).not_to receive(:call)
+    expect(StatusGraphQueries::UpdateStatusPollId).not_to receive(:call)
+    expect(StatusGraphQueries::InsertPoll).not_to receive(:call)
+
+    status.update!(text: 'Edited with the same uploads and poll')
+
+    expect(status.reload.poll_id).to eq(poll_id)
+    expect(media.reload.status_id).to eq(status.id)
+  end
+
   it 'keeps a plain new post free of mentions and linked objects' do
     status = described_class.call(account, { text: '  Plain text  ' }, allowed_mentions: nil, quoted_status: nil, visibility: :public)
 
