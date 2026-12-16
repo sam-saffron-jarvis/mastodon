@@ -41,6 +41,16 @@ RSpec.describe Account do
     expect(account.fields.first.value).to eq('Excited')
   end
 
+  it 'hydrates stored attributes without importing private keys or search metadata', :aggregate_failures do
+    account = described_class.instantiate(id: 17, 'username' => 'alice', private_key: 'legacy private key', rank: 1)
+
+    expect(account).to be_persisted
+    expect(account).not_to be_changed
+    expect(account.username).to eq('alice')
+    expect(account.rank).to be_nil
+    expect(account.attributes).not_to include('private_key', 'rank')
+  end
+
   it 'hydrates existing references once, but keeps find strict about missing rows', :aggregate_failures do
     account = Fabricate(:account)
     missing = 9_223_372_036_854_775_807

@@ -24,16 +24,6 @@ class User
   include User::PamAuthenticable
   include User::SignInToken
 
-  COLUMN_NAMES = %w(
-    id account_id age_verified_at approved chosen_languages confirmation_sent_at
-    confirmation_token confirmed_at consumed_timestep created_at created_by_application_id
-    current_sign_in_at disabled email encrypted_password invite_id last_emailed_at
-    last_sign_in_at locale otp_backup_codes otp_required_for_login otp_secret
-    require_tos_interstitial reset_password_sent_at reset_password_token role_id settings
-    sign_in_count sign_in_token sign_in_token_sent_at sign_up_ip time_zone
-    unconfirmed_email updated_at webauthn_id
-  ).freeze
-
   READ_BATCH_SIZE = 1_000
 
   IGNORED_COLUMNS = %w(encrypted_otp_secret encrypted_otp_secret_iv encrypted_otp_secret_salt skip_sign_in_token).freeze
@@ -132,6 +122,9 @@ class User
   attribute :updated_at, :datetime
   attribute :webauthn_id, :string
 
+  COLUMN_NAMES = attribute_names.freeze
+
+  # Registration form attributes are not written to or hydrated from users.
   attribute :external, :boolean, default: false
   attribute :bypass_registration_checks, :boolean, default: false
   attribute :date_of_birth, :date
@@ -264,10 +257,8 @@ class User
     def instantiate(attributes)
       return if attributes.nil?
 
-      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
-      attrs = attrs.transform_keys(&:to_s).except(*IGNORED_COLUMNS)
       record = allocate
-      record.send(:init_from_row, attrs)
+      record.send(:init_from_row, attributes)
       record
     end
 
@@ -699,7 +690,8 @@ class User
     @new_record = false
     @destroyed = false
     @preloaded = {}
-    attributes.each do |key, value|
+    attributes.to_h.each do |name, value|
+      key = name.to_s
       next unless COLUMN_NAMES.include?(key)
 
       # Database rows already hold ciphertext for otp_secret.
@@ -728,7 +720,7 @@ class User
   private :raw_attribute
 
   def has_attribute?(name)
-    COLUMN_NAMES.include?(name.to_s) || %w(external bypass_registration_checks date_of_birth agreement website confirm_password).include?(name.to_s)
+    @attributes.key?(name.to_s)
   end
 
   def attributes
@@ -740,18 +732,11 @@ class User
   end
 
   def attributes_before_type_cast
-    COLUMN_NAMES.index_with do |name|
-      attribute = @attributes[name.to_s] if @attributes.respond_to?(:[])
-      attribute.respond_to?(:value_before_type_cast) ? attribute.value_before_type_cast : send(name)
-    end
+    COLUMN_NAMES.index_with { |name| @attributes[name].value_before_type_cast }
   end
 
   def attributes_for_database
-    attrs = {}
-    COLUMN_NAMES.each do |column|
-      attrs[column.to_sym] = raw_attribute(column)
-    end
-    attrs
+    COLUMN_NAMES.to_h { |column| [column.to_sym, raw_attribute(column)] }
   end
 
   def current_attributes(columns = COLUMN_NAMES)
@@ -883,7 +868,7 @@ class User
     row = self.class.read { |db| UserQueries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
 
-    init_from_row(row.user_attributes.to_h.transform_keys(&:to_s))
+    init_from_row(row.user_attributes)
     errors.clear
     self
   end

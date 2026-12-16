@@ -54,21 +54,6 @@ class Account
   SUSPENSION_ORIGINS = { 'local' => 0, 'remote' => 1 }.freeze
   ID_SCHEMES = { 'username_ap_id' => 0, 'numeric_ap_id' => 1 }.freeze
 
-  COLUMN_NAMES = %w(
-    id actor_type also_known_as attribution_domains avatar_content_type avatar_description
-    avatar_file_name avatar_file_size avatar_remote_url avatar_storage_schema_version
-    avatar_updated_at collections_url created_at discoverable display_name domain
-    feature_approval_policy featured_collection_url fields followers_url following_url
-    header_content_type header_description header_file_name header_file_size
-    header_remote_url header_storage_schema_version header_updated_at hide_collections
-    id_scheme inbox_url indexable last_webfingered_at locked memorial moved_to_account_id
-    note outbox_url protocol public_key requested_deletion_at requested_review_at
-    reviewed_at sensitized_at shared_inbox_url show_featured show_media show_media_replies
-    silenced_at suspended_at suspension_origin trendable updated_at uri url username
-  ).freeze
-
-  ATTRIBUTE_NAMES = COLUMN_NAMES
-
   class ArrayType < ActiveModel::Type::Value
     def cast(value)
       return nil if value.nil?
@@ -156,6 +141,9 @@ class Account
   attribute :uri, :string
   attribute :url, :string
   attribute :username, :string, default: ''
+  COLUMN_NAMES = attribute_names.freeze
+
+  # Search projection, not an accounts column.
   attribute :rank, :decimal
 
   PG_ERRORS = {
@@ -206,10 +194,8 @@ class Account
     def instantiate(attributes)
       return if attributes.nil?
 
-      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
-      attrs = attrs.transform_keys(&:to_s).except('private_key')
       record = allocate
-      record.send(:init_from_row, attrs)
+      record.send(:init_from_row, attributes)
       record
     end
 
@@ -422,7 +408,8 @@ class Account
     @new_record = false
     @destroyed = false
     @preloaded = {}
-    attributes.each do |key, value|
+    attributes.to_h.each do |name, value|
+      key = name.to_s
       next unless COLUMN_NAMES.include?(key)
 
       self[key] = value
@@ -656,7 +643,7 @@ class Account
     row = self.class.read { |db| AccountQueries::Find.call(db, id: id) }
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
 
-    init_from_row(row.account_attributes.to_h.transform_keys(&:to_s))
+    init_from_row(row.account_attributes)
     errors.clear
     self
   end

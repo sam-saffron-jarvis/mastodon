@@ -18,8 +18,21 @@ RSpec.describe User do
       user.reload
 
       expect(user.otp_secret).to eq '123123123'
-      expect(user.attributes_before_type_cast[:otp_secret]).to_not eq '123123123'
+      ciphertext = user.attributes_before_type_cast.fetch('otp_secret')
+      expect(ciphertext).not_to eq('123123123')
+      expect(Keypair.encryption_type.deserialize(ciphertext)).to eq('123123123')
     end
+  end
+
+  it 'keeps registration-only attributes out of persisted user hydration', :aggregate_failures do
+    user = described_class.instantiate('id' => 17, email: 'alice@example.com', agreement: true, skip_sign_in_token: true)
+
+    expect(user).to be_persisted
+    expect(user).not_to be_changed
+    expect(user.email).to eq('alice@example.com')
+    expect(user.agreement).to be_nil
+    expect(user.has_attribute?(:agreement)).to be true
+    expect(user.attributes).not_to include('agreement', 'skip_sign_in_token')
   end
 
   it 'distinguishes preloaded misses from a later lookup and expires them on reload', :aggregate_failures do
