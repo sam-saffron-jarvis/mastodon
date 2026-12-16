@@ -82,8 +82,12 @@ module BrowserSessions
     return 0 unless user_id
 
     UserSecurity.with_lock(user_id) do |db, transaction|
-      revoke_selected(db, transaction, SessionActivationQueries::AllUserRevocations.call(db, user_id:))
+      revoke_for_locked_user(db, transaction, user_id)
     end
+  end
+
+  def self.revoke_for_locked_user(db, transaction, user_id)
+    revoke_selected(db, transaction, SessionActivationQueries::AllUserRevocations.call(db, user_id:))
   end
 
   def self.revoke_others(user_id, session_id)

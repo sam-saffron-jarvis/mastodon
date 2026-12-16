@@ -28,5 +28,4 @@ module LoginActivityQueries
   SQL
   Delete = exec 'DELETE FROM login_activities WHERE id = :id'
   DeleteByIds = exec 'DELETE FROM login_activities WHERE id = ANY(:ids::bigint[]) AND created_at < :cutoff'
-  DeleteByUser = exec 'DELETE FROM login_activities WHERE user_id = :user_id'
 end

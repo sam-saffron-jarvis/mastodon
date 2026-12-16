@@ -72,10 +72,6 @@ class LoginActivity
       read { |db| LoginActivityQueries::CountForUserByOutcome.call(db, user_id:, success:) }
     end
 
-    def delete_for_user(user_id)
-      write { |db| LoginActivityQueries::DeleteByUser.call(db, user_id:) }
-    end
-
     def delete_expired(before:)
       max_id = (2**63) - 1
       loop do

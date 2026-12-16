@@ -425,7 +425,6 @@ module Mastodon
         LoginActivityQueries::Insert
         LoginActivityQueries::InsertWithId
         LoginActivityQueries::Delete
-        LoginActivityQueries::DeleteByUser
         LoginActivityQueries::DeleteByIds
         WebauthnCredentialQueries::AdvanceVerifiedSignCount
         WebauthnCredentialQueries::Insert
@@ -617,7 +616,6 @@ module Mastodon
         UserInviteRequestQueries::Insert
         UserInviteRequestQueries::InsertWithId
         UserInviteRequestQueries::Delete
-        UserInviteRequestQueries::DeleteByUser
       ).freeze,
       account_reach_filter_write: %w(
         AccountReachFilterQueries::Insert

@@ -42,10 +42,6 @@ class UserInviteRequest
       instantiate(row&.attributes)
     end
 
-    def delete_for_user(user_id)
-      write { |db| UserInviteRequestQueries::DeleteByUser.call(db, user_id:) }
-    end
-
     def create!(attributes = nil)
       record = new(attributes)
       record.save!

@@ -798,24 +798,10 @@ class User
   def destroy
     return false if @destroyed
 
-    cleanup_dependents
-    self.class.write { |db| UserQueries::Delete.call(db, id: id) }
+    UserSecurity::LoginAccess.remove!(id) if persisted?
     @destroyed = true
-    true
   end
-
-  def destroy!
-    destroy
-  end
-
-  def cleanup_dependents
-    LoginActivity.delete_for_user(id)
-    WebauthnCredential.remove_all_for_user(id)
-    BrowserSessions.revoke_all(id)
-    UserInviteRequest.delete_for_user(id)
-  rescue StandardError => e
-    Rails.logger.warn("user dependent cleanup failed: #{e.class}: #{e.message}")
-  end
+  alias destroy! destroy
 
   # ---------------------------------------------------------------------------
   # Validations

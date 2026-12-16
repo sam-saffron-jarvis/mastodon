@@ -16,5 +16,4 @@ module UserInviteRequestQueries
     RETURNING id, created_at, updated_at
   SQL
   Delete = exec 'DELETE FROM user_invite_requests WHERE id = :id'
-  DeleteByUser = exec 'DELETE FROM user_invite_requests WHERE user_id = :user_id'
 end
