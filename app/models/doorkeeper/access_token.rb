@@ -119,29 +119,7 @@ module Doorkeeper
         resource_owner_id = resource_owner_id_for(resource_owner)
         return if resource_owner && !resource_owner_id
 
-        limit = Doorkeeper.configuration.token_lookup_batch_size
-        binds = { application_id: application&.id, resource_owner_id:, limit: }
-        binds[:now] = Time.now.utc unless include_expired
-        best = nil
-        loop do
-          parts = []
-          parts << :unexpired unless include_expired
-          parts << :after if binds.key?(:after_id)
-          rows = read { |db| DoorkeeperQueries::AccessTokenQueries::AuthorizedCandidates.variant(*parts).call(db, **binds) }
-          break if rows.empty?
-
-          rows.each do |row|
-            token = instantiate(row.attributes)
-            next if best && best.created_at >= token.created_at
-            next unless scopes_match?(token.scopes, scopes, application&.scopes) && custom_attributes_match?(token, custom_attributes)
-
-            best = token
-          end
-          break if rows.size < limit
-
-          binds[:after_id] = rows.last.id
-        end
-        best
+        OAuthTokens::Reuse.match(self, application, scopes, owner_id: resource_owner_id, custom_attributes:, include_expired:)
       end
 
       def scopes_match?(token_scopes, param_scopes, app_scopes)

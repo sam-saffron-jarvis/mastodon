@@ -133,6 +133,38 @@ RSpec.describe Doorkeeper::AccessToken do
     expect(described_class.matching_token_for(app, 'n/a', scopes)).to be_nil
   end
 
+  it 'hydrates only the winner and keeps the lowest ID when creation times tie', :aggregate_failures do
+    allow(Doorkeeper.configuration).to receive(:token_lookup_batch_size).and_return(1)
+    app = Fabricate(:application, scopes: 'read write')
+    owner = Fabricate(:user)
+    timestamp = 1.minute.ago.floor(6)
+    args = { application: app, resource_owner_id: owner.id, created_at: timestamp, last_used_at: timestamp, last_used_ip: '192.0.2.123/24', use_refresh_token: true }
+    Fabricate(:access_token, **args, scopes: 'read')
+    first = Fabricate(:access_token, **args, scopes: 'write read').reload
+    Fabricate(:access_token, **args, scopes: 'read write')
+    scopes = Doorkeeper::OAuth::Scopes.from_string('read write')
+    allow(described_class).to receive(:instantiate).and_call_original
+
+    match = described_class.matching_token_for(app, owner, scopes)
+
+    expect(match).to eq(first)
+    expect(match.attributes).to eq(first.attributes)
+    expect(match).not_to have_changes_to_save
+    expect(described_class).to have_received(:instantiate).once
+  end
+
+  it 'matches configured custom attributes and distinguishes empty attributes from nil', :aggregate_failures do
+    app = Fabricate(:application, scopes: 'read')
+    older = Fabricate(:access_token, application: app, scopes: 'read', expires_in: 30, created_at: 2.minutes.ago)
+    newer = Fabricate(:access_token, application: app, scopes: 'read', expires_in: 60, created_at: 1.minute.ago)
+    scopes = Doorkeeper::OAuth::Scopes.from_string('read')
+    allow(Doorkeeper.config).to receive(:custom_access_token_attributes).and_return(['expires_in'])
+
+    expect(described_class.matching_token_for(app, nil, scopes, custom_attributes: nil)).to eq(newer)
+    expect(described_class.matching_token_for(app, nil, scopes, custom_attributes: {})).to be_nil
+    expect(described_class.matching_token_for(app, nil, scopes, custom_attributes: { 'expires_in' => 30 })).to eq(older)
+  end
+
   describe '#revoke' do
     let(:record) { Fabricate :access_token, revoked_at: 10.days.from_now }
 

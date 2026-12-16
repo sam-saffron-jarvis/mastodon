@@ -72,15 +72,6 @@ module DoorkeeperQueries
       WHERE t.application_id = :application_id AND t.resource_owner_id = :resource_owner_id
       ORDER BY t.id LIMIT 1
     SQL
-    AuthorizedCandidates = many <<~SQL.squish
-      SELECT t.id, to_jsonb(t) AS attributes FROM oauth_access_tokens t
-      WHERE t.application_id IS NOT DISTINCT FROM :application_id::bigint AND t.revoked_at IS NULL
-        AND (t.resource_owner_id = :resource_owner_id OR (t.resource_owner_id IS NULL AND :resource_owner_id::bigint IS NULL))
-        /*unexpired*/ /*after*/
-      ORDER BY t.id LIMIT :limit
-    SQL
-    AuthorizedCandidates.optional(:unexpired, 'AND (t.expires_in IS NULL OR t.created_at + MAKE_INTERVAL(secs => t.expires_in) >= :now)')
-      .optional(:after, 'AND t.id > :after_id')
     LastUsedByApplication = many <<~SQL.squish
       SELECT t.application_id AS application_id, MAX(t.last_used_at) AS last_used_at
       FROM oauth_access_tokens t
