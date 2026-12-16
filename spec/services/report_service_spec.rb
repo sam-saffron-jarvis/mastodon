@@ -40,6 +40,15 @@ RSpec.describe ReportService do
           .to have_been_made
       end
 
+      it 'does not carry forwarding domains across calls on the same service' do
+        first = subject.call(source_account, remote_account, forward: true, forward_to_domains: ['elsewhere.example'])
+        second = subject.call(source_account, remote_account, forward: true)
+
+        expect(first).not_to be_forwarded
+        expect(second).to be_forwarded
+        expect(a_request(:post, 'http://example.com/inbox')).to have_been_made.once
+      end
+
       context 'when reporting a reply on a different remote server' do
         let(:remote_thread_account) { Fabricate(:account, domain: 'foo.com', protocol: :activitypub, inbox_url: 'http://foo.com/inbox') }
         let(:reported_status) { Fabricate(:status, account: remote_account, thread: Fabricate(:status, account: remote_thread_account)) }
@@ -49,10 +58,12 @@ RSpec.describe ReportService do
         end
 
         context 'when forward_to_domains includes both the replied-to domain and the origin domain' do
-          it 'sends ActivityPub payload to both the author of the replied-to post and the reported user' do
-            subject.call(source_account, remote_account, status_ids: [reported_status.id], forward: forward, forward_to_domains: [remote_account.domain, remote_thread_account.domain])
+          it 'sends one serialized flag to both the author of the replied-to post and the reported user' do
+            allow(subject).to receive(:serialize_payload).and_call_original
+            report = subject.call(source_account, remote_account, status_ids: [reported_status.id], forward: forward, forward_to_domains: [remote_account.domain, remote_thread_account.domain])
             expect(a_request(:post, 'http://foo.com/inbox')).to have_been_made
             expect(a_request(:post, 'http://example.com/inbox')).to have_been_made
+            expect(subject).to have_received(:serialize_payload).with(report, ActivityPub::FlagSerializer, hash_including(:account)).once
           end
         end
 
