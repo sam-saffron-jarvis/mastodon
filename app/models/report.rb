@@ -211,25 +211,6 @@ class Report
       read { |db| ReportQueries::Count.call(db) }
     end
 
-    def review_status_evidence(ids)
-      cast_ids = ids.filter_map { |id| Status.cast_id(id) }.uniq
-      read { |db| ReportQueries::EvidenceForReview.call(db, ids: cast_ids) }.map do |row|
-        status = Status.instantiate(row.status)
-        status.preload_account(Account.instantiate(row.author))
-        status.preload_application(row.application && Doorkeeper::Application.instantiate(row.application))
-        status.preload_media_attachments(Array(row.media).map { |data| MediaAttachment.instantiate(data).preload_status(status.discarded? ? nil : status) })
-        card_link = row.card_link && PreviewCardsStatus.instantiate(row.card_link)
-        card_link&.preload_preview_card(row.card && PreviewCard.instantiate(row.card))
-        status.preload_preview_cards_status(card_link)
-      end
-    end
-
-    def evidence_statuses(ids)
-      cast_ids = ids.filter_map { |id| Status.cast_id(id) }.uniq
-      read { |db| ReportQueries::EvidenceStatuses.call(db, ids: cast_ids) }
-        .map { |row| Status.instantiate(row.to_h) }
-    end
-
     def owned_collection_ids(account_id, ids, require_all: false)
       return [] if ids.empty?
 
@@ -447,11 +428,11 @@ class Report
   end
 
   def statuses
-    self.class.evidence_statuses(Array(status_ids))
+    ReportEvidence.statuses(Array(status_ids))
   end
 
   def statuses_for_review
-    self.class.review_status_evidence(Array(status_ids))
+    ReportEvidence.for_review(Array(status_ids))
   end
 
   def media_attachments_count

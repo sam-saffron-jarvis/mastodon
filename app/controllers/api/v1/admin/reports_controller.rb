@@ -26,7 +26,7 @@ class Api::V1::Admin::ReportsController < Api::BaseController
 
   def index
     authorize :report, :index?
-    render json: @reports, each_serializer: REST::Admin::ReportSerializer
+    render json: @reports, each_serializer: REST::Admin::ReportSerializer, report_evidence: ReportEvidence.for_review_page(@reports)
   end
 
   def show

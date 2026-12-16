@@ -29,6 +29,32 @@ RSpec.describe 'Reports' do
       end
     end
 
+    it 'batches only the selected reports’ evidence and keeps each report’s ordering' do
+      target = Fabricate(:account)
+      older = Fabricate(:status, account: target, visibility: :private)
+      newer = Fabricate(:status, account: target)
+      newer.discard!
+      retired_rule = Fabricate(:rule, deleted_at: 1.day.ago, priority: 2)
+      first_rule = Fabricate(:rule, priority: 1)
+      first = Fabricate(:report, target_account: target, status_ids: [older.id, newer.id, older.id], category: :violation, rule_ids: [retired_rule.id, first_rule.id])
+      second = Fabricate(:report, target_account: target, status_ids: [older.id], category: :violation, rule_ids: [retired_rule.id])
+      unselected = Fabricate(:status, account: target)
+      Fabricate(:report, target_account: target, status_ids: [unselected.id], action_taken_at: 1.day.ago)
+
+      reads = capture_notifications('sql.qsql') { subject }.map { |event| event.payload[:label] }
+
+      expect(response).to have_http_status(200)
+      rows = response.parsed_body.index_by { |row| row.fetch('id') }
+      expect(rows.keys).to match_array([first.id.to_s, second.id.to_s])
+      expect(rows.fetch(first.id.to_s).fetch('statuses').pluck('id')).to eq([newer.id.to_s, older.id.to_s])
+      expect(rows.fetch(second.id.to_s).fetch('statuses').pluck('id')).to eq([older.id.to_s])
+      expect(rows.fetch(first.id.to_s).fetch('rules').pluck('id')).to eq([first_rule.id.to_s, retired_rule.id.to_s])
+      expect(rows.fetch(second.id.to_s).fetch('rules').pluck('id')).to eq([retired_rule.id.to_s])
+      expect(reads.count('ReportQueries::EvidenceForReview')).to eq(1)
+      expect(reads.count('RuleQueries::WithDiscardedByIds')).to eq(1)
+      expect(reads.count('RuleTranslationQueries::ForRules')).to eq(1)
+    end
+
     context 'when there are reports' do
       let!(:reporter) { Fabricate(:account) }
       let!(:spammer)  { Fabricate(:account) }

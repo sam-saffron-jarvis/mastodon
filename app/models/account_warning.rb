@@ -274,7 +274,7 @@ class AccountWarning
   end
 
   def statuses_for_review
-    Report.review_status_evidence(Array(status_ids))
+    ReportEvidence.for_review(Array(status_ids))
   end
 
   def kept_statuses_for_restoration

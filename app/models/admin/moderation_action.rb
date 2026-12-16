@@ -37,7 +37,7 @@ class Admin::ModerationAction < Admin::BaseAction
 
   def handle_delete!
     collections = report.reported_collections
-    statuses = Report.evidence_statuses(status_ids)
+    statuses = ReportEvidence.statuses(status_ids)
     statuses.each { |status| authorize([:admin, status], :destroy?) }
     collections.each { |collection| authorize([:admin, collection], :destroy?) }
 
@@ -91,7 +91,7 @@ class Admin::ModerationAction < Admin::BaseAction
   def mark_statuses_as_sensitive!
     representative_account = Account.representative
 
-    Report.review_status_evidence(status_ids).reverse_each do |status|
+    ReportEvidence.for_review(status_ids).reverse_each do |status|
       next if status.discarded? || !(status.with_media? || status.with_preview_card?)
 
       authorize([:admin, status], :update?)

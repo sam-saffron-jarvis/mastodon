@@ -25,7 +25,7 @@ class Admin::StatusBatchAction < Admin::BaseAction
     if with_report?
       @report.add_status_evidence!(allowed_status_ids(@report.target_account))
     else
-      status = Report.evidence_statuses(status_ids).first
+      status = ReportEvidence.statuses(status_ids).first
       raise Mastodon::Persistence::RecordNotFound, 'No selected status exists' unless status
 
       account = status.account
