@@ -657,6 +657,24 @@ RSpec.describe FeedManager do
     let(:receiver) { Fabricate(:account) }
     let(:tag) { Fabricate(:tag) }
 
+    it 'removes every post whose last source was the tag, including older replies, but keeps another followed tag' do
+      other = Fabricate(:tag)
+      TagFollows.find_or_create!(account: receiver, tag: other)
+      shared = Fabricate(:status)
+      shared.add_tag(other)
+      reply = Fabricate(:status, thread: Fabricate(:status))
+      edited = Fabricate(:status, visibility: :unlisted)
+      key = subject.key(:home, receiver.id)
+      [shared, reply, edited, *Fabricate.times(11, :status)].each do |post|
+        post.add_tag(tag)
+        redis.zadd(key, post.id, post.id)
+      end
+
+      subject.unmerge_tag_from_home(tag, receiver)
+
+      expect(redis.zrange(key, 0, -1)).to eq([shared.id.to_s])
+    end
+
     it 'leaves a tagged status' do
       status = Fabricate(:status)
       status.add_tag(tag)
@@ -712,6 +730,32 @@ RSpec.describe FeedManager do
         status_from_followed_account_next,
       ].each do |status|
         redis.zadd("feed:home:#{account.id}", status.id, status.id)
+      end
+    end
+
+    it 'uses one selection and no status instances to remove list entries and announce their exact IDs' do
+      list = Fabricate(:list, account: account)
+      key = subject.key(:list, list.id)
+      silent = Fabricate(:status)
+      Fabricate(:mention, account: target_account, status: silent, silent: true)
+      discarded = Fabricate(:status, account: target_account)
+      discarded.update_column(:deleted_at, Time.current)
+      removed = [status_from_target_account, status_from_followed_account_mentions_target_account,
+                 status_from_followed_account_reblogs_status_mentions_target_account,
+                 status_from_followed_account_reblogs_status_from_target_account]
+      kept = [silent, discarded, status_from_followed_account_first]
+      (removed + kept).each { |post| redis.zadd(key, post.id, post.id) }
+      list.account.user.aggregates_reblogs?
+      allow(redis).to receive(:publish)
+      expect(Status).not_to receive(:instantiate)
+
+      reads = capture_notifications('sql.qsql') { subject.clear_from_list(list, target_account) }
+
+      expect(reads.size).to eq(1)
+      expect(redis.zrange(key, 0, -1)).to match_array(kept.map { |post| post.id.to_s })
+      expect(redis).to have_received(:publish).exactly(removed.size).times
+      removed.each do |post|
+        expect(redis).to have_received(:publish).with("timeline:list:#{list.id}", { event: :delete, payload: post.id.to_s }.to_json)
       end
     end
 
