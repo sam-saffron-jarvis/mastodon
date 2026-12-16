@@ -38,6 +38,37 @@ RSpec.describe AccountPin do
     end
   end
 
+  it 'rejects an endorsement when the follow disappeared after validation' do
+    owner = Fabricate(:account)
+    target = Fabricate(:account)
+    owner.follow!(target)
+    pin = described_class.new(account: owner, target_account: target)
+    allow(pin).to receive(:valid?).and_wrap_original do |validate|
+      validate.call.tap { owner.unfollow!(target) }
+    end
+
+    expect { pin.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+    expect(pin.errors[:base]).to include(I18n.t('accounts.pin_errors.following'))
+    expect(described_class.find_pair(owner.id, target.id)).to be_nil
+  end
+
+  it 'removes only the matching endorsement on unfollow and restores it on rollback' do
+    pin = Fabricate(:account_pin)
+    other = Fabricate(:account_pin, account: pin.account)
+    reverse = Fabricate(:account_pin, account: pin.target_account, target_account: pin.account)
+
+    ApplicationRecord.transaction(requires_new: true) do
+      pin.account.unfollow!(pin.target_account)
+      expect(described_class.exists?(pin.id)).to be(false)
+      raise Mastodon::Persistence::Rollback
+    end
+    expect(described_class.exists?(pin.id)).to be(true)
+    pin.account.unfollow!(pin.target_account)
+    expect(described_class.exists?(pin.id)).to be(false)
+    expect(described_class.exists?(reverse.id)).to be(true)
+    expect(described_class.exists?(other.id)).to be(true)
+  end
+
   describe '.visible_endorsement_page' do
     it 'filters unavailable accounts before applying target account ID cursors and loads the serializer associations' do
       owner = Fabricate(:account)
