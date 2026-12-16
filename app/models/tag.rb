@@ -223,13 +223,6 @@ class Tag
     self
   end
 
-  def statuses
-    @statuses ||= begin
-      ids = self.class.read { |db| StatusGraphQueries::StatusIdsForTag.call(db, tag_id: id, limit: RECENT_STATUS_LIMIT) }
-      Status.find_many(ids)
-    end
-  end
-
   class << self
     def count
       read { |db| StatusGraphQueries::CountTags.call(db) }
@@ -342,15 +335,6 @@ class Tag
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Tag"
     end
 
-    def suggestions_for_account(account, limit:)
-      rows = read do |db|
-        StatusGraphQueries::TagSuggestionsForAccount.call(db, account_id: account.id,
-                                                         min_id: Mastodon::Snowflake.id_at(RECENT_STATUS_MAX_AGE.ago),
-                                                         scan_limit: RECENT_STATUS_LIMIT, limit: limit)
-      end
-      rows.map { |row| instantiate(row.to_h) }
-    end
-
     def search_for(term, limit = 5, offset = 0, options = {})
       term = normalize_value_for(:name, term.to_s)
       parts = []
@@ -366,10 +350,6 @@ class Tag
 
     def search_prefix_for(term)
       "#{term.gsub(/[\\%_]/) { |character| "\\#{character}" }}%"
-    end
-
-    def listable
-      read { |db| StatusGraphQueries::TagsListable.call(db) }.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
     def reviewed
@@ -392,10 +372,7 @@ class Tag
 
     def recently_used(account)
       account_id = account.respond_to?(:id) ? account.id : account
-      rows = read do |db|
-        StatusGraphQueries::TagRecentlyUsed.call(db, account_id: account_id, min_id: Mastodon::Snowflake.id_at(RECENT_STATUS_MAX_AGE.ago).to_i, limit: RECENT_STATUS_LIMIT)
-      end
-      rows.map { |row| instantiate(row.to_h.stringify_keys) }
+      TagDiscovery.recently_used(account_id, scan_limit: RECENT_STATUS_LIMIT)
     end
 
     def normalize_value_for(attribute, value)

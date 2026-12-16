@@ -36,7 +36,17 @@ RSpec.describe 'Featured tag suggestions authorization' do
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.pluck(:id)).to eq([popular.id.to_s, repeated.id.to_s])
-    expect(events.count { |event| event.payload[:label] == 'StatusGraphQueries::TagSuggestionsForAccount' }).to eq(1)
+    expect(events.count { |event| event.payload[:label] == 'TagDiscovery::Queries::RecentUsage[suggestions]' }).to eq(1)
+  end
+
+  it 'breaks equal-use ties by descending tag ID without applying index listability' do
+    lower = Fabricate(:tag)
+    higher = Fabricate(:tag, listable: false)
+    2.times { Fabricate(:status, account: user.account, tags: [lower, higher]) }
+
+    read_suggestions('?limit=2')
+
+    expect(response.parsed_body.pluck(:id)).to eq([higher.id.to_s, lower.id.to_s])
   end
 
   context 'with a write-only scope' do

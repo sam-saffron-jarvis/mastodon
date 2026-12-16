@@ -51,32 +51,6 @@ module StatusGraphQueries
   TagUnreviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NULL ORDER BY id DESC'
   TagMatchesName = many 'SELECT * FROM tags WHERE lower(name) LIKE lower(:pattern) ORDER BY id DESC'
   TagNotFeaturedBy = many 'SELECT * FROM tags WHERE id NOT IN (SELECT tag_id FROM featured_tags WHERE account_id = :account_id) ORDER BY id DESC'
-  TagRecentlyUsed = many <<~SQL
-    SELECT tags.* FROM tags
-    JOIN statuses_tags ON statuses_tags.tag_id = tags.id
-    JOIN statuses ON statuses.id = statuses_tags.status_id
-    WHERE statuses.id IN (
-      SELECT id FROM statuses WHERE account_id = :account_id AND deleted_at IS NULL AND id >= :min_id
-      ORDER BY id DESC LIMIT :limit
-    )
-    GROUP BY tags.id
-    ORDER BY COUNT(statuses.id) DESC, tags.id DESC
-  SQL
-
-  TagSuggestionsForAccount = many <<~SQL
-    SELECT tags.* FROM tags
-    JOIN statuses_tags ON statuses_tags.tag_id = tags.id
-    WHERE statuses_tags.status_id IN (
-      SELECT id FROM statuses WHERE account_id = :account_id AND deleted_at IS NULL AND id >= :min_id
-      ORDER BY id DESC LIMIT :scan_limit
-    )
-      AND NOT EXISTS (SELECT 1 FROM featured_tags WHERE account_id = :account_id AND tag_id = tags.id)
-    GROUP BY tags.id
-    HAVING COUNT(*) > 1
-    ORDER BY COUNT(*) DESC, tags.id DESC
-    LIMIT :limit
-  SQL
-
   StatusHasWarning = value <<~SQL
     SELECT EXISTS (
       SELECT 1 FROM account_warnings
@@ -184,12 +158,6 @@ module StatusGraphQueries
     )
     SELECT id FROM search_tree ORDER BY path LIMIT :limit
   SQL
-
-  TagsListable = many 'SELECT * FROM tags WHERE listable IS NULL OR listable = TRUE ORDER BY id ASC'
-  ChewyTagsBatch = many <<~SQL
-    SELECT * FROM tags WHERE listable IS NOT FALSE /*after*/ ORDER BY id ASC LIMIT :limit
-  SQL
-  ChewyTagsBatch.optional(:after, 'AND id > :after_id')
 
   CountDirectMentionsInAncestors = value <<~SQL
     WITH RECURSIVE ancestors(id, in_reply_to_id, mention_id, path, depth) AS (
@@ -511,9 +479,6 @@ module StatusGraphQueries
   TagMatchingName = many(<<~SQL).skip_if_empty(:names)
     SELECT * FROM tags WHERE lower(name) = ANY(:names::varchar[])
   SQL
-  TagMatchingPrefix = many <<~SQL
-    SELECT * FROM tags WHERE lower(name) LIKE lower(:pattern) ORDER BY LENGTH(name) ASC, name ASC LIMIT :limit OFFSET :offset
-  SQL
   TagsByIds = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM tags WHERE id = ANY(:ids::bigint[])
   SQL
@@ -534,12 +499,6 @@ module StatusGraphQueries
     WHERE id = :id RETURNING *
   SQL
   DeleteTag = exec 'DELETE FROM tags WHERE id = :id'
-  TagsByNames = many(<<~SQL).skip_if_empty(:names)
-    SELECT t.* FROM tags t WHERE lower(t.name) = ANY(:names::varchar[])
-  SQL
-  TagNamesForStatus = many 'SELECT t.name FROM tags t JOIN statuses_tags st ON st.tag_id = t.id WHERE st.status_id = :status_id'
-  StatusIdsForTag = column 'SELECT status_id FROM statuses_tags WHERE tag_id = :tag_id ORDER BY status_id DESC LIMIT :limit'
-
   FindTaggedObject = one <<~SQL
     SELECT id, ap_type, object_type, uri, status_id, created_at, updated_at,
            object_id AS tagged_object_id
