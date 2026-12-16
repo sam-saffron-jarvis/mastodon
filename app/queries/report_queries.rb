@@ -143,7 +143,7 @@ module ReportQueries
   Delete = exec 'DELETE FROM reports WHERE id = :id'
   Touch = exec 'UPDATE reports SET updated_at = :updated_at WHERE id = :id'
 
-  fragment :review_queue, <<~SQL.squish
+  fragment :review_queue, <<~SQL
     FROM reports WHERE TRUE /*reporter*/ /*target*/ /*resolution*/
       /*target_domain*/ /*local_target*/ /*remote_target*/
   SQL
@@ -168,7 +168,7 @@ module ReportQueries
     .optional(:oldest_first, order: 'ORDER BY id ASC')
     .optional(:offset, 'OFFSET :offset')
 
-  fragment :media_total, <<~SQL.squish
+  fragment :media_total, <<~SQL
     COALESCE(SUM(COALESCE(cardinality(s.ordered_media_attachment_ids), (
       SELECT COUNT(*) FROM media_attachments m WHERE m.status_id = s.id
     ))), 0)::bigint
