@@ -106,15 +106,12 @@ module NotificationDelivery
     SQL
 
     SimilarExists = value <<~SQL
-      SELECT 1 AS present FROM notifications
-      WHERE account_id = :account_id
-        AND activity_type = :activity_type
-        AND activity_id = :activity_id
-        /*type*/
-      LIMIT 1
+      SELECT EXISTS (
+        SELECT 1 FROM notifications
+        WHERE account_id = :account_id AND activity_type = :activity_type AND activity_id = :activity_id
+          AND type IS NOT DISTINCT FROM :type::varchar
+      )
     SQL
-    SimilarExists.optional(:typed, type: 'AND type = :type')
-      .optional(:untyped, type: 'AND type IS NULL')
 
     DeleteSimilar = exec <<~SQL
       DELETE FROM notifications

@@ -83,6 +83,41 @@ RSpec.describe NotifyService do
     expect { subject }.to_not change(Notification, :count)
   end
 
+  describe 'queued delivery' do
+    it 'keeps the first notification when an ordinary job is retried', :aggregate_failures do
+      job = LocalNotificationWorker.new
+      args = [recipient.id, activity.id, 'Follow', 'follow']
+
+      expect { job.perform(*args) }.to change(Notification, :count).by(1)
+      first = Notification.for_activity(activity)
+      expect { job.perform(*args) }.not_to change(Notification, :count)
+      expect(Notification.for_activity(activity).id).to eq(first.id)
+    end
+
+    it 'replaces only an update of the same type, activity and recipient', :aggregate_failures do
+      status = Fabricate(:status, account: sender)
+      prior = Fabricate(:notification, account: recipient, activity: status, type: :update)
+      other_type = Fabricate(:notification, account: recipient, activity: status, type: :status)
+      other_recipient = Fabricate(:notification, activity: status, type: :update)
+      other_activity = Fabricate(:notification, account: recipient, type: :update)
+
+      LocalNotificationWorker.new.perform(recipient.id, status.id, 'Status', 'update')
+
+      expect(Notification.exists?(prior.id)).to be false
+      expect(Notification.for_activity(status)).to have_attributes(account_id: recipient.id, type: :update)
+      expect([other_type, other_recipient, other_activity].map { |notice| Notification.exists?(notice.id) }).to all(be(true))
+    end
+
+    it 'removes the obsolete update without delivering another if the sender is now blocked', :aggregate_failures do
+      status = Fabricate(:status, account: sender)
+      prior = Fabricate(:notification, account: recipient, activity: status, type: :update)
+      recipient.block!(sender)
+
+      expect { LocalNotificationWorker.new.perform(recipient.id, status.id, 'Status', 'update') }.to change(Notification, :count).by(-1)
+      expect(Notification.exists?(prior.id)).to be false
+    end
+  end
+
   describe 'reblogs' do
     let(:status)   { Fabricate(:status, account: Fabricate(:account)) }
     let(:activity) { Fabricate(:status, account: sender, reblog: status) }
