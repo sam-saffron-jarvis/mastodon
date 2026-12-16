@@ -154,10 +154,15 @@ module NativeMute
     def expire!(id)
       id = id.first if id.is_a?(Array) && id.size == 1
       Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
-        # Hold the exact row through deletion. A previous timer must not delete
-        # a renewed mute or any new row for the same pair.
-        row = Queries::ExpiredForUpdate.call(db, id: bigint(id), cutoff: Time.now.utc.floor(6))
-        remove_row(row) if row
+        # PostgreSQL rechecks the expiry when a concurrent renewal held the
+        # row lock. Neither a renewed mute nor a replacement ID is eligible.
+        row = Queries::DeleteExpired.call(db, id: bigint(id), cutoff: Time.now.utc.floor(6))
+        next unless row
+
+        ApplicationRecord.with_connection do |connection|
+          connection.add_transaction_record(CacheInvalidation.new(row.id, row.account_id, row.target_account_id, destroyed: true, created: false))
+        end
+        Mute.new(row).destroyed!
       end
     end
 
