@@ -25,7 +25,7 @@ class PublicFeed
     binds = { limit: limit.to_i }
     apply_public_filters!(parts, binds)
 
-    load_feed_rows(StatusGraphQueries::PublicFeedStatuses, parts, binds, limit, max_id, since_id, min_id)
+    load_feed_rows(PublicFeeds::Queries::PublicStatuses, parts, binds, max_id, since_id, min_id)
   end
 
   protected
@@ -52,7 +52,7 @@ class PublicFeed
     end
   end
 
-  def load_feed_rows(query, parts, binds, limit, max_id, since_id, min_id)
+  def load_feed_rows(query, parts, binds, max_id, since_id, min_id)
     ascending = min_id.present?
     binds[:ascending] = ascending
     if min_id.present?

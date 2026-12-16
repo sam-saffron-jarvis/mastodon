@@ -24,7 +24,7 @@ class LinkFeed < PublicFeed
     parts << :preview_card
     binds[:preview_card_id] = @preview_card.id
 
-    load_feed_rows(StatusGraphQueries::PublicFeedStatuses, parts, binds, limit, max_id, since_id, min_id)
+    load_feed_rows(PublicFeeds::Queries::PublicStatuses, parts, binds, max_id, since_id, min_id)
   end
 
   private

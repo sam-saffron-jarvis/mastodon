@@ -46,6 +46,18 @@ RSpec.describe TagFeed do
       expect(results).to     include both
     end
 
+    it 'resolves all modes once without hydrating tags and returns the closest page in descending order', :aggregate_failures do
+      expect(Tag).not_to receive(:instantiate)
+      feed = described_class.new(tag_cats, nil, any: ['DOGS'], all: ['cats'], none: ['unknown'])
+      results = nil
+      labels = capture_notifications('sql.qsql') do
+        results = feed.get(2, nil, both.id, status_tagged_with_cats.id - 1)
+      end.map { |event| event.payload[:label] }
+
+      expect(results).to eq([both, status_tagged_with_cats])
+      expect(labels.count('PublicFeeds::Queries::MatchingTagIds')).to eq(1)
+    end
+
     it 'can restrict to an account' do
       BlockService.new.call(account, status_tagged_with_cats.account)
       results = described_class.new(tag_cats, account, none: [tag_dogs.name]).get(20)

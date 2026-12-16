@@ -29,26 +29,20 @@ class TagFeed < PublicFeed
     binds = { limit: limit.to_i }
     apply_topic_filters!(parts, binds)
 
-    any_tag_ids = tags_for(Array(@tag.name) | Array(options[:any]))
-    return [] if any_tag_ids.blank?
+    tag_ids = match_tag_ids
+    return [] if tag_ids[:any].empty?
 
-    binds[:any_tag_ids] = any_tag_ids
-    if options[:all].present?
-      all_ids = tags_for(options[:all])
-      if all_ids.present?
-        parts << :all_tags
-        binds[:all_tag_ids] = all_ids
-      end
+    binds[:any_tag_ids] = tag_ids[:any]
+    unless tag_ids[:all].empty?
+      parts << :all_tags
+      binds[:all_tag_ids] = tag_ids[:all]
     end
-    if options[:none].present?
-      none_ids = tags_for(options[:none])
-      if none_ids.present?
-        parts << :none_tags
-        binds[:none_tag_ids] = none_ids
-      end
+    unless tag_ids[:none].empty?
+      parts << :none_tags
+      binds[:none_tag_ids] = tag_ids[:none]
     end
 
-    load_feed_rows(TagFeedQueries::Statuses, parts, binds, limit, max_id, since_id, min_id)
+    load_feed_rows(PublicFeeds::Queries::TaggedStatuses, parts, binds, max_id, since_id, min_id)
   end
 
   private
@@ -77,7 +71,25 @@ class TagFeed < PublicFeed
     binds[:excluded_domains] = account.excluded_from_timeline_domains
   end
 
-  def tags_for(names)
-    Tag.matching_name(Array(names).take(LIMIT_PER_MODE)).pluck(:id) if names.present?
+  def match_tag_ids
+    any_names = normalize_names([@tag.name] | Array(options[:any]))
+    all_names = normalize_names(options[:all])
+    none_names = normalize_names(options[:none])
+    names = any_names | all_names | none_names
+    ids = { any: [], all: [], none: [] }
+    return ids if any_names.empty?
+
+    Tag.read do |db|
+      PublicFeeds::Queries::MatchingTagIds.call(db, names:, any_names:, all_names:, none_names:)
+    end.each do |row|
+      ids[:any] << row.id if row.matches_any
+      ids[:all] << row.id if row.matches_all
+      ids[:none] << row.id if row.matches_none
+    end
+    ids
+  end
+
+  def normalize_names(names)
+    Array(names).take(LIMIT_PER_MODE).filter_map { |name| Tag.normalize_value_for(:name, name) }
   end
 end
