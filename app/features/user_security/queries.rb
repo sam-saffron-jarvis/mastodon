@@ -20,4 +20,8 @@ module UserSecurity::Queries
       AND :backup_code_hash::varchar = ANY(otp_backup_codes)
     RETURNING otp_backup_codes, updated_at
   SQL
+
+  ResetTokenExists = value <<~SQL.squish
+    SELECT 1 AS one FROM users WHERE reset_password_token = :token_digest LIMIT 1
+  SQL
 end

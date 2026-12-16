@@ -4,6 +4,19 @@ require 'rails_helper'
 
 RSpec.describe 'Auth Passwords' do
   describe 'GET /auth/password/edit' do
+    it 'accepts a known token without materializing its user', :aggregate_failures do
+      user = Fabricate(:user)
+      raw_token = user.send_reset_password_instructions
+
+      statements = capture_notifications('sql.qsql') do
+        get edit_user_password_path, params: { reset_password_token: raw_token }
+      end.map { |event| event.payload[:label] }
+
+      expect(response).to have_http_status(:ok)
+      expect(statements.count('UserSecurity::Queries::ResetTokenExists')).to eq(1)
+      expect(statements).not_to include('UserQueries::FindByResetPasswordToken')
+    end
+
     context 'with invalid reset_password_token' do
       it 'redirects to #new' do
         get edit_user_password_path, params: { reset_password_token: 'some_invalid_value' }

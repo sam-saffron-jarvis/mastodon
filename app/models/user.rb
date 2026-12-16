@@ -488,20 +488,7 @@ class User
     end
 
     def reset_password_by_token(attributes = {})
-      attributes.try(:permit!) if attributes.respond_to?(:permit!)
-      attrs = attributes.respond_to?(:to_h) ? attributes.to_h.transform_keys(&:to_sym) : attributes.transform_keys(&:to_sym)
-      original_token = attrs[:reset_password_token]
-      reset_password_token = token_digest(:reset_password_token, original_token.to_s)
-      user = find_or_initialize_with_error_by(:reset_password_token, reset_password_token)
-      if user.persisted?
-        if user.reset_password_period_valid?
-          user.reset_password(attrs[:password], attrs[:password_confirmation], expected_token: reset_password_token)
-        else
-          user.errors.add(:reset_password_token, :expired)
-        end
-      end
-      user.reset_password_token = original_token if user.reset_password_token.present?
-      user
+      UserSecurity::PasswordRecovery.reset_by_token(self, attributes)
     end
 
     def send_confirmation_instructions(attributes = {})
@@ -549,10 +536,6 @@ class User
       new(attrs.slice(*confirmation_keys)).tap do |record|
         confirmation_keys.each { |key| record.errors.add(key, attrs[key].blank? ? :blank : :not_found) }
       end
-    end
-
-    def find_or_initialize_with_error_by(attribute, value, error = :invalid)
-      find_or_initialize_with_errors([attribute], { attribute => value }, error)
     end
 
     def find_or_initialize_with_errors(required_attributes, attributes, error = :invalid)
@@ -1521,14 +1504,7 @@ class User
   end
 
   def send_reset_password_instructions
-    return false if encrypted_password.blank? && !external?
-
-    raw, enc = Devise.token_generator.generate(self.class, :reset_password_token)
-    self.reset_password_token = enc
-    self.reset_password_sent_at = Time.now.utc
-    save(validate: false)
-    send_devise_notification(:reset_password_instructions, raw, {}) if errors.empty?
-    raw
+    UserSecurity::PasswordRecovery.send_instructions(self)
   end
 
   def reset_password_period_valid?

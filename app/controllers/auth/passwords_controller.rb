@@ -19,6 +19,6 @@ class Auth::PasswordsController < Devise::PasswordsController
   end
 
   def reset_password_token_is_valid?
-    resource_class.with_reset_password_token(params[:reset_password_token]).present?
+    UserSecurity::PasswordRecovery.token_present?(resource_class, params[:reset_password_token])
   end
 end
