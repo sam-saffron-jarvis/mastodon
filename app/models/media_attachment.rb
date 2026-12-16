@@ -49,112 +49,9 @@ class MediaAttachment
   VIDEO_FILE_EXTENSIONS = %w(.webm .mp4 .m4v .mov).freeze
   AUDIO_FILE_EXTENSIONS = %w(.ogg .oga .mp3 .wav .flac .opus .aac .m4a .3gp .wma).freeze
 
-  IMAGE_MIME_TYPES = %w(image/jpeg image/png image/gif image/webp).freeze
-  VIDEO_MIME_TYPES = %w(video/webm video/mp4 video/quicktime video/ogg).freeze
-  AUDIO_MIME_TYPES = %w(audio/wave audio/wav audio/x-wav audio/x-pn-wave audio/vnd.wave audio/ogg audio/vorbis audio/mpeg audio/mp3 audio/webm audio/flac audio/aac audio/m4a audio/x-m4a audio/mp4 audio/3gpp video/x-ms-asf).freeze
-
-  MAX_VIDEO_MATRIX_LIMIT = 8_294_400
-  MAX_VIDEO_FRAME_RATE = 120
-  MAX_VIDEO_FRAMES = 36_000
-
+  MAX_VIDEO_MATRIX_LIMIT = MediaProcessing::Formats::MAX_VIDEO_MATRIX_LIMIT
+  MAX_VIDEO_FRAME_RATE = MediaProcessing::Formats::MAX_VIDEO_FRAME_RATE
   META_KEYS = %i(focus colors original small).freeze
-  IMAGE_CONVERTIBLE_MIME_TYPES = [].freeze
-  VIDEO_CONVERTIBLE_MIME_TYPES = %w(video/webm video/quicktime).freeze
-
-  BLURHASH_OPTIONS = { x_comp: 4, y_comp: 4 }.freeze
-
-  IMAGE_STYLES = {
-    original: { pixels: 8_294_400, file_geometry_parser: FastGeometryParser }.freeze,
-    small: { pixels: 230_400, file_geometry_parser: FastGeometryParser, blurhash: BLURHASH_OPTIONS }.freeze,
-  }.freeze
-
-  IMAGE_CONVERTED_STYLES = {
-    original: { format: 'jpeg', content_type: 'image/jpeg' }.merge(IMAGE_STYLES[:original]).freeze,
-    small: { format: 'jpeg' }.merge(IMAGE_STYLES[:small]).freeze,
-  }.freeze
-
-  VIDEO_FORMAT = {
-    format: 'mp4',
-    content_type: 'video/mp4',
-    vfr_frame_rate_threshold: MAX_VIDEO_FRAME_RATE,
-    convert_options: {
-      output: {
-        'loglevel' => 'fatal',
-        'preset' => 'veryfast',
-        'movflags' => 'faststart',
-        'pix_fmt' => 'yuv420p',
-        'vf' => 'crop=floor(iw/2)*2:floor(ih/2)*2',
-        'c:v' => 'h264',
-        'c:a' => 'aac',
-        'b:a' => '192k',
-        'map_metadata' => '-1',
-        'frames:v' => MAX_VIDEO_FRAMES,
-      }.freeze,
-    }.freeze,
-  }.freeze
-
-  VIDEO_PASSTHROUGH_OPTIONS = {
-    video_codecs: ['h264'].freeze,
-    audio_codecs: ['aac', nil].freeze,
-    colorspaces: ['yuv420p', 'yuvj420p'].freeze,
-    options: {
-      format: 'mp4',
-      convert_options: {
-        output: {
-          'loglevel' => 'fatal',
-          'map_metadata' => '-1',
-          'movflags' => 'faststart',
-          'c:v' => 'copy',
-          'c:a' => 'copy',
-        }.freeze,
-      }.freeze,
-    }.freeze,
-  }.freeze
-
-  VIDEO_STYLES = {
-    small: {
-      convert_options: {
-        output: {
-          'loglevel' => 'fatal',
-          :vf => 'scale=\'min(640\, iw):min(640\, ih)\':force_original_aspect_ratio=decrease',
-        }.freeze,
-      }.freeze,
-      format: 'png',
-      time: 0,
-      file_geometry_parser: FastGeometryParser,
-      blurhash: BLURHASH_OPTIONS,
-    }.freeze,
-    original: VIDEO_FORMAT.merge(passthrough_options: VIDEO_PASSTHROUGH_OPTIONS).freeze,
-  }.freeze
-
-  AUDIO_STYLES = {
-    original: {
-      format: 'mp3',
-      content_type: 'audio/mpeg',
-      convert_options: { output: { 'loglevel' => 'fatal', 'q:a' => 2 }.freeze }.freeze,
-    }.freeze,
-  }.freeze
-
-  VIDEO_CONVERTED_STYLES = {
-    small: VIDEO_STYLES[:small].freeze,
-    original: VIDEO_FORMAT.freeze,
-  }.freeze
-
-  THUMBNAIL_STYLES = { original: IMAGE_STYLES[:small].freeze }.freeze
-  GLOBAL_CONVERT_OPTIONS = {
-    all: '-quality 90 +profile "!icc,*" +set date:modify +set date:create +set date:timestamp -define jpeg:dct-method=float',
-  }.freeze
-
-  FILE_OPTIONS = {
-    styles: ->(attachment) { attachment.instance.file_styles(attachment) },
-    processors: ->(instance) { instance.file_processors(instance) },
-    convert_options: GLOBAL_CONVERT_OPTIONS,
-  }.freeze
-  THUMBNAIL_OPTIONS = {
-    styles: THUMBNAIL_STYLES,
-    processors: [:lazy_thumbnail, :blurhash_transcoder, :color_extractor],
-    convert_options: GLOBAL_CONVERT_OPTIONS,
-  }.freeze
 
   I = ActiveModel::Type::Integer.new(limit: 8)
   T = StatusGraph::Record::TimeType.new
@@ -223,8 +120,8 @@ class MediaAttachment
   attr_accessor :skip_download
   attr_writer :delay_processing
 
-  Paperclip::AttachmentRegistry.register(self, :file, FILE_OPTIONS)
-  Paperclip::AttachmentRegistry.register(self, :thumbnail, THUMBNAIL_OPTIONS)
+  Paperclip::AttachmentRegistry.register(self, :file, MediaProcessing::Formats::FILE)
+  Paperclip::AttachmentRegistry.register(self, :thumbnail, MediaProcessing::Formats::THUMBNAIL)
 
   def self.attachment_definitions = Paperclip::AttachmentRegistry.definitions_for(self)
 
@@ -235,10 +132,10 @@ class MediaAttachment
   before_file_validate :check_video_dimensions
   after_post_process :set_meta
 
-  validates_attachment_content_type :file, content_type: IMAGE_MIME_TYPES + VIDEO_MIME_TYPES + AUDIO_MIME_TYPES
+  validates_attachment_content_type :file, content_type: MediaProcessing::Formats::SUPPORTED_MIME_TYPES
   validates_attachment_size :file, less_than: ->(media) { media.larger_media_format? ? VIDEO_LIMIT : IMAGE_LIMIT }
   validates_media_type_spoof_detection :file, if: -> { @file_attachment&.dirty? }
-  validates_attachment_content_type :thumbnail, content_type: IMAGE_MIME_TYPES
+  validates_attachment_content_type :thumbnail, content_type: MediaProcessing::Formats::IMAGE_MIME_TYPES
   validates_attachment_size :thumbnail, less_than: IMAGE_LIMIT
   validates_media_type_spoof_detection :thumbnail, if: -> { @thumbnail_attachment&.dirty? }
   validate do
@@ -275,7 +172,7 @@ class MediaAttachment
   end
 
   def file
-    @file_attachment ||= Paperclip::Attachment.new(:file, self, FILE_OPTIONS)
+    @file_attachment ||= Paperclip::Attachment.new(:file, self, MediaProcessing::Formats::FILE)
   end
 
   def file=(io)
@@ -284,7 +181,7 @@ class MediaAttachment
   end
 
   def thumbnail
-    @thumbnail_attachment ||= Paperclip::Attachment.new(:thumbnail, self, THUMBNAIL_OPTIONS)
+    @thumbnail_attachment ||= Paperclip::Attachment.new(:thumbnail, self, MediaProcessing::Formats::THUMBNAIL)
   end
 
   def thumbnail=(io)
@@ -415,33 +312,6 @@ class MediaAttachment
     delay_processing? && attachment_name == :file
   end
 
-
-  def file_styles(attachment)
-    if attachment.instance.file_content_type == 'image/gif' || VIDEO_CONVERTIBLE_MIME_TYPES.include?(attachment.instance.file_content_type)
-      VIDEO_CONVERTED_STYLES
-    elsif IMAGE_CONVERTIBLE_MIME_TYPES.include?(attachment.instance.file_content_type)
-      IMAGE_CONVERTED_STYLES
-    elsif IMAGE_MIME_TYPES.include?(attachment.instance.file_content_type)
-      IMAGE_STYLES
-    elsif VIDEO_MIME_TYPES.include?(attachment.instance.file_content_type)
-      VIDEO_STYLES
-    else
-      AUDIO_STYLES
-    end
-  end
-
-  def file_processors(instance)
-    if instance.file_content_type == 'image/gif'
-      [:gif_transcoder, :blurhash_transcoder]
-    elsif VIDEO_MIME_TYPES.include?(instance.file_content_type)
-      [:transcoder, :blurhash_transcoder, :type_corrector]
-    elsif AUDIO_MIME_TYPES.include?(instance.file_content_type)
-      [:image_extractor, :transcoder, :type_corrector]
-    else
-      [:lazy_thumbnail, :blurhash_transcoder, :type_corrector]
-    end
-  end
-
   def validate_media_constraints
     errors.add(:account_id, :blank) if account_id.nil? && account.nil?
 
@@ -483,13 +353,7 @@ class MediaAttachment
   end
 
   def classify_file
-    self.type = if VIDEO_MIME_TYPES.include?(file_content_type)
-                  :video
-                elsif AUDIO_MIME_TYPES.include?(file_content_type)
-                  :audio
-                else
-                  :image
-                end
+    self.type = MediaProcessing::Formats.type(file_content_type)
   end
 
   def set_meta
@@ -556,7 +420,7 @@ class MediaAttachment
     end
 
     def supported_mime_types
-      IMAGE_MIME_TYPES + VIDEO_MIME_TYPES + AUDIO_MIME_TYPES
+      MediaProcessing::Formats::SUPPORTED_MIME_TYPES
     end
 
     def supported_file_extensions

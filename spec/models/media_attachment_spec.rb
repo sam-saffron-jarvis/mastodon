@@ -58,6 +58,17 @@ RSpec.describe MediaAttachment, :attachment_processing do
     end
   end
 
+  describe 'processing format policy' do
+    it 'treats WebM as video and keeps the converted original and thumbnail styles' do
+      formats = MediaProcessing::Formats
+
+      expect(formats.type('video/webm')).to eq(:video)
+      expect(formats.processors('video/webm')).to eq(%i(transcoder blurhash_transcoder type_corrector))
+      expect(formats.styles('video/webm')).to match(original: include(format: 'mp4'), small: include(format: 'png'))
+      expect(formats.styles('video/webm')[:original]).not_to have_key(:passthrough_options)
+    end
+  end
+
   describe '#video_or_gifv?' do
     it 'returns true for video and gifv attachments' do
       expect(described_class.new(type: :video))
