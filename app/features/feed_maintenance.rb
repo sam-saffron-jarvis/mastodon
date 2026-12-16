@@ -3,6 +3,21 @@
 module FeedMaintenance
   BATCH_SIZE = 1_000
 
+  def self.own_posts(account_id, limit:, after_id: nil, changes: nil)
+    parts = []
+    parts << :posts if changes == [:post]
+    parts << :boosts if changes == [:reblog]
+    parts << :after if after_id
+    binds = { account_id:, limit:, after_id: }.compact
+    Status.read { |db| Queries::OwnPosts.variant(*parts).call(db, **binds) }
+  end
+
+  def self.candidates(account_id, limit:, after_id:)
+    query = after_id ? Queries::Candidates.variant(:after) : Queries::Candidates
+    binds = { account_id:, limit:, after_id: }.compact
+    Status.read { |db| query.call(db, **binds) }
+  end
+
   def self.by_author(ids, account_id)
     Status.read { |db| Queries::ByAuthor.call(db, ids:, account_id:) }
   end

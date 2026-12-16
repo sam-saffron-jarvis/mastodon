@@ -48,14 +48,11 @@ module StatusGraphQueries
   AccountFeedStatuses = many <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.account_id = :account_id AND s.deleted_at IS NULL
-      /*visibilities*/ /*reblog_only*/ /*reblog_none*/ /*before_id*/ /*after_id*/
+      /*visibilities*/ /*before_id*/
     ORDER BY s.id DESC LIMIT :limit
   SQL
   AccountFeedStatuses.optional(:visibilities, 'AND s.visibility = ANY(:visibilities::int[])')
-    .optional(:reblog_none, 'AND s.reblog_of_id IS NULL')
-    .optional(:reblog_only, 'AND s.reblog_of_id IS NOT NULL')
     .optional(:before_id, 'AND s.id < :before_id')
-    .optional(:after_id, 'AND s.id > :after_id')
 
   LatestKeptBoost = one <<~SQL
     SELECT s.* FROM statuses s
@@ -68,11 +65,6 @@ module StatusGraphQueries
     WHERE s.deleted_at IS NULL AND s.visibility = 0 AND s.reblog_of_id IS NULL
       AND (NOT s.reply OR s.in_reply_to_account_id = s.account_id)
     ORDER BY s.id DESC LIMIT :limit
-  SQL
-
-  ActiveMentionsForStatusIds = many(<<~SQL).skip_if_empty(:ids)
-    SELECT status_id, account_id FROM mentions
-    WHERE status_id = ANY(:ids::bigint[]) AND NOT silent ORDER BY id
   SQL
 
   SelfRepliesForStatus = tuples <<~SQL

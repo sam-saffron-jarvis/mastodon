@@ -83,16 +83,6 @@ module Relationships
       IncomingEdgeCount = value 'SELECT count(*) FROM follows WHERE target_account_id = :account_id'
       HasIncomingEdge = value 'SELECT EXISTS (SELECT 1 FROM follows WHERE target_account_id = :account_id)'
       FollowedAccountIds = column 'SELECT target_account_id FROM follows WHERE account_id = :account_id'
-      FollowedIdsIn = column <<~SQL
-        SELECT target_account_id FROM follows WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[])
-      SQL
-      LanguagesForTargets = tuples <<~SQL
-        SELECT target_account_id, languages FROM follows WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[])
-      SQL
-      TargetsWithHiddenReblogs = column <<~SQL
-        SELECT target_account_id FROM follows
-        WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[]) AND show_reblogs = FALSE
-      SQL
       EdgesBetweenViewerAndTargets = tuples <<~SQL
         SELECT account_id, target_account_id FROM follows
         WHERE (account_id = :account_id AND target_account_id = ANY(:ids::bigint[]))

@@ -134,18 +134,6 @@ module ListQueries
     FROM list_accounts la WHERE la.id = :id
   SQL
 
-  MembershipRepliesForList = column(<<~SQL.squish)
-    SELECT la.account_id FROM list_accounts la
-    WHERE la.list_id = :list_id AND la.account_id = ANY(:account_ids::bigint[])
-  SQL
-
-  MembershipRepliesForExclusiveLists = column(<<~SQL.squish)
-    SELECT la.account_id
-    FROM list_accounts la
-    INNER JOIN lists l ON l.id = la.list_id
-    WHERE l.account_id = :account_id AND l.exclusive AND la.account_id = ANY(:account_ids::bigint[])
-  SQL
-
   InsertList = one(<<~SQL.squish)
     INSERT INTO lists (account_id, title, replies_policy, exclusive, created_at, updated_at)
     VALUES (:account_id, :title, :replies_policy, :exclusive, :now, :now)

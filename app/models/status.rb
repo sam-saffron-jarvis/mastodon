@@ -832,27 +832,18 @@ class Status
       end
     end
 
-    def account_feed_statuses(account_id, limit:, visibilities: nil, reblog: nil, before_id: nil, after_id: nil)
+    def account_feed_statuses(account_id, limit:, visibilities: nil, before_id: nil)
       parts = []
-      binds = { account_id: account_id, limit: limit }
+      binds = { account_id:, limit: }
       if visibilities
         parts << :visibilities
-        binds[:visibilities] = visibilities.map { |v| v.is_a?(String) || v.is_a?(Symbol) ? VISIBILITIES.index(v.to_s) : v }
-      end
-      if reblog == false
-        parts << :reblog_none
-      elsif reblog == true
-        parts << :reblog_only
+        binds[:visibilities] = visibilities.map { |v| v.is_a?(Integer) ? v : VISIBILITIES.index(v.to_s) }
       end
       if before_id
         parts << :before_id
         binds[:before_id] = before_id
       end
-      if after_id
-        parts << :after_id
-        binds[:after_id] = after_id
-      end
-      query = parts.empty? ? StatusGraphQueries::AccountFeedStatuses : StatusGraphQueries::AccountFeedStatuses.variant(*parts)
+      query = StatusGraphQueries::AccountFeedStatuses.variant(*parts)
       read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h.stringify_keys) }
     end
   end

@@ -3,6 +3,49 @@
 module FeedMaintenance::Queries
   extend Qsql::Queries
 
+  OwnPosts = many <<~SQL
+    SELECT id, reblog_of_id FROM statuses
+    WHERE account_id = :account_id AND deleted_at IS NULL /*kind*/ /*after*/
+    ORDER BY id DESC LIMIT :limit
+  SQL
+  OwnPosts.optional(:posts, kind: 'AND reblog_of_id IS NULL')
+          .optional(:boosts, kind: 'AND reblog_of_id IS NOT NULL')
+          .optional(:after, 'AND id > :after_id')
+
+  # Apply the limit before viewer-specific filters. Keep a missing original
+  # visible to the policy: it takes a slot but must not enter the feed.
+  Candidates = many <<~SQL
+    SELECT s.id, s.account_id, s.language, s.in_reply_to_id, s.in_reply_to_account_id,
+           s.reply OR s.in_reply_to_id IS NOT NULL AS reply, s.reblog_of_id, original.account_id AS original_author_id
+    FROM statuses s LEFT JOIN statuses original ON original.id = s.reblog_of_id AND original.deleted_at IS NULL
+    WHERE s.account_id = :account_id AND s.deleted_at IS NULL AND s.visibility IN (0, 1, 2) /*after*/
+    ORDER BY s.id DESC LIMIT :limit
+  SQL
+  Candidates.optional(:after, 'AND s.id > :after_id')
+
+  fragment :excluded, <<~SQL
+    EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = :viewer_id AND b.target_account_id = candidate.account_id)
+    OR EXISTS (SELECT 1 FROM mutes m WHERE m.account_id = :viewer_id AND m.target_account_id = candidate.account_id)
+  SQL
+
+  ExcludedMentions = column(<<~SQL).skip_if_empty(:ids)
+    SELECT DISTINCT candidate.status_id FROM mentions candidate
+    WHERE candidate.status_id = ANY(:ids::bigint[]) AND NOT candidate.silent AND ({excluded})
+  SQL
+
+  DeliveryRules = many(<<~SQL).index_by(:account_id).skip_if_empty(:ids)
+    SELECT candidate.account_id, f.id IS NOT NULL AS following, f.languages, f.show_reblogs IS FALSE AS hide_boosts,
+           ({excluded}) AS excluded,
+           EXISTS (SELECT 1 FROM blocks b WHERE b.account_id = candidate.account_id AND b.target_account_id = :viewer_id) AS blocked_by,
+           EXISTS (SELECT 1 FROM account_domain_blocks d WHERE d.account_id = :viewer_id AND d.domain = a.domain) AS blocked_domain,
+           EXISTS (SELECT 1 FROM list_accounts la WHERE la.list_id = :list_id::bigint AND la.account_id = candidate.account_id) AS listed,
+           EXISTS (SELECT 1 FROM list_accounts la JOIN lists l ON l.id = la.list_id
+                   WHERE l.account_id = :viewer_id AND l.exclusive AND la.account_id = candidate.account_id) AS exclusive
+    FROM unnest(:ids::bigint[]) AS candidate(account_id)
+    LEFT JOIN accounts a ON a.id = candidate.account_id
+    LEFT JOIN follows f ON f.account_id = :viewer_id AND f.target_account_id = candidate.account_id
+  SQL
+
   # Redis needs only the entry ID and the original ID for boost tracking.
   ByAuthor = many(<<~SQL).skip_if_empty(:ids)
     SELECT id, reblog_of_id FROM statuses

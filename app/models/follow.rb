@@ -115,18 +115,6 @@ class Follow
       read { |db| Queries::FollowedAccountIds.call(db, account_id:) }
     end
 
-    def followed_ids_in(account_id, ids)
-      read { |db| Queries::FollowedIdsIn.call(db, account_id:, ids: cast_account_ids(ids)) }
-    end
-
-    def languages_for_targets(account_id, ids)
-      read { |db| Queries::LanguagesForTargets.call(db, account_id:, ids: cast_account_ids(ids)) }.to_h
-    end
-
-    def targets_with_hidden_reblogs(account_id, ids)
-      read { |db| Queries::TargetsWithHiddenReblogs.call(db, account_id:, ids: cast_account_ids(ids)) }
-    end
-
     def edges_between_viewer_and_targets(account_id, ids)
       read { |db| Queries::EdgesBetweenViewerAndTargets.call(db, account_id:, ids: cast_account_ids(ids)) }
     end

@@ -64,13 +64,6 @@ class Block
       read { |db| Queries::Targets.call(db, account_id:, ids:) }
     end
 
-    def blocker_ids(target_account_id, candidates)
-      ids = candidates.compact.uniq
-      return [] if ids.empty?
-
-      read { |db| Queries::Sources.call(db, target_account_id:, ids:) }
-    end
-
     def excluded_ids(account_id)
       read { |db| Queries::Excluded.call(db, account_id:) }
     end

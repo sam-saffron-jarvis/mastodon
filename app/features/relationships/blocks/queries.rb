@@ -32,7 +32,6 @@ module Relationships
       SQL
       AllTargets = column 'SELECT target_account_id FROM blocks WHERE account_id = :account_id'
       Targets = column 'SELECT target_account_id FROM blocks WHERE account_id = :account_id AND target_account_id = ANY(:ids::bigint[])'
-      Sources = column 'SELECT account_id FROM blocks WHERE target_account_id = :target_account_id AND account_id = ANY(:ids::bigint[])'
       Excluded = column <<~SQL
         SELECT target_account_id FROM blocks WHERE account_id = :account_id
         UNION ALL
