@@ -1,6 +1,39 @@
 # frozen_string_literal: true
 
 module Posting::Tags
+  def self.reconcile_scan(status, remote_names)
+    account = status.account
+    names = status.local? ? Extractor.extract_hashtags(status.text) : remote_names
+    previous = status.tags.to_a
+    reconcile(status, account, previous:, current: Tag.find_or_create_by_names(names))
+  end
+
+  def self.reconcile_remote_edit(status, account, names)
+    previous = status.tags.to_a
+    current = names.filter_map do |name|
+      tag = Tag.find_or_create_by({ name: Tag.normalize_value_for(:name, name), display_name: name })
+      tag if tag.persisted?
+    rescue Mastodon::Persistence::RecordInvalid
+      nil
+    end.uniq
+    reconcile(status, account, previous:, current:)
+  end
+
+  def self.reconcile(status, account, previous:, current:)
+    status.preload_tags(current)
+    replace(status.id, previous:, current:) if status.persisted?
+    return unless status.distributable?
+
+    added = current - previous
+    FeaturedTags.increment_for(account, added.map(&:id), status.created_at) unless added.empty?
+
+    removed = previous - current
+    return if removed.empty?
+
+    FeaturedTags.for_tag_ids(account, removed.map(&:id)).each { |tag| FeaturedTags.decrement(tag, status) }
+  end
+  private_class_method :reconcile
+
   def self.add(status_id, tag)
     Status.write { |db| link(db, status_id, tag) }
   end

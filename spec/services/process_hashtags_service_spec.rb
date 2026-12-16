@@ -31,6 +31,22 @@ RSpec.describe ProcessHashtagsService do
       expect(status.reload.tags).to be_empty
     end
 
+    it 'moves featured usage only for changed tags and keeps unchanged links', :aggregate_failures do
+      status.update!(text: '#common #old')
+      subject.call(status)
+      common = FeaturedTags.create!(status.account, 'common')
+      old = FeaturedTags.create!(status.account, 'old')
+      added = FeaturedTags.create!(status.account, 'new')
+      status.update!(text: '#common #new')
+      labels = capture_notifications('sql.qsql') { subject.call(status) }.map { |event| event.payload[:label] }
+
+      expect(labels.count('StatusGraphQueries::AddStatusTag')).to eq(1)
+      expect(labels.count('StatusGraphQueries::RemoveStatusTag')).to eq(1)
+      expect(FeaturedTags.find_by_name(status.account, common.tag.name).statuses_count).to eq(1)
+      expect(FeaturedTags.find_by_name(status.account, old.tag.name).statuses_count).to eq(0)
+      expect(FeaturedTags.find_by_name(status.account, added.tag.name).statuses_count).to eq(1)
+    end
+
     it 'applies the tags from the status text' do
       expect { subject.call(status) }
         .to change(Tag, :count).by(2)

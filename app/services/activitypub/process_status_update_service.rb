@@ -197,34 +197,10 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       end
     end
 
-    update_tags!
+    Posting::Tags.reconcile_remote_edit(@status, @account, @raw_tags)
     update_tagged_objects!
     update_mentions!
     update_emojis!
-  end
-
-  def update_tags!
-    previous_tags = @status.tags.to_a
-    current_tags = @status.tags = @raw_tags.flat_map do |tag|
-      hashtag = Tag.find_or_create_by({ name: Tag.normalize_value_for(:name, tag), display_name: tag })
-      hashtag.persisted? ? [hashtag] : []
-    rescue Mastodon::Persistence::RecordInvalid
-      []
-    end.uniq
-
-    return unless @status.distributable?
-
-    added_tags = current_tags - previous_tags
-
-    FeaturedTags.increment_for(@account, added_tags.pluck(:id), @status.created_at) unless added_tags.empty?
-
-    removed_tags = previous_tags - current_tags
-
-    unless removed_tags.empty?
-      FeaturedTags.for_tag_ids(@account, removed_tags.pluck(:id)).each do |featured_tag|
-        FeaturedTags.decrement(featured_tag, @status)
-      end
-    end
   end
 
   def update_tagged_objects!
