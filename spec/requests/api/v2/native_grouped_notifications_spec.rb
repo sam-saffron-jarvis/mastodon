@@ -163,6 +163,30 @@ RSpec.describe 'Grouped notification pages' do
     expect(events.map { |event| event.payload[:label] }).not_to include('GroupedNotificationPage::Queries::Reports')
   end
 
+  it 'batches only visible quote bodies on the rendering role', :aggregate_failures do
+    visible = Fabricate.times(2, :quote, state: :accepted)
+    hidden = Fabricate(:quote, state: :accepted)
+    hidden.quoted_status.account.block!(user.account)
+    pending = Fabricate(:quote, state: :pending)
+    nested = Fabricate(:quote, status: visible.first.quoted_status, state: :accepted)
+    [*visible, hidden, pending].each { |quote| candidate_notification(user.account, :quote, quote) }
+
+    batches = []
+    allow(HomeStatusPageQueries::Payloads).to receive(:call).and_wrap_original do |query, db, **params|
+      batches << params.fetch(:ids)
+      query.call(db, **params)
+    end
+    statuses = page({ types: %w(quote) }).fetch('statuses').index_by { |entry| entry.fetch('id') }
+    expect(batches.size).to eq(2)
+    expect(batches.last).to match_array(visible.map(&:quoted_status_id))
+    visible.each do |quote|
+      expect(statuses.dig(quote.status_id.to_s, 'quote', 'quoted_status', 'id')).to eq(quote.quoted_status_id.to_s)
+    end
+    expect(statuses.dig(visible.first.status_id.to_s, 'quote', 'quoted_status', 'quote', 'quoted_status_id')).to eq(nested.quoted_status_id.to_s)
+    expect(statuses.dig(hidden.status_id.to_s, 'quote')).to include('state' => 'unauthorized', 'quoted_status' => nil)
+    expect(statuses.dig(pending.status_id.to_s, 'quote')).to include('state' => 'pending', 'quoted_status' => nil)
+  end
+
   context 'with a poll notification' do
     let(:poll_owner) { Fabricate(:remote_account, domain: 'poll-render.example') }
     let(:poll_params) { { types: %w(poll) } }

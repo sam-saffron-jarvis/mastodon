@@ -14,10 +14,9 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
     @statuses = filter.page(limit_param(DEFAULT_STATUSES_LIMIT), **cursors)
     HomeStatusPage.preload(@statuses, render_media: render_reads)
     HomeStatusPage.preload_quote_targets(@statuses)
-    HomeStatusPage.preload_render_quote_accounts(@statuses)
-    render json: @statuses, each_serializer: REST::StatusSerializer,
-           relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true),
-           home_status_page: true, home_render_media: render_reads,
+    relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
+    HomeStatusPage.preload_render_quotes(@statuses, current_account, relationships:, render_media: render_reads)
+    render json: @statuses, each_serializer: REST::StatusSerializer, relationships:, home_status_page: true,
            poll_read_source: (GroupedNotificationPollReads if render_reads),
            emoji_read_source: (HomeStatusRenderReads if render_reads),
            everyone_role_loader: -> { @account_status_everyone_role ||= NativeApiAuth.everyone_role }

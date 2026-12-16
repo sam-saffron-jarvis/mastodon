@@ -16,10 +16,9 @@ class Api::V2::NotificationsController < Api::BaseController
       @grouped_notifications = load_grouped_notifications
       @relationships = StatusRelationshipsPresenter.new(target_statuses_from_notifications, current_user&.account_id, batch_flags: true)
       @presenter = GroupedNotificationsPresenter.new(@grouped_notifications, expand_accounts: expand_accounts_param)
-
     end
 
-    HomeStatusPage.preload_render_quote_accounts(target_statuses_from_notifications)
+    HomeStatusPage.preload_render_quotes(@presenter.statuses, current_account, relationships: @relationships)
     report_collection_ids = GroupedNotificationPage.preload_render_reports(@notifications)
 
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#index rendering') do |span|

@@ -16,10 +16,10 @@ class Api::V1::Timelines::BaseController < Api::BaseController
   def render_typed_statuses(statuses, render_media: false, render_reads: nil)
     @statuses = HomeStatusPage.preload_quote_targets(HomeStatusPage.preload(statuses, render_media:))
     relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
-    HomeStatusPage.preload_render_quote_accounts(@statuses, render_media:)
+    HomeStatusPage.preload_render_quotes(@statuses, current_account, relationships:, render_media:)
 
     render json: @statuses, each_serializer: REST::StatusSerializer, relationships:, home_status_page: true,
-           home_render_media: render_media, emoji_read_source: render_reads, follow_read_source: render_reads,
+           emoji_read_source: render_reads, follow_read_source: render_reads,
            everyone_role_loader: -> { @timeline_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
