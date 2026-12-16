@@ -17,7 +17,13 @@ class AccountStatusesFilter
     @params          = params
   end
 
-  def page(limit, max_id: nil, min_id: nil, since_id: nil)
+  # The ActivityPub outbox needs full statuses. REST can render the selected
+  # rows directly, retaining the same visibility and keyset decisions.
+  def page(...)
+    page_rows(...).map { |row| Status.instantiate(row.to_h).preload_account(account) }
+  end
+
+  def page_rows(limit, max_id: nil, min_id: nil, since_id: nil)
     max = max_id.to_i if max_id.present?
     after = (min_id.presence || since_id.presence)&.to_i
     id_range = StatusGraph::Record::ID_RANGE
@@ -39,7 +45,8 @@ class AccountStatusesFilter
       binds[:after_id] = after
     end
 
-    statuses = read_statuses(parts, binds)
+    query = AccountProfiles::Queries::AccountStatuses.variant(*parts)
+    statuses = Status.read { |db| query.call(db, **binds) }
     ascending ? statuses.reverse! : statuses
   end
 
@@ -68,11 +75,6 @@ class AccountStatusesFilter
   end
 
   private
-
-  def read_statuses(parts, binds)
-    query = AccountProfiles::Queries::AccountStatuses.variant(*parts)
-    Status.read { |db| query.call(db, **binds) }.map { |row| Status.instantiate(row.to_h).preload_account(account) }
-  end
 
   def status_filters(include_discarded:)
     return if account.unavailable?
