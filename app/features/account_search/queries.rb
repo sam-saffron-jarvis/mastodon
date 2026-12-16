@@ -5,6 +5,8 @@ module AccountSearch::Queries
 
   fragment :account_json, "to_jsonb(a) - 'private_key' AS account_attributes"
 
+  Indexability = value 'SELECT indexable FROM accounts WHERE id = :id'
+
   PublicMatches = many <<~SQL.squish
     SELECT {account_json},
            (greatest(0, coalesce(s.followers_count, 0)) / (greatest(0, coalesce(s.following_count, 0)) + 1.0) +

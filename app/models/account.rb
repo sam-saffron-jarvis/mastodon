@@ -20,7 +20,6 @@ class Account
   include Account::InteractionPolicyConcern
   include Account::Sensitizes
   include Account::Silences
-  include Account::StatusesSearch
 
   DEFAULT_FIELDS_SIZE = 4
   ATTRIBUTION_DOMAINS_LIMIT = 100
@@ -910,7 +909,7 @@ class Account
 
   def run_after_update
     trigger_update_webhooks if local?
-    enqueue_update_public_statuses_index if saved_change_to_indexable?
+    AccountSearch::PublicStatuses.enqueue_sync(id, indexable: indexable?) if saved_change_to_indexable?
   end
 
   def run_after_commit(action)

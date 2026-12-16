@@ -8,8 +8,7 @@ RSpec.describe RemoveFromPublicStatusesIndexWorker do
     let(:account_id) { account.id }
 
     before do
-      allow(Account).to receive(:find).with(account_id).and_return(account) unless account.nil?
-      allow(account).to receive(:remove_from_public_statuses_index!) unless account.nil?
+      allow(AccountSearch::PublicStatuses).to receive(:remove)
     end
 
     context 'when account is not indexable' do
@@ -17,7 +16,7 @@ RSpec.describe RemoveFromPublicStatusesIndexWorker do
 
       it 'removes the account from public statuses index' do
         subject.perform(account_id)
-        expect(account).to have_received(:remove_from_public_statuses_index!)
+        expect(AccountSearch::PublicStatuses).to have_received(:remove).with(account_id)
       end
     end
 
@@ -26,7 +25,7 @@ RSpec.describe RemoveFromPublicStatusesIndexWorker do
 
       it 'does not remove the account from public statuses index' do
         subject.perform(account_id)
-        expect(account).to_not have_received(:remove_from_public_statuses_index!)
+        expect(AccountSearch::PublicStatuses).to_not have_received(:remove)
       end
     end
 
@@ -35,7 +34,8 @@ RSpec.describe RemoveFromPublicStatusesIndexWorker do
       let(:account_id) { 999 }
 
       it 'does not raise an error' do
-        expect { subject.perform(account_id) }.to_not raise_error
+        expect(subject.perform(account_id)).to be true
+        expect(AccountSearch::PublicStatuses).not_to have_received(:remove)
       end
     end
   end

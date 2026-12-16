@@ -7,15 +7,14 @@ class AddToPublicStatusesIndexWorker
   sidekiq_options queue: 'pull'
 
   def perform(account_id)
-    with_primary do
-      @account = Account.find(account_id)
-    end
+    id = Account.cast_id(account_id)
+    return true if id.nil?
 
-    return unless @account.indexable?
+    indexable = with_primary { AccountSearch::PublicStatuses.indexability(id) }
+    return true if indexable.nil?
+    return unless indexable
 
-    with_read_replica do
-      @account.add_to_public_statuses_index!
-    end
+    with_read_replica { AccountSearch::PublicStatuses.import(id) }
   rescue Mastodon::Persistence::RecordNotFound
     true
   end

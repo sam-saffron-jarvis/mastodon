@@ -11,7 +11,7 @@ module AccountLifecycle::Remove
     return true if account.destroyed?
 
     account.delete
-    account.enqueue_remove_from_public_statuses_index if account.indexable?
+    AccountSearch::PublicStatuses.enqueue_sync(account.id, indexable: false) if account.indexable?
     account.announce_fasp_after_commit(:destroy)
     account
   end

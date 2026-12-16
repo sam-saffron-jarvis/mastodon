@@ -8,8 +8,7 @@ RSpec.describe AddToPublicStatusesIndexWorker do
     let(:account_id) { account.id }
 
     before do
-      allow(Account).to receive(:find).with(account_id).and_return(account) unless account.nil?
-      allow(account).to receive(:add_to_public_statuses_index!) unless account.nil?
+      allow(AccountSearch::PublicStatuses).to receive(:import)
     end
 
     context 'when account is indexable' do
@@ -17,7 +16,7 @@ RSpec.describe AddToPublicStatusesIndexWorker do
 
       it 'adds the account to the public statuses index' do
         subject.perform(account_id)
-        expect(account).to have_received(:add_to_public_statuses_index!)
+        expect(AccountSearch::PublicStatuses).to have_received(:import).with(account_id)
       end
     end
 
@@ -26,7 +25,7 @@ RSpec.describe AddToPublicStatusesIndexWorker do
 
       it 'does not add the account to public statuses index' do
         subject.perform(account_id)
-        expect(account).to_not have_received(:add_to_public_statuses_index!)
+        expect(AccountSearch::PublicStatuses).to_not have_received(:import)
       end
     end
 
@@ -35,7 +34,8 @@ RSpec.describe AddToPublicStatusesIndexWorker do
       let(:account_id) { 999 }
 
       it 'does not raise an error' do
-        expect { subject.perform(account_id) }.to_not raise_error
+        expect(subject.perform(account_id)).to be true
+        expect(AccountSearch::PublicStatuses).not_to have_received(:import)
       end
     end
   end
