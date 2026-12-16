@@ -21,6 +21,9 @@ RSpec.describe 'Auth Passwords' do
     end
 
     it 'initiates reset, sends link, resets password from form, clears data' do
+      # Capture the actual token while the session still exists. After reset
+      # a fresh lookup must not recover a revoked token from the database.
+      session_token_id = session_activation.access_token.id
       visit new_user_password_path
       expect(page)
         .to have_title(I18n.t('auth.reset_password'))
@@ -40,7 +43,9 @@ RSpec.describe 'Auth Passwords' do
 
       # Disables the token associated with the session
       expect(redis)
-        .to have_received(:publish).with("timeline:access_token:#{session_activation.access_token.id}", { event: :kill }.to_json).once
+        .to have_received(:publish).with("timeline:access_token:#{session_token_id}", { event: :kill }.to_json).once
+
+      expect(session_activation.access_token).to be_nil
 
       # Deactivate session
       expect(user_session_count)
