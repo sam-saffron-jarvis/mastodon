@@ -546,7 +546,6 @@ module Mastodon
         NotificationDelivery::Queries::DeleteSimilar[untyped]
         NotificationPermissionQueries::Insert
         NotificationPermissionQueries::Update
-        NotificationPermissionQueries::DeleteById
         NotificationPermissionQueries::Delete[account,from_accounts]
         NotificationPolicies::Queries::Insert
         NotificationPolicies::Queries::Update

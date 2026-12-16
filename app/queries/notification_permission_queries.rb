@@ -15,13 +15,6 @@ module NotificationPermissionQueries
     LIMIT 1
   SQL
 
-  FromSender = many <<~SQL
-    SELECT {columns} FROM notification_permissions
-    WHERE account_id = :account_id AND from_account_id = :from_account_id /*after*/
-    ORDER BY id LIMIT :limit
-  SQL
-  FromSender.optional(:after, 'AND id > :after_id')
-
   SentBy = many <<~SQL
     SELECT {columns} FROM notification_permissions
     WHERE from_account_id = :from_account_id /*after*/
@@ -46,9 +39,7 @@ module NotificationPermissionQueries
   Update = one <<~SQL
     UPDATE notification_permissions
     SET from_account_id = :from_account_id, updated_at = :updated_at
-    WHERE id = :id
+    WHERE id = :id AND account_id = :account_id AND from_account_id = :previous_sender_id
     RETURNING {columns}
   SQL
-
-  DeleteById = exec 'DELETE FROM notification_permissions WHERE id = :id'
 end

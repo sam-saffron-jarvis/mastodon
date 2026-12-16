@@ -46,14 +46,24 @@ class NotificationPermission
     end
 
     def revoke_from_sender(account_id, from_account_id)
-      revoke_in_batches(NotificationPermissionQueries::FromSender, account_id:, from_account_id:)
+      transaction do |db|
+        NotificationPermissionQueries::Delete.variant(:account, :from_accounts).call(db, account_id:, from_account_ids: [from_account_id])
+      end
     end
 
     def each_sent_by(from_account_id)
       return enum_for(__method__, from_account_id) unless block_given?
 
-      each_page(NotificationPermissionQueries::SentBy, from_account_id:) do |rows|
-        rows.each { |row| yield from_row(row) }
+      query = NotificationPermissionQueries::SentBy
+      after_id = nil
+      loop do
+        statement = after_id ? query.variant(:after) : query
+        cursor = after_id ? { after_id: } : {}
+        page = read { |db| statement.call(db, from_account_id:, limit: CLEANUP_BATCH_SIZE, **cursor) }
+        page.each { |row| yield from_row(row) }
+        break if page.size < CLEANUP_BATCH_SIZE
+
+        after_id = page.last.id
       end
     end
 
@@ -81,27 +91,6 @@ class NotificationPermission
 
     def from_row(row)
       new(row.to_h).tap { |record| record.send(:mark_persisted) }
-    end
-
-    def revoke_in_batches(query, **scope)
-      each_page(query, **scope) do |rows|
-        rows.each { |row| from_row(row).destroy }
-      end
-    end
-
-    def each_page(query, **scope)
-      after_id = nil
-      loop do
-        statement = after_id ? query.variant(:after) : query
-        binds = after_id ? scope.merge(after_id:) : scope
-        page = read { |db| statement.call(db, **binds, limit: CLEANUP_BATCH_SIZE) }
-        break if page.empty?
-
-        yield page
-        break if page.size < CLEANUP_BATCH_SIZE
-
-        after_id = page.last.id
-      end
     end
   end
 
@@ -174,24 +163,14 @@ class NotificationPermission
 
   def reassign_sender!(sender_id)
     row = self.class.transaction do |db|
-      NotificationPermissionQueries::Update.call(db, id:, from_account_id: sender_id, updated_at: Time.current.floor(6))
+      NotificationPermissionQueries::Update.call(db, id:, account_id:, previous_sender_id: from_account_id,
+                                                     from_account_id: sender_id, updated_at: Time.current.floor(6))
     end
+    return false unless row
+
     assign_row(row)
     remove_instance_variable(:@from_account) if defined?(@from_account)
     true
-  end
-
-  def destroy
-    if persisted?
-      self.class.transaction { |db| NotificationPermissionQueries::DeleteById.call(db, id: id) }
-    end
-    @destroyed = true
-    @new_record = false
-    self
-  end
-
-  def destroy!
-    destroy
   end
 
   def reload
@@ -199,6 +178,7 @@ class NotificationPermission
     raise Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationPermission with 'id'=#{id.inspect}" unless row
 
     assign_row(row)
+    remove_instance_variable(:@from_account) if defined?(@from_account)
     @new_record = false
     @destroyed = false
     self
