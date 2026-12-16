@@ -24,7 +24,7 @@ RSpec.describe Admin::Accounts::ModerationActionsController do
 
   describe 'POST #preview' do
     let(:report) { Fabricate(:report) }
-    let(:account_id) { report.account.id }
+    let(:account_id) { report.target_account_id }
     let(:action) { '' }
 
     before do

@@ -44,6 +44,10 @@ class Admin::AccountAction < Admin::BaseAction
   private
 
   def process_action!
+    # API callers may supply a report ID independently of the route account.
+    # Never attach another account's report or private evidence to the warning.
+    raise Mastodon::Persistence::RecordNotFound if with_report? && report.target_account_id != target_account.id
+
     ApplicationRecord.transaction do
       handle_type!
       process_strike!
