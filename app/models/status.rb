@@ -514,19 +514,6 @@ class Status
     self
   end
 
-  def tagged_objects=(records)
-    preload_tagged_objects(records)
-  end
-
-  def build_tagged_object(ap_type:, object: nil, uri: nil)
-    tagged = TaggedObject.new(ap_type: ap_type, object_type: object ? object.class.name : nil,
-                              object_id: object&.id, uri: uri, status_id: id)
-    tagged.preload_object(object)
-    tagged.preload_status(self)
-    tagged_objects << tagged
-    tagged
-  end
-
   def quote
     return @quote if defined?(@quote) && !@quote&.destroyed?
     return unless persisted?
@@ -1298,14 +1285,7 @@ class Status
     @media_attachment_ids = nil if attachment_ids.present?
     Posting::Media.persist_for_status(db, self, attachment_ids:, attachments: @media_attachments)
     Posting::Mentions.persist_assigned(self, @mentions.reject(&:destroyed?)) if @mentions
-    if defined?(@tagged_objects) && @tagged_objects
-      @tagged_objects.each do |tagged|
-        next if tagged.destroyed? || tagged.persisted?
-
-        tagged.status_id = id
-        tagged.save!
-      end
-    end
+    Posting::TaggedCollections.persist_assigned(id, @tagged_objects.reject(&:destroyed?)) if @tagged_objects
     Posting::PersistPoll.persist_for_status(db, self, @preloadable_poll)
     persist_pending_quote!(@pending_quote) if @pending_quote
     if defined?(@tags) && @tags

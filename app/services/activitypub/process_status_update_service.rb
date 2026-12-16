@@ -276,36 +276,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       nil
     end
 
-    # Any previously-unresolved URI would be resolved here
-    existing_tagged_objects = @status.tagged_objects
-    existing_by_uri = existing_tagged_objects.index_by(&:uri)
-    kept_tagged_objects = []
-    seen_uris = {}
-
-    current_tagged_objects.uniq.each do |object|
-      uri = ActivityPub::TagManager.instance.uri_for(object)
-      next if seen_uris[uri]
-
-      seen_uris[uri] = true
-      attrs = { object_type: object.class.name, object_id: object.id, uri: uri, ap_type: 'FeaturedCollection' }
-
-      if (tagged_object = existing_by_uri[uri])
-        tagged_object.assign_attributes(attrs)
-        tagged_object.save!
-        kept_tagged_objects << tagged_object
-      else
-        tagged_object = TaggedObject.new(status_id: @status.id, **attrs)
-        tagged_object.save!
-        kept_tagged_objects << tagged_object
-      end
-    end
-
-    # Remove unused links
-    existing_tagged_objects.each do |tagged_object|
-      tagged_object.destroy unless seen_uris[tagged_object.uri]
-    end
-
-    @status.preload_tagged_objects(kept_tagged_objects)
+    Posting::TaggedCollections.replace_from_federation(@status, current_tagged_objects)
 
     # Queue unresolved collections for later
     unresolved_tagged_objects.uniq.each do |uri|

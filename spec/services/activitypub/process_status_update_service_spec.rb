@@ -57,6 +57,19 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
                                                     untrusted_favourites_count: StatusStat::MAX_UNTRUSTED_COUNT, untrusted_reblogs_count: 15)
     end
 
+    it 'reuses a known tagged collection and removes the ones absent from a federated edit', :aggregate_failures do
+      uri = ActivityPub::TagManager.instance.uri_for(featured_collection)
+      kept = TaggedObject.create!(status: status, object: featured_collection, uri: uri, ap_type: 'FeaturedCollection')
+      removed = TaggedObject.create!(status: status, object: Fabricate(:collection), uri: 'https://example.com/old-collection', ap_type: 'FeaturedCollection')
+      json['tag'] << { 'type' => 'FeaturedCollection', 'id' => uri }
+
+      subject.call(status, json, json)
+
+      expect(status.reload.tagged_objects.map(&:id)).to eq([kept.id])
+      expect(TaggedObject.find_by(id: removed.id)).to be_nil
+      expect(TaggedCollectionResolveWorker).to have_enqueued_sidekiq_job(status.id, bogus_collection, anything)
+    end
+
     it 'updates text and content warning, and schedules re-fetching broken mention' do
       subject.call(status, json, json)
       expect(status.reload)

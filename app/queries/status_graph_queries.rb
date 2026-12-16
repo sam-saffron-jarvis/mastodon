@@ -508,14 +508,6 @@ module StatusGraphQueries
     WHERE id = ANY(:ids::bigint[]) AND NOT silent
   SQL
 
-  DeleteTaggedObjectsByIds = exec 'DELETE FROM tagged_objects WHERE id = ANY(:ids::bigint[])'
-
-  KnownSearchableInstanceDomains = many(<<~SQL).skip_if_empty(:domains)
-    SELECT domain FROM instances
-    WHERE domain = ANY(:domains::varchar[])
-      AND domain NOT IN (SELECT domain FROM domain_blocks)
-  SQL
-
   MentionExistsForAccount = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM mentions WHERE account_id = :account_id AND status_id = :status_id AND NOT silent)
   SQL
