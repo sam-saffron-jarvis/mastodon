@@ -15,6 +15,12 @@ RSpec.describe Mastodon::CLI::Statuses do
   describe '#remove', use_transactional_tests: false do
     let(:action) { :remove }
 
+    it 'rejects offline database maintenance before any cleanup in standalone mode' do
+      allow(Mastodon::QsqlRuntime).to receive(:ar_free?).and_return(true)
+      expect(cli).not_to receive(:remove_statuses)
+      expect { subject }.to raise_error(Thor::Error, /QSQL_AR_FREE=0/)
+    end
+
     context 'with small batch size' do
       let(:options) { { batch_size: 0 } }
 

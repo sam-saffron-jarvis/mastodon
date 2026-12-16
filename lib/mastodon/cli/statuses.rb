@@ -26,6 +26,7 @@ module Mastodon::CLI
       indices before commencing, and removes them afterward.
     LONG_DESC
     def remove
+      fail_with_message 'Run this offline database maintenance command with QSQL_AR_FREE=0.' if Mastodon::QsqlRuntime.ar_free?
       fail_with_message 'Cannot run with this batch_size setting, must be at least 1' if options[:batch_size] < 1
 
       remove_statuses
