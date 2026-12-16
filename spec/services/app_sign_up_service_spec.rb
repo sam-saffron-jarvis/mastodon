@@ -9,6 +9,22 @@ RSpec.describe AppSignUpService do
   let(:good_params) { { username: 'alice', password: '12345678', email: 'good@email.com', agreement: true } }
   let(:remote_ip) { IPAddr.new('198.0.2.1') }
 
+  describe 'standalone registration', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'persists the draft account, user, reason and token through the same source', :aggregate_failures do
+      app
+      token = with_standalone_writer do
+        subject.call(app, remote_ip, good_params.merge(reason: 'Standalone registration'))
+      end
+
+      user = User.find(token.resource_owner_id)
+      expect(user.account.username).to eq(good_params[:username])
+      expect(user.invite_request.text).to eq('Standalone registration')
+      expect(Doorkeeper::AccessToken.find(token.id).application_id).to eq(app.id)
+    end
+  end
+
   describe '#call' do
     let(:params) { good_params }
 

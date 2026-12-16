@@ -1057,27 +1057,14 @@ class User
   end
 
   def insert_record(validate: true)
-    self.created_at ||= Time.current.floor(6)
-    self.updated_at ||= Time.current.floor(6)
+    result = UserRegistration::Create.call(self, reason: @registration_reason, validate:, send_confirmation: !@skip_confirmation_notification)
+    return false unless result
 
-    if @registration_reason&.text.present?
-      # A registration reason, new account and user must be committed together.
-      row, request = Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
-        new_user = insert_user_row(validate:)
-        raise Mastodon::Persistence::Rollback unless new_user
-
-        reason = UserInviteRequest.record_for_registration!(db, user_id: new_user.id, text: @registration_reason.text)
-        [new_user, reason]
-      end
-    else
-      row = insert_user_row(validate:)
-    end
-    return false unless row
-
+    row = result.user_row
     self.id = row.id
     self.created_at = row.created_at
     self.updated_at = row.updated_at
-    self.invite_request = request if @registration_reason
+    self.invite_request = result.invite_request if @registration_reason
     @registration_reason = nil
     @new_record = false
     @destroyed = false
@@ -1086,21 +1073,6 @@ class User
     run_after_create
     run_after_commit(:create)
     true
-  end
-
-  def insert_user_row(validate:)
-    run_before_create
-    prepare_for_validation if password.present? && password_required?
-    return if validate && !valid?(:create)
-
-    binds = attributes_for_database
-    self.class.write do |db|
-      if id.present?
-        UserQueries::InsertWithId.call(db, **binds)
-      else
-        UserQueries::Insert.call(db, **binds.except(:id))
-      end
-    end
   end
 
   def update_record
@@ -1155,50 +1127,6 @@ class User
       generate_confirmation_token
     end
     @bypass_confirmation_postpone = false
-  end
-
-  def run_before_create
-    UserRegistration::Approval.apply_signup_policy(self)
-    materialize_nested_attributes
-    persist_account_association
-    generate_confirmation_token if !confirmed? && !@skip_confirmation_notification
-  end
-
-  def persist_account_association
-    record = @preloaded[:account]
-    return unless record
-
-    unless record.persisted?
-      unless record.save
-        record.errors.each do |err|
-          errors.add(:"account.#{err.attribute}", err.type, **err.options)
-        end
-        raise Mastodon::Persistence::RecordInvalid, record
-      end
-    end
-
-    self.account_id = record.id
-  end
-
-  def materialize_nested_attributes
-    return unless @pending_account_attributes
-
-    attrs = @pending_account_attributes
-    @pending_account_attributes = nil
-    account_record = account
-    if account_record.nil?
-      account_record = Account.new(attrs)
-      @preloaded[:account] = account_record
-    elsif account_record.persisted? && attrs.any?
-      account_record.assign_attributes(attrs)
-    end
-    unless account_record.save
-      account_record.errors.each do |err|
-        errors.add(:"account.#{err.attribute}", err.type, **err.options)
-      end
-      raise Mastodon::Persistence::RecordInvalid, account_record
-    end
-    self.account = account_record
   end
 
   def run_after_create
@@ -1261,6 +1189,10 @@ class User
     else
       self.account = Account.new(attrs)
     end
+  end
+
+  def take_pending_registration_account
+    @pending_account_attributes.tap { @pending_account_attributes = nil }
   end
 
   def settings
