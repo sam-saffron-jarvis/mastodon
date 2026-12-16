@@ -246,9 +246,12 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
 
   it 'uses the edge committed before the persistence finder without charging or delivering again', :aggregate_failures do
     winner = nil
+    request_thread
+    lookups = 0
     allow(Follow).to receive(:find_pair).and_wrap_original do |find, *args|
-      if request_thread == Thread.current && !winner
-        winner = commit_winner
+      if request_thread == Thread.current
+        lookups += 1
+        winner = commit_winner if lookups == 2
       end
       find.call(*args)
     end
@@ -299,6 +302,32 @@ RSpec.describe 'Account follow transaction boundaries', :clean_committed_records
     expect_counts(1)
     expect(remaining).to eq('399')
     expect_single_winner_delivery(winner)
+  end
+
+  it 'edits an authoritative edge read once without overwriting a concurrent disjoint edit', :aggregate_failures do
+    previous = actor.follow!(target, languages: ['en'])
+    editor = Thread.current
+    allow(Relationships::Follows::Queries::UpdateAll).to receive(:call).and_wrap_original do |update, db, **binds|
+      if Thread.current == editor
+        on_separate_database_connection(ApplicationRecord) do
+          Follow.find(previous.id).update!(languages: ['fr'])
+        end
+      end
+      update.call(db, **binds)
+    end
+
+    # Run the write service directly to exclude reads from rendering the API response.
+    events = capture_notifications('sql.qsql') do
+      FollowService.new.call(actor, target, notify: true, with_rate_limit: true)
+    end
+    labels = events.map { |event| event.payload[:label] }
+    expect(labels.count('Relationships::Follows::Queries::FindPair')).to eq(1)
+    expect(labels).not_to include('Relationships::Reads::Queries::Following')
+    expect(labels).not_to include('Relationships::Follows::Queries::Insert')
+    expect(follow).to have_attributes(id: previous.id, languages: ['fr'], notify: true)
+    expect_counts(1)
+    expect(remaining).to eq('400')
+    expect_no_follow_jobs
   end
 
   it 'does not recreate an edge deleted while an option edit is in flight', :aggregate_failures do

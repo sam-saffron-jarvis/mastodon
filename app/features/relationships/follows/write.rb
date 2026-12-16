@@ -17,6 +17,10 @@ module Relationships::Follows::Write
       follow = ::Follow.find_pair(account, target_account) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Follow")
     end
 
+    update_options!(follow, reblogs:, notify:, languages:)
+  end
+
+  def self.update_options!(follow, reblogs: nil, notify: nil, languages: nil)
     follow.show_reblogs = reblogs unless reblogs.nil?
     follow.notify = notify unless notify.nil?
     follow.languages = languages unless languages.nil?
