@@ -40,14 +40,6 @@ module FilterQueries
   StatusRules = many 'SELECT * FROM custom_filter_statuses WHERE custom_filter_id = ANY(:ids)'
   StatusRules.group_by(:custom_filter_id)
 
-  PaginatedStatusRules = many <<~SQL.squish
-    SELECT r.* FROM custom_filter_statuses r JOIN custom_filters f ON {owned_rule}
-    WHERE f.id = :id LIMIT :limit OFFSET :offset
-  SQL
-  StatusRuleCount = value <<~SQL.squish
-    SELECT COUNT(*) FROM custom_filter_statuses r JOIN custom_filters f ON {owned_rule} WHERE f.id = :id
-  SQL
-
   Keyword = one <<~SQL.squish
     SELECT r.* FROM custom_filter_keywords r JOIN custom_filters f ON {owned_rule} WHERE r.id = :id
   SQL

@@ -68,19 +68,6 @@ class FilterRepository
     read { |db| status_from(owned_rule!(db, Queries::StatusRule, id)) }
   end
 
-  def status_page(id, page:, per:)
-    read do |db|
-      page = [page.respond_to?(:to_i) ? page.to_i : 1, 1].max
-      offset = (page - 1) * per
-      pagination = { limit: per, offset: }
-      target = { id: id!(id), account_id: @account_id }
-      total = Queries::StatusRuleCount.call(db, **target)
-      rows = offset < total ? Queries::PaginatedStatusRules.call(db, **target, **pagination) : []
-      rules = attach_statuses(rows.map { |row| status_from(row) })
-      Kaminari.paginate_array(rules, total_count: total, **pagination)
-    end
-  end
-
   def attach_statuses(rules)
     statuses = Status.by_ids(rules.map(&:status_id)).index_by(&:id)
     rules.each { |rule| rule.status = statuses[rule.status_id] }

@@ -13,5 +13,20 @@ module Filters
       FROM custom_filters f WHERE f.account_id = :account_id
       ORDER BY f.phrase
     SQL
+
+    SettingsStatusPage = many <<~SQL
+      SELECT f.id AS filter_id, f.phrase AS title,
+             (SELECT count(*) FROM custom_filter_statuses WHERE custom_filter_id = f.id) AS total_count,
+             rules.id AS rule_id, to_jsonb(s) AS status_attributes
+      FROM custom_filters f
+      LEFT JOIN LATERAL (
+        SELECT id, status_id FROM custom_filter_statuses
+        WHERE custom_filter_id = f.id
+        ORDER BY id LIMIT :limit OFFSET :offset
+      ) rules ON TRUE
+      LEFT JOIN statuses s ON s.id = rules.status_id AND s.deleted_at IS NULL
+      WHERE f.id = :id AND f.account_id = :account_id
+      ORDER BY rules.id
+    SQL
   end
 end

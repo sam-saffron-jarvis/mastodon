@@ -4,12 +4,13 @@ class Filters::StatusesController < ApplicationController
   layout 'admin'
 
   before_action :authenticate_user!
-  before_action :set_filter
-  before_action :set_status_filters, only: :index
+  before_action :set_filter, only: :batch
 
   PER_PAGE = 20
 
   def index
+    @status_rule_page = ::Filters::SettingsStatusPage.load(current_account.id, params[:filter_id], page: params[:page], limit: PER_PAGE)
+    @status_filters = @status_rule_page.rules
     @status_filter_batch_action = Form::StatusFilterBatchAction.new
   end
 
@@ -26,10 +27,6 @@ class Filters::StatusesController < ApplicationController
 
   def set_filter
     @filter = filter_repository.find(params[:filter_id], rules: false)
-  end
-
-  def set_status_filters
-    @status_filters = filter_repository.status_page(@filter.id, page: params[:page], per: PER_PAGE)
   end
 
   def filter_repository

@@ -49,9 +49,17 @@ RSpec.describe FilterRepository do
     other_category = Fabricate(:custom_filter, account:)
     outside = repository.create_status_rule!(other_category.id, status_id: status.id)
 
-    page = repository.status_page(category.id, page: '2', per: 1)
-    expect(page).to have_attributes(total_count: 2, current_page: 2)
-    expect(page.sole.status.id).to eq(second.status_id)
+    page = nil
+    expect(statement_dispatches do
+      page = Filters::SettingsStatusPage.load(account.id, category.id, page: '2', limit: 1)
+    end).to eq(1)
+    expect(page).to have_attributes(filter_id: category.id, title: category.title)
+    expect(page.rules).to have_attributes(total_count: 2, current_page: 2)
+    expect(page.rules.sole.status.id).to eq(second.status_id)
+    expect(Filters::SettingsStatusPage.load(account.id, category.id, page: '3', limit: 1).rules).to be_empty
+    foreign_account = Fabricate(:account)
+    expect { Filters::SettingsStatusPage.load(foreign_account.id, category.id, page: '1', limit: 1) }
+      .to raise_error(ActiveRecord::RecordNotFound)
 
     repository.destroy_status_rules!(category.id, [first.id, outside.id, 2**80])
     expect(repository.status_rules(category.id).map(&:id)).to eq([second.id])
