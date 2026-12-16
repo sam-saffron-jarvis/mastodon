@@ -12,7 +12,7 @@ module PublicFeeds::Queries
 
   PublicStatuses = many <<~SQL
     {statuses_and_authors}
-    WHERE s.deleted_at IS NULL AND s.visibility IN (0,1)
+    WHERE s.deleted_at IS NULL AND s.visibility = 0
       {available_authors}
       /*without_replies*/ /*without_reblogs*/ /*local*/ /*remote*/
       /*exclude_accounts*/ /*exclude_domains*/ /*media*/ /*languages*/
@@ -28,7 +28,13 @@ module PublicFeeds::Queries
     .optional(:exclude_domains, 'AND (a.domain IS NULL OR NOT (a.domain = ANY(:excluded_domains::text[])))')
     .optional(:media, 'AND EXISTS (SELECT 1 FROM media_attachments ma WHERE ma.status_id = s.id)')
     .optional(:languages, 'AND s.language = ANY(:languages::text[])')
-    .optional(:discoverable, 'AND a.discoverable = TRUE AND a.moved_to_account_id IS NULL AND a.requested_deletion_at IS NULL')
+    .optional(:discoverable, <<~SQL)
+      AND a.discoverable AND a.moved_to_account_id IS NULL
+      AND EXISTS (SELECT 1 FROM account_stats stats WHERE stats.account_id = a.id)
+      AND (a.domain IS NOT NULL OR EXISTS (
+        SELECT 1 FROM users u WHERE u.account_id = a.id AND u.approved AND u.confirmed_at IS NOT NULL
+      ))
+    SQL
     .optional(:preview_card, 'AND EXISTS (SELECT 1 FROM preview_cards_statuses pcs WHERE pcs.status_id = s.id AND pcs.preview_card_id = :preview_card_id)')
 
   TaggedStatuses = many <<~SQL

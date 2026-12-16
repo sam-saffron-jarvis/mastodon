@@ -23,6 +23,8 @@ class PublicFeed
 
     parts = []
     binds = { limit: limit.to_i }
+    parts << :without_replies unless with_replies?
+    parts << :without_reblogs unless with_reblogs?
     apply_public_filters!(parts, binds)
 
     load_feed_rows(PublicFeeds::Queries::PublicStatuses, parts, binds, max_id, since_id, min_id)
@@ -31,8 +33,6 @@ class PublicFeed
   protected
 
   def apply_public_filters!(parts, binds)
-    parts << :without_replies unless with_replies?
-    parts << :without_reblogs unless with_reblogs?
     parts << :local if local_only?
     parts << :remote if remote_only?
     if account?
@@ -55,22 +55,16 @@ class PublicFeed
   def load_feed_rows(query, parts, binds, max_id, since_id, min_id)
     ascending = min_id.present?
     binds[:ascending] = ascending
-    if min_id.present?
+    if max_id.present?
+      parts << :max_id
+      binds[:max_id] = max_id.to_i
+    end
+    if ascending
       parts << :min_id
       binds[:min_id] = min_id.to_i
-      if max_id.present?
-        parts << :max_id
-        binds[:max_id] = max_id.to_i
-      end
-    else
-      if max_id.present?
-        parts << :max_id
-        binds[:max_id] = max_id.to_i
-      end
-      if since_id.present?
-        parts << :since_id
-        binds[:since_id] = since_id.to_i
-      end
+    elsif since_id.present?
+      parts << :since_id
+      binds[:since_id] = since_id.to_i
     end
     selected = parts.empty? ? query : query.variant(*parts)
     rows = Status.read { |db| selected.call(db, **binds) }.map { |row| Status.instantiate(row.to_h.stringify_keys) }

@@ -17,12 +17,10 @@ class LinkFeed < PublicFeed
   def get(limit, max_id = nil, since_id = nil, min_id = nil)
     return [] if incompatible_feed_settings?
 
-    parts = []
-    binds = { limit: limit.to_i }
+    # Unlike the live feed, a public reply can itself link the trending card.
+    parts = %i(discoverable preview_card)
+    binds = { limit: limit.to_i, preview_card_id: @preview_card.id }
     apply_public_filters!(parts, binds)
-    parts << :discoverable
-    parts << :preview_card
-    binds[:preview_card_id] = @preview_card.id
 
     load_feed_rows(PublicFeeds::Queries::PublicStatuses, parts, binds, max_id, since_id, min_id)
   end
