@@ -156,7 +156,11 @@ class NotificationRequest
 
     assign_row(locked)
     prepare_notifications_count
-    return delete_request(db) if notifications_count.zero?
+    if notifications_count.zero?
+      delete_request(db)
+      mark_destroyed
+      return true
+    end
 
     # A deleted preview can leave last_status_id NULL. Refresh the count
     # without validating or replacing that unrelated association.
@@ -206,6 +210,8 @@ class NotificationRequest
     return true if destroyed?
 
     write { |db| delete_request(db) }
+    mark_destroyed
+    true
   end
 
   def destroy!
@@ -236,8 +242,6 @@ class NotificationRequest
 
   def delete_request(db)
     NotificationRequestQueries::Delete.call(db, id:, account_id:, from_account_id:)
-    mark_destroyed
-    true
   end
 
   def insert_record
