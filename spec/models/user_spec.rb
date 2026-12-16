@@ -121,6 +121,21 @@ RSpec.describe User do
   end
 
   describe 'Validations' do
+    it 'checks the email owner without hydrating a user or rejecting the current owner', :aggregate_failures do
+      owner = Fabricate(:user, email: 'owner@example.com')
+      other = Fabricate.build(:user, email: '  OWNER@example.com  ')
+
+      events = capture_notifications('sql.qsql') do
+        expect(owner).to be_valid
+        expect(other).not_to be_valid
+      end
+
+      expect(other.errors.of_kind?(:email, :taken)).to be true
+      labels = events.map { |event| event.payload[:label] }
+      expect(labels.count('UserQueries::IdByEmail')).to eq(2)
+      expect(labels).not_to include('UserQueries::FindByEmail')
+    end
+
     it { is_expected.to_not allow_value('john@').for(:email) }
 
     it 'is valid with an invalid e-mail that has already been saved' do

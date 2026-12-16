@@ -748,13 +748,11 @@ class Account
   end
 
   def valid?(context = nil)
-    normalize_before_validation unless @normalizing_for_validation
+    normalize_before_validation
     super
   end
 
   def valid_for_save?
-    normalize_before_validation
-    run_before_validation
     valid?(new_record? ? :create : :update)
   end
 
@@ -881,8 +879,6 @@ class Account
     validator = DomainValidator.new(attributes: [:domain])
     validator.validate_each(self, :domain, domain)
   end
-
-  def run_before_validation; end
 
   def insert_record
     self.created_at ||= Time.current.floor(6)

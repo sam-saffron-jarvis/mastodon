@@ -19,6 +19,10 @@ module UserQueries
     SELECT {user_json} FROM users u WHERE lower(u.email) = lower(:email) LIMIT 1
   SQL
 
+  IdByEmail = value <<~SQL.squish
+    SELECT u.id FROM users u WHERE lower(u.email) = lower(:email) LIMIT 1
+  SQL
+
   FindByAccountId = one <<~SQL.squish
     SELECT {user_json} FROM users u WHERE u.account_id = :account_id ORDER BY u.id ASC LIMIT 1
   SQL

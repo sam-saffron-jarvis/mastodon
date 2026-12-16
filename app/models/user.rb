@@ -13,7 +13,6 @@ class User
   include ActiveModel::Model
   include ActiveModel::Attributes
   include GlobalID::Identification
-  include PlainModelAssociations
   include LanguagesHelper
   include Redisable
   include User::Activity
@@ -992,9 +991,8 @@ class User
   def validate_email_uniqueness
     return if email.blank?
 
-    existing = self.class.find_by(email: email.to_s.strip)
-    return if existing.nil?
-    return if persisted? && existing.id == id
+    existing_id = self.class.read { |db| UserQueries::IdByEmail.call(db, email: email.to_s.strip) }
+    return if existing_id.nil? || (persisted? && existing_id == id)
 
     errors.add(:email, :taken)
   end
