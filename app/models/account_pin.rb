@@ -100,13 +100,6 @@ class AccountPin
       find_pair(account.id, target.id)&.destroy!
     end
 
-    # The enclosing Follow delete owns the transaction and invalidates both
-    # directions of the relationship cache after it commits.
-    def delete_after_unfollow(db, account_id:, target_account_id:)
-      row = AccountPinQueries::FindPair.call(db, account_id:, target_account_id:)
-      AccountPinQueries::DeleteByIds.call(db, ids: [row.id]) if row
-    end
-
     def reassign_outgoing!(old_account_id, new_account_id)
       reassign!(AccountPinQueries::OutgoingIds, AccountPinQueries::ReassignOwner, old_account_id, new_account_id)
     end
@@ -203,6 +196,11 @@ class AccountPin
     row = self.class.write(INSERT_LABEL) do |db|
       AccountPinQueries::Insert.call(db, account_id:, target_account_id:, created_at: now, updated_at: now)
     end
+    unless row
+      errors.add(:base, I18n.t('accounts.pin_errors.following'))
+      raise Mastodon::Persistence::RecordInvalid.new(self)
+    end
+
     assign_row(row)
     invalidate_caches!
     self

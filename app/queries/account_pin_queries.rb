@@ -44,12 +44,16 @@ module AccountPinQueries
     WHERE id = :id AND target_account_id = :old_account_id
   SQL
 
+  # The follow must survive until this insert commits. A waiting unfollow
+  # will then see and remove the pin in its next statement.
   Insert = one <<~SQL
     INSERT INTO account_pins (account_id, target_account_id, created_at, updated_at)
-    VALUES (:account_id, :target_account_id, :created_at, :updated_at)
+    SELECT account_id, target_account_id, :created_at, :updated_at FROM follows
+    WHERE account_id = :account_id AND target_account_id = :target_account_id
+    FOR SHARE
     RETURNING #{COLUMNS}
   SQL
 
   Delete = exec 'DELETE FROM account_pins WHERE id = :id'
-  DeleteByIds = exec 'DELETE FROM account_pins WHERE id = ANY(:ids::bigint[])'
+  DeletePair = exec 'DELETE FROM account_pins WHERE account_id = :account_id AND target_account_id = :target_account_id'
 end

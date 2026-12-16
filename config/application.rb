@@ -232,7 +232,7 @@ module Mastodon
         AccountPinQueries::Insert
         AccountPinQueries::ReassignOwner AccountPinQueries::ReassignTarget
         AccountPinQueries::Delete
-        AccountPinQueries::DeleteByIds
+        AccountPinQueries::DeletePair
       ).freeze,
       account_deletion_request_write: %w(
         AccountDeletionRequestQueries::Insert
