@@ -3,6 +3,12 @@
 module AccountPersistence::Queries
   extend Qsql::Queries
 
+  # Local pin limits and availability changes both serialize on the account.
+  LockAccount = one <<~SQL
+    SELECT id, requested_deletion_at, suspended_at, suspension_origin
+    FROM accounts WHERE id = :id FOR NO KEY UPDATE
+  SQL
+
   InsertColumns = %w(
     actor_type also_known_as attribution_domains avatar_content_type avatar_description
     avatar_file_name avatar_file_size avatar_remote_url avatar_storage_schema_version

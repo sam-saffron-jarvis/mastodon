@@ -365,7 +365,7 @@ module Mastodon
         ConversationMutes::Queries::Insert ConversationMutes::Queries::Delete ConversationMutes::Queries::PurgeBatch
         ConversationMutes::Queries::LockedOwned ConversationMutes::Queries::LockedOwnedNullConversation
         StatusPins::Queries::InsertStatusPin StatusPins::Queries::UpdateStatusPin StatusPins::Queries::DeleteStatusPin
-        StatusPins::Queries::Transfer StatusPins::Queries::DeleteForAccount StatusPins::Queries::LockPinOwner
+        StatusPins::Queries::Transfer StatusPins::Queries::DeleteForAccount
         ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch
         PreviewCardAttributionQueries::UpdateAttribution
         StatusGraphQueries::InsertStatusTrend StatusGraphQueries::UpdateStatusTrend StatusGraphQueries::DeleteStatusTrend
@@ -404,6 +404,7 @@ module Mastodon
         Bookmarks::Queries::DeleteWithLocalCleanupPolicy Bookmarks::Queries::Purge
       ).freeze,
       identity_write: %w(
+        AccountPersistence::Queries::LockAccount
         AccountPersistence::Queries::Insert
         AccountPersistence::Queries::InsertWithId
         AccountPersistence::Queries::Update

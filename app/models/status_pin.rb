@@ -177,7 +177,7 @@ class StatusPin
     end
 
     # Serialize local pin-limit checks for the owner across different posts.
-    StatusPins::Queries::LockPinOwner.call(db, id: account_id) if account_local?
+    AccountPersistence::Queries::LockAccount.call(db, id: account_id) if account_local?
     row = StatusGraphQueries::LockStatus.call(db, id: status_id) if status_id
     if row.nil? || row.deleted_at
       errors.add(:status, :required)

@@ -33,11 +33,10 @@ module AccountLifecycle::Availability
 
   def self.with_current_availability(account)
     Account.transaction do |db|
-      # This existing grant locks the account row (no key change), not a pin.
-      # Serialize before reading or changing its deletion request.
-      raise Mastodon::Persistence::RecordNotFound unless StatusPins::Queries::LockPinOwner.call(db, id: account.id)
+      current = AccountPersistence::Queries::LockAccount.call(db, id: account.id)
+      raise Mastodon::Persistence::RecordNotFound unless current
 
-      account.refresh_availability(AccountLifecycle::Queries::AvailabilityState.call(db, id: account.id))
+      account.refresh_availability(current)
       yield
     end
   end
