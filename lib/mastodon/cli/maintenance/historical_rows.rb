@@ -126,8 +126,8 @@ module Mastodon::CLI
         ActiveRecord::Base.connection.table_exists?(table)
       end
 
-      # This is a duplicate of the Account::Merging concern because we need it
-      # to be independent from code version.
+      # This duplicates the current account merge so it can stay
+      # independent from the application schema version.
       def merge_with!(other_account)
         # Since it's the same remote resource, the remote resource likely
         # already believes we are following/blocking, so it's safe to

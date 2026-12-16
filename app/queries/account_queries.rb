@@ -29,10 +29,6 @@ module AccountQueries
     SELECT {account_json} FROM accounts a WHERE a.uri = :uri LIMIT 1
   SQL
 
-  SharingUri = many <<~SQL
-    SELECT {account_json} FROM accounts a WHERE a.uri = :uri ORDER BY a.id
-  SQL
-
   LocalRecipients = many <<~SQL
     SELECT {account_json} FROM accounts a
     WHERE a.domain IS NULL AND (lower(a.username) = ANY(:usernames::text[]) OR a.id = ANY(:ids::bigint[]))

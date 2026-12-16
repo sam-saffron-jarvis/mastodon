@@ -222,9 +222,24 @@ RSpec.describe ResolveAccountService do
 
       expect(status.reload.account_id)
         .to eq account.id
-      expect(Account.sharing_uri(account.uri).count)
-        .to eq 1
+      expect(Account.find(account.id)).to eq(account)
+      expect(AccountMerge::Consolidate.duplicates_of(account)).to be_empty
     end
+  end
+
+  it 'removes other rows for the same actor URI while retaining the chosen survivor' do
+    survivor = Fabricate(:remote_account, uri: 'https://merge.test/actor')
+    duplicate = Fabricate(:remote_account)
+    # Old databases can contain duplicates; today's unique URI index forbids
+    # creating them. Supply the historical result at the lookup boundary.
+    allow(AccountMerge::Consolidate).to receive(:duplicates_of).with(survivor).and_return([duplicate])
+    status = Fabricate(:status, account: duplicate)
+
+    AccountMergingWorker.new.perform(survivor.id)
+
+    expect(Account.find(survivor.id)).to eq(survivor)
+    expect(Account.find_by(id: duplicate.id)).to be_nil
+    expect(status.reload.account_id).to eq(survivor.id)
   end
 
   context 'with an already-known acct: URI changing ActivityPub id' do

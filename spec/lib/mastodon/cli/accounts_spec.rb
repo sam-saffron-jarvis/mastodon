@@ -1091,16 +1091,14 @@ RSpec.describe Mastodon::CLI::Accounts do
         let(:options) { { force: true } }
 
         before do
-          allow(to_account).to receive(:merge_with!)
-          allow(from_account).to receive(:destroy)
+          allow(AccountMerge::Consolidate).to receive(:call)
         end
 
         it 'merges `from_account` into `to_account` and deletes `from_account`' do
           expect { subject }
             .to output_results('OK')
 
-          expect(to_account).to have_received(:merge_with!).with(from_account).once
-          expect(from_account).to have_received(:destroy).once
+          expect(AccountMerge::Consolidate).to have_received(:call).with(from: from_account, into: to_account).once
         end
       end
     end
@@ -1115,16 +1113,14 @@ RSpec.describe Mastodon::CLI::Accounts do
       before do
         allow(Account).to receive(:find_remote).with(from_account.username, from_account.domain).and_return(from_account)
         allow(Account).to receive(:find_remote).with(to_account.username, to_account.domain).and_return(to_account)
-        allow(to_account).to receive(:merge_with!)
-        allow(from_account).to receive(:destroy)
+        allow(AccountMerge::Consolidate).to receive(:call)
       end
 
       it 'merges "from_account" into "to_account" and deletes from_account' do
         expect { subject }
           .to output_results('OK')
 
-        expect(to_account).to have_received(:merge_with!).with(from_account).once
-        expect(from_account).to have_received(:destroy)
+        expect(AccountMerge::Consolidate).to have_received(:call).with(from: from_account, into: to_account).once
       end
     end
   end

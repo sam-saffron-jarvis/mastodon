@@ -238,7 +238,7 @@ module NativeMute
       purge_batches(Queries::PurgeTargetIds, Queries::PurgeTarget, account_id)
     end
 
-    # Account::Merging moved each row with `update_attribute`, skipping the rows
+    # Account consolidation moved each row with `update_attribute`, skipping the rows
     # whose reattribution would break the unique pair.
     def reattribute(attribute, from_account_id, account_id)
       rows =

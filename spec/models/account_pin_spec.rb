@@ -73,7 +73,7 @@ RSpec.describe AccountPin do
       conflict = Fabricate(:account_pin, account: duplicate, target_account: target)
       existing = Fabricate(:account_pin, account: survivor, target_account: target)
 
-      survivor.merge_with!(duplicate)
+      AccountMerge::Consolidate.reattribute!(from: duplicate, into: survivor)
 
       expect(outgoing.reload.account_id).to eq(survivor.id)
       expect(incoming.reload.target_account_id).to eq(survivor.id)

@@ -221,12 +221,6 @@ class Account
       end
     end
 
-    def sharing_uri(uri)
-      return [] if uri.blank?
-
-      read { |db| AccountQueries::SharingUri.call(db, uri:) }.map { |row| instantiate(row.account_attributes) }
-    end
-
     def known_uri?(uri)
       uri.present? && read { |db| AccountQueries::ExistsByUri.call(db, uri:) }.present?
     end
@@ -1463,10 +1457,6 @@ class Account
 
   def normalized_domain(domain)
     TagManager.instance.normalize_domain(domain)
-  end
-
-  def merge_with!(other_account)
-    Account::Merging.call(from: other_account, into: self)
   end
 
   def preloaded_relation(type, key)

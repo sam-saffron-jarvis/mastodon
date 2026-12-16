@@ -10,11 +10,8 @@ class AccountMergingWorker
 
     return true if account.nil? || account.local?
 
-    Account.sharing_uri(account.uri).each do |duplicate|
-      next if duplicate.id == account.id
-
-      account.merge_with!(duplicate)
-      duplicate.destroy
+    AccountMerge::Consolidate.duplicates_of(account).each do |duplicate|
+      AccountMerge::Consolidate.call(from: duplicate, into: account)
     end
   end
 end

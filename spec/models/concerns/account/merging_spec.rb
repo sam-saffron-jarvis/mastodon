@@ -2,10 +2,33 @@
 
 require 'rails_helper'
 
-RSpec.describe Account::Merging do
+RSpec.describe AccountMerge::Consolidate do
   let!(:account) { Fabricate(:account) }
 
-  describe '#merge_with!' do
+  describe '.duplicates_of' do
+    it 'excludes the survivor before hydrating candidate accounts' do
+      survivor = Fabricate(:remote_account)
+      allow(Account).to receive(:instantiate).and_call_original
+
+      expect(described_class.duplicates_of(survivor)).to be_empty
+      expect(Account).not_to have_received(:instantiate)
+    end
+  end
+
+  describe '.call' do
+    it 'never removes the source when reattribution raises' do
+      duplicate = Fabricate(:remote_account)
+      allow(AccountMerge::Transfer).to receive(:call).with(from_id: duplicate.id, into: account.id).and_raise('transfer interrupted')
+      allow(AccountLifecycle::Remove).to receive(:call).and_call_original
+
+      expect { described_class.call(from: duplicate, into: account) }.to raise_error('transfer interrupted')
+
+      expect(AccountLifecycle::Remove).not_to have_received(:call).with(duplicate)
+      expect(Account.find(duplicate.id)).to eq(duplicate)
+    end
+  end
+
+  describe '.reattribute!' do
     let(:other_account) { Fabricate(:account) }
     let!(:status) { Fabricate(:status, account: other_account) }
     let!(:follow) { Fabricate(:follow, account: other_account) }
@@ -13,18 +36,18 @@ RSpec.describe Account::Merging do
 
     it 'transfers a recommendation suppression to the surviving account' do
       suppression = FollowRecommendationSuppression.create!(account: other_account)
-      expect { account.merge_with!(other_account) }.to change { suppression.reload.account_id }.from(other_account.id).to(account.id)
+      expect { AccountMerge::Consolidate.reattribute!(from: other_account, into: account) }.to change { suppression.reload.account_id }.from(other_account.id).to(account.id)
     end
 
     it 'keeps the surviving suppression and continues merging after a uniqueness conflict' do
       existing = FollowRecommendationSuppression.create!(account: account)
       FollowRecommendationSuppression.create!(account: other_account)
-      expect { account.merge_with!(other_account) }.to change { reverse_follow.reload.target_account_id }.to(account.id)
+      expect { AccountMerge::Consolidate.reattribute!(from: other_account, into: account) }.to change { reverse_follow.reload.target_account_id }.to(account.id)
       expect(account.follow_recommendation_suppression).to eq(existing)
     end
 
     it 'reattributes records' do
-      expect { account.merge_with!(other_account) }
+      expect { AccountMerge::Consolidate.reattribute!(from: other_account, into: account) }
         .to change { status.reload.account_id }.to(account.id)
         .and change { follow.reload.account_id }.to(account.id)
         .and change { reverse_follow.reload.target_account_id }.to(account.id)
@@ -37,7 +60,7 @@ RSpec.describe Account::Merging do
       unrelated = Fabricate(:tombstone, uri: uri)
       unrelated_owner = unrelated.account_id
 
-      account.merge_with!(other_account)
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
 
       expect(ordinary.reload).to have_attributes(account_id: account.id, uri: uri, by_moderator: nil)
       expect(moderated.reload).to have_attributes(account_id: account.id, uri: uri, by_moderator: true)
@@ -49,7 +72,7 @@ RSpec.describe Account::Merging do
       received = Fabricate(:report, target_account: other_account)
       original_reporter = received.account_id
 
-      account.merge_with!(other_account)
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
 
       expect(sent.reload).to have_attributes(account_id: account.id, status_ids: [status.id])
       expect(received.reload).to have_attributes(account_id: original_reporter, target_account_id: other_account.id)
@@ -64,7 +87,7 @@ RSpec.describe Account::Merging do
       unrelated = Fabricate(:mention, account: Fabricate(:account), status: foreign_status)
       unrelated_owner = unrelated.account_id
 
-      account.merge_with!(other_account)
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
 
       expect(status.reload.account_id).to eq(account.id)
       expect(discarded.reload.account_id).to eq(other_account.id)
@@ -86,7 +109,7 @@ RSpec.describe Account::Merging do
       # The conflicting newer row is visited first. The next batch still moves.
       stub_const('NotificationRequest::CLEANUP_BATCH_SIZE', 1)
 
-      account.merge_with!(other_account)
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
 
       expect(notice.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id)
       expect(permission.reload).to have_attributes(account_id: recipient.id, from_account_id: account.id)
@@ -105,7 +128,7 @@ RSpec.describe Account::Merging do
       activity = outgoing.activity_uri
       count = target.reload.quotes_count
 
-      account.merge_with!(other_account)
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
 
       expect(outgoing.reload).to have_attributes(account_id: account.id, quoted_account_id: target.account_id, activity_uri: activity, state: 'accepted')
       expect(incoming.reload).to have_attributes(quoted_account_id: account.id, state: 'pending')
@@ -120,7 +143,7 @@ RSpec.describe Account::Merging do
       create_tag_follow(account: other_account, tag: shared_tag)
       create_tag_follow(account: other_account, tag: only_other)
 
-      account.merge_with!(other_account)
+      AccountMerge::Consolidate.reattribute!(from: other_account, into: account)
 
       expect(TagFollows.tag_ids_for(account)).to contain_exactly(shared_tag.id, only_other.id)
       # Stock skipped the conflicting row instead of deleting it; the other
@@ -137,7 +160,7 @@ RSpec.describe Account::Merging do
     conflicting = Fabricate(:account_note, account: duplicate, target_account: target, comment: 'Duplicate note')
     kept = Fabricate(:account_note, account: account, target_account: target, comment: 'Keep this private note')
 
-    account.merge_with!(duplicate)
+    AccountMerge::Consolidate.reattribute!(from: duplicate, into: account)
 
     expect(outgoing.reload.account_id).to eq(account.id)
     expect(incoming.reload.target_account_id).to eq(account.id)
@@ -152,7 +175,7 @@ RSpec.describe Account::Merging do
     conflicting = Fabricate(:collection_item, account: duplicate, collection: owned)
     existing = Fabricate(:collection_item, account: account, collection: owned)
 
-    account.merge_with!(duplicate)
+    AccountMerge::Consolidate.reattribute!(from: duplicate, into: account)
 
     expect(owned.reload.account_id).to eq(account.id)
     expect(single.reload.account_id).to eq(account.id)

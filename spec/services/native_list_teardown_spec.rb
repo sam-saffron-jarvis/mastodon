@@ -127,7 +127,7 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
     expect(owner.following?(target)).to be(true)
   end
 
-  describe 'Account#merge_with!' do
+  describe 'AccountMerge::Consolidate.reattribute!' do
     it 'moves memberships and skips the duplicate that the unique index rejects' do
       account = Fabricate(:account)
       other = Fabricate(:account)
@@ -142,7 +142,7 @@ RSpec.describe 'Native list teardown', :clean_committed_records, use_transaction
       only_source.add_members!(other)
 
       # other_account is the duplicate being merged into the receiver.
-      account.merge_with!(other)
+      AccountMerge::Consolidate.reattribute!(from: other, into: account)
 
       # The duplicate row is skipped, exactly like the stock per-row rescue.
       expect(Lists::Membership.for_list(shared.id).map(&:account_id)).to contain_exactly(account.id, other.id)

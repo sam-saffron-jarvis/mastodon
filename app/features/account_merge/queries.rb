@@ -3,6 +3,11 @@
 module AccountMerge::Queries
   extend Qsql::Queries
 
+  DuplicatesByUri = many <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes
+    FROM accounts a WHERE a.uri = :uri AND a.id <> :except_id ORDER BY a.id
+  SQL
+
   # These tables have no per-record merge hooks. Move only the owner, never
   # write back the rest of an object loaded before a concurrent edit.
   Collections = exec <<~SQL

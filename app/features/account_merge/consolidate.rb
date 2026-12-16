@@ -3,10 +3,15 @@
 # Remote-account repair. Rows with a lifecycle
 # (e.g. follows and statuses) still go through their domain writers. The
 # purpose-built bulk transfers do not load an entire graph to change one FK.
-module Account::Merging
+module AccountMerge::Consolidate
   module_function
 
   def call(from:, into:)
+    reattribute!(from:, into:)
+    AccountLifecycle::Remove.call(from)
+  end
+
+  def reattribute!(from:, into:)
     old_id = from.id
     id = into.id
     raise ArgumentError, 'expected two persisted accounts' unless old_id && id && old_id != id
@@ -48,6 +53,13 @@ module Account::Merging
     Rails.cache.delete_matched("followers_hash:#{id}:*")
     Rails.cache.delete_matched("relationships:#{id}:*")
     Rails.cache.delete_matched("relationships:*:#{id}")
+  end
+
+  def duplicates_of(account)
+    return [] if account.uri.blank?
+
+    rows = Account.read { |db| AccountMerge::Queries::DuplicatesByUri.call(db, uri: account.uri, except_id: account.id) }
+    rows.map { |row| Account.instantiate(row.account_attributes) }
   end
 
   def reattribute_notification_senders(model, old_id, id)

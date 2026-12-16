@@ -264,8 +264,7 @@ module Mastodon::CLI
         ERROR
       end
 
-      to_account.merge_with!(from_account)
-      from_account.destroy
+      AccountMerge::Consolidate.call(from: from_account, into: to_account)
 
       say('OK', :green)
     end

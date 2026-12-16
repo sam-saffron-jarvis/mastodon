@@ -33,7 +33,7 @@ RSpec.describe 'Follow request write parity', :clean_committed_records, use_tran
     outgoing = duplicate.request_follow!(recipient)
     incoming = recipient.request_follow!(duplicate)
 
-    travel_to(rollover, with_usec: true) { sender.merge_with!(duplicate) }
+    travel_to(rollover, with_usec: true) { AccountMerge::Consolidate.reattribute!(from: duplicate, into: sender) }
 
     expect([outgoing, incoming].map { |request| timestamps(request.id).last }).to eq([rollover.floor(6), rollover.floor(6)])
   end
