@@ -141,7 +141,6 @@ class MediaAttachment
   }.freeze
 
   THUMBNAIL_STYLES = { original: IMAGE_STYLES[:small].freeze }.freeze
-  DEFAULT_STYLES = [:original].freeze
   GLOBAL_CONVERT_OPTIONS = {
     all: '-quality 90 +profile "!icc,*" +set date:modify +set date:create +set date:timestamp -define jpeg:dct-method=float',
   }.freeze
@@ -475,28 +474,6 @@ class MediaAttachment
     @thumbnail_assigned = false
   end
 
-  def paths_to_cache_bust
-    self.class.attachment_definitions.keys.flat_map do |name|
-      attachment = public_send(name)
-      next [] if attachment.blank?
-
-      (DEFAULT_STYLES | attachment.styles.keys).filter_map { |style| attachment.url(style) }
-    end
-  end
-
-  def clean_attachment_files
-    begin
-      file.destroy if file_file_name.present? || file.queued_for_write.any?
-    rescue StandardError => e
-      Rails.logger.warn("media file cleanup failed: #{e.class}: #{e.message}")
-    end
-    begin
-      thumbnail.destroy if thumbnail_file_name.present? || thumbnail.queued_for_write.any?
-    rescue StandardError => e
-      Rails.logger.warn("media thumbnail cleanup failed: #{e.class}: #{e.message}")
-    end
-  end
-
   def clear_attachment(name)
     attachment = public_send(name)
     attachment.clear
@@ -701,29 +678,8 @@ class MediaAttachment
     self.status_id = @status.id if @status&.id
     was_new = new_record?
     previous_snapshot = was_new ? nil : (@saved_snapshot || attributes)
-    binds = {
-      account_id: account_id, status_id: status_id, scheduled_status_id: scheduled_status_id,
-      blurhash: blurhash, description: description, file_content_type: file_content_type,
-      file_file_name: file_file_name, file_file_size: file_file_size,
-      file_meta: file_meta, file_storage_schema_version: file_storage_schema_version,
-      file_updated_at: file_updated_at&.getutc&.floor(6), processing: processing_value,
-      remote_url: remote_url || '', shortcode: shortcode, thumbnail_content_type: thumbnail_content_type,
-      thumbnail_file_name: thumbnail_file_name, thumbnail_file_size: thumbnail_file_size,
-      thumbnail_remote_url: thumbnail_remote_url,
-      thumbnail_storage_schema_version: thumbnail_storage_schema_version,
-      thumbnail_updated_at: thumbnail_updated_at&.getutc&.floor(6), type: type_value,
-      created_at: created_at&.getutc&.floor(6), updated_at: updated_at&.getutc&.floor(6),
-    }
     self.class.write do |db, transaction|
-      row = if was_new
-              if id
-                MediaAttachmentQueries::Insert.variant(:explicit_id).call(db, **binds, id: id)
-              else
-                MediaAttachmentQueries::Insert.call(db, **binds)
-              end
-            else
-              StatusGraphQueries::UpdateMediaAttachment.call(db, id: id, **binds.except(:created_at))
-            end
+      row = MediaPersistence.save(db, self, new_record: was_new)
       next false unless row
 
       assign_attributes(row.to_h)
@@ -794,24 +750,13 @@ class MediaAttachment
   end
 
   def delete
-    self.class.write { |db| StatusGraphQueries::DeleteMediaAttachment.call(db, id: id) } if persisted?
+    self.class.write { |db| MediaAttachmentQueries::Delete.call(db, id: id) } if persisted?
     mark_destroyed
     self
   end
 
   def destroy
-    if persisted?
-      paths = paths_to_cache_bust if Rails.configuration.x.cache_buster.enabled
-      self.class.write do |db, transaction|
-        StatusGraphQueries::DeleteMediaAttachment.call(db, id: id)
-        transaction.after_commit do
-          clean_attachment_files
-          CacheBusterWorker.push_bulk(paths) { |path| [path] } if paths.present?
-        end
-      end
-    end
-    mark_destroyed
-    self
+    MediaMaintenance::Remove.call(self)
   end
   alias destroy! destroy
 

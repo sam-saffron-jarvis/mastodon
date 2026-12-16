@@ -381,7 +381,7 @@ module Mastodon
         FeaturedCollections::Queries::InsertCollectionItem FeaturedCollections::Queries::UpdateCollectionItem FeaturedCollections::Queries::DeleteCollectionItem
         FeaturedCollections::Queries::IncrementCollectionItemCount FeaturedCollections::Queries::PruneMissing
         FeaturedCollections::Queries::LockCollectionMembership FeaturedCollections::Queries::LockMembershipAccountKey
-        StatusGraphQueries::UpdateMediaAttachment StatusGraphQueries::DeleteMediaAttachment
+        MediaAttachmentQueries::Update MediaAttachmentQueries::Delete
         MediaAttachmentQueries::SetAccount MediaAttachmentQueries::SetStatus MediaAttachmentQueries::SetDescription
         MediaAttachmentQueries::SetMetadata MediaAttachmentQueries::SetProcessing MediaAttachmentQueries::SetUpdatedAt
         MediaProcessing::Queries::SetProcessingState MediaProcessing::Queries::CompleteProcessing

@@ -46,6 +46,21 @@ module MediaAttachmentQueries
   Insert.optional(:explicit_id, id_column: 'id,', id_value: ':id,')
   Insert.variant(:explicit_id)
 
+  Update = one <<~SQL
+    UPDATE media_attachments SET account_id = :account_id, status_id = :status_id,
+      scheduled_status_id = :scheduled_status_id, blurhash = :blurhash, description = :description,
+      file_content_type = :file_content_type, file_file_name = :file_file_name,
+      file_file_size = :file_file_size, file_meta = :file_meta::json,
+      file_storage_schema_version = :file_storage_schema_version, file_updated_at = :file_updated_at,
+      processing = :processing, remote_url = :remote_url, shortcode = :shortcode,
+      thumbnail_content_type = :thumbnail_content_type, thumbnail_file_name = :thumbnail_file_name,
+      thumbnail_file_size = :thumbnail_file_size, thumbnail_remote_url = :thumbnail_remote_url,
+      thumbnail_storage_schema_version = :thumbnail_storage_schema_version,
+      thumbnail_updated_at = :thumbnail_updated_at, type = :type, updated_at = :updated_at
+    WHERE id = :id RETURNING *
+  SQL
+  Delete = exec 'DELETE FROM media_attachments WHERE id = :id'
+
   SetAccount = one 'UPDATE media_attachments SET account_id = :value WHERE id = :id RETURNING account_id'
   SetStatus = one 'UPDATE media_attachments SET status_id = :value WHERE id = :id RETURNING status_id'
   SetDescription = one 'UPDATE media_attachments SET description = :value WHERE id = :id RETURNING description'

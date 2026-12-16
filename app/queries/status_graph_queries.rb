@@ -786,19 +786,5 @@ module StatusGraphQueries
   MediaForStatusIds = many(<<~SQL).skip_if_empty(:ids)
     SELECT * FROM media_attachments WHERE status_id = ANY(:ids::bigint[]) ORDER BY id ASC
   SQL
-  UpdateMediaAttachment = one <<~SQL
-    UPDATE media_attachments SET account_id = :account_id, status_id = :status_id,
-      scheduled_status_id = :scheduled_status_id, blurhash = :blurhash, description = :description,
-      file_content_type = :file_content_type, file_file_name = :file_file_name,
-      file_file_size = :file_file_size, file_meta = :file_meta::json,
-      file_storage_schema_version = :file_storage_schema_version, file_updated_at = :file_updated_at,
-      processing = :processing, remote_url = :remote_url, shortcode = :shortcode,
-      thumbnail_content_type = :thumbnail_content_type, thumbnail_file_name = :thumbnail_file_name,
-      thumbnail_file_size = :thumbnail_file_size, thumbnail_remote_url = :thumbnail_remote_url,
-      thumbnail_storage_schema_version = :thumbnail_storage_schema_version,
-      thumbnail_updated_at = :thumbnail_updated_at, type = :type, updated_at = :updated_at
-    WHERE id = :id RETURNING *
-  SQL
-  DeleteMediaAttachment = exec 'DELETE FROM media_attachments WHERE id = :id'
   MediaAttachmentByShortcode = one 'SELECT * FROM media_attachments WHERE shortcode = :shortcode LIMIT 1'
 end

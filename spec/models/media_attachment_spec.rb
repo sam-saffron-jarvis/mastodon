@@ -374,6 +374,32 @@ RSpec.describe MediaAttachment, :attachment_processing do
         .and enqueue_sidekiq_job(CacheBusterWorker).with(small_url)
     end
 
+    it 'does not delete files or invalidate paths when the surrounding transaction rolls back' do
+      id = media.id
+      path = media.file.path(:original)
+      ApplicationRecord.transaction(requires_new: true) do
+        media.destroy
+        expect(described_class.find_by(id: id)).to be_nil
+        expect(File.exist?(path)).to be true
+        raise ActiveRecord::Rollback
+      end
+
+      expect(described_class.find(id).file.path(:original)).to eq(path)
+      expect(File.exist?(path)).to be true
+      expect(CacheBusterWorker.jobs).to be_empty
+    end
+
+    it 'still removes the thumbnail and invalidates paths if original cleanup fails' do
+      media.update!(remote_url: 'https://media.example/video', thumbnail: attachment_fixture('attachment.jpg'))
+      thumbnail_path = media.thumbnail.path(:original)
+      thumbnail_url = media.thumbnail.url(:original)
+      allow(media.file).to receive(:destroy).and_raise(Errno::EIO)
+
+      expect { media.destroy }.to enqueue_sidekiq_job(CacheBusterWorker).with(thumbnail_url)
+      expect(File.exist?(thumbnail_path)).to be false
+      expect(described_class.find_by(id: media.id)).to be_nil
+    end
+
     context 'with a missing remote attachment' do
       let(:media) { Fabricate(:media_attachment, remote_url: 'https://example.com/foo.png', file: nil) }
 
