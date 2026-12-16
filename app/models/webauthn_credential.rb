@@ -70,13 +70,6 @@ class WebauthnCredential
       read { |db| WebauthnCredentialQueries::CountForUser.call(db, user_id:) }
     end
 
-    def find_for_authentication!(user_id, external_id)
-      row = read { |db| WebauthnCredentialQueries::OwnedForAuthentication.call(db, user_id:, external_id:) }
-      return instantiate(row.attributes) if row
-
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential"
-    end
-
     def register_for_user(user_id, external_id:, nickname:, public_key:, sign_count:)
       new(user_id:, external_id:, nickname:, public_key:, sign_count:).tap(&:save)
     end
@@ -238,28 +231,6 @@ class WebauthnCredential
   def save!(**options)
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
-    true
-  end
-
-  def record_verified_use!(authenticator_count)
-    # WebAuthn decodes the counter as an integer-like BinData field. Convert
-    # only after verification, while retaining the checked bigint range.
-    new_count = Integer(authenticator_count, exception: false)
-    return false unless persisted? && user_id && new_count && (0...SIGN_COUNT_LIMIT).cover?(new_count)
-
-    # The authenticator verified this exact public key and counter. A replay,
-    # concurrent advance, or deletion must not accept that stale verification.
-    row = self.class.write do |db|
-      WebauthnCredentialQueries::AdvanceVerifiedSignCount.call(
-        db, id:, user_id:, verified_key: public_key, verified_count: sign_count,
-            new_count:, used_at: Time.current.floor(6)
-      )
-    end
-    return false unless row
-
-    self.sign_count = row.sign_count
-    self.updated_at = row.updated_at
-    @original_attributes.merge!(current_attributes.slice('sign_count', 'updated_at'))
     true
   end
 

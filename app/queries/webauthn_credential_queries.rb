@@ -5,7 +5,7 @@ module WebauthnCredentialQueries
 
   Find = one 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.id = :id LIMIT 1'
   OwnedForAuthentication = one <<~SQL
-    SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.user_id = :user_id AND w.external_id = :external_id
+    SELECT id, public_key, sign_count FROM webauthn_credentials WHERE user_id = :user_id AND external_id = :external_id
   SQL
   ForUser = many 'SELECT to_jsonb(w) AS attributes FROM webauthn_credentials w WHERE w.user_id = :user_id ORDER BY w.id'
   AllowedIdsForUser = many 'SELECT external_id FROM webauthn_credentials WHERE user_id = :user_id ORDER BY id'

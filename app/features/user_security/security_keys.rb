@@ -4,6 +4,32 @@ module UserSecurity::SecurityKeys
   Enrollment = Data.define(:credential, :recovery_codes, :first_key)
   Removal = Data.define(:credential, :event)
 
+  def self.verify_assertion(user_id, credential, challenge:)
+    stored = Mastodon::Persistence.with_pg_errors do
+      Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        WebauthnCredentialQueries::OwnedForAuthentication.call(db, user_id:, external_id: credential.id)
+      end
+    end
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find WebauthnCredential" unless stored
+
+    # The verifier raises on an invalid assertion. Only advance the exact key
+    # and counter it verified; deletion or another successful use wins the race.
+    credential.verify(challenge, public_key: stored.public_key, sign_count: stored.sign_count)
+    new_count = Integer(credential.sign_count, exception: false)
+    return false unless new_count && (0...WebauthnCredential::SIGN_COUNT_LIMIT).cover?(new_count)
+
+    Mastodon::Persistence.with_pg_errors do
+      Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        !!WebauthnCredentialQueries::AdvanceVerifiedSignCount.call(
+          db, id: stored.id, user_id:, verified_key: stored.public_key, verified_count: stored.sign_count,
+              new_count:, used_at: Time.current.floor(6)
+        )
+      end
+    end
+  rescue WebAuthn::Error
+    false
+  end
+
   def self.ensure_handle!(user)
     return user.webauthn_id if user.webauthn_id
 

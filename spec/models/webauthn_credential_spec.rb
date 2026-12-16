@@ -35,29 +35,46 @@ RSpec.describe WebauthnCredential do
       other = Fabricate(:webauthn_credential)
 
       expect(described_class.allowed_ids_for(own.user_id)).to eq([own.external_id])
-      expect { described_class.find_for_authentication!(own.user_id, other.external_id) }
+      expect { UserSecurity::SecurityKeys.verify_assertion(own.user_id, assertion(other, 1), challenge: nil) }
         .to raise_error(Mastodon::Persistence::RecordNotFound)
       expect(described_class.remove_owned(own.user_id, other.id.to_s)).to be_nil
       expect(other.reload).to eq(other)
     end
   end
 
-  describe '#record_verified_use!' do
-    it 'rejects a verification made against a superseded sign counter', :aggregate_failures do
+  describe 'verification against the stored key and counter' do
+    it 'rejects a verification made against a superseded counter', :aggregate_failures do
       credential = Fabricate(:webauthn_credential, sign_count: 5)
-      stale = described_class.find(credential.id)
+      verified = assertion(credential, 6)
+      allow(verified).to receive(:verify).with('challenge', public_key: credential.public_key, sign_count: 5) do
+        expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, assertion(credential, 7), challenge: 'other')).to be true
+      end
 
-      expect(credential.record_verified_use!(7)).to be true
-      expect(stale.record_verified_use!(6)).to be false
-      expect(stale.reload.sign_count).to eq(7)
+      expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, verified, challenge: 'challenge')).to be false
+      expect(credential.reload.sign_count).to eq(7)
     end
 
-    it 'accepts a zero-counter authenticator without allowing a removed key to advance', :aggregate_failures do
+    it 'accepts a zero-counter authenticator but does not advance a removed key', :aggregate_failures do
       credential = Fabricate(:webauthn_credential, sign_count: 0)
+      expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, assertion(credential, 0), challenge: nil)).to be true
+      verified = assertion(credential, 1)
+      allow(verified).to receive(:verify) { described_class.remove_owned(credential.user_id, credential.id) }
 
-      expect(credential.record_verified_use!(0)).to be true
-      described_class.remove_owned(credential.user_id, credential.id)
-      expect(credential.record_verified_use!(1)).to be false
+      expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, verified, challenge: nil)).to be false
+      expect { credential.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
     end
+
+    it 'leaves the counter unchanged if verification raises', :aggregate_failures do
+      credential = Fabricate(:webauthn_credential, sign_count: 3)
+      verified = assertion(credential, 4)
+      allow(verified).to receive(:verify).and_raise(WebAuthn::Error)
+
+      expect(UserSecurity::SecurityKeys.verify_assertion(credential.user_id, verified, challenge: nil)).to be false
+      expect(credential.reload.sign_count).to eq(3)
+    end
+  end
+
+  def assertion(credential, count)
+    instance_double(WebAuthn::PublicKeyCredentialWithAssertion, id: credential.external_id, sign_count: count, verify: true)
   end
 end
