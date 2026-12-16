@@ -49,7 +49,7 @@ RSpec.describe Account do
     expect(account).to be_persisted
     expect(account).not_to be_changed
     expect(account.username).to eq('alice')
-    expect(account.rank).to be_nil
+    expect(account.has_attribute?(:rank)).to be false
     expect(account.attributes).not_to include('private_key', 'rank')
   end
 

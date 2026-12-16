@@ -232,18 +232,10 @@ class AccountSearchService < BaseService
 
   def from_database
     if account
-      advanced_search_results
+      AccountSearch::Database.for_viewer(terms_for_query, viewer_id: account.id, following: options[:following], limit: limit_for_non_exact_results, offset:)
     else
-      simple_search_results
+      AccountSearch::Database.search(terms_for_query, limit: limit_for_non_exact_results, offset:)
     end
-  end
-
-  def advanced_search_results
-    Account.advanced_search_for(terms_for_query, account, limit: limit_for_non_exact_results, following: options[:following], offset: offset)
-  end
-
-  def simple_search_results
-    Account.search_for(terms_for_query, limit: limit_for_non_exact_results, offset: offset)
   end
 
   def from_elasticsearch

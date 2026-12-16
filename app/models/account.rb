@@ -19,7 +19,6 @@ class Account
   include Account::FaspConcern
   include Account::FinderConcern
   include Account::InteractionPolicyConcern
-  include Account::Search
   include Account::Sensitizes
   include Account::Silences
   include Account::StatusesSearch
@@ -140,9 +139,6 @@ class Account
   COLUMN_NAMES = attribute_names.freeze
   # The prepared update uses a field mask; unused parameters need no value.
   EMPTY_UPDATE_BINDS = (COLUMN_NAMES - %w(id created_at)).map(&:to_sym).index_with(nil).freeze
-
-  # Search projection, not an accounts column.
-  attribute :rank, :decimal
 
   class << self
     def i18n_scope = :activerecord

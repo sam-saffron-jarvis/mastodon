@@ -104,6 +104,15 @@ RSpec.describe AccountSearchService do
     end
   end
 
+  describe 'index documents' do
+    it 'does not disclose the bio of an undiscoverable account' do
+      account = Fabricate.build(:account, discoverable: false, note: 'Private profile text')
+
+      expect(AccountSearch::Document.text(account)).to be_nil
+      expect(AccountSearch::Document.properties(account)).not_to include('discoverable')
+    end
+  end
+
   context 'when elasticsearch is enabled', :search do
     it 'returns matching accounts' do
       account = Fabricate(:account, username: 'matchingusername')
