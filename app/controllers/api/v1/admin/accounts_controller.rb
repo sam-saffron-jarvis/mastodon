@@ -49,7 +49,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
 
   def enable
     authorize @account.user, :enable?
-    @account.user.enable!
+    UserSecurity::LoginAccess.enable!(@account.user)
     log_action :enable, @account.user
     render json: @account, serializer: REST::Admin::AccountSerializer
   end

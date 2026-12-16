@@ -19,7 +19,7 @@ module UserRegistration::Approval
     def approve!(user)
       return if user.approved?
 
-      user.enable! if user.disabled?
+      UserSecurity::LoginAccess.enable!(user) if user.disabled?
       user.update!(approved: true)
       user.reload unless user.confirmed?
       onboard(user) if user.confirmed?

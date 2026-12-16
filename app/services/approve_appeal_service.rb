@@ -42,7 +42,7 @@ class ApproveAppealService < BaseService
   end
 
   def undo_disable!
-    target_account.user.enable!
+    UserSecurity::LoginAccess.enable!(target_account.user)
   end
 
   def undo_delete_statuses!

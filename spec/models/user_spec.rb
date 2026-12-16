@@ -790,6 +790,15 @@ RSpec.describe User do
       expect(redis)
         .to have_received(:publish).with("timeline:system:#{user.account.id}", { event: :kill }.to_json).once
     end
+
+    it 'does not close the stream when disabling the login fails', :aggregate_failures do
+      user.email = 'invalid-email'
+      allow(redis).to receive(:publish)
+
+      expect { UserSecurity::LoginAccess.disable!(user) }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(user.reload).not_to be_disabled
+      expect(redis).not_to have_received(:publish)
+    end
   end
 
   describe 'revoking OAuth access' do
@@ -817,7 +826,7 @@ RSpec.describe User do
     end
   end
 
-  describe '#enable!' do
+  describe 'enabling login access' do
     subject(:user) { Fabricate(:user, disabled: true) }
 
     around do |example|
@@ -829,7 +838,7 @@ RSpec.describe User do
     it 'enables user without sending spurious mails' do
       ActiveJob::Base.queue_adapter = :test
 
-      expect { user.enable! }
+      expect { UserSecurity::LoginAccess.enable!(user) }
         .to change { user.reload.disabled? }.to(false)
         .and have_enqueued_job(ActionMailer::MailDeliveryJob).exactly(0).times
     end
@@ -840,7 +849,7 @@ RSpec.describe User do
       it 'enables user and sends confirmation mail' do
         ActiveJob::Base.queue_adapter = :test
 
-        expect { user.enable! }
+        expect { UserSecurity::LoginAccess.enable!(user) }
           .to change(user, :disabled?).to(false)
           .and change(user, :confirmation_token).from(nil)
           .and change(user, :confirmation_sent_at).from(nil)

@@ -86,7 +86,8 @@ class Admin::AccountAction < Admin::BaseAction
   def handle_disable!
     authorize(target_account.user, :disable?)
     log_action(:disable, target_account.user)
-    target_account.user&.disable!
+    user = target_account.user
+    UserSecurity::LoginAccess.disable!(user) if user
   end
 
   def handle_sensitive!

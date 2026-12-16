@@ -1199,17 +1199,11 @@ class User
   def valid_invitation? = invite_id.present? && invite&.valid_for_use?
 
   def disable!
-    update!(disabled: true)
-    redis.publish("timeline:system:#{account.id}", { event: :kill }.to_json)
+    UserSecurity::LoginAccess.disable!(self)
   end
 
   def mails_disabled?
     disabled? && confirmed_at.nil? && confirmation_sent_at.nil?
-  end
-
-  def enable!
-    update!(disabled: false)
-    send_confirmation_instructions if confirmation_sent_at.nil? && confirmed_at.nil?
   end
 
   def to_log_human_identifier = account&.acct

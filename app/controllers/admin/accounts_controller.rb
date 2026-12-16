@@ -51,7 +51,7 @@ module Admin
 
     def enable
       authorize @account.user, :enable?
-      @account.user.enable!
+      UserSecurity::LoginAccess.enable!(@account.user)
       log_action :enable, @account.user
       redirect_to admin_account_path(@account.id), notice: I18n.t('admin.accounts.enabled_msg', username: @account.acct)
     end
