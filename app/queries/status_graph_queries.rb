@@ -131,28 +131,6 @@ module StatusGraphQueries
     WHERE account_id = :account_id AND reblog_of_id = ANY(:ids::bigint[])
   SQL
 
-  AncestorIds = column <<~SQL
-    WITH RECURSIVE search_tree(id, in_reply_to_id, path) AS (
-      SELECT id, in_reply_to_id, ARRAY[id] FROM statuses WHERE id = :id
-      UNION ALL
-      SELECT statuses.id, statuses.in_reply_to_id, path || statuses.id
-      FROM search_tree JOIN statuses ON statuses.id = search_tree.in_reply_to_id
-      WHERE NOT statuses.id = ANY(path)
-    )
-    SELECT id FROM search_tree ORDER BY path LIMIT :limit
-  SQL
-
-  DescendantIds = column <<~SQL
-    WITH RECURSIVE search_tree(id, path) AS (
-      SELECT id, ARRAY[id] FROM statuses WHERE id = :id
-      UNION ALL
-      SELECT statuses.id, path || statuses.id
-      FROM search_tree JOIN statuses ON statuses.in_reply_to_id = search_tree.id
-      WHERE COALESCE(array_length(path, 1) < :depth, TRUE) AND NOT statuses.id = ANY(path)
-    )
-    SELECT id FROM search_tree ORDER BY path LIMIT :limit
-  SQL
-
   CountDirectMentionsInAncestors = value <<~SQL
     WITH RECURSIVE ancestors(id, in_reply_to_id, mention_id, path, depth) AS (
         SELECT s.id, s.in_reply_to_id, m.id, ARRAY[s.id], 0

@@ -36,8 +36,8 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
       descendants_depth_limit = DESCENDANTS_DEPTH_LIMIT
     end
 
-    ancestors_results   = @status.in_reply_to_id.nil? ? [] : @status.ancestors(ancestors_limit, current_account, typed_ids: true)
-    descendants_results = @status.descendants(descendants_limit, current_account, descendants_depth_limit, typed_ids: true)
+    ancestors_results   = @status.in_reply_to_id.nil? ? [] : StatusThreads.ancestors(@status, current_account, limit: ancestors_limit)
+    descendants_results = StatusThreads.descendants(@status.id, current_account, limit: descendants_limit, depth: descendants_depth_limit)
     statuses = ancestors_results + descendants_results
     @context = Context.new(ancestors: ancestors_results, descendants: descendants_results)
 

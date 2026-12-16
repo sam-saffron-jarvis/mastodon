@@ -38,7 +38,6 @@ class Status
   include StatusGraph::Record
   include Redisable
   include Status::SearchConcern
-  include Status::ThreadingConcern
 
   VISIBILITIES = %w(public unlisted private direct limited).freeze
   MEDIA_ATTACHMENTS_LIMIT = 4
@@ -580,6 +579,12 @@ class Status
     Reblogs::Removal.kept_boosts_for(id)
   end
 
+  def self_reply_ids_and_uris(limit)
+    Status.read do |db|
+      StatusGraphQueries::SelfRepliesForStatus.call(db, account_id: account_id, status_id: id, limit: limit)
+    end
+  end
+
   def reply_account_ids
     @reply_account_ids ||= id ? self.class.read { |db| StatusGraphQueries::ReplyAccountIdsForStatus.call(db, status_id: id) } : []
   end
@@ -814,20 +819,14 @@ class Status
       record
     end
 
-    def permitted_statuses_from_ids(ids, account, stable: false)
+    def permitted_statuses_from_ids(ids, account)
       statuses = Status.find_many(ids)
       account_ids = statuses.map(&:account_id).uniq
       domains = statuses.filter_map(&:account_domain).uniq
 
       account&.preload_relations!(account_ids, domains) if account.respond_to?(:preload_relations!)
 
-      statuses.reject! { |status| StatusFilter.new(status, account).filtered? }
-
-      if stable
-        statuses.sort_by! { |status| ids.index(status.id) }
-      else
-        statuses
-      end
+      statuses.reject { |status| StatusFilter.new(status, account).filtered? }
     end
 
     def favourites_map(status_ids, account)
