@@ -57,6 +57,31 @@ RSpec.describe 'Account unfollow effects', :clean_committed_records, use_transac
   context 'with a remote ActivityPub target' do
     let!(:target) { Fabricate(:remote_account, protocol: :activitypub) }
 
+    it 'defers a pending-request Undo until the root commit and suppresses it on rollback', :aggregate_failures do
+      pending_request = actor.request_follow!(target)
+      headers
+
+      ApplicationRecord.transaction do
+        ApplicationRecord.transaction(requires_new: true) { request_unfollow }
+        expect(response).to have_http_status(:ok)
+        expect(FollowRequests.find(pending_request.id)).to be_nil
+        expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+        raise Mastodon::Persistence::Rollback
+      end
+      expect(FollowRequests.find(pending_request.id)).to be_present
+      expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+
+      ApplicationRecord.transaction do
+        request_unfollow
+        expect(response).to have_http_status(:ok)
+        expect(FollowRequests.find(pending_request.id)).to be_nil
+        expect(ActivityPub::DeliveryWorker).not_to have_received(:perform_async)
+      end
+
+      expect(ActivityPub::DeliveryWorker).to have_received(:perform_async).with(match_json_values(type: 'Undo'), actor.id, target.inbox_url).once
+      expect(UnmergeWorker).not_to have_received(:perform_async)
+    end
+
     it 'sends Undo when removing a pending request', :aggregate_failures do
       pending_request = actor.request_follow!(target)
       actor.block_domain!(target.domain)
