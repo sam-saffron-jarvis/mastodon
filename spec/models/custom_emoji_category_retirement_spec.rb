@@ -91,6 +91,20 @@ RSpec.describe CustomEmojiCategory do
       expect(category.reload).to have_attributes(name: 'first admin name', featured_emoji_id: featured.id)
     end
 
+    it 'validates and persists in-place name edits without rewriting untouched fields' do
+      category = described_class.create!(name: 'Original')
+      described_class.create!(name: 'Taken')
+      category.name.replace('Taken')
+
+      expect { category.save! }.to raise_error(ActiveRecord::RecordInvalid, 'Validation failed: Name has already been taken')
+      expect(described_class.find(category.id).name).to eq('Original')
+
+      category.name.replace('Available')
+      events = capture_notifications('sql.qsql') { category.save! }
+      expect(events.map { |event| event.payload[:label] }).to include('CustomEmojiCategoryQueries::Update[name]')
+      expect(category.reload.name).to eq('Available')
+    end
+
     it 'keeps an assigned primary key and does not consume the sequence' do
       category = described_class.new(id: 9_001, name: 'Assigned')
 

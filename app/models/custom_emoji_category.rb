@@ -17,24 +17,13 @@
 class CustomEmojiCategory
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include ActiveModel::Dirty
 
   ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
 
   # The int8 range the retired primary-key column accepted. `find` never
   # serialized out-of-range ids, so it reported RecordNotFound instead.
   ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
-
-  # Column declaration order follows the retired table so #attributes keeps the
-  # same shape for form and presenter callers.
-  ATTRIBUTE_NAMES = %w(id name created_at updated_at featured_emoji_id).freeze
-
-  DEFAULT_ATTRIBUTES = {
-    'id' => nil,
-    'name' => nil,
-    'created_at' => nil,
-    'updated_at' => nil,
-    'featured_emoji_id' => nil,
-  }.freeze
 
   attribute :id, :integer, limit: 8
   attribute :name, :string
@@ -45,20 +34,10 @@ class CustomEmojiCategory
   validates :name, presence: true
   validate :name_is_unique
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super(attributes || {})
-  end
-
   class << self
     # Keep the ActiveRecord locale so RecordInvalid renders the stock text
     # ("Validation failed: Name can't be blank").
     def i18n_scope = :activerecord
-
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
 
     def alphabetic
       read { |db| CustomEmojiCategoryQueries::Alphabetic.call(db) }.map { |row| from_row(row) }
@@ -122,15 +101,7 @@ class CustomEmojiCategory
     end
 
     def from_row(row)
-      record = new(
-        id: row.id,
-        name: row.name,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        featured_emoji_id: row.featured_emoji_id
-      )
-      record.send(:mark_persisted)
-      record
+      new(row.to_h).tap { |category| category.send(:mark_persisted) }
     end
 
     # Preload category rows for the stock API's `includes(:category)` shape.
@@ -216,38 +187,20 @@ class CustomEmojiCategory
     end
   end
 
-  def save(**options)
-    validate = options.fetch(:validate, true)
-    result = false
-
+  def save(validate: true)
+    # The savepoint protects the surrounding transaction if the category's
+    # unique index rejects an insert after name validation.
     self.class.send(:write) do |db|
-      if validate
-        @validation_db = db
-        begin
-          unless valid?
-            result = false
-            raise Mastodon::Persistence::Rollback
-          end
-        ensure
-          @validation_db = nil
-        end
-      end
+      raise Mastodon::Persistence::Rollback if validate && !valid?
 
-      result = persisted? ? update_record(db) : insert_record(db)
-    end
-
-    result
+      persisted? ? update_record(db) : insert_record(db)
+    end == true
   end
 
   def save!(**)
     raise Mastodon::Persistence::RecordInvalid, self unless save(**)
 
     true
-  end
-
-  def update(attributes)
-    assign_attributes(attributes)
-    save
   end
 
   def update!(attributes)
@@ -261,13 +214,10 @@ class CustomEmojiCategory
     return self unless persisted?
 
     self.class.send(:write) { |db| CustomEmojiCategoryQueries::Delete.call(db, id: id) }
+    @persisted = false
     @destroyed = true
-    reset_changes
+    clear_changes_information
     self
-  end
-
-  def destroy
-    destroy!
   end
 
   def reload
@@ -282,59 +232,21 @@ class CustomEmojiCategory
             "Couldn't find #{self.class.name} with [WHERE \"custom_emoji_categories\".\"id\" = $1]"
     end
 
-    assign_row(row)
-    @new_record = false
-    @destroyed = false
+    assign_attributes(row.to_h)
+    mark_persisted
     errors.clear
-    reset_changes
     self
   end
 
-  def persisted?
-    !(@new_record || @destroyed)
-  end
+  def persisted? = @persisted == true
+  def new_record? = !persisted? && !destroyed?
+  def destroyed? = @destroyed == true
 
-  def new_record?
-    @new_record
-  end
-
-  def destroyed?
-    @destroyed
-  end
-
-  # ActiveRecord's URL contract keys off the id, not persisted?.
-  def to_param
-    id&.to_s
-  end
-
-  # The retired belongs_to read: a missing row is nil, never a raise.
-  def featured_emoji
-    return @featured_emoji if defined?(@featured_emoji)
-
-    @featured_emoji = featured_emoji_id && CustomEmoji.find_by(id: featured_emoji_id)
-  end
-
-  # The retired belongs_to writer kept the assigned target in memory and set
-  # the inverse category on the emoji when it had no category yet. Only the
-  # foreign-key column is persisted by save.
+  # Set the inverse on a previously uncategorized emoji without saving it.
+  # Only the featured foreign key is persisted when saving this category.
   def featured_emoji=(record)
-    @featured_emoji = record
     self.featured_emoji_id = record&.id
     record.category = self if record.respond_to?(:category) && record.category_id.nil?
-  end
-
-  # SimpleForm asks whether a form object has an attribute before it consults
-  # the declared type.
-  def has_attribute?(name) # rubocop:disable Naming/PredicatePrefix
-    self.class.attribute_types.key?(name.to_s)
-  end
-
-  def type_for_attribute(name)
-    self.class.type_for_attribute(name.to_s)
-  end
-
-  def read_attribute_for_serialization(name)
-    public_send(name)
   end
 
   def ==(other)
@@ -348,39 +260,6 @@ class CustomEmojiCategory
     [self.class, id].hash
   end
 
-  def changed?
-    changes.any?
-  end
-
-  def changes
-    baseline = @original_attributes || DEFAULT_ATTRIBUTES
-
-    current_attributes.each_with_object({}) do |(name, value), changed|
-      before = baseline[name]
-      # Active Record's dirty baseline for an assigned primary key on a new
-      # record is 0, while a new record that never had an id is unchanged.
-      before = 0 if name == 'id' && before.nil? && !value.nil?
-      changed[name] = [before, value] unless before == value
-    end
-  end
-
-  # The uniqueness validation needs the transaction's handle while save is
-  # inside Qsql.source.transaction; outside it opens one cached read handle.
-  def valid?(context = nil)
-    if @validation_db
-      super
-    else
-      self.class.send(:read) do |db|
-        @validation_db = db
-        begin
-          super(context)
-        ensure
-          @validation_db = nil
-        end
-      end
-    end
-  end
-
   private
 
   def insert_record(db)
@@ -388,93 +267,51 @@ class CustomEmojiCategory
     self.created_at ||= now
     self.updated_at ||= now
 
-    row = if id.present?
-            CustomEmojiCategoryQueries::InsertWithId.call(
-              db,
-              id: id,
-              created_at: created_at&.floor(6),
-              featured_emoji_id: featured_emoji_id,
-              name: name,
-              updated_at: updated_at&.floor(6)
-            )
-          else
-            CustomEmojiCategoryQueries::Insert.call(
-              db,
-              created_at: created_at&.floor(6),
-              featured_emoji_id: featured_emoji_id,
-              name: name,
-              updated_at: updated_at&.floor(6)
-            )
-          end
-
-    self.id = row.id
-    self.created_at = row.created_at
-    self.updated_at = row.updated_at
-    @id_in_database = id
-    @new_record = false
-    @destroyed = false
-    reset_changes
+    binds = { created_at: created_at.floor(6), featured_emoji_id:, name:, updated_at: updated_at.floor(6) }
+    query = CustomEmojiCategoryQueries::Insert
+    if id.present?
+      query = CustomEmojiCategoryQueries::InsertWithId
+      binds[:id] = id
+    end
+    assign_attributes(query.call(db, **binds).to_h)
+    mark_persisted
     true
   end
 
   def update_record(db)
-    dirty = changes.keys.map(&:to_sym)
+    dirty = changed.map(&:to_sym)
     return true if dirty.empty?
 
+    primary_key = attribute_was(:id)
     self.updated_at = Time.current.floor(6) unless dirty.include?(:updated_at)
     columns = dirty - [:updated_at]
     binds = columns.index_with { |column| public_send(column) }
     binds[:created_at] = created_at&.floor(6) if binds.key?(:created_at)
     query = columns.empty? ? CustomEmojiCategoryQueries::Update : CustomEmojiCategoryQueries::Update.variant(*columns)
-    row = query.call(
-      db,
-      id: @id_in_database || id,
-      updated_at: updated_at&.floor(6),
-      **binds
-    )
-    self.id = row&.id || id
-    @id_in_database = id
-    self.updated_at = row&.updated_at || updated_at
-    reset_changes
+    row = query.call(db, id: primary_key, updated_at: updated_at&.floor(6), **binds)
+    assign_attributes(row.to_h) if row
+    clear_changes_information
     true
   end
 
-  def assign_row(row)
-    self.id = row.id
-    @id_in_database = id
-    self.name = row.name
-    self.created_at = row.created_at
-    self.updated_at = row.updated_at
-    self.featured_emoji_id = row.featured_emoji_id
-    remove_instance_variable(:@featured_emoji) if defined?(@featured_emoji)
-  end
-
   def mark_persisted
-    @id_in_database = id
-    @new_record = false
+    @persisted = true
     @destroyed = false
-    reset_changes
-  end
-
-  def reset_changes
-    @original_attributes = current_attributes
-  end
-
-  def current_attributes
-    ATTRIBUTE_NAMES.index_with { |name| public_send(name) }
+    clear_changes_information
   end
 
   # Stock skips the uniqueness SELECT when a persisted name did not change.
   def name_is_unique
     return if name.blank?
-    return if persisted? && !changes.key?('name')
+    return if persisted? && !attribute_changed?(:name)
 
-    db = @validation_db
-    taken = if persisted?
-              CustomEmojiCategoryQueries::UniquenessExcept.call(db, name: name, id: id)
-            else
-              CustomEmojiCategoryQueries::Uniqueness.call(db, name: name)
-            end
+    taken = self.class.send(:read) do |db|
+      if persisted?
+        CustomEmojiCategoryQueries::UniquenessExcept.call(db, name:, id:)
+      else
+        CustomEmojiCategoryQueries::Uniqueness.call(db, name:)
+      end
+    end
     errors.add(:name, :taken, value: name) if taken
   end
 end
