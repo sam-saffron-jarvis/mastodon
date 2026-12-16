@@ -277,6 +277,34 @@ RSpec.describe Report do
     end
   end
 
+  describe '#change_reason!' do
+    it 'validates omitted fields against the stored reason and rolls back a mismatched pair' do
+      report = Fabricate(:report)
+      stale = described_class.find(report.id)
+      rule = Fabricate(:rule)
+      report.change_reason!(category: :violation, rule_ids: [rule.id])
+
+      expect { stale.change_reason!(category: :spam) }
+        .to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(report.reload).to have_attributes(category: 'violation', rule_ids: [rule.id])
+
+      stale.change_reason!(category: :spam, rule_ids: nil)
+
+      expect(report.reload).to have_attributes(category: 'spam', rule_ids: nil)
+    end
+
+    it 'does not restore an old category when only rule IDs are supplied' do
+      first, second = Fabricate.times(2, :rule)
+      report = Fabricate(:report)
+      stale = described_class.find(report.id)
+      report.change_reason!(category: :violation, rule_ids: [first.id])
+
+      stale.change_reason!(rule_ids: [second.id])
+
+      expect(report.reload).to have_attributes(category: 'violation', rule_ids: [second.id])
+    end
+  end
+
   describe '#reassign_reporter!' do
     it 'does not steal a report that another transfer already reassigned' do
       report = Fabricate(:report)

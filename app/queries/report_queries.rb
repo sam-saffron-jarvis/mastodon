@@ -113,8 +113,15 @@ module ReportQueries
   SQL
 
   SetReason = one <<~SQL
-    UPDATE reports SET category = :category, rule_ids = :rule_ids::bigint[], updated_at = :updated_at
-    WHERE id = :id RETURNING #{COLUMNS}
+    WITH current_reason AS (
+      SELECT category, rule_ids FROM reports WHERE id = :id FOR NO KEY UPDATE
+    )
+    UPDATE reports
+    SET category = COALESCE(:category::integer, current_reason.category),
+        rule_ids = CASE WHEN :replace_rule_ids::boolean THEN :rule_ids::bigint[] ELSE current_reason.rule_ids END,
+        updated_at = :updated_at
+    FROM current_reason WHERE reports.id = :id
+    RETURNING reports.*, current_reason.category AS previous_category, current_reason.rule_ids AS previous_rule_ids
   SQL
 
   # Work on the stored evidence array under the UPDATE row lock, not a snapshot

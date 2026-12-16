@@ -474,11 +474,25 @@ class Report
   end
 
   def change_reason!(category: UNCHANGED, rule_ids: UNCHANGED)
-    self.category = category unless category.equal?(UNCHANGED)
-    self.rule_ids = rule_ids unless rule_ids.equal?(UNCHANGED)
-    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+    # These fields are validated together. Read the current pair under the
+    # report's write lock so omitted inputs never restore a stale reason.
+    ApplicationRecord.transaction(requires_new: true) do
+      row = self.class.write(ReportQueries::SetReason.name) do |db|
+        ReportQueries::SetReason.call(db, id:, updated_at: Time.now.utc,
+                                          category: category.equal?(UNCHANGED) ? nil : normalize_category_value(category),
+                                          replace_rule_ids: !rule_ids.equal?(UNCHANGED),
+                                          rule_ids: rule_ids.equal?(UNCHANGED) || rule_ids.nil? ? nil : Array(rule_ids).map(&:to_i))
+      end
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
 
-    write_review_change!(ReportQueries::SetReason, category: self[:category], rule_ids: self[:rule_ids])
+      self[:category] = row.category
+      self[:rule_ids] = row.rule_ids
+      @category_changed = row.category != row.previous_category
+      @rule_ids_changed = !rule_ids.equal?(UNCHANGED) && (row.previous_rule_ids.nil? || row.rule_ids != row.previous_rule_ids)
+      raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+      apply_review_change(row)
+    end
   end
 
   def add_status_evidence!(ids)
