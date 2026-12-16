@@ -23,16 +23,17 @@ class Settings::Preferences::PostingDefaultsController < Settings::Preferences::
   end
 
   def user_params
-    params.expect(user: [:locale, :time_zone, chosen_languages: [], settings_attributes: UserSettings.keys + %w(split_default_privacy split_default_privacy_discoverable)]).tap do |params|
-      if params[:settings_attributes][:split_default_privacy]
-        default_privacy = params[:settings_attributes].delete(:split_default_privacy)
-        discoverable = params[:settings_attributes].delete(:split_default_privacy_discoverable)
-        default_privacy = 'unlisted' if default_privacy == 'public' && !ActiveModel::Type::Boolean.new.cast(discoverable)
+    attributes = params.expect(user: [:locale, :time_zone, chosen_languages: [], settings_attributes: UserSettings.keys + %w(split_default_privacy split_default_privacy_discoverable)])
+    settings = attributes[:settings_attributes]
+    return attributes unless settings
 
-        params[:settings_attributes][:default_privacy] = default_privacy
-      end
-
-      params[:settings_attributes][:default_quote_policy] = 'nobody' if params[:settings_attributes][:default_privacy] == 'private'
+    if (default_privacy = settings.delete(:split_default_privacy))
+      discoverable = settings.delete(:split_default_privacy_discoverable)
+      default_privacy = 'unlisted' if default_privacy == 'public' && !ActiveModel::Type::Boolean.new.cast(discoverable)
+      settings[:default_privacy] = default_privacy
     end
+
+    settings[:default_quote_policy] = 'nobody' if settings[:default_privacy] == 'private'
+    attributes
   end
 end

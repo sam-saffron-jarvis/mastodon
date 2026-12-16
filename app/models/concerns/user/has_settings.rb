@@ -3,8 +3,13 @@
 module User::HasSettings
   extend ActiveSupport::Concern
 
+  def update_preferences(raise_error: false, **attributes)
+    assign_attributes(attributes.slice(:locale, :time_zone, :chosen_languages, :settings_attributes))
+    raise_error ? save! : save
+  end
+
   def settings_attributes=(attributes)
-    settings.update(attributes)
+    settings.update(attributes) if attributes.present?
   end
 
   def prefers_noindex?

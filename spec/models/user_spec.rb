@@ -655,9 +655,112 @@ RSpec.describe User do
       expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
     end
 
+    it 'merges independent edits and rebuilds from the previously stored feed settings', :aggregate_failures do
+      user = Fabricate(:user, settings: { display_own_posts: true, display_own_boosts: false })
+      stale = described_class.find(user.id)
+      user.update!(settings_attributes: { 'web.trends' => false, display_own_boosts: true })
+      MultiMergeIntoOwnHomeWorker.clear
+
+      stale.update!(settings_attributes: { display_own_posts: false })
+
+      expect(stale.settings).to have_attributes(display_own_posts: false, display_own_boosts: true, 'web.trends' => false)
+      expect(stale.saved_change_to_settings?).to be true
+      expect(user.reload.settings.as_json).to include(display_own_posts: false, display_own_boosts: true, 'web.trends': false)
+      expect(MultiMergeIntoOwnHomeWorker).to have_enqueued_sidekiq_job(user.account_id, true, true).once
+    end
+
+    it 'does not persist a default settings document when settings were only read', :aggregate_failures do
+      user = Fabricate(:user)
+      expect(user.settings.display_own_posts).to be true
+      MultiMergeIntoOwnHomeWorker.clear
+
+      writes = capture_notifications('sql.qsql') { user.save! }
+
+      expect(writes.map { |event| event.payload[:label] }).not_to include('UserPersistence::Queries::Update')
+      expect(user.saved_change_to_settings?).to be false
+      expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+    end
+
+    it 'keeps validation errors and leaves an invalid preference edit unsaved', :aggregate_failures do
+      user = Fabricate(:user)
+      user.email = 'invalid address'
+
+      expect(user.update_preferences(settings_attributes: { display_own_posts: false })).to be false
+      expect(user.errors.of_kind?(:email, :invalid)).to be true
+      expect(user.settings.display_own_posts).to be false
+      expect(described_class.find(user.id).settings.display_own_posts).to be true
+    end
+
+    it 'does not write or rebuild when the stored setting already matches the submitted value', :aggregate_failures do
+      user = Fabricate(:user, settings: { display_own_posts: false })
+      MultiMergeIntoOwnHomeWorker.clear
+
+      events = capture_notifications('sql.qsql') do
+        user.update_preferences(settings_attributes: { display_own_posts: '0' })
+      end
+
+      expect(events.map { |event| event.payload[:label] }).not_to include('UserPersistence::Queries::Update')
+      expect(user.saved_change_to_settings?).to be false
+      expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+    end
+
+    it 'does not enqueue feed work when the enclosing transaction rolls back', :aggregate_failures do
+      user = Fabricate(:user)
+      MultiMergeIntoOwnHomeWorker.clear
+
+      ApplicationRecord.transaction(requires_new: true) do
+        user.update!(settings_attributes: { display_own_posts: false })
+        expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+        raise ActiveRecord::Rollback
+      end
+
+      expect(user.reload.settings.display_own_posts).to be true
+      expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+    end
+
     it 'is instance of UserSettings' do
       user = Fabricate(:user)
       expect(user.settings).to be_a UserSettings
+    end
+  end
+
+  describe 'standalone preferences', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'rebases on the stored settings and waits for the outer commit before queuing feed work', :aggregate_failures do
+      user = Fabricate(:user)
+      stale = described_class.find(user.id)
+      role = Fabricate(:user_role)
+      user.update!(role:, settings_attributes: { display_own_boosts: true })
+      MultiMergeIntoOwnHomeWorker.clear
+
+      with_standalone_writer do |source|
+        source.transaction do
+          stale.update_preferences(settings_attributes: { display_own_posts: false }, raise_error: true)
+          expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+        end
+      end
+
+      expect(MultiMergeIntoOwnHomeWorker).to have_enqueued_sidekiq_job(user.account_id, true, true).once
+      expect(user.reload.role_id).to eq(role.id)
+      expect(user.settings.as_json).to include(display_own_boosts: true, display_own_posts: false)
+    end
+
+    it 'keeps a failed settings edit pending on the user without committing or queuing it', :aggregate_failures do
+      user = Fabricate(:user)
+      MultiMergeIntoOwnHomeWorker.clear
+
+      with_standalone_writer do |source|
+        source.transaction do
+          user.update_preferences(settings_attributes: { display_own_posts: false }, raise_error: true)
+          raise Mastodon::Persistence::Rollback
+        end
+      end
+
+      expect(MultiMergeIntoOwnHomeWorker).not_to have_enqueued_sidekiq_job
+      expect(user.saved_change_to_settings?).to be false
+      expect(user.settings.display_own_posts).to be false
+      expect(described_class.find(user.id).settings.display_own_posts).to be true
     end
   end
 

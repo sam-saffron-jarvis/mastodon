@@ -11,6 +11,8 @@ module UserQueries
     SELECT {user_json} FROM users u WHERE u.id = :id LIMIT 1
   SQL
 
+  SettingsForPreferences = value 'SELECT settings FROM users WHERE id = :id'
+
   FindMany = many <<~SQL.squish
     SELECT {user_json} FROM users u WHERE u.id = ANY(:ids::bigint[])
   SQL

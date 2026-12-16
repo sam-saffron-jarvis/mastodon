@@ -12,15 +12,13 @@ class Admin::EmailSubscriptions::AccountsController < Admin::BaseController
 
   def enable
     authorize :email_subscription, :enable?
-    @account.user.settings['email_subscriptions'] = true
-    @account.user.save!
+    @account.user.update_preferences(settings_attributes: { email_subscriptions: true }, raise_error: true)
     redirect_to admin_email_subscriptions_account_path(@account.id)
   end
 
   def disable
     authorize :email_subscription, :disable?
-    @account.user.settings['email_subscriptions'] = false
-    @account.user.save!
+    @account.user.update_preferences(settings_attributes: { email_subscriptions: false }, raise_error: true)
     redirect_to admin_email_subscriptions_account_path(@account.id)
   end
 

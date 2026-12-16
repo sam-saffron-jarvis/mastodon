@@ -68,8 +68,11 @@ class UserSettings
     setting :must_be_following_dm, default: false
   end
 
+  attr_reader :edits
+
   def initialize(original_hash)
-    @original_hash = original_hash || {}
+    @original_hash = (original_hash || {}).dup
+    @edits = {}
   end
 
   def [](key, &default)
@@ -94,6 +97,8 @@ class UserSettings
     else
       @original_hash[definition.key] = definition.value_for(key, typecast_value)
     end
+
+    @edits[definition.key] = @original_hash[definition.key]
   end
 
   def update(params)

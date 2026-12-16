@@ -17,8 +17,7 @@ class UnsubscriptionsController < ApplicationController
   def create
     case @scope
     when :user
-      @recipient.settings["notification_emails.#{@type}"] = false
-      @recipient.save!
+      @recipient.update_preferences(settings_attributes: { "notification_emails.#{@type}" => false }, raise_error: true)
     when :email_subscription
       @recipient.destroy!
     end

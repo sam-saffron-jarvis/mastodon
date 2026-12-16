@@ -21,7 +21,8 @@ class Api::V1::Accounts::CredentialsController < Api::BaseController
   def update
     @account = current_account
     UpdateAccountService.new.call(@account, account_params, raise_error: true)
-    current_user.update(user_params) if user_params
+    preferences = source_preferences
+    current_user.update_preferences(settings_attributes: preferences) if preferences.present?
     ActivityPub::UpdateDistributionWorker.perform_in(ActivityPub::UpdateDistributionWorker::DEBOUNCE_DELAY, @account.id)
     render json: @account, serializer: REST::CredentialAccountSerializer
   rescue Mastodon::Persistence::RecordInvalid => e
@@ -59,18 +60,15 @@ class Api::V1::Accounts::CredentialsController < Api::BaseController
     )
   end
 
-  def user_params
-    return nil if params[:source].blank?
-
-    source_params = params.require(:source)
+  def source_preferences
+    source = params.permit(source: [:privacy, :sensitive, :language, :quote_policy])[:source]
+    return unless source
 
     {
-      settings_attributes: {
-        default_privacy: source_params.fetch(:privacy, @account.user.setting_default_privacy),
-        default_sensitive: source_params.fetch(:sensitive, @account.user.setting_default_sensitive),
-        default_language: source_params.fetch(:language, @account.user.setting_default_language),
-        default_quote_policy: source_params.fetch(:quote_policy, @account.user.setting_default_quote_policy),
-      },
-    }
+      default_privacy: source[:privacy],
+      default_sensitive: source[:sensitive],
+      default_language: source[:language],
+      default_quote_policy: source[:quote_policy],
+    }.compact
   end
 end

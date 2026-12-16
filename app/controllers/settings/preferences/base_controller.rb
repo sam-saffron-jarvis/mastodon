@@ -4,7 +4,7 @@ class Settings::Preferences::BaseController < Settings::BaseController
   def show; end
 
   def update
-    if current_user.update(user_params)
+    if current_user.update_preferences(**user_params.to_h.symbolize_keys)
       I18n.locale = current_user.locale
       redirect_to after_update_redirect_path, notice: I18n.t('generic.changes_saved_msg')
     else

@@ -534,7 +534,8 @@ class User
   def initialize(attributes = nil, persisted_attributes = nil)
     @new_record = persisted_attributes.nil?
     @saved_changes = {} unless @new_record
-    @settings = nil unless @new_record
+    @settings = nil
+    @replace_settings = false
     @destroyed = false
     @preloaded = {}
     super()
@@ -621,6 +622,8 @@ class User
     diff = changes
     @original_attributes = current_attributes
     @saved_changes = diff
+    @settings&.edits&.clear
+    @replace_settings = false
   end
 
   def saved_changes = @saved_changes || {}
@@ -766,6 +769,7 @@ class User
 
     @saved_changes = attribute_changes(columns)
     @original_attributes.merge!(current_attributes(columns))
+    @replace_settings = false if columns.include?('settings')
     true
   end
 
@@ -928,7 +932,7 @@ class User
   end
 
   def prepare_settings_dump
-    return unless @settings
+    return unless @settings && (@replace_settings || @settings.edits.any?)
 
     dump = UserSettingsSerializer.dump(@settings)
     self[:settings] = dump if self[:settings] != dump
@@ -960,8 +964,59 @@ class User
   def update_record
     clear_reset_token = will_save_change_to_encrypted_password? || will_save_change_to_email?
     reconfirmation = prepare_update_security_fields(clear_reset_token:)
+    saved = if @replace_settings || @settings&.edits&.any?
+              save_settings_change(clear_reset_token:)
+            else
+              write_record_update(clear_reset_token:)
+            end
+    return false unless saved
+
+    run_after_update(reconfirmation:) if saved_changes.any?
+    run_after_commit(:update)
+    true
+  end
+
+  def save_settings_change(clear_reset_token:)
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
+      unless UserSecurity::Queries::LockUser.call(db, id:)
+        errors.add(:base, :invalid)
+        next false
+      end
+
+      stored = UserQueries::SettingsForPreferences.call(db, id:)
+      previous = UserSettingsSerializer.load(stored)
+      values = if @replace_settings
+                 @settings.as_json
+               else
+                 # Apply only explicitly edited keys to the current document.
+                 edits = @settings.edits
+                 previous.as_json.merge(edits).reject { |key, value| value.nil? && edits.key?(key) }
+               end
+      snapshot = [@original_attributes, @saved_changes, @settings, @replace_settings, self[:settings], updated_at]
+      restore = proc do
+        @original_attributes, @saved_changes, @settings, @replace_settings, draft, timestamp = snapshot
+        self[:settings] = draft
+        self.updated_at = timestamp
+      end
+      transaction.after_rollback(&restore)
+
+      @original_attributes = @original_attributes.merge('settings' => stored)
+      @settings = UserSettings.new(values)
+      self[:settings] = values == previous.as_json ? stored : UserSettingsSerializer.dump(@settings)
+      if write_record_update(clear_reset_token:)
+        schedule_own_feed_rebuild(transaction, previous, @settings)
+        true
+      else
+        restore.call
+        false
+      end
+    end
+  end
+
+  def write_record_update(clear_reset_token:)
     if !changed? && !clear_reset_token
-      run_after_commit(:update)
+      @saved_changes = {}
+      @replace_settings = false
       return true
     end
 
@@ -977,10 +1032,10 @@ class User
     self.updated_at = row.updated_at
     @previously_new_record = false
     changes_applied
-    run_after_update(reconfirmation:)
-    run_after_commit(:update)
     true
   end
+
+  private :save_settings_change, :write_record_update
 
   def persist_update(columns)
     raise ArgumentError, 'cannot change the ID of a persisted user' if will_save_change_to_id?
@@ -1003,7 +1058,9 @@ class User
   def run_after_create
     increment_invite_uses
     trigger_webhooks
-    reload_home_feed_if_settings_changed
+    if saved_change_to_settings?
+      schedule_own_feed_rebuild(ApplicationRecord.current_transaction, UserSettings.new(nil), settings)
+    end
     send_pending_devise_notifications
     send_on_create_confirmation_instructions if confirmation_required? && !@skip_confirmation_notification && email.present?
   end
@@ -1013,7 +1070,6 @@ class User
       send_devise_notification(:password_change)
     end
     UserRegistration::EmailConfirmation.notify_email_change(self, reconfirmation:, skip_email_changed: @skip_email_changed_notification)
-    reload_home_feed_if_settings_changed
   end
 
   def run_after_commit(action)
@@ -1063,7 +1119,8 @@ class User
   end
 
   def settings=(value)
-    @settings = value.is_a?(UserSettings) ? value : UserSettings.new(value)
+    @settings = UserSettings.new(value.is_a?(UserSettings) ? value.as_json : value)
+    @replace_settings = true
     self[:settings] = UserSettingsSerializer.dump(@settings)
   end
 
@@ -1545,11 +1602,13 @@ class User
     TriggerWebhookWorker.perform_async('account.created', 'Account', account_id)
   end
 
-  def reload_home_feed_if_settings_changed
-    return unless saved_change_to_settings?
+  def schedule_own_feed_rebuild(transaction, previous, current)
+    old_posts = previous.display_own_posts
+    old_boosts = previous.display_own_boosts
+    return if old_posts == current.display_own_posts && old_boosts == current.display_own_boosts
 
-    previous = UserSettingsSerializer.load(settings_before_last_save)
-    MultiMergeIntoOwnHomeWorker.perform_async(account.id, previous['display_own_posts'], previous['display_own_boosts'])
+    owner_id = account_id
+    transaction.after_commit { MultiMergeIntoOwnHomeWorker.perform_async(owner_id, old_posts, old_boosts) }
   end
 
   def increment_invite_uses
