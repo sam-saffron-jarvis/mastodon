@@ -43,6 +43,7 @@ RSpec.describe NotificationRequest do
     it 'recounts remaining notifications without restoring a stale last status', :aggregate_failures do
       request = subject
       stale = described_class.find(request.id)
+      expect(stale.last_status.id).to eq(request.last_status_id)
       new_status = Fabricate(:status, account: request.from_account)
       Fabricate(:notification, account: request.account, activity: new_status, filtered: true, type: :mention)
       request.update!(last_status_id: new_status.id)
@@ -50,6 +51,7 @@ RSpec.describe NotificationRequest do
 
       stale.reconsider_existence!
 
+      expect(stale.last_status).to eq(new_status)
       expect(request.reload).to have_attributes(last_status_id: new_status.id, notifications_count: 1)
     end
 

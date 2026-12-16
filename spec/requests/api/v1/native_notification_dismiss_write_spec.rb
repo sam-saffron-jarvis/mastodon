@@ -36,6 +36,17 @@ RSpec.describe 'Notification dismissal' do
     expect(Notification.exists?(other.id)).to be(true)
   end
 
+  it 'recounts an existing request even when the last status link was cleared', :aggregate_failures do
+    Fabricate(:notification, account: user.account, activity: Fabricate(:status, account: sender), type: :mention, filtered: true)
+    pending.update!(last_status: nil)
+    expect(pending.reload).to have_attributes(last_status_id: nil, notifications_count: 2)
+
+    dismiss
+
+    expect(response).to have_http_status(:ok)
+    expect(pending.reload).to have_attributes(last_status_id: nil, notifications_count: 1)
+  end
+
   it 'returns the same 404 for another account’s notification as for a missing one', :aggregate_failures do
     foreign = Fabricate(:notification)
     dismiss(foreign.id)
