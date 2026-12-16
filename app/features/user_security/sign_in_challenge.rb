@@ -13,8 +13,20 @@ module UserSecurity::SignInChallenge
     def verify_and_clear!(user, token)
       return false if expired?(user) || !Devise.secure_compare(user.sign_in_token, token)
 
-      clear(user)
-      user.save!
+      committed = UserSecurity.with_lock(user.id) do
+        owner = User.find(user.id)
+        # The first step was accepted for the caller's user snapshot. Do not
+        # consume a replaced challenge or accept one a second time.
+        next unless owner.updated_at == user.updated_at && !expired?(owner) && Devise.secure_compare(owner.sign_in_token, token)
+
+        clear(owner)
+        owner.save!
+        owner
+      end
+      return false unless committed
+
+      user.apply_cleared_sign_in_challenge(committed.updated_at)
+      true
     end
 
     def deliver_if_needed(user, resend:, ip:, user_agent:)

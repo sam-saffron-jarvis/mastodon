@@ -6,7 +6,10 @@ RSpec.describe UserSecurity::SignInChallenge do
   describe '.verify_and_clear!' do
     subject { Fabricate(:user) }
 
-    before { described_class.prepare(subject) }
+    before do
+      described_class.prepare(subject)
+      subject.save!
+    end
 
     context 'when the token is random' do
       let(:token) { Devise.friendly_token(6) }
@@ -21,6 +24,23 @@ RSpec.describe UserSecurity::SignInChallenge do
         expect(described_class.verify_and_clear!(subject, token)).to be true
         expect(subject.reload).to have_attributes(sign_in_token: nil, sign_in_token_sent_at: nil)
       end
+    end
+
+    it 'accepts an issued proof only once when two snapshots hold it', :aggregate_failures do
+      stale = User.find(subject.id)
+      token = stale.sign_in_token
+
+      expect(described_class.verify_and_clear!(subject, token)).to be true
+      expect(described_class.verify_and_clear!(stale, token)).to be false
+    end
+
+    it 'leaves a replacement challenge in place even with the same update timestamp', :aggregate_failures do
+      stale = User.find(subject.id)
+      replacement = 'replacement'
+      subject.update_column(:sign_in_token, replacement)
+
+      expect(described_class.verify_and_clear!(stale, stale.sign_in_token)).to be false
+      expect(subject.reload.sign_in_token).to eq(replacement)
     end
 
     it 'rejects an expired token without clearing it', :aggregate_failures do

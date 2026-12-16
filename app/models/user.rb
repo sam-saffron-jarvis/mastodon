@@ -1233,12 +1233,21 @@ class User
 
   def two_factor_enabled? = otp_required_for_login? || webauthn_enabled?
 
+  def apply_cleared_sign_in_challenge(updated_at)
+    apply_saved_sign_in_fields(sign_in_token: nil, sign_in_token_sent_at: nil, updated_at:)
+  end
+
   def apply_saved_sign_in_activity(fields)
+    apply_saved_sign_in_fields(fields)
+  end
+
+  def apply_saved_sign_in_fields(fields)
     assign_attributes(fields)
     columns = fields.keys.map(&:to_s)
     @saved_changes = attribute_changes(columns)
     @original_attributes.merge!(current_attributes(columns))
   end
+  private :apply_saved_sign_in_fields
 
   def apply_saved_two_factor_settings(owner)
     %w(otp_required_for_login otp_secret otp_backup_codes updated_at).each do |attribute|
