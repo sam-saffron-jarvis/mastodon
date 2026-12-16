@@ -19,7 +19,6 @@ class User
   include User::Confirmation
   include User::HasSettings
   include User::LdapAuthenticable
-  include User::Omniauthable
   include User::PamAuthenticable
   include User::SignInToken
 

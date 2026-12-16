@@ -7,7 +7,7 @@ class Auth::OmniauthCallbacksController < Devise::OmniauthCallbacksController
   def self.provides_callback_for(provider)
     define_method provider do
       @provider = provider
-      @user = User.find_for_omniauth(request.env['omniauth.auth'], current_user)
+      @user = UserRegistration::ProviderSignIn.resolve(request.env['omniauth.auth'], signed_in_user: current_user)
 
       if @user.persisted?
         record_login_activity
@@ -28,7 +28,7 @@ class Auth::OmniauthCallbacksController < Devise::OmniauthCallbacksController
   end
 
   def after_sign_in_path_for(resource)
-    if resource.email_present?
+    if UserRegistration::ProviderSignIn.email_present?(resource.email)
       stored_location_for(resource) || root_path
     else
       auth_setup_path(missing_email: '1')

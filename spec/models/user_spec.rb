@@ -437,6 +437,20 @@ RSpec.describe User do
     end
   end
 
+  describe 'external provider sign-in' do
+    it 'resolves a linked identity without reassigning it to an existing session', :aggregate_failures do
+      linked = Fabricate(:user)
+      signed_in = Fabricate(:user)
+      identity = Fabricate(:identity, user: linked, uid: '123', provider: 'cas')
+      auth = OmniAuth::AuthHash.new(uid: identity.uid, provider: identity.provider)
+
+      result = UserRegistration::ProviderSignIn.resolve(auth, signed_in_user: signed_in)
+
+      expect(result).to eq(signed_in)
+      expect(Identity.find(identity.id).user).to eq(linked)
+    end
+  end
+
   describe 'signup approval policy' do
     it 'requires manual approval for an IP rule even with a bypassing invite', :aggregate_failures do
       role = Fabricate(:user_role, permissions: UserRole::FLAGS.fetch(:invite_bypass_approval))

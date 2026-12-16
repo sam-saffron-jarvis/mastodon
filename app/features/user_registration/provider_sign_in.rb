@@ -1,32 +1,25 @@
 # frozen_string_literal: true
 
-module User::Omniauthable
-  extend ActiveSupport::Concern
+module UserRegistration::ProviderSignIn
 
   TEMP_EMAIL_PREFIX = 'change@me'
   TEMP_EMAIL_REGEX  = /\A#{TEMP_EMAIL_PREFIX}/
 
-  included do
-    def omniauth_providers
-      Devise.omniauth_configs.keys
-    end
-
-    def email_present?
-      email && email !~ TEMP_EMAIL_REGEX
-    end
+  def self.email_present?(email)
+    email && email !~ TEMP_EMAIL_REGEX
   end
 
-  class_methods do
-    def find_for_omniauth(auth, signed_in_resource = nil)
+  class << self
+    def resolve(auth, signed_in_user: nil)
       # EOLE-SSO Patch
       auth.uid = (auth.uid[0][:uid] || auth.uid[0][:user]) if auth.uid.is_a? Hashie::Array
-      transaction do
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do
         identity = Identity.find_for_omniauth(auth)
         linked_user = identity.user
 
         # Keep the signed-in account when connecting a provider. Never replace
         # an unrelated account's existing identity link.
-        user = signed_in_resource || linked_user || reattach_for_auth(auth) || create_for_auth(auth)
+        user = signed_in_user || linked_user || reattach_for_auth(auth) || create_for_auth(auth)
         identity.link_user!(user) unless linked_user
         user
       end
