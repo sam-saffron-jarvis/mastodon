@@ -6,14 +6,14 @@ module Admin
 
     def create
       authorize @user, :enable_sign_in_token?
-      @user.enable_sign_in_token!
+      UserSecurity::SignInChallenge.enable!(@user)
       log_action :enable_sign_in_token, @user
       redirect_to admin_account_path(@user.account_id)
     end
 
     def destroy
       authorize @user, :disable_sign_in_token?
-      @user.disable_sign_in_token!
+      UserSecurity::SignInChallenge.disable!(@user)
       log_action :disable_sign_in_token, @user
       redirect_to admin_account_path(@user.account_id)
     end

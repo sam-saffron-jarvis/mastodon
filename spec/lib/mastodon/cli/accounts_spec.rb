@@ -411,7 +411,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         it 'disables the sign in token for the user' do
           expect { subject }
             .to output_results('OK')
-            .and change { user.reload.suspicious_inactive_sign_in? }.from(true).to(false)
+            .and change { UserSecurity::SignInChallenge.required?(user.reload) }.from(true).to(false)
         end
       end
 
@@ -419,12 +419,12 @@ RSpec.describe Mastodon::CLI::Accounts do
         let(:user) { Fabricate(:user, current_sign_in_at: 8.months.ago) }
         let(:options) { { enable_sign_in_token: true } }
 
-        before { user.disable_sign_in_token! }
+        before { UserSecurity::SignInChallenge.disable!(user) }
 
         it 'enables the sign in token for the user' do
           expect { subject }
             .to output_results('OK')
-            .and change { user.reload.suspicious_inactive_sign_in? }.from(false).to(true)
+            .and change { UserSecurity::SignInChallenge.required?(user.reload) }.from(false).to(true)
         end
       end
 

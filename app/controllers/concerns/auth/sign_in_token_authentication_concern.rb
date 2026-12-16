@@ -9,7 +9,8 @@ module Auth::SignInTokenAuthenticationConcern
 
   def sign_in_token_required?
     # Password verification is skipped at this stage, it will happen later if necessary
-    find_user(allow_unverified: true)&.suspicious_inactive_sign_in?
+    user = find_user(allow_unverified: true)
+    user && UserSecurity::SignInChallenge.required?(user)
   end
 
   def authenticate_with_sign_in_token
@@ -29,8 +30,7 @@ module Auth::SignInTokenAuthenticationConcern
       return prompt_for_sign_in_token(user)
     end
 
-    if user.valid_sign_in_token?(user_params[:sign_in_token_attempt])
-      user.clear_sign_in_token!
+    if UserSecurity::SignInChallenge.verify_and_clear!(user, user_params[:sign_in_token_attempt])
       on_authentication_success(user, :sign_in_token)
     else
       on_authentication_failure(user, :sign_in_token, :invalid_sign_in_token)
@@ -40,10 +40,7 @@ module Auth::SignInTokenAuthenticationConcern
   end
 
   def prompt_for_sign_in_token(user, resend: false)
-    if resend || user.sign_in_token_expired?
-      user.generate_sign_in_token && user.save
-      UserMailer.sign_in_token(user, request.remote_ip, request.user_agent, Time.now.utc.to_s).deliver_later!
-    end
+    UserSecurity::SignInChallenge.deliver_if_needed(user, resend:, ip: request.remote_ip, user_agent: request.user_agent)
 
     register_attempt_in_session(user)
     render :sign_in_token

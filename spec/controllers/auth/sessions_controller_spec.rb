@@ -482,7 +482,7 @@ RSpec.describe Auth::SessionsController do
 
       context 'when using a valid sign in token' do
         before do
-          user.generate_sign_in_token
+          UserSecurity::SignInChallenge.prepare(user)
           user.save
           post :create, params: { user: { sign_in_token_attempt: user.sign_in_token } }, session: { attempt_user_id: user.id, attempt_user_updated_at: user.updated_at.to_s }
         end
@@ -493,6 +493,10 @@ RSpec.describe Auth::SessionsController do
 
         it 'logs the user in' do
           expect(controller.current_user).to eq user
+        end
+
+        it 'clears the used token and timestamp before completing sign-in' do
+          expect(user.reload).to have_attributes(sign_in_token: nil, sign_in_token_sent_at: nil)
         end
       end
 
@@ -516,7 +520,7 @@ RSpec.describe Auth::SessionsController do
         end
 
         before do
-          user.generate_sign_in_token
+          UserSecurity::SignInChallenge.prepare(user)
           user.save
         end
 

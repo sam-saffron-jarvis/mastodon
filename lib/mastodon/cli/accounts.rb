@@ -186,8 +186,8 @@ module Mastodon::CLI
       user.disabled = true if options[:disable]
       user.approved = true if options[:approve]
       user.disable_two_factor! if options[:disable_2fa]
-      user.disable_sign_in_token! if options[:disable_sign_in_token]
-      user.enable_sign_in_token! if options[:enable_sign_in_token]
+      UserSecurity::SignInChallenge.disable!(user) if options[:disable_sign_in_token]
+      UserSecurity::SignInChallenge.enable!(user) if options[:enable_sign_in_token]
 
       # Password changes are a little different, as we also need to ensure
       # sessions, subscriptions, and access tokens are revoked after changing:

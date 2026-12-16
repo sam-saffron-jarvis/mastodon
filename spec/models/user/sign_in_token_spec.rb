@@ -2,44 +2,56 @@
 
 require 'rails_helper'
 
-RSpec.describe User::SignInToken do
-  describe '#valid_sign_in_token?' do
+RSpec.describe UserSecurity::SignInChallenge do
+  describe '.verify_and_clear!' do
     subject { Fabricate(:user) }
 
-    before { subject.generate_sign_in_token }
+    before { described_class.prepare(subject) }
 
     context 'when the token is random' do
       let(:token) { Devise.friendly_token(6) }
 
-      it { expect(subject.valid_sign_in_token?(token)).to be false }
+      it { expect(described_class.verify_and_clear!(subject, token)).to be false }
     end
 
     context 'when the token is the same' do
       let(:token) { subject.sign_in_token }
 
-      it { expect(subject.valid_sign_in_token?(token)).to be true }
+      it 'clears the token and timestamp after accepting the proof', :aggregate_failures do
+        expect(described_class.verify_and_clear!(subject, token)).to be true
+        expect(subject.reload).to have_attributes(sign_in_token: nil, sign_in_token_sent_at: nil)
+      end
+    end
+
+    it 'rejects an expired token without clearing it', :aggregate_failures do
+      token = subject.sign_in_token
+      subject.sign_in_token_sent_at = 5.minutes.ago - 1.second
+      subject.save!
+
+      expect(described_class.verify_and_clear!(subject, token)).to be false
+      expect(subject.reload.sign_in_token).to eq(token)
     end
   end
 
-  describe '#suspicious_inactive_sign_in?' do
+  describe '.required?' do
     subject { Fabricate(:user, current_sign_in_at:) }
 
     context 'when current_sign_in_at is nil' do
       let(:current_sign_in_at) { nil }
 
-      it { is_expected.to_not be_suspicious_inactive_sign_in }
+      it { expect(described_class.required?(subject)).to be false }
     end
 
     context 'when current_sign_in_at is before the threshold' do
       let(:current_sign_in_at) { 80.days.ago }
 
-      it { is_expected.to_not be_suspicious_inactive_sign_in }
+      it { expect(described_class.required?(subject)).to be false }
     end
 
     context 'when current_sign_in_at is after the threshold' do
       let(:current_sign_in_at) { 91.days.ago }
 
-      it { is_expected.to be_suspicious_inactive_sign_in }
+      it { expect(described_class.required?(subject)).to be true }
     end
 
     context 'when the user is external' do
@@ -47,20 +59,20 @@ RSpec.describe User::SignInToken do
 
       before { subject.save!(validate: false) }
 
-      it { is_expected.to_not be_suspicious_inactive_sign_in }
+      it { expect(described_class.required?(subject)).to be false }
     end
 
     context 'when the otp is required for login' do
       subject { Fabricate(:user, otp_required_for_login: true, current_sign_in_at: 7.months.ago) }
 
-      it { is_expected.to_not be_suspicious_inactive_sign_in }
+      it { expect(described_class.required?(subject)).to be false }
     end
   end
 
-  describe '#generate_sign_in_token' do
+  describe '.prepare' do
     subject { Fabricate(:user) }
 
-    before { subject.generate_sign_in_token }
+    before { described_class.prepare(subject) }
 
     it 'generates a new sign in token' do
       expect(subject.sign_in_token).to_not be_nil
@@ -68,11 +80,11 @@ RSpec.describe User::SignInToken do
     end
   end
 
-  describe '#disable_sign_in_token!' do
+  describe '.disable!' do
     subject { Fabricate(:user, current_sign_in_at: 95.days.ago) }
 
-    before { subject.disable_sign_in_token! }
+    before { described_class.disable!(subject) }
 
-    it { is_expected.to_not be_suspicious_inactive_sign_in }
+    it { expect(described_class.required?(subject)).to be false }
   end
 end

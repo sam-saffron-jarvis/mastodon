@@ -19,7 +19,6 @@ class User
   include User::Confirmation
   include User::HasSettings
   include User::PamAuthenticable
-  include User::SignInToken
 
   READ_BATCH_SIZE = 1_000
 
