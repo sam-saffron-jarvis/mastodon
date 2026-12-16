@@ -798,8 +798,12 @@ class User
   def destroy
     return false if @destroyed
 
-    UserSecurity::LoginAccess.remove!(id) if persisted?
-    @destroyed = true
+    return @destroyed = true unless persisted?
+
+    UserSecurity::LoginAccess.remove!(id) do |transaction|
+      transaction.after_rollback { @destroyed = false }
+      @destroyed = true
+    end
   end
   alias destroy! destroy
 

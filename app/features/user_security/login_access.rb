@@ -6,10 +6,11 @@ module UserSecurity::LoginAccess
   def self.remove!(user_id)
     Mastodon::Persistence.with_pg_errors do
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
-        next unless UserSecurity::Queries::LockUser.call(db, id: user_id)
-
-        BrowserSessions.revoke_for_locked_user(db, transaction, user_id)
-        UserQueries::Delete.call(db, id: user_id)
+        if UserSecurity::Queries::LockUser.call(db, id: user_id)
+          BrowserSessions.revoke_for_locked_user(db, transaction, user_id)
+          UserQueries::Delete.call(db, id: user_id)
+        end
+        yield transaction
       end
     end
   end

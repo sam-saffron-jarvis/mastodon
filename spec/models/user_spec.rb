@@ -767,6 +767,33 @@ RSpec.describe User do
     end
   end
 
+  describe 'standalone user removal', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'restores the user on outer rollback and disconnects once on a successful retry' do
+      session = Fabricate(:session_activation)
+      owner = session.user
+      allow(redis).to receive(:publish)
+
+      with_standalone_writer do |source|
+        source.transaction do
+          owner.destroy!
+          expect(owner).to be_destroyed
+          expect(described_class.find_by(id: owner.id)).to be_nil
+          expect(redis).not_to have_received(:publish)
+          raise Mastodon::Persistence::Rollback
+        end
+        expect(owner).to be_persisted
+        expect(SessionActivation.for_cookie(session.session_id)).to eq(session)
+        expect(redis).not_to have_received(:publish)
+        owner.destroy!
+      end
+
+      expect(described_class.find_by(id: owner.id)).to be_nil
+      expect(redis).to have_received(:publish).with("timeline:access_token:#{session.access_token_id}", { event: :kill }.to_json).once
+    end
+  end
+
   describe 'standalone preferences', :clean_committed_records, use_transactional_tests: false do
     include_context 'with the standalone writer'
 
