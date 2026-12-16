@@ -16,7 +16,6 @@ class Api::V2::NotificationsController < Api::BaseController
       @grouped_notifications = load_grouped_notifications
       @relationships = StatusRelationshipsPresenter.new(target_statuses_from_notifications, current_user&.account_id, batch_flags: true)
       @presenter = GroupedNotificationsPresenter.new(@grouped_notifications, expand_accounts: expand_accounts_param)
-
     end
 
     HomeStatusPage.preload_render_quote_accounts(target_statuses_from_notifications)
@@ -37,7 +36,8 @@ class Api::V2::NotificationsController < Api::BaseController
       render json: @presenter, serializer: REST::DedupNotificationGroupSerializer, relationships: @relationships,
              expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
              home_status_page: true, everyone_role_loader: notification_everyone_role_loader,
-             report_collection_ids:, poll_read_source: GroupedNotificationPollReads
+             report_collection_ids:, poll_read_source: GroupedNotificationPollReads,
+             render_polls: GroupedNotificationPage.render_polls(@presenter.statuses, current_account.id)
     end
   end
 

@@ -105,6 +105,16 @@ class GroupedNotificationPage
     AccountOccurrences.optional(:before, 'AND n.id < :before_id')
     AccountOccurrences.optional(:after, 'AND n.id > :after_id')
 
+    # Poll options and owner IDs are the page snapshot. Domains and the
+    # current viewer's own votes are sampled on the rendering connection.
+    RenderPolls = many(<<~SQL).index_by(:poll_id)
+      SELECT page.poll_id, owner.domain,
+             ARRAY(SELECT choice FROM poll_votes
+                   WHERE poll_id = page.poll_id AND account_id = :viewer_id LIMIT 2) AS choices
+      FROM unnest(:poll_ids::bigint[], :owner_ids::bigint[]) AS page(poll_id, owner_id)
+      LEFT JOIN accounts owner ON owner.id = page.owner_id
+    SQL
+
     Reports = many(<<~SQL).index_by(:id).skip_if_empty(:ids)
       SELECT r.id, r.target_account_id, r.action_taken_at, r.category, r.comment,
              r.forwarded, r.created_at, r.status_ids, r.rule_ids,

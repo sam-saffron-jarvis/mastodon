@@ -209,15 +209,32 @@ RSpec.describe 'Grouped notification pages' do
 
       labels = capture_notifications(/\Asql\.qsql(?:\.entity_cache)?\z/) { read_notifications(poll_params) }.map { |event| event.payload[:label] }
       expect(response.parsed_body.dig(:statuses, 0, :poll)).to include(voted: false, own_votes: [], emojis: [include(shortcode: warm.shortcode), include(shortcode: cold.shortcode, visible_in_picker: false)])
-      expect(labels.grep(/PollVoteQueries::(?:Voted|Choices)|EntityCacheQueries::Emojis\[remote\]/)).to contain_exactly('PollVoteQueries::Voted', 'PollVoteQueries::Choices', 'EntityCacheQueries::Emojis[remote]')
+      expect(labels.grep(/RenderPolls|PollVoteQueries::(?:Voted|Choices)|EntityCacheQueries::Emojis\[remote\]/)).to contain_exactly('GroupedNotificationPage::Queries::RenderPolls', 'EntityCacheQueries::Emojis[remote]')
       expect(Rails.cache.read(cold_key)).to include('id' => cold.id, 'visible_in_picker' => false)
       expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: CustomEmoji).once
-      expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: ApplicationRecord).twice
+      expect(GroupedNotificationPollReads).to have_received(:with).with(connection_owner: ApplicationRecord).once
 
       Fabricate(:poll_vote, poll:, account: user.account, choice: 1)
       labels = capture_notifications('sql.qsql.entity_cache') { read_notifications(poll_params) }.map { |event| event.payload[:label] }
       expect(labels).to_not include('EntityCacheQueries::Emojis[remote]')
       expect(response.parsed_body.dig(:statuses, 0, :poll)).to include(voted: true, own_votes: [1])
+    end
+
+    it 'batches viewer ballots, preserves implicit owner votes and defers unordered multiple choices', :aggregate_failures do
+      poll.update!(multiple: true)
+      [1, 0].each { |choice| Fabricate(:poll_vote, poll:, account: user.account, choice:) }
+      expected = poll.own_votes(user.account)
+      status = Fabricate(:status, account: user.account)
+      mine = Fabricate(:poll, status:, account: user.account)
+      status.update_column(:poll_id, mine.id)
+      candidate_notification(user.account, :poll, mine)
+
+      labels = capture_notifications('sql.qsql') { read_notifications(poll_params) }.map { |event| event.payload[:label] }
+      expect(labels.grep(/RenderPolls|PollVoteQueries::(?:Voted|Choices)/)).to contain_exactly('GroupedNotificationPage::Queries::RenderPolls', 'PollVoteQueries::Choices')
+      expect(response.parsed_body[:statuses].pluck(:poll)).to match([
+        include(id: mine.id.to_s, voted: true, own_votes: []),
+        include(id: poll.id.to_s, voted: true, own_votes: expected),
+      ])
     end
 
     it 'uses the poll owner’s emoji domain when two polls share an owner', :aggregate_failures do

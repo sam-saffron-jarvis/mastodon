@@ -31,6 +31,15 @@ class GroupedNotificationPage
     end
   end
 
+  def self.render_polls(statuses, viewer_id)
+    polls = statuses.filter_map(&:preloadable_poll).uniq(&:id)
+    return if polls.empty?
+
+    GroupedNotificationPollReads.with(connection_owner: ApplicationRecord) do |db|
+      Queries::RenderPolls.call(db, viewer_id:, poll_ids: polls.map(&:id), owner_ids: polls.map(&:account_id))
+    end
+  end
+
   def self.accounts(viewer_id, group_key, limit:, max_id:, since_id:)
     before_id = max_id.presence&.to_i
     after_id = since_id.presence&.to_i
