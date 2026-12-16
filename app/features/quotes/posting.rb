@@ -67,7 +67,7 @@ module Quotes::Posting
     if changed?
       save!(validate: false)
     else
-      self.class.write { |_, transaction| transaction.after_commit { after_update_commit } }
+      self.class.write { |_, transaction| transaction.after_commit { Posting::Updated.call(self) } }
     end
     self
   end

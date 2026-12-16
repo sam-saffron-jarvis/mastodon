@@ -43,7 +43,7 @@ RSpec.describe ReblogService do
       # Inject the race at the actual guard. Installing a missing :save
       # callback in an around hook also stranded the Rails fixture transaction.
       expect(Reblogs::Queries::LockKeptTarget).to receive(:call).with(anything, id: target_id).once.and_wrap_original do |guard, db, **binds|
-        expect(StatusGraphQueries::DiscardStatus.variant.call(db, id: target_id, deleted_at: Time.current.utc)).to eq(1)
+        expect(Posting::Queries::MarkDiscarded.call(db, id: target_id, now: Time.current.utc)).to eq(1)
         guard.call(db, **binds)
       end
 

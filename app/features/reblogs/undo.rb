@@ -15,7 +15,7 @@ class Reblogs::Undo
     count = original.reblogs_count
 
     Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
-      if boost.discard
+      if Posting::Discard.call(boost)
         # The worker decrements the actual counter when it deletes the row.
         count = [count - 1, 0].max
         transaction.after_commit { RemovalWorker.perform_async(boost.id) }

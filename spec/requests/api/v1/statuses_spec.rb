@@ -634,7 +634,7 @@ RSpec.describe '/api/v1/statuses' do
         token.update!(last_used_at: Time.current)
         boost = ReblogService.new.call(Fabricate(:account), status)
         Fabricate(:status_pin, status:, account: user.account)
-        discard = StatusGraphQueries::DiscardStatus.variant(:updated_at)
+        discard = Posting::Queries::MarkDiscarded
         expect(discard).to receive(:call).once.and_wrap_original do |write, db, **binds|
           write.call(db, **binds).tap do
             connection = ApplicationRecord.connection_pool.active_connection
@@ -657,7 +657,7 @@ RSpec.describe '/api/v1/statuses' do
         persisted_status = status
         caller = Thread.current
         winner_finished = false
-        allow(StatusGraphQueries::LockStatus).to receive(:call).and_wrap_original do |lock, db, **binds|
+        allow(Posting::Queries::LockForDiscard).to receive(:call).and_wrap_original do |lock, db, **binds|
           if Thread.current.equal?(caller) && !winner_finished && binds[:id] == persisted_status.id
             winner_finished = true
             on_separate_database_connection(ApplicationRecord) do

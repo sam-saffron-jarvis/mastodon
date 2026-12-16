@@ -56,11 +56,11 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
   it 'does not rewrite a concurrent discard or enqueue a second removal', :aggregate_failures do
     discarded_at = Time.current.floor(6)
     caller = Thread.current
-    allow(StatusGraphQueries::LockStatus).to receive(:call).and_wrap_original do |lock, db, **binds|
+    allow(Posting::Queries::LockForDiscard).to receive(:call).and_wrap_original do |lock, db, **binds|
       if Thread.current.equal?(caller)
         on_separate_database_connection(ApplicationRecord) do
           Status.write do |other_db|
-            StatusGraphQueries::DiscardStatus.variant(:updated_at).call(other_db, id: boost.id, deleted_at: discarded_at, updated_at: discarded_at)
+            Posting::Queries::MarkDiscarded.call(other_db, id: boost.id, now: discarded_at)
           end
         end
       end
@@ -73,7 +73,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
   end
 
   it 'propagates a write error and rolls back instead of retrying discard', :aggregate_failures do
-    statement = StatusGraphQueries::DiscardStatus.variant(:updated_at)
+    statement = Posting::Queries::MarkDiscarded
     expect(statement).to receive(:call).once.and_wrap_original do |write, db, **binds|
       write.call(db, **binds)
       raise ActiveRecord::StatementInvalid, 'boost discard failed'
@@ -86,7 +86,7 @@ RSpec.describe Reblogs::Undo, :clean_committed_records, use_transactional_tests:
   end
 
   it 'does not repeat discard or enqueue a job when COMMIT acknowledgement is lost', :aggregate_failures do
-    statement = StatusGraphQueries::DiscardStatus.variant(:updated_at)
+    statement = Posting::Queries::MarkDiscarded
     expect(statement).to receive(:call).once.and_call_original
     allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
       commit.call

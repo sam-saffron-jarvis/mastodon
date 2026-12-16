@@ -5,7 +5,7 @@ module Posting::Delete
     Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
       # Only the transaction that first discards the kept row may enqueue its
       # removal. The worker owns physical deletion, counts, and federation.
-      raise Mastodon::Persistence::RecordNotFound unless status.discard
+      raise Mastodon::Persistence::RecordNotFound unless Posting::Discard.call(status)
 
       # Rendering the redraft builds an empty stat in stock, which the
       # discard saves. Never replace counts committed in the meantime.

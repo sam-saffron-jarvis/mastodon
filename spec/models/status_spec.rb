@@ -158,6 +158,29 @@ RSpec.describe Status do
     end
   end
 
+  describe 'discarding a post and its boosts' do
+    it 'refreshes only boosts that were kept or shared the previous discard time', :aggregate_failures do
+      original = subject
+      shared = Fabricate(:status, reblog: original)
+      independent = Fabricate(:status, reblog: original)
+      start = Time.current.change(usec: 123_456)
+
+      travel_to(start, with_usec: true) { Posting::Discard.call(independent) }
+      first_discard = start + 1.second
+      travel_to(first_discard, with_usec: true) { Posting::Discard.call(original) }
+
+      second_discard = first_discard + 1.second
+      travel_to(second_discard, with_usec: true) do
+        expect(Posting::Discard.call(original)).to be(false)
+        expect(Posting::Discard.call(original, include_already_discarded: true)).to be(true)
+      end
+
+      expect(original).to have_attributes(deleted_at: second_discard, updated_at: second_discard, changed?: false)
+      expect(shared.reload.deleted_at).to eq(second_discard)
+      expect(independent.reload.deleted_at).to eq(start)
+    end
+  end
+
   describe '#reblog?' do
     it 'returns true when the status reblogs another status' do
       subject.reblog = other

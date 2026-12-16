@@ -999,7 +999,7 @@ class Status
   def commit_mention_scan!
     return save! if changed?
 
-    self.class.write { |_, transaction| transaction.after_commit { after_update_commit } }
+    self.class.write { |_, transaction| transaction.after_commit { Posting::Updated.call(self) } }
   end
 
   def save(**options)
@@ -1026,9 +1026,9 @@ class Status
       self.class.write do |db, transaction|
         update_record(db)
         if transaction.respond_to?(:after_commit)
-          transaction.after_commit { after_update_commit }
+          transaction.after_commit { Posting::Updated.call(self) }
         else
-          after_update_commit
+          Posting::Updated.call(self)
         end
       end
     end
@@ -1092,13 +1092,13 @@ class Status
     self.class.write do |_db, transaction|
       next false unless update_column(:updated_at, Time.current)
 
-      transaction.after_commit { after_update_commit }
+      transaction.after_commit { Posting::Updated.call(self) }
       true
     end
   end
 
   def discard
-    persist_discard(include_already_discarded: false)
+    Posting::Discard.call(self)
   end
 
   def discard!
@@ -1106,8 +1106,13 @@ class Status
   end
 
   def discard_with_reblogs
-    persist_discard(include_already_discarded: true)
+    Posting::Discard.call(self, include_already_discarded: true)
     self
+  end
+
+  def record_discard!(at)
+    self.deleted_at = self.updated_at = at
+    sync_saved_snapshot!(:deleted_at, :updated_at)
   end
 
   def destroy
@@ -1272,29 +1277,6 @@ class Status
     self.class.read do |db|
       StatusGraphQueries::StatusesByReblogOfWithDeletedAt.call(db, ids: [id], deleted_at: cast_bind_time(deleted_at))
     end.map { |row| self.class.instantiate(row.to_h).preload_reblog(self) }
-  end
-
-  def persist_discard(include_already_discarded:)
-    return false unless persisted?
-
-    discard_time = self.class.write do |db, transaction|
-      current = StatusGraphQueries::LockStatus.call(db, id: id)
-      next if current.nil? || (current.deleted_at && !include_already_discarded)
-
-      now = Time.now.utc.floor(6)
-      StatusGraphQueries::DiscardStatus.variant(:updated_at).call(db, id: id, deleted_at: now, updated_at: now)
-      if current.reblog_of_id.nil?
-        StatusGraphQueries::DiscardReblogs.call(db, id: id, deleted_at: now, old_deleted_at: current.deleted_at)
-      end
-      transaction.after_commit { after_update_commit }
-      now
-    end
-    return false unless discard_time
-
-    self.deleted_at = discard_time
-    self.updated_at = discard_time
-    sync_saved_snapshot!(:deleted_at, :updated_at)
-    true
   end
 
   def sync_saved_snapshot!(*names)
@@ -1555,11 +1537,6 @@ class Status
     @rate_limit_recorded = true
   end
 
-  def after_update_commit
-    trigger_update_webhooks if local?
-    announce_updated_content_to_subscribed_fasp
-  end
-
   def prepare_contents
     text&.strip!
     spoiler_text&.strip!
@@ -1679,10 +1656,6 @@ class Status
 
   def trigger_create_webhooks
     TriggerWebhookWorker.perform_async('status.created', 'Status', id)
-  end
-
-  def trigger_update_webhooks
-    TriggerWebhookWorker.perform_async('status.updated', 'Status', id)
   end
 
   def validate_visibility_value

@@ -71,7 +71,7 @@ class Admin::ModerationAction < Admin::BaseAction
 
   def delete_statuses!
     statuses.each do |status|
-      status.discard_with_reblogs
+      Posting::Discard.call(status, include_already_discarded: true)
       log_action(:destroy, status)
     end
   end

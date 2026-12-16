@@ -455,17 +455,6 @@ module StatusGraphQueries
   SQL
   OldDiscardedStatusIds.optional(:after, 'AND id > :after_id')
 
-  DiscardStatus = exec <<~SQL
-    UPDATE statuses SET deleted_at = :deleted_at /*updated_at*/ WHERE id = :id
-  SQL
-  DiscardStatus.optional :updated_at, ', updated_at = :updated_at'
-  DiscardStatus.variant(:updated_at)
-
-  DiscardReblogs = exec <<~SQL
-    UPDATE statuses SET deleted_at = :deleted_at
-    WHERE reblog_of_id = :id AND (deleted_at IS NULL OR deleted_at = :old_deleted_at)
-  SQL
-
   UpdateStatusUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
 
   UpdateStatusPollId = exec 'UPDATE statuses SET poll_id = :poll_id WHERE id = :id'

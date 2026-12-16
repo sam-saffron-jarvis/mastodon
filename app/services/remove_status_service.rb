@@ -20,7 +20,7 @@ class RemoveStatusService < BaseService
     @options  = options
 
     with_redis_lock("distribute:#{@status.id}") do
-      @status.discard_with_reblogs
+      Posting::Discard.call(@status, include_already_discarded: true)
 
       StatusPin.for_status(@status.id)&.destroy
 
