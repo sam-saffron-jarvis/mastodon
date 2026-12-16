@@ -21,11 +21,6 @@ module ReportNoteQueries
     RETURNING #{COLUMNS}
   SQL
 
-  Update = one <<~SQL
-    UPDATE report_notes SET content = :content, account_id = :account_id, report_id = :report_id, updated_at = :updated_at
-    WHERE id = :id RETURNING #{COLUMNS}
-  SQL
-
   Delete = exec 'DELETE FROM report_notes WHERE id = :id'
   DeleteByReportId = exec 'DELETE FROM report_notes WHERE report_id = :report_id'
 end

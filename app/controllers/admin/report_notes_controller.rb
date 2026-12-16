@@ -7,8 +7,9 @@ module Admin
     def create
       authorize :report_note, :create?
 
-      @report_note = ReportNote.new(resource_params.merge(account: current_account))
-      @report      = @report_note.report
+      attributes = resource_params
+      @report = Report.find(attributes.require(:report_id))
+      @report_note = ReportNote.new(content: attributes[:content], report: @report, account: current_account)
 
       if @report_note.save
         if params[:create_and_resolve]

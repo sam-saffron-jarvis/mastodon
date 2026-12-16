@@ -253,7 +253,6 @@ module Mastodon
       ).freeze,
       report_note_write: %w(
         ReportNoteQueries::Insert
-        ReportNoteQueries::Update
         ReportNoteQueries::Delete
         ReportNoteQueries::DeleteByReportId
       ).freeze,

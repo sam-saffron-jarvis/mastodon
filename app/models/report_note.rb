@@ -20,7 +20,6 @@ class ReportNote
   CONTENT_SIZE_LIMIT = 2_000
 
   INSERT_LABEL = 'ReportNoteQueries::Insert'.freeze
-  UPDATE_LABEL = 'ReportNoteQueries::Update'.freeze
   DELETE_LABEL = 'ReportNoteQueries::Delete'.freeze
   DELETE_BY_REPORT_LABEL = 'ReportNoteQueries::DeleteByReportId'.freeze
 
@@ -152,38 +151,21 @@ class ReportNote
   end
 
   def save!
+    raise ArgumentError, 'Report notes cannot be edited' unless new_record?
     raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
-    row = ApplicationRecord.transaction(requires_new: true) do
+    row = Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do
       persist_assigned_association(:account, :account_id) if account_id.nil?
       persist_assigned_association(:report, :report_id) if report_id.nil?
       now = Time.now.utc
-      saved = if new_record?
-                self.class.write(INSERT_LABEL) do |db|
-                  ReportNoteQueries::Insert.call(db, content: content.to_s, account_id:, report_id:, created_at: now, updated_at: now)
-                end
-              else
-                self.class.write(UPDATE_LABEL) do |db|
-                  ReportNoteQueries::Update.call(db, id:, content: content.to_s, account_id:, report_id:, updated_at: now)
-                end
-              end
-      raise Mastodon::Persistence::RecordNotFound, "Couldn't find ReportNote with 'id'=#{id.inspect}" unless saved
-
+      saved = self.class.write(INSERT_LABEL) do |db|
+        ReportNoteQueries::Insert.call(db, content: content.to_s, account_id:, report_id:, created_at: now, updated_at: now)
+      end
       Report.touch(saved.report_id)
       saved
     end
     assign_row(row)
     self
-  end
-
-  def update(attributes = nil, **keywords)
-    attrs = attributes.nil? ? keywords : (keywords.empty? ? attributes : attributes.to_h.merge(keywords))
-    assign_attributes(attrs)
-    save
-  end
-
-  def update!(attributes = nil, **keywords)
-    update(attributes, **keywords) || raise(Mastodon::Persistence::RecordInvalid.new(self))
   end
 
   def destroy
