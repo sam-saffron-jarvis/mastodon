@@ -62,7 +62,7 @@ class ActivityPub::FetchRemoteKeyService < BaseService
     # Return the actor if it is known and has been updated recently, otherwise, process it in full.
 
     actor = ActivityPub::TagManager.instance.uri_to_actor(uri)
-    return actor if actor.present? && !actor.possibly_stale?
+    return actor if actor.present? && !AccountRefresh.stale?(actor)
 
     ActivityPub::FetchRemoteActorService.new.call(uri, prefetched_body: prefetched_body, suppress_errors: @suppress_errors)
   end
