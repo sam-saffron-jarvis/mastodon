@@ -77,6 +77,31 @@ RSpec.describe Account do
     end
   end
 
+  describe 'local actor provisioning' do
+    before { Setting.authorized_fetch = true }
+
+    it 'keeps an assigned signing key and installs the staged reach filter' do
+      account = Fabricate.build(:account)
+      filter = account.build_reach_filter
+      filter.add('old.example')
+      allow(AccountReachFilter).to receive(:provision_for_signed_fetch!).and_call_original
+
+      account.save!
+
+      expect(AccountReachFilter).not_to have_received(:provision_for_signed_fetch!).with(account.id)
+      expect(account.reload.keypairs.size).to eq(1)
+      expect(account.reach_filter.filter_inboxes(%w(https://old.example/inbox https://other.example/inbox)))
+        .to eq(['https://old.example/inbox'])
+    end
+
+    it 'does not provision a local signing key or a reach filter for a remote actor' do
+      account = Fabricate(:remote_account, keypairs: [])
+
+      expect(account.reload.keypairs).to be_empty
+      expect(account.reach_filter).to be_nil
+    end
+  end
+
   describe 'account relationships' do
     let(:owner) { Fabricate(:account) }
     let(:other) { Fabricate(:account) }

@@ -28,7 +28,7 @@ module Account::FinderConcern
 
     def representative
       find(Account::INSTANCE_ACTOR_ID).tap do |actor|
-        actor.ensure_keys!
+        AccountLifecycle::Provision.ensure_signing_key!(actor)
         actor.update!(username: Account::INSTANCE_ACTOR_USERNAME) if actor.username.include?(':')
       end
     rescue Mastodon::Persistence::RecordNotFound

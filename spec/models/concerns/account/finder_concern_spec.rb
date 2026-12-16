@@ -24,6 +24,16 @@ RSpec.describe Account::FinderConcern do
       end
     end
 
+    it 'repairs a missing signing key once and preserves it on the next lookup' do
+      Keypair.delete_for_account(Account::INSTANCE_ACTOR_ID)
+      account = Account.representative
+      key = account.keypair(type: :rsa)
+
+      expect(key).to be_present
+      expect(key.private_key).to be_present
+      expect(Account.representative.keypairs.map(&:id)).to eq([key.id])
+    end
+
     context 'with a correctly loaded instance actor' do
       let(:instance_actor) { Account.find(Account::INSTANCE_ACTOR_ID) }
 

@@ -845,7 +845,7 @@ class Account
     @previously_new_record = true
     persist_assigned_keypairs
     persist_assigned_user
-    create_dependent_after_insert
+    AccountLifecycle::Provision.after_insert(self, reach_filter_staged: preloaded?(:reach_filter))
     changes_applied
     run_after_save
     run_after_commit(:create)
@@ -878,19 +878,6 @@ class Account
     end
   end
 
-  def create_dependent_after_insert
-    generate_keys
-    if local? && !instance_actor? && !preloaded?(:reach_filter)
-      begin
-        AccountReachFilter.provision_for_signed_fetch!(id)
-      rescue Mastodon::Persistence::RecordNotUnique, Mastodon::Persistence::RecordInvalid
-        nil
-      end
-    end
-  rescue StandardError => e
-    Rails.logger.warn("account create dependencies failed: #{e.class}: #{e.message}")
-  end
-
   def update_record
     if !changed?
       run_after_save
@@ -916,19 +903,6 @@ class Account
     binds = EMPTY_UPDATE_BINDS.merge(attributes_for_database(columns), id: id)
     binds[:updated_at] = binds[:updated_at]&.floor(6)
     self.class.write { |db| AccountQueries::UpdateAll.call(db, **binds, changed: columns) }
-  end
-
-  def generate_keys
-    return unless local? && public_key.blank? && !keypairs_present?
-
-    keypair = OpenSSL::PKey::RSA.new(2048)
-    Keypair.create!(
-      account_id: id,
-      local_fragment: "#rsa-#{SecureRandom.hex(8)}",
-      type: :rsa,
-      public_key: keypair.public_key.to_pem,
-      private_key: keypair.to_pem
-    )
   end
 
   def run_after_save
@@ -1365,13 +1339,6 @@ class Account
 
   def emojifiable_text
     [note, display_name, fields.map(&:name), fields.map(&:value)].join(' ')
-  end
-
-  def ensure_keys!
-    return unless local? && public_key.blank? && !keypairs_present?
-
-    generate_keys
-    save!
   end
 
   def requires_review? = reviewed_at.nil?
