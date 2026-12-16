@@ -138,6 +138,30 @@ RSpec.describe NotifyService do
     end
   end
 
+  it 'queues conversation and notification effects only after a visible direct mention is saved', :aggregate_failures do
+    status = Fabricate(:status, account: sender, visibility: :direct)
+    mention = Fabricate(:mention, account: recipient, status: status)
+    Fabricate(:notification_permission, account: recipient, from_account: sender)
+    key = "subscribed:timeline:#{recipient.id}:notifications"
+    redis.set(key, 1)
+    event = nil
+    allow(redis).to receive(:publish).and_wrap_original do |publish, channel, value|
+      if channel == "timeline:#{recipient.id}:notifications"
+        event = [JSON.parse(value).fetch('event'), Notification.for_activity(mention)&.filtered?]
+      end
+      publish.call(channel, value)
+    end
+
+    described_class.new.call(recipient, :mention, mention)
+
+    expect(event).to eq(['notification', false])
+    expect(Notification.for_activity(mention)).to be_present
+    expect(AccountConversation.owned_page(recipient, limit: 1).map(&:last_status_id)).to eq([status.id])
+    expect(NotificationRequests.from_sender(recipient.id, sender.id)).to be_nil
+  ensure
+    redis.del(key) if key
+  end
+
   describe 'reblogs' do
     let(:status)   { Fabricate(:status, account: Fabricate(:account)) }
     let(:activity) { Fabricate(:status, account: sender, reblog: status) }

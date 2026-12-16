@@ -294,6 +294,29 @@ RSpec.describe Notification do
   context 'with the standalone writer', :clean_committed_records, use_transactional_tests: false do
     include_context 'with the standalone writer'
 
+    it 'delivers a filtered mention and dismisses it using only existing production grants', :aggregate_failures do
+      recipient = Fabricate(:user).account
+      sender = Fabricate(:remote_account)
+      status = Fabricate(:status, account: sender, visibility: :direct)
+      mention = Fabricate(:mention, account: recipient, status: status)
+
+      with_standalone_writer do
+        LocalNotificationWorker.new.perform(recipient.id, mention.id, 'Mention', 'mention')
+        notification = described_class.for_activity(mention)
+        pending = NotificationRequests.from_sender(recipient.id, sender.id)
+
+        expect(notification).to have_attributes(account_id: recipient.id, filtered: true, group_key: nil)
+        expect(pending).to have_attributes(last_status_id: status.id, notifications_count: 1)
+        expect { NotificationInbox.dismiss(sender.id, notification.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(described_class.exists?(notification.id)).to be true
+
+        NotificationInbox.dismiss(recipient.id, notification.id)
+
+        expect(described_class.exists?(notification.id)).to be false
+        expect(NotificationRequest.exists?(pending.id)).to be false
+      end
+    end
+
     it 'uses only the granted owner-and-sender write when removing a blocked sender’s notifications' do
       recipient = Fabricate(:account)
       sender = Fabricate(:account)
