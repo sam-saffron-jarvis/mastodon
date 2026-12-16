@@ -1111,6 +1111,26 @@ RSpec.describe User do
     end
   end
 
+  describe 'rotating recovery codes' do
+    it 'replaces only the hashes and does not save pending changes on the caller', :aggregate_failures do
+      user = Fabricate(:user, otp_required_for_login: true, otp_secret: User.generate_otp_secret)
+      old_codes = user.generate_otp_backup_codes!
+      user.save!
+      stale = described_class.find(user.id)
+      stale.locale = 'fr'
+      new_secret = User.generate_otp_secret
+      user.update!(otp_secret: new_secret, locale: 'de')
+
+      codes = UserSecurity::RecoveryCodes.rotate!(stale)
+
+      expect(user.reload).to have_attributes(otp_secret: new_secret, locale: 'de')
+      expect(stale.locale_changed?).to be true
+      expect(stale.otp_backup_codes).to eq(user.otp_backup_codes)
+      expect(user.invalidate_otp_backup_code!(old_codes.first)).to be false
+      expect(user.invalidate_otp_backup_code!(codes.first)).to be true
+    end
+  end
+
   describe 'security key removal' do
     it 'does not remove a key belonging to a different owner', :aggregate_failures do
       user = Fabricate(:user)

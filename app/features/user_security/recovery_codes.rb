@@ -12,8 +12,13 @@ module UserSecurity::RecoveryCodes
   end
 
   def self.rotate!(user)
-    codes = prepare(user)
-    user.save!
+    owner, codes = UserSecurity.with_lock(user.id) do
+      current = User.find(user.id)
+      generated = prepare(current)
+      current.save!
+      [current, generated]
+    end
+    user.apply_saved_recovery_codes(owner)
     UserMailer.two_factor_recovery_codes_changed(user).deliver_later!
     codes
   end

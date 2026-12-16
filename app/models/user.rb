@@ -1233,6 +1233,11 @@ class User
 
   def two_factor_enabled? = otp_required_for_login? || webauthn_enabled?
 
+  def apply_saved_recovery_codes(owner)
+    self.otp_backup_codes = @original_attributes['otp_backup_codes'] = owner.otp_backup_codes
+    self.updated_at = @original_attributes['updated_at'] = owner.updated_at
+  end
+
   def apply_cleared_sign_in_challenge(updated_at)
     apply_saved_sign_in_fields(sign_in_token: nil, sign_in_token_sent_at: nil, updated_at:)
   end
