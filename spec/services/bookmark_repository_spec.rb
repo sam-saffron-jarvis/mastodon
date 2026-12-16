@@ -219,6 +219,33 @@ RSpec.describe BookmarkRepository do
   end
 
   describe '.destroy_for_status' do
+    it 'uses a single scoped statement and preserves each index callback' do
+      bookmarks = Array.new(4) { described_class.create_or_find!(account: Fabricate(:account), status:) }
+      retained = described_class.create_or_find!(account:, status: Fabricate(:status))
+      allow(Chewy).to receive(:enabled?).and_return(true)
+      allow(Chewy.strategy.current).to receive(:name).and_return(:base)
+      allow(StatusesIndex).to receive(:update_index)
+
+      events = capture_notifications('sql.qsql') { described_class.destroy_for_status(status) }
+
+      expect(events.filter_map { |event| event.payload[:label] }.grep(/\ABookmarks::Queries::/).size).to eq(1)
+      expect(StatusesIndex).to have_received(:update_index).with(status).exactly(bookmarks.size).times
+      expect(bookmarks.map { |bookmark| described_class.find_entry(bookmark.id) }).to all(be_nil)
+      expect(described_class.find_entry(retained.id)).to be_present
+    end
+
+    it 'rolls back all bookmarks when an index callback fails' do
+      bookmarks = Array.new(2) { described_class.create_or_find!(account: Fabricate(:account), status:) }
+      allow(Chewy).to receive(:enabled?).and_return(true)
+      allow(Chewy.strategy.current).to receive(:name).and_return(:base)
+      allow(StatusesIndex).to receive(:update_index).and_raise('index failed')
+
+      expect do
+        ApplicationRecord.transaction(requires_new: true) { described_class.destroy_for_status(status) }
+      end.to raise_error('index failed')
+      expect(bookmarks.map { |bookmark| described_class.find_entry(bookmark.id) }).to all(be_present)
+    end
+
     it 'removes every account bookmark and rewinds only the author cleanup cursor' do
       own_status = Fabricate(:status, account: account)
       other_account = Fabricate(:account)
