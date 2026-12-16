@@ -1255,8 +1255,11 @@ class User
   private :apply_saved_sign_in_fields
 
   def apply_saved_two_factor_settings(owner)
-    %w(otp_required_for_login otp_secret otp_backup_codes updated_at).each do |attribute|
-      self[attribute] = @original_attributes[attribute] = owner[attribute]
+    persisted_fields = owner.attributes_for_database(%w(otp_required_for_login otp_secret otp_backup_codes consumed_timestep updated_at))
+    persisted_fields.each do |attribute, value|
+      key = attribute.to_s
+      @attributes.write_from_user(key, value)
+      @original_attributes[key] = value
     end
   end
 

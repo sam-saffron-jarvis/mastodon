@@ -1193,6 +1193,27 @@ RSpec.describe User do
       expect(owner.reload).to have_attributes(otp_backup_codes: %w(backup), registered_security_keys: [key])
     end
 
+    it 'does not consume the setup proof if saving the OTP enrollment fails', :aggregate_failures do
+      freeze_time do
+        user = Fabricate(:user)
+        secret = described_class.generate_otp_secret
+        code = ROTP::TOTP.new(secret).now
+        allow(UserPersistence::Queries::Update).to receive(:call).and_wrap_original do |query, database, **binds|
+          query.call(database, **binds)
+          raise IOError, 'OTP enrollment interrupted'
+        end
+
+        expect do
+          with_standalone_writer { UserSecurity::OtpEnrollment.confirm(user, code, secret:) }
+        end.to raise_error(IOError, 'OTP enrollment interrupted')
+        expect(user.reload).to have_attributes(otp_enabled?: false, consumed_timestep: nil, otp_secret: nil)
+
+        allow(UserPersistence::Queries::Update).to receive(:call).and_call_original
+        with_standalone_writer { expect(UserSecurity::OtpEnrollment.confirm(user, code, secret:)).to be_present }
+        expect(user.reload).to have_attributes(otp_enabled?: true, consumed_timestep: be_present, otp_secret: secret)
+      end
+    end
+
     it 'changes a single user preference without changing stored two-factor material', :aggregate_failures do
       secret = owner.otp_secret
       user = described_class.find(owner.id)

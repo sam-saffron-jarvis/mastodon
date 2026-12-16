@@ -67,8 +67,6 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
             before do
               user.generate_otp_backup_codes!
               user.save!
-              prepare_user_otp_consumption_response(true)
-              allow(controller).to receive(:current_user).and_return(user)
             end
 
             it 'does not regenerate backup codes and redirects' do
@@ -88,11 +86,6 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
           end
 
           context 'when user has not generated backup codes yet' do
-            before do
-              prepare_user_otp_consumption_response(true)
-              allow(controller).to receive(:current_user).and_return(user)
-            end
-
             it 'renders page with success' do
               expect { post_create_with_options }
                 .to change { user.reload.otp_secret }.to otp_secret_value
@@ -118,10 +111,7 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
               .to(not_change { user.reload.otp_secret })
           end
 
-          before do
-            prepare_user_otp_consumption_response(false)
-            allow(controller).to receive(:current_user).and_return(user)
-          end
+          let(:otp_attempt) { 'invalid' }
 
           it 'renders page with error message' do
             subject
@@ -133,20 +123,14 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
           it_behaves_like 'renders expected page'
         end
 
+        let(:otp_attempt) { ROTP::TOTP.new(otp_secret_value).now }
+
         private
 
         def post_create_with_options
           post :create,
-               params: { form_two_factor_confirmation: { otp_attempt: '123456' } },
+               params: { form_two_factor_confirmation: { otp_attempt: } },
                session: { challenge_passed_at: Time.now.utc, new_otp_secret: otp_secret_value }
-        end
-
-        def prepare_user_otp_consumption_response(result)
-          options = { otp_secret: otp_secret_value }
-          allow(user)
-            .to receive(:validate_and_consume_otp!)
-            .with('123456', options)
-            .and_return(result)
         end
       end
     end
