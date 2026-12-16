@@ -13,6 +13,19 @@ RSpec.describe 'Auth Confirmation' do
   end
 
   describe 'GET /auth/confirmation' do
+    it 'accepts a previously digested confirmation token for the intended account', :aggregate_failures do
+      user = Fabricate(:user, confirmed_at: nil)
+      other = Fabricate(:user, confirmed_at: nil)
+      token = 'legacy-confirmation-link'
+      user.update_column(:confirmation_token, Devise.token_generator.digest(User, :confirmation_token, token))
+
+      get user_confirmation_path(confirmation_token: token)
+
+      expect(response).to redirect_to(new_user_session_path)
+      expect(user.reload).to be_confirmed
+      expect(other.reload).not_to be_confirmed
+    end
+
     it 'leaves unconfirmed users unchanged when the token is missing or invalid' do
       user = Fabricate(:user, confirmation_token: 'expected-token', confirmed_at: nil)
 

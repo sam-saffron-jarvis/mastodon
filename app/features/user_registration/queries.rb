@@ -49,4 +49,8 @@ module UserRegistration::Queries
     SELECT account_id, count(*) AS owner_count FROM users
     WHERE account_id = ANY(:account_ids::bigint[]) GROUP BY account_id
   SQL
+
+  FindByUnconfirmedEmail = one <<~SQL
+    SELECT to_jsonb(u) AS user_attributes FROM users u WHERE lower(u.unconfirmed_email) = lower(:email) LIMIT 1
+  SQL
 end

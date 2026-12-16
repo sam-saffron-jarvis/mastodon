@@ -475,50 +475,11 @@ class User
     end
 
     def send_confirmation_instructions(attributes = {})
-      confirmable = find_by_unconfirmed_email_with_errors(attributes) if reconfirmable
-      unless confirmable.try(:persisted?)
-        confirmable = find_or_initialize_with_errors(confirmation_keys, attributes, :not_found)
-      end
-      confirmable.resend_confirmation_instructions if confirmable.persisted?
-      confirmable
+      UserRegistration::EmailConfirmation.resend(self, attributes)
     end
 
     def confirm_by_token(confirmation_token)
-      if confirmation_token.blank?
-        confirmable = new
-        confirmable.errors.add(:confirmation_token, :blank)
-        return confirmable
-      end
-
-      confirmable = find_first_by_auth_conditions(confirmation_token: confirmation_token)
-      unless confirmable
-        confirmation_digest = token_digest(:confirmation_token, confirmation_token)
-        confirmable = confirmation_digest && find_by(confirmation_token: confirmation_digest)
-      end
-
-      if confirmable
-        confirmable.confirm if confirmable.persisted?
-      else
-        confirmable = new
-        confirmable.errors.add(:confirmation_token, :invalid)
-      end
-      confirmable
-    end
-
-    def find_by_unconfirmed_email_with_errors(attributes = {})
-      attributes.try(:permit!) if attributes.respond_to?(:permit!)
-      raw = attributes.respond_to?(:to_h) ? attributes.to_h : (attributes || {})
-      attrs = raw.transform_keys(&:to_sym)
-      email = attrs[:email]
-      if email.present?
-        row = read { |db| UserQueries::FindByUnconfirmedEmail.call(db, email: email.to_s.strip) }
-        existing = instantiate(row&.user_attributes)
-      end
-      return existing if existing
-
-      new(attrs.slice(*confirmation_keys)).tap do |record|
-        confirmation_keys.each { |key| record.errors.add(key, attrs[key].blank? ? :blank : :not_found) }
-      end
+      UserRegistration::EmailConfirmation.by_token(self, confirmation_token)
     end
 
     def find_or_initialize_with_errors(required_attributes, attributes, error = :invalid)
@@ -1589,27 +1550,7 @@ class User
   end
 
   def confirm(args = {})
-    if confirmed? && !pending_reconfirmation?
-      errors.add(:email, :already_confirmed)
-      return false
-    end
-    if confirmation_period_expired?
-      errors.add(:email, :confirmation_period_expired, period: Devise::TimeInflector.time_ago_in_words(self.class.confirm_within.ago))
-      return false
-    end
-
-    UserRegistration::Approval.confirm_email(self) do
-      self.confirmed_at = Time.now.utc
-      saved = if pending_reconfirmation?
-                skip_reconfirmation!
-                self.email = unconfirmed_email
-                self.unconfirmed_email = nil
-                save(validate: true)
-              else
-                save(validate: args[:ensure_valid] == true)
-              end
-      saved
-    end
+    UserRegistration::EmailConfirmation.confirm(self, ensure_valid: args[:ensure_valid] == true)
   end
 
   def confirm!
