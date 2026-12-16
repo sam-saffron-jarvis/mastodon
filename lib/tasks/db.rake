@@ -1,5 +1,11 @@
 # frozen_string_literal: true
 
+# Schema tasks boot Rails against an empty or older database. Compile statements
+# on first use here; normal app boots still validate the entire query catalog.
+if Rake.application.top_level_tasks.any? { |name| name.match?(/\Adb:(?:create|drop|setup|reset|prepare|migrate|rollback|schema:load|test:prepare)(?::|\z)/) }
+  Rails.application.config.qsql.skip_boot = true
+end
+
 # We are providing our own task with our own format
 Rake::Task['db:encryption:init'].clear
 
