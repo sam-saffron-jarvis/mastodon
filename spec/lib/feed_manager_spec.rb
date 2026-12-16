@@ -574,6 +574,69 @@ RSpec.describe FeedManager do
     end
   end
 
+  describe 'home and list backfill', :skip_stub do
+    let(:viewer) { Fabricate(:account) }
+    let(:author) { Fabricate(:account) }
+    let(:list) { Fabricate(:list, account: viewer, replies_policy: :list) }
+
+    before do
+      viewer.follow!(author, languages: %w(en))
+      list.add_members!(author)
+    end
+
+    it 'uses the same policies for queued posts and a whole page, without restoring a model per post' do
+      muted = Fabricate(:account)
+      viewer.mute!(muted)
+      remote = Fabricate(:remote_account)
+      viewer.block_domain!(remote.domain)
+      hidden = Fabricate(:status)
+      Fabricate(:mention, status: hidden, account: muted)
+      discarded = Fabricate(:status)
+      missing = Fabricate(:status, account: author, reblog: discarded)
+      discarded.update_column(:deleted_at, Time.current)
+      denied = [Fabricate(:status, account: author, language: 'de'),
+                Fabricate(:status, account: author, reblog: hidden),
+                Fabricate(:status, account: author, reblog: Fabricate(:status, account: remote)),
+                Fabricate(:status, account: author, thread: Fabricate(:status)), Status.find(missing.id)]
+      allowed = [Fabricate(:status, account: author, visibility: :private, language: 'en'),
+                 Fabricate(:status, account: author, visibility: :unlisted, language: 'en'),
+                 Fabricate(:status, account: author, reblog: Fabricate(:status)),
+                 Fabricate(:status, account: author, thread: Fabricate(:status, account: viewer))]
+      Fabricate(:status, account: author, visibility: :direct)
+      Fabricate(:mention, status: allowed.first, account: muted, silent: true)
+      denied.each { |post| expect(subject.filter(:home, post, viewer)).to eq(:filter) }
+      allowed.each { |post| expect(subject.filter(:home, post, viewer)).to be_nil }
+      viewer.user.aggregates_reblogs?
+      expect(Status).not_to receive(:instantiate)
+      expect(Account).not_to receive(:instantiate)
+
+      reads = capture_notifications('sql.qsql') { subject.merge_into_home(author, viewer) }
+      subject.merge_into_list(author, list)
+
+      expect(reads.size).to be <= 3
+      expect(redis.zrange(subject.key(:home, viewer.id), 0, -1)).to match_array(allowed.map { |post| post.id.to_s })
+      expect(redis.zrange(subject.key(:list, list.id), 0, -1)).to match_array(allowed.map { |post| post.id.to_s })
+    end
+
+    it 'honours list reply membership and keeps an exclusive author out of home when rebuilding' do
+      other = Fabricate(:account)
+      viewer.follow!(other)
+      list.update!(exclusive: true)
+      list.add_members!(other)
+      reply = Fabricate(:status, account: author, thread: Fabricate(:status, account: other))
+      outsider = Fabricate(:status, account: author, thread: Fabricate(:status))
+      own = Fabricate(:status, account: viewer, visibility: :direct)
+
+      subject.populate_home(viewer)
+      subject.populate_list(list)
+
+      expect(redis.zrange(subject.key(:home, viewer.id), 0, -1)).to eq([own.id.to_s])
+      ids = redis.zrange(subject.key(:list, list.id), 0, -1)
+      expect(ids).to include(reply.id.to_s)
+      expect(ids).not_to include(outsider.id.to_s, own.id.to_s)
+    end
+  end
+
   describe '#merge_into_home' do
     it "does not push source account's statuses whose reblogs are already inserted" do
       account = Fabricate(:account, id: 0)
