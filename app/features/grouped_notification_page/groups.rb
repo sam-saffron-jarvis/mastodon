@@ -9,18 +9,7 @@ class GroupedNotificationPage::Groups
   def self.load(notifications, pagination_range: nil)
     return [] if notifications.empty?
 
-    groups_data, accounts_map = HomeTimelineDatabase.with do |db|
-      details = load_group_details(db, notifications.first.account_id, notifications.filter_map(&:display_group_key), pagination_range:)
-      ids = details.values.flat_map(&:sample_account_ids)
-      # The paged inbox projects all senders together. Show keeps its
-      # model-backed sender and serializer, including for ungrouped events.
-      if pagination_range
-        notifications.each { |item| ids << item.from_account_id unless item.display_group_key }
-        [details, TimelineAuthor.load(db, ids.uniq)]
-      else
-        [details, HomeStatusPage.load_authors(db, ids.uniq)]
-      end
-    end
+    groups_data, accounts_map = load_samples(notifications, pagination_range:)
 
     notifications.map do |notification|
       if (key = notification.display_group_key)
@@ -52,6 +41,24 @@ class GroupedNotificationPage::Groups
 
   class << self
     private
+
+    def load_samples(notifications, pagination_range:)
+      keys = notifications.filter_map(&:display_group_key)
+      return [{}, {}] if keys.empty? && !pagination_range
+
+      HomeTimelineDatabase.with do |db|
+        details = load_group_details(db, notifications.first.account_id, keys, pagination_range:)
+        ids = details.values.flat_map(&:sample_account_ids)
+        # The paged inbox projects all senders together. Show keeps its
+        # model-backed sender and serializer, including for ungrouped events.
+        if pagination_range
+          notifications.each { |item| ids << item.from_account_id unless item.display_group_key }
+          [details, TimelineAuthor.load(db, ids.uniq)]
+        else
+          [details, HomeStatusPage.load_authors(db, ids.uniq)]
+        end
+      end
+    end
 
     def load_group_details(db, account_id, group_keys, pagination_range:)
       return {} if group_keys.empty?
