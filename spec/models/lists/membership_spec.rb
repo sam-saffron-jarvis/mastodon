@@ -21,6 +21,17 @@ RSpec.describe Lists::Membership do
       expect(membership).to have_attributes(follow_id: nil, follow_request_id: follow_request.id)
     end
 
+    it 'uses one eligibility read and one write when a direct follow and request both exist', :aggregate_failures do
+      member = Fabricate(:account)
+      fabricate_follow_request(account: owner, target_account: member)
+      follow = Fabricate(:follow, account: owner, target_account: member)
+      list_id = list.id
+      records = nil
+
+      expect(statement_dispatches { records = described_class.create!(list:, account: member) }).to eq(2)
+      expect(records).to have_attributes(list_id: list_id, follow_id: follow.id, follow_request_id: nil)
+    end
+
     it 'needs no follow when the owner is the account' do
       membership = described_class.create!(list:, account: owner)
 

@@ -125,12 +125,6 @@ module ListQueries
     LIMIT 1
   SQL
 
-  MembershipTaken = value(<<~SQL.squish)
-    SELECT 1 AS one FROM list_accounts
-    WHERE list_id = :list_id AND account_id = :account_id AND id IS DISTINCT FROM :id
-    LIMIT 1
-  SQL
-
   MembershipExistsById = value(<<~SQL.squish)
     SELECT 1 AS one FROM list_accounts WHERE id = :id LIMIT 1
   SQL

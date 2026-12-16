@@ -7,7 +7,6 @@ module Lists
   class Membership
     include ActiveModel::Model
     include ActiveModel::Attributes
-    include ActiveModel::Validations::Callbacks
 
     attribute :id, :integer, limit: 8
     attribute :list_id, :integer, limit: 8
@@ -18,9 +17,7 @@ module Lists
     CURSOR_TYPE = ActiveModel::Type::Integer.new(limit: 8)
     private_constant :CURSOR_TYPE
 
-    validate :validate_account_uniqueness
-    validate :validate_relationship
-    before_validation :set_follow, unless: :list_owner_account_is_account?
+    validate :validate_membership
 
     def self.model_name
       @model_name ||= ActiveModel::Name.new(self, nil, 'ListAccount')
@@ -220,30 +217,23 @@ module Lists
 
     private
 
-    def validate_account_uniqueness
-      return if list_id.nil? || account_id.nil?
-
-      taken = ListQueries.db do |db|
-        ListQueries::MembershipTaken.call(db, list_id:, account_id:, id:)
+    def validate_membership
+      owner_id = list.account_id
+      eligibility = ListQueries.db do |db|
+        Lists::Queries::MembershipEligibility.call(db, list_id:, account_id:, owner_id:, id:)
       end
-      errors.add(:account_id, :taken) if taken.present?
-    end
+      errors.add(:account_id, :taken) if eligibility.taken
+      return if owner_id == account_id
 
-    def validate_relationship
-      return if list_owner_account_is_account?
-
-      errors.add(:account_id, :must_be_following) if follow_id.nil? && follow_request_id.nil?
-      errors.add(:follow, :invalid) if follow_id.present? && follow.target_account_id != account_id
-      errors.add(:follow_request, :invalid) if follow_request_id.present? && follow_request.target_account_id != account_id
-    end
-
-    def list_owner_account_is_account?
-      list.account_id == account_id
-    end
-
-    def set_follow
-      self.follow = Follow.find_pair_by_ids(list.account_id, account.id)
-      self.follow_request = FollowRequests.find_pair(list.account_id, account.id) if follow.nil?
+      @follow = nil
+      self.follow_id = eligibility.follow_id
+      if follow_id.nil?
+        @follow_request = nil
+        self.follow_request_id = eligibility.follow_request_id
+        errors.add(:account_id, :must_be_following) if follow_request_id.nil?
+      elsif follow_request_id.present? && follow_request.target_account_id != account_id
+        errors.add(:follow_request, :invalid)
+      end
     end
   end
 end

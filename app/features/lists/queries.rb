@@ -4,6 +4,20 @@ module Lists
   module Queries
     extend Qsql::Queries
 
+    # Resolve the competing edges and the uniqueness check in one snapshot.
+    # A direct follow wins over a pending request; self-members need neither.
+    MembershipEligibility = one <<~SQL
+      SELECT follow.id AS follow_id, request.id AS follow_request_id,
+             EXISTS (SELECT 1 FROM list_accounts
+                     WHERE list_id = :list_id AND account_id = :account_id
+                       AND id IS DISTINCT FROM :id::bigint) AS taken
+      FROM (VALUES (:owner_id::bigint, :account_id::bigint)) AS pair(owner_id, account_id)
+      LEFT JOIN follows follow ON follow.account_id = pair.owner_id AND follow.target_account_id = pair.account_id
+        AND pair.owner_id <> pair.account_id
+      LEFT JOIN follow_requests request ON request.account_id = pair.owner_id AND request.target_account_id = pair.account_id
+        AND pair.owner_id <> pair.account_id AND follow.id IS NULL
+    SQL
+
     FeedMembers = many <<~SQL
       SELECT m.account_id, stats.last_status_at
       FROM list_accounts m
