@@ -42,7 +42,7 @@ class ActivityPub::ProcessAccountService < BaseService
     with_redis_lock("process_account:#{@uri}") do
       # Now that Mastodon supports renaming accounts, assume URI is the most
       # stable/trustworthy identifier.
-      @account ||= find_remote_account_by_uri(@uri)
+      @account ||= AccountFederation::Actors.by_uri(@uri)
 
       # `only_key` is used to update an existing account known by its `uri`.
       # Lookup by handle and new account creation do not make sense in this case.
@@ -102,11 +102,6 @@ class ActivityPub::ProcessAccountService < BaseService
   end
 
   private
-
-  def find_remote_account_by_uri(uri)
-    row = Account.read { |db| FederationAccountQueries::FindRemoteByUri.call(db, uri: uri) }
-    row && Account.instantiate(row.account_attributes)
-  end
 
   def rename_account!
     raise 'Attempting to rename an account without having verified its webfinger handle' unless @webfinger_verified

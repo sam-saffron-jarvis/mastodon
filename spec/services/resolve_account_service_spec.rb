@@ -15,6 +15,18 @@ RSpec.describe ResolveAccountService do
     stub_request(:get, 'https://example.com/.well-known/webfinger?resource=acct:hoge@example.com').to_return(status: 410)
   end
 
+  context 'with a placeholder handle' do
+    let(:account) { Fabricate(:remote_account) }
+
+    it 'returns only the invalidated remote account and requires a canonical numeric ID' do
+      expect(subject.call("#{account.id}@handle.invalid", skip_webfinger: true)).to be_nil
+      account.invalidate_username!
+
+      expect(subject.call("#{account.id}@handle.invalid", skip_webfinger: true)).to eq(account)
+      expect(subject.call("0#{account.id}@handle.invalid", skip_webfinger: true)).to be_nil
+    end
+  end
+
   context 'when using skip_webfinger' do
     context 'when account is known' do
       let!(:remote_account) { Fabricate(:account, username: 'foo', domain: 'ap.example.com', protocol: 'activitypub') }

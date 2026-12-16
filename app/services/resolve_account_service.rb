@@ -29,8 +29,8 @@ class ResolveAccountService < BaseService
 
     # Special-case resolving invalid handles
     if @domain == 'handle.invalid'
-      account = find_remote_account_by_id(@username)
-      return account if account&.invalidated_username? && account.id.to_s == @username
+      account = AccountFederation::Actors.by_invalidated_handle(@username)
+      return account if account
     end
 
     @account ||= Account.find_remote(@username, @domain)
@@ -67,14 +67,6 @@ class ResolveAccountService < BaseService
   end
 
   private
-
-  def find_remote_account_by_id(raw_id)
-    id = ActiveModel::Type::Integer.new(limit: 8).cast(raw_id)
-    return if id.nil?
-
-    row = Account.read { |db| FederationAccountQueries::FindRemoteById.call(db, id: id) }
-    row && Account.instantiate(row.account_attributes)
-  end
 
   def process_options!(uri, options)
     @options = { suppress_errors: true }.merge(options)
