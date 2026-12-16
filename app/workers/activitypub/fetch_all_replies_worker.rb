@@ -3,7 +3,7 @@
 # Fetch all replies to a status, querying recursively through
 # ActivityPub replies collections, fetching any statuses that
 # we either don't already have or we haven't checked for new replies
-# in the Status::FETCH_REPLIES_COOLDOWN_MINUTES interval
+# in the FederationReplies::FetchPolicy::COOLDOWN interval
 class ActivityPub::FetchAllRepliesWorker
   include Sidekiq::Worker
   include ExponentialBackoff
@@ -18,7 +18,7 @@ class ActivityPub::FetchAllRepliesWorker
 
   def perform(root_status_id, options = {})
     @batch = WorkerBatch.new(options['batch_id'])
-    @root_uri = Status.claim_reply_fetch(root_status_id)
+    @root_uri = FederationReplies::FetchPolicy.claim(root_status_id)
     return unless @root_uri
 
     Rails.logger.debug { "FetchAllRepliesWorker - #{@root_uri}: Fetching replies for status #{root_status_id}" }

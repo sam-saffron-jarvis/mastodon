@@ -12,6 +12,22 @@ RSpec.describe 'API V1 Statuses Contexts' do
 
       let(:scopes) { 'read:statuses' }
 
+      it 'schedules remote reply refresh only when due, without hydrating the native context root', :aggregate_failures do
+        remote = Fabricate(:remote_account)
+        due = Fabricate(:status, account: remote, created_at: 1.hour.ago)
+        recent = Fabricate(:status, account: remote, created_at: 1.hour.ago, fetched_replies_at: 1.minute.ago)
+        native_headers = headers.merge('X-Qsql-Native' => '1')
+        expect(NativeStatusContext).to receive(:new).twice.and_call_original
+        expect(Status).not_to receive(:instantiate)
+
+        get "/api/v1/statuses/#{due.id}/context", headers: native_headers
+        expect(response).to have_http_status(:ok)
+        get "/api/v1/statuses/#{recent.id}/context", headers: native_headers
+        expect(response).to have_http_status(:ok)
+
+        expect(ActivityPub::FetchAllRepliesWorker.jobs.pluck('args').map(&:first)).to eq([due.id])
+      end
+
       it 'still filters a blocked quote in the ancestor of a leaf', :aggregate_failures do
         quote = Fabricate(:quote, state: :accepted)
         leaf = Fabricate(:status, account: user.account, thread: quote.status)

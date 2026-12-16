@@ -53,7 +53,7 @@ class ActivityPub::FetchAllRepliesService < ActivityPub::FetchRepliesService
 
     unless uris.empty?
       now = Time.current
-      cutoffs = Status.reply_fetch_cutoffs(now)
+      cutoffs = FederationReplies::FetchPolicy.cutoffs(now)
       dont_update = Status.read do |db|
         ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: uris, **cutoffs)
       end

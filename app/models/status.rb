@@ -37,7 +37,6 @@
 class Status
   include StatusGraph::Record
   include Redisable
-  include Status::FetchRepliesConcern
   include Status::SearchConcern
   include Status::ThreadingConcern
 
@@ -102,6 +101,11 @@ class Status
   def direct_visibility? = visibility == 'direct'
   def limited_visibility? = visibility == 'limited'
   def distributable? = public_visibility? || unlisted_visibility?
+
+  def should_fetch_replies?
+    FederationReplies::FetchPolicy.due?(local: local?, distributable: distributable?, created_at:, fetched_replies_at:)
+  end
+
   alias sign? distributable?
   def hidden? = !distributable?
 

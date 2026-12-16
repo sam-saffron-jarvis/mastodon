@@ -36,9 +36,8 @@ class NativeStatusContext
   end
 
   def should_fetch_replies?
-    !@root.local && [0, 1].include?(@root.visibility) &&
-      @root.created_at <= Status::FETCH_REPLIES_INITIAL_WAIT_MINUTES.ago &&
-      (@root.fetched_replies_at.nil? || @root.fetched_replies_at <= Status::FETCH_REPLIES_COOLDOWN_MINUTES.ago)
+    FederationReplies::FetchPolicy.due?(local: @root.local, distributable: [0, 1].include?(@root.visibility),
+                                       created_at: @root.created_at, fetched_replies_at: @root.fetched_replies_at)
   end
 
   private

@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Status::FetchRepliesConcern do
+RSpec.describe FederationReplies::FetchPolicy do
   let!(:alice)  { Fabricate(:account, username: 'alice') }
   let!(:bob)    { Fabricate(:account, username: 'bob', domain: 'other.com') }
 
@@ -38,7 +38,7 @@ RSpec.describe Status::FetchRepliesConcern do
     let(:statuses) { [status_old, status_fetched_recently, status_created_recently, status_never_fetched] }
     let(:uris) do
       Status.read do |db|
-        ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: statuses.map(&:uri), **Status.reply_fetch_cutoffs)
+        ActivityPubReplyFilterQueries::DoNotUpdateUris.call(db, uris: statuses.map(&:uri), **described_class.cutoffs)
       end
     end
 
