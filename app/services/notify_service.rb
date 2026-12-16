@@ -18,201 +18,6 @@ class NotifyService < BaseService
     collection_update
   ).freeze
 
-  class BaseCondition
-    NEW_ACCOUNT_THRESHOLD = 30.days.freeze
-
-    NEW_FOLLOWER_THRESHOLD = 3.days.freeze
-
-    def initialize(notification, **options)
-      @recipient = notification.account
-      ensure_local_user!(@recipient)
-      @sender = notification.from_account
-      ensure_local_user!(@sender)
-      @notification = notification
-      @policy = NotificationPolicy.find_or_initialize_by(account: @recipient)
-      sender_role = @sender&.user&.role
-      recipient_role = @recipient&.user&.role
-      @from_staff = @sender&.local? && @sender.user.present? && sender_role&.bypass_block?(recipient_role)
-      @options = options
-    end
-
-    private
-
-    def ensure_local_user!(account)
-      return if account.nil? || account.user
-
-      user = User.find_by(account_id: account.id)
-      account.user = user if user
-    end
-
-    def filterable_type?
-      Notification::PROPERTIES[@notification.type][:filterable]
-    end
-
-    def not_following?
-      !@recipient.following?(@sender)
-    end
-
-    def not_follower?
-      follow = Follow.find_pair(@sender, @recipient)
-      follow.nil? || follow.created_at > NEW_FOLLOWER_THRESHOLD.ago
-    end
-
-    def new_account?
-      @sender.created_at > NEW_ACCOUNT_THRESHOLD.ago
-    end
-
-    def override_for_sender?
-      NotificationPermission.allowed?(@recipient.id, @sender.id)
-    end
-
-    def message?
-      @notification.type == :mention
-    end
-
-    def from_staff?
-      @from_staff
-    end
-
-    def private_mention_not_in_response?
-      @notification.type == :mention && @notification.target_status.direct_visibility? && !response_to_recipient?
-    end
-
-    def response_to_recipient?
-      return false if @notification.target_status.in_reply_to_id.nil?
-
-      statuses_that_mention_sender.positive?
-    end
-
-    def statuses_that_mention_sender
-      # This queries private mentions from the recipient to the sender up in the thread.
-      # This allows up to 100 messages that do not match in the thread, allowing conversations
-      # involving multiple people.
-      Status.read do |db|
-        StatusGraphQueries::CountDirectMentionsInAncestors.call(
-          db,
-          id: @notification.target_status.in_reply_to_id,
-          recipient_id: @recipient.id,
-          sender_id: @sender.id,
-          depth_limit: 100
-        ).to_i
-      end
-    end
-
-    def from_bot?
-      @sender.bot?
-    end
-  end
-
-  class DropCondition < BaseCondition
-    def drop?
-      blocked   = @recipient.unavailable?
-      blocked ||= from_self? && %i(poll severed_relationships moderation_warning annual_report).exclude?(@notification.type)
-
-      return blocked if message? && from_staff?
-
-      blocked ||= domain_blocking?
-      blocked ||= @recipient.blocking?(@sender)
-      blocked ||= @recipient.muting_notifications?(@sender)
-      blocked ||= conversation_muted?
-      blocked ||= blocked_mention? if message?
-
-      return true if blocked
-      return false unless filterable_type?
-      return false if override_for_sender?
-
-      blocked_by_limited_accounts_policy? ||
-        blocked_by_not_following_policy? ||
-        blocked_by_not_followers_policy? ||
-        blocked_by_new_accounts_policy? ||
-        blocked_by_private_mentions_policy? ||
-        blocked_by_bots_policy?
-    end
-
-    private
-
-    def blocked_mention?
-      FeedManager.instance.filter?(:mentions, @notification.target_status, @recipient)
-    end
-
-    def from_self?
-      @recipient.id == @sender.id
-    end
-
-    def domain_blocking?
-      @recipient.domain_blocking?(@sender.domain) && not_following?
-    end
-
-    def conversation_muted?
-      @notification.target_status && @recipient.muting_conversation?(@notification.target_status.conversation)
-    end
-
-    def blocked_by_not_following_policy?
-      @policy.drop_not_following? && not_following?
-    end
-
-    def blocked_by_not_followers_policy?
-      @policy.drop_not_followers? && not_follower?
-    end
-
-    def blocked_by_new_accounts_policy?
-      @policy.drop_new_accounts? && new_account? && not_following?
-    end
-
-    def blocked_by_private_mentions_policy?
-      @policy.drop_private_mentions? && not_following? && private_mention_not_in_response?
-    end
-
-    def blocked_by_limited_accounts_policy?
-      @policy.drop_limited_accounts? && (@options[:silenced] || @sender.silenced?) && not_following?
-    end
-
-    def blocked_by_bots_policy?
-      @policy.drop_bots? && from_bot? && not_following?
-    end
-  end
-
-  class FilterCondition < BaseCondition
-    def filter?
-      return false unless filterable_type?
-      return false if override_for_sender?
-      return false if message? && from_staff?
-
-      filtered_by_limited_accounts_policy? ||
-        filtered_by_not_following_policy? ||
-        filtered_by_not_followers_policy? ||
-        filtered_by_new_accounts_policy? ||
-        filtered_by_private_mentions_policy? ||
-        filtered_by_bots_policy?
-    end
-
-    private
-
-    def filtered_by_not_following_policy?
-      @policy.filter_not_following? && not_following?
-    end
-
-    def filtered_by_not_followers_policy?
-      @policy.filter_not_followers? && not_follower?
-    end
-
-    def filtered_by_new_accounts_policy?
-      @policy.filter_new_accounts? && new_account? && not_following?
-    end
-
-    def filtered_by_private_mentions_policy?
-      @policy.filter_private_mentions? && not_following? && private_mention_not_in_response?
-    end
-
-    def filtered_by_limited_accounts_policy?
-      @policy.filter_limited_accounts? && (@options[:silenced] || @sender.silenced?) && not_following?
-    end
-
-    def filtered_by_bots_policy?
-      @policy.filter_bots? && from_bot? && not_following?
-    end
-  end
-
   def call(recipient, type, activity, **options)
     if recipient.user.nil? && recipient.respond_to?(:id) && recipient.id
       user = User.find_by(account_id: recipient.id)
@@ -220,15 +25,14 @@ class NotifyService < BaseService
     end
     return if recipient.user.nil?
 
-    @options      = options
     @recipient    = recipient
     @activity     = activity
     @notification = Notification.new(account: @recipient, type: type, activity: @activity)
 
-    # For certain conditions we don't need to create a notification at all
-    return if drop?
+    disposition = NotificationDelivery::Disposition.new(@notification, silenced: options[:silenced])
+    return if disposition.drop?
 
-    @notification.filtered = filter?
+    @notification.filtered = disposition.filter?
     @notification.set_group_key!
     @notification.save!
 
@@ -248,14 +52,6 @@ class NotifyService < BaseService
   end
 
   private
-
-  def drop?
-    DropCondition.new(@notification, silenced: @options[:silenced]).drop?
-  end
-
-  def filter?
-    FilterCondition.new(@notification, silenced: @options[:silenced]).filter?
-  end
 
   def update_notification_request!
     return unless %i(mention quote).include?(@notification.type)

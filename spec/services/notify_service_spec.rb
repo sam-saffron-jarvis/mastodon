@@ -139,6 +139,28 @@ RSpec.describe NotifyService do
     end
   end
 
+  it 'drops a notification when a drop rule and a filter rule both match' do
+    NotificationPolicy.create!(account: recipient, for_new_accounts: :drop, for_not_following: :filter)
+
+    expect { subject }.not_to change(Notification, :count)
+  end
+
+  it 'does not exempt an allowed sender from explicit blocks' do
+    Fabricate(:notification_permission, account: recipient, from_account: sender)
+    recipient.block!(sender)
+
+    expect { subject }.not_to change(Notification, :count)
+  end
+
+  it 'uses one recipient policy for the drop and filter decisions' do
+    NotificationPolicy.create!(account: recipient, for_not_following: :filter)
+    expect(NotificationPolicy).to receive(:find_or_initialize_by).with(account: recipient).once.and_call_original
+
+    subject
+
+    expect(Notification.for_activity(activity)).to be_filtered
+  end
+
   it 'keeps an established follower’s mention visible while filtering a new follower', :aggregate_failures do
     policy = NotificationPolicy.create!(account: recipient, for_not_followers: :filter)
     established = Fabricate(:remote_account)
@@ -226,7 +248,7 @@ RSpec.describe NotifyService do
     end
   end
 
-  describe NotifyService::DropCondition do
+  describe NotificationDelivery::Disposition, '#drop?' do
     subject { described_class.new(notification) }
 
     let(:activity) { Fabricate(:mention, status: Fabricate(:status)) }
@@ -360,7 +382,7 @@ RSpec.describe NotifyService do
     end
   end
 
-  describe NotifyService::FilterCondition do
+  describe NotificationDelivery::Disposition, '#filter?' do
     subject { described_class.new(notification) }
 
     let(:activity) { Fabricate(:mention, status: Fabricate(:status)) }

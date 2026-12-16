@@ -86,6 +86,25 @@ module NotificationDelivery
         AND (NOT reply OR in_reply_to_account_id = account_id)
     SQL
 
+    RepliesToPrivateMention = value <<~SQL
+      WITH RECURSIVE ancestors(id, in_reply_to_id, mention_id, path, depth) AS (
+          SELECT s.id, s.in_reply_to_id, m.id, ARRAY[s.id], 0
+          FROM statuses s
+          LEFT JOIN mentions m ON m.silent = FALSE AND m.account_id = :sender_id AND m.status_id = s.id
+          WHERE s.id = :id
+        UNION ALL
+          SELECT s.id, s.in_reply_to_id, m.id, ancestors.path || s.id, ancestors.depth + 1
+          FROM ancestors
+          JOIN statuses s ON s.id = ancestors.in_reply_to_id
+          LEFT JOIN mentions m ON m.silent = FALSE AND m.account_id = :sender_id AND m.status_id = s.id AND s.account_id = :recipient_id
+          WHERE ancestors.mention_id IS NULL AND NOT s.id = ANY(path) AND ancestors.depth < :depth_limit
+      )
+      SELECT EXISTS (
+        SELECT 1 FROM ancestors JOIN statuses s ON s.id = ancestors.id
+        WHERE ancestors.mention_id IS NOT NULL AND s.account_id = :recipient_id AND s.visibility = 3
+      )
+    SQL
+
     SimilarExists = value <<~SQL
       SELECT 1 AS present FROM notifications
       WHERE account_id = :account_id

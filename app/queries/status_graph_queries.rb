@@ -113,25 +113,6 @@ module StatusGraphQueries
     WHERE account_id = :account_id AND reblog_of_id = ANY(:ids::bigint[])
   SQL
 
-  CountDirectMentionsInAncestors = value <<~SQL
-    WITH RECURSIVE ancestors(id, in_reply_to_id, mention_id, path, depth) AS (
-        SELECT s.id, s.in_reply_to_id, m.id, ARRAY[s.id], 0
-        FROM statuses s
-        LEFT JOIN mentions m ON m.silent = FALSE AND m.account_id = :sender_id AND m.status_id = s.id
-        WHERE s.id = :id
-      UNION ALL
-        SELECT s.id, s.in_reply_to_id, m.id, ancestors.path || s.id, ancestors.depth + 1
-        FROM ancestors
-        JOIN statuses s ON s.id = ancestors.in_reply_to_id
-        LEFT JOIN mentions m ON m.silent = FALSE AND m.account_id = :sender_id AND m.status_id = s.id AND s.account_id = :recipient_id
-        WHERE ancestors.mention_id IS NULL AND NOT s.id = ANY(path) AND ancestors.depth < :depth_limit
-    )
-    SELECT COUNT(*)
-    FROM ancestors
-    JOIN statuses s ON s.id = ancestors.id
-    WHERE ancestors.mention_id IS NOT NULL AND s.account_id = :recipient_id AND s.visibility = 3
-  SQL
-
   FeedStatuses = many(<<~SQL).skip_if_empty(:ids)
     SELECT s.* FROM statuses s
     WHERE s.deleted_at IS NULL AND s.id = ANY(:ids::bigint[])
