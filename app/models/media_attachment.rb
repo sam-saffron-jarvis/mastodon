@@ -294,63 +294,20 @@ class MediaAttachment
   end
 
   def download_file!(url = nil)
-    url ||= remote_url
-    return if url.blank?
-
-    begin
-      parsed_url = Addressable::URI.parse(url).normalize
-    rescue Addressable::URI::InvalidURIError
-      return
-    end
-    return unless %w(http https).include?(parsed_url.scheme) && parsed_url.host.present?
-
-    begin
-      Request.new(:get, url).perform do |response|
-        raise Mastodon::UnexpectedResponseError, response unless (200...300).cover?(response.code)
-
-        self.file = ResponseWithLimit.new(response, VIDEO_LIMIT)
-      end
-    rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS => e
-      Rails.logger.debug { "Error fetching remote file: #{e}" }
-      clear_attachment(:file) if file_file_name.present?
-      raise e unless skip_download
-    rescue Paperclip::Errors::NotIdentifiedByImageMagickError, Addressable::URI::InvalidURIError, Mastodon::HostValidationError, Mastodon::LengthValidationError, Paperclip::Error, Mastodon::DimensionsValidationError, Mastodon::StreamValidationError => e
-      Rails.logger.debug { "Error fetching remote file: #{e}" }
-      clear_attachment(:file) if file_file_name.present?
+    clear = -> { clear_attachment(:file) if file_file_name.present? }
+    RemoteAttachmentDownload.call(url || remote_url, limit: VIDEO_LIMIT, kind: :file, suppress_http_errors: skip_download, on_failure: clear) do |io|
+      self.file = io
     end
     nil
   end
-
-  alias reset_file! download_file!
 
   def download_thumbnail!(url = nil)
-    url ||= thumbnail_remote_url
-    return if url.blank?
-
-    begin
-      parsed_url = Addressable::URI.parse(url).normalize
-    rescue Addressable::URI::InvalidURIError
-      return
-    end
-    return unless %w(http https).include?(parsed_url.scheme) && parsed_url.host.present?
-
-    begin
-      Request.new(:get, url).perform do |response|
-        raise Mastodon::UnexpectedResponseError, response unless (200...300).cover?(response.code)
-
-        self.thumbnail = ResponseWithLimit.new(response, IMAGE_LIMIT)
-      end
-    rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS => e
-      Rails.logger.debug { "Error fetching remote thumbnail: #{e}" }
-      clear_attachment(:thumbnail) if thumbnail_file_name.present?
-    rescue Paperclip::Errors::NotIdentifiedByImageMagickError, Addressable::URI::InvalidURIError, Mastodon::HostValidationError, Mastodon::LengthValidationError, Paperclip::Error, Mastodon::DimensionsValidationError, Mastodon::StreamValidationError => e
-      Rails.logger.debug { "Error fetching remote thumbnail: #{e}" }
-      clear_attachment(:thumbnail) if thumbnail_file_name.present?
+    clear = -> { clear_attachment(:thumbnail) if thumbnail_file_name.present? }
+    RemoteAttachmentDownload.call(url || thumbnail_remote_url, limit: IMAGE_LIMIT, kind: :thumbnail, suppress_http_errors: true, on_failure: clear) do |io|
+      self.thumbnail = io
     end
     nil
   end
-
-  alias reset_thumbnail! download_thumbnail!
 
   def account=(record)
     @account = record

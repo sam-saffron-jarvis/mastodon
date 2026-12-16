@@ -247,11 +247,7 @@ module Mastodon::CLI
         owner = media_attachment.account
         next if owner.nil? || DomainBlock.reject_media?(owner.domain)
 
-        unless dry_run?
-          media_attachment.reset_file!
-          media_attachment.reset_thumbnail!
-          media_attachment.save
-        end
+        MediaMaintenance::Refresh.call(media_attachment) unless dry_run?
 
         (media_attachment.file_file_size || 0) + (media_attachment.thumbnail_file_size || 0)
       end

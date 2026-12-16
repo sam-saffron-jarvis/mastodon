@@ -17,28 +17,9 @@ module AccountProfiles
     end
 
     def download(account, kind, url: nil)
-      limit = LIMITS.fetch(kind)
-      url ||= account[:"#{kind}_remote_url"]
-      return if url.blank?
-
-      begin
-        parsed_url = Addressable::URI.parse(url).normalize
-      rescue Addressable::URI::InvalidURIError
-        return
-      end
-      return if !%w(http https).include?(parsed_url.scheme) || parsed_url.host.blank?
-
-      begin
-        Request.new(:get, url).perform do |response|
-          raise Mastodon::UnexpectedResponseError, response unless (200...300).cover?(response.code)
-
-          account.public_send(:"#{kind}=", ResponseWithLimit.new(response, limit))
-        end
-      rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS => e
-        clear_failed_download(account, kind, e)
-        raise
-      rescue Paperclip::Errors::NotIdentifiedByImageMagickError, Addressable::URI::InvalidURIError, Mastodon::HostValidationError, Mastodon::LengthValidationError, Paperclip::Error, Mastodon::DimensionsValidationError, Mastodon::StreamValidationError => e
-        clear_failed_download(account, kind, e)
+      clear = -> { clear_failed_download(account, kind) }
+      RemoteAttachmentDownload.call(url || account[:"#{kind}_remote_url"], limit: LIMITS.fetch(kind), kind:, on_failure: clear) do |io|
+        account.public_send(:"#{kind}=", io)
       end
     end
 
@@ -55,8 +36,7 @@ module AccountProfiles
       account.save!
     end
 
-    def clear_failed_download(account, kind, error)
-      Rails.logger.debug { "Error fetching remote #{kind}: #{error}" }
+    def clear_failed_download(account, kind)
       filename = :"#{kind}_file_name"
       account.public_send(:"#{filename}=", nil) if account.public_send(filename).present?
     end

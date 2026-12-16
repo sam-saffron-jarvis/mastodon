@@ -12,9 +12,7 @@ class RedownloadMediaWorker
 
     return if media_attachment.remote_url.blank?
 
-    media_attachment.download_file!
-    media_attachment.download_thumbnail!
-    media_attachment.save
+    MediaMaintenance::Refresh.call(media_attachment)
   rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e

@@ -29,6 +29,35 @@ RSpec.describe MediaAttachment, :attachment_processing do
     end
   end
 
+  describe 'remote download failures' do
+    let(:file_url) { 'https://media.example/video' }
+    let(:thumbnail_url) { 'https://media.example/thumbnail' }
+    let(:media) { Fabricate(:media_attachment, remote_url: file_url, thumbnail_remote_url: thumbnail_url, thumbnail: attachment_fixture('attachment.jpg')) }
+
+    before do
+      stub_request(:get, file_url).to_return(status: 503)
+      stub_request(:get, thumbnail_url).to_return(status: 503)
+    end
+
+    it 'clears file metadata and propagates a failed original download' do
+      expect { media.download_file! }.to raise_error(Mastodon::UnexpectedResponseError)
+
+      expect(media).to have_attributes(file_file_name: nil, file_content_type: nil, remote_url: file_url)
+    end
+
+    it 'suppresses a failed original only if the caller requested it' do
+      media.skip_download = true
+
+      expect(media.download_file!).to be_nil
+      expect(media.file_file_name).to be_nil
+    end
+
+    it 'treats the remote thumbnail as optional and clears only its metadata' do
+      expect(media.download_thumbnail!).to be_nil
+      expect(media).to have_attributes(thumbnail_file_name: nil, thumbnail_remote_url: thumbnail_url, file_file_name: be_present)
+    end
+  end
+
   describe '#video_or_gifv?' do
     it 'returns true for video and gifv attachments' do
       expect(described_class.new(type: :video))
