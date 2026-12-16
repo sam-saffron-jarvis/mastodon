@@ -5,9 +5,9 @@ class RemoveFromFollowersService < BaseService
 
   def call(source_account, target_accounts)
     Follow.each_incoming_from(source_account.id, target_accounts) do |follow|
-      follow.destroy
-
-      create_notification(follow) if source_account.local? && !follow.account.local? && follow.account.activitypub?
+      follow.destroy do
+        create_notification(follow) if source_account.local? && follow.account&.activitypub? && !follow.account.local?
+      end
     end
   end
 

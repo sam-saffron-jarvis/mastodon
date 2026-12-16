@@ -9,9 +9,9 @@ class RemoveDomainsFromFollowersService < BaseService
     end
     rows.each do |row|
       follow = Follow.instantiate(row.to_h)
-      follow.destroy
-
-      create_notification(follow) if source_account.local? && !follow.account.local? && follow.account.activitypub?
+      follow.destroy do
+        create_notification(follow) if source_account.local? && follow.account&.activitypub? && !follow.account.local?
+      end
     end
   end
 
