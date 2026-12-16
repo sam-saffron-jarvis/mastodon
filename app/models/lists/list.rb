@@ -178,17 +178,14 @@ module Lists
             list_id = ListQueries.db { |db| ListQueries::LockOwnedId.call(db, account_id:, id: normalized) }
             raise Mastodon::Persistence::RecordNotFound, "Couldn't find List with 'id'=#{id.inspect}" unless list_id
 
-            # Same position as the retired before_destroy hook: Redis feed first,
-            # then memberships, then the row. The list lock keeps a concurrent
-            # membership insert from being missed by this read-then-delete.
+            # Keep feed cleanup before SQL deletion. The owned list lock
+            # serializes concurrent member inserts; the FK deletes memberships
+            # with the parent, without loading them into Ruby.
             FeedManager.instance.clean_feeds!(:list, [list_id])
 
-            membership_ids = ListQueries.db { |db| ListQueries::MembershipIdsForList.call(db, list_id:) }
-            ListQueries.db do |db|
-              membership_ids.each { |membership_id| ListQueries::DeleteMembershipById.call(db, id: membership_id) }
-              removed = ListQueries::DeleteList.call(db, list_id:, account_id:)
-              raise Mastodon::Persistence::RecordNotDestroyed, 'List deletion did not complete' unless removed == 1
-            end
+            removed = ListQueries.db { |db| ListQueries::DeleteList.call(db, list_id:, account_id:) }
+            raise Mastodon::Persistence::RecordNotDestroyed, 'List deletion did not complete' unless removed == 1
+
             true
           end
         end

@@ -110,7 +110,6 @@ module Mastodon
         ListQueries::LockOwnedId
         ListQueries::DeleteList
         ListQueries::InsertMembership
-        ListQueries::DeleteMembershipById
         ListQueries::DeleteMembershipsForListAccounts
         ListQueries::DeleteMembershipsForOwnedLists
         ListQueries::PurgeMembershipBatch

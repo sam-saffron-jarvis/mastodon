@@ -178,14 +178,6 @@ module ListQueries
     SELECT id FROM lists WHERE id = :id AND account_id = :account_id FOR UPDATE
   SQL
 
-  MembershipIdsForList = column(<<~SQL.squish)
-    SELECT id FROM list_accounts WHERE list_id = :list_id
-  SQL
-
-  DeleteMembershipById = exec(<<~SQL.squish)
-    DELETE FROM list_accounts WHERE id = :id
-  SQL
-
   DeleteMembershipsForListAccounts = exec(<<~SQL.squish)
     DELETE FROM list_accounts
     WHERE list_id = :list_id AND account_id = ANY(:account_ids::bigint[])

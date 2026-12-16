@@ -84,24 +84,25 @@ RSpec.describe 'Lists native store endpoints', :clean_committed_records, use_tra
       expect(ListQueries.db { |db| ListQueries::OwnedById.call(db, account_id: user.account.id, id: list.id) }).to be_nil
       expect(redis.exists(feed_key, reblog_key)).to eq(0)
       expect(feed).to have_received(:clean_feeds!).with(:list, [list.id]).once
-      expect(events).to include('BEGIN', 'ListQueries::LockOwnedId', 'ListQueries::MembershipIdsForList',
-                                'ListQueries::DeleteList', 'COMMIT')
+      expect_list_delete_statements(events)
     end
 
-    it 'deletes memberships with the list and enqueues no merge or unmerge', :aggregate_failures do
+    it 'deletes every membership in the owned list without loading members or enqueueing jobs', :aggregate_failures do
       list = Lists::List.create!(user.account, title: 'populated')
+      other = Lists::List.create!(user.account, title: 'keep')
       member = Fabricate(:account)
       user.account.follow!(member)
-      membership = Lists::Membership.create!(list:, account: member)
+      list.add_members!([user.account, member])
+      other.add_members!(member)
 
       events = statements { delete "/api/v1/lists/#{list.id}", headers: headers }
 
       expect(response).to have_http_status(200)
       expect(Lists::Membership.for_list(list.id)).to be_empty
+      expect(other.member_account_ids).to eq([member.id])
       expect(MergeWorker).to_not have_enqueued_sidekiq_job(member.id, list.id, 'list')
       expect(UnmergeWorker).to_not have_enqueued_sidekiq_job(member.id, list.id, 'list')
-      expect(events).to include('ListQueries::DeleteMembershipById', 'ListQueries::DeleteList')
-      expect(membership.id).to be_present
+      expect_list_delete_statements(events)
     end
 
     it 'returns the stock not found body for missing and foreign lists', :aggregate_failures do
@@ -170,6 +171,11 @@ RSpec.describe 'Lists native store endpoints', :clean_committed_records, use_tra
       expect(response).to have_http_status(200)
       expect(ListQueries.db { |db| ListQueries::OwnedById.call(db, account_id: user.account.id, id: list.id) }).to be_nil
       expect(Lists::Membership.exists?(id: membership.id)).to be(false)
+    end
+
+    def expect_list_delete_statements(events)
+      expect(events).to include('BEGIN', 'COMMIT')
+      expect(events.grep(/\AListQueries::/)).to eq(%w(ListQueries::LockOwnedId ListQueries::DeleteList))
     end
 
     def insert_member_during_lock(list)
