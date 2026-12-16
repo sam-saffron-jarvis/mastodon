@@ -6,6 +6,8 @@ RSpec.describe Mastodon::QsqlRuntime::StandaloneSource do
   module LeaseQueries
     extend Qsql::Queries
 
+    Lookup = value 'SELECT id FROM users WHERE id = :id /*lock*/'
+    Lookup.optional(:lock, 'FOR UPDATE')
     Touch = exec 'UPDATE users SET updated_at = CURRENT_TIMESTAMP WHERE FALSE'
   end
 
@@ -13,6 +15,17 @@ RSpec.describe Mastodon::QsqlRuntime::StandaloneSource do
   let(:source) { described_class.new(pool_size: 2, allowed_writes: labels).tap(&:validate_allowed_writes!) }
 
   after { source.disconnect! }
+
+  it 'rejects the read shape even when the locking variant is writable' do
+    reads = LeaseQueries::Lookup
+    grants = [reads.label, reads.variant(:lock).label]
+    misconfigured = described_class.new(pool_size: 1, allowed_writes: grants)
+
+    expect { misconfigured.validate_allowed_writes! }.to raise_error(Qsql::DefinitionError, /LeaseQueries::Lookup".*not a write query/)
+    expect(misconfigured).not_to be_writes_validated
+  ensure
+    misconfigured&.disconnect!
+  end
 
   it 'does not impose the restriction of one checkout on a simultaneous writer' do
     source.with(allowed_writes: []) do |restricted|

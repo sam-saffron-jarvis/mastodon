@@ -673,7 +673,6 @@ module Mastodon
         end
         body, = Qsql::SQL.number_binds(query.sql_for(statement.parts))
         'not a write query; remove it from the allowlist' unless Qsql::SQL.write_reason(body)
-        nil
       rescue Qsql::DefinitionError => error
         error.message
       end
