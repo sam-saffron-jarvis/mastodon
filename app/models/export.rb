@@ -38,13 +38,7 @@ class Export
   end
 
   def to_lists_csv
-    CSV.generate do |csv|
-      Lists::List.owned(account.id).each do |list|
-        Account.by_ids(list.member_account_ids).each do |member|
-          csv << [list.title, acct(member)]
-        end
-      end
-    end
+    Lists::Export.csv(account.id)
   end
 
   def to_blocked_domains_csv
