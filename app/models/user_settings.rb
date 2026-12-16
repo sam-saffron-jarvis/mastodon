@@ -4,8 +4,23 @@ class UserSettings
   class Error < StandardError; end
   class KeyError < Error; end
 
-  include UserSettings::DSL
-  include UserSettings::Glue
+  @definitions = {}
+
+  class << self
+    def keys = @definitions.keys
+    def definition_for(key) = @definitions[key.to_sym]
+    def definition_for?(key) = @definitions.key?(key.to_sym)
+
+    private
+
+    def setting(key, **options)
+      @definitions[key] = Setting.new(key, options)
+    end
+
+    def namespace(key, &block)
+      @definitions.merge!(Namespace.new(key).configure(&block).definitions)
+    end
+  end
 
   setting :always_send_emails, default: false
   setting :aggregate_reblogs, default: true
@@ -20,7 +35,7 @@ class UserSettings
   setting :display_own_boosts, default: false
   setting :display_own_posts, default: true
 
-  setting_inverse_alias :indexable, :noindex
+  @definitions[:indexable] = @definitions.fetch(:noindex).inverse_of(:indexable)
 
   namespace :web do
     setting :advanced_layout, default: false
@@ -68,10 +83,19 @@ class UserSettings
     setting :must_be_following_dm, default: false
   end
 
+  @definitions.freeze
+
+  # Form model interface.
+  def to_model = self
+  def to_key = ''
+  def persisted? = false
+  def type_for_attribute(key) = self.class.definition_for(key)&.type
+  def has_attribute?(key) = self.class.definition_for?(key) # rubocop:disable Naming/PredicatePrefix
+
   attr_reader :edits
 
   def initialize(original_hash)
-    @original_hash = (original_hash || {}).dup
+    @values = (original_hash || {}).dup
     @edits = {}
   end
 
@@ -80,7 +104,7 @@ class UserSettings
 
     raise KeyError, "Undefined setting: #{key}" if definition.nil?
 
-    definition.value_for(key, @original_hash[definition.key], &default)
+    definition.value_for(key, @values[definition.key], &default)
   end
 
   def []=(key, value)
@@ -92,25 +116,21 @@ class UserSettings
 
     raise ArgumentError, "Invalid value for setting #{definition.key}: #{typecast_value}" if definition.in.present? && definition.in.exclude?(typecast_value)
 
-    if typecast_value.nil?
-      @original_hash.delete(definition.key)
-    else
-      @original_hash[definition.key] = definition.value_for(key, typecast_value)
-    end
-
-    @edits[definition.key] = @original_hash[definition.key]
+    stored = definition.value_for(key, typecast_value) unless typecast_value.nil?
+    apply_edit(definition.key, stored)
   end
 
-  # Apply already-typed edits, including nil removals, when restoring a draft.
+  # Only touched keys win over concurrent changes. A full replacement also
+  # drops keys absent from the draft. Neither operation mutates the baseline.
+  def applied_to(previous, replace:)
+    return self.class.new(@values) if replace
+
+    self.class.new(previous.as_json).merge_edits!(@edits)
+  end
+
   def merge_edits!(edits)
-    edits.each do |key, value|
-      if value.nil?
-        @original_hash.delete(key)
-      else
-        @original_hash[key] = value
-      end
-    end
-    @edits.merge!(edits)
+    edits.each { |key, value| apply_edit(key, value) }
+    self
   end
 
   def update(params)
@@ -125,7 +145,13 @@ class UserSettings
     end
   end
 
-  def as_json
-    @original_hash
+  def as_json = @values
+
+  private
+
+  # Keys and values are already canonical here, including inverse aliases.
+  def apply_edit(key, value)
+    value.nil? ? @values.delete(key) : @values[key] = value
+    @edits[key] = value
   end
 end

@@ -77,6 +77,20 @@ RSpec.describe UserSettings do
     end
   end
 
+  describe '#applied_to' do
+    it 'replays canonical edits once, preserving untouched keys and explicit removals' do
+      current = described_class.new(default_language: 'fr', theme: 'dark', future_key: nil)
+      subject[:indexable] = '0'
+      subject[:default_language] = nil
+      subject[:display_own_posts] = false
+
+      result = subject.applied_to(current, replace: false)
+      expect(result.as_json).to eq(theme: 'dark', future_key: nil, noindex: true, display_own_posts: false)
+      expect(current.as_json).to eq(default_language: 'fr', theme: 'dark', future_key: nil)
+      expect(subject.applied_to(current, replace: true).as_json).to eq(noindex: true, display_own_posts: false)
+    end
+  end
+
   describe '#as_json' do
     let(:json) { { default_language: 'fr' } }
 

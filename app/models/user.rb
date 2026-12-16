@@ -985,15 +985,8 @@ class User
 
       stored = UserQueries::SettingsForPreferences.call(db, id:)
       previous = UserSettingsSerializer.load(stored)
-      values = if @replace_settings
-                 @settings.as_json
-               else
-                 # Apply only explicitly edited keys to the current document.
-                 edits = @settings.edits
-                 previous.as_json.merge(edits).reject { |key, value| value.nil? && edits.key?(key) }
-               end
-      merged = UserSettings.new(values)
-      payload = values == previous.as_json ? stored : UserSettingsSerializer.dump(merged)
+      merged = @settings.applied_to(previous, replace: @replace_settings)
+      payload = merged.as_json == previous.as_json ? stored : UserSettingsSerializer.dump(merged)
       restore = track_settings_rollback(transaction)
 
       @original_attributes = @original_attributes.merge('settings' => stored)
