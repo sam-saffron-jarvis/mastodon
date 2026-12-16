@@ -156,16 +156,13 @@ module StatusGraph
       @new_record = true
       @destroyed = false
       @extra_attributes = {}
-      attrs = {}
-      (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
-      kwargs.each { |key, value| attrs[key.to_s] = value }
+      types = self.class.attribute_types
       known = {}
       remaining = {}
-      attrs.each do |key, value|
-        if self.class.attribute_names.include?(key)
-          known[key] = value
-        else
-          remaining[key] = value
+      [(attributes || {}).to_h, kwargs].each do |source|
+        source.each do |name, value|
+          key = name.to_s
+          (types.key?(key) ? known : remaining)[key] = value
         end
       end
       super(known)
@@ -189,7 +186,7 @@ module StatusGraph
       @extra_attributes = fresh.extra_attributes.dup
       @new_record = false
       @destroyed = false
-      @saved_snapshot = attributes.deep_dup
+      @saved_snapshot = attribute_snapshot
       errors.clear
       reset_association_caches_for_reload
       self
@@ -198,7 +195,7 @@ module StatusGraph
     def initialize_dup(other)
       super
       @extra_attributes = @extra_attributes.dup
-      self[:id] = nil if self.class.attribute_names.include?('id')
+      self[:id] = nil if @attributes.key?('id')
       @new_record = true
       @destroyed = false
       @saved_snapshot = nil
@@ -211,7 +208,7 @@ module StatusGraph
 
     def mark_persisted
       @new_record = false
-      @saved_snapshot = attributes.deep_dup
+      @saved_snapshot = attribute_snapshot
       self
     end
 
@@ -219,13 +216,14 @@ module StatusGraph
       return true if new_record?
       return false unless @saved_snapshot
 
-      attributes != @saved_snapshot
+      self.class.attribute_names.any? { |name| @saved_snapshot[name] != self[name] }
     end
 
     def changes
-      baseline = @saved_snapshot || {}
-      attributes.each_with_object({}) do |(name, value), changed|
-        changed[name] = [baseline[name], value] unless baseline[name] == value
+      self.class.attribute_names.each_with_object({}) do |name, changed|
+        previous = @saved_snapshot&.fetch(name, nil)
+        value = self[name]
+        changed[name] = [previous, value] unless previous == value
       end
     end
 
@@ -255,20 +253,16 @@ module StatusGraph
       public_send(attribute)
     end
 
-    def attributes
-      self.class.attribute_names.to_h { |name| [name, self[name]] }
-    end
-
     def [](attribute)
       key = attribute.to_s
-      return @attributes.fetch_value(key) if self.class.attribute_names.include?(key)
+      return @attributes.fetch_value(key) if @attributes.key?(key)
 
       @extra_attributes[key]
     end
 
     def []=(attribute, value)
       key = attribute.to_s
-      if self.class.attribute_names.include?(key)
+      if @attributes.key?(key)
         @attributes.write_from_user(key, value)
       else
         @extra_attributes[key] = value
@@ -281,7 +275,7 @@ module StatusGraph
 
     def has_attribute?(attribute)
       key = attribute.to_s
-      self.class.attribute_names.include?(key) || @extra_attributes.key?(key)
+      @attributes.key?(key) || @extra_attributes.key?(key)
     end
 
     def ==(other)
@@ -305,6 +299,10 @@ module StatusGraph
     end
 
     private
+
+    def attribute_snapshot
+      attributes.transform_values!(&:deep_dup)
+    end
 
     def reset_association_caches_for_reload; end
 

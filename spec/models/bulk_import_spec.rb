@@ -28,6 +28,28 @@ RSpec.describe BulkImport do
       expect(unconfirmed.reload.account).to eq(owner)
     end
 
+    it 'keeps persisted row data separate from in-place edits', :aggregate_failures do
+      stored = Fabricate(:bulk_import_row, data: { 'acct' => 'member@example.com', 'languages' => ['en'] })
+      row = BulkImportRow.find(stored.id)
+
+      expect(row).not_to be_changed
+      row.data.fetch('languages') << 'fr'
+      expect(row).to be_changed
+      expect(row.changes.fetch('data').map { |value| value.fetch('languages') }).to eq([['en'], %w(en fr)])
+
+      fresh = BulkImportRow.find(row.id)
+      expect(fresh).not_to be_changed
+      expect(fresh.data.fetch('languages')).to eq(['en'])
+    end
+
+    it 'exposes enum names in both dirty changes and the attributes hash', :aggregate_failures do
+      import = Fabricate(:bulk_import, type: :lists, state: :unconfirmed).reload
+      import.state = :scheduled
+
+      expect(import.changes).to eq('state' => %w(unconfirmed scheduled))
+      expect(import.attributes).to include('state' => 'scheduled', 'type' => 'lists')
+    end
+
     it 'discards only stored rows belonging to the selected import' do
       import = Fabricate(:bulk_import)
       own = Fabricate(:bulk_import_row, bulk_import: import)

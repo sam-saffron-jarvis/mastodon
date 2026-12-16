@@ -199,6 +199,10 @@ class BulkImport
     self.type = type unless type.nil?
   end
 
+  def attributes
+    super.merge!('state' => state, 'type' => type)
+  end
+
   # Enumerable#pluck goes through [] rather than the named readers.
   def [](name)
     case name.to_s

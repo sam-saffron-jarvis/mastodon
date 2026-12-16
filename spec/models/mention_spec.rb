@@ -30,6 +30,15 @@ RSpec.describe Mention do
       expect(another.reload).to have_attributes(account: recipient, status: other_status)
     end
 
+    it 'resets the dirty snapshot when reloading a persisted mention', :aggregate_failures do
+      mention = described_class.create!(account: recipient, status: status)
+      mention.silent = true
+
+      expect(mention.changes).to eq('silent' => [false, true])
+      expect(mention.reload).not_to be_changed
+      expect(mention).not_to be_silent
+    end
+
     it 'reuses its row when switching a mention between silent and active', :aggregate_failures do
       mention = described_class.create!(account: recipient, status: status)
       expect(status.active_mentions).to contain_exactly(mention)
