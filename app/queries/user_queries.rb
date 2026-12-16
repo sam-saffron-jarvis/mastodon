@@ -124,7 +124,6 @@ module UserQueries
     ORDER BY u.id LIMIT :limit
   SQL
 
-  LockForAccountSecurity = one 'SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE'
 
   InactiveSignupIpBatch = many <<~SQL
     SELECT id FROM users

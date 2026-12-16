@@ -17,9 +17,6 @@ class WebauthnCredential
   attribute :external_id, :string
   attribute :user_id, :integer, limit: 8
 
-  Enrollment = Data.define(:credential, :recovery_codes, :first_key)
-  Removal = Data.define(:credential, :event)
-
   class << self
     def i18n_scope = :activerecord
     def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'WebauthnCredential')

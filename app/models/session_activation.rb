@@ -84,7 +84,7 @@ class SessionActivation
     def activate(user: nil, user_id: user&.id, session_id:, user_agent: nil, ip: nil)
       raise ArgumentError, 'user_id required' unless user_id
 
-      User.with_account_security_lock(user_id) do |db, transaction|
+      UserSecurity.with_lock(user_id) do |db, transaction|
         activation = create!(user_id:, session_id:, user_agent:, ip:)
         rows = SessionActivationQueries::BeyondUserLimit.call(db, user_id:, keep: activation_limit)
         revoke_selected(db, transaction, rows)
@@ -116,13 +116,13 @@ class SessionActivation
     def revoke_all_for_user(user_id)
       return 0 unless user_id
 
-      User.with_account_security_lock(user_id) do |db, transaction|
+      UserSecurity.with_lock(user_id) do |db, transaction|
         revoke_selected(db, transaction, SessionActivationQueries::AllUserRevocations.call(db, user_id:))
       end
     end
 
     def revoke_other_sessions(user_id, session_id)
-      User.with_account_security_lock(user_id) do |db, transaction|
+      UserSecurity.with_lock(user_id) do |db, transaction|
         revoke_selected(db, transaction, SessionActivationQueries::OtherUserRevocations.call(db, user_id:, session_id:))
       end
     end

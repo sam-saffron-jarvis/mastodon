@@ -998,20 +998,34 @@ RSpec.describe User do
     end
   end
 
-  describe '#enroll_security_key' do
+  describe 'security key enrollment' do
     it 'creates the recovery codes once for multiple keys', :aggregate_failures do
       user = Fabricate(:user, otp_backup_codes: nil)
+      user.preload_security_keys([])
       keys = %w(Primary Spare).map { |nickname| Fabricate.build(:webauthn_credential, user_id: user.id, nickname:) }
 
-      first = user.enroll_security_key(**keys.first.attributes.symbolize_keys.slice(:external_id, :public_key, :nickname, :sign_count))
+      first = UserSecurity::SecurityKeys.enroll(user, **keys.first.attributes.symbolize_keys.slice(:external_id, :public_key, :nickname, :sign_count))
+      expect(user.registered_security_keys).to eq([first.credential])
       stored_codes = user.reload.otp_backup_codes
-      second = user.enroll_security_key(**keys.last.attributes.symbolize_keys.slice(:external_id, :public_key, :nickname, :sign_count))
+      second = UserSecurity::SecurityKeys.enroll(user, **keys.last.attributes.symbolize_keys.slice(:external_id, :public_key, :nickname, :sign_count))
 
       expect(first.first_key).to be true
       expect(first.recovery_codes).to be_present
       expect(second.first_key).to be false
       expect(second.recovery_codes).to be_nil
       expect(user.reload.otp_backup_codes).to eq(stored_codes)
+    end
+  end
+
+  describe 'security key removal' do
+    it 'does not remove a key belonging to a different owner', :aggregate_failures do
+      user = Fabricate(:user)
+      own = Fabricate(:webauthn_credential, user_id: user.id)
+      foreign = Fabricate(:webauthn_credential)
+
+      expect(UserSecurity::SecurityKeys.remove(user, foreign.id)).to be_nil
+      expect(user.registered_security_keys).to eq([own])
+      expect(WebauthnCredential.find(foreign.id)).to eq(foreign)
     end
   end
 
@@ -1034,6 +1048,22 @@ RSpec.describe User do
     include_context 'with the standalone writer'
 
     let(:owner) { Fabricate(:user, otp_required_for_login: true, otp_secret: described_class.generate_otp_secret) }
+
+    it 'rolls back enrollment when the recovery code write does not complete', :aggregate_failures do
+      key = Fabricate.build(:webauthn_credential, user_id: owner.id)
+      allow(UserQueries::UpdateAll).to receive(:call).and_wrap_original do |query, database, **binds|
+        query.call(database, **binds)
+        raise IOError, 'recovery code write interrupted'
+      end
+
+      expect do
+        with_standalone_writer do
+          UserSecurity::SecurityKeys.enroll(owner, **key.attributes.symbolize_keys.slice(:external_id, :public_key, :nickname, :sign_count))
+        end
+      end.to raise_error(IOError, 'recovery code write interrupted')
+      expect(owner.reload.registered_security_keys).to be_empty
+      expect(owner.otp_backup_codes).to be_blank
+    end
 
     it 'changes a single user preference without changing stored two-factor material', :aggregate_failures do
       secret = owner.otp_secret

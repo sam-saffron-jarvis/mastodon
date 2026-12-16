@@ -410,7 +410,7 @@ module Mastodon
         AccountQueries::Delete
         UserQueries::EraseInactiveSignupIps
         UserQueries::ConsumeOtp UserQueries::ConsumeOtpBackupCode
-        UserQueries::LockForAccountSecurity
+        UserSecurity::Queries::LockUser
         UserQueries::Insert
         UserQueries::InsertWithId
         UserQueries::UpdateAll

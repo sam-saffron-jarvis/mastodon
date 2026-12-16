@@ -19,7 +19,7 @@ module Settings
           user: {
             name: current_user.account.username,
             display_name: current_user.account.username,
-            id: current_user.ensure_webauthn_id!,
+            id: UserSecurity::SecurityKeys.ensure_handle!(current_user),
           },
           exclude: WebauthnCredential.allowed_ids_for(current_user.id),
           authenticator_selection: { user_verification: 'discouraged' }
@@ -34,7 +34,8 @@ module Settings
         webauthn_credential = WebAuthn::Credential.from_create(JSON.parse(params.require(:credential)))
 
         if webauthn_credential.verify(session[:webauthn_challenge])
-          enrollment = current_user.enroll_security_key(
+          enrollment = UserSecurity::SecurityKeys.enroll(
+            current_user,
             external_id: webauthn_credential.id,
             public_key: webauthn_credential.public_key,
             nickname: params[:nickname],
@@ -66,7 +67,7 @@ module Settings
       end
 
       def destroy
-        removal = current_user.remove_security_key(params[:id])
+        removal = UserSecurity::SecurityKeys.remove(current_user, params[:id])
         if removal
           flash[:success] = I18n.t('webauthn_credentials.destroy.success')
 
