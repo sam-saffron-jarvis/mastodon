@@ -3,7 +3,7 @@
 module NotificationQueries
   extend Qsql::Queries
 
-  fragment :columns, <<~SQL.squish
+  fragment :columns, <<~SQL
     notifications.id, notifications.account_id, notifications.created_at,
     notifications.updated_at, notifications.filtered,
     notifications.from_account_id, notifications.activity_id,
