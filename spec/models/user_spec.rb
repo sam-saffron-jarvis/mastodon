@@ -966,15 +966,28 @@ RSpec.describe User do
     end
   end
 
-  describe '.each_pending_registration_notice' do
+  describe 'pending registration queue' do
+    it 'orders the limited review page by age and the full scan by ID', :aggregate_failures do
+      queue = UserRegistration::ReviewQueue
+      stub_const('UserRegistration::ReviewQueue::BATCH_SIZE', 1)
+      first = Fabricate(:user, created_at: 1.day.ago)
+      oldest = Fabricate(:user, created_at: 2.days.ago)
+      tied = Fabricate(:user, created_at: oldest.created_at)
+      Fabricate(:user, created_at: 3.days.ago)
+      [first, oldest, tied].each { |user| user.update_column(:approved, false) }
+
+      expect(queue.oldest_pending(limit: 2)).to eq([oldest, tied])
+      expect(queue.each_pending.to_a).to eq([first, oldest, tied])
+    end
+
     it 'yields only pending registrations past the cursor without a sent confirmation, in ID order' do
-      stub_const('User::READ_BATCH_SIZE', 1)
+      stub_const('UserRegistration::ReviewQueue::BATCH_SIZE', 1)
       previous, first, mailed, approved, last = Fabricate.times(5, :user)
       [previous, first, mailed, last].each { |user| user.update_column(:approved, false) }
       mailed.update_column(:confirmation_sent_at, Time.current)
       expect(approved).to be_approved
 
-      notices = described_class.each_pending_registration_notice(after_id: previous.id)
+      notices = UserRegistration::ReviewQueue.each_notice(after_id: previous.id)
 
       expect(notices.map(&:account_id)).to eq([first.account_id, last.account_id])
     end

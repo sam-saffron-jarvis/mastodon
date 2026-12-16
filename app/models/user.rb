@@ -328,34 +328,10 @@ class User
       read { |db| UserQueries::FindMany.call(db, ids: cast_ids) }.map { |row| instantiate(row.user_attributes) }
     end
 
-    def pending_registration_count
-      read { |db| UserQueries::PendingRegistrationCount.call(db) }
-    end
-
-    def registration_count_between(from:, through:)
-      read { |db| UserQueries::RegistrationCountBetween.call(db, from:, through:) }
-    end
-
     def assigned_user_counts(role_ids)
       return {} if role_ids.empty?
 
       read { |db| UserQueries::AssignedUserCounts.call(db, role_ids:) }.transform_values(&:user_count)
-    end
-
-    def each_pending_registration
-      return enum_for(__method__) unless block_given?
-
-      each_user_batch(UserQueries::PendingRegistrationBatch) { |row| yield instantiate(row.user_attributes) }
-    end
-
-    def oldest_pending_registrations(limit:)
-      read { |db| UserQueries::OldestPendingRegistrations.call(db, limit:) }.map { |row| instantiate(row.user_attributes) }
-    end
-
-    def each_pending_registration_notice(after_id:)
-      return enum_for(__method__, after_id:) unless block_given?
-
-      each_user_batch(UserQueries::PendingRegistrationNotices, after_id:) { |row| yield row }
     end
 
     def each_with_permissions(*privileges, with_accounts: false)

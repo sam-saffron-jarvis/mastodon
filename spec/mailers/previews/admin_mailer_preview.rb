@@ -15,7 +15,7 @@ class AdminMailerPreview < ActionMailer::Preview
 
   # Preview this email at http://localhost:3000/rails/mailers/admin_mailer/new_pending_account
   def new_pending_account
-    AdminMailer.with(recipient: Account.single_user_owner).new_pending_account(User.oldest_pending_registrations(limit: 1).first)
+    AdminMailer.with(recipient: Account.single_user_owner).new_pending_account(UserRegistration::ReviewQueue.oldest_pending(limit: 1).first)
   end
 
   # Preview this email at http://localhost:3000/rails/mailers/admin_mailer/new_trends

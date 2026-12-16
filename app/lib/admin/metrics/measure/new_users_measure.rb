@@ -18,7 +18,7 @@ class Admin::Metrics::Measure::NewUsersMeasure < Admin::Metrics::Measure::BaseMe
   end
 
   def count_registrations(period)
-    User.registration_count_between(from: period.begin.in_time_zone, through: period.end.in_time_zone)
+    UserRegistration::ReviewQueue.count_created(from: period.begin.in_time_zone, through: period.end.in_time_zone)
   end
 
   def sql_array

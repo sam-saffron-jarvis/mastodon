@@ -62,32 +62,9 @@ module UserQueries
 
   Latest = one 'SELECT {user_json} FROM users u ORDER BY u.id DESC LIMIT 1'
   Exists = value 'SELECT 1 AS one FROM users WHERE id = :id LIMIT 1'
-  PendingRegistrationCount = value 'SELECT count(*) FROM users WHERE approved = FALSE'
-
-  RegistrationCountBetween = value <<~SQL
-    SELECT count(*) FROM users WHERE created_at >= :from AND created_at <= :through
-  SQL
-
   AssignedUserCounts = many(<<~SQL).index_by(:role_id).skip_if_empty(:role_ids)
     SELECT role_id, count(*) AS user_count FROM users WHERE role_id = ANY(:role_ids::bigint[])
     GROUP BY role_id
-  SQL
-
-  PendingRegistrationBatch = many <<~SQL
-    SELECT u.id, {user_json} FROM users u
-    WHERE u.approved = FALSE AND (:after_id::bigint IS NULL OR u.id > :after_id)
-    ORDER BY u.id LIMIT :limit
-  SQL
-
-  OldestPendingRegistrations = many <<~SQL
-    SELECT u.id, {user_json} FROM users u WHERE u.approved = FALSE
-    ORDER BY u.created_at, u.id LIMIT :limit
-  SQL
-
-  PendingRegistrationNotices = many <<~SQL
-    SELECT u.id, u.account_id FROM users u
-    WHERE u.approved = FALSE AND u.confirmation_sent_at IS NULL AND (:after_id::bigint IS NULL OR u.id > :after_id)
-    ORDER BY u.id LIMIT :limit
   SQL
 
   fragment :users_with_roles_page, <<~SQL

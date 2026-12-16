@@ -11,7 +11,7 @@ class Scheduler::PendingAccountsNotificationScheduler
 
     # Only check accounts that have not generated a confirmation e-mail, as those will use the regular flow.
     account_ids = []
-    User.each_pending_registration_notice(after_id: resume_at_user_id) do |registration|
+    UserRegistration::ReviewQueue.each_notice(after_id: resume_at_user_id) do |registration|
       account_ids << registration.account_id
       resume_at_user_id = registration.id + 1
     end
