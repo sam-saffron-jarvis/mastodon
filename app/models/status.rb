@@ -1112,10 +1112,6 @@ class Status
     persisted? && @previously_new_record == true
   end
 
-  def has_changes_to_save?
-    changed?
-  end
-
   def text_previously_changed?
     !@previous_snapshot.nil? && !@saved_snapshot.nil? && @previous_snapshot['text'] != @saved_snapshot['text']
   end
@@ -1126,18 +1122,6 @@ class Status
 
   def marked_for_destruction?
     false
-  end
-
-  def strict_loading?
-    false
-  end
-
-  def readonly?
-    false
-  end
-
-  def id_in_database
-    id if persisted?
   end
 
   def reset_media_attachments

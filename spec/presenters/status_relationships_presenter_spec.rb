@@ -177,13 +177,18 @@ RSpec.describe StatusRelationshipsPresenter do
       Fabricate(:follow, account: viewer, target_account: author)
       Fabricate(:follow, account: viewer, target_account: outsider)
       Fabricate(:block, account: author, target_account: viewer)
-      presenter = described_class.new(statuses, viewer.id, batch_flags: true)
+      Fabricate(:block, account: outsider, target_account: viewer)
+      presenter = nil
+      before_render = capture_notifications('sql.qsql') { presenter = described_class.new(statuses, viewer.id, batch_flags: true) }
+      expect(before_render.map { |event| event.payload[:label] }).not_to include('NativeTimelineRelationshipQueries::QuoteAuthorFlags')
+      expect(viewer.following?(outsider)).to be true
 
       events = capture_notifications('sql.qsql') { 2.times { presenter.preload_quote_author_relations!(viewer) } }
 
       expect(events.map { |event| event.payload[:label] }).to eq(['NativeTimelineRelationshipQueries::QuoteAuthorFlags'])
       expect(viewer.following?(author)).to be true
       expect(viewer.blocked_by?(author)).to be true
+      expect(viewer.blocked_by?(outsider)).to be true
       expect(viewer.following?(outsider)).to be false
     end
   end

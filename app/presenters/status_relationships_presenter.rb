@@ -39,15 +39,9 @@ class StatusRelationshipsPresenter
     @quote_bodies_loaded ||= HomeStatusPage.preload_render_quotes(@statuses, viewer, render_media:)
   end
 
-  # This one is currently on-demand as it is only used for quote posts
-  def authoring_accounts
-    @authoring_accounts ||= @statuses.compact.flat_map { |s| [s.account, s.proper&.account, s.proper&.quote&.quoted_account] }.uniq.compact
-  end
-
   def preload_quote_author_relations!(viewer)
     # Read on the rendering role, not on the replica that chose the page.
-    ids = @author_ids ||= authoring_accounts.map(&:id).uniq
-    domains = @author_domains ||= authoring_accounts.map(&:domain).uniq
+    ids, domains = quote_author_scope
     relations = if @batch_flags && viewer.id == @current_account_id
                   @quote_author_relations ||= load_quote_author_relations(viewer.id, ids, domains)
                 else
@@ -60,6 +54,23 @@ class StatusRelationshipsPresenter
   end
 
   private
+
+  def quote_author_scope
+    @quote_author_scope ||= begin
+      ids, domains = Set.new, Set.new
+      @statuses.compact.each do |status|
+        author = status.account
+        proper = status.proper
+        [author, (proper.account if proper && !proper.equal?(status)), proper&.quote&.quoted_account].each do |account|
+          next unless account
+
+          ids.add(account.id)
+          domains.add(account.domain)
+        end
+      end
+      [ids.to_a, domains.to_a]
+    end
+  end
 
   def load_quote_author_relations(viewer_id, author_ids, domains)
     maps = QUOTE_AUTHOR_KINDS.index_with { {} }
