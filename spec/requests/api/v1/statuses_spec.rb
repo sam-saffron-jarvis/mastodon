@@ -26,10 +26,66 @@ RSpec.describe '/api/v1/statuses' do
         )
       end
 
+      it 'returns unique kept posts newest first and never reloads the selected bodies' do
+        first = status
+        last = other_status
+        removed = Fabricate(:status)
+        removed.discard!
+        headers
+        expect(Status).not_to receive(:instantiate)
+
+        get '/api/v1/statuses', headers:, params: { id: [first.id, 0, last.id, first.id, removed.id] }
+
+        expect(response.parsed_body.pluck(:id)).to eq([last.id.to_s, first.id.to_s])
+      end
+
+      it 'includes owned and silently granted posts, but not hidden, muted or blocked authors' do
+        own = Fabricate(:status, account: user.account, visibility: :direct)
+        granted = Fabricate(:status, visibility: :direct)
+        Fabricate(:mention, account: user.account, status: granted, silent: true)
+        denied = Fabricate(:status, visibility: :private)
+        silenced = Fabricate(:status, account: Fabricate(:account, silenced: true))
+        muted = Fabricate(:status)
+        user.account.mute!(muted.account)
+        blocked = Fabricate(:status)
+        blocked.account.block!(user.account)
+        ids = [status, own, granted, denied, silenced, muted, blocked].map(&:id)
+
+        get '/api/v1/statuses', headers:, params: { id: ids }
+        expect(response.parsed_body.pluck(:id)).to match_array([status, own, granted].map { |post| post.id.to_s })
+        expect(response.parsed_body.find { |item| item[:id] == granted.id.to_s }[:mentions]).to be_empty
+
+        get '/api/v1/statuses', params: { id: ids }
+        expect(response.parsed_body.pluck(:id)).to match_array([status, muted, blocked].map { |post| post.id.to_s })
+      end
+
+      it 'uses original flags on a boost but does not count a discarded viewer boost' do
+        original = Fabricate(:status)
+        boost = Fabricate(:status, reblog: original)
+        old = Fabricate(:status, account: user.account, reblog: original)
+        old.update_column(:deleted_at, Time.current)
+        Fabricate(:bookmark, account: user.account, status: original)
+        Fabricate(:favourite, account: user.account, status: original)
+
+        get '/api/v1/statuses', headers:, params: { id: [boost.id] }
+
+        flags = { bookmarked: true, favourited: true, reblogged: false }
+        expect(response.parsed_body.sole).to include(**flags, reblog: include(**flags))
+      end
+
+      it 'does not disclose a quoted body outside the requested author set' do
+        quote = Fabricate(:quote, state: :accepted)
+        quote.quoted_status.account.block!(user.account)
+        get '/api/v1/statuses', headers:, params: { id: [quote.status_id] }
+        expect(response.parsed_body.sole.fetch('quote')).to eq('state' => 'unauthorized', 'quoted_status' => nil)
+      end
+
       context 'with too many IDs' do
         before { stub_const 'Api::BaseController::DEFAULT_STATUSES_LIMIT', 2 }
 
         it 'returns error response' do
+          expect(NativeStatusContextQueries::MemberStatuses).not_to receive(:call)
+          expect(StatusGraphQueries::FindStatuses).not_to receive(:call)
           get '/api/v1/statuses', headers: headers, params: { id: [123, 456, 789] }
 
           expect(response)
