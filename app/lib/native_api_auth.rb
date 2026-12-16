@@ -16,16 +16,9 @@ module NativeApiAuth
   private_constant :ACCOUNT_LOOKUP_PATH, :ACCOUNT_LOOKUP_QUERY
   ACCOUNT_SAFETY_INDEX_PATHS = { '/api/v1/mutes' => 'api/v1/mutes', '/api/v1/blocks' => 'api/v1/blocks' }.freeze
   ACCOUNT_SAFETY_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|since_id)=[1-9][0-9]{0,18})\z/
-  private_constant :ACCOUNT_SAFETY_INDEX_PATHS, :ACCOUNT_SAFETY_INDEX_QUERY
-  FAVOURITES_INDEX_PATH = '/api/v1/favourites'
   FAVOURITES_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})\z/
-  private_constant :FAVOURITES_INDEX_PATH, :FAVOURITES_INDEX_QUERY
-  TRENDING_TAGS_PATH = '/api/v1/trends/tags'
-  TRENDING_TAGS_QUERY = /\A(?:limit=[1-9][0-9]?(?:&offset=[1-9][0-9]{0,8})?|offset=[1-9][0-9]{0,8})\z/
-  private_constant :TRENDING_TAGS_PATH, :TRENDING_TAGS_QUERY
-  TRENDING_LINKS_PATH = '/api/v1/trends/links'
-  TRENDING_LINKS_QUERY = /\A(?:limit=[1-9][0-9]?(?:&offset=[1-9][0-9]{0,8})?|offset=[1-9][0-9]{0,8})\z/
-  private_constant :TRENDING_LINKS_PATH, :TRENDING_LINKS_QUERY
+  TRENDS_QUERY = /\A(?:limit=[1-9][0-9]?(?:&offset=[1-9][0-9]{0,8})?|offset=[1-9][0-9]{0,8})\z/
+  private_constant :ACCOUNT_SAFETY_INDEX_PATHS, :ACCOUNT_SAFETY_INDEX_QUERY, :FAVOURITES_INDEX_QUERY, :TRENDS_QUERY
   SEARCH_PATH = '/api/v2/search'
   SEARCH_TERM = /[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}/
   SEARCH_TYPE = /(?:accounts|statuses|hashtags)/
@@ -338,13 +331,33 @@ module NativeApiAuth
   end
 
   def account_safety_index_request?(request)
+    controller = ACCOUNT_SAFETY_INDEX_PATHS[request.get_header('PATH_INFO')]
+    return false unless controller
+
+    index_request?(request, controller, ACCOUNT_SAFETY_INDEX_QUERY, 38)
+  end
+
+  def favourites_index_request?(request)
+    index_request?(request, 'api/v1/favourites', FAVOURITES_INDEX_QUERY, 38)
+  end
+
+  def trending_tags_request?(request)
+    index_request?(request, 'api/v1/trends/tags', TRENDS_QUERY, 25)
+  end
+
+  def trending_links_request?(request)
+    index_request?(request, 'api/v1/trends/links', TRENDS_QUERY, 25)
+  end
+
+  # Both throttle and controller must agree on the original request. Only
+  # these four index predicates accept unsigned, unencoded numeric options.
+  def index_request?(request, controller, pattern, max_bytes)
     path = request.get_header('PATH_INFO')
-    controller = ACCOUNT_SAFETY_INDEX_PATHS[path]
-    return false unless controller && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless path == "/#{controller}" && request.get_header('HTTP_AUTHORIZATION') && request.get?
     return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
 
     query = request.get_header('QUERY_STRING').to_s
-    return false unless query.empty? || (query.bytesize <= 38 && query.ascii_only? && ACCOUNT_SAFETY_INDEX_QUERY.match?(query))
+    return false unless query.empty? || (query.bytesize <= max_bytes && query.ascii_only? && pattern.match?(query))
 
     target = query.empty? ? path : "#{path}?#{query}"
     original = request.get_header('ORIGINAL_FULLPATH')
@@ -358,67 +371,7 @@ module NativeApiAuth
     request.path_parameters == { controller:, action: 'index' } &&
       request.request_parameters.empty? && request.query_parameters == options
   end
-
-  def favourites_index_request?(request)
-    path = request.get_header('PATH_INFO')
-    return false unless path == FAVOURITES_INDEX_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
-    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
-
-    query = request.get_header('QUERY_STRING').to_s
-    return false unless query.empty? || (query.bytesize <= 38 && query.ascii_only? && FAVOURITES_INDEX_QUERY.match?(query))
-
-    target = query.empty? ? path : "#{path}?#{query}"
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
-    return false unless canonical_bodyless_bearer?(request)
-
-    options = query.split('&').to_h { |pair| pair.split('=', 2) }
-    return false if options.values.any? { |value| value.to_i >= 2**63 }
-    return true unless request.respond_to?(:path_parameters)
-
-    request.path_parameters == { controller: 'api/v1/favourites', action: 'index' } &&
-      request.request_parameters.empty? && request.query_parameters == options
-  end
-
-  def trending_tags_request?(request)
-    path = request.get_header('PATH_INFO')
-    return false unless path == TRENDING_TAGS_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
-    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
-
-    query = request.get_header('QUERY_STRING').to_s
-    return false unless query.empty? || (query.bytesize <= 25 && query.ascii_only? && TRENDING_TAGS_QUERY.match?(query))
-
-    target = query.empty? ? path : "#{path}?#{query}"
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
-    return false unless canonical_bodyless_bearer?(request)
-
-    options = query.split('&').to_h { |pair| pair.split('=', 2) }
-    return true unless request.respond_to?(:path_parameters)
-
-    request.path_parameters == { controller: 'api/v1/trends/tags', action: 'index' } &&
-      request.request_parameters.empty? && request.query_parameters == options
-  end
-
-  def trending_links_request?(request)
-    path = request.get_header('PATH_INFO')
-    return false unless path == TRENDING_LINKS_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
-    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
-
-    query = request.get_header('QUERY_STRING').to_s
-    return false unless query.empty? || (query.bytesize <= 25 && query.ascii_only? && TRENDING_LINKS_QUERY.match?(query))
-
-    target = query.empty? ? path : "#{path}?#{query}"
-    original = request.get_header('ORIGINAL_FULLPATH')
-    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
-    return false unless canonical_bodyless_bearer?(request)
-
-    options = query.split('&').to_h { |pair| pair.split('=', 2) }
-    return true unless request.respond_to?(:path_parameters)
-
-    request.path_parameters == { controller: 'api/v1/trends/links', action: 'index' } &&
-      request.request_parameters.empty? && request.query_parameters == options
-  end
+  private_class_method :index_request?
 
   def search_request?(request)
     return false unless request.get_header('PATH_INFO') == SEARCH_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
@@ -527,10 +480,6 @@ module NativeApiAuth
     return true unless request.respond_to?(:request_parameters)
 
     request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - (%i(controller action) + route_keys)).empty?
-  end
-
-  def canonical_read_bearer?(request)
-    canonical_bodyless_bearer?(request)
   end
 
   def canonical_bodyless_bearer?(request)
