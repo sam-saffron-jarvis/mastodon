@@ -532,69 +532,33 @@ RSpec.describe User do
     end
   end
 
-  describe '#disable_otp_login!' do
-    describe 'when user has OTP enabled' do
-      let(:user) do
-        Fabricate(
-          :user,
-          otp_required_for_login: true,
-          otp_secret: 'oldotpcode'
-        )
-      end
+  describe 'disabling OTP' do
+    it 'uses the locked key set and preserves unrelated changes made by another request', :aggregate_failures do
+      user = Fabricate(:user, otp_required_for_login: true, otp_secret: 'oldotpcode', otp_backup_codes: %w(backup))
+      stale = described_class.find(user.id)
+      stale.preload_security_keys([])
+      user.update!(locale: 'fr')
+      key = Fabricate(:webauthn_credential, user_id: user.id)
 
-      it 'saves false for otp_required_for_login' do
-        user.disable_otp_login!
+      expect(UserSecurity::TwoFactorSettings.disable_otp!(stale)).to eq(:otp_disabled)
 
-        expect(user.reload.otp_required_for_login).to be false
-      end
-
-      it 'saves nil for otp_secret' do
-        user.disable_otp_login!
-
-        expect(user.reload.otp_secret).to be_nil
-      end
+      expect(stale).to have_attributes(otp_enabled?: false, otp_secret: nil)
+      expect(user.reload).to have_attributes(otp_enabled?: false, otp_secret: nil, otp_backup_codes: %w(backup), locale: 'fr')
+      expect(user.registered_security_keys).to eq([key])
     end
 
-    describe 'when user does not have OTP enabled' do
-      let(:user) do
-        Fabricate(
-          :user,
-          otp_required_for_login: false,
-          otp_secret: nil
-        )
-      end
+    it 'clears recovery codes when OTP was the last second factor', :aggregate_failures do
+      user = Fabricate(:user, otp_required_for_login: true, otp_secret: 'oldotpcode', otp_backup_codes: %w(backup))
 
-      it 'does not change for otp_required_for_login' do
-        user.disable_otp_login!
-
-        expect(user.reload.otp_required_for_login).to be false
-      end
-
-      it 'does not change for otp_secret' do
-        user.disable_otp_login!
-
-        expect(user.reload.otp_secret).to be_nil
-      end
-    end
-  end
-
-  describe '#disable_two_factor!' do
-    it 'saves false for otp_required_for_login' do
-      user = Fabricate.build(:user, otp_required_for_login: true)
-      user.disable_two_factor!
-      expect(user.reload.otp_required_for_login).to be false
+      expect(UserSecurity::TwoFactorSettings.disable_otp!(user)).to eq(:two_factor_disabled)
+      expect(user.reload).to have_attributes(otp_enabled?: false, otp_secret: nil, otp_backup_codes: [])
     end
 
-    it 'saves nil for otp_secret' do
-      user = Fabricate.build(:user, otp_secret: 'oldotpcode')
-      user.disable_two_factor!
-      expect(user.reload.otp_secret).to be_nil
-    end
+    it 'leaves stored settings alone when OTP is already disabled', :aggregate_failures do
+      user = Fabricate(:user, otp_required_for_login: false, otp_backup_codes: %w(backup))
 
-    it 'saves cleared otp_backup_codes' do
-      user = Fabricate.build(:user, otp_backup_codes: %w(dummy dummy))
-      user.disable_two_factor!
-      expect(user.reload.otp_backup_codes.empty?).to be true
+      expect(UserSecurity::TwoFactorSettings.disable_otp!(user)).to be_nil
+      expect(user.reload).to have_attributes(otp_enabled?: false, otp_secret: nil, otp_backup_codes: %w(backup))
     end
   end
 
@@ -1141,13 +1105,13 @@ RSpec.describe User do
     it 'clears the latest credentials and OTP state even when the caller was hydrated earlier', :aggregate_failures do
       user = Fabricate(:user)
       stale = described_class.find(user.id)
-      user.update!(otp_required_for_login: true, otp_secret: User.generate_otp_secret)
+      user.update!(otp_required_for_login: true, otp_secret: User.generate_otp_secret, otp_backup_codes: %w(backup))
       Fabricate(:webauthn_credential, user_id: user.id)
 
-      stale.disable_two_factor!
+      UserSecurity::TwoFactorSettings.disable_all!(stale)
 
-      expect(user.reload.otp_enabled?).to be false
-      expect(user.otp_secret).to be_nil
+      expect(stale).to have_attributes(otp_enabled?: false, otp_secret: nil, otp_backup_codes: [])
+      expect(user.reload).to have_attributes(otp_enabled?: false, otp_secret: nil, otp_backup_codes: [])
       expect(user.registered_security_keys).to be_empty
     end
   end
@@ -1171,6 +1135,20 @@ RSpec.describe User do
       end.to raise_error(IOError, 'recovery code write interrupted')
       expect(owner.reload.registered_security_keys).to be_empty
       expect(owner.otp_backup_codes).to be_blank
+    end
+
+    it 'restores the last key and recovery codes if clearing them does not complete', :aggregate_failures do
+      owner.update!(otp_required_for_login: false, otp_backup_codes: %w(backup))
+      key = Fabricate(:webauthn_credential, user_id: owner.id)
+      allow(UserPersistence::Queries::Update).to receive(:call).and_wrap_original do |query, database, **binds|
+        query.call(database, **binds)
+        raise IOError, 'two-factor update interrupted'
+      end
+
+      expect do
+        with_standalone_writer { UserSecurity::SecurityKeys.remove(owner, key.id) }
+      end.to raise_error(IOError, 'two-factor update interrupted')
+      expect(owner.reload).to have_attributes(otp_backup_codes: %w(backup), registered_security_keys: [key])
     end
 
     it 'changes a single user preference without changing stored two-factor material', :aggregate_failures do

@@ -68,7 +68,7 @@ module UserSecurity::SecurityKeys
               elsif owner.otp_enabled?
                 :webauthn_disabled
               else
-                owner.disable_two_factor!
+                UserSecurity::TwoFactorSettings.clear_locked_otp!(owner, keep_recovery_codes: false)
                 :two_factor_disabled
               end
       Removal.new(credential: key, event:)

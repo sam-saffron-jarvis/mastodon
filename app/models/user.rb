@@ -1233,37 +1233,11 @@ class User
 
   def two_factor_enabled? = otp_required_for_login? || webauthn_enabled?
 
-  def disable_otp_login!
-    return unless otp_required_for_login?
-
-    self.otp_required_for_login = false
-    self.otp_secret = nil
-    save!
-  end
-
-  def disable_two_factor!
-    return persist_disabled_two_factor! if new_record?
-
-    disabled = UserSecurity.with_lock(id) do
-      user = self.class.find(id)
-      WebauthnCredential.remove_all_for_user(id)
-      user.persist_disabled_two_factor!
-      user
-    end
+  def apply_saved_two_factor_settings(owner)
     %w(otp_required_for_login otp_secret otp_backup_codes updated_at).each do |attribute|
-      self[attribute] = @original_attributes[attribute] = disabled[attribute]
+      self[attribute] = @original_attributes[attribute] = owner[attribute]
     end
-    @preloaded[:webauthn_credentials] = []
-    true
   end
-
-  def persist_disabled_two_factor!
-    self.otp_required_for_login = false
-    self.otp_secret = nil
-    self.otp_backup_codes = [] if otp_backup_codes
-    save!
-  end
-  protected :persist_disabled_two_factor!
 
   def invite_code=(code)
     self.invite = Invite.lookup_code(code) if code.present?
