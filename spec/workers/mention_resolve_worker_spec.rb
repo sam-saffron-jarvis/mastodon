@@ -15,6 +15,21 @@ RSpec.describe MentionResolveWorker do
       end
     end
 
+    context 'with a previously silent mention' do
+      let(:status) { Fabricate(:status) }
+      let(:status_id) { status.id }
+      let(:recipient) { Fabricate(:remote_account, uri: uri) }
+
+      it 'reactivates the existing mention without loading the post’s other mentions', :aggregate_failures do
+        mention = Fabricate(:mention, status: status, account: recipient, silent: true)
+        other = Fabricate(:mention, status: status, silent: true)
+        expect(StatusGraphQueries::MentionsForStatus).not_to receive(:call)
+
+        expect { subject }.to change { mention.reload.silent? }.from(true).to(false)
+        expect(other.reload).to be_silent
+      end
+    end
+
     context 'with a valid user' do
       let(:status) { Fabricate(:status) }
       let(:status_id) { status.id }

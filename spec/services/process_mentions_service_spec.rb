@@ -15,6 +15,15 @@ RSpec.describe ProcessMentionsService do
     expect { subject.call(status) }.not_to change { status.reload.updated_at }
   end
 
+  it 'silences a removed mention without losing the previous recipient’s row', :aggregate_failures do
+    status = Fabricate(:status, account: account, text: 'No mentions now')
+    mention = Fabricate(:mention, status: status, silent: false)
+
+    expect { subject.call(status.reload) }.to change { mention.reload.silent? }.from(false).to(true)
+    expect(status.reload.active_mentions).to be_empty
+    expect(status.mentions.map(&:id)).to eq([mention.id])
+  end
+
   context 'when mentions contain blocked accounts' do
     let!(:non_blocked_account)          { Fabricate(:account) }
     let!(:individually_blocked_account) { Fabricate(:account) }

@@ -303,36 +303,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
       nil
     end
 
-    current_account_ids = currently_mentioned_account_ids.compact.uniq
-    existing_mentions = @status.mentions
-    mentions_by_account_id = existing_mentions.index_by(&:account_id)
-    updated_mentions = existing_mentions.dup
-
-    current_account_ids.each do |account_id|
-      if (mention = mentions_by_account_id[account_id])
-        next unless mention.silent?
-
-        mention.silent = false
-        mention.save!
-      else
-        mention = Mention.new(status_id: @status.id, account_id: account_id, silent: false)
-        mention.save!
-        updated_mentions << mention
-      end
-    end
-
-    # If previous mentions are no longer contained in the text, convert them
-    # to silent mentions, since withdrawing access from someone who already
-    # received a notification might be more confusing
-    existing_mentions.each do |mention|
-      next if current_account_ids.include?(mention.account_id) || mention.silent?
-
-      mention.silent = true
-      mention.save!
-    end
-
-    @status.preload_mentions(updated_mentions)
-    @status.preload_active_mentions(updated_mentions.reject(&:silent?))
+    Posting::Mentions.replace_from_federation(@status, currently_mentioned_account_ids)
 
     # Queue unresolved mentions for later
     unresolved_mentions.uniq.each do |uri|

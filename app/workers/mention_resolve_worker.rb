@@ -16,15 +16,7 @@ class MentionResolveWorker
 
     return if account.nil?
 
-    existing = status.mentions.find { |mention| mention.account_id == account.id }
-    if existing
-      if existing.silent?
-        existing.silent = false
-        existing.save!
-      end
-    else
-      Mention.create!(status_id: status.id, account_id: account.id, silent: false)
-    end
+    Posting::Mentions.resolve_recipient(status, account.id)
   rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e

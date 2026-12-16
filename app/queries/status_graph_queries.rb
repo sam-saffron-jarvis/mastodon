@@ -503,11 +503,6 @@ module StatusGraphQueries
     SELECT * FROM media_attachments WHERE account_id = :account_id ORDER BY id ASC
   SQL
 
-  SilenceMentions = exec <<~SQL
-    UPDATE mentions SET silent = TRUE, updated_at = :updated_at
-    WHERE id = ANY(:ids::bigint[]) AND NOT silent
-  SQL
-
   MentionExistsForAccount = value <<~SQL
     SELECT EXISTS (SELECT 1 FROM mentions WHERE account_id = :account_id AND status_id = :status_id AND NOT silent)
   SQL

@@ -391,7 +391,7 @@ module Mastodon
         StatusGraphQueries::UnattachedMediaForAccount[lock]
         StatusGraphQueries::AccountMediaForUpdate[lock]
         StatusGraphQueries::AttachMediaAttachment[timestamp] StatusGraphQueries::AttachMediaAttachmentsByIds
-        StatusGraphQueries::SilenceMentions Posting::TaggedCollections::Queries::DeleteByIds
+        Posting::Mentions::Queries::Silence Posting::TaggedCollections::Queries::DeleteByIds
         NativeFeaturedTagQueries::Insert NativeFeaturedTagQueries::InsertAll NativeFeaturedTagQueries::UpdateName
         NativeFeaturedTagQueries::Destroy NativeFeaturedTagQueries::IncrementFor
         NativeFeaturedTagQueries::DecrementCount NativeFeaturedTagQueries::DecrementCountAndClearLastStatus

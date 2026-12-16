@@ -14,7 +14,7 @@ class ProcessMentionsService < BaseService
 
     Status.write do |_db|
       scan_text!
-      assign_mentions!
+      Posting::Mentions.reconcile_scan(@status, previous: @previous_mentions, current: @current_mentions)
     end
   end
 
@@ -59,57 +59,6 @@ class ProcessMentionsService < BaseService
 
   def build_mention(mentioned_account)
     @status.build_mention(account: mentioned_account, silent: false)
-  end
-
-  def assign_mentions!
-    unless @current_mentions.empty?
-      mentioned_domains = @current_mentions.filter_map { |m| m.account.domain }.uniq
-      blocked_domains = Set.new(mentioned_domains.empty? ? [] : blocked_domains_for(mentioned_domains))
-      mentioned_account_ids = @current_mentions.map(&:account_id)
-      blocked_account_ids = Set.new(blocked_account_ids_for(mentioned_account_ids))
-
-      dropped_mentions, @current_mentions = @current_mentions.partition do |mention|
-        blocked_account_ids.include?(mention.account_id) || blocked_domains.include?(mention.account.domain)
-      end
-      dropped_mentions.each do |mention|
-        if mention.persisted?
-          mention.destroy
-        else
-          mention.mark_destroyed
-        end
-      end
-    end
-
-    unless @status.persisted?
-      @status.mentions = @current_mentions.uniq
-      return
-    end
-
-    @current_mentions.each do |mention|
-      mention.status_id = @status.id
-      mention.save! if mention.new_record? || mention.silent == false
-    end
-
-    removed_mentions = @previous_mentions - @current_mentions
-    silence_mentions(removed_mentions) unless removed_mentions.empty?
-    @status.reset_mentions
-  end
-
-  def blocked_domains_for(domains)
-    AccountDomainBlock.blocked_domains(@status.account_id, domains)
-  end
-
-  def blocked_account_ids_for(account_ids)
-    Block.blocked_ids(@status.account_id, account_ids)
-  end
-
-  def silence_mentions(mentions)
-    ids = mentions.filter_map(&:id)
-    return if ids.empty?
-
-    Status.write do |db|
-      StatusGraphQueries::SilenceMentions.call(db, ids: ids, updated_at: Time.now.utc.floor(6))
-    end
   end
 
   def mention_undeliverable?(mentioned_account)
