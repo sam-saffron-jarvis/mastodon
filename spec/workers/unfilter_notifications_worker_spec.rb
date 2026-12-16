@@ -79,6 +79,14 @@ RSpec.describe UnfilterNotificationsWorker do
 
       it_behaves_like 'shared behavior'
 
+      it 'merges direct mentions by account ID without loading either account' do
+        expect(Account).not_to receive(:instantiate)
+
+        subject
+
+        expect(conversation_status_ids).to include(private_message.id)
+      end
+
       it 'merges newest notification first across batches before pushing the merged event', :aggregate_failures do
         stub_const('UnfilterNotificationsWorker::BATCH_SIZE', 1)
         initial = private_message
@@ -112,6 +120,15 @@ RSpec.describe UnfilterNotificationsWorker do
       it 'runs without error for missing sender' do
         expect { worker.perform(recipient.id, nil) }
           .to_not raise_error
+      end
+
+      it 'does not mark a merge complete when the queued sender is missing' do
+        redis.set("notification_unfilter_jobs:#{recipient.id}", 1)
+        missing_sender_id = (2**63) - 1
+
+        expect { worker.perform(recipient.id, missing_sender_id) }
+          .not_to change { redis.get("notification_unfilter_jobs:#{recipient.id}") }
+        expect(stored_notifications(recipient).map(&:filtered)).to all(be(true))
       end
 
       it 'runs without error for missing recipient' do

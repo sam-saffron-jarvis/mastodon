@@ -40,7 +40,7 @@ RSpec.describe AccountConversation do
       status = Fabricate(:status, account: alice, visibility: :direct)
       status.build_mention(account: bob).save!
 
-      conversation = described_class.add_status(alice, status)
+      conversation = described_class.add_status(alice.id, status)
 
       expect(conversation.participant_accounts).to include(bob)
       expect(conversation.last_status).to eq status
@@ -54,7 +54,7 @@ RSpec.describe AccountConversation do
       status = Fabricate(:status, account: bob, visibility: :direct, thread: last_status)
       status.build_mention(account: alice).save!
 
-      new_conversation = described_class.add_status(alice, status)
+      new_conversation = described_class.add_status(alice.id, status)
 
       expect(new_conversation.id).to eq conversation.id
       expect(new_conversation.participant_accounts).to include(bob)
@@ -65,10 +65,10 @@ RSpec.describe AccountConversation do
     it 'does not append the same direct message twice or modify a different recipient’s entry' do
       status = Fabricate(:status, account: alice, visibility: :direct)
       status.build_mention(account: bob).save!
-      other = described_class.add_status(bob, status)
-      entry = described_class.add_status(alice, status)
+      other = described_class.add_status(bob.id, status)
+      entry = described_class.add_status(alice.id, status)
 
-      expect(described_class.add_status(alice, status)).to eq(entry)
+      expect(described_class.add_status(alice.id, status)).to eq(entry)
       expect(entry.reload).to have_attributes(status_ids: [status.id], lock_version: 0, unread: false)
       expect(other.reload).to have_attributes(status_ids: [status.id], lock_version: 0, unread: true)
     end
@@ -81,7 +81,7 @@ RSpec.describe AccountConversation do
       status.build_mention(account: alice).save!
       status.build_mention(account: mark).save!
 
-      new_conversation = described_class.add_status(alice, status)
+      new_conversation = described_class.add_status(alice.id, status)
 
       expect(new_conversation.id).to_not eq conversation.id
       expect(new_conversation.participant_accounts).to include(bob, mark)

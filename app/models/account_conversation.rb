@@ -163,14 +163,14 @@ class AccountConversation
       end
     end
 
-    def add_status(recipient, status)
-      participants = participants_from_status(recipient, status)
-      conversation = matching_conversation(recipient.id, status.conversation_id, participants) ||
-                     new(account: recipient, conversation_id: status.conversation_id, participant_account_ids: participants)
+    def add_status(account_id, status)
+      participants = participants_from_status(account_id, status)
+      conversation = matching_conversation(account_id, status.conversation_id, participants) ||
+                     new(account_id:, conversation_id: status.conversation_id, participant_account_ids: participants)
       return conversation if conversation.status_ids.include?(status.id)
 
       conversation.status_ids = conversation.status_ids + [status.id]
-      conversation.unread = status.account_id != recipient.id
+      conversation.unread = status.account_id != account_id
       conversation.save
       conversation
     rescue Mastodon::Persistence::StaleObjectError
@@ -178,7 +178,7 @@ class AccountConversation
     end
 
     def remove_status(recipient, status)
-      conversation = matching_conversation(recipient.id, status.conversation_id, participants_from_status(recipient, status))
+      conversation = matching_conversation(recipient.id, status.conversation_id, participants_from_status(recipient.id, status))
       return if conversation.nil?
 
       conversation.status_ids = conversation.status_ids - [status.id]
@@ -201,8 +201,8 @@ class AccountConversation
       instantiate(row.to_h) if row
     end
 
-    def participants_from_status(recipient, status)
-      ((status.active_mentions.map(&:account_id) + [status.account_id]).uniq - [recipient.id]).sort
+    def participants_from_status(account_id, status)
+      ((status.active_mentions.map(&:account_id) + [status.account_id]).uniq - [account_id]).sort
     end
   end
 

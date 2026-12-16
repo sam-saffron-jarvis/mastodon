@@ -23,6 +23,11 @@ module NotificationDelivery
         AND filtered = true
     SQL
 
+    MergeAccountsExist = value <<~SQL
+      SELECT EXISTS (SELECT 1 FROM accounts WHERE id = :account_id)
+         AND EXISTS (SELECT 1 FROM accounts WHERE id = :from_account_id) AS both_present
+    SQL
+
     # Select direct-mention occurrences in notification order, not status order.
     DirectMentionBatch = many <<~SQL
       SELECT n.id, m.status_id

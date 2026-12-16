@@ -7,28 +7,34 @@ class UnfilterNotificationsWorker
   BATCH_SIZE = 1_000
 
   def perform(account_id, from_account_id)
-    @from_account = Account.find_by(id: from_account_id)
-    @recipient    = Account.find_by(id: account_id)
+    account_id = Account.cast_id(account_id)
+    from_account_id = Account.cast_id(from_account_id)
+    return unless account_id && from_account_id
 
-    return if @from_account.nil? || @recipient.nil?
+    pair = { account_id:, from_account_id: }
+    return unless Notification.read { |db| NotificationDelivery::Queries::MergeAccountsExist.call(db, **pair) }
 
-    push_to_conversations!
-    unfilter_notifications!
-    decrement_worker_count!
+    merge_conversations(**pair)
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      NotificationDelivery::Queries::UnfilterForSender.call(db, **pair)
+    end
+
+    remaining = redis.decr("notification_unfilter_jobs:#{account_id}")
+    NotificationDelivery::Stream.publish(account_id, :notifications_merged) { '1' } if remaining <= 0
   end
 
   private
 
-  def push_to_conversations!
+  def merge_conversations(account_id:, from_account_id:)
     before_id = nil
     loop do
-      rows = direct_mention_batch(before_id)
+      rows = direct_mention_batch(account_id:, from_account_id:, before_id:)
       break if rows.empty?
 
       statuses = Status.find_many(rows.map(&:status_id).uniq).index_by(&:id)
       rows.each do |row|
         status = statuses[row.status_id]
-        AccountConversation.add_status(@recipient, status) if status
+        AccountConversation.add_status(account_id, status) if status
       end
       break if rows.size < BATCH_SIZE
 
@@ -36,24 +42,13 @@ class UnfilterNotificationsWorker
     end
   end
 
-  def direct_mention_batch(before_id)
+  def direct_mention_batch(account_id:, from_account_id:, before_id:)
     query = NotificationDelivery::Queries::DirectMentionBatch
-    binds = { account_id: @recipient.id, from_account_id: @from_account.id, limit: BATCH_SIZE }
+    binds = { account_id:, from_account_id:, limit: BATCH_SIZE }
     if before_id
       query = query.variant(:before)
       binds[:before_id] = before_id
     end
     Notification.read { |db| query.call(db, **binds) }
-  end
-
-  def unfilter_notifications!
-    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
-      NotificationDelivery::Queries::UnfilterForSender.call(db, account_id: @recipient.id, from_account_id: @from_account.id)
-    end
-  end
-
-  def decrement_worker_count!
-    value = redis.decr("notification_unfilter_jobs:#{@recipient.id}")
-    NotificationDelivery::Stream.publish(@recipient.id, :notifications_merged) { '1' } if value <= 0
   end
 end

@@ -172,7 +172,7 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_conversation!
-    AccountConversation.add_status(@account, @status) unless update?
+    AccountConversation.add_status(@account.id, @status) unless update?
   end
 
   def warm_payload_cache!

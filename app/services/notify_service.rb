@@ -69,7 +69,7 @@ class NotifyService < BaseService
     end
 
     if notification.type == :mention && notification.target_status.direct_visibility?
-      AccountConversation.add_status(recipient, notification.target_status)
+      AccountConversation.add_status(recipient.id, notification.target_status)
     end
 
     online = stream.subscribed?(recipient.id) || subscriptions.any?
