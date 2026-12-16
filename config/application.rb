@@ -411,9 +411,9 @@ module Mastodon
         UserRegistration::Queries::EraseInactiveSignupIps
         UserSecurity::Queries::ConsumeOtp UserSecurity::Queries::ConsumeOtpBackupCode
         UserSecurity::Queries::LockUser
-        UserQueries::Insert
-        UserQueries::InsertWithId
-        UserQueries::UpdateAll
+        UserPersistence::Queries::Insert
+        UserPersistence::Queries::InsertWithId
+        UserPersistence::Queries::Update
         UserQueries::Delete
         UserRegistration::Queries::LockExpiredRegistrations
         IdentityQueries::Insert

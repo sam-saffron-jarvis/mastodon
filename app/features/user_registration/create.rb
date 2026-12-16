@@ -30,14 +30,7 @@ module UserRegistration::Create
       user.prepare_for_validation if user.password.present? && user.password_required?
       return if validate && !user.valid?(:create)
 
-      binds = user.attributes_for_database
-      user.class.write do |db|
-        if user.id.present?
-          UserQueries::InsertWithId.call(db, **binds)
-        else
-          UserQueries::Insert.call(db, **binds.except(:id))
-        end
-      end
+      user.class.write { |db| UserPersistence::Rows.insert(db, user) }
     end
 
     def save_account(user)

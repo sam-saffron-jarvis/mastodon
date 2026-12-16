@@ -120,8 +120,6 @@ class User
   attribute :webauthn_id, :string
 
   COLUMN_NAMES = attribute_names.freeze
-  # The prepared update uses a field mask; unused parameters need no value.
-  EMPTY_UPDATE_BINDS = (COLUMN_NAMES - %w(id created_at)).map(&:to_sym).index_with(nil).freeze
 
   # Registration form attributes are not written to or hydrated from users.
   attribute :external, :boolean, default: false
@@ -607,7 +605,7 @@ class User
     COLUMN_NAMES.index_with { |name| @attributes[name].value_before_type_cast }
   end
 
-  def attributes_for_database(columns = COLUMN_NAMES)
+  def attributes_for_database(columns)
     columns.to_h { |column| [column.to_sym, raw_attribute(column)] }
   end
 
@@ -778,7 +776,7 @@ class User
     return false unless persisted?
 
     columns = attributes.keys.map(&:to_s)
-    raise ArgumentError, 'unsupported user column' unless (columns - (COLUMN_NAMES - %w(id created_at))).empty?
+    UserPersistence::Rows.check_update_columns!(columns)
     return true if columns.empty?
 
     assign_attributes(attributes)
@@ -1010,11 +1008,7 @@ class User
   def persist_update(columns)
     raise ArgumentError, 'cannot change the ID of a persisted user' if will_save_change_to_id?
 
-    binds = EMPTY_UPDATE_BINDS.merge(attributes_for_database(columns), id: id)
-    binds[:updated_at] = binds[:updated_at]&.floor(6)
-    self.class.write do |db|
-      UserQueries::UpdateAll.call(db, **binds, changed: columns, expected_reset_token: @expected_reset_token)
-    end
+    self.class.write { |db| UserPersistence::Rows.update(db, self, columns, expected_reset_token: @expected_reset_token) }
   end
   private :persist_update
 

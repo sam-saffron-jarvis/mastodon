@@ -51,12 +51,12 @@ RSpec.describe User do
     user = Fabricate(:user, locale: 'en').reload
     user.locale = 'fr'
 
-    allow(UserQueries::UpdateAll).to receive(:call).and_call_original
+    allow(UserPersistence::Queries::Update).to receive(:call).and_call_original
     events = capture_notifications('sql.qsql') do
       expect(user.update_column(:disabled, true)).to be true
     end
-    expect(events.map { |event| event.payload[:label] }).to eq(['UserQueries::UpdateAll'])
-    expect(UserQueries::UpdateAll).to have_received(:call).with(anything, hash_including(changed: ['disabled'], disabled: true, locale: nil, encrypted_password: nil))
+    expect(events.map { |event| event.payload[:label] }).to eq(['UserPersistence::Queries::Update'])
+    expect(UserPersistence::Queries::Update).to have_received(:call).with(anything, hash_including(changed: ['disabled'], disabled: true, locale: nil, encrypted_password: nil))
     expect(user.saved_changes).to eq('disabled' => [false, true])
     expect(user.will_save_change_to_locale?).to be true
     expect(described_class.find(user.id).locale).to eq('en')
@@ -67,6 +67,18 @@ RSpec.describe User do
     expect(user.saved_change_to_locale?).to be true
     expect(user.will_save_change_to_locale?).to be false
     expect(user.reload).to have_attributes(locale: 'fr', time_zone: 'UTC', disabled: true)
+  end
+
+  it 'does not let a stale password reset overwrite a newer reset token or the password', :aggregate_failures do
+    user = Fabricate(:user)
+    user.update_columns(reset_password_token: 'first_digest', reset_password_sent_at: Time.current)
+    stale = described_class.find(user.id)
+    digest = stale.encrypted_password
+    user.update_column(:reset_password_token, 'new_digest')
+
+    expect(stale.reset_password('replacement-password', 'replacement-password', expected_token: stale.reset_password_token)).to be false
+    expect(stale.errors.of_kind?(:reset_password_token, :invalid)).to be true
+    expect(user.reload).to have_attributes(reset_password_token: 'new_digest', encrypted_password: digest)
   end
 
   describe 'Associations' do
@@ -1120,7 +1132,7 @@ RSpec.describe User do
 
     it 'rolls back enrollment when the recovery code write does not complete', :aggregate_failures do
       key = Fabricate.build(:webauthn_credential, user_id: owner.id)
-      allow(UserQueries::UpdateAll).to receive(:call).and_wrap_original do |query, database, **binds|
+      allow(UserPersistence::Queries::Update).to receive(:call).and_wrap_original do |query, database, **binds|
         query.call(database, **binds)
         raise IOError, 'recovery code write interrupted'
       end
