@@ -34,7 +34,11 @@ class StatusRelationshipsPresenter
       conversation_ids    = statuses.flat_map { |s| [s.proper.conversation_id, s.proper.quote&.quoted_status&.conversation_id] }.uniq.compact
       pinnable_status_ids = statuses.flat_map { |s| [s.proper, s.proper.quote&.quoted_status] }.compact.filter_map { |s| s.id if s.account_id == current_account_id && PINNABLE_VISIBILITIES.include?(s.visibility) }
 
-      @filters_map = build_filters_map(statuses.flat_map { |s| [s, s.proper.quote&.quoted_status] }.compact.uniq, current_account_id).merge(options[:filters_map] || {})
+      # The page and a quote can represent the same post with different
+      # classes. Keep the first snapshot in page order, as for two Statuses.
+      inputs = statuses.flat_map { |s| [s, s.proper.quote&.quoted_status] }.compact
+      inputs = inputs.uniq { |post| post.id || post }
+      @filters_map = build_filters_map(inputs, current_account_id).merge(options[:filters_map] || {})
       flags = if batch_flags
                 load_flags(status_ids, conversation_ids, pinnable_status_ids, current_account_id)
               else
@@ -67,14 +71,18 @@ class StatusRelationshipsPresenter
   end
 
   def preload_quote_author_relations!(viewer)
-    if @batch_flags && viewer.id == @current_account_id
-      # As in the original serializer, this happens on the rendering role,
-      # not on a replica used to choose the page.
-      @quote_author_relations ||= load_quote_author_relations(viewer.id, authoring_accounts.map(&:id), authoring_accounts.filter_map(&:domain).uniq)
-      viewer.use_preloaded_relations!(@quote_author_relations)
-    else
-      viewer.preload_relations!(authoring_accounts.map(&:id), authoring_accounts.map(&:domain).uniq)
-    end
+    # Read on the rendering role, not on the replica that chose the page.
+    ids = @author_ids ||= authoring_accounts.map(&:id).uniq
+    domains = @author_domains ||= authoring_accounts.map(&:domain).uniq
+    relations = if @batch_flags && viewer.id == @current_account_id
+                  @quote_author_relations ||= load_quote_author_relations(viewer.id, ids, domains)
+                else
+                  viewer.relations_map(ids, domains)
+                end
+    # A nested quote can have an author outside this page. Missing from
+    # the incoming-block query does not mean that author permits access.
+    relations[:blocked_by_scope] ||= ids.to_set
+    viewer.use_preloaded_relations!(relations)
   end
 
   private

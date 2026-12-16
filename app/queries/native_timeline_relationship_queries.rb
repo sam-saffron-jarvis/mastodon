@@ -82,7 +82,7 @@ module NativeTimelineRelationshipQueries
            preloaded.id IS NOT NULL AS author_preloaded,
            EXISTS (SELECT 1 FROM mentions WHERE status_id = quoted.id AND account_id = :viewer_id) AS mentioned,
            EXISTS (
-             SELECT 1 FROM blocks WHERE account_id = preloaded.id AND target_account_id = :viewer_id
+             SELECT 1 FROM blocks WHERE account_id = author.id AND target_account_id = :viewer_id
            ) AS blocked_by_author,
            EXISTS (
              SELECT 1 FROM account_domain_blocks

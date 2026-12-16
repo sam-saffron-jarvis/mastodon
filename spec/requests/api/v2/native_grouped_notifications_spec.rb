@@ -187,6 +187,8 @@ RSpec.describe 'Grouped notification pages' do
     hidden.quoted_status.account.block!(user.account)
     pending = Fabricate(:quote, state: :pending)
     nested = Fabricate(:quote, status: visible.first.quoted_status, state: :accepted)
+    blocked = Fabricate(:quote, status: visible.last.quoted_status, state: :accepted)
+    blocked.quoted_status.account.block!(user.account)
     [*visible, hidden, pending].each { |quote| candidate_notification(user.account, :quote, quote) }
 
     batches = []
@@ -201,6 +203,7 @@ RSpec.describe 'Grouped notification pages' do
       expect(statuses.dig(quote.status_id.to_s, 'quote', 'quoted_status', 'id')).to eq(quote.quoted_status_id.to_s)
     end
     expect(statuses.dig(visible.first.status_id.to_s, 'quote', 'quoted_status', 'quote', 'quoted_status_id')).to eq(nested.quoted_status_id.to_s)
+    expect(statuses.dig(visible.last.status_id.to_s, 'quote', 'quoted_status', 'quote')).to eq('state' => 'unauthorized', 'quoted_status_id' => nil)
     expect(statuses.dig(hidden.status_id.to_s, 'quote')).to include('state' => 'unauthorized', 'quoted_status' => nil)
     expect(statuses.dig(pending.status_id.to_s, 'quote')).to include('state' => 'pending', 'quoted_status' => nil)
   end

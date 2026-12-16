@@ -41,7 +41,11 @@ class TimelineAuthor < NativeTimeline::Profile
 
   def avatar_urls = @avatar_urls ||= NativeTimeline::Assets.profile_urls(self, :avatar)
   def header_urls = @header_urls ||= NativeTimeline::Assets.profile_urls(self, :header)
-  def moved_to_account = Account.find_by(id: moved_to_account_id)
+  def moved_to_account
+    return @destination if defined?(@destination)
+
+    @destination = Account.find_by(id: moved_to_account_id) if moved?
+  end
 
   # Viewer-side lookups must honor the relations installed by the first
   # visible quote. Reverse follows use the author's ID, never the viewer map.

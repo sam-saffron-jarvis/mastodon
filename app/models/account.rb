@@ -1460,7 +1460,11 @@ class Account
   end
 
   def preloaded_relation(type, key)
-    @preloaded_relations && @preloaded_relations[type] ? @preloaded_relations[type][key].present? : yield
+    map = @preloaded_relations && @preloaded_relations[type]
+    return yield unless map
+    return yield if type == :blocked_by && (scope = @preloaded_relations[:blocked_by_scope]) && !scope.include?(key)
+
+    map[key].present?
   end
 
   # ---------------------------------------------------------------------------

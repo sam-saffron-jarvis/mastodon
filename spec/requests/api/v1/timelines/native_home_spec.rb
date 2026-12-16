@@ -55,6 +55,54 @@ RSpec.describe 'Native Home timeline' do
                                                 mentions: [include(id: target.id.to_s)], tags: [include(name: 'projection')])
   end
 
+  it 'preserves the REST tag normalization even for legacy rows' do
+    name = 'MiXeDÉ'
+    payload = Struct.new(:mentions, :quote, :poll, :attachments, :card, :tags).new(tags: [{ 'name' => name }])
+    post = TimelinePost.new(Fabricate(:status), payload, {}, render_media: false)
+    expect(post.tags.sole.name).to eq(Tag.instantiate('name' => name).name)
+  end
+
+  it 'reads a repeated author’s move destination only once per page' do
+    destination = Fabricate(:account)
+    author.update!(moved_to_account: destination)
+    posts = Fabricate.times(2, :status, account: author)
+    redis.zadd(feed_key, posts.map { |post| [post.id, post.id] })
+    allow(Account).to receive(:find_by).and_call_original
+
+    home_response({})
+
+    expect(response.parsed_body.map { |post| post.dig('account', 'moved', 'id') }).to eq([destination.id.to_s] * 2)
+    expect(Account).to have_received(:find_by).with(id: destination.id).once
+  end
+
+  it 'denies a nested quote when its own author blocks the viewer' do
+    inner = Fabricate(:status)
+    inner.account.block!(viewer)
+    middle = Fabricate(:status)
+    outer = Fabricate(:status, account: author)
+    Fabricate(:quote, status: middle, quoted_status: inner, state: :accepted)
+    Fabricate(:quote, status: outer, quoted_status: middle, state: :accepted)
+    redis.zadd(feed_key, outer.id, outer.id)
+
+    expect_home([outer.id])
+    expect(response.parsed_body.sole.dig('quote', 'quoted_status', 'quote')).to eq('state' => 'unauthorized', 'quoted_status_id' => nil)
+  end
+
+  it 'filters a projected post only once when it also appears as a quote target' do
+    inner = Fabricate(:status)
+    outer = Fabricate(:status, account: author)
+    Fabricate(:quote, status: outer, quoted_status: inner, state: :accepted)
+    redis.zadd(feed_key, [inner, outer].map { |entry| [entry.id, entry.id] })
+    seen = []
+    allow(FilterCache).to receive(:apply).and_wrap_original do |apply, filters, status|
+      seen << status.id
+      apply.call(filters, status)
+    end
+
+    home_response({})
+    expect(seen).to eq([outer.id, inner.id])
+  end
+
   it 'checks the kept bit from the payload even if a selected post was just discarded' do
     post = Fabricate(:status, account: author)
     media = Fabricate(:media_attachment, status: post, account: author)
