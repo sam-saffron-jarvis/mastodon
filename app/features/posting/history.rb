@@ -5,6 +5,10 @@ module Posting::History
     status.persisted? && Status.read { |db| Posting::Queries::HasEditHistory.call(db, status_id: status.id) }
   end
 
+  def self.capture_baseline(status)
+    capture(status, at_time: status.created_at, rate_limit: false) unless exists?(status)
+  end
+
   def self.capture(status, account_id: nil, at_time: nil, rate_limit: true)
     attachments = status.ordered_media_attachments
     StatusEdit.new(

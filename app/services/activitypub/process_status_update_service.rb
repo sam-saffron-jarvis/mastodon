@@ -46,25 +46,29 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
   def handle_explicit_update!
     last_edit_date = @status.edited_at.presence || @status.created_at
-    poll = quote = nil
+    poll = quote = revised = nil
 
     Status.transaction do
-      record_previous_edit!
+      baseline = Posting::History.capture_baseline(@status)
       update_media_attachments!
       update_interaction_policies!
       poll = apply_poll(explicit_edit: true)
       update_metadata!
       quote = Quotes::FederatedEdit.apply(@status, @status_parser)
-      update_immediate_attributes!(poll_changed: poll.changed, quote_changed: quote.changed)
+      revised = Posting::FederatedRevision.apply(@status, @status_parser, account: @account,
+                                                  graph_changed: @media_attachments_changed || poll.changed || quote.changed)
       update_counts!
-      create_edits!
+      if revised
+        baseline&.save!
+        Posting::History.record!(@status, account_id: @account.id, rate_limit: false)
+      end
     end
 
     fetch_and_verify_quote!(quote.quote, quote.approval_uri, @status_parser.quote_uri) if quote.quote.present?
     download_media_files!
     Posting::FederatedPoll.notify(@status.preloadable_poll, previous_expires_at: poll.previous_expires_at)
 
-    return unless significant_changes?
+    return unless revised
 
     reset_preview_card!
     broadcast_updates!
@@ -161,22 +165,6 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
   def apply_poll(explicit_edit:)
     parser = ActivityPub::Parser::PollParser.new(@json)
     Posting::FederatedPoll.apply(@status, account: @account, parser:, explicit_edit:)
-  end
-
-  def update_immediate_attributes!(poll_changed:, quote_changed:)
-    previous_text         = @status.text
-    previous_spoiler_text = @status.spoiler_text
-
-    @status.text         = @status_parser.processed_text
-    @status.spoiler_text = @status_parser.processed_spoiler_text
-    @status.sensitive    = @account.sensitized? || @status_parser.sensitive || false
-    @status.language     = @status_parser.language
-
-    @significant_changes = text_significantly_changed?(previous_text, @status.text) || spoiler_text_changed?(previous_spoiler_text, @status.spoiler_text) || @media_attachments_changed || poll_changed || quote_changed
-
-    @status.edited_at = @status_parser.edited_at if significant_changes?
-
-    @status.save!
   end
 
   def update_metadata!
@@ -297,17 +285,6 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     equals_or_includes_any?(@json['type'], ActivityPub::Activity::SUPPORTED_TYPES) || equals_or_includes_any?(@json['type'], ActivityPub::Activity::CONVERTED_TYPES)
   end
 
-  def record_previous_edit!
-    @previous_edit = Posting::History.capture(@status, at_time: @status.created_at, rate_limit: false) unless Posting::History.exists?(@status)
-  end
-
-  def create_edits!
-    return unless significant_changes?
-
-    @previous_edit&.save!
-    Posting::History.record!(@status, account_id: @account.id, rate_limit: false)
-  end
-
   def skip_download?
     return @skip_download if defined?(@skip_download)
 
@@ -316,20 +293,6 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
   def unsupported_media_type?(mime_type)
     mime_type.present? && !MediaAttachment.supported_mime_types.include?(mime_type)
-  end
-
-  def significant_changes?
-    @significant_changes
-  end
-
-  def text_significantly_changed?(previous_text, current_text)
-    return false if previous_text == current_text
-
-    HtmlAwareFormatter.new(previous_text.to_s, false).to_s != HtmlAwareFormatter.new(current_text.to_s, false).to_s
-  end
-
-  def spoiler_text_changed?(previous_spoiler_text, current_spoiler_text)
-    previous_spoiler_text.to_s != current_spoiler_text.to_s
   end
 
   def already_updated_more_recently?

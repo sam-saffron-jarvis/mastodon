@@ -81,6 +81,19 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       expect(TaggedCollectionResolveWorker).to have_enqueued_sidekiq_job(status.id, bogus_collection, anything)
     end
 
+    it 'records one baseline across consecutive explicit edits on the same service', :aggregate_failures do
+      subject.call(status, json, json)
+      edits = status.reload.edits
+      expect(edits.size).to eq(2)
+
+      next_edit = json.merge('content' => 'Second edit', 'updated' => '2021-09-09T22:39:25Z')
+      subject.call(status, next_edit, next_edit)
+
+      revisions = status.reload.edits
+      expect(revisions.map(&:text)).to eq(['Hello world', 'Hello universe', 'Second edit'])
+      expect(revisions.take(2).map(&:id)).to eq(edits.map(&:id))
+    end
+
     context 'when the changes are only in sanitized-out HTML' do
       let!(:status) { Fabricate(:status, text: '<p>Hello world <a href="https://joinmastodon.org" rel="nofollow">joinmastodon.org</a></p>', account: Fabricate(:account, domain: 'example.com')) }
 
