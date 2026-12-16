@@ -4,6 +4,15 @@ require 'rails_helper'
 
 RSpec.describe InstanceModerationNote do
   describe '.for_domain' do
+    it 'loads each note with its own author' do
+      first = Fabricate(:instance_moderation_note, domain: 'mastodon.example')
+      second = Fabricate(:instance_moderation_note, domain: first.domain)
+      notes = described_class.for_domain(first.domain)
+      authors = [first.account, second.account]
+
+      expect(statement_dispatches { expect(notes.map(&:account)).to eq(authors) }).to eq(0)
+    end
+
     it 'returns the instance notes sorted by oldest first' do
       instance = Instance.for_moderation('mastodon.example')
 
@@ -60,6 +69,46 @@ RSpec.describe InstanceModerationNote do
       account.destroy!
 
       expect { described_class.find(note.id) }.to raise_error(ActiveRecord::RecordNotFound)
+    end
+  end
+end
+
+RSpec.describe InstanceModerationNote, :clean_committed_records, use_transactional_tests: false do
+  include_context 'with the standalone writer'
+
+  it 'materializes a new domain only after its note commits', :aggregate_failures do
+    author = Fabricate(:account)
+    rolled_back = described_class.new(account: author, content: 'Rollback', domain: 'rollback.example')
+    committed = described_class.new(account: author, content: 'Commit', domain: 'commit.example')
+    allow(described_class).to receive(:materialize)
+
+    with_standalone_writer do |source|
+      source.transaction do
+        rolled_back.save!
+        expect(described_class).not_to have_received(:materialize)
+        raise Mastodon::Persistence::Rollback
+      end
+      expect(described_class.for_domain(rolled_back.domain)).to be_empty
+      expect(described_class).not_to have_received(:materialize)
+
+      source.transaction do
+        committed.save!
+        expect(described_class).not_to have_received(:materialize)
+      end
+      expect(described_class.for_domain(committed.domain)).to eq([committed])
+      expect(described_class).to have_received(:materialize).with(committed.domain).once
+    end
+  end
+
+  it 'removes only the selected author’s notes in one standalone statement', :aggregate_failures do
+    author = Fabricate(:account)
+    domain = 'shared.example'
+    Fabricate.times(2, :instance_moderation_note, account: author, domain: domain)
+    foreign = Fabricate(:instance_moderation_note, domain: domain)
+
+    with_standalone_writer do
+      expect(statement_dispatches { described_class.delete_for_account(author.id) }).to eq(1)
+      expect(described_class.for_domain(domain)).to eq([foreign])
     end
   end
 end

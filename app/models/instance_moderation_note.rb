@@ -20,8 +20,8 @@
 # before validation, DomainMaterializable refreshed the instances view and
 # recorded the subdomain in Redis only after the outermost commit, and
 # `belongs_to :account` autosaved a new associated account before the INSERT.
-# The `has_many ... dependent: :destroy` association on Account still destroys
-# the rows one by one; see `.delete_for_account`.
+# Account teardown explicitly removes this author’s notes; individual note
+# deletion has no callbacks.
 class InstanceModerationNote
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -36,23 +36,9 @@ class InstanceModerationNote
   # serialized out-of-range ids, so it reported RecordNotFound instead.
   ID_RANGE = (-(1 << 63)..((1 << 63) - 1))
 
-  ATTRIBUTE_NAMES = %w(id account_id content domain created_at updated_at).freeze
-
-  DEFAULT_ATTRIBUTES = {
-    'id' => nil,
-    'account_id' => nil,
-    'content' => nil,
-    'domain' => nil,
-    'created_at' => nil,
-    'updated_at' => nil,
-  }.freeze
-
-  # Column declaration order follows the retired table so #attributes keeps the
-  # same shape for form and presenter callers. Active Record's datetime type
-  # keeps the time-zone-aware value the views render.
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
-  attribute :content, ActiveModel::Type::String.new
+  attribute :content, :string
   attribute :created_at, ActiveModel::Type::DateTime.new(precision: 6)
   attribute :domain, :string
   attribute :updated_at, ActiveModel::Type::DateTime.new(precision: 6)
@@ -69,23 +55,13 @@ class InstanceModerationNote
   validates :content, presence: true, length: { maximum: CONTENT_SIZE_LIMIT }
   validates :domain, presence: true, domain: true
 
-  def initialize(attributes = nil)
-    @new_record = true
-    @destroyed = false
-    super(attributes || {})
-  end
-
   class << self
     # Keep the ActiveRecord locale so RecordInvalid renders the stock text
     # ("Validation failed: Content can't be blank").
     def i18n_scope = :activerecord
 
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
-
     def count
-      read { |db| InstanceModerationNoteQueries::Count.call(db) }
+      with_db { |db| InstanceModerationNoteQueries::Count.call(db) }
     end
 
     # Preserve ActiveRecord's `find` contract, including its statement count:
@@ -108,15 +84,8 @@ class InstanceModerationNote
       end
     end
 
-    # Account's retired `has_many :instance_moderation_notes, dependent: :destroy`.
-    # Stock loaded the association and destroyed each row inside the parent's
-    # destroy transaction, so issue the same unsorted snapshot followed by one
-    # DELETE per id.
     def delete_for_account(account_id)
-      ids = read { |db| InstanceModerationNoteQueries::IdsForAccount.call(db, account_id: account_id) }
-      return if ids.empty?
-
-      write { |db| ids.sum { |id| InstanceModerationNoteQueries::Delete.call(db, id: id) } }
+      with_db { |db| InstanceModerationNoteQueries::DeleteForAccount.call(db, account_id:) }
     end
 
     # DomainMaterializable#refresh_instances_view, called after commit.
@@ -134,26 +103,19 @@ class InstanceModerationNote
 
     # Chronological notes with the authors loaded once for the instance page.
     def for_domain(domain)
-      rows = read { |db| InstanceModerationNoteQueries::ForDomainChronological.call(db, domain:) }
+      rows = with_db { |db| InstanceModerationNoteQueries::ForDomainChronological.call(db, domain:) }
       accounts = preload_accounts(rows)
       rows.map { |row| from_row(row, accounts[row.account_id]) }
     end
 
-    def from_row(row, account = nil)
-      record = new(
-        id: row.id,
-        account_id: row.account_id,
-        content: row.content,
-        domain: row.domain,
-        created_at: row.created_at,
-        updated_at: row.updated_at
-      )
-      record.send(:assign_account, account)
-      record.send(:mark_persisted)
-      record
-    end
-
     private
+
+    def from_row(row, author = nil)
+      new(row.to_h).tap do |note|
+        note.account = author if author
+        note.send(:mark_persisted)
+      end
+    end
 
     def find_one(id)
       raw = id.respond_to?(:id) ? id.id : id
@@ -163,7 +125,7 @@ class InstanceModerationNote
       out_of_range = cast_id.nil? ? numeric?(raw) : !ID_RANGE.cover?(cast_id)
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{raw.inspect}" if out_of_range
 
-      row = read { |db| InstanceModerationNoteQueries::Find.call(db, id: cast_id) }
+      row = with_db { |db| InstanceModerationNoteQueries::Find.call(db, id: cast_id) }
       return from_row(row) if row
 
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{raw.inspect}"
@@ -175,7 +137,7 @@ class InstanceModerationNote
       rows = if in_range.empty?
                []
              else
-               read { |db| InstanceModerationNoteQueries::FindMany.call(db, ids: in_range) }
+               with_db { |db| InstanceModerationNoteQueries::FindMany.call(db, ids: in_range) }
              end
 
       return rows.map { |row| from_row(row) } if rows.size == ids.size
@@ -195,11 +157,7 @@ class InstanceModerationNote
       Account.by_ids(ids).index_by(&:id)
     end
 
-    def read(&block)
-      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
-    end
-
-    def write(&block)
+    def with_db(&block)
       Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
     end
 
@@ -211,16 +169,15 @@ class InstanceModerationNote
   # A caller may assign either the record or the foreign key.
   def account=(value)
     self.account_id = value&.id
-    assign_account(value)
+    @account = value
   end
 
   # `belongs_to :account`: a nil id answers without a statement, otherwise the
   # record is loaded once and cached, as Active Record did.
   def account
-    return @account if defined?(@account) && @account
-    return nil if account_id.nil?
+    return @account if @account && @account.id == account_id
 
-    assign_account(Account.find_by(id: account_id))
+    @account = account_id && Account.find_by(id: account_id)
   end
 
   def save
@@ -246,68 +203,14 @@ class InstanceModerationNote
     self.class.send(:transaction) do |db|
       InstanceModerationNoteQueries::Delete.call(db, id: id)
     end
+    @persisted = false
     @destroyed = true
-    reset_changes
     self
   end
 
-  def destroy
-    destroy!
-  end
-
-  def reload
-    if id.nil?
-      raise Mastodon::Persistence::RecordNotFound,
-            "Couldn't find #{self.class.name} with [WHERE \"instance_moderation_notes\".\"id\" IS NULL]"
-    end
-
-    row = self.class.send(:read) { |db| InstanceModerationNoteQueries::Find.call(db, id: id) }
-    unless row
-      raise Mastodon::Persistence::RecordNotFound,
-            "Couldn't find #{self.class.name} with [WHERE \"instance_moderation_notes\".\"id\" = $1]"
-    end
-
-    assign_row(row)
-    assign_account(nil)
-    @new_record = false
-    @destroyed = false
-    errors.clear
-    reset_changes
-    self
-  end
-
-  def persisted?
-    !(@new_record || @destroyed)
-  end
-
-  def new_record?
-    @new_record
-  end
-
-  def destroyed?
-    @destroyed
-  end
-
-  # ActiveRecord's URL contract keys off the id, not persisted?.
-  def to_param
-    id&.to_s
-  end
-
-  # SimpleForm asks whether a form object has an attribute before it consults
-  # the declared type. ActiveModel::Attributes supplies the type lookup but not
-  # this predicate, and without it simple_form renders the text column as an
-  # <input> instead of the stock <textarea>.
-  def has_attribute?(name) # rubocop:disable Naming/PredicatePrefix
-    self.class.attribute_types.key?(name.to_s)
-  end
-
-  def type_for_attribute(name)
-    self.class.type_for_attribute(name.to_s)
-  end
-
-  def read_attribute_for_serialization(name)
-    public_send(name)
-  end
+  def persisted? = @persisted == true
+  def new_record? = !persisted? && !destroyed?
+  def destroyed? = @destroyed == true
 
   def ==(other)
     return true if equal?(other)
@@ -318,22 +221,6 @@ class InstanceModerationNote
 
   def hash
     [self.class, id].hash
-  end
-
-  def changed?
-    changes.any?
-  end
-
-  def changes
-    baseline = @original_attributes || DEFAULT_ATTRIBUTES
-
-    current_attributes.each_with_object({}) do |(name, value), changed|
-      before = baseline[name]
-      # Active Record's dirty baseline for an assigned primary key on a new
-      # record is 0, while a new record that never had an id is unchanged.
-      before = 0 if name == 'id' && before.nil? && !value.nil?
-      changed[name] = [before, value] unless before == value
-    end
   end
 
   private
@@ -350,9 +237,8 @@ class InstanceModerationNote
     now = Time.current.floor(6)
     self.created_at ||= now
     self.updated_at ||= now
-    inserted = false
 
-    self.class.send(:transaction) do |db, transaction|
+    inserted = self.class.send(:transaction) do |db, transaction|
       # `belongs_to :account` autosaved a new associated account before the
       # owner row, inside the owner's transaction. When that save fails the
       # retired model did not abort the owner INSERT: the foreign key stayed
@@ -368,14 +254,12 @@ class InstanceModerationNote
         updated_at: updated_at&.floor(6)
       )
       transaction.after_commit { InstanceModerationNote.materialize(domain) }
-      inserted = true
+      true
     end
 
     return false unless inserted
 
-    @new_record = false
-    @destroyed = false
-    reset_changes
+    mark_persisted
     true
   end
 
@@ -387,30 +271,8 @@ class InstanceModerationNote
     self.account_id = @account.id if @account.save
   end
 
-  def assign_account(value)
-    @account = value
-  end
-
-  def assign_row(row)
-    self.id = row.id
-    self.account_id = row.account_id
-    self.content = row.content
-    self.domain = row.domain
-    self.created_at = row.created_at
-    self.updated_at = row.updated_at
-  end
-
   def mark_persisted
-    @new_record = false
+    @persisted = true
     @destroyed = false
-    reset_changes
-  end
-
-  def reset_changes
-    @original_attributes = current_attributes
-  end
-
-  def current_attributes
-    ATTRIBUTE_NAMES.index_with { |name| public_send(name) }
   end
 end

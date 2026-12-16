@@ -35,8 +35,5 @@ module InstanceModerationNoteQueries
   # Stock destroyed by primary key; a missing row is not an error.
   Delete = exec 'DELETE FROM instance_moderation_notes WHERE id = :id'
 
-  # Account dependent destroy: the association's unsorted snapshot. Stock
-  # loaded the full rows; only the ids are needed to issue the same per-row
-  # DELETE, in the same association order.
-  IdsForAccount = column 'SELECT id FROM instance_moderation_notes WHERE account_id = :account_id'
+  DeleteForAccount = exec 'DELETE FROM instance_moderation_notes WHERE account_id = :account_id'
 end

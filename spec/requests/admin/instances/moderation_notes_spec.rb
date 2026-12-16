@@ -23,4 +23,18 @@ RSpec.describe 'Admin Instance Moderation Notes' do
         .to have_http_status(400)
     end
   end
+
+  describe 'DELETE /admin/instance/moderation_notes/:id' do
+    it 'does not let an admin delete a peer admin’s note' do
+      author = Fabricate(:admin_user).account
+      note = Fabricate(:instance_moderation_note, account: author)
+      sign_in Fabricate(:admin_user)
+
+      expect do
+        delete admin_instance_moderation_note_path(instance_id: note.domain, id: note.id)
+      end.to not_change(InstanceModerationNote, :count)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
 end

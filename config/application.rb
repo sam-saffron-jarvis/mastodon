@@ -540,6 +540,7 @@ module Mastodon
         AccountLifecycle::Queries::SuspendUnallowedDomainAccounts
         InstanceModerationNoteQueries::Insert
         InstanceModerationNoteQueries::Delete
+        InstanceModerationNoteQueries::DeleteForAccount
         InstanceQueries::Refresh
         InstanceQueries::RefreshConcurrently
         PostUpgradeQueries::UpdateOstatusWebfinger
