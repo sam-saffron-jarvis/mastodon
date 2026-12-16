@@ -14,7 +14,8 @@ class OAuth::AuthorizedApplicationsController < Doorkeeper::AuthorizedApplicatio
 
   def destroy
     Web::PushSubscription.unsubscribe_for(params[:id], current_resource_owner)
-    Doorkeeper::Application.find_by(id: params[:id])&.close_streaming_sessions(current_resource_owner)
+    application = Doorkeeper::Application.find_by(id: params[:id])
+    OAuthTokens::Revocation.disconnect_for_application(application.id, resource_owner: current_resource_owner) if application
     super
   end
 

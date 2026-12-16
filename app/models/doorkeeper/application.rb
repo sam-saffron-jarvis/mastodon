@@ -309,15 +309,6 @@ module Doorkeeper
       Doorkeeper.configuration.authorize_resource_owner_for_client.call(self, resource_owner)
     end
 
-    def close_streaming_sessions(resource_owner = nil)
-      payload = { event: :kill }.to_json
-      AccessToken.each_streaming_batch(id, resource_owner) do |batch|
-        redis.pipelined do |pipeline|
-          batch.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }
-        end
-      end
-    end
-
     def save(**options)
       return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
 
@@ -348,7 +339,7 @@ module Doorkeeper
     def destroy
       return false if @destroyed
 
-      close_streaming_sessions
+      OAuthTokens::Revocation.disconnect_for_application(id, resource_owner: nil)
       self.class.write do |db|
         DoorkeeperQueries::AccessTokenQueries::DeleteByApplicationId.call(db, application_id: id)
         DoorkeeperQueries::AccessGrantQueries::DeleteByApplicationId.call(db, application_id: id)

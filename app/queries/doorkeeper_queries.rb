@@ -81,11 +81,6 @@ module DoorkeeperQueries
     SQL
     AuthorizedCandidates.optional(:unexpired, 'AND (t.expires_in IS NULL OR t.created_at + MAKE_INTERVAL(secs => t.expires_in) >= :now)')
       .optional(:after, 'AND t.id > :after_id')
-    StreamingIds = many <<~SQL.squish
-      SELECT id FROM oauth_access_tokens WHERE application_id = :application_id /*owner*/ /*after*/
-      ORDER BY id LIMIT :limit
-    SQL
-    StreamingIds.optional(:owner, 'AND resource_owner_id = :resource_owner_id').optional(:after, 'AND id > :after_id')
     LastUsedByApplication = many <<~SQL.squish
       SELECT t.application_id AS application_id, MAX(t.last_used_at) AS last_used_at
       FROM oauth_access_tokens t
@@ -124,13 +119,6 @@ module DoorkeeperQueries
     SQL
     Delete = exec 'DELETE FROM oauth_access_tokens WHERE id = :id'
     DeleteByApplicationId = exec 'DELETE FROM oauth_access_tokens WHERE application_id = :application_id'
-    RevokeForOwner = many <<~SQL.squish
-      UPDATE oauth_access_tokens SET revoked_at = :now WHERE id IN (
-        SELECT id FROM oauth_access_tokens WHERE resource_owner_id = :resource_owner_id
-          AND (:before_id::bigint IS NULL OR id < :before_id)
-        ORDER BY id DESC LIMIT :batch_size FOR UPDATE
-      ) RETURNING id
-    SQL
     RevokeForApplicationOwner = exec 'UPDATE oauth_access_tokens SET revoked_at = :now WHERE application_id = :application_id AND resource_owner_id = :resource_owner_id AND revoked_at IS NULL'
   end
 

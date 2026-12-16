@@ -23,12 +23,6 @@ module UserSecurity::PasswordChange
 
   def self.revoke_oauth!(user)
     Doorkeeper::AccessGrant.revoke_for_owner!(user.id)
-    Doorkeeper::AccessToken.revoke_for_owner!(user.id) do |token_ids|
-      Web::PushSubscription.delete_for_tokens(token_ids)
-      payload = { event: :kill }.to_json
-      user.redis.pipelined do |pipeline|
-        token_ids.each { |token_id| pipeline.publish("timeline:access_token:#{token_id}", payload) }
-      end
-    end
+    OAuthTokens::Revocation.for_owner!(user.id)
   end
 end

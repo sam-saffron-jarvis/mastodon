@@ -12,8 +12,6 @@ module Doorkeeper
     include ActiveModel::Validations::Callbacks
     include Redisable
 
-    BATCH_SIZE = 1_000
-
     # Store inet values as IPAddr, matching PostgreSQL's inet type.
     class InetType < ActiveModel::Type::String
       def cast(value)
@@ -91,41 +89,6 @@ module Doorkeeper
       def for_owner(application_id:, resource_owner_id:)
         row = read { |db| DoorkeeperQueries::AccessTokenQueries::FirstForOwner.call(db, application_id:, resource_owner_id:) }
         instantiate(row.attributes) if row
-      end
-
-      # Move backwards so tokens created after the password change do not
-      # enter a subsequent batch. Return only the IDs changed by this write.
-      def revoke_for_owner!(resource_owner_id)
-        before_id = nil
-        loop do
-          rows = write do |db|
-            DoorkeeperQueries::AccessTokenQueries::RevokeForOwner.call(db, resource_owner_id:, before_id:, now: Time.now.utc, batch_size: BATCH_SIZE)
-          end
-          break if rows.empty?
-
-          ids = rows.map(&:id)
-          before_id = ids.min
-          yield ids
-          break if ids.size < BATCH_SIZE
-        end
-      end
-
-      def each_streaming_batch(application_id, resource_owner)
-        query = DoorkeeperQueries::AccessTokenQueries::StreamingIds
-        binds = { application_id:, limit: BATCH_SIZE }
-        binds[:resource_owner_id] = resource_owner.id if resource_owner
-        loop do
-          parts = []
-          parts << :owner if resource_owner
-          parts << :after if binds.key?(:after_id)
-          rows = read { |db| query.variant(*parts).call(db, **binds) }
-          break if rows.empty?
-
-          yield rows.map(&:id)
-          break if rows.size < BATCH_SIZE
-
-          binds[:after_id] = rows.last.id
-        end
       end
 
       def create(attributes = nil)

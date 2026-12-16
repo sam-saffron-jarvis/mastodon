@@ -666,7 +666,7 @@ module Mastodon
         DoorkeeperQueries::AccessTokenQueries::DeleteByApplicationId
         OAuthTokens::Retention::Queries::DeleteExpired
         OAuthTokens::Retention::Queries::DeleteRevoked
-        DoorkeeperQueries::AccessTokenQueries::RevokeForOwner
+        OAuthTokens::Revocation::Queries::RevokeForOwner
         DoorkeeperQueries::AccessTokenQueries::RevokeForApplicationOwner
         OAuthTokens::Retention::Queries::ClearLastUsedIp
         DoorkeeperQueries::AccessGrantQueries::Insert

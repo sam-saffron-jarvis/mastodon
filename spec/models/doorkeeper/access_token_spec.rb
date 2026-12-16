@@ -77,8 +77,8 @@ RSpec.describe Doorkeeper::AccessToken do
     end
   end
 
-  it 'bounds owner revocation and returns only the changed streaming IDs', :aggregate_failures do
-    stub_const('Doorkeeper::AccessToken::BATCH_SIZE', 1)
+  it 'revokes the owner’s tokens newest first without including tokens issued after the first batch', :aggregate_failures do
+    stub_const('OAuthTokens::Revocation::BATCH_SIZE', 1)
     user = Fabricate(:user)
     app = Fabricate(:application)
     owned = Fabricate(:access_token, resource_owner_id: user.id, application: app)
@@ -87,17 +87,18 @@ RSpec.describe Doorkeeper::AccessToken do
     ownerless = Fabricate(:access_token, application: app)
     later = nil
     batches = []
-    described_class.revoke_for_owner!(user.id) do |ids|
+    allow(Web::PushSubscription).to receive(:delete_for_tokens).and_wrap_original do |delete, ids|
       batches << ids
       later ||= Fabricate(:access_token, resource_owner_id: user.id)
+      delete.call(ids)
     end
+
+    OAuthTokens::Revocation.for_owner!(user.id)
+
     expect(batches).to eq([[future.id], [owned.id]])
     expect(owned.reload).to be_revoked
     expect(future.reload.revoked_at).to be <= Time.current
     [other, ownerless, later].each { |record| expect(record.reload.revoked_at).to be_nil }
-    streams = []
-    described_class.each_streaming_batch(app.id, user) { |ids| streams << ids }
-    expect(streams).to eq([[owned.id], [future.id]])
   end
 
   it 'erases IPs in bounded batches only for tokens strictly older than the cutoff', :aggregate_failures do
