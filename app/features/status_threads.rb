@@ -1,6 +1,12 @@
 # frozen_string_literal: true
 
 module StatusThreads
+  # Bulk lookup uses the same visibility policy as thread members, but the
+  # API returns kept posts in descending status order, not request order.
+  def self.lookup(ids, viewer)
+    visible_rows(ids.filter_map { |id| Status.cast_id(id) }.sort.reverse!, viewer)
+  end
+
   def self.ancestors(status, viewer, limit:)
     return [] unless status.in_reply_to_id
 
@@ -48,6 +54,7 @@ module StatusThreads
         maps.fetch(kind.to_sym)[id || domain] = true
       end
     end
+    maps[:blocked_by_scope] = members.map(&:account_id).to_set
     viewer.use_preloaded_relations!(maps)
   end
   private_class_method :preload_viewer_relations

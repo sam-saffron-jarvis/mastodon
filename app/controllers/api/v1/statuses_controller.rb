@@ -8,17 +8,18 @@ class Api::V1::StatusesController < Api::BaseController
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }, except: [:create, :update, :destroy]
   before_action -> { doorkeeper_authorize! :write, :'write:statuses' }, only:   [:create, :update, :destroy]
   before_action :require_user!, except:      [:index, :show]
-  before_action :set_statuses, only:         [:index]
   before_action :set_thread, only:           [:create]
   before_action :set_quoted_status, only:    [:create]
-  before_action :check_statuses_limit, only: [:index]
 
   override_rate_limit_headers :create, family: :statuses
   override_rate_limit_headers :update, family: :statuses
 
   def index
-    @statuses = preload_collection(@statuses, Status)
-    render json: @statuses, each_serializer: REST::StatusSerializer
+    ids = Array(params.permit(id: [])[:id]).uniq.map(&:to_i)
+    raise Mastodon::ValidationError if ids.size > DEFAULT_STATUSES_LIMIT
+
+    rows = StatusThreads.lookup(ids, current_account)
+    render json: REST::Timeline.lookup(rows, current_user)
   end
 
   def show
@@ -125,10 +126,6 @@ class Api::V1::StatusesController < Api::BaseController
     super
   end
 
-  def set_statuses
-    @statuses = Status.permitted_statuses_from_ids(status_ids, current_account)
-  end
-
   def typed_status_show
     if @native_status_show_id
       return unless @doorkeeper_token&.resource_owner_id && (viewer = current_account)
@@ -202,18 +199,6 @@ class Api::V1::StatusesController < Api::BaseController
   rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     # TODO: distinguish between non-existing and non-quotable posts
     render json: { error: I18n.t('statuses.errors.quoted_status_not_found') }, status: 404
-  end
-
-  def check_statuses_limit
-    raise(Mastodon::ValidationError) if status_ids.size > DEFAULT_STATUSES_LIMIT
-  end
-
-  def status_ids
-    Array(statuses_params[:id]).uniq.map(&:to_i)
-  end
-
-  def statuses_params
-    params.permit(id: [])
   end
 
   def status_params

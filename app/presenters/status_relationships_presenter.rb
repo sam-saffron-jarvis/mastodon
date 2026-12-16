@@ -11,9 +11,10 @@ class StatusRelationshipsPresenter
 
   attr_reader(*FLAG_MAPS.values, :filters_map, :attributes_map)
 
-  def initialize(statuses, current_account_id = nil, batch_flags: false, **options)
+  def initialize(statuses, current_account_id = nil, batch_flags: false, individually: false, **options)
     @current_account_id = current_account_id
     @batch_flags = batch_flags
+    @individually = individually
 
     # Keeping a reference to @statuses is ok since `StatusRelationshipsPresenter`
     # basically never outlives the statuses collection it is passed
@@ -28,6 +29,7 @@ class StatusRelationshipsPresenter
     status_ids, conversation_ids, pinnable_status_ids, filter_inputs = page_inputs(statuses)
     @filters_map = build_filters_map(filter_inputs).merge(options[:filters_map] || {})
     read_flags(status_ids, conversation_ids, pinnable_status_ids).each { |kind, id| maps.fetch(FLAG_MAPS.fetch(kind))[id] = true }
+    copy_original_flags if individually
     maps.each { |name, flags| flags.merge!(options[name] || {}) }
     @attributes_map = options[:attributes_map] || {}
   end
@@ -54,6 +56,18 @@ class StatusRelationshipsPresenter
   end
 
   private
+
+  # GET /statuses asks the same questions as a single status for each row.
+  # The wrapper uses its own conversation but the original's interactions.
+  def copy_original_flags
+    @statuses.each do |post|
+      next unless post.reblog?
+
+      [favourites_map, bookmarks_map, reblogs_map].each do |flags|
+        flags[post.id] = post.proper && flags[post.proper.id]
+      end
+    end
+  end
 
   def quote_author_scope
     @quote_author_scope ||= begin
@@ -95,11 +109,13 @@ class StatusRelationshipsPresenter
     page.zip(quotes) do |(status, proper), quote|
       target = quote&.quoted_status
       ids.add(status.id).add(status.reblog_of_id).add(quote&.quoted_status_id)
+      conversations.add(status.conversation_id) if @individually
       conversations.add(proper.conversation_id).add(target&.conversation_id)
       pins.add(proper.id) if pinnable?(proper)
       pins.add(target.id) if target && pinnable?(target)
 
       filter_inputs[status.id || status] ||= status
+      filter_inputs[proper.id || proper] ||= proper if @individually
       filter_inputs[target.id || target] ||= target if target
     end
     ids.delete(nil)
@@ -119,7 +135,7 @@ class StatusRelationshipsPresenter
     source.with(connection_owner: ApplicationRecord) do |db|
       # List flags still count discarded boosts until removal, unlike show.
       NativeTimelineRelationshipQueries::StatusFlags.call(db, viewer_id: @current_account_id,
-                                                             status_ids:, conversation_ids:, pinnable_status_ids:, standalone: false)
+                                                             status_ids:, conversation_ids:, pinnable_status_ids:, standalone: @individually)
     end
   end
 
@@ -136,7 +152,7 @@ class StatusRelationshipsPresenter
       next if filters.empty?
 
       matches[status.id] = filters
-      matches[status.reblog_of_id] = filters if status.reblog?
+      matches[status.reblog_of_id] = filters if status.reblog? && !@individually
     end
   end
 end

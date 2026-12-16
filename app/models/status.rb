@@ -818,16 +818,6 @@ class Status
       record
     end
 
-    def permitted_statuses_from_ids(ids, account)
-      statuses = Status.find_many(ids)
-      account_ids = statuses.map(&:account_id).uniq
-      domains = statuses.filter_map(&:account_domain).uniq
-
-      account&.preload_relations!(account_ids, domains) if account.respond_to?(:preload_relations!)
-
-      statuses.reject { |status| StatusFilter.new(status, account).filtered? }
-    end
-
     def from_text(text)
       return [] if text.blank?
 
