@@ -80,7 +80,7 @@ class FanOutOnWriteService < BaseService
       # This may result in duplicate update payloads, but this ensures clients
       # are aware of edits to posts only appearing in mention notifications
       # (e.g. private mentions or mentions by people they do not follow)
-      PushUpdateWorker.push_bulk(batch.filter { |mention| subscribed_to_streaming_api?(mention.account_id) }) do |mention|
+      PushUpdateWorker.push_bulk(batch.filter { |mention| NotificationDelivery::Stream.subscribed?(mention.account_id) }) do |mention|
         [mention.account_id, @status.id, "timeline:#{mention.account_id}:notifications", { 'update' => true }]
       end
     end
@@ -196,9 +196,5 @@ class FanOutOnWriteService < BaseService
 
   def broadcastable?
     @status.public_visibility? && !@status.reblog? && !@account.silenced?
-  end
-
-  def subscribed_to_streaming_api?(account_id)
-    redis.exists?("subscribed:timeline:#{account_id}") || redis.exists?("subscribed:timeline:#{account_id}:notifications")
   end
 end

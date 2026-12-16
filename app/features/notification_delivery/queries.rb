@@ -78,6 +78,13 @@ module NotificationDelivery
     SQL
     MentionedLocalFollowerBatch.optional(:after, 'AND m.id > :after_id')
 
+    LocalCollectionUpdateRecipients = column <<~SQL
+      SELECT i.account_id FROM collection_items i
+      JOIN accounts a ON a.id = i.account_id
+      WHERE i.collection_id = :collection_id AND i.state = :accepted AND a.domain IS NULL
+      ORDER BY i.position, i.id
+    SQL
+
     EmailStatusIds = column <<~SQL
       SELECT id
       FROM statuses
