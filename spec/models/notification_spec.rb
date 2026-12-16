@@ -274,16 +274,29 @@ RSpec.describe Notification do
       Fabricate(:notification, activity: Fabricate(:status, account: sender), type: :mention, filtered: true)
     end
     request = NotificationRequest.create!(account_id: moved.account_id, from_account_id: sender.id, last_status_id: moved.activity_id)
-    allow(NotificationQueries::SenderBatch).to receive(:call).and_wrap_original do |select, db, **binds|
-      select.call(db, **binds).tap do
-        moved.reassign_sender!(survivor.id)
-        request.reassign_sender!(survivor.id)
-      end
-    end
+    received = Fabricate(:notification, account: sender, type: :mention, filtered: true)
+    incoming = Fabricate(:notification_request, account: sender, from_account: received.from_account)
+    NotificationPermission.create!(account: sender, from_account: survivor)
+    NotificationPermission.create!(account: survivor, from_account: sender)
+    allow(AccountQueries::Delete).to receive(:call).and_raise('delete failed')
 
-    described_class.destroy_sent_by(sender.id)
+    expect { sender.destroy! }.to raise_error('delete failed')
+    expect(described_class.exists?(received.id)).to be(true)
+    expect(NotificationRequest.exists?(incoming.id)).to be(true)
+    expect(NotificationPermission.allowed?(sender.id, survivor.id)).to be(true)
+    expect(described_class.exists?(moved.id)).to be(true)
+    expect(NotificationRequest.exists?(request.id)).to be(true)
+
+    moved.reassign_sender!(survivor.id)
+    request.reassign_sender!(survivor.id)
+    allow(AccountQueries::Delete).to receive(:call).and_call_original
+    sender.destroy!
 
     expect(described_class.exists?(removed.id)).to be(false)
+    expect(described_class.exists?(received.id)).to be(false)
+    expect(NotificationRequest.exists?(incoming.id)).to be(false)
+    expect(NotificationPermission.allowed?(sender.id, survivor.id)).to be(false)
+    expect(NotificationPermission.allowed?(survivor.id, sender.id)).to be(false)
     expect(moved.reload.from_account_id).to eq(survivor.id)
     expect(request.reload.from_account_id).to eq(survivor.id)
   end
