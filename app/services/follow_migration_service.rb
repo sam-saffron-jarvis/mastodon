@@ -45,9 +45,9 @@ class FollowMigrationService < FollowService
     end
   end
 
-  def change_follow_options!
+  def change_follow_options!(follow)
     migrate_list_accounts!
-    super
+    super(follow)
   end
 
   def change_follow_request_options!

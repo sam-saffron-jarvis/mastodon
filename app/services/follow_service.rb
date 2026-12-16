@@ -25,7 +25,7 @@ class FollowService < BaseService
     raise Mastodon::NotPermittedError  if following_not_allowed?
 
     if (follow = Follow.find_pair(@source_account, @target_account))
-      return Relationships::Follows::Write.update_options!(follow, **follow_options)
+      return change_follow_options!(follow)
     elsif @source_account.requested?(@target_account)
       return change_follow_request_options!
     end
@@ -61,6 +61,10 @@ class FollowService < BaseService
       @source_account.blocking?(@target_account) ||
       @target_account.moved? || (!@target_account.local? && @target_account.ostatus?) ||
       @source_account.domain_blocking?(@target_account.domain)
+  end
+
+  def change_follow_options!(follow)
+    Relationships::Follows::Write.update_options!(follow, **follow_options)
   end
 
   def change_follow_request_options!
