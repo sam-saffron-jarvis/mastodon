@@ -71,7 +71,7 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
     it 'does not replay when another writer creates the first parent stat', :aggregate_failures do
       parent
       account
-      expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
+      expect(Posting::Queries::InsertStatus).to receive(:call).once.and_call_original
       expect(StatusGraphQueries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: parent.id, replies_delta: 1, reblogs_delta: 0).once.and_wrap_original do |update, db, **binds|
         on_separate_database_connection(ApplicationRecord) { StatusStat.create!(status: Status.find(parent.id), replies_count: 9) }
         update.call(db, **binds)
@@ -138,7 +138,7 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
 
   it 'never replays or publishes when the status commit reply is lost', :aggregate_failures do
     account
-    expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+    expect(Posting::Queries::InsertStatus).to receive(:call).once.and_wrap_original do |insert, db, **binds|
       insert.call(db, **binds).tap do
         connection = ApplicationRecord.connection_pool.active_connection
         allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|

@@ -19,7 +19,7 @@ RSpec.describe Quotes::Creation, '.save_final!', :clean_committed_records, use_t
     expect(StatusGraphQueries::PollForStatus).to receive(:call).once.and_wrap_original do |query, db, **binds|
       query.call(db, **binds).tap { expect(db.pg.transaction_status).to eq(PG::PQTRANS_INTRANS) }
     end
-    expect(StatusGraphQueries::UpdateStatus).not_to receive(:call)
+    expect(Posting::Queries::UpdateStatus).not_to receive(:call)
     expect(TriggerWebhookWorker).to receive(:perform_async).with('status.updated', 'Status', status.id).once.and_wrap_original do |enqueue, *args|
       expect(ApplicationRecord.current_transaction).not_to be_open
       expect(Quote.find_by!(status_id: status.id)).to be_accepted
@@ -97,7 +97,7 @@ RSpec.describe Quotes::Creation, '.save_final!', :clean_committed_records, use_t
   it 'validates even when there are no dirty attributes and leaves the committed quote intact on failure', :aggregate_failures do
     status.update_columns(text: 'a' * (StatusLengthValidator::MAX_CHARS + 1))
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
-    expect(StatusGraphQueries::UpdateStatus).not_to receive(:call)
+    expect(Posting::Queries::UpdateStatus).not_to receive(:call)
 
     expect { described_class.save_final!(status) }.to raise_error(Mastodon::Persistence::RecordInvalid) do |error|
       expect(error.record).to equal(status)
@@ -115,7 +115,7 @@ RSpec.describe Quotes::Creation, '.save_final!', :clean_committed_records, use_t
       raise IOError, 'lost poll read result during final quote save'
     end
     expect(Quotes::Queries::InsertQuote).not_to receive(:call)
-    expect(StatusGraphQueries::UpdateStatus).not_to receive(:call)
+    expect(Posting::Queries::UpdateStatus).not_to receive(:call)
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
 
     expect { described_class.save_final!(status) }.to raise_error(IOError, 'lost poll read result during final quote save')
@@ -127,7 +127,7 @@ RSpec.describe Quotes::Creation, '.save_final!', :clean_committed_records, use_t
   it 'does not replay the final update or enqueue its webhook when COMMIT acknowledgement is lost', :aggregate_failures do
     status.text = 'Text submitted on the final save'
     expect(Quotes::Queries::InsertQuote).not_to receive(:call)
-    expect(StatusGraphQueries::UpdateStatus).to receive(:call).once.and_call_original
+    expect(Posting::Queries::UpdateStatus).to receive(:call).once.and_call_original
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
       commit.call

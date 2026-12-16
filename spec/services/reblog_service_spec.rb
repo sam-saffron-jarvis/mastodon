@@ -87,7 +87,7 @@ RSpec.describe ReblogService do
           end
         end
       end
-      expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
+      expect(Posting::Queries::InsertStatus).to receive(:call).once.and_call_original
 
       expect { subject.call(alice, original, with_rate_limit: true) }
         .to raise_error(Mastodon::Persistence::RecordInvalid) { |error| expect(error.record.errors.details).to include(reblog: [{ error: :taken }]) }
@@ -143,7 +143,7 @@ RSpec.describe ReblogService do
     it 'does not retry, compensate or dispatch after a lost boost COMMIT reply', :aggregate_failures do
       original
       alice
-      expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_call_original
+      expect(Posting::Queries::InsertStatus).to receive(:call).once.and_call_original
       allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
         commit.call
         raise ActiveRecord::ConnectionFailed, 'lost boost COMMIT reply'

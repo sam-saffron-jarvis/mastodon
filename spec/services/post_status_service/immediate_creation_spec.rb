@@ -60,13 +60,13 @@ RSpec.describe Posting::Create do
 
   it 'persists both the draft and its media' do
     attributes
-    allow(StatusGraphQueries::InsertStatus).to receive(:call).and_call_original
+    allow(Posting::Queries::InsertStatus).to receive(:call).and_call_original
 
     status = described_class.call(account, attributes.except(:poll_attributes), allowed_mentions: nil, quoted_status: nil,
                                   visibility: :public)
 
     expect(media.reload.status_id).to eq(status.id)
-    expect(StatusGraphQueries::InsertStatus).to have_received(:call).once
+    expect(Posting::Queries::InsertStatus).to have_received(:call).once
   end
 
   it 'keeps a reply on its existing conversation' do
@@ -81,7 +81,7 @@ RSpec.describe Posting::Create do
   end
 
   it 'rolls back the plain insert with its conversation in the caller transaction' do
-    allow(StatusGraphQueries::InsertStatus).to receive(:call).and_call_original
+    allow(Posting::Queries::InsertStatus).to receive(:call).and_call_original
 
     events = capture_notifications('sql.qsql') do
       expect do
@@ -97,12 +97,12 @@ RSpec.describe Posting::Create do
 
     expect(events.map { |event| event.payload[:label] }).to include('StatusGraphQueries::InsertConversation',
                                                                  'StatusGraphQueries::SetConversationRoot')
-    expect(StatusGraphQueries::InsertStatus).to have_received(:call).once
+    expect(Posting::Queries::InsertStatus).to have_received(:call).once
   end
 
   it 'translates a native INSERT constraint failure and rolls back the conversation' do
     account
-    allow(StatusGraphQueries::InsertStatus).to receive(:call).and_wrap_original do |query, db, **binds|
+    allow(Posting::Queries::InsertStatus).to receive(:call).and_wrap_original do |query, db, **binds|
       query.call(db, **binds.merge(text: nil))
     end
 

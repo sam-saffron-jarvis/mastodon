@@ -1044,15 +1044,7 @@ class Status
   def insert_draft!(db, defer_quote: false)
     @pending_quote = nil if defer_quote
     persist_status_associations!
-    Reblogs::Persistence.require_kept_target!(db, reblog_of_id) if reblog?
-    binds = status_binds
-    row = if backdated_id?
-            insert_with_backdated_id(db, binds)
-          elsif id
-            StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
-          else
-            StatusGraphQueries::InsertStatus.call(db, **binds)
-          end
+    row = Posting::Rows.insert(db, self)
     assign_from_row(row)
     mark_persisted
     persist_children(db)
@@ -1117,12 +1109,11 @@ class Status
     raise Mastodon::Persistence::RecordNotSaved, 'Cannot update a status without a persisted row' unless persisted?
 
     columns = attributes.keys.map(&:to_sym)
-    writable = status_binds.keys - [:created_at]
-    raise ArgumentError, 'Unsupported status columns' unless (columns - writable).empty?
+    Posting::Rows.check_update_columns!(columns)
     return true if columns.empty?
 
     assign_attributes(attributes)
-    row = self.class.write { |db| write_status_columns(db, columns) }
+    row = self.class.write { |db| Posting::Rows.update(db, self, columns) }
     return false unless row
 
     columns.each { |column| public_send(:"#{column}=", row.public_send(column)) }
@@ -1350,28 +1341,11 @@ class Status
     end
   end
 
-  def backdated_id?
-    !override_timestamps && created_at < Time.now.utc && created_at != updated_at
-  end
-
-  def insert_with_backdated_id(db, binds)
-    query = StatusGraphQueries::InsertStatusWithId.variant(:ignore_id_collision)
-    101.times do
-      self.id = Mastodon::Snowflake.id_at(created_at)
-      row = query.call(db, id: id, **binds)
-      return row if row
-    end
-
-    # Surface the actual uniqueness error if the bounded ID retries fail.
-    self.id = Mastodon::Snowflake.id_at(created_at)
-    StatusGraphQueries::InsertStatusWithId.call(db, id: id, **binds)
-  end
-
   def update_record(db)
     @previous_snapshot = @saved_snapshot
     @previously_new_record = false
     persist_status_associations!
-    row = write_status_columns(db, changes.keys.map(&:to_sym))
+    row = Posting::Rows.update(db, self, changes.keys.map(&:to_sym))
     raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
 
     assign_from_row(row)
@@ -1380,11 +1354,6 @@ class Status
     persist_children(db)
     @saved_snapshot = attributes.deep_dup
     self
-  end
-
-  def write_status_columns(db, columns)
-    binds = status_binds.except(:created_at)
-    StatusGraphQueries::UpdateStatus.call(db, id: id, columns: (columns & binds.keys).map(&:to_s), **binds)
   end
 
   def persist_children(db)
@@ -1420,29 +1389,6 @@ class Status
         @extra_attributes[key] = value
       end
     end
-  end
-
-  def status_binds
-    {
-      account_id: account_id, application_id: application_id, conversation_id: conversation_id,
-      created_at: cast_bind_time(created_at), deleted_at: cast_bind_time(deleted_at),
-      edited_at: cast_bind_time(edited_at), fetched_replies_at: cast_bind_time(fetched_replies_at),
-      language: language, local: self[:local], ordered_media_attachment_ids: ordered_media_attachment_ids,
-      poll_id: poll_id, quote_approval_policy: quote_approval_policy || 0,
-      reblog_of_id: reblog_of_id, reply: reply? || false, sensitive: sensitive?,
-      spoiler_text: spoiler_text.to_s, text: text.to_s, trendable: self[:trendable],
-      updated_at: cast_bind_time(updated_at || Time.now.utc), uri: uri, url: url,
-      visibility: visibility_value || 0, in_reply_to_account_id: in_reply_to_account_id,
-      in_reply_to_id: in_reply_to_id,
-    }
-  end
-
-  def cast_bind_time(value)
-    return nil if value.nil?
-    return value.getutc.floor(6) if value.is_a?(Time)
-    return value.to_time.getutc.floor(6) if value.respond_to?(:to_time)
-
-    value
   end
 
   def after_create

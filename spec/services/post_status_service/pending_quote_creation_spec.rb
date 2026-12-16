@@ -17,7 +17,7 @@ RSpec.describe Quotes::Creation, '.save_pending!', :clean_committed_records, use
   it 'commits the pending quote and its linked conversation before the webhook, account counter, and URI', :aggregate_failures do
     initial_remaining = remaining
     expect(StatusGraphQueries::InsertConversation).to receive(:call).once.ordered.and_call_original
-    expect(StatusGraphQueries::InsertStatus).to receive(:call).once.ordered.and_call_original
+    expect(Posting::Queries::InsertStatus).to receive(:call).once.ordered.and_call_original
     expect(StatusGraphQueries::SetConversationRoot).to receive(:call).once.ordered.and_call_original
     expect(Quotes::Queries::InsertQuote).to receive(:call).once.ordered.and_wrap_original do |insert, db, **binds|
       expect(limiter.to_headers['X-RateLimit-Remaining'].to_i).to eq(initial_remaining - 1)
@@ -55,7 +55,7 @@ RSpec.describe Quotes::Creation, '.save_pending!', :clean_committed_records, use
 
   it 'rejects an invalid status without a conversation, pending quote, recorded rate, or webhook', :aggregate_failures do
     draft.text = 'a' * (StatusLengthValidator::MAX_CHARS + 1)
-    expect(StatusGraphQueries::InsertStatus).not_to receive(:call)
+    expect(Posting::Queries::InsertStatus).not_to receive(:call)
     expect(TriggerWebhookWorker).not_to receive(:perform_async)
     initial_remaining = remaining
 

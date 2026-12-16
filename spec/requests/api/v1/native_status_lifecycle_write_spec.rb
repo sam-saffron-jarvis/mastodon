@@ -75,7 +75,7 @@ RSpec.describe 'Status lifecycle API', :clean_committed_records, use_transaction
 
     it 'does not publish when a deferred database constraint rejects the creation commit', :aggregate_failures do
       headers
-      expect(StatusGraphQueries::InsertStatus).to receive(:call).once.and_wrap_original do |insert, db, **binds|
+      expect(Posting::Queries::InsertStatus).to receive(:call).once.and_wrap_original do |insert, db, **binds|
         insert.call(db, **binds).tap do
           db.pg.exec('CREATE TEMP TABLE status_lifecycle_commit_check (n integer UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP').clear
           db.pg.exec('INSERT INTO status_lifecycle_commit_check (n) VALUES (1), (1)').clear

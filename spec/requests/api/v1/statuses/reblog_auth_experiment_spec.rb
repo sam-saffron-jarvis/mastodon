@@ -37,7 +37,7 @@ RSpec.describe 'Reblog and unreblog bearer authorization', :clean_committed_reco
 
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body).to include(id: boost.id.to_s, bookmarked: true, reblog: a_hash_including(bookmarked: true))
-    expect(labels).not_to include('StatusGraphQueries::InsertStatus')
+    expect(labels).not_to include('Posting::Queries::InsertStatus')
     expect(target.reload.reblogs_count).to eq(1)
     expect(DistributionWorker).to have_enqueued_sidekiq_job(boost.id).once
     expect(ActivityPub::DistributionWorker).to have_enqueued_sidekiq_job(boost.id).once

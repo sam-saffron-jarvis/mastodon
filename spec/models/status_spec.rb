@@ -141,6 +141,25 @@ RSpec.describe Status do
     end
   end
 
+  describe 'writing a post row' do
+    it 'updates only dirty columns from a stale status instance', :aggregate_failures do
+      original = subject
+      stale = described_class.find(original.id)
+      original.update!(spoiler_text: 'Other editor’s warning')
+
+      stale.update!(text: 'Changed text')
+
+      expect(stale).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning', changed?: false)
+      expect(original.reload).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning')
+    end
+
+    it 'rejects raw updates to non-writable fields without a statement' do
+      original = subject
+      expect(Posting::Queries::UpdateStatus).not_to receive(:call)
+      expect { original.update_columns(created_at: 1.day.ago) }.to raise_error(ArgumentError, 'Unsupported status columns')
+    end
+  end
+
   describe '#local?' do
     it 'returns true when no remote URI is set' do
       expect(subject.local?).to be true
