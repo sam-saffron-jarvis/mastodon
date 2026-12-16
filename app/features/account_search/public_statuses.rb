@@ -17,16 +17,8 @@ module AccountSearch::PublicStatuses
   def self.import(account_id)
     return unless Chewy.enabled?
 
-    after_id = 0
-    loop do
-      rows = Status.read do |db|
-        StatusGraphQueries::PublicIndexPage.call(db, account_id:, after_id:, limit: BATCH_SIZE)
-      end
-      break if rows.empty?
-
-      after_id = rows.last.id
-      PublicStatusesIndex.import(rows.map { |row| Status.instantiate(row.to_h) })
-      break if rows.length < BATCH_SIZE
+    StatusSearchSource.each_account_public_document_batch(account_id, limit: BATCH_SIZE) do |documents|
+      PublicStatusesIndex.import(documents)
     end
   end
 

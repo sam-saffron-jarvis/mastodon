@@ -6,8 +6,8 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     # and calculating the searchable_by for each of them (majority of which
     # would be empty), we approach the index from the other end
 
-    import_candidates(PrivateStatusSearchQueries::LocalCandidateRows, local: true)
-    import_candidates(PrivateStatusSearchQueries::LocalMentionRows)
+    import_candidates(StatusSearchSource::Queries::LocalCandidateRows, local: true)
+    import_candidates(StatusSearchSource::Queries::LocalMentionRows)
     FavouriteRepository.each_local_batch(limit: @batch_size) { |rows| index_batch(rows) }
     PollVoteRepository.each_local_voted_status_batch(limit: @batch_size) { |rows| index_batch(rows) }
 
@@ -24,7 +24,7 @@ class Importer::StatusesIndexImporter < Importer::BaseImporter
     in_work_unit(tmp.map(&:status_id)) do |status_ids|
       deleted = 0
 
-      to_index = Status.chewy_statuses_scope(ids: status_ids)
+      to_index = StatusSearchSource.private_documents(ids: status_ids)
       crutches = Chewy::Index::Crutch::Crutches.new(index, to_index)
       bulk = to_index.map do |object|
         # A status can lose its last interaction before this work unit starts.

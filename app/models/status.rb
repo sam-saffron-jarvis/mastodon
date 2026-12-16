@@ -930,20 +930,6 @@ class Status
       read { |db| StatusGraphQueries::ActiveMentionsByStatusesAndAccount.call(db, ids: status_ids, account_id: account_id) }
         .map(&:status_id)
     end
-
-    def chewy_public_scope(ids: nil)
-      load_search_documents(StatusGraphQueries::ChewyPublicStatuses, ids)
-    end
-
-    def chewy_statuses_scope(ids: nil)
-      load_search_documents(StatusGraphQueries::ChewyStatuses, ids)
-    end
-
-    def load_search_documents(query, ids)
-      rows = read { |db| ids ? query.variant(:ids).call(db, ids: ids) : query.call(db) }
-      rows.map { |row| instantiate(row.to_h) }
-    end
-    private :load_search_documents
   end
 
   # --- persistence ---

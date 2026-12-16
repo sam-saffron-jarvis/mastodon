@@ -52,7 +52,7 @@ class PublicStatusesIndex < Chewy::Index
     },
   }
 
-  index_scope -> { ::Status.chewy_public_scope }
+  index_scope -> { StatusSearchSource.public_documents }
 
   root date_detection: false do
     field(:id, type: 'long')

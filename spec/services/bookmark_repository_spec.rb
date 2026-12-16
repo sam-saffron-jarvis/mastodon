@@ -361,7 +361,7 @@ RSpec.describe BookmarkRepository do
   describe 'Chewy index scope' do
     it 'preloads local bookmarker ids into searchable_by' do
       described_class.create_or_find!(account: account, status: status)
-      row = Status.chewy_statuses_scope(ids: [status.id]).sole
+      row = StatusSearchSource.private_documents(ids: [status.id]).sole
 
       expect(row[:local_bookmarker_ids]).to eq([account.id])
       expect(row.searchable_by).to include(account.id)

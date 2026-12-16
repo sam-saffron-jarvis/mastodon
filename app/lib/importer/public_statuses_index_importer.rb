@@ -5,7 +5,7 @@ class Importer::PublicStatusesIndexImporter < Importer::BaseImporter
     StatusSearchSource.each_public_candidate_batch(limit: @batch_size) do |ids|
       in_work_unit(ids) do |status_ids|
         # A candidate can stop qualifying while waiting for this work unit.
-        bulk = build_bulk_body(Status.chewy_public_scope(ids: status_ids))
+        bulk = build_bulk_body(StatusSearchSource.public_documents(ids: status_ids))
 
         indexed = bulk.size
         deleted = 0

@@ -83,6 +83,22 @@ RSpec.describe Importer::PublicStatusesIndexImporter do
       end
     end
 
+    it 'streams only the selected author’s public originals without rechecking replica opt-in', :aggregate_failures do
+      account.update_column(:indexable, false)
+      first = Fabricate(:status, account: account)
+      Fabricate(:status, account: account, visibility: :unlisted)
+      Fabricate(:status, account: account, reblog: first)
+      Fabricate(:status, account: account).discard!
+      Fabricate(:status)
+      second = Fabricate(:status, account: account)
+      batches = []
+
+      StatusSearchSource.each_account_public_document_batch(account.id, limit: 1) { |rows| batches << rows.map(&:id) }
+
+      expect(batches).to eq([[first.id], [second.id]])
+      expect(StatusSearchSource.public_documents(ids: [first.id, second.id])).to be_empty
+    end
+
     it 'reloads eligibility before composing and does not delete skipped IDs' do
       status = Fabricate(:status, account: account)
       allow(client).to receive(:bulk)
