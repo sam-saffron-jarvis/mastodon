@@ -165,6 +165,15 @@ RSpec.describe Doorkeeper::AccessToken do
     expect(described_class.matching_token_for(app, nil, scopes, custom_attributes: { 'expires_in' => 30 })).to eq(older)
   end
 
+  it 'reads an existing developer token value without instantiating a credential record', :aggregate_failures do
+    owner = Fabricate(:user)
+    application = Fabricate(:application, owner:)
+    token = Fabricate(:access_token, application:, resource_owner_id: owner.id)
+    expect(described_class).not_to receive(:instantiate)
+
+    expect(UserSecurity::DeveloperAppToken.display_value(application, owner_id: owner.id)).to eq(token.token)
+  end
+
   describe '#revoke' do
     let(:record) { Fabricate :access_token, revoked_at: 10.days.from_now }
 

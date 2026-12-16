@@ -29,16 +29,23 @@ RSpec.describe 'Settings / Applications' do
       expect(response).to have_http_status(:ok)
       expect(Nokogiri::HTML(response.body).css('code').map(&:text)).to include(token.token)
 
-      expect { get settings_application_path(application) }
-        .not_to change { OAuthTokenCounts.for_application(user.id, application.id) }
+      Fabricate(:access_token, application:, resource_owner_id: user.id)
+      events = capture_notifications('sql.qsql') do
+        expect { get settings_application_path(application) }
+          .not_to change { OAuthTokenCounts.for_application(user.id, application.id) }
+      end
       expect(Nokogiri::HTML(response.body).css('code').map(&:text)).to include(token.token)
+      labels = events.map { |event| event.payload[:label] }
+      expect(labels).to include('UserSecurity::DeveloperAppToken::Queries::FirstToken')
+      expect(labels).not_to include('DoorkeeperQueries::AccessTokenQueries::FirstForOwner')
     end
 
     context 'when user does not own application' do
       let(:application) { Fabricate :application }
 
       it 'returns http missing' do
-        get settings_application_path(application)
+        expect { get settings_application_path(application) }
+          .not_to change { OAuthTokenCounts.for_application(user.id, application.id) }
 
         expect(response)
           .to have_http_status(404)

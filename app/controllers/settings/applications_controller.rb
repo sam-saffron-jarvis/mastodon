@@ -60,7 +60,7 @@ class Settings::ApplicationsController < Settings::BaseController
   end
 
   def set_access_token
-    @access_token = UserSecurity::DeveloperAppToken.fetch_or_create(@application, owner_id: current_user.id)
+    @access_token_value = UserSecurity::DeveloperAppToken.display_value(@application, owner_id: current_user.id)
   end
 
   def rotate_access_token
