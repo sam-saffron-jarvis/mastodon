@@ -110,16 +110,15 @@ module AccountAliases
     end
 
     def destroy!(account, id)
-      # Like CollectionProxy#find, the scoped lookup precedes the destroy
-      # transaction. Keep Rails' bigint casting for IDs from the route.
       alias_id = cast_id(id)
-      row = with_db { |db| Queries::Find.call(db, account_id: account.id, id: alias_id) } if alias_id
-      unless row
-        message = "Couldn't find AccountAlias with 'id'=#{id.inspect} [WHERE \"account_aliases\".\"account_id\" = $1]"
-        raise Mastodon::Persistence::RecordNotFound.new(message, 'AccountAlias', 'id', id)
-      end
+      raise alias_not_found(id) unless alias_id
 
-      transaction { |db| destroy_row(db, account, row) }
+      transaction do |db|
+        deleted = Queries::Delete.call(db, account_id: account.id, id: alias_id)
+        raise alias_not_found(id) unless deleted
+
+        remove_uri(account, deleted.uri)
+      end
     end
 
     # Preserve the dependent callback in its Account destroy slot, separate
@@ -172,7 +171,16 @@ module AccountAliases
 
     def destroy_row(db, account, row)
       Queries::Delete.call(db, account_id: account.id, id: row.id)
-      account.update(also_known_as: account.also_known_as.reject { |uri| uri == row.uri })
+      remove_uri(account, row.uri)
+    end
+
+    def remove_uri(account, uri)
+      account.update(also_known_as: account.also_known_as - [uri])
+    end
+
+    def alias_not_found(id)
+      message = "Couldn't find AccountAlias with 'id'=#{id.inspect} [WHERE \"account_aliases\".\"account_id\" = $1]"
+      Mastodon::Persistence::RecordNotFound.new(message, 'AccountAlias', 'id', id)
     end
 
     def with_db(&block)

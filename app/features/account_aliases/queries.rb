@@ -10,10 +10,6 @@ module AccountAliases::Queries
     SELECT id, acct FROM account_aliases WHERE account_id = :account_id ORDER BY id DESC
   SQL
 
-  Find = one <<~SQL.squish
-    SELECT id, uri FROM account_aliases WHERE account_id = :account_id AND id = :id LIMIT 1
-  SQL
-
   Exists = value <<~SQL.squish
     SELECT 1 AS one FROM account_aliases WHERE account_id = :account_id AND uri = :uri LIMIT 1
   SQL
@@ -27,7 +23,7 @@ module AccountAliases::Queries
     VALUES (:account_id, :acct, :now, :now, :uri) RETURNING id
   SQL
 
-  Delete = exec 'DELETE FROM account_aliases WHERE account_id = :account_id AND id = :id'
+  Delete = one 'DELETE FROM account_aliases WHERE account_id = :account_id AND id = :id RETURNING uri'
 
   # Dependent destroy loads the association without an ORDER BY.
   ForDestroy = many 'SELECT id, uri FROM account_aliases WHERE account_id = :account_id'

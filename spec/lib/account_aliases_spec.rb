@@ -62,8 +62,38 @@ RSpec.describe AccountAliases do
     expect(account.reload.also_known_as).to be_empty
   end
 
+  it 'does not rewrite the account when the alias ID was already removed', :aggregate_failures do
+    form = described_class::Form.new(account:, acct: source.acct)
+    form.save!
+    stale_id = form.id
+    described_class.destroy!(account, stale_id)
+    form = described_class::Form.new(account:, acct: source.acct)
+    form.save!
+    expect(account).not_to receive(:update)
+
+    expect { described_class.destroy!(account, stale_id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    expect(described_class.for_account(account.id).sole.id).to eq(form.id)
+    expect(account.reload.also_known_as).to eq([source_uri])
+  end
+
   context 'on the standalone writer', :clean_committed_records, use_transactional_tests: false do
     include_context 'with the standalone writer'
+
+    it 'rolls back an alias removal when the account write fails', :aggregate_failures do
+      form = described_class::Form.new(account:, acct: source.acct)
+      form.save!
+      expect(account).to receive(:update).once.and_wrap_original do |update, *args|
+        update.call(*args)
+        raise Mastodon::Persistence::RecordNotSaved, 'account alias projection failed'
+      end
+
+      with_standalone_writer do
+        expect { described_class.destroy!(account, form.id) }.to raise_error(Mastodon::Persistence::RecordNotSaved, 'account alias projection failed')
+      end
+
+      expect(described_class.for_account(account.id).sole.id).to eq(form.id)
+      expect(account.reload.also_known_as).to eq([source_uri])
+    end
 
     it 'scopes form removal and batch purge to the alias owner' do
       owner = account
@@ -74,7 +104,8 @@ RSpec.describe AccountAliases do
         forms = targets.map { |target| described_class::Form.new(account: owner, acct: target.acct) }
         forms.each(&:save!)
         described_class::Form.new(account: other, acct: targets.last.acct).save!
-        described_class.destroy!(owner, forms.first.id)
+        events = capture_notifications('sql.qsql') { described_class.destroy!(owner, forms.first.id) }
+        expect(events.map { |event| event.payload[:label] }.grep(/\AAccountAliases::Queries::/)).to eq(['AccountAliases::Queries::Delete'])
         expect(described_class.for_account(owner.id).size).to eq(2)
         described_class.purge(owner.id)
       end
