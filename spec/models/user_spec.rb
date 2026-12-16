@@ -1214,6 +1214,20 @@ RSpec.describe User do
       end
     end
 
+    it 'rejects a stale OTP setup even if the newer credential has the same timestamp', :aggregate_failures do
+      stale = described_class.find(owner.id)
+      setup_secret = described_class.generate_otp_secret
+      active_secret = described_class.generate_otp_secret
+      with_standalone_writer do
+        owner.update_column(:otp_secret, active_secret)
+        expect(owner.reload.updated_at).to eq(stale.updated_at)
+
+        result = UserSecurity::OtpEnrollment.confirm(stale, ROTP::TOTP.new(setup_secret).now, secret: setup_secret)
+        expect(result).to be_nil
+      end
+      expect(owner.reload).to have_attributes(otp_secret: active_secret, consumed_timestep: nil)
+    end
+
     it 'changes a single user preference without changing stored two-factor material', :aggregate_failures do
       secret = owner.otp_secret
       user = described_class.find(owner.id)

@@ -6,7 +6,8 @@ module UserSecurity::OtpEnrollment
   def self.confirm(user, code, secret:)
     result = UserSecurity.with_lock(user.id) do
       owner = User.find(user.id)
-      next unless owner.updated_at == user.updated_at && owner.validate_and_consume_otp!(code, otp_secret: secret)
+      next unless user.otp_enrollment_snapshot_matches?(owner)
+      next unless owner.validate_and_consume_otp!(code, otp_secret: secret)
 
       owner.otp_required_for_login = true
       owner.otp_secret = secret

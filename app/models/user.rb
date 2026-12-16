@@ -1254,6 +1254,13 @@ class User
   end
   private :apply_saved_sign_in_fields
 
+  def otp_enrollment_snapshot_matches?(owner)
+    # Compare the stored ciphertext, not the caller's mutable attributes or
+    # decrypted secret. A credential can change without advancing updated_at.
+    fields = %w(updated_at otp_secret)
+    @original_attributes.slice(*fields) == owner.attributes_for_database(fields).stringify_keys
+  end
+
   def apply_saved_two_factor_settings(owner)
     persisted_fields = owner.attributes_for_database(%w(otp_required_for_login otp_secret otp_backup_codes consumed_timestep updated_at))
     persisted_fields.each do |attribute, value|
