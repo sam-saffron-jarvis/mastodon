@@ -23,7 +23,6 @@ module Admin
   class ActionLog
     include ActiveModel::Model
     include ActiveModel::Attributes
-    extend ActiveModel::Naming
 
     LOG_ATTRIBUTES = %i(usable trendable listable).freeze
 
@@ -56,10 +55,6 @@ module Admin
 
     class << self
       def i18n_scope = :activerecord
-
-      def model_name
-        @model_name ||= ActiveModel::Name.new(self, nil, 'Admin::ActionLog')
-      end
 
       def instantiate(attributes)
         record = new(attributes)

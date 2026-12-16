@@ -24,7 +24,6 @@
 class Report
   include ActiveModel::Model
   include ActiveModel::Attributes
-  extend ActiveModel::Naming
   include PlainModelAssociations
 
   COMMENT_SIZE_LIMIT = 1_000
@@ -87,10 +86,6 @@ class Report
 
   class << self
     def i18n_scope = :activerecord
-
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
 
     def categories
       CATEGORIES

@@ -48,11 +48,7 @@ class AccountWarning
   attribute :target_account_id, :integer, limit: 8
 
   class << self
-    def table_name = 'account_warnings'
     def i18n_scope = :activerecord
-    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'AccountWarning')
-    def column_names = COLUMN_NAMES
-    def ignored_columns = []
     def normalize_value_for(name, value)
       raise ArgumentError, "unsupported warning field: #{name}" unless name.to_sym == :text
 
@@ -183,8 +179,6 @@ class AccountWarning
     [self.class, id].hash
   end
 
-  def attributes = COLUMN_NAMES.index_with { |n| n == 'action' ? self[:action] : self[n] }
-  def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
   def new_record? = @new_record
   def persisted? = !(@new_record || @destroyed)
   def destroyed? = @destroyed

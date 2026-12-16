@@ -37,6 +37,16 @@ RSpec.describe ReportNote do
     end
   end
 
+  it 'rejects an invalid note without touching its report', :aggregate_failures do
+    report = Fabricate(:report)
+    note = Fabricate.build(:report_note, report:, content: '')
+
+    expect { expect(note.save).to be false }
+      .not_to change { report.reload.updated_at }
+    expect(note.errors.of_kind?(:content, :blank)).to be true
+    expect(described_class.for_report(report.id)).to be_empty
+  end
+
   it 'touches the parent report when its note is saved' do
     report = Fabricate(:report)
     unrelated = Fabricate(:report)

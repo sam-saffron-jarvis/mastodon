@@ -16,7 +16,6 @@ class ReportNote
   include ActiveModel::Model
   include ActiveModel::Attributes
   include PlainModelAssociations
-  extend ActiveModel::Naming
 
   CONTENT_SIZE_LIMIT = 2_000
 
@@ -38,10 +37,6 @@ class ReportNote
 
   class << self
     def i18n_scope = :activerecord
-
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
 
     def instantiate(attributes)
       record = new(attributes)
@@ -125,14 +120,6 @@ class ReportNote
     self
   end
 
-  def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
-  end
-
-  def []=(attribute, value)
-    _write_attribute(attribute.to_s, value)
-  end
-
   def account
     return @account if defined?(@account)
 
@@ -158,8 +145,6 @@ class ReportNote
   end
 
   def save
-    return false unless valid?
-
     save!
     true
   rescue Mastodon::Persistence::RecordInvalid

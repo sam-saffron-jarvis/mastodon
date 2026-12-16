@@ -14,7 +14,6 @@
 class CollectionReport
   include ActiveModel::Model
   include ActiveModel::Attributes
-  extend ActiveModel::Naming
 
   INSERT_LABEL = 'CollectionReportQueries::Insert'.freeze
   DELETE_LABEL = 'CollectionReportQueries::Delete'.freeze
@@ -30,10 +29,6 @@ class CollectionReport
 
   class << self
     def i18n_scope = :activerecord
-
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
 
     def instantiate(attributes)
       record = new(attributes)
@@ -112,14 +107,6 @@ class CollectionReport
     self
   end
 
-  def [](attribute)
-    @attributes.fetch_value(attribute.to_s)
-  end
-
-  def []=(attribute, value)
-    _write_attribute(attribute.to_s, value)
-  end
-
   def collection
     return nil if collection_id.nil?
 
@@ -143,8 +130,6 @@ class CollectionReport
   end
 
   def save
-    return false unless valid?
-
     save!
     true
   rescue Mastodon::Persistence::RecordInvalid

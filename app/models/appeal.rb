@@ -22,7 +22,6 @@ class Appeal
   include ActiveModel::Attributes
   include ActiveModel::Serialization
   include ActiveModel::Validations::Callbacks
-  extend ActiveModel::Naming
 
   TEXT_LENGTH_LIMIT = 2_000
 
@@ -49,10 +48,6 @@ class Appeal
 
   class << self
     def i18n_scope = :activerecord
-
-    def model_name
-      @model_name ||= ActiveModel::Name.new(self, nil, name)
-    end
 
     def instantiate(attributes)
       record = new(attributes)
