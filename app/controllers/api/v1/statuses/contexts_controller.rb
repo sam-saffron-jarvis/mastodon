@@ -50,11 +50,12 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
     render_media = default_context_render?
     HomeStatusPage.preload(graph, render_media:)
     HomeStatusPage.preload_quote_targets(graph)
-    relationships = StatusRelationshipsPresenter.new(graph, current_user&.account_id, batch_flags: true)
-    HomeStatusPage.preload_render_quotes(graph, current_account, relationships:, render_media:)
+    HomeStatusPage.preload_render_quote_accounts(graph, render_media:)
     refresh_context(@status)
 
-    render json: @context, serializer: REST::ContextSerializer, relationships:, home_status_page: true,
+    render json: @context, serializer: REST::ContextSerializer,
+           relationships: StatusRelationshipsPresenter.new(graph, current_user&.account_id, batch_flags: true),
+           home_status_page: true, home_render_media: render_media,
            emoji_read_source: (HomeStatusRenderReads if render_media), follow_read_source: (HomeStatusRenderReads if render_media),
            everyone_role_loader: -> { @context_everyone_role ||= NativeApiAuth.everyone_role }
   end

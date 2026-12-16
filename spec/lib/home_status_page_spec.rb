@@ -299,7 +299,8 @@ RSpec.describe HomeStatusPage do
       urls = media_urls(MediaAttachment.find(media.id))
       media.update_column(:description, 'updated caption')
 
-      described_class.preload_render_quotes(page, nil, relationships: nil, render_media: true)
+      described_class.preload_render_quote_accounts(page)
+      described_class.preload_render_quotes(page, nil, render_media: true)
 
       queries = capture_notifications('sql.active_record') do
         expect(quoted.account).to eq(target.account)

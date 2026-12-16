@@ -48,11 +48,10 @@ module HomeStatusPage
   # payload on the rendering role, with the same policy as the serializer.
   # This is a preload, not an authorization result: the serializer still
   # checks visibility, including the shallow quote inside each target.
-  def self.preload_render_quotes(statuses, viewer, relationships:, render_media: false)
-    preload_render_quote_accounts(statuses, render_media:)
+  def self.preload_render_quotes(statuses, viewer, render_media:)
     targets = statuses.filter_map do |status|
       quote = status.proper&.quote
-      Quotes::Render.new(quote, viewer, relationships:).quoted_status if quote&.accepted?
+      Quotes::Render.new(quote, viewer).quoted_status if quote&.accepted?
     end
     preload_payloads(targets, [], nested_quotes: true, render_media:) unless targets.empty?
   end

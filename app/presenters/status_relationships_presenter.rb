@@ -54,6 +54,13 @@ class StatusRelationshipsPresenter
     end
   end
 
+  # The first visible quote has installed the rendering viewer's relations.
+  # Doing that eagerly would also change the follow snapshot used to render
+  # accounts that appear *before* the first quote in the response.
+  def preload_quote_bodies!(viewer, render_media:)
+    @quote_bodies_loaded ||= HomeStatusPage.preload_render_quotes(@statuses, viewer, render_media:)
+  end
+
   # This one is currently on-demand as it is only used for quote posts
   def authoring_accounts
     @authoring_accounts ||= @statuses.compact.flat_map { |s| [s.account, s.proper&.account, s.proper&.quote&.quoted_account] }.uniq.compact

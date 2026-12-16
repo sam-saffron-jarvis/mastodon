@@ -33,6 +33,21 @@ RSpec.describe 'Bookmarked status page and bearer boundaries', :clean_committed_
     expect(labels).not_to include('StatusGraphQueries::FindStatus')
   end
 
+  it 'loads visible quote bodies and viewer flags in bounded batches', :aggregate_failures do
+    first, second = Fabricate.times(2, :quote, state: :accepted)
+    [first, second].each { |quote| Fabricate(:bookmark, account: viewer, status: quote.status) }
+    Fabricate(:favourite, account: viewer, status: first.quoted_status)
+    labels = read_page
+
+    expect(response.parsed_body.map { |entry| entry.dig('quote', 'quoted_status') }).to match([
+      include('id' => second.quoted_status_id.to_s, 'favourited' => false),
+      include('id' => first.quoted_status_id.to_s, 'favourited' => true),
+    ])
+    expect(labels.count('HomeStatusPageQueries::Payloads')).to eq(2)
+    expect(labels.count('NativeTimelineRelationshipQueries::StatusFlags')).to eq(1)
+    expect(labels).not_to include('StatusGraphQueries::StatusStatForStatus')
+  end
+
   it 'returns an empty page without a Link header' do
     read_page
 
