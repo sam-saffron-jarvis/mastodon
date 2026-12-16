@@ -38,6 +38,18 @@ RSpec.describe UnfavouriteService do
     let(:actor) { Fabricate(:account) }
     let(:favourite) { Fabricate(:favourite, account: actor, status: status) }
 
+    it 'uses a single locked lookup for the actor and status, preserving another actor’s favourite', :aggregate_failures do
+      other = Fabricate(:favourite, status: status)
+      id = favourite.id
+      expect(Favourites::Queries::Find).not_to receive(:call)
+      expect(Favourites::Queries::Lock).to receive(:call).with(anything, account_id: actor.id, status_id: status.id, id: nil).once.and_call_original
+
+      expect(subject.call(actor, status)).to have_attributes(id:, account_id: actor.id, status_id: status.id)
+      expect(FavouriteRepository.fetch_entry(id)).to be_nil
+      expect(FavouriteRepository.fetch_entry(other.id)).to be_present
+      expect(status.reload.favourites_count).to eq(1)
+    end
+
     it 'rolls back the dependent removal and count without delivering Undo', :aggregate_failures do
       notification = Fabricate(:notification, account: actor, activity: favourite, type: :favourite)
 

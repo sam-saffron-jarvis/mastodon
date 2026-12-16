@@ -51,7 +51,11 @@ module Favourites
       RETURNING {columns}
     SQL
 
-    Lock = value 'SELECT id FROM favourites WHERE id = :id FOR UPDATE'
+    Lock = one <<~SQL
+      SELECT {columns} FROM favourites
+      WHERE account_id = :account_id AND status_id = :status_id AND (:id::bigint IS NULL OR id = :id)
+      FOR UPDATE
+    SQL
     Delete = exec 'DELETE FROM favourites WHERE id = :id'
 
     ByStatus = many 'SELECT {columns} FROM favourites WHERE status_id = :status_id'

@@ -90,31 +90,14 @@ class FavouriteRepository
       raise Mastodon::Persistence::RecordNotUnique, e.message
     end
 
-    def destroy(entry, account: nil, status: entry.status, bang: true)
-      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
-        # Keep the dependent notification callback before DELETE. Lock the row so
-        # overlapping removals cannot both run the side effects/counter decrement.
-        next unless Queries::Lock.call(db, id: entry.id)
+    def remove_for_pair(account, status, &after_commit)
+      remove(account_id: bigint(account.id), status_id: bigint(status.id), account:, status:, &after_commit)
+    end
 
-        # Use a new statement snapshot after any lock wait, so a notification
-        # committed while waiting is visible to the dependent destroy.
-        notification = Notification.for_activity(entry)
-        if notification && !notification.destroy
-          raise Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy favourite notification', notification) if bang
+    def destroy(entry, account: nil, status: entry.status, bang: true, &after_commit)
+      return unless entry.id
 
-          raise Mastodon::Persistence::Rollback
-        end
-
-        Queries::Delete.call(db, id: entry.id)
-        update_index(status)
-        change_counter(db, transaction, status, -1) if status
-        if status&.account_id == entry.account_id
-          account ||= entry.account
-          account.statuses_cleanup_policy&.invalidate_last_inspected(status, :unfav) if account&.local?
-        end
-        transaction.after_commit { yield entry } if block_given?
-        entry
-      end
+      remove(account_id: entry.account_id, status_id: entry.status_id, entry:, account:, status:, bang:, &after_commit)
     end
 
     def destroy_for_status(status)
@@ -188,6 +171,35 @@ class FavouriteRepository
     end
 
     private
+
+    def remove(account_id:, status_id:, account:, status:, entry: nil, bang: true, &after_commit)
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
+        # Capture the current pair, or only the exact previously inspected row
+        # for callers holding a snapshot. Neither path has a lookup/lock gap.
+        locked = Queries::Lock.call(db, account_id:, status_id:, id: entry&.id)
+        next unless locked
+
+        entry ||= FavouriteEntry.new(locked, account:, status:)
+        # Look up the dependent after any lock wait, so notifications that
+        # committed while waiting are visible to the destroy callback.
+        notification = Notification.for_activity(entry)
+        if notification && !notification.destroy
+          raise Mastodon::Persistence::RecordNotDestroyed.new('Failed to destroy favourite notification', notification) if bang
+
+          raise Mastodon::Persistence::Rollback
+        end
+
+        Queries::Delete.call(db, id: entry.id)
+        update_index(status)
+        change_counter(db, transaction, status, -1) if status
+        if status&.account_id == account_id
+          account ||= entry.account
+          account.statuses_cleanup_policy&.invalidate_last_inspected(status, :unfav) if account&.local?
+        end
+        transaction.after_commit { after_commit.call(entry) } if after_commit
+        entry
+      end
+    end
 
     def insert_row!(db, account, status)
       row = Queries::Insert.call(db, account_id: account.id, status_id: status.id, now: Time.current.floor(6))

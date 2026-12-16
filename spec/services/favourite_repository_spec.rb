@@ -141,6 +141,20 @@ RSpec.describe FavouriteRepository do
       expect(described_class.fetch_entry(untouched.id)).to be_present
     end
 
+    it 'does not delete a different owner’s favourite using a stale entry', :aggregate_failures do
+      favourite = Fabricate(:favourite)
+      next_owner = Fabricate(:account)
+      status = favourite.status
+      notification = Fabricate(:notification, account: status.account, type: :favourite, activity: favourite)
+      described_class.reattribute(favourite.account_id, next_owner.id)
+      expect(Favourites::Queries::Delete).not_to receive(:call)
+
+      expect(described_class.destroy(favourite, status:)).to be_nil
+      expect(described_class.fetch_entry(favourite.id).account_id).to eq(next_owner.id)
+      expect(Notification.exists?(notification.id)).to be(true)
+      expect(status.reload.favourites_count).to eq(1)
+    end
+
     it 'destroys a notification committed while removal waits for the favourite lock' do
       favourite = Fabricate(:favourite)
       writer = -> { described_class.destroy(favourite, status: Status.find(favourite.status_id)) }
