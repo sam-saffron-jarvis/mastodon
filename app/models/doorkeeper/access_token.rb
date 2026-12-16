@@ -76,10 +76,6 @@ module Doorkeeper
         Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
       end
 
-      def with_primary_role
-        yield
-      end
-
       def find(id)
         find_by(id:) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessToken with 'id'=#{id.inspect}")
       end
@@ -250,7 +246,7 @@ module Doorkeeper
         token_attributes[:application] = application
         token_attributes[:scopes] = scopes.to_s
         token_attributes[:resource_owner_id] = resource_owner_id_for(resource_owner)
-        with_primary_role { create!(token_attributes) }
+        create!(token_attributes)
       end
 
       def revoke_all_for(application_id, resource_owner, clock = Time)

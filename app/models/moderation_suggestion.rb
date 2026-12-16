@@ -311,8 +311,6 @@ class ModerationSuggestion
   end
 
   def save
-    return false unless valid?
-
     save!
     true
   rescue Mastodon::Persistence::RecordInvalid

@@ -189,6 +189,15 @@ RSpec.describe Report do
       expect(report.valid?).to be true
     end
 
+    it 'checks the referenced rules once when saving a valid report' do
+      rule = Fabricate(:rule)
+      report = Fabricate.build(:report, category: :violation, rule_ids: [rule.id])
+
+      queries = capture_notifications('sql.qsql') { expect(report.save).to be true }
+
+      expect(queries.count { |event| event.payload[:label] == 'RuleQueries::CountReferenced' }).to eq(1)
+    end
+
     it 'is invalid if it references invalid rules' do
       report = Fabricate.build(:report, category: :violation)
 
