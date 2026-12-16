@@ -18,8 +18,6 @@
 
 class Notification
   include StatusGraph::Record
-  include Notification::Groups
-  include Redisable
 
   LEGACY_TYPE_CLASS_MAP = {
     'Mention' => :mention,
@@ -52,6 +50,7 @@ class Notification
   }.freeze
 
   TYPES = PROPERTIES.keys.freeze
+  GROUPABLE_NOTIFICATION_TYPES = %i(favourite reblog follow admin.sign_up).freeze
   CLEANUP_BATCH_SIZE = 1_000
 
   I = ActiveModel::Type::Integer.new(limit: 8)

@@ -54,14 +54,6 @@ class UnfilterNotificationsWorker
 
   def decrement_worker_count!
     value = redis.decr("notification_unfilter_jobs:#{@recipient.id}")
-    push_streaming_event! if value <= 0 && subscribed_to_streaming_api?
-  end
-
-  def push_streaming_event!
-    redis.publish("timeline:#{@recipient.id}:notifications", { event: :notifications_merged, payload: '1' }.to_json)
-  end
-
-  def subscribed_to_streaming_api?
-    redis.exists?("subscribed:timeline:#{@recipient.id}") || redis.exists?("subscribed:timeline:#{@recipient.id}:notifications")
+    NotificationDelivery::Stream.publish(@recipient.id, :notifications_merged) { '1' } if value <= 0
   end
 end

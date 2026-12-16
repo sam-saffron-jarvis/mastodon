@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
 class NotifyService < BaseService
-  include Redisable
-
   # TODO: the severed_relationships and annual_report types probably warrants email notifications
   NON_EMAIL_TYPES = %i(
     admin.report
@@ -18,34 +16,29 @@ class NotifyService < BaseService
     collection_update
   ).freeze
 
-  def call(recipient, type, activity, **options)
-    if recipient.user.nil? && recipient.respond_to?(:id) && recipient.id
+  def call(recipient, type, activity, silenced: nil, **)
+    user = recipient.user
+    if !user && recipient.id
       user = User.find_by(account_id: recipient.id)
       recipient.user = user if user
     end
-    return if recipient.user.nil?
+    return unless user
 
-    @recipient    = recipient
-    @activity     = activity
-    @notification = Notification.new(account: @recipient, type: type, activity: @activity)
-
-    disposition = NotificationDelivery::Disposition.new(@notification, silenced: options[:silenced])
+    notification = Notification.new(account: recipient, type:, activity:)
+    disposition = NotificationDelivery::Disposition.new(notification, silenced:)
     return if disposition.drop?
 
-    @notification.filtered = disposition.filter?
-    @notification.set_group_key!
-    @notification.save!
+    notification.filtered = disposition.filter?
+    notification.group_key = NotificationDelivery::GroupKey.for(notification)
+    notification.save!
 
-    # It's possible the underlying activity has been deleted
-    # between the save call and now
-    return if @notification.activity.nil?
+    # The underlying activity can be missing after the write.
+    return if notification.activity.nil?
 
-    if @notification.filtered?
-      update_notification_request!
+    if notification.filtered?
+      record_request(notification)
     else
-      push_notification!
-      push_to_conversation! if direct_message?
-      send_email! if email_needed?
+      deliver(notification, recipient, user)
     end
   rescue Mastodon::Persistence::RecordInvalid
     nil
@@ -53,70 +46,41 @@ class NotifyService < BaseService
 
   private
 
-  def update_notification_request!
-    return unless %i(mention quote).include?(@notification.type)
+  def record_request(notification)
+    return unless %i(mention quote).include?(notification.type)
 
-    sender_id = @notification.from_account_id
-    notification_request = NotificationRequests.from_sender(@recipient.id, sender_id) || NotificationRequest.new(account_id: @recipient.id, from_account_id: sender_id)
-    notification_request.last_status_id = @notification.target_status.id
-    notification_request.save
+    account_id = notification.account_id
+    from_account_id = notification.from_account_id
+    request = NotificationRequests.from_sender(account_id, from_account_id) || NotificationRequest.new(account_id:, from_account_id:)
+    request.last_status_id = notification.target_status.id
+    request.save
   end
 
-  def push_notification!
-    push_to_streaming_api! if subscribed_to_streaming_api?
-    push_to_web_push_subscriptions!
+  def deliver(notification, recipient, user)
+    stream = NotificationDelivery::Stream
+    stream.publish(recipient.id, :notification) { InlineRenderer.render(notification, recipient, :notification) }
+
+    # Keep the subscription snapshot scoped to this recipient and delivery.
+    subscriptions = Web::PushSubscription.for_user(user.id)
+    Web::PushNotificationWorker.push_bulk(subscriptions.select { |subscription| subscription.pushable?(notification) }) do |subscription|
+      [subscription.id, notification.id]
+    end
+
+    if notification.type == :mention && notification.target_status.direct_visibility?
+      AccountConversation.add_status(recipient, notification.target_status)
+    end
+
+    online = stream.subscribed?(recipient.id) || subscriptions.any?
+    send_email(notification, user.settings) if !online || user.settings.always_send_emails
   end
 
-  def push_to_streaming_api!
-    redis.publish("timeline:#{@recipient.id}:notifications", { event: :notification, payload: InlineRenderer.render(@notification, @recipient, :notification) }.to_json)
-  end
-
-  def subscribed_to_streaming_api?
-    redis.exists?("subscribed:timeline:#{@recipient.id}") || redis.exists?("subscribed:timeline:#{@recipient.id}:notifications")
-  end
-
-  def push_to_conversation!
-    AccountConversation.add_status(@recipient, @notification.target_status)
-  end
-
-  def direct_message?
-    @notification.type == :mention && @notification.target_status.direct_visibility?
-  end
-
-  def push_to_web_push_subscriptions!
-    ::Web::PushNotificationWorker.push_bulk(web_push_subscriptions.select { |subscription| subscription.pushable?(@notification) }) { |subscription| [subscription.id, @notification.id] }
-  end
-
-  def web_push_subscriptions
-    @web_push_subscriptions ||= ::Web::PushSubscription.for_user(@recipient.user.id)
-  end
-
-  def subscribed_to_web_push?
-    web_push_subscriptions.any?
-  end
-
-  def send_email!
-    return unless NotificationMailer.respond_to?(@notification.type)
+  def send_email(notification, settings)
+    type = notification.type
+    return if NON_EMAIL_TYPES.include?(type) || !settings["notification_emails.#{type}"] || !NotificationMailer.respond_to?(type)
 
     NotificationMailer
-      .with(recipient_id: @recipient.id, notification_id: @notification.id)
-      .public_send(@notification.type)
+      .with(recipient_id: notification.account_id, notification_id: notification.id)
+      .public_send(type)
       .deliver_later(wait: 2.minutes)
-  end
-
-  def email_needed?
-    (!recipient_online? || always_send_emails?) && send_email_for_notification_type?
-  end
-
-  def recipient_online?
-    subscribed_to_streaming_api? || subscribed_to_web_push?
-  end
-
-  def always_send_emails?
-    @recipient.user.settings.always_send_emails
-  end
-
-  def send_email_for_notification_type?
-    NON_EMAIL_TYPES.exclude?(@notification.type) && @recipient.user.settings["notification_emails.#{@notification.type}"]
   end
 end

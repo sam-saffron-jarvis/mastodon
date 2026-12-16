@@ -13,6 +13,34 @@ RSpec.describe NotifyService do
 
   it { expect { subject }.to change(Notification, :count).by(1) }
 
+  it 'does not reuse the first recipient’s push subscription on a second delivery', :aggregate_failures do
+    subscription = Fabricate(:web_push_subscription, user: user, data: { alerts: { follow: true } })
+    other_recipient = Fabricate(:user).account
+    other_follow = Fabricate(:follow, account: sender, target_account: other_recipient)
+    service = described_class.new
+
+    expect { service.call(recipient, :follow, activity) }.to change { Web::PushNotificationWorker.jobs.size }.by(1)
+    expect { service.call(other_recipient, :follow, other_follow) }.not_to change { Web::PushNotificationWorker.jobs.size }
+    expect(Web::PushNotificationWorker.jobs.last.fetch('args')).to eq([subscription.id, Notification.for_activity(activity).id])
+    expect(Notification.for_activity(other_follow).account_id).to eq(other_recipient.id)
+  end
+
+  it 'uses the activity hour and starts a new group at the 12-hour boundary' do
+    first_hour = 1.day.ago.beginning_of_hour
+    service = described_class.new
+    keys = [first_hour, first_hour + 11.hours, first_hour + 12.hours].map do |time|
+      follow = Fabricate(:follow, account: Fabricate(:remote_account), target_account: recipient, created_at: time)
+      service.call(recipient, :follow, follow)
+      Notification.for_activity(follow).group_key
+    end
+
+    expect(keys).to eq([
+      "follow-#{first_hour.to_i / 3600}",
+      "follow-#{first_hour.to_i / 3600}",
+      "follow-#{first_hour.to_i / 3600 + 12}",
+    ])
+  end
+
   it 'does not notify when sender is blocked' do
     recipient.block!(sender)
     expect { subject }.to_not change(Notification, :count)
@@ -42,7 +70,7 @@ RSpec.describe NotifyService do
   it 'does not notify when sender is silenced and not followed' do
     sender.silence!
     subject
-    expect(Notification.for_activity(activity).filtered?).to be true
+    expect(Notification.for_activity(activity)).to have_attributes(filtered: true, group_key: nil)
   end
 
   it 'does not notify when recipient is suspended' do
