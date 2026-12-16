@@ -11,7 +11,7 @@ class GroupedNotificationPage
   class Occurrence
     delegate :id, :account_id, :created_at, :activity_id, :from_account_id, :status_id, to: :@row
     attr_reader :type, :display_group_key
-    attr_accessor :target_status, :from_account, :report
+    attr_accessor :target_status, :report
 
     def initialize(row, grouped_types)
       @row = row
@@ -107,17 +107,10 @@ class GroupedNotificationPage
     HomeTimelineDatabase.with do |db|
       grouped_types = @grouped_types&.map(&:to_sym) || Notification::GROUPABLE_NOTIFICATION_TYPES
       page = load_rows(db).map { |row| Occurrence.new(row, grouped_types) }
-      # Group summaries read their own historical samples. Do not hydrate
-      # the page representative a second time just to throw it away.
-      sender_ids = page.filter_map { |item| item.from_account_id unless item.display_group_key }
-      authors = TimelineAuthor.load(db, sender_ids.uniq)
       rows = HomeStatusPageQueries::Related.call(db, ids: page.filter_map(&:status_id).uniq)
       statuses = HomeStatusPage.project(rows.values).index_by(&:id)
       HomeStatusPage.preload_quote_targets(statuses.values)
-      page.each do |item|
-        item.from_account = authors[item.from_account_id]
-        item.target_status = statuses[item.status_id]
-      end
+      page.each { |item| item.target_status = statuses[item.status_id] }
     end
   end
 

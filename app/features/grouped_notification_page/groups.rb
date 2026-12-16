@@ -9,8 +9,18 @@ class GroupedNotificationPage::Groups
   def self.load(notifications, pagination_range: nil)
     return [] if notifications.empty?
 
-    group_keys = notifications.filter_map(&:display_group_key)
-    groups_data, accounts_map = load_group_details(notifications.first.account_id, group_keys, pagination_range:)
+    groups_data, accounts_map = HomeTimelineDatabase.with do |db|
+      details = load_group_details(db, notifications.first.account_id, notifications.filter_map(&:display_group_key), pagination_range:)
+      ids = details.values.flat_map(&:sample_account_ids)
+      # The paged inbox projects all senders together. Show keeps its
+      # model-backed sender and serializer, including for ungrouped events.
+      if pagination_range
+        notifications.each { |item| ids << item.from_account_id unless item.display_group_key }
+        [details, TimelineAuthor.load(db, ids.uniq)]
+      else
+        [details, HomeStatusPage.load_authors(db, ids.uniq)]
+      end
+    end
 
     notifications.map do |notification|
       if (key = notification.display_group_key)
@@ -31,7 +41,7 @@ class GroupedNotificationPage::Groups
         NotificationGroup.new(
           notification: notification,
           group_key: "ungrouped-#{notification.id}",
-          sample_accounts: [notification.from_account],
+          sample_accounts: [pagination_range ? accounts_map[notification.from_account_id] : notification.from_account],
           notifications_count: 1,
           most_recent_notification_id: notification.id,
           pagination_data: pagination_data
@@ -43,8 +53,8 @@ class GroupedNotificationPage::Groups
   class << self
     private
 
-    def load_group_details(account_id, group_keys, pagination_range:)
-      return [{}, {}] if group_keys.empty?
+    def load_group_details(db, account_id, group_keys, pagination_range:)
+      return {} if group_keys.empty?
 
       range = StatusGraph::Record::ID_RANGE
       query = GroupedNotificationPage::Queries::GroupDetails
@@ -55,12 +65,7 @@ class GroupedNotificationPage::Groups
         binds[:upper_id] = pagination_range.end
       end
 
-      HomeTimelineDatabase.with do |db|
-        details = query.call(db, **binds)
-        ids = details.values.flat_map(&:sample_account_ids).uniq
-        authors = pagination_range ? TimelineAuthor.load(db, ids) : HomeStatusPage.load_authors(db, ids)
-        [details, authors]
-      end
+      query.call(db, **binds)
     end
   end
 end
