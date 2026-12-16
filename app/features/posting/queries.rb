@@ -53,6 +53,8 @@ module Posting::Queries
 
   StoreUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
 
+  KeptStatusIdByUri = value 'SELECT id FROM statuses WHERE uri = :uri AND deleted_at IS NULL LIMIT 1'
+
   HasEditHistory = value 'SELECT EXISTS (SELECT 1 FROM status_edits WHERE status_id = :status_id)'
 
   InsertStatus = one <<~SQL

@@ -717,6 +717,19 @@ RSpec.describe Status do
       let(:remote_account) { Fabricate :account, domain: 'example.com' }
 
       it { is_expected.to_not allow_value('').for(:uri) }
+
+      it 'rejects another kept post with the same URI without loading its row', :aggregate_failures do
+        existing = Fabricate(:status, account: remote_account, uri: 'https://example.com/statuses/same')
+        subject.uri = existing.uri
+        expect(StatusGraphQueries::FindStatusByUri).not_to receive(:call)
+
+        expect(subject).not_to be_valid
+        expect(subject.errors.details[:uri]).to include(error: :taken)
+        expect(existing).to be_valid
+
+        existing.discard!
+        expect(subject).to be_valid
+      end
     end
   end
 
@@ -781,6 +794,15 @@ RSpec.describe Status do
       it 'keeps conversation of parent node' do
         parent = Fabricate(:status, text: 'First')
         expect(described_class.create(account: alice, thread: parent, text: 'Response').conversation_id).to eq parent.conversation_id
+      end
+
+      it 'joins the original conversation when replying to a boost', :aggregate_failures do
+        original = Fabricate(:status, account: bob)
+        boost = ReblogService.new.call(alice, original)
+        reply = described_class.create!(account: alice, thread: boost, text: 'Reply to the original')
+
+        expect(reply.reload).to have_attributes(in_reply_to_id: original.id, in_reply_to_account_id: bob.id,
+                                                conversation_id: original.conversation_id, reply: true)
       end
     end
 

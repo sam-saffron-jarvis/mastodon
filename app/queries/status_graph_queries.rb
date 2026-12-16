@@ -168,14 +168,6 @@ module StatusGraphQueries
     LIMIT 1
   SQL
 
-  ReblogExists = value <<~SQL
-    SELECT EXISTS (
-      SELECT 1 FROM statuses s
-      WHERE s.account_id = :account_id AND s.reblog_of_id = :reblog_of_id
-        AND s.id <> :exclude_id AND s.deleted_at IS NULL
-    )
-  SQL
-
   AncestorIds = column <<~SQL
     WITH RECURSIVE search_tree(id, in_reply_to_id, path) AS (
       SELECT id, in_reply_to_id, ARRAY[id] FROM statuses WHERE id = :id

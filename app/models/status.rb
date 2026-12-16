@@ -1344,32 +1344,15 @@ class Status
   def set_reblog
     return unless reblog?
 
-    target = @reblog || Status.find_by(id: reblog_of_id)
-    return unless target&.reblog?
+    original_id = Reblogs::Target.redirect_id(reblog_of_id, target: @reblog)
+    return unless original_id
 
-    self.reblog_of_id = target.reblog_of_id
+    self.reblog_of_id = original_id
     remove_instance_variable(:@reblog) if defined?(@reblog)
   end
 
   def set_conversation
-    self.thread = thread.reblog if thread&.reblog?
-
-    self.reply = !(in_reply_to_id.nil? && thread.nil?) unless self[:reply]
-
-    if reply? && !thread.nil?
-      self.in_reply_to_account_id = carried_over_reply_to_account_id
-      self.conversation_id = thread.conversation_id if conversation_id.nil?
-    elsif conversation_id.nil?
-      @built_conversation ||= Conversation.new
-    end
-  end
-
-  def carried_over_reply_to_account_id
-    if thread.account_id == account_id && thread.reply?
-      thread.in_reply_to_account_id
-    else
-      thread.account_id
-    end
+    @built_conversation = Posting::DraftConversation.prepare(self, built_root: @built_conversation)
   end
 
   def set_visibility
@@ -1401,8 +1384,7 @@ class Status
       return
     end
 
-    existing = self.class.read { |db| StatusGraphQueries::FindStatusByUri.call(db, uri: uri) }
-    errors.add(:uri, :taken) if existing && existing.id != id
+    errors.add(:uri, :taken) if Posting::FederatedUri.taken?(uri, excluding: id)
   end
 
   def validate_text_presence
@@ -1412,12 +1394,7 @@ class Status
   end
 
   def validate_reblog_uniqueness
-    return unless account_id && reblog_of_id
-
-    exists = self.class.read do |db|
-      StatusGraphQueries::ReblogExists.call(db, account_id: account_id, reblog_of_id: reblog_of_id, exclude_id: id || 0)
-    end
-    errors.add(:reblog, :taken) if exists
+    errors.add(:reblog, :taken) if Reblogs::Target.taken?(account_id:, reblog_of_id:, excluding: id)
   end
 
   def downgrade_quote_policy

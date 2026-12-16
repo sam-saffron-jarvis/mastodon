@@ -31,6 +31,17 @@ RSpec.describe 'Boost creation persistence', :clean_committed_records, use_trans
     expect(boost.reload).to have_attributes(id: explicit_id, reblog_of_id: target.id)
   end
 
+  it 'normalizes an ID-only boost of a boost without loading the wrapper', :aggregate_failures do
+    wrapper = Status.create!(account: Fabricate(:account), reblog: target, visibility: :public)
+    draft = Status.new(account:, reblog_of_id: wrapper.id, visibility: :public)
+    allow(StatusGraphQueries::FindStatus).to receive(:call).and_call_original
+    expect(StatusGraphQueries::FindStatus).not_to receive(:call).with(anything, id: wrapper.id)
+
+    expect { draft.save! }.to change { target.reload.reblogs_count }.by(1)
+
+    expect(draft.reblog_of_id).to eq(target.id)
+  end
+
   it 'rejects an independently built duplicate boost rather than hiding the validation error', :aggregate_failures do
     existing = ReblogService.new.call(account, target)
 

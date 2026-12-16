@@ -10,6 +10,19 @@ module Reblogs
       ORDER BY s.id DESC LIMIT 1
     SQL
 
+    OriginalIdForKeptBoost = value <<~SQL
+      SELECT reblog_of_id FROM statuses
+      WHERE id = :id AND deleted_at IS NULL AND reblog_of_id IS NOT NULL
+    SQL
+
+    ReblogExists = value <<~SQL
+      SELECT EXISTS (
+        SELECT 1 FROM statuses s
+        WHERE s.account_id = :account_id AND s.reblog_of_id = :reblog_of_id
+          AND s.id <> :exclude_id AND s.deleted_at IS NULL
+      )
+    SQL
+
     fragment :removal_scope, <<~SQL
       FROM statuses s
       WHERE s.reblog_of_id = :id AND (s.deleted_at IS NULL OR s.deleted_at = :deleted_at)
