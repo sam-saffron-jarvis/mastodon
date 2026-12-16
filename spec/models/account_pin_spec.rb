@@ -69,6 +69,25 @@ RSpec.describe AccountPin do
     expect(described_class.exists?(other.id)).to be(true)
   end
 
+  describe 'standalone endorsements', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'uses the production grants for pinning and unfollowing' do
+      owner = Fabricate(:account)
+      target = Fabricate(:account)
+      follow = owner.follow!(target)
+
+      with_standalone_writer do
+        pin = described_class.endorse!(owner, target)
+        expect(described_class.find_pair(owner.id, target.id)).to eq(pin)
+        follow.destroy!
+      end
+
+      expect(described_class.find_pair(owner.id, target.id)).to be_nil
+      expect(Follow.lookup(follow.id)).to be_nil
+    end
+  end
+
   describe '.visible_endorsement_page' do
     it 'filters unavailable accounts before applying target account ID cursors and loads the serializer associations' do
       owner = Fabricate(:account)
