@@ -178,6 +178,28 @@ RSpec.describe Lists::List do
     end
   end
 
+  describe 'feed members' do
+    it 'reads only active members and their last post times in bounded pages', :aggregate_failures do
+      stub_const('Lists::FeedMembers::BATCH_SIZE', 2)
+      list = described_class.create!(account, title: 'feed')
+      foreign = described_class.create!(other_account, title: 'foreign')
+      followed = Fabricate.times(3, :account)
+      pending = Fabricate(:account)
+      foreign.add_members!(other_account)
+      followed.each { |member| account.follow!(member) }
+      fabricate_follow_request(account: account, target_account: pending)
+      list.add_members!([*followed, account, pending])
+      status = Fabricate(:status, account: followed.first)
+      last_status_at = followed.first.reload.last_status_at
+      expect(last_status_at.to_i).to eq(status.created_at.to_i)
+
+      rows = nil
+      expect(statement_dispatches { rows = Lists::FeedMembers.each(list.id).to_a }).to eq(2)
+      expect(rows.map(&:account_id)).to eq(followed.map(&:id).sort)
+      expect(rows.find { |row| row.account_id == followed.first.id }.last_status_at.to_i).to eq(last_status_at.to_i)
+    end
+  end
+
   describe '#add_members!' do
     it 'persists the follow link and removes the selected membership' do
       list = described_class.create!(account, title: 'view')
@@ -189,7 +211,7 @@ RSpec.describe Lists::List do
       expect(Account.by_ids(list.member_account_ids)).to contain_exactly(member)
       expect(Lists::Membership.exists?(list_id: list.id, account_id: member.id)).to be(true)
       expect(Lists::Membership.for_list(list.id).sole).to have_attributes(account_id: member.id, follow_id: be_present)
-      expect(list.active_accounts).to contain_exactly(member)
+      expect(Lists::FeedMembers.each(list.id).map(&:account_id)).to eq([member.id])
 
       other = described_class.create!(account, title: 'other')
       other.add_members!(member)

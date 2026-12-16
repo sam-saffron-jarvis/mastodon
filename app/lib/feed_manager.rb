@@ -375,18 +375,18 @@ class FeedManager
     timeline_key = key(:list, list.id)
     over_limit = false
 
-    each_account_with_stat(list.active_accounts.each_slice(1_000)) do |target_account|
+    Lists::FeedMembers.each(list.id) do |member|
       after_id = nil
       over_limit ||= redis.zcard(timeline_key) >= limit
       if over_limit
         oldest_home_score = redis.zrange(timeline_key, 0, 0, with_scores: true).first.last.to_i
-        last_status_score = Mastodon::Snowflake.id_at(target_account.last_status_at, with_random: false)
+        last_status_score = Mastodon::Snowflake.id_at(member.last_status_at, with_random: false)
         next if last_status_score < oldest_home_score
 
         after_id = oldest_home_score
       end
 
-      statuses = Status.account_feed_statuses(target_account.id, limit: limit,
+      statuses = Status.account_feed_statuses(member.account_id, limit: limit,
                                               visibilities: %i(public unlisted private), after_id: after_id)
       next if statuses.empty?
 

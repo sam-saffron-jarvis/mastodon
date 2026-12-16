@@ -104,11 +104,6 @@ module ListQueries
   # The unlimited stock arm has no order and no limit.
   Members = many('{members}')
 
-  ActiveMemberIds = column(<<~SQL.squish)
-    SELECT la.account_id FROM list_accounts la
-    WHERE la.list_id = :list_id AND la.follow_id IS NOT NULL
-  SQL
-
   ActiveMemberIdsForAccounts = column(<<~SQL.squish)
     SELECT la.account_id FROM list_accounts la
     WHERE la.list_id = :list_id AND la.account_id = ANY(:account_ids::bigint[])

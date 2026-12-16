@@ -329,20 +329,12 @@ module Lists
       ListQueries.db { |db| ListQueries::MemberAccountIds.call(db, list_id: id) }
     end
 
-    def active_member_ids
-      ListQueries.db { |db| ListQueries::ActiveMemberIds.call(db, list_id: id) }
-    end
-
     # Import and migration also use this transaction, without scheduling
     # a feed merge. The API service queues merges only after the batch succeeds.
     def add_members!(accounts)
       ApplicationRecord.transaction do
         Array(accounts).each { |account| Membership.create!(list: self, account:) }
       end
-    end
-
-    def active_accounts
-      Account.by_ids(active_member_ids)
     end
 
     def show_list?
