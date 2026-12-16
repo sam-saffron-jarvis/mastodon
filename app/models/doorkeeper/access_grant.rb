@@ -433,7 +433,8 @@ module Doorkeeper
     end
 
     def update_record
-      binds = update_binds.merge(id: id)
+      changed = COLUMN_NAMES.select { |column| attribute_changed?(column) }
+      binds = insert_binds.except(:created_at).merge(id: id, changed: changed)
       row = self.class.write { |db| DoorkeeperQueries::AccessGrantQueries::UpdateAll.call(db, **binds) }
       self.created_at = row&.created_at || created_at
       @original_attributes = self.attributes
@@ -447,20 +448,6 @@ module Doorkeeper
         code_challenge: code_challenge,
         code_challenge_method: code_challenge_method,
         created_at: created_at,
-        expires_in: expires_in,
-        redirect_uri: redirect_uri,
-        resource_owner_id: resource_owner_id,
-        revoked_at: revoked_at,
-        scopes: self[:scopes].to_s,
-        token: token,
-      }
-    end
-
-    def update_binds
-      {
-        application_id: application_id,
-        code_challenge: code_challenge,
-        code_challenge_method: code_challenge_method,
         expires_in: expires_in,
         redirect_uri: redirect_uri,
         resource_owner_id: resource_owner_id,

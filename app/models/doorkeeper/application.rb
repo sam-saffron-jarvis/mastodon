@@ -461,7 +461,7 @@ module Doorkeeper
     def update_record
       self.updated_at = Time.current.floor(6)
       @previously_changed = changes
-      binds = update_binds.merge(id: id, updated_at: updated_at)
+      binds = insert_binds.except(:created_at).merge(id: id, changed: @previously_changed.keys)
       row = self.class.write { |db| DoorkeeperQueries::ApplicationQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
       @saved_changes = @previously_changed
@@ -483,21 +483,6 @@ module Doorkeeper
         superapp: superapp?,
         uid: uid,
         updated_at: updated_at,
-        website: website,
-      }
-    end
-
-    def update_binds
-      {
-        confidential: confidential?,
-        name: name,
-        owner_id: owner_id,
-        owner_type: owner_type,
-        redirect_uri: redirect_uri,
-        scopes: self[:scopes].to_s,
-        secret: secret,
-        superapp: superapp?,
-        uid: uid,
         website: website,
       }
     end

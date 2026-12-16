@@ -17,6 +17,18 @@ RSpec.describe Doorkeeper::AccessGrant do
     expect(described_class.instantiate(id: grant.id, unknown_projection: true).attributes).not_to include('unknown_projection')
   end
 
+  it 'does not undo a grant revocation when a stale copy is edited', :aggregate_failures do
+    grant = Fabricate(:access_grant)
+    stale = described_class.find(grant.id)
+    grant.revoke
+    revoked_at = grant.reload.revoked_at
+
+    stale.update!(expires_in: 30.minutes)
+
+    expect(grant.reload).to have_attributes(expires_in: 30.minutes, revoked_at: revoked_at)
+    expect(grant).to be_revoked
+  end
+
   describe 'Validations' do
     subject { Fabricate :access_grant }
 

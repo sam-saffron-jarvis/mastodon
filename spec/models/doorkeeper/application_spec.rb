@@ -19,6 +19,19 @@ RSpec.describe Doorkeeper::Application do
     end
   end
 
+  it 'preserves a concurrent scope edit when saving unrelated application settings', :aggregate_failures do
+    application = Fabricate(:application, scopes: 'read write')
+    stale = described_class.find(application.id)
+    application.update!(scopes: 'read')
+    expect(application).to be_scopes_previously_changed
+
+    stale.update!(name: 'Renamed application')
+
+    expect(stale).not_to be_scopes_previously_changed
+    expect(application.reload.name).to eq('Renamed application')
+    expect(application.scopes.to_s).to eq('read')
+  end
+
   it 'keeps historical OAuth scope changes batched on migration-local records', :aggregate_failures do
     require Rails.root.join('db/post_migrate/20240603195202_change_read_me_scope_to_profile')
     migration = ChangeReadMeScopeToProfile.new

@@ -43,9 +43,18 @@ module DoorkeeperQueries
       RETURNING id, created_at, updated_at
     SQL
     UpdateAll = one <<~SQL.squish
-      UPDATE oauth_applications SET confidential = :confidential, name = :name, owner_id = :owner_id,
-        owner_type = :owner_type, redirect_uri = :redirect_uri, scopes = :scopes, secret = :secret,
-        superapp = :superapp, uid = :uid, updated_at = :updated_at, website = :website
+      UPDATE oauth_applications SET
+        confidential = CASE WHEN 'confidential' = ANY(:changed::text[]) THEN :confidential ELSE confidential END,
+        name = CASE WHEN 'name' = ANY(:changed::text[]) THEN :name ELSE name END,
+        owner_id = CASE WHEN 'owner_id' = ANY(:changed::text[]) THEN :owner_id ELSE owner_id END,
+        owner_type = CASE WHEN 'owner_type' = ANY(:changed::text[]) THEN :owner_type ELSE owner_type END,
+        redirect_uri = CASE WHEN 'redirect_uri' = ANY(:changed::text[]) THEN :redirect_uri ELSE redirect_uri END,
+        scopes = CASE WHEN 'scopes' = ANY(:changed::text[]) THEN :scopes ELSE scopes END,
+        secret = CASE WHEN 'secret' = ANY(:changed::text[]) THEN :secret ELSE secret END,
+        superapp = CASE WHEN 'superapp' = ANY(:changed::text[]) THEN :superapp ELSE superapp END,
+        uid = CASE WHEN 'uid' = ANY(:changed::text[]) THEN :uid ELSE uid END,
+        updated_at = :updated_at,
+        website = CASE WHEN 'website' = ANY(:changed::text[]) THEN :website ELSE website END
       WHERE id = :id RETURNING id, updated_at
     SQL
     Delete = exec 'DELETE FROM oauth_applications WHERE id = :id'
@@ -167,9 +176,16 @@ module DoorkeeperQueries
       RETURNING id, created_at
     SQL
     UpdateAll = one <<~SQL.squish
-      UPDATE oauth_access_grants SET application_id = :application_id, code_challenge = :code_challenge,
-        code_challenge_method = :code_challenge_method, expires_in = :expires_in, redirect_uri = :redirect_uri,
-        resource_owner_id = :resource_owner_id, revoked_at = :revoked_at, scopes = :scopes, token = :token
+      UPDATE oauth_access_grants SET
+        application_id = CASE WHEN 'application_id' = ANY(:changed::text[]) THEN :application_id ELSE application_id END,
+        code_challenge = CASE WHEN 'code_challenge' = ANY(:changed::text[]) THEN :code_challenge ELSE code_challenge END,
+        code_challenge_method = CASE WHEN 'code_challenge_method' = ANY(:changed::text[]) THEN :code_challenge_method ELSE code_challenge_method END,
+        expires_in = CASE WHEN 'expires_in' = ANY(:changed::text[]) THEN :expires_in ELSE expires_in END,
+        redirect_uri = CASE WHEN 'redirect_uri' = ANY(:changed::text[]) THEN :redirect_uri ELSE redirect_uri END,
+        resource_owner_id = CASE WHEN 'resource_owner_id' = ANY(:changed::text[]) THEN :resource_owner_id ELSE resource_owner_id END,
+        revoked_at = CASE WHEN 'revoked_at' = ANY(:changed::text[]) THEN :revoked_at ELSE revoked_at END,
+        scopes = CASE WHEN 'scopes' = ANY(:changed::text[]) THEN :scopes ELSE scopes END,
+        token = CASE WHEN 'token' = ANY(:changed::text[]) THEN :token ELSE token END
       WHERE id = :id RETURNING id, created_at
     SQL
     Delete = exec 'DELETE FROM oauth_access_grants WHERE id = :id'
