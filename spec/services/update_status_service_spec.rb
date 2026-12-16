@@ -152,6 +152,15 @@ RSpec.describe UpdateStatusService do
       expect(stale_status.edits.pluck(:text)).to eq(['Original #before', 'Earlier edit', 'Later edit'])
     end
 
+    it 'checks existing history without hydrating old revisions to write a new one', :aggregate_failures do
+      subject.call(status, status.account_id, text: 'First edit')
+      expect(StatusGraphQueries::StatusEditsForStatus).not_to receive(:call)
+      expect(Posting::Queries::HasEditHistory).to receive(:call).with(anything, status_id: status.id).once.and_call_original
+      expect(Posting::History).to receive(:record!).with(status, account_id: status.account_id).once.and_call_original
+
+      expect(subject.call(status, status.account_id, text: 'Second edit')).to have_attributes(text: 'Second edit')
+    end
+
     it 'does not update or create history when a concurrent delete has discarded the loaded post', :aggregate_failures do
       stale_status = status
       status_id = stale_status.id

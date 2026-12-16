@@ -13,10 +13,10 @@ RSpec.describe ActivityPub::StatusUpdateDistributionWorker do
       before do
         follower.follow!(status.account)
 
-        status.snapshot!
+        Posting::History.record!(status)
         status.text = 'bar'
         status.edited_at = Time.now.utc
-        status.snapshot!
+        Posting::History.record!(status)
         status.save!
       end
 

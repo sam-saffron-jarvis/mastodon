@@ -38,9 +38,9 @@ RSpec.describe 'Admin::Statuses' do
     before do
       status.attach_media(Fabricate(:media_attachment, type: :image, account: account))
       status.save!
-      status.snapshot!(at_time: status.created_at, rate_limit: false)
+      Posting::History.record!(status, at_time: status.created_at, rate_limit: false)
       status.update!(text: 'Hello, this is an edited post')
-      status.snapshot!(rate_limit: false)
+      Posting::History.record!(status, rate_limit: false)
     end
 
     it 'shows the post contents and edit history' do

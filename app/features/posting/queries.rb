@@ -19,4 +19,6 @@ module Posting::Queries
   SQL
 
   StoreUri = exec 'UPDATE statuses SET uri = :uri WHERE id = :id'
+
+  HasEditHistory = value 'SELECT EXISTS (SELECT 1 FROM status_edits WHERE status_id = :status_id)'
 end

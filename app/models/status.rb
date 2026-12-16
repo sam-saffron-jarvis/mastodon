@@ -39,7 +39,6 @@ class Status
   include Redisable
   include Status::FetchRepliesConcern
   include Status::SearchConcern
-  include Status::SnapshotConcern
   include Status::ThreadingConcern
 
   VISIBILITIES = %w(public unlisted private direct limited).freeze
@@ -592,6 +591,14 @@ class Status
                             row = self.class.read { |db| StatusGraphQueries::ConversationByParentStatus.call(db, parent_status_id: id) }
                             row && Conversation.instantiate(row.to_h.stringify_keys)
                           end
+  end
+
+  def edited?
+    edited_at.present?
+  end
+
+  def build_snapshot(**options)
+    Posting::History.capture(self, **options)
   end
 
   def edits

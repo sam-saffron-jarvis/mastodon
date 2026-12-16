@@ -468,14 +468,14 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
   end
 
   def record_previous_edit!
-    @previous_edit = @status.build_snapshot(at_time: @status.created_at, rate_limit: false) if @status.edits.empty?
+    @previous_edit = Posting::History.capture(@status, at_time: @status.created_at, rate_limit: false) unless Posting::History.exists?(@status)
   end
 
   def create_edits!
     return unless significant_changes?
 
     @previous_edit&.save!
-    @status.snapshot!(account_id: @account.id, rate_limit: false)
+    Posting::History.record!(@status, account_id: @account.id, rate_limit: false)
   end
 
   def skip_download?

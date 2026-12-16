@@ -229,9 +229,9 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
     context 'when receiving an edit older than the latest processed' do
       before do
-        status.snapshot!(at_time: status.created_at, rate_limit: false)
+        Posting::History.record!(status, at_time: status.created_at, rate_limit: false)
         status.update!(text: 'Hello newer world', edited_at: Time.now.utc)
-        status.snapshot!(rate_limit: false)
+        Posting::History.record!(status, rate_limit: false)
       end
 
       it 'does not create any edits or update relevant attributes' do
