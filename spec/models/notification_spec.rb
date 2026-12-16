@@ -267,6 +267,27 @@ RSpec.describe Notification do
     expect(NotificationRequest.exists?(request.id)).to be false
   end
 
+  it 'does not erase a notification moved to a surviving sender during account cleanup' do
+    sender = Fabricate(:account)
+    survivor = Fabricate(:account)
+    moved, removed = Array.new(2) do
+      Fabricate(:notification, activity: Fabricate(:status, account: sender), type: :mention, filtered: true)
+    end
+    request = NotificationRequest.create!(account_id: moved.account_id, from_account_id: sender.id, last_status_id: moved.activity_id)
+    allow(NotificationQueries::SenderBatch).to receive(:call).and_wrap_original do |select, db, **binds|
+      select.call(db, **binds).tap do
+        moved.reassign_sender!(survivor.id)
+        request.reassign_sender!(survivor.id)
+      end
+    end
+
+    described_class.destroy_sent_by(sender.id)
+
+    expect(described_class.exists?(removed.id)).to be(false)
+    expect(moved.reload.from_account_id).to eq(survivor.id)
+    expect(request.reload.from_account_id).to eq(survivor.id)
+  end
+
   describe '.destroy_for_activity' do
     it 'reconciles each affected inbox request across batches but retains unrelated notifications', :aggregate_failures do
       sender = Fabricate(:account)
