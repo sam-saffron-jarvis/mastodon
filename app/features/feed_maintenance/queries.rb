@@ -28,7 +28,7 @@ module FeedMaintenance::Queries
     OR EXISTS (SELECT 1 FROM mutes m WHERE m.account_id = :viewer_id AND m.target_account_id = candidate.account_id)
   SQL
 
-  ExcludedMentions = column(<<~SQL).skip_if_empty(:ids)
+  ExcludedMentions = column <<~SQL
     SELECT DISTINCT candidate.status_id FROM mentions candidate
     WHERE candidate.status_id = ANY(:ids::bigint[]) AND NOT candidate.silent AND ({excluded})
   SQL
