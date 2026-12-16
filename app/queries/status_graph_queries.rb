@@ -458,39 +458,6 @@ module StatusGraphQueries
   SQL
   DeleteStatusStat = exec 'DELETE FROM status_stats WHERE id = :id'
 
-  SetRemoteStatusCounts = one <<~SQL
-    INSERT INTO status_stats (status_id, untrusted_favourites_count, untrusted_reblogs_count, created_at, updated_at)
-    VALUES (:status_id, :likes, :shares, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    ON CONFLICT (status_id) DO UPDATE SET
-      untrusted_favourites_count = COALESCE(EXCLUDED.untrusted_favourites_count, status_stats.untrusted_favourites_count),
-      untrusted_reblogs_count = COALESCE(EXCLUDED.untrusted_reblogs_count, status_stats.untrusted_reblogs_count),
-      updated_at = CURRENT_TIMESTAMP
-    RETURNING *
-  SQL
-
-  DecrementStatusStatCount = exec <<~SQL
-    UPDATE status_stats SET
-      replies_count = GREATEST(replies_count - :replies_delta, 0),
-      reblogs_count = GREATEST(reblogs_count - :reblogs_delta, 0),
-      untrusted_reblogs_count = CASE WHEN :reblogs_delta <> 0 AND untrusted_reblogs_count IS NOT NULL
-        THEN LEAST(GREATEST(GREATEST(untrusted_reblogs_count, 0) - :reblogs_delta, 0), 100000000)
-        ELSE untrusted_reblogs_count END,
-      updated_at = CURRENT_TIMESTAMP
-    WHERE status_id = :status_id
-  SQL
-
-  IncrementStatusStatCount = exec <<~SQL
-    INSERT INTO status_stats (status_id, replies_count, favourites_count, reblogs_count, quotes_count, created_at, updated_at)
-    VALUES (:status_id, GREATEST(:replies_delta, 0), 0, GREATEST(:reblogs_delta, 0), 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    ON CONFLICT (status_id) DO UPDATE
-    SET replies_count = GREATEST(status_stats.replies_count + :replies_delta, 0),
-        reblogs_count = GREATEST(status_stats.reblogs_count + :reblogs_delta, 0),
-        untrusted_reblogs_count = CASE WHEN :reblogs_delta <> 0 AND status_stats.untrusted_reblogs_count IS NOT NULL
-          THEN LEAST(GREATEST(GREATEST(status_stats.untrusted_reblogs_count, 0) + :reblogs_delta, 0), 100000000)
-          ELSE status_stats.untrusted_reblogs_count END,
-        updated_at = CURRENT_TIMESTAMP
-  SQL
-
   AddStatusTag = exec <<~SQL
     INSERT INTO statuses_tags (status_id, tag_id) VALUES (:status_id, :tag_id)
     ON CONFLICT DO NOTHING

@@ -457,10 +457,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
   def update_counts!
     likes = @status_parser.favourites_count
     shares = @status_parser.reblogs_count
-
-    return if likes.nil? && shares.nil?
-
-    @status.update_remote_counts!(likes: likes, shares: shares)
+    Posting::RemoteCounts.call(@status, likes:, shares:)
   end
 
   def expected_type?

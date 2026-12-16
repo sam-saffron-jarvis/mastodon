@@ -205,9 +205,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   def attach_counts(status)
     likes = @status_parser.favourites_count
     shares = @status_parser.reblogs_count
-    return if likes.nil? && shares.nil?
-
-    status.update_remote_counts!(likes: likes, shares: shares)
+    Posting::RemoteCounts.call(status, likes:, shares:)
   end
 
   def process_tags

@@ -45,6 +45,18 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
   end
 
   describe '#call' do
+    it 'caps a remote count without erasing an omitted observation or loading the previous stat', :aggregate_failures do
+      stat = status.create_status_stat!(favourites_count: 7, reblogs_count: 3, untrusted_favourites_count: 12, untrusted_reblogs_count: 15)
+      status.preload_status_stat(stat)
+      json['likes'] = { 'totalItems' => StatusStat::MAX_UNTRUSTED_COUNT + 1 }
+      expect(StatusStat).not_to receive(:find_by).with(status_id: status.id)
+
+      subject.call(status, json, json)
+
+      expect(status.status_stat).to have_attributes(id: stat.id, favourites_count: 7, reblogs_count: 3,
+                                                    untrusted_favourites_count: StatusStat::MAX_UNTRUSTED_COUNT, untrusted_reblogs_count: 15)
+    end
+
     it 'updates text and content warning, and schedules re-fetching broken mention' do
       subject.call(status, json, json)
       expect(status.reload)

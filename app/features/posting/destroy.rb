@@ -34,14 +34,7 @@ module Posting::Destroy
       transaction.after_commit { author.preload_account_stat(AccountStat.instantiate(stat.to_h)) }
     end
 
-    if status.reblog_of_id
-      StatusGraphQueries::DecrementStatusStatCount.call(db, status_id: status.reblog_of_id, replies_delta: 0, reblogs_delta: 1)
-      status.loaded_reblog&.reset_status_stat
-    end
-    if status.in_reply_to_id && status.distributable?
-      StatusGraphQueries::DecrementStatusStatCount.call(db, status_id: status.in_reply_to_id, replies_delta: 1, reblogs_delta: 0)
-      status.loaded_thread&.reset_status_stat
-    end
+    Posting::RelatedCounts.remove(db, status)
   end
   private_class_method :update_counters
 

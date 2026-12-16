@@ -9,8 +9,7 @@ module Posting::Created
     # must not undo the post, webhook or the author's completed increment.
     unless status.direct_visibility?
       status.account&.increment_count!(:statuses_count, status_created_at: status.created_at)
-      status.reblog&.increment_count!(:reblogs_count) if !pending_quote && status.reblog?
-      status.thread&.increment_count!(:replies_count) if status.in_reply_to_id && status.distributable?
+      Posting::RelatedCounts.add(status, pending_quote:)
     end
 
     store_uri(status) if status.local?

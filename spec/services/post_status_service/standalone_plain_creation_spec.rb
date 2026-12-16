@@ -56,10 +56,13 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
       stat = parent.create_status_stat!(favourites_count: 7, reblogs_count: 4, quotes_count: 3, created_at: 1.day.ago, updated_at: 1.day.ago)
       stat.update_columns(replies_count: -5, untrusted_favourites_count: -3, untrusted_reblogs_count: StatusStat::MAX_UNTRUSTED_COUNT + 1)
       original_time = stat.reload.created_at
-      allow(StatusGraphQueries::IncrementStatusStatCount).to receive(:call).and_wrap_original do |update, db, **binds|
+      allow(Posting::Queries::IncrementStatusStatCount).to receive(:call).and_wrap_original do |update, db, **binds|
         stat.update_columns(replies_count: 10, favourites_count: 8) if binds[:status_id] == parent.id
         update.call(db, **binds)
       end
+
+      parent.preload_status_stat(stat)
+      expect(StatusStat).not_to receive(:find_by).with(status_id: parent.id)
 
       publish(text: 'Reply uses live counters', thread: parent)
 
@@ -72,7 +75,7 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
       parent
       account
       expect(Posting::Queries::InsertStatus).to receive(:call).once.and_call_original
-      expect(StatusGraphQueries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: parent.id, replies_delta: 1, reblogs_delta: 0).once.and_wrap_original do |update, db, **binds|
+      expect(Posting::Queries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: parent.id, replies_delta: 1, reblogs_delta: 0).once.and_wrap_original do |update, db, **binds|
         on_separate_database_connection(ApplicationRecord) { StatusStat.create!(status: Status.find(parent.id), replies_count: 9) }
         update.call(db, **binds)
       end

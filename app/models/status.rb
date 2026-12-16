@@ -43,7 +43,6 @@ class Status
   VISIBILITIES = %w(public unlisted private direct limited).freeze
   MEDIA_ATTACHMENTS_LIMIT = 4
   REAL_TIME_WINDOW = 6.hours
-  MAX_UNTRUSTED_COUNT = 100_000_000
 
   T = StatusGraph::Record::TimeType.new
   B = ActiveModel::Type::Boolean.new
@@ -382,18 +381,6 @@ class Status
     StatusStat.create!(attributes, status: self)
   end
 
-  def update_remote_counts!(likes:, shares:)
-    max = StatusStat::MAX_UNTRUSTED_COUNT
-    likes = StatusStat::I.cast(likes)&.clamp(0, max)
-    shares = StatusStat::I.cast(shares)&.clamp(0, max)
-    return if likes.nil? && shares.nil?
-
-    row = self.class.write do |db|
-      StatusGraphQueries::SetRemoteStatusCounts.call(db, status_id: id, likes: likes, shares: shares)
-    end
-    preload_status_stat(StatusStat.instantiate(row.to_h).preload_status(self))
-  end
-
   def reset_status_stat
     @status_stat = nil
   end
@@ -687,14 +674,6 @@ class Status
 
   def untrusted_favourites_count
     status_stat&.untrusted_favourites_count unless local?
-  end
-
-  def increment_count!(key)
-    adjust_count!(key, 1)
-  end
-
-  def decrement_count!(key)
-    adjust_count!(key, -1)
   end
 
   def trend
@@ -1500,24 +1479,6 @@ class Status
 
   def downgrade_quote_policy
     self.quote_approval_policy = 0
-  end
-
-  def adjust_count!(key, delta)
-    return unless persisted?
-    return Quotes::Counter.call(self, delta) if key == :quotes_count
-
-    self.class.write do |db|
-      case key
-      when :favourites_count
-        Favourites::Queries::ChangeStat.call(db, status_id: id, delta: delta, local: local?, cap: StatusStat::MAX_UNTRUSTED_COUNT, now: Time.now.utc.floor(6))
-      when :reblogs_count, :replies_count
-        query = delta.positive? ? StatusGraphQueries::IncrementStatusStatCount : StatusGraphQueries::DecrementStatusStatCount
-        query.call(db, status_id: id, replies_delta: key == :replies_count ? 1 : 0, reblogs_delta: key == :reblogs_count ? 1 : 0)
-      else
-        raise ArgumentError, "Unsupported status counter #{key.inspect}"
-      end
-    end
-    reset_status_stat
   end
 
   def build_poll_from_attributes

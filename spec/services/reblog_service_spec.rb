@@ -162,7 +162,7 @@ RSpec.describe ReblogService do
       original
       alice
       conversations = Conversation.count
-      expect(StatusGraphQueries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: original.id, replies_delta: 0, reblogs_delta: 1).once.and_wrap_original do |_increment, db, **|
+      expect(Posting::Queries::IncrementStatusStatCount).to receive(:call).with(anything, status_id: original.id, replies_delta: 0, reblogs_delta: 1).once.and_wrap_original do |_increment, db, **|
         db.pg.exec('SELECT 1 / 0').clear
       end
 

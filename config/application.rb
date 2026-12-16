@@ -346,9 +346,9 @@ module Mastodon
         StatusGraphQueries::UpdateStatusConversation
         StatusGraphQueries::EnsureDiscardedStatusStat
         StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat StatusGraphQueries::DeleteStatusStat
-        StatusGraphQueries::SetRemoteStatusCounts
+        Posting::Queries::SetRemoteStatusCounts
         Posting::Queries::DecrementAuthorStatusCount
-        StatusGraphQueries::IncrementStatusStatCount StatusGraphQueries::DecrementStatusStatCount
+        Posting::Queries::IncrementStatusStatCount Posting::Queries::DecrementStatusStatCount
         StatusGraphQueries::InsertConversation StatusGraphQueries::UpdateConversation StatusGraphQueries::DeleteConversation
         StatusGraphQueries::InsertConversationForUri StatusGraphQueries::SetConversationRoot
         Quotes::Queries::InsertQuote Quotes::Queries::UpdateQuote Quotes::Queries::DeleteQuote
