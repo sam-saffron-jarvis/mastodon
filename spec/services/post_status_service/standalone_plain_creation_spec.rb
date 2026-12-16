@@ -111,6 +111,9 @@ RSpec.describe 'Immediate posting effects', :clean_committed_records, use_transa
       ApplicationRecord.transaction do
         status = publish(text: 'A rolled-back post #also_rolled_back')
         expect(Status.find(status.id)).to eq(status)
+        status.update!(text: 'Second save in the same transaction')
+        expect(Status.find(status.id).text).to eq('Second save in the same transaction')
+        expect(TriggerWebhookWorker).not_to have_enqueued_sidekiq_job('status.updated', 'Status', status.id)
         expect(account.reload.statuses_count).to eq(0)
         expect(remaining).to eq('299')
         expect_no_publication

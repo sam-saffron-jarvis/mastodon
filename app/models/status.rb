@@ -969,59 +969,21 @@ class Status
 
   # --- persistence ---
 
-  # Stock saves a persisted status again after scanning mentions. Even if
-  # no mention changed, the successful save fires the update callbacks. Do
-  # not rewrite a concurrent edit or bump updated_at for a no-op scan.
-  def commit_mention_scan!
-    return save! if changed?
-
-    self.class.write { |_, transaction| transaction.after_commit { Posting::Updated.call(self) } }
-  end
-
   def save(**options)
-    validate = options.fetch(:validate, true)
-    prepare_timestamps
-    return false if validate && !valid?
-
-    was_new = new_record?
-    if was_new
-      self.class.write do |db, transaction|
-        insert_draft!(db)
-        after_create
-        if transaction.respond_to?(:after_commit)
-          transaction.after_commit do
-            @rate_limit_recorded = false
-            Posting::Created.call(self)
-          end
-          transaction.after_rollback { rollback_rate_limit } if transaction.respond_to?(:after_rollback)
-        else
-          Posting::Created.call(self)
-        end
-      end
-    else
-      self.class.write do |db, transaction|
-        update_record(db)
-        if transaction.respond_to?(:after_commit)
-          transaction.after_commit { Posting::Updated.call(self) }
-        else
-          Posting::Updated.call(self)
-        end
-      end
-    end
-    true
-  rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
-    rollback_rate_limit
-    raise
-  rescue PG::Error => e
-    rollback_rate_limit
-    Mastodon::Persistence.raise_pg_error(e)
+    # A creation's reservation can still be pending on the outer transaction
+    # when the same status is saved a second time.
+    (@posting_save ||= Posting::Save.new).call(self, validate: options.fetch(:validate, true))
   end
 
-  # Low-level draft state transitions shared by ordinary and quote creation.
-  # The caller owns the write transaction and the order of commit effects.
-  def prepare_draft_for_insert!
+  # Low-level record state transitions; posting operations own the write
+  # transaction and the order of commit effects.
+  def prepare_for_save(validate:)
     prepare_timestamps
-    raise Mastodon::Persistence::RecordInvalid, self unless valid?
+    !validate || valid?
+  end
+
+  def prepare_draft_for_insert!
+    raise Mastodon::Persistence::RecordInvalid, self unless prepare_for_save(validate: true)
   end
 
   def insert_draft!(db, defer_quote: false)
@@ -1033,6 +995,21 @@ class Status
     persist_children(db)
     @previous_snapshot = nil
     @previously_new_record = true
+    @saved_snapshot = attributes.deep_dup
+    self
+  end
+
+  def persist_changes!(db)
+    @previous_snapshot = @saved_snapshot
+    @previously_new_record = false
+    persist_status_associations!
+    row = Posting::Rows.update(db, self, changes.keys.map(&:to_sym))
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
+
+    assign_from_row(row)
+    invalidate_stale_associations
+    mark_persisted
+    persist_children(db)
     @saved_snapshot = attributes.deep_dup
     self
   end
@@ -1324,21 +1301,6 @@ class Status
     end
   end
 
-  def update_record(db)
-    @previous_snapshot = @saved_snapshot
-    @previously_new_record = false
-    persist_status_associations!
-    row = Posting::Rows.update(db, self, changes.keys.map(&:to_sym))
-    raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
-
-    assign_from_row(row)
-    invalidate_stale_associations
-    mark_persisted
-    persist_children(db)
-    @saved_snapshot = attributes.deep_dup
-    self
-  end
-
   def persist_children(db)
     attachment_ids = @media_attachment_ids
     @media_attachment_ids = nil if attachment_ids.present?
@@ -1372,25 +1334,6 @@ class Status
         @extra_attributes[key] = value
       end
     end
-  end
-
-  def after_create
-    Posting::LinkConversationRoot.call(self) if conversation && in_reply_to_id.nil?
-    record_rate_limit if rate_limit? && account&.local?
-  end
-
-  def rollback_rate_limit
-    return unless @rate_limit_recorded
-
-    RateLimiter.new(account, family: :statuses).rollback!
-    @rate_limit_recorded = false
-  rescue StandardError
-    nil
-  end
-
-  def record_rate_limit
-    RateLimiter.new(account, family: :statuses).record!
-    @rate_limit_recorded = true
   end
 
   def prepare_contents

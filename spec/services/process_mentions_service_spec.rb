@@ -7,6 +7,14 @@ RSpec.describe ProcessMentionsService do
 
   let(:account) { Fabricate(:account, username: 'alice') }
 
+  it 'commits update effects for an unchanged scan without rewriting the post', :aggregate_failures do
+    status = Fabricate(:status, account: account, text: 'No mentions').reload
+    expect(Posting::Queries::UpdateStatus).not_to receive(:call)
+    expect(Posting::Updated).to receive(:call).with(status).once.and_call_original
+
+    expect { subject.call(status) }.not_to change { status.reload.updated_at }
+  end
+
   context 'when mentions contain blocked accounts' do
     let!(:non_blocked_account)          { Fabricate(:account) }
     let!(:individually_blocked_account) { Fabricate(:account) }
