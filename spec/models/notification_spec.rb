@@ -317,6 +317,41 @@ RSpec.describe Notification do
       end
     end
 
+    it 'recounts after a concurrent dismissal commits without replacing the last status', :aggregate_failures do
+      recipient = Fabricate(:account)
+      sender = Fabricate(:account)
+      notices = Array.new(3) do
+        Fabricate(:notification, account: recipient, activity: Fabricate(:status, account: sender), type: :mention, filtered: true)
+      end
+      request = NotificationRequest.create!(account: recipient, from_account: sender, last_status: notices.last.activity)
+      first_dismissal = Thread.current
+      second_dismissal = nil
+
+      with_standalone_writer do
+        allow(NotificationRequests).to receive(:filtered_count).and_wrap_original do |count, *args, **kwargs|
+          remaining = count.call(*args, **kwargs)
+          if Thread.current == first_dismissal
+            second_dismissal = Thread.new { NotificationInbox.dismiss(recipient.id, notices[1].id) }
+            deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+            # On the old path the other dismissal commits here. With the fix
+            # it waits for this transaction before taking its count snapshot.
+            until second_dismissal.join(0.01) || wait_for_lock_waiter(timeout: 0)
+              raise 'dismissal did not finish or wait for the request lock' if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            end
+          end
+          remaining
+        end
+
+        NotificationInbox.dismiss(recipient.id, notices.first.id)
+        second_dismissal.value
+      end
+
+      expect(notices.map { |notice| described_class.exists?(notice.id) }).to eq([false, false, true])
+      expect(request.reload).to have_attributes(notifications_count: 1, account_id: recipient.id, from_account_id: sender.id, last_status_id: notices.last.activity_id)
+    ensure
+      second_dismissal&.join
+    end
+
     it 'uses only the granted owner-and-sender write when removing a blocked sender’s notifications' do
       recipient = Fabricate(:account)
       sender = Fabricate(:account)

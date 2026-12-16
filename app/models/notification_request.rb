@@ -145,13 +145,20 @@ class NotificationRequest
   end
 
   def reconsider_existence!
-    prepare_notifications_count
-    return destroy unless notifications_count.positive?
-    return false unless valid?
+    write do |db|
+      # Notification removal takes the notification lock first. Serialize only
+      # the reconciliation of this request, not unrelated notification inserts.
+      locked = write_request(db, lock_only: true, replace_last_status: false)
+      next unless locked
 
-    # Dismissing an older occurrence must not replace a newer last status.
-    update_record(replace_last_status: false)
-    true
+      assign_row(locked)
+      prepare_notifications_count
+      next destroy unless notifications_count.positive?
+      next false unless valid?
+
+      update_record(replace_last_status: false)
+      true
+    end
   end
 
   def save(validate: true)
@@ -248,19 +255,24 @@ class NotificationRequest
   def update_record(new_sender_id: nil, previous_sender_id: from_account_id, replace_last_status: true)
     self.updated_at = Time.now.utc
     row = write do |db|
-      NotificationRequestQueries::Update.call(
-        db,
-        id:,
-        account_id:,
-        previous_sender_id:,
-        new_sender_id:,
-        notifications_count: notifications_count || 0,
-        replace_last_status:,
-        last_status_id: (last_status_id if replace_last_status),
-        updated_at:
-      )
+      write_request(db, new_sender_id:, previous_sender_id:, replace_last_status:)
     end
     assign_row(row) if row
+  end
+
+  def write_request(db, replace_last_status:, previous_sender_id: from_account_id, new_sender_id: nil, lock_only: false)
+    NotificationRequestQueries::Update.call(
+      db,
+      id:,
+      account_id:,
+      previous_sender_id:,
+      new_sender_id:,
+      lock_only:,
+      notifications_count: (notifications_count || 0 unless lock_only),
+      replace_last_status:,
+      last_status_id: (last_status_id if replace_last_status),
+      updated_at: (updated_at unless lock_only)
+    )
   end
 
   def assign_row(row)
