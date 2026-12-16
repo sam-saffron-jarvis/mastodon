@@ -446,8 +446,14 @@ RSpec.describe Status do
 
   describe '#reported?' do
     context 'when the status is not reported' do
-      it 'returns false' do
-        expect(subject.reported?).to be false
+      it 'does not match evidence for a different author and uses one query', :aggregate_failures do
+        status = subject
+        other = Fabricate(:account)
+        Fabricate(:report, target_account: other, status_ids: [status.id])
+        Fabricate(:account_warning, target_account: other, status_ids: [status.id])
+
+        events = capture_notifications('sql.qsql') { expect(status.reported?).to be false }
+        expect(events.map { |event| event.payload[:label] }).to eq(['ReportQueries::HasRetainedStatusEvidence'])
       end
     end
 

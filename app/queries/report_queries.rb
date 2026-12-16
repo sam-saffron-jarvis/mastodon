@@ -32,10 +32,19 @@ module ReportQueries
       SELECT 1 FROM reports WHERE account_id = :reporter_id AND target_account_id = :target_account_id AND action_taken_at IS NULL
     )
   SQL
-  HasOpenEvidence = value <<~SQL
-    SELECT EXISTS (
-      SELECT 1 FROM reports WHERE target_account_id = :target_account_id AND action_taken_at IS NULL AND :status_id::bigint = ANY(status_ids)
-    )
+  fragment :open_evidence, <<~SQL
+    SELECT 1 FROM reports
+    WHERE target_account_id = :target_account_id AND action_taken_at IS NULL AND :status_id::bigint = ANY(status_ids)
+  SQL
+  HasOpenEvidence = value 'SELECT EXISTS ({open_evidence})'
+
+  # Closed reports are not enough by themselves, but moderation decisions
+  # can retain their evidence through the warning even after resolution.
+  HasRetainedStatusEvidence = value <<~SQL
+    SELECT (EXISTS ({open_evidence}) OR EXISTS (
+      SELECT 1 FROM account_warnings
+      WHERE target_account_id = :target_account_id AND :warning_status_id = ANY(status_ids)
+    )) AS retained
   SQL
   OpenEvidenceIds = column <<~SQL
     SELECT DISTINCT evidence.id FROM reports CROSS JOIN LATERAL unnest(status_ids) AS evidence(id)

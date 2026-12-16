@@ -51,12 +51,6 @@ module StatusGraphQueries
   TagUnreviewed = many 'SELECT * FROM tags WHERE reviewed_at IS NULL ORDER BY id DESC'
   TagMatchesName = many 'SELECT * FROM tags WHERE lower(name) LIKE lower(:pattern) ORDER BY id DESC'
   TagNotFeaturedBy = many 'SELECT * FROM tags WHERE id NOT IN (SELECT tag_id FROM featured_tags WHERE account_id = :account_id) ORDER BY id DESC'
-  StatusHasWarning = value <<~SQL
-    SELECT EXISTS (
-      SELECT 1 FROM account_warnings
-      WHERE target_account_id = :account_id AND :status_id = ANY(status_ids)
-    )
-  SQL
   StatusesByAccountIncludingDiscarded = many <<~SQL
     SELECT s.* FROM statuses s
     WHERE s.account_id = :account_id

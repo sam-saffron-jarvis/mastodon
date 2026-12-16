@@ -622,8 +622,7 @@ class Status
   end
 
   def reported?
-    @reported ||= Report.open_evidence?(target_account_id: account_id, status_id: id) ||
-                  self.class.read { |db| StatusGraphQueries::StatusHasWarning.call(db, account_id: account_id, status_id: id.to_s) }
+    @reported ||= Report.retains_status_evidence?(target_account_id: account_id, status_id: id)
   end
 
   def emojis(source: nil)

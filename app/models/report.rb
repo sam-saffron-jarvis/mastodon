@@ -177,6 +177,10 @@ class Report
       read { |db| ReportQueries::HasOpenEvidence.call(db, target_account_id:, status_id:) }
     end
 
+    def retains_status_evidence?(target_account_id:, status_id:)
+      read { |db| ReportQueries::HasRetainedStatusEvidence.call(db, target_account_id:, status_id:, warning_status_id: status_id.to_s) }
+    end
+
     def open_evidence_ids(target_account_id)
       read { |db| ReportQueries::OpenEvidenceIds.call(db, target_account_id:) }
     end
