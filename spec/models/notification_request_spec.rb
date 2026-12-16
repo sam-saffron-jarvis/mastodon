@@ -40,6 +40,30 @@ RSpec.describe NotificationRequest do
       expect(NotificationRequests.filtered_count(owner.id, sender.id, limit: 1)).to eq(1)
     end
 
+    it 'recounts remaining notifications without restoring a stale last status', :aggregate_failures do
+      request = subject
+      stale = described_class.find(request.id)
+      new_status = Fabricate(:status, account: request.from_account)
+      Fabricate(:notification, account: request.account, activity: new_status, filtered: true, type: :mention)
+      request.update!(last_status_id: new_status.id)
+      expect(NotificationRequests).to receive(:filtered_count).with(request.account_id, request.from_account_id, limit: described_class::MAX_MEANINGFUL_COUNT).once.and_call_original
+
+      stale.reconsider_existence!
+
+      expect(request.reload).to have_attributes(last_status_id: new_status.id, notifications_count: 1)
+    end
+
+    it 'does not delete a request that has been moved to another sender' do
+      request = subject
+      stale = described_class.find(request.id)
+      new_sender = Fabricate(:account)
+      request.reassign_sender!(new_sender.id)
+
+      stale.reconsider_existence!
+
+      expect(request.reload.from_account_id).to eq(new_sender.id)
+    end
+
     context 'when there are no notifications' do
       before do
         subject.reconsider_existence!

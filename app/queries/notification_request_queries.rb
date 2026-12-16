@@ -38,11 +38,14 @@ module NotificationRequestQueries
     UPDATE notification_requests
     SET notifications_count = :notifications_count,
         from_account_id = COALESCE(:new_sender_id::bigint, from_account_id),
-        last_status_id = :last_status_id,
+        last_status_id = CASE WHEN :replace_last_status::boolean THEN :last_status_id::bigint ELSE last_status_id END,
         updated_at = :updated_at
-    WHERE id = :id
+    WHERE id = :id AND account_id = :account_id AND from_account_id = :previous_sender_id
     RETURNING {columns}
   SQL
 
-  Delete = exec 'DELETE FROM notification_requests WHERE id = :id'
+  Delete = exec <<~SQL
+    DELETE FROM notification_requests
+    WHERE id = :id AND account_id = :account_id AND from_account_id = :from_account_id
+  SQL
 end

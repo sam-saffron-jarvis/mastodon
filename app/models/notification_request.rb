@@ -146,12 +146,12 @@ class NotificationRequest
 
   def reconsider_existence!
     prepare_notifications_count
+    return destroy unless notifications_count.positive?
+    return false unless valid?
 
-    if notifications_count.positive?
-      save
-    else
-      destroy
-    end
+    # Dismissing an older occurrence must not replace a newer last status.
+    update_record(replace_last_status: false)
+    true
   end
 
   def save(validate: true)
@@ -173,10 +173,11 @@ class NotificationRequest
   end
 
   def reassign_sender!(sender_id)
+    previous_sender_id = from_account_id
     self.from_account_id = sender_id
     remove_instance_variable(:@from_account) if defined?(@from_account)
     prepare_notifications_count
-    update_record(new_sender_id: sender_id)
+    update_record(new_sender_id: sender_id, previous_sender_id:, replace_last_status: false)
   end
 
   def reload
@@ -194,7 +195,7 @@ class NotificationRequest
   def destroy
     return true if destroyed?
 
-    write { |db| NotificationRequestQueries::Delete.call(db, id: id) }
+    write { |db| NotificationRequestQueries::Delete.call(db, id:, account_id:, from_account_id:) }
     mark_destroyed
     true
   end
@@ -244,18 +245,20 @@ class NotificationRequest
     mark_persisted
   end
 
-  def update_record(new_sender_id: nil)
-    now = Time.now.utc
-    self.updated_at = now
+  def update_record(new_sender_id: nil, previous_sender_id: from_account_id, replace_last_status: true)
+    self.updated_at = Time.now.utc
     row = write do |db|
-        NotificationRequestQueries::Update.call(
-          db,
-          notifications_count: notifications_count || 0,
-          last_status_id: last_status_id,
-          new_sender_id: new_sender_id,
-          updated_at: updated_at,
-          id: id
-        )
+      NotificationRequestQueries::Update.call(
+        db,
+        id:,
+        account_id:,
+        previous_sender_id:,
+        new_sender_id:,
+        notifications_count: notifications_count || 0,
+        replace_last_status:,
+        last_status_id: (last_status_id if replace_last_status),
+        updated_at:
+      )
     end
     assign_row(row) if row
   end
