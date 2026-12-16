@@ -3,6 +3,18 @@
 module FeedMaintenance
   BATCH_SIZE = 1_000
 
+  def self.by_author(ids, account_id)
+    Status.read { |db| Queries::ByAuthor.call(db, ids:, account_id:) }
+  end
+
+  def self.involving_account(ids, account_id)
+    Status.read { |db| Queries::InvolvingAccount.call(db, ids:, account_id:) }
+  end
+
+  def self.only_from_tag(ids, tag_id, viewer_id)
+    Status.read { |db| Queries::OnlyFromTag.call(db, ids:, tag_id:, viewer_id:) }
+  end
+
   def self.active_account_count(cutoff)
     Account.read { |db| Queries::ActiveCount.call(db, cutoff:) }
   end

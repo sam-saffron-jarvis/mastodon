@@ -3,6 +3,38 @@
 module FeedMaintenance::Queries
   extend Qsql::Queries
 
+  # Redis needs only the entry ID and the original ID for boost tracking.
+  ByAuthor = many(<<~SQL).skip_if_empty(:ids)
+    SELECT id, reblog_of_id FROM statuses
+    WHERE id = ANY(:ids::bigint[]) AND account_id = :account_id AND deleted_at IS NULL
+  SQL
+
+  InvolvingAccount = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.id, s.reblog_of_id FROM statuses s
+    WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL AND (
+      s.account_id = :account_id OR
+      EXISTS (SELECT 1 FROM statuses original WHERE original.id = s.reblog_of_id
+              AND original.account_id = :account_id AND original.deleted_at IS NULL) OR
+      EXISTS (SELECT 1 FROM mentions m WHERE m.status_id IN (s.id, s.reblog_of_id)
+              AND m.account_id = :account_id AND NOT m.silent)
+    )
+    ORDER BY s.id DESC
+  SQL
+
+  # Revoke the last source of an existing feed entry, not just posts that
+  # would qualify for insertion today. The author or another tag can keep it.
+  OnlyFromTag = many(<<~SQL).skip_if_empty(:ids)
+    SELECT s.id, s.reblog_of_id FROM statuses s
+    JOIN statuses_tags st ON st.status_id = s.id AND st.tag_id = :tag_id
+    WHERE s.id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL AND s.account_id <> :viewer_id
+      AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer_id AND f.target_account_id = s.account_id)
+      AND NOT EXISTS (
+        SELECT 1 FROM statuses_tags other JOIN tag_follows tf ON tf.tag_id = other.tag_id
+        WHERE other.status_id = s.id AND tf.account_id = :viewer_id
+      )
+    ORDER BY s.id
+  SQL
+
   fragment :active_account, <<~SQL
     FROM accounts a JOIN users u ON u.account_id = a.id
     WHERE u.confirmed_at IS NOT NULL AND u.current_sign_in_at >= :cutoff

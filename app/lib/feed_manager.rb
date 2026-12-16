@@ -196,11 +196,8 @@ class FeedManager
   # @param [Account] into_account
   # @return [void]
   def unmerge_from_home(from_account, into_account)
-    timeline_key        = key(:home, into_account.id)
-    timeline_status_ids = redis.zrange(timeline_key, 0, -1)
-
-    Status.find_by_ids_and_account(timeline_status_ids.map(&:to_i), from_account.id).each do |status|
-      remove_from_feed(:home, into_account.id, status, aggregate_reblogs: into_account.user&.aggregates_reblogs?)
+    FeedMaintenance.by_author(feed_ids(:home, into_account.id), from_account.id).each do |entry|
+      remove_from_feed(:home, into_account.id, entry, aggregate_reblogs: into_account.user&.aggregates_reblogs?)
     end
   end
 
@@ -210,20 +207,13 @@ class FeedManager
   # @param [Boolean] reblog_setting
   # @return [void]
   def unmerge_from_own_home(account, old_post_setting, old_reblog_setting)
-    timeline_key        = key(:home, account.id)
-    timeline_status_ids = redis.zrange(timeline_key, 0, -1)
     changes = changed_setting_to(false, account, old_post_setting, old_reblog_setting)
-    return if changes.blank?
+    return if changes.empty?
 
-    statuses = Status.find_by_ids_and_account(timeline_status_ids.map(&:to_i), account.id)
-    statuses = case changes
-               when [:post] then statuses.reject(&:reblog?)
-               when [:reblog] then statuses.select(&:reblog?)
-               else statuses
-               end
+    FeedMaintenance.by_author(feed_ids(:home, account.id), account.id).each do |entry|
+      next unless changes.include?(entry.reblog_of_id ? :reblog : :post)
 
-    statuses.each do |status|
-      remove_from_feed(:home, account.id, status, aggregate_reblogs: account.user&.aggregates_reblogs?)
+      remove_from_feed(:home, account.id, entry, aggregate_reblogs: account.user&.aggregates_reblogs?)
     end
   end
 
@@ -232,11 +222,8 @@ class FeedManager
   # @param [Lists::List] list
   # @return [void]
   def unmerge_from_list(from_account, list)
-    timeline_key        = key(:list, list.id)
-    timeline_status_ids = redis.zrange(timeline_key, 0, -1)
-
-    Status.find_by_ids_and_account(timeline_status_ids.map(&:to_i), from_account.id).each do |status|
-      remove_from_feed(:list, list.id, status, aggregate_reblogs: list.account.user&.aggregates_reblogs?)
+    FeedMaintenance.by_author(feed_ids(:list, list.id), from_account.id).each do |entry|
+      remove_from_feed(:list, list.id, entry, aggregate_reblogs: list.account.user&.aggregates_reblogs?)
     end
   end
 
@@ -245,24 +232,8 @@ class FeedManager
   # @param [Account] into_account
   # @return [void]
   def unmerge_tag_from_home(from_tag, into_account)
-    timeline_key        = key(:home, into_account.id)
-    timeline_status_ids = redis.zrange(timeline_key, 0, -1)
-
-    forbidden_tag_ids = Array(TagFollows.tag_ids_for(into_account)).map(&:to_i)
-    ids = timeline_status_ids.map(&:to_i)
-    return if ids.empty?
-
-    parts = %i[ids exclude_account exclude_following]
-    binds = { tag_id: from_tag.id, limit: FeedManager::MAX_ITEMS, ids: ids,
-              exclude_account_id: into_account.id, viewer_id: into_account.id }
-    if forbidden_tag_ids.any?
-      parts << :exclude_tags
-      binds[:forbidden_tag_ids] = forbidden_tag_ids
-    end
-    query = StatusGraphQueries::TagFeedStatuses.variant(*parts)
-    Status.read { |db| query.call(db, **binds) }.each do |row|
-      status = Status.instantiate(row.to_h.stringify_keys)
-      remove_from_feed(:home, into_account.id, status, aggregate_reblogs: into_account.user&.aggregates_reblogs?)
+    FeedMaintenance.only_from_tag(feed_ids(:home, into_account.id), from_tag.id, into_account.id).each do |entry|
+      remove_from_feed(:home, into_account.id, entry, aggregate_reblogs: into_account.user&.aggregates_reblogs?)
     end
   end
 
@@ -271,18 +242,8 @@ class FeedManager
   # @param [Account] target_account
   # @return [void]
   def clear_from_home(account, target_account)
-    timeline_key        = key(:home, account.id)
-    timeline_status_ids = redis.zrange(timeline_key, 0, -1)
-    statuses            = Status.find_many(timeline_status_ids.map(&:to_i))
-    reblogged_ids       = Status.find_by_ids_and_account(statuses.filter_map(&:reblog_of_id), target_account.id).map(&:id)
-    with_mentions_ids   = Status.active_mention_status_ids(statuses.flat_map { |s| [s.id, s.reblog_of_id] }.compact, target_account.id)
-
-    target_statuses = statuses.select do |status|
-      status.account_id == target_account.id || reblogged_ids.include?(status.reblog_of_id) || with_mentions_ids.include?(status.id) || with_mentions_ids.include?(status.reblog_of_id)
-    end
-
-    target_statuses.each do |status|
-      unpush_from_home(account, status)
+    FeedMaintenance.involving_account(feed_ids(:home, account.id), target_account.id).each do |entry|
+      unpush_from_home(account, entry)
     end
   end
 
@@ -291,18 +252,8 @@ class FeedManager
   # @param [Account] target_account
   # @return [void]
   def clear_from_list(list, target_account)
-    timeline_key        = key(:list, list.id)
-    timeline_status_ids = redis.zrange(timeline_key, 0, -1)
-    statuses            = Status.find_many(timeline_status_ids.map(&:to_i))
-    reblogged_ids       = Status.find_by_ids_and_account(statuses.filter_map(&:reblog_of_id), target_account.id).map(&:id)
-    with_mentions_ids   = Status.active_mention_status_ids(statuses.flat_map { |s| [s.id, s.reblog_of_id] }.compact, target_account.id)
-
-    target_statuses = statuses.select do |status|
-      status.account_id == target_account.id || reblogged_ids.include?(status.reblog_of_id) || with_mentions_ids.include?(status.id) || with_mentions_ids.include?(status.reblog_of_id)
-    end
-
-    target_statuses.each do |status|
-      unpush_from_list(list, status)
+    FeedMaintenance.involving_account(feed_ids(:list, list.id), target_account.id).each do |entry|
+      unpush_from_list(list, entry)
     end
   end
 
@@ -423,6 +374,10 @@ class FeedManager
   end
 
   private
+
+  def feed_ids(type, id)
+    redis.zrange(key(type, id), 0, -1).filter_map { |raw| Status.cast_id(raw) }
+  end
 
   def each_account_with_stat(batches, &block)
     batches.each do |accounts|
@@ -624,7 +579,7 @@ class FeedManager
     timeline_key = key(timeline_type, account_id)
     reblog_key   = key(timeline_type, account_id, 'reblogs')
 
-    if status.reblog? && (aggregate_reblogs.nil? || aggregate_reblogs)
+    if status.reblog_of_id && (aggregate_reblogs.nil? || aggregate_reblogs)
       # 1. If the reblogging status is not in the feed, stop.
       status_rank = redis.zrevrank(timeline_key, status.id)
       return false if status_rank.nil?

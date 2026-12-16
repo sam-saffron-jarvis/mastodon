@@ -70,33 +70,10 @@ module StatusGraphQueries
     ORDER BY s.id DESC LIMIT :limit
   SQL
 
-  StatusesByIdsAndAccount = many(<<~SQL).skip_if_empty(:ids)
-    SELECT s.* FROM statuses s
-    WHERE s.id = ANY(:ids::bigint[]) AND s.account_id = :account_id AND s.deleted_at IS NULL
-  SQL
-
   ActiveMentionsForStatusIds = many(<<~SQL).skip_if_empty(:ids)
     SELECT status_id, account_id FROM mentions
     WHERE status_id = ANY(:ids::bigint[]) AND NOT silent ORDER BY id
   SQL
-
-  ActiveMentionsByStatusesAndAccount = many(<<~SQL).skip_if_empty(:ids)
-    SELECT m.status_id FROM mentions m
-    WHERE m.status_id = ANY(:ids::bigint[]) AND m.account_id = :account_id AND NOT m.silent
-  SQL
-
-  TagFeedStatuses = many <<~SQL
-    SELECT s.* FROM statuses s
-    JOIN statuses_tags st ON st.status_id = s.id
-    WHERE st.tag_id = :tag_id AND s.deleted_at IS NULL AND s.visibility = 0
-      AND (s.reply = FALSE OR s.in_reply_to_account_id = s.account_id)
-      /*ids*/ /*exclude_account*/ /*exclude_following*/ /*exclude_tags*/
-    ORDER BY s.id DESC LIMIT :limit
-  SQL
-  TagFeedStatuses.optional(:ids, 'AND s.id = ANY(:ids::bigint[])')
-    .optional(:exclude_account, 'AND s.account_id <> :exclude_account_id')
-    .optional(:exclude_following, 'AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer_id AND f.target_account_id = s.account_id)')
-    .optional(:exclude_tags, 'AND NOT EXISTS (SELECT 1 FROM statuses_tags forbidden WHERE forbidden.status_id = s.id AND forbidden.tag_id = ANY(:forbidden_tag_ids::bigint[]))')
 
   SelfRepliesForStatus = tuples <<~SQL
     SELECT s.id, s.uri FROM statuses s

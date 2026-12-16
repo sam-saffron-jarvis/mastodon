@@ -855,20 +855,6 @@ class Status
       query = parts.empty? ? StatusGraphQueries::AccountFeedStatuses : StatusGraphQueries::AccountFeedStatuses.variant(*parts)
       read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h.stringify_keys) }
     end
-
-    def find_by_ids_and_account(ids, account_id)
-      return [] if ids.empty?
-
-      read { |db| StatusGraphQueries::StatusesByIdsAndAccount.call(db, ids: ids, account_id: account_id) }
-        .map { |row| instantiate(row.to_h.stringify_keys) }
-    end
-
-    def active_mention_status_ids(status_ids, account_id)
-      return [] if status_ids.empty?
-
-      read { |db| StatusGraphQueries::ActiveMentionsByStatusesAndAccount.call(db, ids: status_ids, account_id: account_id) }
-        .map(&:status_id)
-    end
   end
 
   # --- persistence ---
