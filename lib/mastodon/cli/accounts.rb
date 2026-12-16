@@ -514,7 +514,7 @@ module Mastodon::CLI
     LONG_DESC
     def prune
       _, deleted = parallelize_batches_with_progress(count: AccountMaintenance.method(:prunable_count), batches: AccountMaintenance.prunable_batches) do |account|
-        account.destroy unless dry_run?
+        AccountLifecycle::Remove.call(account) unless dry_run?
         1
       end
 

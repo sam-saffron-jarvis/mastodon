@@ -171,7 +171,7 @@ class DeleteAccountService < BaseService
 
     # Severance snapshots survive suspensions; both account FKs cascade on
     # hard deletion. They have no callbacks that need a row-by-row teardown.
-    @account.destroy unless keep_account_record?
+    AccountLifecycle::Remove.call(@account) unless keep_account_record?
   end
 
   PURGE_BATCH_SIZE = 1_000

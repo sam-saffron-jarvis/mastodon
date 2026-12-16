@@ -86,12 +86,26 @@ RSpec.describe Account do
       survivor = FollowRecommendationSuppression.create!(account: other)
       allow(AccountDeletionRequest).to receive(:delete_for_account).with(owner.id).and_raise('cleanup interrupted')
       allow(Rails.logger).to receive(:warn).and_call_original
+      allow(FollowRecommendationSuppression).to receive(:remove_for_accounts).and_call_original
 
-      owner.destroy_dependent_rows
+      expect(AccountLifecycle::Remove.call(owner)).to eq(owner)
 
       expect(Rails.logger).to have_received(:warn).with(/account dependent cleanup AccountDeletionRequest failed: RuntimeError: cleanup interrupted/)
-      expect(owner.follow_recommendation_suppression).to be_nil
+      expect(FollowRecommendationSuppression).to have_received(:remove_for_accounts).with([owner.id])
+      expect(owner).to be_destroyed
+      expect(described_class.find_by(id: owner.id)).to be_nil
       expect(other.follow_recommendation_suppression).to eq(survivor)
+    end
+
+    it 'does not delete the account or emit removal effects after required cleanup fails' do
+      allow(Lists::List).to receive(:owned_ids).with(owner.id).and_raise('list cleanup interrupted')
+      allow(owner).to receive(:announce_fasp_after_commit)
+
+      expect { AccountLifecycle::Remove.call(owner) }.to raise_error('list cleanup interrupted')
+
+      expect(described_class.find(owner.id)).to eq(owner)
+      expect(owner).not_to be_destroyed
+      expect(owner).not_to have_received(:announce_fasp_after_commit)
     end
 
     it 'cascades notification policies only for the deleted account', :aggregate_failures do

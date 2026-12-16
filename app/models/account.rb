@@ -687,12 +687,7 @@ class Account
   end
 
   def destroy
-    return false unless run_before_destroy
-    return true if @destroyed
-
-    delete
-    run_after_destroy_commit
-    self
+    AccountLifecycle::Remove.call(self)
   end
 
   def destroy!
@@ -959,70 +954,6 @@ class Account
     if action == :create
       refresh_instances_view
     end
-  end
-
-  def run_before_destroy
-    return false if @destroyed
-
-    clean_feed_manager
-    clean_owned_list_feeds
-    FollowRequests.destroy_outgoing!(id)
-    TagFollows.destroy_dependents(account_id: id)
-    NativeMute.destroy_for_account(self)
-    AnnouncementMutes.delete_for_account(id)
-    AccountAliases.destroy_for_account(self)
-    BookmarkRepository.destroy_for_account(self)
-    FavouriteRepository.destroy_for_account(self)
-    InstanceModerationNote.delete_for_account(id)
-    collections.each(&:destroy!)
-    collection_items.each(&:destroy!)
-    AccountPin.delete_links_for_account(id)
-    AccountNote.delete_links_for_account(id)
-    AccountReachFilter.remove_for_account(id)
-    AccountMigration.delete_history_for_account(id)
-    AccountDomainBlock.delete_for_account(id)
-    StatusPin.delete_for_account(id)
-    AccountStatusesCleanupPolicy.delete_for_account(id)
-    destroy_dependent_rows
-    true
-  end
-
-  def destroy_dependent_rows
-    # Statuses, polls, mentions, and email subscriptions cascade from the account delete.
-    cleanup_dependency(AccountModerationNote) { AccountModerationNote.authored_by(id).each(&:destroy) }
-    cleanup_dependency(AccountModerationNote) { AccountModerationNote.delete_about_accounts([id]) }
-    cleanup_dependency(AccountWarning) { AccountWarning.issued_by(id).each(&:destroy) }
-    cleanup_dependency(AccountWarning) { AccountWarning.targeting_account(id).each(&:destroy) }
-    cleanup_dependency(Admin::ActionLog) { Admin::ActionLog.delete_for_account(id) }
-    cleanup_dependency(MediaAttachment) { MediaAttachment.each_for_account(id, &:destroy) }
-    cleanup_dependency(NotificationPermission) { NotificationPermission.destroy_for_account(id) }
-    cleanup_dependency(NotificationRequest) { NotificationRequest.destroy_for_account(id) }
-    cleanup_dependency(Notification) { Notification.destroy_received_by(id) }
-    cleanup_dependency(Notification) { Notification.destroy_sent_by(id) }
-    cleanup_dependency(ReportNote) { ReportNote.authored_by(id).each(&:destroy) }
-    cleanup_dependency(Report) { Report.filed_by_account(id).each(&:destroy) }
-    cleanup_dependency(Report) { Report.targeting_account(id).each(&:destroy) }
-    cleanup_dependency(Keypair) { Keypair.delete_for_account(id) }
-    cleanup_dependency(GeneratedAnnualReport) { GeneratedAnnualReport.delete_for_account(id) }
-    cleanup_dependency(AccountDeletionRequest) { AccountDeletionRequest.delete_for_account(id) }
-    cleanup_dependency(FollowRecommendationSuppression) { FollowRecommendationSuppression.remove_for_accounts([id]) }
-    cleanup_dependency(Follow) { Follow.each_outgoing(id, &:destroy) }
-    cleanup_dependency(Follow) { Follow.each_incoming(id, &:destroy) }
-    cleanup_dependency(Block) { Block.outgoing(id).each(&:destroy) }
-    cleanup_dependency(Block) { Block.incoming(id).each(&:destroy) }
-    cleanup_dependency(BulkImport) { BulkImport.delete_for_account(id) }
-  end
-
-  def cleanup_dependency(klass)
-    yield
-  rescue StandardError => e
-    Rails.logger.warn("account dependent cleanup #{klass} failed: #{e.class}: #{e.message}")
-  end
-  private :cleanup_dependency
-
-  def run_after_destroy_commit
-    enqueue_remove_from_public_statuses_index if indexable?
-    announce_fasp_after_commit(:destroy)
   end
 
   # ---------------------------------------------------------------------------
@@ -1434,16 +1365,6 @@ class Account
 
   def emojifiable_text
     [note, display_name, fields.map(&:name), fields.map(&:value)].join(' ')
-  end
-
-  def clean_feed_manager
-    FeedManager.instance.clean_feeds!(:home, [id])
-  end
-
-  # The retired owned_lists association used to clean each list feed through
-  # the retired List before_destroy hook. Rows cascade from the account delete.
-  def clean_owned_list_feeds
-    FeedManager.instance.clean_feeds!(:list, Lists::List.owned_ids(id))
   end
 
   def ensure_keys!
