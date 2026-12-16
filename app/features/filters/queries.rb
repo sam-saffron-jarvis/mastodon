@@ -28,5 +28,16 @@ module Filters
       WHERE f.id = :id AND f.account_id = :account_id
       ORDER BY rules.id
     SQL
+
+    ExportStatuses = many <<~SQL
+      SELECT s.id, s.account_id, s.uri, s.local, s.reblog_of_id,
+             jsonb_build_object('id', a.id, 'username', a.username, 'id_scheme', a.id_scheme) AS export_author
+      FROM statuses s
+      LEFT JOIN accounts a ON a.id = s.account_id AND (s.local OR s.uri IS NULL)
+      WHERE s.deleted_at IS NULL AND s.id = ANY(:ids::bigint[])
+        AND EXISTS (SELECT 1 FROM custom_filter_statuses r
+                    JOIN custom_filters f ON f.id = r.custom_filter_id
+                    WHERE r.status_id = s.id AND f.account_id = :account_id)
+    SQL
   end
 end

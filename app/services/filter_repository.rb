@@ -68,11 +68,6 @@ class FilterRepository
     read { |db| status_from(owned_rule!(db, Queries::StatusRule, id)) }
   end
 
-  def attach_statuses(rules)
-    statuses = Status.by_ids(rules.map(&:status_id)).index_by(&:id)
-    rules.each { |rule| rule.status = statuses[rule.status_id] }
-  end
-
   def create!(category)
     transaction do |db, tx|
       category.account_id = @account_id
