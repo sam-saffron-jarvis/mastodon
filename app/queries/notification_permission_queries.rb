@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
-# Every remaining statement against notification_permissions. The
-# NotificationPermission ActiveRecord model is retired; this module is the
-# only application-level SQL surface for the table.
+# Write and record lookup statements for the retired NotificationPermission
+# ActiveRecord model. Delivery reads permissions with the recipient policy.
 module NotificationPermissionQueries
   extend Qsql::Queries
 

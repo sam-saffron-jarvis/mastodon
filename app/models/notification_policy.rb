@@ -22,6 +22,14 @@ class NotificationPolicy
   include ActiveModel::Attributes
 
   ENUM_VALUES = { 'accept' => 0, 'filter' => 1, 'drop' => 2 }.freeze
+  DEFAULT_BEHAVIORS = {
+    for_bots: 'accept',
+    for_limited_accounts: 'filter',
+    for_new_accounts: 'accept',
+    for_not_followers: 'accept',
+    for_not_following: 'accept',
+    for_private_mentions: 'filter',
+  }.freeze
 
   class EnumType < ActiveModel::Type::Value
     def initialize(name)
@@ -56,12 +64,7 @@ class NotificationPolicy
 
   attribute :id, :integer, limit: 8
   attribute :account_id, :integer, limit: 8
-  attribute :for_bots, EnumType.new(:for_bots), default: 'accept'
-  attribute :for_limited_accounts, EnumType.new(:for_limited_accounts), default: 'filter'
-  attribute :for_new_accounts, EnumType.new(:for_new_accounts), default: 'accept'
-  attribute :for_not_followers, EnumType.new(:for_not_followers), default: 'accept'
-  attribute :for_not_following, EnumType.new(:for_not_following), default: 'accept'
-  attribute :for_private_mentions, EnumType.new(:for_private_mentions), default: 'filter'
+  DEFAULT_BEHAVIORS.each { |field, value| attribute field, EnumType.new(field), default: value }
   attribute :created_at, :datetime
   attribute :updated_at, :datetime
 

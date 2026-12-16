@@ -22,11 +22,11 @@ module NotificationDelivery
       return true if domain_blocked? || @recipient.blocking?(@sender) || @recipient.muting_notifications?(@sender)
       return true if conversation_muted? || (@type == :mention && FeedManager.instance.filter?(:mentions, target_status, @recipient))
 
-      policy_applies? && matches_policy?('drop')
+      matches_policy?('drop')
     end
 
     def filter?
-      !staff_mention? && policy_applies? && matches_policy?('filter')
+      !staff_mention? && matches_policy?('filter')
     end
 
     private
@@ -47,20 +47,28 @@ module NotificationDelivery
       end
     end
 
-    def policy_applies?
-      return @policy_applies if defined?(@policy_applies)
+    def policy
+      return @policy if defined?(@policy)
 
-      @policy_applies = Notification::PROPERTIES.fetch(@type)[:filterable] && !NotificationPermission.allowed?(@recipient.id, @sender.id)
+      @policy = Notification.read do |db|
+        Queries::RecipientPolicy.call(db, account_id: @recipient.id, from_account_id: @sender.id)
+      end
     end
 
     def matches_policy?(action)
-      policy = @policy ||= NotificationPolicy.find_or_initialize_by(account: @recipient)
-      (policy.for_limited_accounts == action && (@silenced || @sender.silenced?) && not_following?) ||
-        (policy.for_not_following == action && not_following?) ||
-        (policy.for_not_followers == action && not_established_follower?) ||
-        (policy.for_new_accounts == action && @sender.created_at > NEW_ACCOUNT_THRESHOLD.ago && not_following?) ||
-        (policy.for_private_mentions == action && not_following? && unsolicited_private_mention?) ||
-        (policy.for_bots == action && @sender.bot? && not_following?)
+      return false unless Notification::PROPERTIES.fetch(@type)[:filterable] && policy
+
+      action = NotificationPolicy::ENUM_VALUES.fetch(action)
+      (rule(:for_limited_accounts) == action && (@silenced || @sender.silenced?) && not_following?) ||
+        (rule(:for_not_following) == action && not_following?) ||
+        (rule(:for_not_followers) == action && not_established_follower?) ||
+        (rule(:for_new_accounts) == action && @sender.created_at > NEW_ACCOUNT_THRESHOLD.ago && not_following?) ||
+        (rule(:for_private_mentions) == action && not_following? && unsolicited_private_mention?) ||
+        (rule(:for_bots) == action && @sender.bot? && not_following?)
+    end
+
+    def rule(field)
+      policy.public_send(field) || NotificationPolicy::ENUM_VALUES.fetch(NotificationPolicy::DEFAULT_BEHAVIORS.fetch(field))
     end
 
     def not_following?

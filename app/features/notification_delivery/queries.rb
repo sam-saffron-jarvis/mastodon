@@ -98,6 +98,19 @@ module NotificationDelivery
         AND (NOT reply OR in_reply_to_account_id = account_id)
     SQL
 
+    # No row means the sender has an explicit allow. A row of NULLs means
+    # there is no saved policy and the application's defaults apply.
+    RecipientPolicy = one <<~SQL
+      SELECT p.for_limited_accounts, p.for_not_following, p.for_not_followers,
+             p.for_new_accounts, p.for_private_mentions, p.for_bots
+      FROM (VALUES (:account_id::bigint)) AS recipient(id)
+      LEFT JOIN notification_policies p ON p.account_id = recipient.id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM notification_permissions allowed
+        WHERE allowed.account_id = recipient.id AND allowed.from_account_id = :from_account_id
+      )
+    SQL
+
     QuotedUpdateSenderId = value 'SELECT quoted_account_id FROM quotes WHERE status_id = :status_id LIMIT 1'
 
     RepliesToPrivateMention = value <<~SQL

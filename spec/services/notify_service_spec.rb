@@ -235,13 +235,24 @@ RSpec.describe NotifyService do
     expect { subject }.not_to change(Notification, :count)
   end
 
-  it 'uses one recipient policy for the drop and filter decisions' do
+  it 'reads sender permission and recipient policy once without hydrating a policy record' do
     NotificationPolicy.create!(account: recipient, for_not_following: :filter)
-    expect(NotificationPolicy).to receive(:find_or_initialize_by).with(account: recipient).once.and_call_original
+    query = NotificationDelivery::Queries::RecipientPolicy
+    expect(query).to receive(:call).with(anything, account_id: recipient.id, from_account_id: sender.id).once.and_call_original
+    expect(NotificationPolicy).not_to receive(:from_row)
 
     subject
 
     expect(Notification.for_activity(activity)).to be_filtered
+  end
+
+  it 'keeps an explicitly allowed sender visible even when a drop rule matches' do
+    NotificationPolicy.create!(account: recipient, for_not_following: :drop)
+    Fabricate(:notification_permission, account: recipient, from_account: sender)
+
+    subject
+
+    expect(Notification.for_activity(activity)).to have_attributes(filtered: false)
   end
 
   it 'keeps an established follower’s mention visible while filtering a new follower', :aggregate_failures do
