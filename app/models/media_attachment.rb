@@ -635,10 +635,6 @@ class MediaAttachment
       IMAGE_FILE_EXTENSIONS + VIDEO_FILE_EXTENSIONS + AUDIO_FILE_EXTENSIONS
     end
 
-    def column_names
-      attribute_names
-    end
-
     def find_one(id)
       cast = cast_id(id)
       row = (read { |db| StatusGraphQueries::FindMediaAttachment.call(db, id: cast) } if cast)

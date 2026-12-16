@@ -33,7 +33,6 @@ class FollowRecommendation
   attribute :stale, B, default: false
 
   class << self
-    def table_name = 'global_follow_recommendations'
     def from_row(row)
       instantiate(
         account_id: row.account_id, rank: row.rank,

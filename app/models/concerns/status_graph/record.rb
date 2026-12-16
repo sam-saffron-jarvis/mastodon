@@ -83,14 +83,6 @@ module StatusGraph
         @model_name ||= ActiveModel::Name.new(self, nil, name)
       end
 
-      def table_name
-        @table_name ||= name.demodulize.underscore.pluralize
-      end
-
-      def column_names
-        attribute_names.map(&:to_s)
-      end
-
       def instantiate(attributes = {})
         record = new(attributes)
         record.send(:mark_persisted)

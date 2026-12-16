@@ -84,18 +84,6 @@ class DomainBlock
       @model_name ||= ActiveModel::Name.new(self, nil, name)
     end
 
-    def primary_key
-      'id'
-    end
-
-    def has_query_constraints?
-      false
-    end
-
-    def composite_primary_key?
-      false
-    end
-
     def polymorphic_name
       'DomainBlock'
     end
