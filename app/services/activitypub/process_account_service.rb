@@ -218,7 +218,7 @@ class ActivityPub::ProcessAccountService < BaseService
     set_immediate_attributes! unless @account.suspended?
     set_fetchable_attributes! unless @only_key || @account.suspended?
 
-    @account.save_with_optional_media!
+    AccountProfiles::Media.save_with_optional_media!(@account)
   end
 
   def set_immediate_protocol_attributes!
@@ -272,28 +272,8 @@ class ActivityPub::ProcessAccountService < BaseService
   end
 
   def set_fetchable_attributes!
-    begin
-      avatar_url, avatar_description = image_url_and_description('icon')
-      @account.avatar_remote_url = avatar_url || '' unless skip_download?
-      if @account.avatar_remote_url.blank?
-        @account.avatar = nil
-        @account.avatar_remote_url = ''
-      end
-      @account.avatar_description = avatar_description || ''
-    rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
-      RedownloadAvatarWorker.perform_in(rand(PROCESSING_DELAY), @account.id)
-    end
-    begin
-      header_url, header_description = image_url_and_description('image')
-      @account.header_remote_url = header_url || '' unless skip_download?
-      if @account.header_remote_url.blank?
-        @account.header = nil
-        @account.header_remote_url = ''
-      end
-      @account.header_description = header_description || ''
-    rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
-      RedownloadHeaderWorker.perform_in(rand(PROCESSING_DELAY), @account.id)
-    end
+    refresh_profile_picture(:avatar, 'icon', RedownloadAvatarWorker)
+    refresh_profile_picture(:header, 'image', RedownloadHeaderWorker)
     @account.statuses_count    = outbox_total_items    if outbox_total_items.present?
     @account.following_count   = following_total_items if following_total_items.present?
     @account.followers_count   = followers_total_items if followers_total_items.present?
@@ -301,6 +281,13 @@ class ActivityPub::ProcessAccountService < BaseService
     moved_to = @json['movedTo'].present? ? moved_account : nil
     @account.moved_to_account_id = moved_to&.id
     @account.preload_moved_to_account(moved_to) if @account.respond_to?(:preload_moved_to_account)
+  end
+
+  def refresh_profile_picture(kind, json_key, worker)
+    url, description = image_url_and_description(json_key)
+    AccountProfiles::Media.apply(@account, kind, url:, description:, skip_download: skip_download?)
+  rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
+    worker.perform_in(rand(PROCESSING_DELAY), @account.id)
   end
 
   def set_suspension!

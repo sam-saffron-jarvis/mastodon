@@ -13,7 +13,7 @@ class RedownloadAvatarWorker
     return if account.suspended? || DomainBlock.rule_for(account.domain)&.reject_media?
     return if account.avatar_remote_url.blank? || account.avatar_file_name.present?
 
-    account.reset_avatar!
+    AccountProfiles::Media.download(account, :avatar)
     account.save!
   rescue Mastodon::Persistence::RecordNotFound
     # Do nothing

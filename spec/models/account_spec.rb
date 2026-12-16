@@ -313,7 +313,7 @@ RSpec.describe Account do
     end
   end
 
-  describe '#save_with_optional_media!' do
+  describe 'AccountProfiles::Media.save_with_optional_media!' do
     before do
       stub_request(:get, 'https://remote.test/valid_avatar').to_return(request_fixture('avatar.txt'))
       stub_request(:get, 'https://remote.test/invalid_avatar').to_return(request_fixture('feed.txt'))
@@ -329,7 +329,7 @@ RSpec.describe Account do
 
     context 'with valid properties' do
       before do
-        account.save_with_optional_media!
+        AccountProfiles::Media.save_with_optional_media!(account)
       end
 
       it 'unchanges avatar, header, avatar_remote_url, and header_remote_url' do
@@ -343,7 +343,7 @@ RSpec.describe Account do
     context 'with invalid properties' do
       before do
         account.avatar_remote_url = 'https://remote.test/invalid_avatar'
-        account.save_with_optional_media!
+        AccountProfiles::Media.save_with_optional_media!(account)
       end
 
       it 'sets default avatar, header, avatar_remote_url, and header_remote_url' do

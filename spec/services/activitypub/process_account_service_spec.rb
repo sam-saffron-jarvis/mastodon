@@ -77,6 +77,19 @@ RSpec.describe ActivityPub::ProcessAccountService do
         header_remote_url: 'https://foo.test/image.png'
       )
     end
+
+    it 'retries an unavailable avatar without preventing the header and profile update' do
+      stub_request(:get, 'https://foo.test/icon.png').to_return(status: 503)
+
+      account = subject.call(payload)
+
+      expect(account.reload).to have_attributes(
+        avatar_remote_url: 'https://foo.test/icon.png', avatar_file_name: nil,
+        header_remote_url: 'https://foo.test/image.png', header_file_name: be_present
+      )
+      expect(RedownloadAvatarWorker).to have_enqueued_sidekiq_job(account.id)
+      expect(RedownloadHeaderWorker.jobs).to be_empty
+    end
   end
 
   context 'with a single property value not wrapped in an array' do

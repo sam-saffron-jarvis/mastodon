@@ -793,56 +793,55 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:arguments)              { [account_example_com_a.acct, account_example_com_b.acct] }
 
       before do
-        # NOTE: `Account.find_remote` is stubbed so that `Account#reset_avatar!`
-        # can be stubbed on the individual accounts.
+        allow(AccountProfiles::Media).to receive(:download).and_call_original
         allow(Account).to receive(:find_remote).with(account_example_com_a.username, account_example_com_a.domain).and_return(account_example_com_a)
         allow(Account).to receive(:find_remote).with(account_example_com_b.username, account_example_com_b.domain).and_return(account_example_com_b)
         allow(Account).to receive(:find_remote).with(account_example_net.username, account_example_net.domain).and_return(account_example_net)
       end
 
       it 'resets the avatar for the specified accounts' do
-        allow(account_example_com_a).to receive(:reset_avatar!)
-        allow(account_example_com_b).to receive(:reset_avatar!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :avatar)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :avatar)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_com_a).to have_received(:reset_avatar!).once
-        expect(account_example_com_b).to have_received(:reset_avatar!).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_a, :avatar).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_b, :avatar).once
       end
 
       it 'does not reset the avatar for unspecified accounts' do
-        allow(account_example_net).to receive(:reset_avatar!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_net, :avatar)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_net).to_not have_received(:reset_avatar!)
+        expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_net, :avatar)
       end
 
       it 'resets the header for the specified accounts' do
-        allow(account_example_com_a).to receive(:reset_header!)
-        allow(account_example_com_b).to receive(:reset_header!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :header)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :header)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_com_a).to have_received(:reset_header!).once
-        expect(account_example_com_b).to have_received(:reset_header!).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_a, :header).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_b, :header).once
       end
 
       it 'does not reset the header for unspecified accounts' do
-        allow(account_example_net).to receive(:reset_header!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_net, :header)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_net).to_not have_received(:reset_header!)
+        expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_net, :header)
       end
 
       context 'when an UnexpectedResponseError is raised' do
         it 'displays a failure message' do
-          allow(account_example_com_a).to receive(:reset_avatar!).and_raise(Mastodon::UnexpectedResponseError)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :avatar).and_raise(Mastodon::UnexpectedResponseError)
 
           expect { subject }
             .to output_results("Account failed: #{account_example_com_a.username}@#{account_example_com_a.domain}")
@@ -862,25 +861,25 @@ RSpec.describe Mastodon::CLI::Accounts do
         let(:options) { { dry_run: true } }
 
         it 'does not refresh the avatar for any account' do
-          allow(account_example_com_a).to receive(:reset_avatar!)
-          allow(account_example_com_b).to receive(:reset_avatar!)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :avatar)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :avatar)
 
           expect { subject }
             .to output_results('OK (DRY RUN)')
 
-          expect(account_example_com_a).to_not have_received(:reset_avatar!)
-          expect(account_example_com_b).to_not have_received(:reset_avatar!)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_a, :avatar)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_b, :avatar)
         end
 
         it 'does not refresh the header for any account' do
-          allow(account_example_com_a).to receive(:reset_header!)
-          allow(account_example_com_b).to receive(:reset_header!)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :header)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :header)
 
           expect { subject }
             .to output_results('OK (DRY RUN)')
 
-          expect(account_example_com_a).to_not have_received(:reset_header!)
-          expect(account_example_com_b).to_not have_received(:reset_header!)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_a, :header)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_b, :header)
         end
       end
     end

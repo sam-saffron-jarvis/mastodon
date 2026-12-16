@@ -13,7 +13,7 @@ class RedownloadHeaderWorker
     return if account.suspended? || DomainBlock.rule_for(account.domain)&.reject_media?
     return if account.header_remote_url.blank? || account.header_file_name.present?
 
-    account.reset_header!
+    AccountProfiles::Media.download(account, :header)
     account.save!
   rescue Mastodon::Persistence::RecordNotFound
     # Do nothing

@@ -134,6 +134,7 @@ class Account
   attribute :url, :string
   attribute :username, :string, default: ''
   COLUMN_NAMES = attribute_names.freeze
+
   class << self
     def i18n_scope = :activerecord
 
@@ -595,19 +596,6 @@ class Account
     raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
-  end
-
-  def save_with_optional_media!
-    save!
-  rescue Mastodon::Persistence::RecordInvalid => e
-    e.record.errors.each do |err|
-      if %i(avatar avatar_content_type avatar_file_size).include?(err.attribute)
-        self.avatar = nil
-      elsif %i(header header_content_type header_file_size).include?(err.attribute)
-        self.header = nil
-      end
-    end
-    save!
   end
 
   def update(attributes = {})
@@ -1512,22 +1500,11 @@ class Account
     header_file_name.present? || header_remote_url.present?
   end
 
-  def download_avatar!(url = nil)
-    download_attachment!(:avatar, url)
-  end
-
-  def download_header!(url = nil)
-    download_attachment!(:header, url)
-  end
-
-  alias reset_avatar! download_avatar!
-  alias reset_header! download_header!
-
   def avatar_remote_url=(url)
     return if self[:avatar_remote_url] == url && avatar_file_name.present?
 
     self[:avatar_remote_url] = url
-    download_avatar!(url) unless url.nil?
+    AccountProfiles::Media.download(self, :avatar, url:) unless url.nil?
   end
 
   def header_remote_url=(url)
@@ -1535,34 +1512,6 @@ class Account
     return if self[:header_remote_url] == url && header_file_name.present?
 
     self[:header_remote_url] = url
-    download_header!(url) if url.present?
-  end
-
-  def download_attachment!(name, url = nil)
-    url ||= self[:"#{name}_remote_url"]
-    return if url.blank?
-
-    begin
-      parsed_url = Addressable::URI.parse(url).normalize
-    rescue Addressable::URI::InvalidURIError
-      return
-    end
-    return if !%w(http https).include?(parsed_url.scheme) || parsed_url.host.blank?
-
-    begin
-      Request.new(:get, url).perform do |response|
-        raise Mastodon::UnexpectedResponseError, response unless (200...300).cover?(response.code)
-
-        limit = name == :avatar ? Avatar::AVATAR_LIMIT : Header::HEADER_LIMIT
-        public_send(:"#{name}=", ResponseWithLimit.new(response, limit))
-      end
-    rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS => e
-      Rails.logger.debug { "Error fetching remote #{name}: #{e}" }
-      public_send(:"#{name}_file_name=", nil) if public_send(:"#{name}_file_name").present?
-      raise e unless false
-    rescue Paperclip::Errors::NotIdentifiedByImageMagickError, Addressable::URI::InvalidURIError, Mastodon::HostValidationError, Mastodon::LengthValidationError, Paperclip::Error, Mastodon::DimensionsValidationError, Mastodon::StreamValidationError => e
-      Rails.logger.debug { "Error fetching remote #{name}: #{e}" }
-      public_send(:"#{name}_file_name=", nil) if public_send(:"#{name}_file_name").present?
-    end
+    AccountProfiles::Media.download(self, :header, url:) if url.present?
   end
 end

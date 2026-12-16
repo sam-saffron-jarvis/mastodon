@@ -358,8 +358,8 @@ module Mastodon::CLI
         ) do |account|
           next if dry_run?
 
-          account.reset_avatar!
-          account.reset_header!
+          AccountProfiles::Media.download(account, :avatar)
+          AccountProfiles::Media.download(account, :header)
           account.save
         end
 
@@ -374,8 +374,8 @@ module Mastodon::CLI
           next if dry_run?
 
           begin
-            account.reset_avatar!
-            account.reset_header!
+            AccountProfiles::Media.download(account, :avatar)
+            AccountProfiles::Media.download(account, :header)
             account.save
           rescue Mastodon::UnexpectedResponseError
             say("Account failed: #{user}@#{domain}", :red)
