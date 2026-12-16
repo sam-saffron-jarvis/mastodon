@@ -421,10 +421,18 @@ RSpec.describe MediaAttachment, :attachment_processing do
     end
   end
 
-  describe '.combined_media_file_size' do
-    subject { described_class.combined_media_file_size }
+  describe 'storage usage' do
+    it 'counts original and thumbnail files without building attachment records' do
+      local = Fabricate(:media_attachment)
+      remote = Fabricate(:media_attachment, account: Fabricate(:remote_account), remote_url: 'https://media.example/video', thumbnail: attachment_fixture('attachment.jpg'))
+      allow(described_class).to receive(:instantiate).and_call_original
 
-    it { is_expected.to be_an(Arel::Nodes::Grouping) }
+      usage = MediaMaintenance.storage_usage
+
+      expect(usage.local).to eq(local.file_file_size)
+      expect(usage.total).to eq(local.file_file_size + remote.file_file_size + remote.thumbnail_file_size)
+      expect(described_class).not_to have_received(:instantiate)
+    end
   end
 
   private

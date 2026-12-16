@@ -51,6 +51,7 @@ class MediaAttachment
 
   MAX_VIDEO_MATRIX_LIMIT = MediaProcessing::Formats::MAX_VIDEO_MATRIX_LIMIT
   MAX_VIDEO_FRAME_RATE = MediaProcessing::Formats::MAX_VIDEO_FRAME_RATE
+  DEFAULT_STYLES = [:original].freeze
   META_KEYS = %i(focus colors original small).freeze
 
   I = ActiveModel::Type::Integer.new(limit: 8)
@@ -141,16 +142,6 @@ class MediaAttachment
   validate do
     @file_attachment&.send(:flush_errors)
     @thumbnail_attachment&.send(:flush_errors)
-  end
-
-  def self.combined_media_file_size
-    table = Arel::Table.new(:media_attachments)
-    Arel::Nodes::Grouping.new(
-      Arel::Nodes::Addition.new(
-        Arel::Nodes::NamedFunction.new('COALESCE', [table[:file_file_size], Arel::Nodes.build_quoted(0)]),
-        Arel::Nodes::NamedFunction.new('COALESCE', [table[:thumbnail_file_size], Arel::Nodes.build_quoted(0)])
-      )
-    )
   end
 
   def initialize(attributes = nil, account: nil, status: nil, **kwargs)

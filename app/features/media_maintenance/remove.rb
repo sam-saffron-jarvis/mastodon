@@ -23,7 +23,7 @@ module MediaMaintenance::Remove
       attachment = media.public_send(name)
       next [] if attachment.blank?
 
-      ([:original] | attachment.styles.keys).filter_map { |style| attachment.url(style) }
+      (MediaAttachment::DEFAULT_STYLES | attachment.styles.keys).filter_map { |style| attachment.url(style) }
     end
   end
   private_class_method :paths_to_invalidate
