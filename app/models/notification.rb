@@ -289,8 +289,6 @@ class Notification
     return @activity_record if defined?(@activity_record)
     return favourite if activity_type == FavouriteEntry::ACTIVITY_TYPE
     if activity_type == FollowRequests::ACTIVITY_TYPE
-      return @pending_follow_activity if @pending_follow_activity && @pending_follow_activity.id == activity_id
-
       @activity_record = FollowRequests.find(activity_id)
       return @activity_record
     end
@@ -305,26 +303,14 @@ class Notification
   end
 
   def activity=(record)
-    @pending_follow_activity = nil
-    if record.is_a?(FavouriteEntry)
-      @type_sym = nil
-      self.activity_type = FavouriteEntry::ACTIVITY_TYPE
-      self.activity_id = record.id
-      self.favourite = record
-      @activity_record = record
-    elsif record.is_a?(FollowRequests::Request)
-      @pending_follow_activity = record
-      self.activity_type = FollowRequests::ACTIVITY_TYPE
-      self.activity_id = record.id
-      self.from_account_id = record.account_id
-      @activity_record = record
-    else
-      @activity_record = record
-      return if record.nil?
+    @activity_record = record
+    return if record.nil?
 
-      self.activity_type = self.class.activity_type_for(record)
-      self.activity_id = record.respond_to?(:id) ? record.id : nil
-    end
+    self.activity_type = self.class.activity_type_for(record)
+    self.activity_id = record.respond_to?(:id) ? record.id : nil
+    @type_sym = nil
+    self.favourite = record if record.is_a?(FavouriteEntry)
+    self.from_account_id = record.account_id if record.is_a?(FollowRequests::Request)
   end
 
   def favourite
@@ -351,7 +337,6 @@ class Notification
     ).each do |name|
       remove_instance_variable(name) if instance_variable_defined?(name)
     end
-    @pending_follow_activity = nil
     mark_persisted
     self
   end
@@ -467,7 +452,7 @@ class Notification
   def save(validate: true)
     return false unless new_record?
 
-    set_from_account
+    set_from_account if from_account_id.nil?
     save_built_associations!
     return false if validate && !valid?
 
@@ -547,7 +532,6 @@ class Notification
 
   def insert_record
     now = Time.current.floor(6)
-    set_from_account
     self.created_at ||= now
     self.updated_at = now
     row = write do |db|
@@ -576,8 +560,7 @@ class Notification
     case activity_type
     when 'Status'
       if type == :quoted_update
-        quote = activity.is_a?(Status) && activity.id ? Quote.find_by(status_id: activity.id) : nil
-        self.from_account_id = quote&.quoted_account_id
+        self.from_account_id = quoted_update_sender_id
       else
         self.from_account_id = activity&.account_id
       end
@@ -594,6 +577,12 @@ class Notification
     when 'AccountRelationshipSeveranceEvent', 'AccountWarning', 'GeneratedAnnualReport'
       self.from_account_id = account_id
     end
+  end
+
+  def quoted_update_sender_id
+    return unless activity.is_a?(Status) && activity.id
+
+    self.class.read { |db| NotificationDelivery::Queries::QuotedUpdateSenderId.call(db, status_id: activity.id) }
   end
 
   def write(&block)

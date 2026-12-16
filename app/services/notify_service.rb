@@ -25,6 +25,8 @@ class NotifyService < BaseService
     return unless user
 
     notification = Notification.new(account: recipient, type:, activity:)
+    return unless notification.from_account_id
+
     disposition = NotificationDelivery::Disposition.new(notification, silenced:)
     return if disposition.drop?
 

@@ -118,6 +118,26 @@ RSpec.describe NotifyService do
     end
   end
 
+  describe 'quoted updates' do
+    let(:type) { :quoted_update }
+    let(:activity) { Fabricate(:status, account: sender) }
+
+    it 'uses the quoted author for both recipient policy and persistence without loading the quote' do
+      quote = Fabricate(:quote, status: activity, quoted_status: Fabricate(:status, account: Fabricate(:remote_account)))
+      query = NotificationDelivery::Queries::QuotedUpdateSenderId
+      expect(query).to receive(:call).with(anything, status_id: activity.id).once.and_call_original
+      expect(Quote).not_to receive(:instantiate)
+
+      subject
+
+      expect(Notification.for_activity(activity)).to have_attributes(from_account_id: quote.quoted_account_id, type: :quoted_update)
+    end
+
+    it 'drops a quoted update whose quote has disappeared before delivery' do
+      expect { subject }.not_to change(Notification, :count)
+    end
+  end
+
   describe 'reblogs' do
     let(:status)   { Fabricate(:status, account: Fabricate(:account)) }
     let(:activity) { Fabricate(:status, account: sender, reblog: status) }

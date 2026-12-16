@@ -17,7 +17,7 @@ module NotificationDelivery
     end
 
     def drop?
-      return true if @recipient.unavailable? || (@recipient.id == @sender.id && SELF_TYPES.exclude?(@type))
+      return true if @recipient.unavailable? || !@sender || (@recipient.id == @sender.id && SELF_TYPES.exclude?(@type))
       return false if staff_mention?
       return true if domain_blocked? || @recipient.blocking?(@sender) || @recipient.muting_notifications?(@sender)
       return true if conversation_muted? || (@type == :mention && FeedManager.instance.filter?(:mentions, target_status, @recipient))

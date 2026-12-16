@@ -93,6 +93,8 @@ module NotificationDelivery
         AND (NOT reply OR in_reply_to_account_id = account_id)
     SQL
 
+    QuotedUpdateSenderId = value 'SELECT quoted_account_id FROM quotes WHERE status_id = :status_id LIMIT 1'
+
     RepliesToPrivateMention = value <<~SQL
       WITH RECURSIVE ancestors(id, in_reply_to_id, mention_id, path, depth) AS (
           SELECT s.id, s.in_reply_to_id, m.id, ARRAY[s.id], 0
