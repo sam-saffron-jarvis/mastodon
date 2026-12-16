@@ -193,10 +193,21 @@ RSpec.describe Lists::List do
 
       other = described_class.create!(account, title: 'other')
       other.add_members!(member)
-      RemoveAccountsFromListService.new.call(list, [member])
+      Lists::ManageMembers.remove!(list, [member.id])
       expect(other.member_account_ids).to eq([member.id])
 
       expect(Account.by_ids(list.member_account_ids)).to be_empty
+    end
+
+    it 'keeps the selected memberships when enqueuing an unmerge fails' do
+      list = described_class.create!(account, title: 'view')
+      member = Fabricate(:account)
+      account.follow!(member)
+      list.add_members!(member)
+      allow(UnmergeWorker).to receive(:push_bulk).with([member.id]).and_raise(IOError, 'queue unavailable')
+
+      expect { Lists::ManageMembers.remove!(list, [member.id]) }.to raise_error(IOError, 'queue unavailable')
+      expect(list.member_account_ids).to eq([member.id])
     end
 
     it 'rolls back all memberships if one account is not followed' do

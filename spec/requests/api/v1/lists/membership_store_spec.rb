@@ -114,7 +114,9 @@ RSpec.describe 'Lists native membership endpoints', clean_committed_records: tru
       expect(Lists::Membership.for_list(list.id)).to be_empty
       expect(Lists::Membership.for_list(other_list.id).map(&:account_id)).to eq([member.id])
       expect(UnmergeWorker).to have_enqueued_sidekiq_job(member.id, list.id, 'list')
-      expect(events.map { |event| event.payload[:label] }).to include('ListQueries::DeleteMembershipsForListAccounts')
+      labels = events.map { |event| event.payload[:label] }
+      expect(labels).not_to include('AccountQueries::FindMany')
+      expect(labels.grep(/\AListQueries::/)).to end_with('ListQueries::ActiveMemberIdsForAccounts', 'ListQueries::DeleteMembershipsForListAccounts')
     end
 
     it 'removes a pending membership without an unmerge', :aggregate_failures do

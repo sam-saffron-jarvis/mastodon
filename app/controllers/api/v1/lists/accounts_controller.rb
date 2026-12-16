@@ -15,12 +15,12 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   end
 
   def create
-    AddAccountsToListService.new.call(@list, Account.find(account_ids))
+    Lists::ManageMembers.add!(@list, Account.find(account_ids))
     render_empty
   end
 
   def destroy
-    RemoveAccountsFromListService.new.call(@list, Account.by_ids(account_ids))
+    Lists::ManageMembers.remove!(@list, account_ids)
     render_empty
   end
 
