@@ -25,14 +25,8 @@ class StatusRelationshipsPresenter
     maps.each { |name, flags| instance_variable_set(:"@#{name}", flags) }
     return if current_account_id.nil?
 
-    statuses = statuses.compact.select(&:proper)
-    status_ids = statuses.flat_map { |s| [s.id, s.reblog_of_id, s.proper.quote&.quoted_status_id] }.uniq.compact
-    conversation_ids = statuses.flat_map { |s| [s.proper.conversation_id, s.proper.quote&.quoted_status&.conversation_id] }.uniq.compact
-    pinnable_status_ids = statuses.flat_map { |s| [s.proper, s.proper.quote&.quoted_status] }.compact.filter_map { |s| s.id if s.account_id == current_account_id && PINNABLE_VISIBILITIES.include?(s.visibility) }
-
-    # Keep the first filter snapshot in page order, even across record types.
-    inputs = statuses.flat_map { |s| [s, s.proper.quote&.quoted_status] }.compact.uniq { |post| post.id || post }
-    @filters_map = build_filters_map(inputs, current_account_id).merge(options[:filters_map] || {})
+    status_ids, conversation_ids, pinnable_status_ids, filter_inputs = page_inputs(statuses)
+    @filters_map = build_filters_map(filter_inputs).merge(options[:filters_map] || {})
     read_flags(status_ids, conversation_ids, pinnable_status_ids).each { |kind, id| maps.fetch(FLAG_MAPS.fetch(kind))[id] = true }
     maps.each { |name, flags| flags.merge!(options[name] || {}) }
     @attributes_map = options[:attributes_map] || {}
@@ -77,6 +71,36 @@ class StatusRelationshipsPresenter
     maps
   end
 
+  def page_inputs(statuses)
+    # Resolve the immediate graph before filter or flag reads. Do not walk
+    # nested targets here: the shallow serializer authorizes them at render.
+    page = statuses.filter_map do |status|
+      proper = status&.proper
+      [status, proper] if proper
+    end
+    quotes = page.map { |_, proper| proper.quote }
+    ids, conversations, pins = Array.new(3) { Set.new }
+    filter_inputs = {}
+    page.zip(quotes) do |(status, proper), quote|
+      target = quote&.quoted_status
+      ids.add(status.id).add(status.reblog_of_id).add(quote&.quoted_status_id)
+      conversations.add(proper.conversation_id).add(target&.conversation_id)
+      pins.add(proper.id) if pinnable?(proper)
+      pins.add(target.id) if target && pinnable?(target)
+
+      filter_inputs[status.id || status] ||= status
+      filter_inputs[target.id || target] ||= target if target
+    end
+    ids.delete(nil)
+    conversations.delete(nil)
+    pins.delete(nil)
+    [ids.to_a, conversations.to_a, pins.to_a, filter_inputs.values]
+  end
+
+  def pinnable?(status)
+    status.account_id == @current_account_id && PINNABLE_VISIBILITIES.include?(status.visibility)
+  end
+
   def read_flags(status_ids, conversation_ids, pinnable_status_ids)
     return [] if status_ids.empty? && (@batch_flags || (conversation_ids.empty? && pinnable_status_ids.empty?))
 
@@ -88,17 +112,20 @@ class StatusRelationshipsPresenter
     end
   end
 
-  def build_filters_map(statuses, current_account_id)
-    active_filters = FilterCache.for_account(current_account_id, home: @batch_flags)
+  def build_filters_map(statuses)
+    return {} if statuses.empty?
+
+    active_filters = FilterCache.for_account(@current_account_id, home: @batch_flags)
     HomeStatusPage.preload_filter_inputs(statuses) if @batch_flags && active_filters.any? { |_, rules| rules[:keywords] }
+    # Two boosts may share a proper status, but two snapshots of an ID need
+    # not have the same content. Cache formatting by object identity only.
+    text = {}.compare_by_identity
+    statuses.each_with_object({}) do |status, matches|
+      filters = FilterCache.apply(active_filters, status) { |proper| text.fetch(proper) { text[proper] = proper.searchable_text } }
+      next if filters.empty?
 
-    @filters_map = statuses.each_with_object({}) do |status, h|
-      filter_matches = FilterCache.apply(active_filters, status)
-
-      unless filter_matches.empty?
-        h[status.id] = filter_matches
-        h[status.reblog_of_id] = filter_matches if status.reblog?
-      end
+      matches[status.id] = filters
+      matches[status.reblog_of_id] = filters if status.reblog?
     end
   end
 end

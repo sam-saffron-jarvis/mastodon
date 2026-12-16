@@ -43,6 +43,22 @@ RSpec.describe StatusRelationshipsPresenter do
       end
     end
 
+    it 'formats shared boost content once and keeps matches for each wrapper' do
+      original = Fabricate(:status, text: 'a needle and a thread')
+      first, second = Fabricate.times(2, :status, reblog: original)
+      repository = FilterRepository.new(Account.find(current_account_id))
+      filter = repository.create!(Filters::Category.new(phrase: 'first', context: %w(home), action: :warn, keywords_attributes: [{ keyword: 'needle' }]))
+      repository.create!(Filters::Category.new(phrase: 'second', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'thread' }]))
+      repository.create_status_rule!(filter.id, status_id: first.id)
+      expect(original).to receive(:searchable_text).once.and_call_original
+
+      matches = described_class.new([first, second], current_account_id).filters_map
+
+      expect(matches[first.id].flat_map(&:status_matches)).to include(first.id)
+      expect(matches[second.id].flat_map(&:keyword_matches)).to include('needle', 'thread')
+      expect(matches[original.id]).to eq(matches[second.id])
+    end
+
     context 'when post includes filtered individual statuses' do
       let(:statuses) { [Fabricate(:status, text: 'hello world'), Fabricate(:status, reblog: Fabricate(:status, text: 'this toot is about an irrelevant word'))] }
 
@@ -123,8 +139,7 @@ RSpec.describe StatusRelationshipsPresenter do
     end
 
     it 'does not issue a flag query for empty inputs or read relationships for an anonymous page' do
-      allow(FilterCache).to receive(:for_account).and_call_original
-      expect(FilterCache).not_to receive(:for_account).with(nil, anything)
+      expect(FilterCache).not_to receive(:for_account)
       expect(NativeTimelineRelationshipQueries::StatusFlags).not_to receive(:call)
 
       [false, true].each do |batch_flags|
@@ -132,6 +147,28 @@ RSpec.describe StatusRelationshipsPresenter do
         anonymous = described_class.new(statuses, nil, batch_flags:, mutes_map: { other_status.conversation_id => true })
         expect(anonymous).to have_attributes(reblogs_map: {}, favourites_map: {}, bookmarks_map: {}, mutes_map: {}, pins_map: {}, filters_map: {}, attributes_map: {})
       end
+    end
+
+    it 'gathers flags for immediate targets but not missing boosts or nested targets' do
+      original = Fabricate(:status)
+      quoted = Fabricate(:status, account: viewer)
+      nested = Fabricate(:status, account: viewer)
+      Fabricate(:quote, status: quoted, quoted_status: nested, state: :accepted)
+      Fabricate(:quote, status: original, quoted_status: quoted, state: :accepted)
+      boost = Fabricate(:status, reblog: original)
+      missing_original = Fabricate(:status)
+      missing = Fabricate(:status, reblog: missing_original).preload_reblog(nil)
+      [original, quoted, nested, missing_original].each do |target|
+        Fabricate(:favourite, account: viewer, status: target)
+        viewer.mute_conversation!(target.conversation)
+      end
+      [quoted, nested].each { |status| Fabricate(:status_pin, account: viewer, status:) }
+
+      presenter = described_class.new([nil, boost, missing], viewer.id, batch_flags: true)
+
+      expect(presenter.favourites_map).to eq(original.id => true, quoted.id => true)
+      expect(presenter.mutes_map).to eq(original.conversation_id => true, quoted.conversation_id => true)
+      expect(presenter.pins_map).to eq(quoted.id => true)
     end
 
     it 'loads quote author blocks and follows once without broadening the author set', :aggregate_failures do
