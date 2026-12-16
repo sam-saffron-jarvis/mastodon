@@ -170,12 +170,16 @@ RSpec.describe 'Media' do
         expect { subject }.to change { media.reload.description }.from('old').to('Lorem ipsum!!!')
       end
 
+      def after_upload_lookup(&change)
+        allow(MediaAttachment).to receive(:find_owned!).and_wrap_original do |lookup, *args, **options|
+          lookup.call(*args, **options).tap { change.call }
+        end
+      end
+
       it 'does not put a finished transcode back in the queue when editing its caption' do
         media.update!(processing: :queued)
-        allow(MediaAttachment).to receive(:find_owned!).and_wrap_original do |lookup, *args, **options|
-          lookup.call(*args, **options).tap do
-            media.update!(processing: :complete, file_meta: { 'original' => { 'width' => 640 } }, file_file_size: 1234)
-          end
+        after_upload_lookup do
+          media.update!(processing: :complete, file_meta: { 'original' => { 'width' => 640 } }, file_file_size: 1234)
         end
 
         subject
@@ -187,9 +191,7 @@ RSpec.describe 'Media' do
 
       it 'does not detach a post linked after the ownership check' do
         post = Fabricate(:status, account: user.account)
-        allow(MediaAttachment).to receive(:find_owned!).and_wrap_original do |lookup, *args, **options|
-          lookup.call(*args, **options).tap { media.update_column(:status_id, post.id) }
-        end
+        after_upload_lookup { media.update_column(:status_id, post.id) }
 
         subject
 
@@ -201,10 +203,8 @@ RSpec.describe 'Media' do
         let(:params) { { focus: '0.25,-0.5' } }
 
         it 'merges focus into the latest metadata without restoring an earlier caption' do
-          allow(MediaAttachment).to receive(:find_owned!).and_wrap_original do |lookup, *args, **options|
-            lookup.call(*args, **options).tap do
-              media.update!(description: 'new', file_meta: { 'original' => { 'width' => 100 } })
-            end
+          after_upload_lookup do
+            media.update!(description: 'new', file_meta: { 'original' => { 'width' => 100 } })
           end
 
           subject
@@ -212,6 +212,56 @@ RSpec.describe 'Media' do
           expect(response).to have_http_status(200)
           expect(media.reload.description).to eq('new')
           expect(media.file_meta).to eq('focus' => { 'x' => 0.25, 'y' => -0.5 }, 'original' => { 'width' => 100 })
+        end
+      end
+
+      it 'does not write an upload transferred after lookup' do
+        recipient = Fabricate(:account)
+        after_upload_lookup { media.update_column(:account_id, recipient.id) }
+
+        subject
+
+        expect(response).to have_http_status(404)
+        expect(media.reload).to have_attributes(account_id: recipient.id, description: 'old')
+      end
+
+      it 'rejects invalid captions before persistence' do
+        params[:description] = 'a' * (MediaAttachment::MAX_DESCRIPTION_LENGTH + 1)
+
+        subject
+
+        expect(response).to have_http_status(422)
+        expect(media.reload.description).to eq('old')
+      end
+
+      it 'clears a caption without losing existing focus or thumbnail data' do
+        media.update!(focus: '0.2,-0.8')
+        params[:description] = ''
+
+        subject
+
+        expect(response).to have_http_status(200)
+        expect(media.reload).to have_attributes(description: '', focus: '0.2,-0.8')
+      end
+
+      context 'with a custom thumbnail', :attachment_processing do
+        let(:media) { Fabricate(:media_attachment, account: user.account, file: attachment_fixture('boop.ogg'), description: 'old') }
+        let(:params) { { thumbnail: fixture_file_upload('attachment.jpg', 'image/jpeg') } }
+
+        it 'stores the new preview, metadata and blurhash while retaining current focus and audio' do
+          original = media.file_meta.fetch('original')
+          blurhash = media.blurhash
+          after_upload_lookup { media.update!(focus: '-0.4,0.3') }
+
+          subject
+
+          expect(response).to have_http_status(200)
+          expect(media.reload).to have_attributes(description: 'old', focus: '-0.4,0.3', thumbnail_content_type: 'image/jpeg')
+          expect(media.thumbnail.exists?(:original)).to be true
+          expect(media.blurhash).to be_present
+          expect(media.blurhash).not_to eq(blurhash)
+          expect(media.file_meta).to include('original' => original, 'small' => be_present, 'colors' => be_present)
+          expect(response.parsed_body.fetch('meta')).to eq(media.file_meta)
         end
       end
 
