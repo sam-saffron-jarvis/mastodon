@@ -4,7 +4,9 @@ require 'devise/strategies/authenticatable'
 
 Warden::Manager.after_set_user except: :fetch do |user, warden|
   session_id = warden.cookies.signed['_session_id'] || warden.raw_session['auth_id']
-  session_id = user.activate_session(warden.request) unless SessionActivation.owns_cookie?(user.id, session_id)
+  unless SessionActivation.owns_cookie?(user.id, session_id)
+    session_id = BrowserSessions.activate(user.id, user_agent: warden.request.user_agent, ip: warden.request.remote_ip)
+  end
 
   warden.cookies.signed['_session_id'] = {
     value: session_id,
@@ -39,7 +41,7 @@ Warden::Manager.after_fetch do |user, warden|
 end
 
 Warden::Manager.before_logout do |_, warden|
-  SessionActivation.deactivate warden.cookies.signed['_session_id']
+  BrowserSessions.revoke_cookie(warden.cookies.signed['_session_id'])
   warden.cookies.delete('_session_id')
 end
 

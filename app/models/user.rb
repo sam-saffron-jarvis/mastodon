@@ -807,7 +807,7 @@ class User
   def cleanup_dependents
     LoginActivity.delete_for_user(id)
     WebauthnCredential.remove_all_for_user(id)
-    revoke_sessions!
+    BrowserSessions.revoke_all(id)
     UserInviteRequest.delete_for_user(id)
   rescue StandardError => e
     Rails.logger.warn("user dependent cleanup failed: #{e.class}: #{e.message}")
@@ -1150,7 +1150,7 @@ class User
   end
 
   def session_activations
-    @session_activations = SessionActivation.recent_for_user(id)
+    SessionActivation.recent_for_user(id)
   end
 
   # ---------------------------------------------------------------------------
@@ -1264,24 +1264,6 @@ class User
     save!
   end
   protected :persist_disabled_two_factor!
-
-  def activate_session(request)
-    SessionActivation.activate(
-      user_id: id,
-      session_id: SecureRandom.hex,
-      user_agent: request.user_agent,
-      ip: request.remote_ip
-    ).session_id
-  end
-
-  def clear_other_sessions(id)
-    SessionActivation.revoke_other_sessions(self.id, id)
-  end
-
-  def revoke_sessions!
-    SessionActivation.revoke_all_for_user(id)
-    @session_activations&.clear
-  end
 
   def web_push_subscription(session)
     return nil if session.nil?

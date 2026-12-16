@@ -47,7 +47,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
 
   def update
     super do |resource|
-      resource.clear_other_sessions(current_session.session_id) if resource.saved_change_to_encrypted_password?
+      BrowserSessions.revoke_others(resource.id, current_session.session_id) if resource.saved_change_to_encrypted_password?
     end
   end
 
@@ -166,7 +166,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
   end
 
   def set_sessions
-    @sessions = current_user.session_activations
+    @sessions = SessionActivation.recent_for_user(current_user.id)
   end
 
   def set_strikes

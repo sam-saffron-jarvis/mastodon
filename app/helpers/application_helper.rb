@@ -91,7 +91,7 @@ module ApplicationHelper
 
   def label_for_scope(scope)
     safe_join [
-      tag.samp(scope, class: { 'scope-danger' => SessionActivation::DEFAULT_SCOPES.include?(scope.to_s) }),
+      tag.samp(scope, class: { 'scope-danger' => BrowserSessions::DEFAULT_SCOPES.include?(scope.to_s) }),
       tag.span(t("doorkeeper.scopes.#{scope}"), class: :hint),
     ]
   end

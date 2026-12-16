@@ -6,7 +6,7 @@ class Settings::SessionsController < Settings::BaseController
   before_action :require_not_suspended!
 
   def destroy
-    SessionActivation.revoke_for_user!(current_user.id, params[:id])
+    BrowserSessions.revoke_owned!(current_user.id, params[:id])
     redirect_to edit_user_registration_path, notice: t('sessions.revoke_success')
   end
 end

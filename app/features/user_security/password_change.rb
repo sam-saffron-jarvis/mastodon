@@ -9,7 +9,7 @@ module UserSecurity::PasswordChange
   def self.replace!(user, password)
     Qsql.source.transaction(connection_owner: ApplicationRecord) do
       user.update!(password: password)
-      user.revoke_sessions!
+      BrowserSessions.revoke_all(user.id)
     end
     revoke_oauth!(user)
   end
@@ -17,7 +17,7 @@ module UserSecurity::PasswordChange
   # Devise persists a successful token reset before returning to its
   # controller. Revoke now, but do not rerun the password write.
   def self.after_token_reset(user)
-    user.revoke_sessions!
+    BrowserSessions.revoke_all(user.id)
     revoke_oauth!(user)
   end
 

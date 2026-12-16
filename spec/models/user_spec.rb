@@ -898,7 +898,7 @@ RSpec.describe User do
     end
 
     def remove_activated_sessions
-      change(user.session_activations, :count).to(0)
+      change { SessionActivation.recent_for_user(user.id).count }.to(0)
     end
 
     def remove_active_user_tokens

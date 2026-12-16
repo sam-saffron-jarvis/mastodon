@@ -21,11 +21,9 @@ module SessionActivationQueries
   OtherUserRevocations = many <<~SQL
     SELECT id, user_id FROM session_activations WHERE user_id = :user_id AND session_id <> :session_id
   SQL
-  AllOtherRevocations = many 'SELECT id, user_id FROM session_activations WHERE session_id <> :session_id'
   BeyondUserLimit = many <<~SQL
     SELECT id, user_id FROM session_activations WHERE user_id = :user_id ORDER BY id DESC OFFSET :keep
   SQL
-  BeyondGlobalLimit = many 'SELECT id, user_id FROM session_activations ORDER BY id DESC OFFSET :keep'
   ExpiredBatch = many <<~SQL
     SELECT id, user_id FROM session_activations WHERE updated_at < :cutoff AND id <= :max_id ORDER BY id DESC LIMIT 1000
   SQL
