@@ -11,34 +11,36 @@ class Api::V2::NotificationsController < Api::BaseController
   MAX_NOTIFICATIONS_COUNT_LIMIT = 1_000
 
   def index
-    with_read_replica do
-      @notifications = load_notifications
-      @grouped_notifications = load_grouped_notifications
-      @relationships = StatusRelationshipsPresenter.new(target_statuses_from_notifications, current_user&.account_id, batch_flags: true)
-      @presenter = GroupedNotificationsPresenter.new(@grouped_notifications, expand_accounts: expand_accounts_param)
+    presenter, relationships, targets = with_read_replica do
+      selection = notification_page
+      @notifications = MastodonOTELTracer.in_span('Api::V2::NotificationsController#load_notifications') { selection.load }
+      groups = MastodonOTELTracer.in_span('Api::V2::NotificationsController#load_grouped_notifications') do
+        selection.groups(@notifications)
+      end
+      statuses = @notifications.filter_map(&:target_status)
+      flags = StatusRelationshipsPresenter.new(statuses, current_user.account_id, batch_flags: true)
+      [GroupedNotificationsPresenter.new(groups, expand_accounts: expand_accounts_param), flags, statuses]
     end
 
-    HomeStatusPage.preload_render_quote_accounts(target_statuses_from_notifications)
+    HomeStatusPage.preload_render_quote_accounts(targets)
     report_collection_ids = GroupedNotificationPage.preload_render_reports(@notifications)
 
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#index rendering') do |span|
-      statuses = @grouped_notifications.filter_map { |group| group.target_status&.id }
-
       span.add_attributes(
-        'app.notification_grouping.count' => @grouped_notifications.size,
-        'app.notification_grouping.account.count' => @presenter.accounts.size,
-        'app.notification_grouping.partial_account.count' => @presenter.partial_accounts.size,
-        'app.notification_grouping.status.count' => statuses.size,
-        'app.notification_grouping.status.unique_count' => statuses.uniq.size,
+        'app.notification_grouping.count' => presenter.notification_groups.size,
+        'app.notification_grouping.account.count' => presenter.accounts.size,
+        'app.notification_grouping.partial_account.count' => presenter.partial_accounts.size,
+        'app.notification_grouping.status.count' => targets.size,
+        'app.notification_grouping.status.unique_count' => presenter.statuses.size,
         'app.notification_grouping.expand_accounts_param' => expand_accounts_param
       )
 
-      page = REST::Timeline.new(current_user, @relationships,
+      page = REST::Timeline.new(current_user, relationships,
                                 expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
                                 everyone_role_loader: notification_everyone_role_loader, report_collection_ids:,
                                 poll_read_source: GroupedNotificationPollReads,
-                                render_polls: GroupedNotificationPage.render_polls(@presenter.statuses, current_account.id))
-      render json: ActiveSupport::JSON.encode(page.notifications(@presenter), escape: false)
+                                render_polls: GroupedNotificationPage.render_polls(presenter.statuses, current_account.id))
+      render json: ActiveSupport::JSON.encode(page.notifications(presenter), escape: false)
     end
   end
 
@@ -52,7 +54,7 @@ class Api::V2::NotificationsController < Api::BaseController
 
   def show
     @notification = NotificationInbox.find_visible_group!(current_account.id, params[:group_key])
-    presenter = GroupedNotificationsPresenter.new(NotificationGroup.from_notifications([@notification]))
+    presenter = GroupedNotificationsPresenter.new(GroupedNotificationPage::Groups.load([@notification]))
     render json: presenter, serializer: REST::DedupNotificationGroupSerializer, supported_notification_types: params[:supported_types]
   end
 
@@ -72,45 +74,10 @@ class Api::V2::NotificationsController < Api::BaseController
     -> { @notification_everyone_role ||= NativeApiAuth.everyone_role }
   end
 
-  def load_notifications
-    MastodonOTELTracer.in_span('Api::V2::NotificationsController#load_notifications') do
-      limit = limit_param(DEFAULT_NOTIFICATIONS_LIMIT)
-      cursors = params.slice(:max_id, :since_id, :min_id, :grouped_types).permit(:max_id, :since_id, :min_id, grouped_types: [])
-      GroupedNotificationPage.new(current_account.id, limit:, filters: browserable_params, cursors:, include_filtered: truthy_param?(:include_filtered)).load
-    end
-  end
-
-  def load_grouped_notifications
-    return [] if @notifications.empty?
-
-    MastodonOTELTracer.in_span('Api::V2::NotificationsController#load_grouped_notifications') do
-      pagination_range = (@notifications.last.id)..@notifications.first.id
-
-      # If the page is incomplete, we know we are on the last page
-      if incomplete_page?
-        if paginating_up?
-          pagination_range = @notifications.last.id...(params[:max_id]&.to_i)
-        else
-          range_start = params[:since_id]&.to_i
-          range_start += 1 unless range_start.nil?
-          pagination_range = range_start..(@notifications.first.id)
-        end
-      end
-
-      NotificationGroup.from_notifications(@notifications, pagination_range:)
-    end
-  end
-
-  def incomplete_page?
-    @notifications.size < limit_param(DEFAULT_NOTIFICATIONS_LIMIT)
-  end
-
-  def paginating_up?
-    params[:min_id].present?
-  end
-
-  def target_statuses_from_notifications
-    @notifications.filter_map(&:target_status)
+  def notification_page
+    cursors = params.slice(:max_id, :since_id, :min_id, :grouped_types).permit(:max_id, :since_id, :min_id, grouped_types: [])
+    GroupedNotificationPage.new(current_account.id, limit: limit_param(DEFAULT_NOTIFICATIONS_LIMIT), filters: browserable_params,
+                                                   cursors:, include_filtered: truthy_param?(:include_filtered))
   end
 
   def next_path

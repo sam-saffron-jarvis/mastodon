@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-class NotificationGroup < ActiveModelSerializers::Model
-  attributes :group_key, :sample_accounts, :notifications_count, :notification, :most_recent_notification_id, :pagination_data
-
+# Selection filters decide which groups appear. Historical counts and samples
+# deliberately see a different range and include previously hidden senders.
+class GroupedNotificationPage::Groups
   # Try to keep this consistent with `app/javascript/mastodon/models/notification_group.ts`
   SAMPLE_ACCOUNTS_SIZE = 8
 
-  def self.from_notifications(notifications, pagination_range: nil)
+  def self.load(notifications, pagination_range: nil)
     return [] if notifications.empty?
 
     group_keys = notifications.filter_map(&:display_group_key)
@@ -39,15 +39,6 @@ class NotificationGroup < ActiveModelSerializers::Model
       end
     end
   end
-
-  delegate :type,
-           :target_status,
-           :target_collection,
-           :report,
-           :account_relationship_severance_event,
-           :account_warning,
-           :generated_annual_report,
-           to: :notification, prefix: false
 
   class << self
     private

@@ -13,7 +13,7 @@ class GroupedNotificationsPresenter < ActiveModelSerializers::Model
   end
 
   def statuses
-    @grouped_notifications.filter_map(&:target_status).uniq(&:id)
+    @statuses ||= @grouped_notifications.filter_map(&:target_status).uniq(&:id)
   end
 
   def accounts
@@ -29,7 +29,8 @@ class GroupedNotificationsPresenter < ActiveModelSerializers::Model
   def partial_accounts
     @partial_accounts ||= begin
       if partial_avatars?
-        @grouped_notifications.flat_map { |group| group.sample_accounts[1...] }.uniq(&:id).filter { |account| accounts.exclude?(account) }
+        expanded = accounts.map(&:id).to_set
+        @grouped_notifications.flat_map { |group| group.sample_accounts.drop(1) }.uniq(&:id).reject { |account| expanded.include?(account.id) }
       else
         []
       end

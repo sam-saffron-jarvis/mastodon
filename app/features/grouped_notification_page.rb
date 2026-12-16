@@ -93,6 +93,8 @@ class GroupedNotificationPage
     @types -= Array(filters[:exclude_types])
     @grouped_types = cursors[:grouped_types].presence
     @ascending = cursors[:min_id].present?
+    @upper_cursor = cursors[:max_id]&.to_i
+    @lower_cursor = cursors[:since_id]&.to_i
     @before_id = cursors[:max_id].presence&.to_i
     @after_id = cursors[@ascending ? :min_id : :since_id].presence&.to_i
     @include_filtered = include_filtered
@@ -117,6 +119,23 @@ class GroupedNotificationPage
         item.target_status = statuses[item.status_id]
       end
     end
+  end
+
+  # A short page extends to the original cursor, not just the last
+  # representative. The upper cursor is exclusive when walking forwards.
+  def groups(notifications)
+    return [] if notifications.empty?
+
+    newest = notifications.first.id
+    oldest = notifications.last.id
+    range = if notifications.size >= @limit
+              oldest..newest
+            elsif @ascending
+              oldest...@upper_cursor
+            else
+              (@lower_cursor&.next)..newest
+            end
+    Groups.load(notifications, pagination_range: range)
   end
 
   private
