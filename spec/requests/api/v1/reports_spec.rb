@@ -58,6 +58,21 @@ RSpec.describe 'Reports' do
         )
     end
 
+    it 'respects staff authorization separately from email settings', :inline_jobs do
+      moderator = Fabricate(:moderator_user)
+      moderator.update!(settings_attributes: { 'notification_emails.report' => false })
+      outsider = Fabricate(:user)
+      outsider.update!(settings_attributes: { 'notification_emails.report' => true })
+      allow(LocalNotificationWorker).to receive(:perform_async).and_call_original
+
+      emails = capture_emails { subject }
+
+      report = Report.targeting_account(target_account.id).sole
+      expect(LocalNotificationWorker).to have_received(:perform_async).with(moderator.account_id, report.id, 'Report', 'admin.report')
+      expect(LocalNotificationWorker).not_to have_received(:perform_async).with(outsider.account_id, report.id, 'Report', 'admin.report')
+      expect(emails.flat_map(&:to)).to eq([admin.email])
+    end
+
     context 'when a category is chosen' do
       let(:category) { 'spam' }
 
