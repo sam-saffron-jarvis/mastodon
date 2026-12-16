@@ -96,7 +96,7 @@ class Api::V2::NotificationsController < Api::BaseController
         end
       end
 
-      NotificationGroup.from_notifications(@notifications, pagination_range: pagination_range, grouped_types: browserable_params[:grouped_types])
+      NotificationGroup.from_notifications(@notifications, pagination_range:)
     end
   end
 

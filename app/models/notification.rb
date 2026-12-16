@@ -73,6 +73,10 @@ class Notification
   validates :type, inclusion: { in: TYPES }
 
   class << self
+    def type_for(stored_type, activity_type)
+      stored_type.presence&.to_sym || LEGACY_TYPE_CLASS_MAP[activity_type]
+    end
+
     def instantiate(attributes = {})
       record = new(attributes || {}, _from_row: true)
       record.send(:mark_persisted)
@@ -266,10 +270,7 @@ class Notification
   end
 
   def type
-    @type_sym ||= begin
-      value = @stored_type.presence || LEGACY_TYPE_CLASS_MAP[activity_type]
-      value&.to_sym
-    end
+    @type_sym ||= self.class.type_for(@stored_type, activity_type)
   end
 
   def type=(value)
@@ -278,6 +279,10 @@ class Notification
   end
 
   def stored_type = @stored_type
+
+  def display_group_key
+    group_key.presence if GROUPABLE_NOTIFICATION_TYPES.include?(type)
+  end
 
   def filtered? = !!filtered
 
@@ -363,7 +368,7 @@ class Notification
 
     assign_row(row)
     %i(
-      @activity_record @favourite @favourite_id @from_account @page_target_status
+      @activity_record @favourite @favourite_id @from_account
       @status @mention @follow @poll @report @account_relationship_severance_event
       @account_warning @generated_annual_report @quote @collection_item @collection
     ).each do |name|
@@ -375,8 +380,6 @@ class Notification
   end
 
   def target_status
-    return @page_target_status if defined?(@page_target_status)
-
     case type
     when :status, :update, :quoted_update
       status
@@ -391,10 +394,6 @@ class Notification
     when :poll
       poll&.status
     end
-  end
-
-  def preload_page_target_status(status)
-    @page_target_status = status
   end
 
   def target_collection
@@ -478,10 +477,6 @@ class Notification
 
   def preload_poll(record)
     @poll = record
-  end
-
-  def preload_report(record)
-    @report = record
   end
 
   def preload_quote(record)

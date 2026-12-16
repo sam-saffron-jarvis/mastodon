@@ -6,24 +6,20 @@ class NotificationGroup < ActiveModelSerializers::Model
   # Try to keep this consistent with `app/javascript/mastodon/models/notification_group.ts`
   SAMPLE_ACCOUNTS_SIZE = 8
 
-  def self.from_notifications(notifications, pagination_range: nil, grouped_types: nil)
+  def self.from_notifications(notifications, pagination_range: nil)
     return [] if notifications.empty?
 
-    grouped_types = grouped_types.presence&.map(&:to_sym) || Notification::GROUPABLE_NOTIFICATION_TYPES
-
-    grouped_notifications = notifications.filter { |notification| notification.group_key.present? && grouped_types.include?(notification.type) }
-    group_keys = grouped_notifications.pluck(:group_key)
-
+    group_keys = notifications.filter_map(&:display_group_key)
     groups_data, accounts_map = load_group_details(notifications.first.account_id, group_keys, pagination_range:)
 
     notifications.map do |notification|
-      if notification.group_key.present? && grouped_types.include?(notification.type)
-        detail = groups_data.fetch(notification.group_key)
+      if (key = notification.display_group_key)
+        detail = groups_data.fetch(key)
         pagination_data = { min_id: detail.min_id, latest_notification_at: detail.latest_at } if pagination_range
 
         NotificationGroup.new(
           notification: notification,
-          group_key: notification.group_key,
+          group_key: key,
           sample_accounts: detail.sample_account_ids.filter_map { |id| accounts_map[id] },
           notifications_count: detail.notifications_count,
           most_recent_notification_id: detail.latest_id,

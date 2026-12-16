@@ -1,13 +1,34 @@
 # frozen_string_literal: true
 
-# Select the notification occurrences while retaining the model and the stock
-# presentation/grouping phases. The raw type is needed for legacy rows.
+# Paging uses stored types. Presentation groups use decoded types, including
+# legacy activities with a missing type. Keep those two decisions separate.
 class GroupedNotificationPage
   SIGNED_BIGINT = StatusGraph::Record::ID_RANGE
   TYPES = Notification::TYPES.map(&:to_s).freeze
   GROUPABLE_TYPES = Notification::GROUPABLE_NOTIFICATION_TYPES.map(&:to_s).freeze
-  COLUMNS = %w(id account_id created_at updated_at filtered from_account_id activity_id activity_type group_key).freeze
-  private_constant :SIGNED_BIGINT, :TYPES, :GROUPABLE_TYPES, :COLUMNS
+  private_constant :SIGNED_BIGINT, :TYPES, :GROUPABLE_TYPES
+
+  class Occurrence
+    delegate :id, :account_id, :created_at, :activity_id, :from_account_id, :status_id, to: :@row
+    attr_reader :type, :display_group_key
+    attr_accessor :target_status, :from_account, :report
+
+    def initialize(row, grouped_types)
+      @row = row
+      @type = Notification.type_for(row.raw_type, row.activity_type)
+      @display_group_key = row.group_key.presence if grouped_types.include?(@type)
+    end
+
+    # Only events with a separate activity lookup need the model. Ordinary
+    # posts, reactions, follows and batched reports already have their payload.
+    delegate :target_collection, :account_relationship_severance_event, :account_warning, :generated_annual_report, to: :event
+
+    private
+
+    def event
+      @event ||= Notification.from_row(@row)
+    end
+  end
 
   # These associations were lazy on the direct page, so load them on the
   # rendering connection rather than taking a new snapshot on the replica.
@@ -25,7 +46,7 @@ class GroupedNotificationPage
       end
 
       report_notifications.each do |notification|
-        notification.preload_report(reports[notification.activity_id])
+        notification.report = reports[notification.activity_id]
       end
       rows.transform_values(&:collection_ids)
     end
@@ -82,16 +103,18 @@ class GroupedNotificationPage
     return [] if (@before_id && @before_id <= SIGNED_BIGINT.begin) || (@after_id && @after_id >= SIGNED_BIGINT.end)
 
     HomeTimelineDatabase.with do |db|
-      page = load_rows(db)
-      authors = HomeStatusPage.load_authors(db, page.map(&:from_account_id).uniq)
+      grouped_types = @grouped_types&.map(&:to_sym) || Notification::GROUPABLE_NOTIFICATION_TYPES
+      page = load_rows(db).map { |row| Occurrence.new(row, grouped_types) }
+      # Group summaries read their own historical samples. Do not hydrate
+      # the page representative a second time just to throw it away.
+      sender_ids = page.filter_map { |item| item.from_account_id unless item.display_group_key }
+      authors = HomeStatusPage.load_authors(db, sender_ids.uniq)
       statuses = HomeStatusPage.load_related(page.filter_map(&:status_id).uniq)
       HomeStatusPage.preload(statuses.values)
       HomeStatusPage.preload_quote_targets(statuses.values)
-      page.map do |row|
-        Notification.instantiate(row.to_h.stringify_keys.slice(*COLUMNS).merge('type' => row.raw_type)).tap do |notification|
-          notification.preload_from_account(authors[row.from_account_id])
-          notification.preload_page_target_status(statuses[row.status_id])
-        end
+      page.each do |item|
+        item.from_account = authors[item.from_account_id]
+        item.target_status = statuses[item.status_id]
       end
     end
   end

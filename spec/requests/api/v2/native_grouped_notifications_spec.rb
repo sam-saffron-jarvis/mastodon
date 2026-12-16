@@ -283,4 +283,16 @@ RSpec.describe 'Grouped notification pages' do
     expect(page(params.merge(min_id: 2**63)).fetch('notification_groups')).to be_empty
     expect(page(params.merge(max_id: -(2**63))).fetch('notification_groups')).to be_empty
   end
+
+  it 'projects ordinary occurrences and only loads the historical sample of grouped senders' do
+    expect(Notification).not_to receive(:instantiate)
+    events = capture_notifications('sql.qsql') do
+      read_notifications({ types: %w(follow), grouped_types: %w(follow) })
+    end
+
+    expect(response).to have_http_status(200)
+    expect(events.count { |event| event.payload[:label] == 'HomeStatusPageQueries::Authors' }).to eq(1)
+    group = response.parsed_body[:notification_groups].sole
+    expect(group[:sample_account_ids]).to eq(rows.values_at(:second_follow, :first_follow).map { |item| item.from_account_id.to_s })
+  end
 end
