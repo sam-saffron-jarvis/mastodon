@@ -209,6 +209,32 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
     end
 
+    context 'with an implicit update that shortens a live poll' do
+      let(:account) { Fabricate(:remote_account) }
+      let(:expiration) { 2.days.from_now.change(usec: 0) }
+      let(:new_expiration) { expiration - 1.day }
+      let!(:status) do
+        Fabricate(:status, account: account, poll_attributes: { options: %w(Foo Bar), expires_at: expiration })
+      end
+      let(:json) do
+        { 'type' => 'Question', 'id' => status.uri, 'endTime' => new_expiration.iso8601,
+          'oneOf' => [poll_option_json('Foo', 4), poll_option_json('Bar', 3)].map(&:deep_stringify_keys) }
+      end
+
+      it 'keeps votes and reschedules the expiry notification', :aggregate_failures do
+        poll = status.poll
+        vote = Fabricate(:poll_vote, poll: poll)
+        expect(PollExpirationNotifyWorker).to receive(:remove_from_scheduled).with(poll.id).once.and_call_original
+
+        subject.call(status, json, json)
+
+        expect(poll.reload).to have_attributes(expires_at: new_expiration, cached_tallies: [4, 3])
+        expect(poll.vote_exists?(vote.account)).to be(true)
+        expect(PollExpirationNotifyWorker).to have_enqueued_sidekiq_job(poll.id).at(new_expiration + 5.minutes)
+        expect(status.reload.edits).to be_empty
+      end
+    end
+
     context 'when the status changes a poll despite being not explicitly marked as updated' do
       let(:account) { Fabricate(:account, domain: 'example.com') }
       let!(:expiration) { 10.days.from_now.utc }

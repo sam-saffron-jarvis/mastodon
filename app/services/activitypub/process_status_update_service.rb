@@ -19,7 +19,6 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @status                    = status
     @account                   = status.account
     @media_attachments_changed = false
-    @poll_changed              = false
     @quote_changed             = false
     @request_id                = request_id
     @quote                     = nil
@@ -49,21 +48,22 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
   def handle_explicit_update!
     last_edit_date = @status.edited_at.presence || @status.created_at
+    poll = nil
 
     Status.transaction do
       record_previous_edit!
       update_media_attachments!
       update_interaction_policies!
-      update_poll!
+      poll = apply_poll(explicit_edit: true)
       update_metadata!
-      update_immediate_attributes!
+      update_immediate_attributes!(poll_changed: poll.changed)
       update_counts!
       create_edits!
     end
 
     fetch_and_verify_quote!(@quote, @quote_approval_uri, @status_parser.quote_uri) if @quote.present?
     download_media_files!
-    queue_poll_notifications!
+    Posting::FederatedPoll.notify(@status.preloadable_poll, previous_expires_at: poll.previous_expires_at)
 
     return unless significant_changes?
 
@@ -78,8 +78,8 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
     update_interaction_policies!
     @status.save! if @status.changed?
-    update_poll!(allow_significant_changes: false)
-    queue_poll_notifications!
+    poll = apply_poll(explicit_edit: false)
+    Posting::FederatedPoll.notify(@status.preloadable_poll, previous_expires_at: poll.previous_expires_at)
     update_quote_approval!
     update_counts!
 
@@ -158,41 +158,12 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @status.reset_media_attachments
   end
 
-  def update_poll!(allow_significant_changes: true)
-    previous_poll        = @status.preloadable_poll
-    @previous_expires_at = previous_poll&.expires_at
-    poll_parser          = ActivityPub::Parser::PollParser.new(@json)
-
-    if poll_parser.valid?
-      poll = previous_poll || Poll.new(account: @account, status: @status)
-
-      # If for some reasons the options were changed, it invalidates all previous
-      # votes, so we need to remove them
-      @poll_changed = true if poll_parser.significantly_changes?(poll)
-      return if @poll_changed && !allow_significant_changes
-
-      poll.last_fetched_at = Time.now.utc
-      poll.options         = poll_parser.options
-      poll.multiple        = poll_parser.multiple
-      poll.expires_at      = poll_parser.expires_at
-      poll.voters_count    = poll_parser.voters_count
-      poll.cached_tallies  = poll_parser.cached_tallies
-      poll.reset_votes! if @poll_changed
-      poll.save!
-
-      @status.poll_id = poll.id
-      @status.preload_poll(poll)
-    elsif previous_poll.present?
-      return unless allow_significant_changes
-
-      previous_poll.destroy
-      @poll_changed = true
-      @status.poll_id = nil
-      @status.preload_poll(nil)
-    end
+  def apply_poll(explicit_edit:)
+    parser = ActivityPub::Parser::PollParser.new(@json)
+    Posting::FederatedPoll.apply(@status, account: @account, parser:, explicit_edit:)
   end
 
-  def update_immediate_attributes!
+  def update_immediate_attributes!(poll_changed:)
     previous_text         = @status.text
     previous_spoiler_text = @status.spoiler_text
 
@@ -201,7 +172,7 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
     @status.sensitive    = @account.sensitized? || @status_parser.sensitive || false
     @status.language     = @status_parser.language
 
-    @significant_changes = text_significantly_changed?(previous_text, @status.text) || spoiler_text_changed?(previous_spoiler_text, @status.spoiler_text) || @media_attachments_changed || @poll_changed || @quote_changed
+    @significant_changes = text_significantly_changed?(previous_text, @status.text) || spoiler_text_changed?(previous_spoiler_text, @status.spoiler_text) || @media_attachments_changed || poll_changed || @quote_changed
 
     @status.edited_at = @status_parser.edited_at if significant_changes?
 
@@ -452,23 +423,6 @@ class ActivityPub::ProcessStatusUpdateService < BaseService
 
   def broadcast_updates!
     ::DistributionWorker.perform_async(@status.id, { 'update' => true })
-  end
-
-  def queue_poll_notifications!
-    poll = @status.preloadable_poll
-
-    # If the poll had no expiration date set but now has, or now has a sooner
-    # expiration date, and people have voted, schedule a notification
-
-    return unless poll.present? && poll.expires_at.present? && poll.votes_exist?
-
-    # If the poll had previously expired, notifications should have already been sent out (or scheduled),
-    # and re-scheduling them would cause duplicate notifications for people who had already dismissed them
-    # (see #37948)
-    return if @previous_expires_at&.past?
-
-    PollExpirationNotifyWorker.remove_from_scheduled(poll.id) if @previous_expires_at.present? && @previous_expires_at > poll.expires_at
-    PollExpirationNotifyWorker.perform_at(poll.expires_at + 5.minutes, poll.id)
   end
 
   def forward_activity!
