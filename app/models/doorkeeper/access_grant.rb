@@ -9,11 +9,6 @@ module Doorkeeper
     include ActiveModel::Attributes
     include ActiveModel::Validations::Callbacks
 
-    COLUMN_NAMES = %w(
-      id application_id code_challenge code_challenge_method created_at expires_in
-      redirect_uri resource_owner_id revoked_at scopes token
-    ).freeze
-
     VACUUM_BATCH_SIZE = 1000
 
     attribute :id, :integer, limit: 8
@@ -28,6 +23,8 @@ module Doorkeeper
     attribute :scopes, :string, default: ''
     attribute :token, :string
 
+    COLUMN_NAMES = attribute_names.freeze
+
     class << self
       def table_name = 'oauth_access_grants'
       def i18n_scope = :activerecord
@@ -36,9 +33,8 @@ module Doorkeeper
       def instantiate(attributes)
         return if attributes.nil?
 
-        attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
         record = allocate
-        record.send(:init_from_row, attrs.transform_keys(&:to_s))
+        record.send(:init_from_row, attributes)
         record
       end
 
@@ -197,7 +193,7 @@ module Doorkeeper
       @application = nil
       @saved_changes = {}
       super()
-      @original_attributes = current_attributes
+      @original_attributes = self.attributes
       assign_attributes(attributes) if attributes
     end
 
@@ -206,11 +202,19 @@ module Doorkeeper
       @new_record = false
       @destroyed = false
       @saved_changes = {}
-      attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
-      @original_attributes = current_attributes
+      assign_row_attributes(attributes)
+      @original_attributes = self.attributes
       self
     end
     private :init_from_row
+
+    def assign_row_attributes(attributes)
+      attributes.to_h.each do |name, value|
+        key = name.to_s
+        @attributes.write_from_user(key, value) if @attributes.key?(key)
+      end
+    end
+    private :assign_row_attributes
 
     def [](attribute)
       @attributes.fetch_value(attribute.to_s)
@@ -220,11 +224,7 @@ module Doorkeeper
       @attributes.write_from_user(attribute.to_s, value)
     end
 
-    def attributes
-      COLUMN_NAMES.index_with { |name| self[name] }
-    end
-
-    def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+    def has_attribute?(name) = @attributes.key?(name.to_s)
     def new_record? = @new_record
     def persisted? = !(@new_record || @destroyed)
     def destroyed? = @destroyed
@@ -232,16 +232,18 @@ module Doorkeeper
     def strict_loading? = false
     def marked_for_destruction? = false
 
-    def current_attributes
-      COLUMN_NAMES.index_with { |name| self[name] }
-    end
-
     def changes
-      baseline = @original_attributes || {}
-      current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+      COLUMN_NAMES.each_with_object({}) do |column, out|
+        previous = @original_attributes[column]
+        value = self[column]
+        out[column] = [previous, value] unless previous == value
+      end
     end
 
-    def changed? = changes.any?
+    def attribute_changed?(column) = @original_attributes[column] != self[column]
+    private :attribute_changed?
+
+    def changed? = COLUMN_NAMES.any? { |column| attribute_changed?(column) }
     def has_changes_to_save? = changed?
     def saved_changes = @saved_changes || {}
     def saved_change_to_attribute?(name) = saved_changes.key?(name.to_s)
@@ -373,9 +375,8 @@ module Doorkeeper
       row = self.class.read { |db| DoorkeeperQueries::AccessGrantQueries::FindForUpdate.call(db, id: id) }
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}" unless row
 
-      fresh = self.class.instantiate(row.attributes)
-      COLUMN_NAMES.each { |name| self[name] = fresh[name] }
-      @original_attributes = current_attributes
+      assign_row_attributes(row.attributes)
+      @original_attributes = self.attributes
       self
     end
 
@@ -385,7 +386,7 @@ module Doorkeeper
       row = self.class.read { |db| DoorkeeperQueries::AccessGrantQueries::Find.call(db, id: id) }
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::AccessGrant with 'id'=#{id.inspect}" unless row
 
-      init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+      init_from_row(row.attributes)
       self
     end
 
@@ -425,7 +426,7 @@ module Doorkeeper
       end
       self.id = row.id
       self.created_at = row.created_at
-      @original_attributes = current_attributes
+      @original_attributes = self.attributes
       @new_record = false
       @destroyed = false
       true
@@ -435,7 +436,7 @@ module Doorkeeper
       binds = update_binds.merge(id: id)
       row = self.class.write { |db| DoorkeeperQueries::AccessGrantQueries::UpdateAll.call(db, **binds) }
       self.created_at = row&.created_at || created_at
-      @original_attributes = current_attributes
+      @original_attributes = self.attributes
       @new_record = false
       true
     end

@@ -16,11 +16,6 @@ module Doorkeeper
     APP_NAME_LIMIT = 60
     APP_REDIRECT_URI_LIMIT = 2_000
     APP_WEBSITE_LIMIT = 2_000
-    COLUMN_NAMES = %w(
-      id confidential created_at name owner_id owner_type redirect_uri scopes
-      secret superapp uid updated_at website
-    ).freeze
-
     attribute :id, :integer, limit: 8
     attribute :confidential, :boolean, default: true
     attribute :created_at, :datetime
@@ -34,6 +29,8 @@ module Doorkeeper
     attribute :uid, :string
     attribute :updated_at, :datetime
     attribute :website, :string
+
+    COLUMN_NAMES = attribute_names.freeze
 
     class << self
       def table_name = 'oauth_applications'
@@ -69,9 +66,8 @@ module Doorkeeper
       def instantiate(attributes)
         return if attributes.nil?
 
-        attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
         record = allocate
-        record.send(:init_from_row, attrs.transform_keys(&:to_s))
+        record.send(:init_from_row, attributes)
         record
       end
 
@@ -225,7 +221,7 @@ module Doorkeeper
       @destroyed = false
       @saved_changes = {}
       super()
-      @original_attributes = current_attributes
+      @original_attributes = self.attributes
       assign_attributes(attributes) if attributes
     end
 
@@ -234,8 +230,11 @@ module Doorkeeper
       @new_record = false
       @destroyed = false
       @saved_changes = {}
-      attributes.each { |key, value| self[key] = value if COLUMN_NAMES.include?(key) }
-      @original_attributes = current_attributes
+      attributes.to_h.each do |name, value|
+        key = name.to_s
+        @attributes.write_from_user(key, value) if @attributes.key?(key)
+      end
+      @original_attributes = self.attributes
       self
     end
     private :init_from_row
@@ -248,11 +247,7 @@ module Doorkeeper
       @attributes.write_from_user(attribute.to_s, value)
     end
 
-    def attributes
-      COLUMN_NAMES.index_with { |name| self[name] }
-    end
-
-    def has_attribute?(name) = COLUMN_NAMES.include?(name.to_s)
+    def has_attribute?(name) = @attributes.key?(name.to_s)
     def new_record? = @new_record
     def persisted? = !(@new_record || @destroyed)
     def destroyed? = @destroyed
@@ -260,16 +255,18 @@ module Doorkeeper
     def strict_loading? = false
     def marked_for_destruction? = false
 
-    def current_attributes
-      COLUMN_NAMES.index_with { |name| self[name] }
-    end
-
     def changes
-      baseline = @original_attributes || {}
-      current_attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+      COLUMN_NAMES.each_with_object({}) do |column, out|
+        previous = @original_attributes[column]
+        value = self[column]
+        out[column] = [previous, value] unless previous == value
+      end
     end
 
-    def changed? = changes.any?
+    def attribute_changed?(column) = @original_attributes[column] != self[column]
+    private :attribute_changed?
+
+    def changed? = COLUMN_NAMES.any? { |column| attribute_changed?(column) }
     def has_changes_to_save? = changed?
     def saved_changes = @saved_changes || {}
     def saved_change_to_attribute?(name) = saved_changes.key?(name.to_s)
@@ -420,7 +417,7 @@ module Doorkeeper
       row = self.class.read { |db| DoorkeeperQueries::ApplicationQueries::Find.call(db, id: id) }
       raise Mastodon::Persistence::RecordNotFound, "Couldn't find Doorkeeper::Application with 'id'=#{id.inspect}" unless row
 
-      init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+      init_from_row(row.attributes)
       self
     end
 
@@ -478,7 +475,7 @@ module Doorkeeper
       self.created_at = row.created_at
       self.updated_at = row.updated_at
       @previously_changed = changes
-      @original_attributes = current_attributes
+      @original_attributes = self.attributes
       @new_record = false
       @destroyed = false
       true
@@ -491,7 +488,7 @@ module Doorkeeper
       row = self.class.write { |db| DoorkeeperQueries::ApplicationQueries::UpdateAll.call(db, **binds) }
       self.updated_at = row&.updated_at || updated_at
       @saved_changes = @previously_changed
-      @original_attributes = current_attributes
+      @original_attributes = self.attributes
       @new_record = false
       true
     end

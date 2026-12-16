@@ -3,6 +3,20 @@
 require 'rails_helper'
 
 RSpec.describe Doorkeeper::AccessGrant do
+  it 'refreshes a locked grant in one query without exposing unknown projection fields', :aggregate_failures do
+    grant = Fabricate(:access_grant, scopes: 'read')
+    stale = described_class.find(grant.id)
+    grant.update!(scopes: 'write')
+    stale.redirect_uri = 'https://example.com/old'
+
+    events = capture_notifications('sql.qsql') { stale.transaction { stale.lock! } }
+
+    expect(events.map { |event| event.payload[:label] }).to eq(['DoorkeeperQueries::AccessGrantQueries::FindForUpdate'])
+    expect(stale).not_to be_changed
+    expect(stale.attributes).to include('scopes' => 'write', 'redirect_uri' => grant.redirect_uri)
+    expect(described_class.instantiate(id: grant.id, unknown_projection: true).attributes).not_to include('unknown_projection')
+  end
+
   describe 'Validations' do
     subject { Fabricate :access_grant }
 

@@ -3,6 +3,19 @@
 require 'rails_helper'
 
 RSpec.describe Doorkeeper::AccessToken do
+  it 'refreshes a locked token in one query while keeping its public IP and scope attributes', :aggregate_failures do
+    token = Fabricate(:access_token, scopes: 'read', last_used_ip: '192.0.2.1')
+    stale = described_class.find(token.id)
+    token.update_column(:last_used_ip, '192.0.2.2')
+    stale.scopes = 'write'
+
+    events = capture_notifications('sql.qsql') { stale.with_lock { expect(stale).not_to have_changes_to_save } }
+
+    expect(events.map { |event| event.payload[:label] }).to eq(['DoorkeeperQueries::AccessTokenQueries::FindForUpdate'])
+    expect(stale.last_used_ip).to eq(IPAddr.new('192.0.2.2'))
+    expect(stale.attributes).to include('last_used_ip' => '192.0.2.2', 'scopes' => 'read')
+  end
+
   describe '#web_push_subscriptions' do
     it 'reads and removes only the subscriptions for this token', :aggregate_failures do
       user = Fabricate(:user)
