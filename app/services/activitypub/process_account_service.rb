@@ -7,12 +7,10 @@ class ActivityPub::ProcessAccountService < BaseService
   include Lockable
 
   MAX_PUBLIC_KEYS = 10
-  MAX_PROFILE_FIELDS = 50
   SUBDOMAINS_RATELIMIT = 10
   DISCOVERIES_PER_REQUEST = 400
 
   PROCESSING_DELAY = (30.seconds)..(10.minutes)
-  VERIFY_DELAY = 10.minutes
 
   VALID_URI_SCHEMES = %w(http https).freeze
 
@@ -93,7 +91,7 @@ class ActivityPub::ProcessAccountService < BaseService
       check_featured_collection! if @json['featured'].present?
       check_featured_tags_collection! if @json['featuredTags'].present?
       check_featured_collections_collection! if @json['featuredCollections'].present?
-      check_links! if @account.fields.any?(&:requires_verification?)
+      AccountProfiles::VerifyLinks.enqueue(@account, remote: true)
     end
 
     @account
@@ -254,7 +252,7 @@ class ActivityPub::ProcessAccountService < BaseService
     @account.display_name            = (@json['name'] || '')[0...(Account::DISPLAY_NAME_LENGTH_HARD_LIMIT)]
     @account.note                    = (@json['summary'] || '')[0...(Account::NOTE_LENGTH_HARD_LIMIT)]
     @account.locked                  = @json['manuallyApprovesFollowers'] || false
-    @account.fields                  = property_values || {}
+    @account.fields                  = AccountProfiles::Fields.from_attachments(as_array(@json['attachment']))
     @account.also_known_as           = as_array(@json['alsoKnownAs'] || []).take(Account::ALSO_KNOWN_AS_HARD_LIMIT).map { |item| value_or_id(item) }
     @account.discoverable            = @json['discoverable'] || false
     @account.indexable               = @json['indexable'] || false
@@ -343,10 +341,6 @@ class ActivityPub::ProcessAccountService < BaseService
 
   def check_featured_collections_collection!
     ActivityPub::SynchronizeFeaturedCollectionsCollectionWorker.perform_async(@account.id, @request_id)
-  end
-
-  def check_links!
-    VerifyAccountLinksWorker.perform_in(rand(VERIFY_DELAY), @account.id)
   end
 
   def process_duplicate_accounts!
@@ -473,13 +467,6 @@ class ActivityPub::ProcessAccountService < BaseService
     else
       url_candidate
     end
-  end
-
-  def property_values
-    as_array(@json['attachment'])
-      .select { |attachment| attachment.is_a?(Hash) && attachment['type'] == 'PropertyValue' }
-      .take(MAX_PROFILE_FIELDS)
-      .map { |attachment| attachment.slice('name', 'value') }
   end
 
   def mismatching_origin?(url)

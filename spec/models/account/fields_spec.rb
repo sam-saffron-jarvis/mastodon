@@ -12,6 +12,13 @@ RSpec.describe Account, '#fields' do
       it { is_expected.to allow_value(fields_empty_name_value).for(:fields) }
       it { is_expected.to_not allow_values(fields_over_limit, fields_empty_name).for(:fields) }
 
+      it 'reports field count and missing labels in validation order' do
+        subject.fields = fields_over_limit + fields_empty_name
+
+        expect(subject).not_to be_valid
+        expect(subject.errors.details[:fields].pluck(:error)).to eq(%i(too_long fields_with_values_missing_labels))
+      end
+
       def fields_empty_name_value
         Array.new(described_class::DEFAULT_FIELDS_SIZE) { %w(name value).index_with('') }
       end
@@ -132,18 +139,25 @@ RSpec.describe Account, '#fields' do
     end
 
     context 'when fields were previously verified' do
-      before { account.fields = [{ name: 'Color', value: 'Red', verified_at: 2.weeks.ago.to_datetime }] }
+      let(:verified_at) { Time.utc(2025, 1, 1) }
 
-      it 'assigns fields array with preserved verification' do
+      before do
+        account.fields = [
+          { name: 'Website', value: 'https://example.test/me', verified_at: },
+          { name: 'Other', value: 'https://example.test/other', verified_at: },
+        ]
+      end
+
+      it 'preserves the timestamp through rename and reorder, but never trusts submitted verification' do
         account.fields_attributes = {
-          '0' => { name: 'Color', value: 'Red' },
+          '0' => { name: 'Other', value: 'https://example.test/new', verified_at: },
+          '1' => { name: 'Home', value: 'https://example.test/me', verified_at: 2.weeks.ago },
         }
 
-        expect(account.fields)
-          .to be_an(Array)
-          .and contain_exactly(
-            be_a(Account::Field).and(have_attributes(name: /Color/, value: /Red/, verified_at: 2.weeks.ago.to_datetime).and(be_verified))
-          )
+        expect(account.fields).to match([
+          have_attributes(name: 'Other', value: 'https://example.test/new', verified_at: nil),
+          have_attributes(name: 'Home', value: 'https://example.test/me', verified_at: verified_at.to_datetime),
+        ])
       end
     end
   end

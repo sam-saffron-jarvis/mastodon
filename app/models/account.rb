@@ -731,8 +731,7 @@ class Account
   validate :validate_unreserved_username, if: -> { local? && will_save_change_to_username? && !actor_type_application? && !user&.bypass_registration_checks }
   validates :display_name, length: { maximum: DISPLAY_NAME_LENGTH_LIMIT }, if: -> { local? && will_save_change_to_display_name? }
   validates :note, note_length: { maximum: NOTE_LENGTH_LIMIT }, if: -> { local? && will_save_change_to_note? }
-  validate :validate_fields_length, if: -> { local? && will_save_change_to_fields? }
-  validate :validate_empty_profile_field_names, if: -> { local? && will_save_change_to_fields? }
+  validate :validate_profile_fields, if: -> { local? && will_save_change_to_fields? }
   validate :validate_local_create_absence, on: :create, if: :local?
   validate :validate_remote_uri, unless: :local?, on: :create
   validate :validate_remote_inbox_url, if: -> { !local? && (new_record? || will_save_change_to_inbox_url?) }
@@ -762,16 +761,8 @@ class Account
     errors.add(:username, :reserved) if reserved
   end
 
-  def validate_fields_length
-    return unless fields.is_a?(Array)
-
-    errors.add(:fields, :too_long, count: DEFAULT_FIELDS_SIZE) if fields.size > DEFAULT_FIELDS_SIZE
-  end
-
-  def validate_empty_profile_field_names
-    if fields.any? { |field| field.name.blank? && field.value.present? }
-      errors.add(:fields, :fields_with_values_missing_labels)
-    end
+  def validate_profile_fields
+    AccountProfiles::Fields.validate(fields, errors:, limit: DEFAULT_FIELDS_SIZE)
   end
 
   def validate_local_create_absence
@@ -1372,41 +1363,17 @@ class Account
   end
 
   def fields
-    raw_profile_fields.filter_map do |field|
-      next unless field.is_a?(Hash) && field['name'].is_a?(String) && field['value'].is_a?(String)
-
-      Account::Field.new(self, field)
-    rescue ArgumentError
-      nil
-    end
+    AccountProfiles::Fields.read(self)
   end
 
   def fields_attributes=(attributes)
-    old_fields = raw_profile_fields
-    attributes = attributes.to_h.values if !attributes.is_a?(Array) && attributes.respond_to?(:to_h)
-    self[:fields] = Array(attributes).filter_map do |attributes_for_field|
-      attribute_hash = attributes_for_field.to_h.stringify_keys
-      name, value = attribute_hash.values_at('name', 'value').map(&:to_s)
-      next if name.blank? && value.blank?
-
-      previous = old_fields.find { |field| field.is_a?(Hash) && field['value'] == value }
-      { 'name' => name, 'value' => value, 'verified_at' => previous&.fetch('verified_at', nil) }
-    end
+    self[:fields] = AccountProfiles::Fields.replace(attributes, previous: self[:fields])
   end
 
   def build_fields
-    return if fields.size >= DEFAULT_FIELDS_SIZE
-
-    existing = raw_profile_fields.dup
-    (DEFAULT_FIELDS_SIZE - existing.size).times { existing << { 'name' => '', 'value' => '' } }
-    self.fields = existing
+    padded = AccountProfiles::Fields.with_empty_slots(self, limit: DEFAULT_FIELDS_SIZE)
+    self.fields = padded if padded
   end
-
-  def raw_profile_fields
-    value = self[:fields]
-    value.is_a?(Array) ? value : []
-  end
-  private :raw_profile_fields
 
   def hides_followers? = hide_collections?
   def hides_following? = hide_collections?

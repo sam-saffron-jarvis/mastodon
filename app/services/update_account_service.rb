@@ -11,7 +11,7 @@ class UpdateAccountService < BaseService
       next unless ret
 
       authorize_all_follow_requests(account) if was_locked && !account.locked
-      check_links(account)
+      AccountProfiles::VerifyLinks.enqueue(account)
       process_hashtags(account)
       process_attribution_domains(account)
     end
@@ -26,12 +26,6 @@ class UpdateAccountService < BaseService
     AuthorizeFollowWorker.push_bulk(FollowRequests.eligible_senders(account.id), limit: 1_000) do |req|
       [req.account_id, req.target_account_id]
     end
-  end
-
-  def check_links(account)
-    return unless account.fields.any?(&:requires_verification?)
-
-    VerifyAccountLinksWorker.perform_async(account.id)
   end
 
   def process_hashtags(account)

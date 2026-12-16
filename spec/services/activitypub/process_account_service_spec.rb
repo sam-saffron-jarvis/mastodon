@@ -136,6 +136,31 @@ RSpec.describe ActivityPub::ProcessAccountService do
     end
   end
 
+  context 'with verifiable profile links' do
+    let(:payload) do
+      {
+        id: 'https://foo.test',
+        type: 'Actor',
+        inbox: 'https://foo.test/inbox',
+        preferredUsername: 'alice',
+        attachment: [
+          { type: 'PropertyValue', name: 'Home', value: '<a href="https://home.test/">https://home.test/</a>', verified_at: '2025-01-01' },
+          *Array.new(50) { |index| { type: 'PropertyValue', name: "Field #{index}", value: index.to_s } },
+        ],
+      }.deep_stringify_keys
+    end
+
+    before { stub_webfinger! }
+
+    it 'bounds remote fields, ignores claimed verification and queues the verification job' do
+      account = subject.call(payload)
+
+      expect(account.fields.size).to eq(50)
+      expect(account.fields.first).to have_attributes(name: 'Home', verified_at: nil)
+      expect(VerifyAccountLinksWorker).to have_enqueued_sidekiq_job(account.id)
+    end
+  end
+
   context 'with collection URIs' do
     let(:payload) do
       {
