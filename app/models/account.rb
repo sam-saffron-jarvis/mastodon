@@ -522,31 +522,38 @@ class Account
     COLUMN_NAMES.to_h { |column| [column.to_sym, raw_attribute(column)] }
   end
 
-  def current_attributes
-    COLUMN_NAMES.index_with do |name|
-      value = raw_attribute(name)
-      name == 'fields' ? value.deep_dup : value
+  def current_attributes(columns = COLUMN_NAMES)
+    columns.index_with { |column| snapshot_attribute(column, raw_attribute(column)) }
+  end
+  private :current_attributes
+
+  def snapshot_attribute(column, value)
+    column == 'fields' ? value.deep_dup : value
+  end
+  private :snapshot_attribute
+
+  def changes = attribute_changes(COLUMN_NAMES)
+
+  def attribute_changes(columns)
+    columns.each_with_object({}) do |column, out|
+      value = raw_attribute(column)
+      previous = @original_attributes[column]
+      out[column] = [previous, snapshot_attribute(column, value)] unless previous == value
     end
   end
+  private :attribute_changes
 
-  def changes
-    baseline = @original_attributes || {}
-    current_attributes.each_with_object({}) do |(name, value), out|
-      next if baseline[name] == value
+  def attribute_changed?(column) = @original_attributes[column] != raw_attribute(column)
+  private :attribute_changed?
 
-      out[name] = [baseline[name], value]
-    end
-  end
-
-  def changed?
-    changes.any?
-  end
+  def changed? = COLUMN_NAMES.any? { |column| attribute_changed?(column) }
   alias has_changes_to_save? changed?
   alias dirty? changed?
 
-  def changed_attribute_names_to_save
-    changes.keys.map(&:to_sym)
-  end
+  def changed_columns = COLUMN_NAMES.select { |column| attribute_changed?(column) }
+  private :changed_columns
+
+  def changed_attribute_names_to_save = changed_columns.map(&:to_sym)
 
   def changes_applied
     diff = changes
@@ -598,7 +605,7 @@ class Account
 
   COLUMN_NAMES.each do |column|
     define_method(:"will_save_change_to_#{column}?") do
-      changes.key?(column)
+      attribute_changed?(column)
     end
     define_method(:"saved_change_to_#{column}?") do
       saved_changes.key?(column)
@@ -710,8 +717,8 @@ class Account
     return false unless row
 
     self.updated_at = row.updated_at if columns.include?('updated_at')
-    @saved_changes = changes.slice(*columns)
-    @original_attributes.merge!(current_attributes.slice(*columns))
+    @saved_changes = attribute_changes(columns)
+    @original_attributes.merge!(current_attributes(columns))
     true
   end
 
@@ -964,7 +971,7 @@ class Account
     end
 
     self.updated_at = Time.current.floor(6) unless will_save_change_to_updated_at?
-    row = write_changed_columns(changes.keys - %w(id created_at))
+    row = write_changed_columns(changed_columns - %w(id created_at))
     return false unless row
 
     self.updated_at = row.updated_at

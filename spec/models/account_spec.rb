@@ -19,6 +19,28 @@ RSpec.describe Account do
     expect(account.reload.fields.first.value).to eq('Excited')
   end
 
+  it 'keeps in-place profile field edits pending across a partial update', :aggregate_failures do
+    account = Fabricate(:account, fields: [{ name: 'Mood', value: 'Happy' }]).reload
+    account[:fields].first['value'] = 'Excited'
+
+    events = capture_notifications('sql.qsql') do
+      expect(account.will_save_change_to_fields?).to be true
+      expect(account.update_column(:display_name, 'New display name')).to be true
+    end
+    expect(events.map { |event| event.payload[:label] }).to eq(['AccountQueries::UpdateAll'])
+    expect(account.saved_change_to_fields?).to be false
+    expect(account.will_save_change_to_fields?).to be true
+    expect(described_class.find(account.id).fields.first.value).to eq('Happy')
+
+    described_class.find(account.id).update_column(:note, 'Edited separately')
+    account.save!
+
+    expect(account.saved_change_to_fields?).to be true
+    expect(account.will_save_change_to_fields?).to be false
+    expect(account.reload).to have_attributes(note: 'Edited separately', display_name: 'New display name')
+    expect(account.fields.first.value).to eq('Excited')
+  end
+
   it 'hydrates existing references once, but keeps find strict about missing rows', :aggregate_failures do
     account = Fabricate(:account)
     missing = 9_223_372_036_854_775_807

@@ -754,23 +754,33 @@ class User
     attrs
   end
 
-  def current_attributes
-    COLUMN_NAMES.index_with { |name| raw_attribute(name) }
+  def current_attributes(columns = COLUMN_NAMES)
+    columns.index_with { |column| raw_attribute(column) }
   end
+  private :current_attributes
 
-  def changes
-    baseline = @original_attributes || {}
-    current_attributes.each_with_object({}) do |(name, value), out|
-      next if baseline[name] == value
+  def changes = attribute_changes(COLUMN_NAMES)
 
-      out[name] = [baseline[name], value]
+  def attribute_changes(columns)
+    columns.each_with_object({}) do |column, out|
+      value = raw_attribute(column)
+      previous = @original_attributes[column]
+      out[column] = [previous, value] unless previous == value
     end
   end
+  private :attribute_changes
 
-  def changed? = changes.any?
+  def attribute_changed?(column) = @original_attributes[column] != raw_attribute(column)
+  private :attribute_changed?
+
+  def changed? = COLUMN_NAMES.any? { |column| attribute_changed?(column) }
   alias has_changes_to_save? changed?
   alias dirty? changed?
-  def changed_attribute_names_to_save = changes.keys.map(&:to_sym)
+
+  def changed_columns = COLUMN_NAMES.select { |column| attribute_changed?(column) }
+  private :changed_columns
+
+  def changed_attribute_names_to_save = changed_columns.map(&:to_sym)
 
   def changes_applied
     diff = changes
@@ -805,9 +815,9 @@ class User
   end
 
   COLUMN_NAMES.each do |column|
-    define_method(:"will_save_change_to_#{column}?") { changes.key?(column) }
+    define_method(:"will_save_change_to_#{column}?") { attribute_changed?(column) }
     define_method(:"saved_change_to_#{column}?") { saved_changes.key?(column) }
-    define_method(:"#{column}_changed?") { changes.key?(column) }
+    define_method(:"#{column}_changed?") { attribute_changed?(column) }
     define_method(:"#{column}_before_last_save") { saved_changes.dig(column, 0) }
     define_method(:"#{column}_was") { (@original_attributes || {})[column] }
   end
@@ -927,8 +937,8 @@ class User
     assign_attributes(attributes)
     return false unless persist_update(columns)
 
-    @saved_changes = changes.slice(*columns)
-    @original_attributes.merge!(current_attributes.slice(*columns))
+    @saved_changes = attribute_changes(columns)
+    @original_attributes.merge!(current_attributes(columns))
     true
   end
 
@@ -1160,14 +1170,14 @@ class User
 
   def update_record
     clear_reset_token = will_save_change_to_encrypted_password? || will_save_change_to_email?
-    prepare_update_security_fields
+    prepare_update_security_fields(clear_reset_token:)
     if !changed? && !clear_reset_token
       run_after_commit(:update)
       return true
     end
 
     self.updated_at = Time.current.floor(6) unless will_save_change_to_updated_at?
-    changed = changes.keys - %w(id created_at)
+    changed = changed_columns - %w(id created_at)
     changed |= %w(reset_password_token reset_password_sent_at) if clear_reset_token
     row = persist_update(changed)
     unless row
@@ -1194,8 +1204,8 @@ class User
   end
   private :persist_update
 
-  def prepare_update_security_fields
-    if changes.key?('encrypted_password') || changes.key?('email')
+  def prepare_update_security_fields(clear_reset_token:)
+    if clear_reset_token
       self.reset_password_token = nil unless reset_password_token.nil?
       self.reset_password_sent_at = nil unless reset_password_sent_at.nil?
     end

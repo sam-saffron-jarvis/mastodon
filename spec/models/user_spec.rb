@@ -34,6 +34,26 @@ RSpec.describe User do
     expect(account.reload.user).to eq(owner)
   end
 
+  it 'keeps an unsaved locale across a partial update without overwriting another writer', :aggregate_failures do
+    user = Fabricate(:user, locale: 'en').reload
+    user.locale = 'fr'
+
+    events = capture_notifications('sql.qsql') do
+      expect(user.update_column(:disabled, true)).to be true
+    end
+    expect(events.map { |event| event.payload[:label] }).to eq(['UserQueries::UpdateAll'])
+    expect(user.saved_changes).to eq('disabled' => [false, true])
+    expect(user.will_save_change_to_locale?).to be true
+    expect(described_class.find(user.id).locale).to eq('en')
+
+    described_class.find(user.id).update_column(:time_zone, 'UTC')
+    user.save!
+
+    expect(user.saved_change_to_locale?).to be true
+    expect(user.will_save_change_to_locale?).to be false
+    expect(user.reload).to have_attributes(locale: 'fr', time_zone: 'UTC', disabled: true)
+  end
+
   describe 'Associations' do
     it 'requires an account on registration' do
       user = Fabricate.build(:user, account: nil)
