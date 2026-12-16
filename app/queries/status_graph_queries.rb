@@ -105,29 +105,6 @@ module StatusGraphQueries
     ORDER BY s.id ASC LIMIT :limit
   SQL
 
-  FeedStatuses = many(<<~SQL).skip_if_empty(:ids)
-    SELECT s.* FROM statuses s
-    WHERE s.deleted_at IS NULL AND s.id = ANY(:ids::bigint[])
-      /*exclude_direct*/ /*exclude_reblogs*/ /*exclude_quotes*/ /*exclude_replies*/
-    ORDER BY s.id DESC LIMIT :limit
-  SQL
-  FeedStatuses
-    .optional(:exclude_direct, 'AND s.visibility <> 3')
-    .optional(:exclude_reblogs, 'AND s.reblog_of_id IS NULL')
-    .optional(:exclude_quotes, 'AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.status_id = s.id)')
-    .optional(:exclude_replies, 'AND (s.in_reply_to_id IS NULL OR s.in_reply_to_id = :reply_to_id)')
-  FeedStatusesAscending = many(<<~SQL).skip_if_empty(:ids)
-    SELECT s.* FROM statuses s
-    WHERE s.deleted_at IS NULL AND s.id = ANY(:ids::bigint[])
-      /*exclude_direct*/ /*exclude_reblogs*/ /*exclude_quotes*/ /*exclude_replies*/
-    ORDER BY s.id ASC LIMIT :limit
-  SQL
-  FeedStatusesAscending
-    .optional(:exclude_direct, 'AND s.visibility <> 3')
-    .optional(:exclude_reblogs, 'AND s.reblog_of_id IS NULL')
-    .optional(:exclude_quotes, 'AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.status_id = s.id)')
-    .optional(:exclude_replies, 'AND (s.in_reply_to_id IS NULL OR s.in_reply_to_id = :reply_to_id)')
-
   FavouritedByAccounts = many <<~SQL
     SELECT a.*, f.id AS favourite_cursor FROM accounts a JOIN favourites f ON f.account_id = a.id
     WHERE f.status_id = :status_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL

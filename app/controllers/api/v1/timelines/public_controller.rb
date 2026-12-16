@@ -15,7 +15,7 @@ class Api::V1::Timelines::PublicController < Api::V1::Timelines::BaseController
       return render json: page.json
     end
 
-    render_typed_statuses(typed_timeline_members(%w(local remote only_media)) || public_statuses)
+    render_timeline(timeline_rows(%w(local remote only_media))) { public_statuses }
   end
 
   private

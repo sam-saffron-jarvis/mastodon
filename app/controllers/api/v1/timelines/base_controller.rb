@@ -5,22 +5,31 @@ class Api::V1::Timelines::BaseController < Api::BaseController
 
   private
 
-  def typed_timeline_members(allowed_params, topic: false)
+  def timeline_rows(allowed_params, topic: false)
     return unless native_status_read_supported?(allowed_params, allow_replica: true)
     return if topic && !params[:id].is_a?(String)
 
     feed = NativeTimeline::FeedPage.new(current_account, limit: limit_param(DEFAULT_STATUSES_LIMIT), params:)
-    feed.public_status_rows(topic:).map { |row| Status.instantiate(row.to_h.stringify_keys) }
+    feed.public_status_rows(topic:)
   end
 
-  def render_typed_statuses(statuses, render_media: false, render_reads: nil)
-    @statuses = HomeStatusPage.preload_quote_targets(HomeStatusPage.preload(statuses, render_media:))
+  # Direct pages, model fallbacks and replicas use the same wire expansion.
+  # Resolve media owners during rendering only when the page is not a replica.
+  def render_timeline(rows, &fallback)
+    direct = rows && !replica_enabled? && request.headers['X-Qsql-Native'] != '1'
+    @statuses = if direct
+                  HomeStatusPage.project(rows, render_media: true)
+                else
+                  records = rows ? rows.map { |row| Status.instantiate(row.to_h) } : fallback.call
+                  HomeStatusPage.preload(records, render_media: false)
+                end
+    HomeStatusPage.preload_quote_targets(@statuses)
     relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
-    HomeStatusPage.preload_render_quote_accounts(@statuses, render_media:)
-
-    render json: @statuses, each_serializer: REST::StatusSerializer, relationships:, home_status_page: true,
-           home_render_media: render_media, emoji_read_source: render_reads, follow_read_source: render_reads,
-           everyone_role_loader: -> { @timeline_everyone_role ||= NativeApiAuth.everyone_role }
+    HomeStatusPage.preload_render_quote_accounts(@statuses, render_media: direct)
+    page = REST::Timeline.new(current_user, relationships, home_render_media: direct,
+                              emoji_read_source: (HomeStatusRenderReads if direct), follow_read_source: (HomeStatusRenderReads if direct),
+                              everyone_role_loader: -> { @timeline_everyone_role ||= NativeApiAuth.everyone_role })
+    render json: ActiveSupport::JSON.encode(page.posts(@statuses), escape: false)
   end
 
   def pagination_collection

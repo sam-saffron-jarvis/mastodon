@@ -297,7 +297,7 @@ module HomeStatusPage
     tagged
   end
 
-  def self.select_candidates(redis:, account_id:, limit:, max_id:, since_id:, min_id:, filters:)
+  def self.select_candidates(redis:, account_id:, limit:, max_id:, since_id:, min_id:, filters:, feed_type: :home)
     max_id = max_id.presence&.to_i
     since_id = since_id.presence&.to_i
     min_id = min_id.presence&.to_i
@@ -309,7 +309,7 @@ module HomeStatusPage
     }
     filtered = flags.value?(true)
     redis_limit = [0, limit] unless filtered
-    key = FeedManager.instance.key(:home, account_id)
+    key = FeedManager.instance.key(feed_type, account_id)
     high = "(#{max_id || '+inf'}"
     members = if min_id.nil?
                 redis.zrevrangebyscore(key, high, "(#{since_id || '-inf'}", limit: redis_limit, with_scores: true)

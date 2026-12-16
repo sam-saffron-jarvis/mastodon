@@ -121,7 +121,7 @@ module NativeTimelineQueries
     ORDER BY g.hop, CASE WHEN g.hop = 0 THEN r.id END DESC, r.id
   SQL
 
-  # Match Feed#from_redis, including its reply status ID comparison (not
+  # Match HomeStatusPage.select_candidates, including its reply status ID comparison (not
   # in_reply_to_account_id) and exclusion of any quote association state.
   [Page, PageGraph].each do |query|
     query.optional(:descending, 'DESC')
