@@ -14,6 +14,35 @@ RSpec.describe 'Account status pages' do
     response.parsed_body.pluck(:id)
   end
 
+  it 'renders the authorized page without hydrating statuses or reading reply parents', :aggregate_failures do
+    parent = Fabricate(:status)
+    reply = Fabricate(:status, account:, thread: parent, text: 'A public reply')
+    Fabricate(:bookmark, status: reply, account: user.account)
+    request_headers = headers
+    allow(Status).to receive(:instantiate).and_call_original
+    events = capture_notifications('sql.qsql') { get path, headers: request_headers }
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.sole).to include(id: reply.id.to_s, in_reply_to_id: parent.id.to_s, bookmarked: true)
+    expect(events.map { |event| event.payload[:label] }).not_to include('HomeStatusPageQueries::Related')
+    expect(Status).not_to have_received(:instantiate)
+  end
+
+  it 'matches the model response for logged-in and anonymous readers of a boosted quote' do
+    quote = Fabricate(:quote, state: :accepted)
+    Fabricate(:status, account:, reblog: quote.status)
+    Fabricate(:favourite, status: quote.quoted_status, account: user.account)
+    [headers, {}].each do |request_headers|
+      ClimateControl.modify(REPLICA_DB_NAME: 'configured') { get path, headers: request_headers }
+      expect(response).to have_http_status(:ok)
+      expected = response.parsed_body
+      expect(expected.sole.dig(:reblog, :quote, :quoted_status, :id)).to eq(quote.quoted_status_id.to_s)
+      get path, headers: request_headers
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to eq(expected)
+    end
+  end
+
   it 'includes self-replies and boosts, but not replies to others or direct posts in the profile' do
     original = Fabricate(:status, account:)
     self_reply = Fabricate(:status, account:, thread: original)
