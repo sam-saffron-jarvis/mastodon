@@ -592,10 +592,6 @@ class Status
       .map { |row| self.class.instantiate(row.to_h) }
   end
 
-  def removal_reblogs
-    statuses_reblogging(deleted_at: deleted_at)
-  end
-
   def reblogged_by_accounts
     ids = id ? self.class.read { |db| StatusGraphQueries::RebloggerAccountIdsForStatus.call(db, status_id: id) }.map(&:account_id) : []
     ::Account.by_ids(ids)
@@ -1243,14 +1239,6 @@ class Status
     @previously_new_record = false
     errors.clear
     self
-  end
-
-  def statuses_reblogging(deleted_at:)
-    return [] unless persisted?
-
-    self.class.read do |db|
-      StatusGraphQueries::StatusesByReblogOfWithDeletedAt.call(db, ids: [id], deleted_at: cast_bind_time(deleted_at))
-    end.map { |row| self.class.instantiate(row.to_h).preload_reblog(self) }
   end
 
   def sync_saved_snapshot!(*names)

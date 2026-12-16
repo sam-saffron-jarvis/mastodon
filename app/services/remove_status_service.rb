@@ -111,7 +111,7 @@ class RemoveStatusService < BaseService
     # because once original status is gone, reblogs will disappear
     # without us being able to do all the fancy stuff
 
-    @status.removal_reblogs.each do |reblog|
+    Reblogs::Removal.boosts_for(@status).each do |reblog|
       RemoveStatusService.new.call(reblog, original_removed: true, skip_streaming: skip_streaming?)
     end
   end

@@ -10,6 +10,13 @@ module Reblogs
       ORDER BY s.id DESC LIMIT 1
     SQL
 
+    fragment :removal_scope, <<~SQL
+      FROM statuses s
+      WHERE s.reblog_of_id = :id AND (s.deleted_at IS NULL OR s.deleted_at = :deleted_at)
+    SQL
+    BoostsForRemoval = many 'SELECT s.* {removal_scope}'
+    BoostAuthorsForRemoval = column 'SELECT s.account_id {removal_scope}'
+
     # A foreign key only protects against a physically missing original. A
     # concurrent soft deletion must not leave a new boost of a discarded post.
     LockKeptTarget = one 'SELECT id FROM statuses WHERE id = :id AND deleted_at IS NULL FOR SHARE'

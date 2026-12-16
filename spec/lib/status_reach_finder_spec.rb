@@ -60,6 +60,21 @@ RSpec.describe StatusReachFinder do
         end
       end
 
+      it 'projects cascade-discarded boost authors without hydrating boost records', :aggregate_failures do
+        discarded_author = Fabricate(:remote_account, protocol: :activitypub, inbox_url: 'https://discarded.test/inbox')
+        visible_author = Fabricate(:remote_account, protocol: :activitypub, inbox_url: 'https://cascade.test/inbox')
+        discarded = Status.create!(account: discarded_author, reblog: status)
+        Status.create!(account: visible_author, reblog: status)
+        discarded.discard!
+        travel 1.second do
+          status.discard!
+        end
+
+        expect(Reblogs::Queries::BoostsForRemoval).not_to receive(:call)
+        expect(Reblogs::Queries::BoostAuthorsForRemoval).to receive(:call).with(anything, id: status.id, deleted_at: status.deleted_at).once.and_call_original
+        expect(subject.inboxes).to contain_exactly(visible_author.inbox_url)
+      end
+
       context 'when it has been favourited by a remote account' do
         let(:bob) { Fabricate(:account, username: 'bob', domain: 'foo.bar', protocol: :activitypub, inbox_url: 'https://foo.bar/inbox') }
 

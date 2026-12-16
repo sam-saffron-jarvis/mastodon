@@ -73,7 +73,7 @@ class StatusReachFinder
 
   # Beware: Reblogs can be created without the author having had access to the status
   def reblogs_account_ids
-    @status.removal_reblogs.map(&:account_id) if distributable? || unsafe?
+    Reblogs::Removal.author_ids_for(@status) if distributable? || unsafe?
   end
 
   # Beware: Favourites can be created without the author having had access to the status

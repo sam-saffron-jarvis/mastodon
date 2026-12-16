@@ -147,11 +147,6 @@ module StatusGraphQueries
     WHERE s.reblog_of_id = ANY(:ids::bigint[]) AND s.deleted_at IS NULL
   SQL
 
-  StatusesByReblogOfWithDeletedAt = many(<<~SQL).skip_if_empty(:ids)
-    SELECT s.* FROM statuses s
-    WHERE s.reblog_of_id = ANY(:ids::bigint[]) AND (s.deleted_at IS NULL OR s.deleted_at = :deleted_at)
-  SQL
-
   SelfRepliesForStatus = tuples <<~SQL
     SELECT s.id, s.uri FROM statuses s
     WHERE s.account_id = :account_id AND s.in_reply_to_id = :status_id AND s.deleted_at IS NULL
