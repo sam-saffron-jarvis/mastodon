@@ -20,6 +20,8 @@ RSpec.describe 'Notification dismissal' do
     pending.reconsider_existence!
     expect(pending.reload.notifications_count).to eq(2)
 
+    expect(Notification).not_to receive(:instantiate)
+
     dismiss
 
     expect(response).to have_http_status(:ok)

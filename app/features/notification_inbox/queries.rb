@@ -74,16 +74,8 @@ module NotificationInbox
       SELECT count(*) FROM page
     SQL
 
-    OwnedNotification = one <<~SQL
-      SELECT {columns}
-      FROM notifications n
-      WHERE account_id = :account_id AND id = :id
-    SQL
-
-    OwnedGroup = many <<~SQL
-      SELECT {columns}
-      FROM notifications n
-      WHERE account_id = :account_id AND group_key = :group_key
+    OwnedGroupIds = column <<~SQL
+      SELECT id FROM notifications WHERE account_id = :account_id AND group_key = :group_key
     SQL
   end
 end

@@ -75,20 +75,18 @@ module NotificationInbox
   end
 
   def dismiss(account_id, id)
-    notification = owned_notification(account_id, id)
-    raise Mastodon::Persistence::RecordNotFound unless notification
-
-    notification.destroy!
+    id = Notification.cast_id(id)
+    raise Mastodon::Persistence::RecordNotFound unless id && NotificationDelivery::Removal.one(id:, account_id:)
   end
 
   def dismiss_group(account_id, group_key)
     if group_key.start_with?('ungrouped-')
-      owned_notification(account_id, group_key.delete_prefix('ungrouped-').to_i)&.destroy
+      id = Notification.cast_id(group_key.delete_prefix('ungrouped-').to_i)
+      NotificationDelivery::Removal.one(id:, account_id:) if id
     else
-      # As with destroy_all, take one snapshot of the matching rows, then run
-      # each destroy in its own transaction. A missing group is a no-op.
-      rows = Notification.read { |db| Queries::OwnedGroup.call(db, account_id:, group_key:) }
-      rows.each { |row| Notification.from_row(row).destroy }
+      # Keep the group snapshot and reconcile each deleted row separately.
+      ids = Notification.read { |db| Queries::OwnedGroupIds.call(db, account_id:, group_key:) }
+      ids.each { |id| NotificationDelivery::Removal.one(id:, account_id:) }
     end
   end
 
@@ -126,13 +124,4 @@ module NotificationInbox
     types - Array(filters[:exclude_types]).map(&:to_sym)
   end
   private_class_method :eligible_types
-
-  def owned_notification(account_id, id)
-    id = Notification.cast_id(id)
-    return if id.nil?
-
-    row = Notification.read { |db| Queries::OwnedNotification.call(db, account_id:, id:) }
-    Notification.from_row(row) if row
-  end
-  private_class_method :owned_notification
 end

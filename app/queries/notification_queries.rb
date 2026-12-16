@@ -28,14 +28,14 @@ module NotificationQueries
   SQL
 
   ActivityBatch = many <<~SQL
-    SELECT {columns} FROM notifications
+    SELECT id, account_id FROM notifications
     WHERE activity_type = :activity_type AND activity_id = :activity_id /*before*/
     ORDER BY id DESC LIMIT :limit
   SQL
   ActivityBatch.optional(:before, 'AND id < :before_id')
 
   RecipientBatch = many <<~SQL
-    SELECT {columns} FROM notifications WHERE account_id = :account_id /*before*/
+    SELECT id, account_id FROM notifications WHERE account_id = :account_id /*before*/
     ORDER BY id DESC LIMIT :limit
   SQL
   RecipientBatch.optional(:before, 'AND id < :before_id')
@@ -63,7 +63,10 @@ module NotificationQueries
     RETURNING {columns}
   SQL
 
-  Delete = exec 'DELETE FROM notifications WHERE id = :id'
+  Delete = one <<~SQL
+    DELETE FROM notifications WHERE id = :id AND account_id = :account_id
+    RETURNING from_account_id
+  SQL
 
   # Keep these write labels stable. Every granted variant requires the owner.
   DeleteWhere = exec <<~SQL

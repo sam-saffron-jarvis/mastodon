@@ -51,7 +51,6 @@ class Notification
 
   TYPES = PROPERTIES.keys.freeze
   GROUPABLE_NOTIFICATION_TYPES = %i(favourite reblog follow admin.sign_up).freeze
-  CLEANUP_BATCH_SIZE = 1_000
 
   I = ActiveModel::Type::Integer.new(limit: 8)
   S = ActiveModel::Type::String.new
@@ -103,15 +102,11 @@ class Notification
     end
 
     def destroy_for_activity(activity)
-      each_cleanup_batch(NotificationQueries::ActivityBatch, activity_id: activity.id, activity_type: activity_type_for(activity)) do |rows|
-        rows.each { |row| from_row(row).destroy }
-      end
+      NotificationDelivery::Removal.for_activity(activity.id, activity_type_for(activity))
     end
 
     def destroy_received_by(account_id)
-      each_cleanup_batch(NotificationQueries::RecipientBatch, account_id:) do |rows|
-        rows.each { |row| from_row(row).destroy }
-      end
+      NotificationDelivery::Removal.for_recipient(account_id)
     end
 
     def destroy_sent_by(from_account_id)
@@ -121,7 +116,7 @@ class Notification
     def each_sent_by(from_account_id)
       return enum_for(__method__, from_account_id) unless block_given?
 
-      each_cleanup_batch(NotificationQueries::SenderBatch, from_account_id:) do |rows|
+      NotificationDelivery::Removal.each_batch(NotificationQueries::SenderBatch, from_account_id:) do |rows|
         rows.each { |row| yield from_row(row) }
       end
     end
@@ -224,23 +219,6 @@ class Notification
       end
 
       notifications
-    end
-
-    private
-
-    def each_cleanup_batch(query, **scope)
-      before_id = nil
-      loop do
-        statement = before_id ? query.variant(:before) : query
-        binds = before_id ? scope.merge(before_id:) : scope
-        rows = read { |db| statement.call(db, **binds, limit: CLEANUP_BATCH_SIZE) }
-        break if rows.empty?
-
-        yield rows
-        break if rows.size < CLEANUP_BATCH_SIZE
-
-        before_id = rows.last.id
-      end
     end
   end
 
@@ -516,14 +494,9 @@ class Notification
   def destroy
     return self unless persisted?
 
-    write do |db|
-      NotificationQueries::Delete.call(db, id: id)
-      remove_from_notification_request
-    end
+    NotificationDelivery::Removal.one(id:, account_id:)
     mark_destroyed
     self
-  rescue PG::Error => e
-    Mastodon::Persistence.raise_pg_error(e)
   end
 
   def destroy!
@@ -622,13 +595,6 @@ class Notification
       self.from_account_id = account_id
     end
   end
-
-  def remove_from_notification_request
-    notification_request = NotificationRequests.from_sender(account_id, from_account_id)
-    notification_request&.reconsider_existence!
-  end
-
-  private
 
   def write(&block)
     self.class.write(&block)

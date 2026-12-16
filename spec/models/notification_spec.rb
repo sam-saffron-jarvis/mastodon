@@ -254,6 +254,19 @@ RSpec.describe Notification do
     end
   end
 
+  it 'reconciles the current sender when destroying an older notification snapshot', :aggregate_failures do
+    notice = Fabricate(:notification, filtered: true, type: :mention)
+    stale = described_class.find(notice.id)
+    new_sender = Fabricate(:account)
+    notice.reassign_sender!(new_sender.id)
+    request = NotificationRequest.create!(account_id: notice.account_id, from_account_id: new_sender.id, last_status_id: notice.activity_id)
+
+    stale.destroy!
+
+    expect(described_class.exists?(notice.id)).to be false
+    expect(NotificationRequest.exists?(request.id)).to be false
+  end
+
   describe '.destroy_for_activity' do
     it 'reconciles each affected inbox request across batches but retains unrelated notifications', :aggregate_failures do
       sender = Fabricate(:account)
@@ -267,7 +280,7 @@ RSpec.describe Notification do
       retained = Fabricate(:notification, account: second, activity: another_activity, type: :mention, filtered: true)
       first_request = NotificationRequest.create!(account: first, from_account: sender, last_status: activity)
       second_request = NotificationRequest.create!(account: second, from_account: sender, last_status: another_activity)
-      stub_const('Notification::CLEANUP_BATCH_SIZE', 1)
+      stub_const('NotificationDelivery::Removal::BATCH_SIZE', 1)
 
       described_class.destroy_for_activity(activity)
 
