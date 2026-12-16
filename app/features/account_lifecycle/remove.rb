@@ -12,7 +12,7 @@ module AccountLifecycle::Remove
 
     account.delete
     AccountSearch::PublicStatuses.enqueue_sync(account.id, indexable: false) if account.indexable?
-    account.announce_fasp_after_commit(:destroy)
+    AccountLifecycle::Discoverability.after_commit(account, :destroy)
     account
   end
 

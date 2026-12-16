@@ -124,13 +124,13 @@ RSpec.describe Account do
 
     it 'does not delete the account or emit removal effects after required cleanup fails' do
       allow(Lists::List).to receive(:owned_ids).with(owner.id).and_raise('list cleanup interrupted')
-      allow(owner).to receive(:announce_fasp_after_commit)
+      allow(AccountLifecycle::Discoverability).to receive(:after_commit).and_call_original
 
       expect { AccountLifecycle::Remove.call(owner) }.to raise_error('list cleanup interrupted')
 
       expect(described_class.find(owner.id)).to eq(owner)
       expect(owner).not_to be_destroyed
-      expect(owner).not_to have_received(:announce_fasp_after_commit)
+      expect(AccountLifecycle::Discoverability).not_to have_received(:after_commit).with(owner, :destroy)
     end
 
     it 'cascades notification policies only for the deleted account', :aggregate_failures do

@@ -15,7 +15,6 @@ class Account
   include Attachmentable
   include Redisable
   include Account::Counters
-  include Account::FaspConcern
   include Account::FinderConcern
   include Account::InteractionPolicyConcern
   include Account::Sensitizes
@@ -663,7 +662,7 @@ class Account
 
     Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
       touched = update_columns(attributes)
-      announce_fasp(:update, transaction:) if touched && saved_changes.any?
+      AccountLifecycle::Discoverability.announce(self, :update, transaction:) if touched && saved_changes.any?
       touched
     end
   end
@@ -908,12 +907,12 @@ class Account
   end
 
   def run_after_update
-    trigger_update_webhooks if local?
+    TriggerWebhookWorker.perform_async('account.updated', 'Account', id) if local?
     AccountSearch::PublicStatuses.enqueue_sync(id, indexable: indexable?) if saved_change_to_indexable?
   end
 
   def run_after_commit(action)
-    announce_fasp_after_commit(action)
+    AccountLifecycle::Discoverability.after_commit(self, action)
     if action == :create
       refresh_instances_view
     end
@@ -1344,10 +1343,6 @@ class Account
       redis.pfadd("unique_subdomains_for:#{canonical_email_domain}", domain)
       redis.expire("unique_subdomains_for:#{canonical_email_domain}", 1.minute.seconds)
     end
-  end
-
-  def trigger_update_webhooks
-    TriggerWebhookWorker.perform_async('account.updated', 'Account', id) if local?
   end
 
   # ---------------------------------------------------------------------------

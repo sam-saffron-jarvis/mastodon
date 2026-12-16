@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Account::FaspConcern, feature: :fasp do
+RSpec.describe AccountLifecycle::Discoverability, feature: :fasp do
   describe '#create' do
     let(:discoverable_attributes) do
       Fabricate.attributes_for(:account).except('user_id')
@@ -80,8 +80,22 @@ RSpec.describe Account::FaspConcern, feature: :fasp do
     context 'when account is discoverable' do
       let(:account) { Fabricate(:account, domain: 'example.com') }
 
-      it 'queues a job to notify provider' do
-        expect { account.destroy }.to enqueue_sidekiq_job(Fasp::AnnounceAccountLifecycleEventWorker)
+      it 'queues a delete event with the actor URI' do
+        uri = ActivityPub::TagManager.instance.uri_for(account)
+
+        expect { AccountLifecycle::Remove.call(account) }.to enqueue_sidekiq_job(Fasp::AnnounceAccountLifecycleEventWorker).with(uri, 'delete')
+      end
+
+      it 'does not announce a removal that rolls back' do
+        id = account.id
+        Sidekiq::Worker.clear_all
+        Account.transaction(requires_new: true) do
+          AccountLifecycle::Remove.call(account)
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(Account.exists?(id)).to be true
+        expect(Fasp::AnnounceAccountLifecycleEventWorker).not_to have_enqueued_sidekiq_job
       end
     end
 
