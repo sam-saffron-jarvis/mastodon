@@ -126,6 +126,7 @@ RSpec.describe AccountMerge::Consolidate do
       stale.reassign_sender!(account.id)
 
       expect(permission.reload.from_account_id).to eq(current.id)
+      expect(stale.reload.from_account.id).to eq(current.id)
       expect(NotificationPermission.allowed?(recipient.id, account.id)).to be(false)
     end
 

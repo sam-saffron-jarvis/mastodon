@@ -30,7 +30,6 @@ class NotificationPermission
 
   def initialize(attributes = nil)
     @new_record = true
-    @destroyed = false
     super(attributes || {})
   end
 
@@ -119,15 +118,11 @@ class NotificationPermission
   end
 
   def persisted?
-    !(@new_record || @destroyed)
+    !new_record?
   end
 
   def new_record?
     @new_record
-  end
-
-  def destroyed?
-    @destroyed
   end
 
   def save
@@ -151,7 +146,6 @@ class NotificationPermission
     end
     assign_row(row)
     @new_record = false
-    @destroyed = false
     true
   end
 
@@ -180,7 +174,6 @@ class NotificationPermission
     assign_row(row)
     remove_instance_variable(:@from_account) if defined?(@from_account)
     @new_record = false
-    @destroyed = false
     self
   end
 
@@ -188,7 +181,6 @@ class NotificationPermission
 
   def mark_persisted
     @new_record = false
-    @destroyed = false
   end
 
   def assign_row(row)
