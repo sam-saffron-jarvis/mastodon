@@ -119,7 +119,9 @@ class Api::BaseController < ApplicationController
              when 'api/v1/timelines/public' then NativeApiAuth.public_timeline_request?(request)
              when 'api/v1/timelines/tag' then NativeApiAuth.tag_timeline_request?(request)
              end
-    return super unless traced || direct
+    # Unlike direct readers, these endpoints must recheck the token after
+    # throttling. Join the owner to that second read, not to the Rack snapshot.
+    return super unless traced || direct || NativeApiAuth.joined_read?(request)
     return @doorkeeper_token if defined?(@doorkeeper_token)
 
     snapshot = NativeApiAuth.request_snapshot(request) if direct

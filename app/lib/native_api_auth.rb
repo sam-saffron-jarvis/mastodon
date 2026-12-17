@@ -196,6 +196,20 @@ module NativeApiAuth
     request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
   end
 
+  def joined_read?(request)
+    path = request.path_info
+    case path
+    when %r{\A/api/v1/accounts/[1-9]\d{0,18}\z}
+      return false unless canonical_empty_get?(request, path, route_keys: [:id])
+    when '/api/v1/announcements', '/api/v1/lists', '/api/v1/followed_tags', '/api/v1/bookmarks', '/api/v2/notifications/policy'
+      return false unless canonical_empty_get?(request, path)
+    else
+      return false
+    end
+
+    account_relationships_connection?
+  end
+
   def account_relationships_connection?
     return false if DatabaseHelper.replica_enabled? || !supported_connection?
 

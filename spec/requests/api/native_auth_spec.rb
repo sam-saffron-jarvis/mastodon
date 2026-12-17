@@ -360,7 +360,12 @@ RSpec.describe 'Native API authentication' do
     it 'does separate throttle and controller reads and preserves the auth tracing override' do
       stock = request_with_auth(account_path, token, stock: true)
       expect(stock.first).to eq(200)
-      expect(token_selects { expect(request_with_auth(account_path, token).first(3)).to eq(stock.first(3)) }).to eq(%w(sql.qsql sql.qsql))
+      events = capture_notifications(/\Asql\.qsql\z/) do
+        expect(token_selects { expect(request_with_auth(account_path, token).first(3)).to eq(stock.first(3)) }).to eq(%w(sql.qsql sql.qsql))
+      end
+      labels = events.map { |event| event.payload[:label] }
+      expect(labels).to include('DoorkeeperQueries::AccessTokenQueries::FindByToken', 'NativeApiAuthQueries::Lookup')
+      expect(labels).not_to include('UserQueries::Find', 'AccountQueries::Find')
       expect(request_with_auth(account_path, token, native: true)).to eq(stock.first(3) + [[:native]])
     end
 
