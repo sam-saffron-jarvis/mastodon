@@ -18,7 +18,9 @@ class REST::Timeline
   end
 
   def self.render_posts(posts, viewer, relationships)
-    page = new(viewer, relationships, home_render_media: true, home_render_reads: HomeStatusRenderReads::Page.new)
+    reads = HomeStatusRenderReads::Page.new
+    reads.preload!(posts, viewer, everyone_role: true)
+    page = new(viewer, relationships, home_render_media: true, home_render_reads: reads)
     ActiveSupport::JSON.encode(page.posts(posts), escape: false)
   end
 
@@ -27,7 +29,21 @@ class REST::Timeline
   end
 
   def posts(statuses)
+    prepare_follow_reads(statuses)
     statuses.map { |status| post(status) }
+  end
+
+  # Direct typed pages constructed outside the Home renderer still share one
+  # viewer follow snapshot for the whole page instead of one EXISTS per row.
+  def prepare_follow_reads(statuses)
+    return if @options[:home_render_reads] || !@options[:home_render_media]
+
+    source = @options[:follow_read_source] || @options[:emoji_read_source]
+    return unless source.nil? || source.equal?(HomeStatusRenderReads)
+
+    page = HomeStatusRenderReads::Page.new
+    page.preload!(statuses, @options[:scope])
+    @options[:follow_read_source] = page
   end
 
   def notifications(page)

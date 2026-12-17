@@ -112,7 +112,27 @@ RSpec.describe 'Home', :inline_jobs do
       rendered = response.parsed_body.find { |entry| entry[:id] == status.id.to_s }
       expect(rendered).to include(emojis: [include(shortcode: emoji.shortcode)])
       expect(rendered[:account]).to include(feature_approval: include(current_user: 'denied'), roles: [include(id: everyone.id.to_s)])
-      expect(queries.map { |event| event.payload[:label] }).to include('HomeStatusPageQueries::Follows', 'NativeApiAuthQueries::FindEveryone', a_string_starting_with('EntityCacheQueries::Emojis'))
+      expect(queries.map { |event| event.payload[:label] }).to include('HomeStatusRenderReadsQueries::Follows', 'NativeApiAuthQueries::FindEveryone', a_string_starting_with('EntityCacheQueries::Emojis'))
+      expect(queries.count { |event| event.payload[:label] == 'HomeStatusRenderReadsQueries::Follows' }).to eq(1)
+    end
+
+    it 'batches the follow decisions for every rendered author into one query', :aggregate_failures do
+      first = Fabricate(:account, locked: true, discoverable: true)
+      second = Fabricate(:account, locked: true, discoverable: true)
+      user.account.follow!(first)
+      user.account.follow!(second)
+      first_status = PostStatusService.new.call(first, text: 'first locked author')
+      second_status = PostStatusService.new.call(second, text: 'second locked author')
+
+      events = capture_notifications('sql.qsql') { subject }
+
+      expect(response).to have_http_status(:ok)
+      labels = events.map { |event| event.payload[:label] }
+      expect(labels.count('HomeStatusRenderReadsQueries::Follows')).to eq(1)
+      expect(labels).not_to include('HomeStatusPageQueries::Follows')
+      rendered = response.parsed_body.index_by { |entry| entry[:id] }
+      expect(rendered.dig(first_status.id.to_s, :account, :feature_approval, :current_user)).to eq('automatic')
+      expect(rendered.dig(second_status.id.to_s, :account, :feature_approval, :current_user)).to eq('automatic')
     end
 
     context 'when the timeline is regenerating' do

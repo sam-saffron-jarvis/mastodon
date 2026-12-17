@@ -63,7 +63,8 @@ RSpec.describe 'Tag' do
       )
       expect(Status).not_to have_received(:instantiate)
       expect(HomeStatusPage).to have_received(:project).with(array_including(have_attributes(id: life_status.id)), render_media: true)
-      expect(queries.map { |event| event.payload[:label] }).to include(a_string_starting_with('NativeStatusReadQueries::TagPageRows'), 'HomeStatusPageQueries::Follows')
+      expect(queries.map { |event| event.payload[:label] }).to include(a_string_starting_with('NativeStatusReadQueries::TagPageRows'), 'HomeStatusRenderReadsQueries::Follows')
+      expect(queries.count { |event| event.payload[:label] == 'HomeStatusRenderReadsQueries::Follows' }).to eq(1)
     end
 
     it 'preserves the renderer when the explicit native opt-in falls back', :aggregate_failures do

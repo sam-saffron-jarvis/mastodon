@@ -26,6 +26,7 @@ class TimelinePost
            :conversation_id, :created_at, :edited_at, :sensitive, :language, :text,
            :spoiler_text, :uri, :url, to: :@row
   delegate :replies_count, :reblogs_count, :favourites_count, :quotes_count, to: :@payload
+  delegate :quote_approval_policy, to: :@row
   attr_reader :account, :active_mentions, :reblog, :quote, :preloadable_poll, :media_attachments, :preview_card
 
   def initialize(row, payload, authors, render_media:, reblog: nil)

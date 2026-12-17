@@ -30,6 +30,27 @@ RSpec.describe 'Bookmarks' do
       expect(response.parsed_body).to match_array(expected_response)
     end
 
+    it 'resolves quote policies with one batched follow read for the page', :aggregate_failures do
+      policy = (InteractionPolicy::POLICY_FLAGS[:followers] << 16) | InteractionPolicy::POLICY_FLAGS[:following]
+      followed = Fabricate(:account)
+      stranger = Fabricate(:account)
+      user.account.follow!(followed)
+      allowed = Fabricate(:status, account: followed, quote_approval_policy: policy)
+      denied = Fabricate(:status, account: stranger, quote_approval_policy: policy)
+      Fabricate(:bookmark, account: user.account, status: allowed)
+      Fabricate(:bookmark, account: user.account, status: denied)
+
+      events = capture_notifications('sql.qsql') { subject }
+
+      expect(response).to have_http_status(200)
+      rendered = response.parsed_body.index_by { |entry| entry[:id] }
+      expect(rendered.dig(allowed.id.to_s, :quote_approval, :current_user)).to eq('automatic')
+      expect(rendered.dig(denied.id.to_s, :quote_approval, :current_user)).to eq('denied')
+      labels = events.map { |event| event.payload[:label] }
+      expect(labels.count('HomeStatusRenderReadsQueries::Follows')).to eq(1)
+      expect(labels).not_to include('HomeStatusPageQueries::Follows')
+    end
+
     context 'with limit param' do
       let(:params) { { limit: 1 } }
 

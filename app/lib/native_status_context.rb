@@ -27,7 +27,10 @@ class NativeStatusContext
     return { ancestors: [], descendants: [] } unless @graph
 
     relationships = StatusRelationshipsPresenter.new(@graph, viewer&.account_id, batch_flags: true)
-    page = REST::Timeline.new(viewer, relationships, home_render_media: true, home_render_reads: HomeStatusRenderReads::Page.new)
+    rendered = @graph.slice(1, @ancestor_count) + @graph.drop(1 + @ancestor_count)
+    reads = HomeStatusRenderReads::Page.new
+    reads.preload!(rendered, viewer, everyone_role: true)
+    page = REST::Timeline.new(viewer, relationships, home_render_media: true, home_render_reads: reads)
     result = { ancestors: page.posts(@graph.slice(1, @ancestor_count)), descendants: page.posts(@graph.drop(1 + @ancestor_count)) }
     ActiveSupport::JSON.encode(result, escape: false)
   end
