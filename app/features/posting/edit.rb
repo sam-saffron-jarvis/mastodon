@@ -11,15 +11,15 @@ module Posting::Edit
       status.lock_for_edit!(db)
       previous_text = status.text.dup
       baseline = Posting::History.capture_baseline(status)
-      Posting::History.append!(baseline, rate_limit: false) if baseline
-      media_changed = options.key?(:media_ids) && Posting::EditMedia.call(db, status, ids: options[:media_ids], attributes: options[:media_attributes])
-      poll = Posting::EditPoll.call(status, options[:poll]) if options.key?(:poll)
+      Posting::History.append_in!(db, transaction, baseline, rate_limit: false) if baseline
+      media_changed = options.key?(:media_ids) && Posting::EditMedia.call(db, transaction, status, ids: options[:media_ids], attributes: options[:media_attributes])
+      poll = Posting::EditPoll.call(status, options[:poll], db:, transaction:) if options.key?(:poll)
       assign_attributes(status, options)
       raise NoChangesSubmitted unless status.changed? || poll&.changed || media_changed
 
       status.edited_at = Time.now.utc
-      Posting::Revision.commit!(status)
-      Posting::History.record!(status, account_id: editor_id)
+      Posting::Revision.commit_in!(db, transaction, status)
+      Posting::History.record_in!(db, transaction, status, account_id: editor_id)
       recrawl = status.text != previous_text
       transaction.after_commit { publish(status, previous_expires_at: poll&.previous_expires_at, recrawl:) }
     end
@@ -35,7 +35,7 @@ module Posting::Edit
       status.lock_for_edit!(db)
       previous = status.quote_approval_policy
       status.quote_approval_policy = policy
-      Posting::Revision.commit!(status)
+      Posting::Revision.commit_in!(db, transaction, status)
       next if status.quote_approval_policy == previous
 
       transaction.after_commit do

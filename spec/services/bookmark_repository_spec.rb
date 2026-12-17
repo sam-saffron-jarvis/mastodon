@@ -69,6 +69,12 @@ RSpec.describe BookmarkRepository do
         .to raise_error(ActiveRecord::RecordInvalid, 'Validation failed: Status has already been taken')
     end
 
+    it 'checks the requested pair only once when the target is not a boost' do
+      expect(Bookmarks::Queries::Exists).not_to receive(:call)
+
+      described_class.create_or_find!(account: account, status: status)
+    end
+
     it 'updates the statuses index for a new row' do
       allow(Chewy).to receive(:enabled?).and_return(true)
       allow(Chewy.strategy.current).to receive(:name).and_return(:base)

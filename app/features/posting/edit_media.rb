@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Posting::EditMedia
-  def self.call(db, status, ids:, attributes:)
+  def self.call(db, transaction, status, ids:, attributes:)
     previous_ids = status.ordered_media_attachments.map(&:id)
     attachments = lock_selection(db, status, ids)
     attachment_ids = attachments.map(&:id)
@@ -12,11 +12,12 @@ module Posting::EditMedia
       media = attachments.find { |attachment| attachment.id == entry[:id].to_i }
       next if media.nil?
 
-      media.update!(entry.slice(:thumbnail, :description, :focus))
+      media.assign_attributes(entry.slice(:thumbnail, :description, :focus))
+      media.save!(db:, transaction:)
       significantly_changed ||= media.significantly_changed?
     end
 
-    MediaAttachment.attach_to_status(additions, status.id) if additions.any?
+    StatusGraphQueries::AttachMediaAttachmentsByIds.call(db, ids: additions, status_id: status.id, updated_at: Time.now.utc.floor(6)) if additions.any?
     status.ordered_media_attachment_ids = (ids || []).map(&:to_i) & attachment_ids
     status.preload_media_attachments(attachments)
     attachments.each do |media|

@@ -527,6 +527,8 @@ class MediaAttachment
 
   def save(**options)
     validate = options.fetch(:validate, true)
+    db = options[:db]
+    transaction = options[:transaction]
     now = Time.now.utc
     self.created_at ||= now
     self.updated_at = now if updated_at.nil? || (persisted? && @saved_snapshot['updated_at'] == self[:updated_at])
@@ -544,28 +546,10 @@ class MediaAttachment
     self.status_id = @status.id if @status&.id
     was_new = new_record?
     previous_snapshot = was_new ? nil : (@saved_snapshot || attributes)
-    self.class.write do |db, transaction|
-      row = if @reprocessing_original
-              MediaProcessing.save_original(db, self)
-            else
-              MediaPersistence.save(db, self, new_record: was_new)
-            end
-      next false unless row
-
-      assign_attributes(row.to_h)
-      mark_persisted
-      @previous_snapshot = previous_snapshot
-      # The worker may pick up queued media immediately after the commit.
-      # Store the source and any generated styles before making the job visible.
-      flush_attachments
-      if transaction.respond_to?(:after_commit)
-        if was_new && delay_processing?
-          transaction.after_commit { PostProcessMediaWorker.perform_async(id) if delay_processing? }
-        end
-        cache_key = "v3:statuses/#{status_id}" if status_id
-        transaction.after_commit { Rails.cache.delete(cache_key) } if cache_key
-      end
-      true
+    if db
+      save_row(db, transaction, was_new, previous_snapshot)
+    else
+      self.class.write { |connection, tx| save_row(connection, tx, was_new, previous_snapshot) }
     end
   rescue PG::Error => e
     Mastodon::Persistence.raise_pg_error(e)
@@ -576,6 +560,31 @@ class MediaAttachment
 
     true
   end
+
+  def save_row(db, transaction, was_new, previous_snapshot)
+    row = if @reprocessing_original
+            MediaProcessing.save_original(db, self)
+          else
+            MediaPersistence.save(db, self, new_record: was_new)
+          end
+    return false unless row
+
+    assign_attributes(row.to_h)
+    mark_persisted
+    @previous_snapshot = previous_snapshot
+    # The worker may pick up queued media immediately after the commit.
+    # Store the source and any generated styles before making the job visible.
+    flush_attachments
+    if transaction.respond_to?(:after_commit)
+      if was_new && delay_processing?
+        transaction.after_commit { PostProcessMediaWorker.perform_async(id) if delay_processing? }
+      end
+      cache_key = "v3:statuses/#{status_id}" if status_id
+      transaction.after_commit { Rails.cache.delete(cache_key) } if cache_key
+    end
+    true
+  end
+  private :save_row
 
   def update(attributes)
     assign_attributes(attributes)

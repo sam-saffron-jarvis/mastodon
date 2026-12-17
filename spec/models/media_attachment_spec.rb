@@ -16,6 +16,18 @@ RSpec.describe MediaAttachment, :attachment_processing do
     end
   end
 
+  describe 'writing within an existing transaction' do
+    it 'saves and consumes the caller transaction without opening another write transaction' do
+      media = Fabricate(:media_attachment)
+      media.description = 'changed'
+      expect(described_class).to receive(:write).once.and_call_original
+
+      described_class.write { |db, transaction| media.save!(db:, transaction:) }
+
+      expect(media.reload.description).to eq('changed')
+    end
+  end
+
   describe '.find_owned!' do
     it 'allows an owner to find their upload but excludes posted media from editing', :aggregate_failures do
       owner = Fabricate(:account)

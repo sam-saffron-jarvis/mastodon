@@ -43,7 +43,7 @@ module Posting::Media
 
   # After inserting the post row, link only the attachments that the caller
   # actually loaded or assigned. A missing cache is not a second media read.
-  def persist_for_status(db, status, attachment_ids:, attachments:)
+  def persist_for_status(db, status, attachment_ids:, attachments:, transaction: nil)
     if attachment_ids.present?
       ids = Array(attachment_ids).map(&:to_i).uniq
       StatusGraphQueries::AttachMediaAttachmentsByIds.call(db, ids:, status_id: status.id, updated_at: Time.now.utc.floor(6)) unless ids.empty?
@@ -55,7 +55,7 @@ module Posting::Media
       if media.new_record?
         media.status = status
         media.account ||= status.account
-        media.save!
+        media.save!(db:, transaction:)
       elsif media.status_id != status.id
         StatusGraphQueries::AttachMediaAttachment.variant(:timestamp).call(
           db, id: media.id, status_id: status.id, updated_at: Time.now.utc.floor(6)

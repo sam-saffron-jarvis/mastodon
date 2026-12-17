@@ -112,7 +112,7 @@ class Mention
     account&.acct
   end
 
-  def save
+  def save(db: nil)
     return false if destroyed?
 
     now = Time.now.utc
@@ -121,31 +121,23 @@ class Mention
     self.updated_at = now
     return false unless valid?
 
-    self.class.write do |db|
-      if new_record?
-        author = account
-        owner = status
-        persist_belongs_to_records!([author, owner])
-        self.account_id = author.id
-        self.status_id = owner.id
-        row = StatusGraphQueries::InsertMention.call(db, account_id:, status_id:, silent: silent?,
-                                                    created_at: created_at.getutc.floor(6), updated_at: now.floor(6))
-      else
-        row = StatusGraphQueries::SetMentionSilence.call(db, id:, account_id:, status_id:, silent: silent?, updated_at: now.floor(6))
-      end
-      next false unless row
+    row = if db
+            write_row(db, now)
+          else
+            self.class.write { |connection| write_row(connection, now) }
+          end
+    return false unless row
 
-      assign_attributes(row.to_h)
-      mark_persisted
-      @status&.reset_active_mentions
-      true
-    end
+    assign_attributes(row.to_h)
+    mark_persisted
+    @status&.reset_active_mentions
+    true
   rescue PG::Error => e
     Mastodon::Persistence.raise_pg_error(e)
   end
 
-  def save!
-    raise Mastodon::Persistence::RecordInvalid, self unless save
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
     true
   end
@@ -169,6 +161,20 @@ class Mention
   end
 
   private
+
+  def write_row(db, now)
+    if new_record?
+      author = account
+      owner = status
+      persist_belongs_to_records!([author, owner])
+      self.account_id = author.id
+      self.status_id = owner.id
+      StatusGraphQueries::InsertMention.call(db, account_id:, status_id:, silent: silent?,
+                                            created_at: created_at.getutc.floor(6), updated_at: now.floor(6))
+    else
+      StatusGraphQueries::SetMentionSilence.call(db, id:, account_id:, status_id:, silent: silent?, updated_at: now.floor(6))
+    end
+  end
 
   def reset_association_caches_for_reload
     remove_instance_variable(:@account) if defined?(@account)

@@ -176,16 +176,16 @@ class Poll
     end
   end
 
-  def reset_votes!
+  def reset_votes!(db: nil, transaction: nil)
     self.cached_tallies = options.map { 0 }
     self.votes_count = 0
     self.voters_count = 0
     # Win the version check before deleting ballots. Counts and ballots
     # must either both reset or both survive the transaction.
-    self.class.write do |db|
-      existing = persisted?
-      save!
-      PollVoteQueries::DeleteForPoll.call(db, poll_id: id) if existing
+    if db
+      reset_votes_in!(db, transaction)
+    else
+      self.class.write { |connection, tx| reset_votes_in!(connection, tx) }
     end
   end
 
@@ -238,7 +238,7 @@ class Poll
     retry
   end
 
-  def save(validate: true)
+  def save(validate: true, db: nil, transaction: nil)
     raise ArgumentError, 'Cannot save a removed poll' if destroyed?
     check_identity! unless new_record?
 
@@ -253,21 +253,11 @@ class Poll
     self.lock_version = 0 if self[:lock_version].nil?
     return false if validate && !valid?
 
-    self.class.write do |db, transaction|
-      was_new = new_record?
-      if was_new
-        persist_belongs_to_records!([@account, @status])
-        self.account_id = @account.id if @account
-        self.status_id = @status.id if @status
-        row = StatusGraphQueries::InsertPoll.call(db, **poll_binds)
-      else
-        row = StatusGraphQueries::RevisePoll.call(db, id:, **poll_binds.except(:created_at))
-        raise Mastodon::Persistence::StaleObjectError.new(self, 'update') unless row
-      end
-      assign_attributes(row.to_h)
-      mark_persisted
-      transaction.after_commit { reset_parent_cache } unless was_new
-      true
+    was_new = new_record?
+    if db
+      save_row!(db, transaction, was_new)
+    else
+      self.class.write { |connection, tx| save_row!(connection, tx, was_new) }
     end
   end
 
@@ -278,21 +268,52 @@ class Poll
   end
 
   # Ballots cascade only when the versioned parent delete succeeds.
-  def destroy
+  def destroy(db: nil, transaction: nil)
     return mark_destroyed unless persisted?
 
     check_identity!
-    self.class.write do |db, transaction|
+    if db
       removed = StatusGraphQueries::DeletePoll.call(db, id:, status_id:, account_id:, lock_version:)
       raise Mastodon::Persistence::StaleObjectError.new(self, 'destroy') unless removed
 
       mark_destroyed
-      transaction.after_rollback { @destroyed = false }
+      transaction.after_rollback { @destroyed = false } if transaction
+    else
+      self.class.write do |connection, tx|
+        removed = StatusGraphQueries::DeletePoll.call(connection, id:, status_id:, account_id:, lock_version:)
+        raise Mastodon::Persistence::StaleObjectError.new(self, 'destroy') unless removed
+
+        mark_destroyed
+        tx.after_rollback { @destroyed = false }
+      end
     end
     self
   end
 
   private
+
+  def reset_votes_in!(db, transaction)
+    existing = persisted?
+    save!(db:, transaction:)
+    PollVoteQueries::DeleteForPoll.call(db, poll_id: id) if existing
+  end
+
+  def save_row!(db, transaction, was_new)
+    row = if was_new
+            persist_belongs_to_records!([@account, @status])
+            self.account_id = @account.id if @account
+            self.status_id = @status.id if @status
+            StatusGraphQueries::InsertPoll.call(db, **poll_binds)
+          else
+            StatusGraphQueries::RevisePoll.call(db, id:, **poll_binds.except(:created_at)).tap do |updated|
+              raise Mastodon::Persistence::StaleObjectError.new(self, 'update') unless updated
+            end
+          end
+    assign_attributes(row.to_h)
+    mark_persisted
+    transaction.after_commit { reset_parent_cache } if transaction && !was_new
+    true
+  end
 
   def check_identity!
     return if id == @saved_snapshot['id'] && account_id == @saved_snapshot['account_id'] &&

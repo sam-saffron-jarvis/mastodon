@@ -14,8 +14,8 @@ class Reblogs::Undo
     original = boost.reblog || raise(Mastodon::Persistence::RecordNotFound)
     count = original.reblogs_count
 
-    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
-      if Posting::Discard.call(boost)
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |db, transaction|
+      if Posting::Discard.call(boost, db:, transaction:)
         # The worker decrements the actual counter when it deletes the row.
         count = [count - 1, 0].max
         transaction.after_commit { RemovalWorker.perform_async(boost.id) }

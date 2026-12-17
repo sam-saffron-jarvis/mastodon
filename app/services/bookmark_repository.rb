@@ -37,7 +37,7 @@ class BookmarkRepository
       original = original_status!(account, status)
       outer_transaction = ApplicationRecord.current_transaction.open?
       Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
-        insert!(db, account, original) { update_index(original) }
+        insert!(db, account, original, check_pair: original.id != status.id) { update_index(original) }
       end
     rescue PairConflict
       # The INSERT lost a race on the pair index. Only re-read the raw key
@@ -151,8 +151,8 @@ class BookmarkRepository
       original
     end
 
-    def insert!(db, account, status)
-      raise_record_invalid(account, status, :status_id, :taken) if Queries::Exists.call(db, account_id: account.id, status_id: status.id)
+    def insert!(db, account, status, check_pair:)
+      raise_record_invalid(account, status, :status_id, :taken) if check_pair && Queries::Exists.call(db, account_id: account.id, status_id: status.id)
 
       row = insert_pair(db, account.id, status.id)
       yield

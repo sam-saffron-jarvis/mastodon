@@ -9,18 +9,24 @@ module Posting::Mentions
 
   # Even a no-op scan fires update effects after commit, without rewriting
   # the live status or bumping its timestamp.
-  def self.commit_scan!(status)
+  def self.commit_scan!(status, db: nil, transaction: nil)
+    return Posting::Revision.commit_in!(db, transaction, status) if status.changed? && db
     return Posting::Revision.commit!(status) if status.changed?
 
-    Status.write { |_, transaction| transaction.after_commit { Posting::Updated.call(status) } }
+    transaction ||= ApplicationRecord.current_transaction
+    transaction.after_commit { Posting::Updated.call(status) }
   end
 
-  def self.persist_assigned(status, mentions)
+  def self.persist_assigned(status, mentions, db: nil)
     mentions.each do |mention|
       next unless mention.new_record?
 
       mention.status = status
-      mention.save!
+      if db
+        mention.save!(db:)
+      else
+        mention.save!
+      end
     end
   end
 

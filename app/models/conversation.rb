@@ -121,23 +121,29 @@ class Conversation
     super(context || (new_record? ? :create : :update))
   end
 
-  def save!
+  def save!(db: nil)
     raise ArgumentError, 'expected a new conversation' unless new_record?
     raise Mastodon::Persistence::RecordInvalid, self unless valid?
 
     persist_belongs_to_records!([@parent_account, @parent_status])
     now = Time.now.utc.floor(6)
-    row = self.class.write do |db|
-      StatusGraphQueries::InsertConversation.call(db, parent_account_id: @parent_account&.id || parent_account_id,
-                                                 parent_status_id: @parent_status&.id || parent_status_id,
-                                                 uri:, created_at: created_at&.floor(6) || now, updated_at: now)
-    end
+    row = if db
+            insert_row(db, now)
+          else
+            self.class.write { |connection| insert_row(connection, now) }
+          end
     assign_attributes(row.to_h)
     mark_persisted
     true
   end
 
   private
+
+  def insert_row(db, now)
+    StatusGraphQueries::InsertConversation.call(db, parent_account_id: @parent_account&.id || parent_account_id,
+                                               parent_status_id: @parent_status&.id || parent_status_id,
+                                               uri:, created_at: created_at&.floor(6) || now, updated_at: now)
+  end
 
   def reset_association_caches_for_reload
     remove_instance_variable(:@parent_status) if defined?(@parent_status)

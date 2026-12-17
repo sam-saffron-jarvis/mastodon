@@ -48,6 +48,8 @@ module Posting::Tags
     new_ids = current.map(&:id).compact
     removed = old_ids - new_ids
     added = new_ids - old_ids
+    return if removed.empty? && added.empty?
+
     Status.write do |db|
       removed.each { |tag_id| StatusGraphQueries::RemoveStatusTag.call(db, status_id:, tag_id:) }
       added.each { |tag_id| StatusGraphQueries::AddStatusTag.call(db, status_id:, tag_id:) }

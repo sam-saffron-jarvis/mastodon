@@ -492,7 +492,7 @@ class Status
   end
 
   def reset_preview_card!
-    self.class.write { |db| StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: id) }
+    self.class.read { |db| StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: id) }
     @preview_cards_status = nil
   end
 
@@ -771,12 +771,12 @@ class Status
     raise Mastodon::Persistence::RecordInvalid, self if validate && !valid?
   end
 
-  def insert_draft!(db, defer_quote: false)
+  def insert_draft!(db, defer_quote: false, transaction: nil)
     @pending_quote = nil if defer_quote
-    persist_status_associations!
+    persist_status_associations!(db)
     assign_attributes(Posting::Rows.insert(db, self).to_h)
     mark_persisted
-    persist_children(db)
+    persist_children(db, transaction)
     conversation&.set_root!(db, self) unless reply?
     @previously_new_record = true
     self
@@ -929,12 +929,17 @@ class Status
     remove_instance_variable(:@owned_poll) if defined?(@owned_poll)
   end
 
-  def persist_status_associations!
+  def persist_status_associations!(db = nil)
     # A draft may hold an association that was assigned while unsaved and
     # has just received its ID through another graph write. Copy that ID to
     # the draft rather than treating the old, nil foreign key as authoritative.
     @conversation ||= Conversation.new unless conversation_id || thread
-    persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation])
+    if db && @conversation && !@conversation.persisted?
+      persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog])
+      @conversation.save!(db:)
+    else
+      persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation])
+    end
     self.account_id = @account.id if @account&.id
     self.application_id = @application.id if @application&.id
     self.in_reply_to_account_id = @in_reply_to_account.id if @in_reply_to_account&.id
@@ -945,24 +950,28 @@ class Status
 
   # The poll is inserted after its parent. Only its foreign key changes
   # after the row snapshot; don't duplicate the whole post a second time.
-  def persist_poll(db, poll)
+  def persist_poll(db, poll, transaction = nil)
     return unless poll && (!poll.persisted? || poll.status_id.nil?)
 
     poll.account_id ||= account_id
     poll.status_id = id
-    poll.save!
+    if transaction
+      poll.save!(db:, transaction:)
+    else
+      poll.save!
+    end
     self.poll_id = poll.id
     StatusGraphQueries::UpdateStatusPollId.call(db, id:, poll_id:)
     @saved_snapshot['poll_id'] = poll_id
   end
 
-  def persist_children(db)
+  def persist_children(db, transaction = nil)
     attachment_ids = @media_attachment_ids
     @media_attachment_ids = nil if attachment_ids.present?
-    Posting::Media.persist_for_status(db, self, attachment_ids:, attachments: @media_attachments)
-    Posting::Mentions.persist_assigned(self, @mentions.reject(&:destroyed?)) if @mentions
+    Posting::Media.persist_for_status(db, self, attachment_ids:, attachments: @media_attachments, transaction:)
+    Posting::Mentions.persist_assigned(self, @mentions.reject(&:destroyed?), db:) if @mentions
     Posting::TaggedCollections.attach(db, id, @tagged_objects) if @tagged_objects
-    persist_poll(db, @preloadable_poll)
+    persist_poll(db, @preloadable_poll, transaction)
     persist_pending_quote!(@pending_quote) if @pending_quote
     @tags&.each { |tag| Posting::Tags.link(db, id, tag) unless tag.destroyed? }
   end

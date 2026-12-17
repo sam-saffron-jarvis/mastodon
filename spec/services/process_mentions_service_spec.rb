@@ -15,6 +15,14 @@ RSpec.describe ProcessMentionsService do
     expect { subject.call(status) }.not_to change { status.reload.updated_at }
   end
 
+  it 'reuses the scan transaction for an unchanged update effect' do
+    status = Fabricate(:status, account: account, text: 'No mentions').reload
+    allow(Posting::Updated).to receive(:call)
+    expect(Status).to receive(:write).once.and_call_original
+
+    subject.call(status)
+  end
+
   it 'silences a removed mention without losing the previous recipient’s row', :aggregate_failures do
     status = Fabricate(:status, account: account, text: 'No mentions now')
     mention = Fabricate(:mention, status: status, silent: false)

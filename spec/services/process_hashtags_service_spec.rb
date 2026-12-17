@@ -23,6 +23,13 @@ RSpec.describe ProcessHashtagsService do
       expect(events.none? { |event| event.payload[:name] != 'SCHEMA' && event.payload[:sql]&.include?('statuses_tags') }).to be(true)
     end
 
+    it 'does not open a write transaction when no tag links change' do
+      status = Fabricate(:status, visibility: :public, text: 'No tags').reload
+      expect(Status).not_to receive(:write)
+
+      subject.call(status)
+    end
+
     it 'uses normal tag reconciliation if existing tags are attached' do
       status.text = 'No tags now'
       Posting::Revision.commit!(status)

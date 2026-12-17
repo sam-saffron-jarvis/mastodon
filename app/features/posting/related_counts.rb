@@ -22,8 +22,10 @@ module Posting::RelatedCounts
   def self.increment(target, replies_delta: 0, reblogs_delta: 0)
     return unless target&.persisted?
 
-    Status.write do |db|
-      Posting::Queries::IncrementStatusStatCount.call(db, status_id: target.id, replies_delta:, reblogs_delta:)
+    Mastodon::Persistence.with_pg_errors do
+      Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        Posting::Queries::IncrementStatusStatCount.call(db, status_id: target.id, replies_delta:, reblogs_delta:)
+      end
     end
     target.reset_status_stat
   end

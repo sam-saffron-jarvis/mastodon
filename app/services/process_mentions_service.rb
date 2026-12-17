@@ -12,15 +12,15 @@ class ProcessMentionsService < BaseService
     @previous_mentions = @status.mentions.to_a.dup.compact
     @current_mentions = []
 
-    Status.write do |_db|
-      scan_text!
+    Status.write do |db, transaction|
+      scan_text!(db, transaction)
       Posting::Mentions.reconcile_scan(@status, previous: @previous_mentions, current: @current_mentions)
     end
   end
 
   private
 
-  def scan_text!
+  def scan_text!(db = nil, transaction = nil)
     @status.text = @status.text.gsub(Account::MENTION_RE) do |match|
       username, domain = Regexp.last_match(1).split('@')
 
@@ -54,7 +54,7 @@ class ProcessMentionsService < BaseService
       "@#{mentioned_account.acct}"
     end
 
-    Posting::Mentions.commit_scan!(@status) if @status.persisted?
+    Posting::Mentions.commit_scan!(@status, db:, transaction:) if @status.persisted?
   end
 
   def build_mention(mentioned_account)

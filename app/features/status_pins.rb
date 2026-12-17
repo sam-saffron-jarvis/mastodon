@@ -22,13 +22,17 @@ module StatusPins
     end
   end
 
-  def unpin(account_id:, status_id:)
-    removed = Status.write { |db| Queries::DeleteStatusPin.call(db, account_id:, status_id:) }
+  def unpin(account_id:, status_id:, account: nil, status: nil, db: nil)
+    removed = if db
+                Mastodon::Persistence.with_pg_errors { Queries::DeleteStatusPin.call(db, account_id:, status_id:) }
+              else
+                Status.write { |connection| Queries::DeleteStatusPin.call(connection, account_id:, status_id:) }
+              end
     return false unless removed
 
-    account = Account.find_by(id: account_id)
+    account ||= Account.find_by(id: account_id)
     if account&.local?
-      status = Status.find_by(id: status_id)
+      status ||= Status.find_by(id: status_id)
       account.statuses_cleanup_policy&.invalidate_last_inspected(status, :unpin) if status&.account_id == account_id
     end
     true

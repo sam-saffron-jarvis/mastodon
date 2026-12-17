@@ -169,6 +169,15 @@ RSpec.describe Status do
       expect(original.reload).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning')
     end
 
+    it 'commits a revision inside the caller transaction without opening a nested write transaction', :aggregate_failures do
+      subject.text = 'Joined revision'
+      expect(Status).to receive(:write).once.and_call_original
+
+      Status.write { |db, transaction| Posting::Revision.commit_in!(db, transaction, subject) }
+
+      expect(subject.reload.text).to eq('Joined revision')
+    end
+
     it 'does not relink hashtags removed after the post was read' do
       tag = Fabricate(:tag)
       subject.tags = [tag]

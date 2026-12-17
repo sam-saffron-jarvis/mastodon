@@ -72,6 +72,14 @@ RSpec.describe Poll do
       expect(poll.own_votes(vote.account)).to contain_exactly(vote.choice)
     end
 
+    it 'resets ballots inside the caller transaction without opening a nested write' do
+      expect(described_class).to receive(:write).once.and_call_original
+
+      described_class.write { |db, transaction| poll.reset_votes!(db:, transaction:) }
+
+      expect(poll.reload).to have_attributes(cached_tallies: [0, 0], votes_count: 0, voters_count: 0)
+    end
+
     it 'resets vote data and deletes votes' do
       expect { poll.reset_votes! }
         .to change(poll, :cached_tallies).to([0, 0])

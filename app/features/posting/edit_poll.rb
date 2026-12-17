@@ -4,7 +4,7 @@ module Posting::EditPoll
   Result = Data.define(:changed, :previous_expires_at)
   private_constant :Result
 
-  def self.call(status, input)
+  def self.call(status, input, db: nil, transaction: nil)
     previous = status.preloadable_poll
     previous_expires_at = previous&.expires_at
     if input.present?
@@ -16,11 +16,11 @@ module Posting::EditPoll
       poll.expires_in = input[:expires_in]
       poll.account_id ||= status.account_id
       poll.status_id = status.id
-      changed ? poll.reset_votes! : poll.save!
+      changed ? poll.reset_votes!(db:, transaction:) : poll.save!(db:, transaction:)
       status.preload_poll(poll)
       status.poll_id = poll.id
     elsif previous
-      previous.destroy
+      previous.destroy(db:, transaction:)
       changed = true
       status.preload_poll(nil)
       status.poll_id = nil

@@ -31,6 +31,15 @@ RSpec.describe Mention do
       expect(another.reload).to have_attributes(account: recipient, status: other_status)
     end
 
+    it 'saves inside the caller transaction without opening another write transaction' do
+      mention = described_class.new(account: recipient, status: status)
+      expect(described_class).to receive(:write).once.and_call_original
+
+      described_class.write { |db| mention.save!(db:) }
+
+      expect(described_class.for_status(status.id)).to contain_exactly(mention)
+    end
+
     it 'resets the dirty snapshot when reloading a persisted mention', :aggregate_failures do
       mention = described_class.new(account: recipient, status: status).tap(&:save!)
       mention.silent = true

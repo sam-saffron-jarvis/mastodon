@@ -26,7 +26,7 @@ module Quotes::Creation
 
       # Save the quote last: it validates against the already persisted
       # status, linked conversation root and charged rate reservation.
-      status.insert_draft!(db, defer_quote: true)
+      status.insert_draft!(db, defer_quote: true, transaction:)
       if limiter
         limiter.record!
         recorded = true

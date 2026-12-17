@@ -18,12 +18,9 @@ module Reblogs::Persistence
     existing = find_owned(account.id, original.id)
     return existing if existing
 
-    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
-      boost = Status.new(account:, reblog: original, **yield)
-      Posting::Insert.call(boost, rate_limit:)
-      transaction.after_commit { after_commit.call(boost) }
-      boost
-    end
+    boost = Status.new(account:, reblog: original, **yield)
+    Posting::Insert.call(boost, rate_limit:, after_commit: -> { after_commit.call(boost) })
+    boost
   end
 
   def require_kept_target!(db, id)

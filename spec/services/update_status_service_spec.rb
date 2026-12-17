@@ -173,7 +173,7 @@ RSpec.describe UpdateStatusService do
       subject.call(status, status.account_id, text: 'First edit')
       expect(StatusGraphQueries::StatusEditsForStatus).not_to receive(:call)
       expect(Posting::Queries::HasEditHistory).to receive(:call).with(anything, status_id: status.id).once.and_call_original
-      expect(Posting::History).to receive(:record!).with(status, account_id: status.account_id).once.and_call_original
+      expect(Posting::History).to receive(:record_in!).with(anything, anything, status, account_id: status.account_id).once.and_call_original
 
       expect(subject.call(status, status.account_id, text: 'Second edit')).to have_attributes(text: 'Second edit')
     end

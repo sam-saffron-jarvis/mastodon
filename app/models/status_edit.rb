@@ -76,6 +76,10 @@ class StatusEdit
   def account
     return @account if defined?(@account)
 
+    if defined?(@status) && @status && @status.account_id == account_id && (author = @status.loaded_author)
+      return @account = author
+    end
+
     @account = account_id && Account.find_by(id: account_id)
   end
 

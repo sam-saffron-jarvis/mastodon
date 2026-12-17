@@ -51,6 +51,15 @@ RSpec.describe StatusEdit do
       expect(saved.status).to equal(status)
     end
 
+    it 'appends inside the caller transaction without opening a nested write transaction' do
+      edit = Posting::History.capture(status, account_id: account.id)
+      expect(Status).to receive(:write).once.and_call_original
+
+      Status.write { |db, transaction| Posting::History.append_in!(db, transaction, edit) }
+
+      expect(status.reload.edits.map(&:text)).to eq(['Original'])
+    end
+
     it 'charges the edit rate limit only when requested and refunds a rolled back append' do
       limiter = RateLimiter.new(account, family: :statuses)
 
