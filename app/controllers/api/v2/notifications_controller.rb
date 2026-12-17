@@ -22,8 +22,9 @@ class Api::V2::NotificationsController < Api::BaseController
       [GroupedNotificationsPresenter.new(groups, expand_accounts: expand_accounts_param), flags, statuses]
     end
 
-    HomeStatusPage.preload_render_quote_accounts(targets)
-    report_collection_ids = GroupedNotificationPage.preload_render_reports(@notifications)
+    report_collection_ids, render_polls = GroupedNotificationPage.preload_render_reads(
+      @notifications, targets, poll_statuses: presenter.statuses, viewer_id: current_account.id
+    )
 
     MastodonOTELTracer.in_span('Api::V2::NotificationsController#index rendering') do |span|
       span.add_attributes(
@@ -39,7 +40,7 @@ class Api::V2::NotificationsController < Api::BaseController
                                 expand_accounts: expand_accounts_param, supported_notification_types: params[:supported_types],
                                 everyone_role_loader: notification_everyone_role_loader, report_collection_ids:,
                                 poll_read_source: GroupedNotificationPollReads,
-                                render_polls: GroupedNotificationPage.render_polls(presenter.statuses, current_account.id))
+                                render_polls:)
       render json: ActiveSupport::JSON.encode(page.notifications(presenter), escape: false)
     end
   end

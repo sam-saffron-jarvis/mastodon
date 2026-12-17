@@ -34,15 +34,36 @@ module HomeStatusPage
 
       selected = (rows + boosts.values).uniq(&:id)
       payloads = load_payloads(db, selected, render_media:)
-      authors = TimelineAuthor.load(db, author_ids(selected, payloads, render_media:))
+      author_ids = author_ids(selected, payloads, render_media:)
+      quote_ids = quote_target_ids(rows, boosts, payloads)
+      author_rows, related_rows = db.pipeline do |batch|
+        [batch.call(NativeTimelineAccountQueries::PageAuthors, ids: author_ids),
+         batch.call(HomeStatusPageQueries::Related, ids: quote_ids)]
+      end
+      authors = author_rows.value.transform_values! { |row| TimelineAuthor.new(row) }
+      quote_targets = related_rows.value.transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
       originals = boosts.transform_values do |row|
         TimelinePost.new(row, payloads.fetch(row.id), authors, render_media:)
       end
-      rows.map do |row|
+      posts = rows.map do |row|
         TimelinePost.new(row, payloads.fetch(row.id), authors, render_media:, reblog: originals[row.reblog_of_id])
       end
+      posts.each do |post|
+        quote = post.proper&.quote
+        quote&.preload_quoted_status(quote_targets[quote.quoted_status_id])
+      end
+      posts
     end
   end
+
+  def self.quote_target_ids(rows, boosts, payloads)
+    rows.filter_map do |row|
+      proper = row.reblog_of_id ? boosts[row.reblog_of_id] : row
+      quote = proper && payloads.fetch(proper.id).quote
+      quote && Quote.instantiate(quote).quoted_status_id
+    end.compact.uniq
+  end
+  private_class_method :quote_target_ids
 
   def self.author_ids(selected, payloads, render_media:)
     ids = selected.map(&:account_id)
@@ -72,16 +93,26 @@ module HomeStatusPage
 
   # Quote author/relationship accounts for the ordinary serializer path.
   def self.preload_render_quote_accounts(statuses, render_media: false)
-    refresh_media_targets(statuses) if render_media && DatabaseHelper.replica_enabled?
-    quotes = statuses.filter_map { |status| status.proper&.quote }
-    return if quotes.empty?
-
-    local_or_accepted = quotes.select { |quote| quote.accepted? || quote.status&.local? }
-    targets = local_or_accepted.filter_map(&:quoted_status)
-    ids = (quotes.filter_map(&:quoted_account_id) + targets.map(&:account_id)).uniq
+    quotes, targets, ids = quote_account_scope(statuses)
+    if render_media && DatabaseHelper.replica_enabled?
+      refresh_media_targets(statuses, quotes, targets, ids)
+      return
+    end
     return if ids.empty?
 
     authors = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) { |db| load_authors(db, ids) }
+    attach_quote_accounts(quotes, targets, authors)
+  end
+
+  def self.quote_account_scope(statuses)
+    quotes = statuses.filter_map { |status| status.proper&.quote }
+    local_or_accepted = quotes.select { |quote| quote.accepted? || quote.status&.local? }
+    targets = local_or_accepted.filter_map(&:quoted_status)
+    ids = (quotes.filter_map(&:quoted_account_id) + targets.map(&:account_id)).uniq
+    [quotes, targets, ids]
+  end
+
+  def self.attach_quote_accounts(quotes, targets, authors)
     targets.each { |status| status.preload_account(authors[status.account_id]) }
     quotes.each { |quote| quote.preload_quoted_account(authors[quote.quoted_account_id]) }
   end
@@ -136,10 +167,23 @@ module HomeStatusPage
       author_targets.concat(quote_targets.values) if nested_quotes
       author_ids = author_targets.map(&:account_id) + cards.map(&:author_account_id)
       author_ids.concat(media.filter_map { |attachment,| attachment.account_id unless attachment.account_loaded? }) if render_media
-      authors = load_authors(db, author_ids.compact.uniq)
-      author_targets.each { |record| record.preload_account(authors[record.account_id]) }
-      cards.each { |card| card.preload_author_account(authors[card.author_account_id]) }
-      attach_media_targets(db, media, authors) if render_media
+      author_ids = author_ids.compact.uniq
+      if render_media
+        other_ids = media.filter_map { |attachment, status, _| attachment.status_id unless attachment.status_id == status.id }.uniq
+        author_rows, related_rows = db.pipeline do |batch|
+          [batch.call(HomeStatusPageQueries::Authors, ids: author_ids),
+           batch.call(HomeStatusPageQueries::Related, ids: other_ids)]
+        end
+        authors = build_authors(author_rows.value)
+        other = related_rows.value.transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
+        author_targets.each { |record| record.preload_account(authors[record.account_id]) }
+        cards.each { |card| card.preload_author_account(authors[card.author_account_id]) }
+        attach_media_targets(media, authors, other)
+      else
+        authors = load_authors(db, author_ids)
+        author_targets.each { |record| record.preload_account(authors[record.account_id]) }
+        cards.each { |card| card.preload_author_account(authors[card.author_account_id]) }
+      end
       true
     end
   end
@@ -147,9 +191,7 @@ module HomeStatusPage
 
   # Media may come from an earlier snapshot (e.g. quote filters). Resolve
   # every other owner status together, never one query per attachment.
-  def self.attach_media_targets(db, media, authors)
-    ids = media.filter_map { |attachment, status, _| attachment.status_id unless attachment.status_id == status.id }.uniq
-    other = fetch_related(db, ids)
+  def self.attach_media_targets(media, authors, other)
     media.each do |attachment, status, kept|
       attachment.preload_account(authors[attachment.account_id]) unless attachment.account_loaded?
       next if attachment.status_id.nil?
@@ -165,17 +207,31 @@ module HomeStatusPage
   private_class_method :attach_media_targets
 
   # Never use replica state to decide whether a media URL is still public.
-  def self.refresh_media_targets(statuses)
+  def self.refresh_media_targets(statuses, quotes, targets, quote_ids)
     media = (statuses + statuses.filter_map(&:reblog)).flat_map(&:media_attachments)
-    return if media.empty?
+    if media.empty?
+      return if quote_ids.empty?
 
+      authors = HomeTimelineDatabase.with(connection_owner: ApplicationRecord) { |db| load_authors(db, quote_ids) }
+      attach_quote_accounts(quotes, targets, authors)
+      return
+    end
+
+    media_account_ids = media.filter_map(&:account_id).uniq
+    media_status_ids = media.filter_map(&:status_id).uniq
     HomeTimelineDatabase.with(connection_owner: ApplicationRecord) do |db|
-      owners = load_authors(db, media.filter_map(&:account_id).uniq)
-      kept = fetch_related(db, media.filter_map(&:status_id).uniq)
+      owner_rows, kept_rows, quote_rows = db.pipeline do |batch|
+        [batch.call(HomeStatusPageQueries::Authors, ids: media_account_ids),
+         batch.call(HomeStatusPageQueries::Related, ids: media_status_ids),
+         batch.call(HomeStatusPageQueries::Authors, ids: quote_ids)]
+      end
+      owners = build_authors(owner_rows.value)
+      kept = kept_rows.value.transform_values! { |row| Status.instantiate(row.to_h.stringify_keys) }
       media.each do |attachment|
         attachment.preload_account(owners[attachment.account_id])
         attachment.preload_status(kept[attachment.status_id])
       end
+      attach_quote_accounts(quotes, targets, build_authors(quote_rows.value)) unless quote_ids.empty?
     end
   end
   private_class_method :refresh_media_targets
@@ -197,9 +253,12 @@ module HomeStatusPage
 
   def self.preload_quote_targets(statuses)
     quotes = statuses.filter_map { |status| status.proper&.quote }
-    ids = quotes.filter_map(&:quoted_status_id).uniq
+    pending = quotes.reject { |quote| quote.instance_variable_defined?(:@quoted_status) }
+    return statuses if pending.empty?
+
+    ids = pending.filter_map(&:quoted_status_id).uniq
     related = load_related(ids)
-    quotes.each { |quote| quote.preload_quoted_status(related[quote.quoted_status_id]) }
+    pending.each { |quote| quote.preload_quoted_status(related[quote.quoted_status_id]) }
     statuses
   end
 
@@ -230,7 +289,11 @@ module HomeStatusPage
   def self.load_authors(db, ids)
     return {} if ids.empty?
 
-    HomeStatusPageQueries::Authors.call(db, ids:).transform_values! { |row| build_author(row) }
+    build_authors(HomeStatusPageQueries::Authors.call(db, ids:))
+  end
+
+  def self.build_authors(rows)
+    rows.transform_values! { |row| build_author(row) }
   end
 
   def self.build_author(row)

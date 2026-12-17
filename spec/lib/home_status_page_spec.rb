@@ -62,6 +62,29 @@ RSpec.describe HomeStatusPage do
     end
   end
 
+  describe '.project' do
+    it 'loads page authors and quote targets in one pipeline and does not refetch targets', :aggregate_failures do
+      target = Fabricate(:status)
+      quoting = Fabricate(:status)
+      Fabricate(:quote, status: quoting, quoted_status: target, state: :accepted)
+      rows = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        HomeStatusPageQueries::Related.call(db, ids: [quoting.id])
+      end.values
+      batches = []
+      listener = Qsql.subscribe(:pipeline) { |event| batches << event.statement_count }
+      page = begin
+        described_class.project(rows)
+      ensure
+        Qsql.unsubscribe(listener)
+      end
+
+      expect(page.sole.quote.quoted_status.id).to eq(target.id)
+      expect(batches).to eq([2])
+      labels = capture_notifications('sql.qsql') { described_class.preload_quote_targets(page) }
+      expect(labels).to be_empty
+    end
+  end
+
   describe '.preload' do
     let(:original) { Fabricate(:status) }
     let(:boost) { Fabricate(:status, reblog: original) }

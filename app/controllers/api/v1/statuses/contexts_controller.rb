@@ -22,9 +22,12 @@ class Api::V1::Statuses::ContextsController < Api::BaseController
     cache_if_unauthenticated!
 
     viewer = current_account
-    ancestors = StatusThreads.ancestors(@status, viewer, limit: viewer ? CONTEXT_LIMIT : ANCESTORS_LIMIT)
-    descendants = StatusThreads.descendants(@status.id, viewer, limit: viewer ? CONTEXT_LIMIT : DESCENDANTS_LIMIT,
-                                                                depth: viewer ? nil : DESCENDANTS_DEPTH_LIMIT)
+    ancestors, descendants = StatusThreads.context(
+      @status, viewer,
+      ancestor_limit: viewer ? CONTEXT_LIMIT : ANCESTORS_LIMIT,
+      descendant_limit: viewer ? CONTEXT_LIMIT : DESCENDANTS_LIMIT,
+      descendant_depth: viewer ? nil : DESCENDANTS_DEPTH_LIMIT
+    )
     if @status.is_a?(NativeStatusContext)
       @status.prepare(ancestors, descendants)
       refresh_context(@status)

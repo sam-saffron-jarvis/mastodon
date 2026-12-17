@@ -164,6 +164,21 @@ RSpec.describe 'API V1 Statuses Contexts' do
           expect(descendants).not_to include(hidden.id.to_s)
         end
 
+        it 'loads both walk queries in one pipeline', :aggregate_failures do
+          batches = []
+          listener = Qsql.subscribe(:pipeline) { |event| batches << event.statement_count }
+          begin
+            get "/api/v1/statuses/#{status.id}/context", headers: headers
+          ensure
+            Qsql.unsubscribe(listener)
+          end
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body[:ancestors]).to be_present
+          expect(response.parsed_body[:descendants]).to be_present
+          expect(batches).to include(2)
+        end
+
         it 'returns http success' do
           get "/api/v1/statuses/#{status.id}/context", headers: headers
 
